@@ -55,6 +55,14 @@ endif()
 set(JSRF_GAME_FP_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:${game_fp_option}>" CACHE INTERNAL
     "the floating-point options of the game code and its tests (spec M9-D6 a)")
 target_compile_options(game PRIVATE ${JSRF_GAME_FP_OPTIONS})
+# Spec M18-D8, the matrix fast path (include/game/float4.h): on 32-bit ARM, GCC's SLP vectorizer merges the four float
+# stores of a computed matrix row into one NEON store of a register it assembles on the stack (four VSTRs to the stack,
+# a 128-bit reload, the store), a store-to-load round trip on every row the Vita's rotations and translations store.
+# Without it those stores are four VSTRs to the matrix (checked in the disassembly of arm-vita-eabi-g++ 15 at -O3).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  set_source_files_properties(src/matrix/transform.cpp src/matrix/rotate.cpp PROPERTIES COMPILE_OPTIONS
+                              -fno-tree-slp-vectorize)
+endif()
 
 # Spec M11-D9: the decompiled code is optimized in every configuration, Debug included. It replaces the original's
 # optimized code on the game's real-time path; unoptimized, the M9-M10 rows ran the title's attract demo at 52-58 fps

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <ios>
 #include <string>
@@ -253,3 +254,142 @@ TEST_CASE("Float4: on SSE the estimates are the hardware's RCPSS and RSQRTSS, pe
     }
 }
 #endif
+
+// Float4Unchecked and Float4ScalarUnchecked (spec M18-D8, float4.h): the arithmetic without SSE's NaN rule. In an
+// expression of +, - and *, a lane that is not NaN in the unchecked result equals the checked type's lane bit for bit,
+// and the NaN lanes are the same lanes; that is what lets the matrix code test for NaN once and compute again only
+// then. The inputs here include NaNs of both signs, quiet and signalling, the invalid operations 0 * inf and inf - inf,
+// infinities, signed zeros and denormals.
+namespace {
+
+// Edge values, NaNs among them, then pseudo-random bit patterns (a fixed LCG), NaNs kept.
+std::vector<float> inputs_with_nans() {
+    std::vector<float> v = {0.0f, -0.0f, 1.0f, -1.0f, 1.5f, 3.0f, 1e-38f, -1e-38f,
+                            from_bits(0x00000001), from_bits(0x807FFFFF), from_bits(0x00800000),
+                            from_bits(0x7F7FFFFF), from_bits(0xFF7FFFFF), INFINITY, -INFINITY,
+                            from_bits(0x7FC00000), from_bits(0xFFC00000), from_bits(0x7FC12345), from_bits(0xFFE54321),
+                            from_bits(0x7F812345), from_bits(0xFF800001), 1e8f, 1.0f / 3.0f, 65535.0f};
+    uint32_t state = 0x2468ACE1;
+    while (v.size() < 12000) {
+        state = state * 1664525u + 1013904223u;
+        // One value in four from the edge values above, so they meet each other often; the rest random bits.
+        if ((state >> 30) == 0) {
+            v.push_back(v[(state >> 8) % 24]);
+        } else {
+            uint32_t b = state;
+            state = state * 1664525u + 1013904223u;
+            b ^= state >> 16;
+            v.push_back(from_bits(b));
+        }
+    }
+    return v;
+}
+
+bool is_nan(float f) {
+    return (bits(f) & 0x7FFFFFFFu) > 0x7F800000u;
+}
+
+// Every lane: NaN in both or in neither, and equal bits when it is not NaN.
+template <typename Unchecked, typename Checked>
+void check_agrees(const Unchecked& u, const Checked& c, const char* what) {
+    float fast[4], exact[4];
+    u.store(fast);
+    c.store(exact);
+    bool any_nan = false, xyz_nan = false;
+    for (int i = 0; i < 4; ++i) {
+        if (is_nan(exact[i])) {
+            any_nan = true;
+            xyz_nan = xyz_nan || i < 3;
+        }
+        if (is_nan(fast[i]) != is_nan(exact[i]) || (!is_nan(exact[i]) && bits(fast[i]) != bits(exact[i]))) {
+            char text[64];
+            std::snprintf(text, sizeof text, " lane %d: unchecked 0x%08X, checked 0x%08X", i,
+                          static_cast<unsigned>(bits(fast[i])), static_cast<unsigned>(bits(exact[i])));
+            FAIL(std::string(what) << text);
+        }
+    }
+    CHECK(u.has_nan() == any_nan);
+    CHECK(u.has_nan_xyz() == xyz_nan);
+}
+
+// The expressions the matrix library computes, on the vector type V.
+template <typename V>
+V point_shape(const float* a, const V& r0, const V& r1, const V& r2, const V& r3) {
+    return (V::splat(a[0]) * r0 + r3) + (V::splat(a[1]) * r1 + V::splat(a[2]) * r2);
+}
+template <typename V>
+V back_shape(const float* a, const V& r0, const V& r1, const V& r2, const V& r3) {
+    return (r3 - V::splat(a[0]) * r0) - (V::splat(a[1]) * r1 + V::splat(a[2]) * r2);
+}
+template <typename V>
+V turn_shape(const float* a, const V& r0, const V& r1) {
+    return V::splat(a[0]) * r0 - V::splat(a[1]) * r1;
+}
+
+template <typename Unchecked, typename Checked>
+void check_shapes(const std::vector<float>& in) {
+    for (size_t i = 0; i + 20 <= in.size(); i += 20) {
+        const float* a = &in[i];
+        const float* p = &in[i + 4];
+        const Unchecked u0 = Unchecked::load(p), u1 = Unchecked::load(p + 4), u2 = Unchecked::load(p + 8),
+                        u3 = Unchecked::load(p + 12);
+        const Checked c0 = Checked::load(p), c1 = Checked::load(p + 4), c2 = Checked::load(p + 8),
+                      c3 = Checked::load(p + 12);
+        check_agrees(u0 + u1, c0 + c1, "add");
+        check_agrees(u0 - u1, c0 - c1, "sub");
+        check_agrees(u0 * u1, c0 * c1, "mul");
+        check_agrees(point_shape(a, u0, u1, u2, u3), point_shape(a, c0, c1, c2, c3), "point");
+        check_agrees(back_shape(a, u0, u1, u2, u3), back_shape(a, c0, c1, c2, c3), "back");
+        check_agrees(turn_shape(a, u2, u3), turn_shape(a, c2, c3), "turn");
+        // checked() hands the same lanes over: computing on from it is the checked type's own result.
+        check_agrees(u0 + u1, (u0.checked() + u1.checked()), "checked");
+    }
+}
+
+}  // namespace
+
+TEST_CASE("Float4Unchecked agrees with Float4 on every lane that is not NaN, and on which lanes are (spec M18-D8)") {
+    MESSAGE("Float4Unchecked backend: " << std::string(game::float4_backend()));
+    check_shapes<game::Float4Unchecked, Float4>(inputs_with_nans());
+}
+
+TEST_CASE("Float4ScalarUnchecked agrees with Float4Scalar on every lane that is not NaN, and on which lanes are") {
+    check_shapes<game::Float4ScalarUnchecked, Float4Scalar>(inputs_with_nans());
+}
+
+TEST_CASE("Float4Unchecked: has_nan finds a NaN in any lane, has_nan_xyz in lanes 0-2 only; numbers are not NaN") {
+    const uint32_t nans[] = {0x7FC00000, 0xFFC00000, 0x7F800001, 0xFFFFFFFF, 0x7FC12345};
+    const uint32_t numbers[] = {0x00000000, 0x80000000, 0x7F800000, 0xFF800000, 0x00000001, 0x807FFFFF, 0x7F7FFFFF};
+    for (uint32_t number : numbers) {
+        const float lanes[4] = {from_bits(number), from_bits(number), from_bits(number), from_bits(number)};
+        CHECK_FALSE(game::Float4Unchecked::load(lanes).has_nan());
+        CHECK_FALSE(game::Float4Unchecked::load(lanes).has_nan_xyz());
+        CHECK_FALSE(game::Float4ScalarUnchecked::load(lanes).has_nan());
+        CHECK_FALSE(game::Float4ScalarUnchecked::load(lanes).has_nan_xyz());
+    }
+    for (uint32_t nan : nans) {
+        for (int lane = 0; lane < 4; ++lane) {
+            float lanes[4] = {1.0f, -0.0f, INFINITY, 2.5f};
+            lanes[lane] = from_bits(nan);
+            CHECK(game::Float4Unchecked::load(lanes).has_nan());
+            CHECK(game::Float4Unchecked::load(lanes).has_nan_xyz() == (lane < 3));
+            CHECK(game::Float4ScalarUnchecked::load(lanes).has_nan());
+            CHECK(game::Float4ScalarUnchecked::load(lanes).has_nan_xyz() == (lane < 3));
+        }
+    }
+}
+
+TEST_CASE("Float4Unchecked: load, store, splat, lanes and checked() copy values exactly") {
+    const float values[4] = {1.5f, from_bits(0x80000001), -0.0f, from_bits(0x7FC12345)};
+    float out[4];
+    game::Float4Unchecked::load(values).store(out);
+    CHECK(std::memcmp(values, out, sizeof out) == 0);
+    game::Float4Unchecked::load(values).checked().store(out);
+    CHECK(std::memcmp(values, out, sizeof out) == 0);
+    game::Float4ScalarUnchecked::load(values).checked().store(out);
+    CHECK(std::memcmp(values, out, sizeof out) == 0);
+    const game::Float4Unchecked v = game::Float4Unchecked::load(values);
+    CHECK(bits(v.lane<1>()) == 0x80000001u);
+    CHECK(bits(v.lane<2>()) == 0x80000000u);
+    CHECK(bits(game::Float4Unchecked::splat(-0.0f).lane<3>()) == 0x80000000u);
+}

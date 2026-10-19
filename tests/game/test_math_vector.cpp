@@ -5,8 +5,10 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 
 #include "game/float4.h"
 #include "math_fixture.h"
@@ -174,4 +176,80 @@ TEST_CASE("math: negate flips the sign bits, so zeros and NaNs keep their payloa
     CHECK(out.x == -1.5f);
     CHECK(bits_of(out.y) == 0x80000000u);
     CHECK(bits_of(out.z) == (bits_of(nan) ^ 0x80000000u));
+}
+
+// The fast path of spec M18-D8 (float4.h): the sums of squares and the normalizations' products are computed in plain
+// float and tested for NaN once; a NaN computes them again with SSE's rule after each operation. Over vectors drawn
+// from ordinary floats and special values (NaNs of both signs, quiet and signalling, infinities whose squares sum to
+// inf and whose products with 0 are invalid, signed zeros, denormals, values whose squares underflow or overflow),
+// every result's bits must be the per-operation chain's.
+namespace {
+
+const uint32_t kVectorSpecials[] = {0x7FC00000, 0xFFC00000, 0x7FC12345, 0xFFE54321, 0x7F812345, 0xFF800001,
+                                    0x7F800000, 0xFF800000, 0x00000000, 0x80000000, 0x00000001, 0x807FFFFF,
+                                    0x00800000, 0x1E3CE508, 0x7F7FFFFF, 0x60AD78EC, 0x461C4000, 0x3FC00000};
+
+float vector_value(uint32_t& state, uint32_t special_one_in) {
+    state = state * 1664525u + 1013904223u;
+    const uint32_t r = state ^ (state >> 15);
+    state = state * 1664525u + 1013904223u;
+    const uint32_t s = state ^ (state >> 15);
+    float f;
+    if (r % special_one_in == 0) {
+        std::memcpy(&f, &kVectorSpecials[s % (sizeof kVectorSpecials / sizeof kVectorSpecials[0])], 4);
+    } else {
+        const uint32_t b = (s & 0x80000000u) | ((119 + (s >> 24) % 17) << 23) | (r & 0x007FFFFFu);
+        std::memcpy(&f, &b, 4);
+    }
+    return f;
+}
+
+float squares_per_operation(float x, float y, float z) {
+    return game::sse_add(game::sse_add(game::sse_multiply(x, x), game::sse_multiply(y, y)), game::sse_multiply(z, z));
+}
+
+void check_bits(float got, float want, const char* what, int which) {
+    if (bits_of(got) != bits_of(want)) {
+        char text[64];
+        std::snprintf(text, sizeof text, " case %d: got 0x%08X, want 0x%08X", which, static_cast<unsigned>(bits_of(got)),
+                      static_cast<unsigned>(bits_of(want)));
+        FAIL(std::string(what) << text);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("math fast path: lengths, distances and normalizations give the per-operation chain's bits") {
+    MathFixture f;
+    for (uint32_t special_one_in : {1u << 30, 5u, 2u, 1u}) {
+        uint32_t state = 0xC0FFEE + special_one_in;
+        for (int i = 0; i < 2000; ++i) {
+            const Vector3 v = {vector_value(state, special_one_in), vector_value(state, special_one_in),
+                               vector_value(state, special_one_in)};
+            const Vector3 w = {vector_value(state, special_one_in), vector_value(state, special_one_in),
+                               vector_value(state, special_one_in)};
+            const float squared = squares_per_operation(v.x, v.y, v.z);
+            check_bits(m::length_squared(&v), squared, "length_squared", i);
+            check_bits(f.result(), squared, "length_squared's result dword", i);
+            check_bits(m::length(&v), std::sqrt(squared), "length", i);
+            const float dx = v.x - w.x, dy = v.y - w.y, dz = v.z - w.z;
+            check_bits(m::distance_squared(&v, &w), squares_per_operation(dx, dy, dz), "distance_squared", i);
+            check_bits(m::distance(&v, &w), std::sqrt(squares_per_operation(dx, dy, dz)), "distance", i);
+
+            const float r = game::rsqrt_estimate(squared);
+            Vector3 out = {};
+            m::normalize(&out, &v);
+            check_bits(out.x, game::sse_multiply(v.x, r), "normalize x", i);
+            check_bits(out.y, game::sse_multiply(v.y, r), "normalize y", i);
+            check_bits(out.z, game::sse_multiply(v.z, r), "normalize z", i);
+            check_bits(m::normalize_and_length(&out, &v), game::sse_sqrt(squared), "normalize_and_length", i);
+            check_bits(out.z, game::sse_multiply(v.z, r), "normalize_and_length z", i);
+            const float length = w.x;
+            const float scaled = game::sse_multiply(r, length);
+            m::normalize_to(&out, &v, length);
+            check_bits(out.x, game::sse_multiply(v.x, scaled), "normalize_to x", i);
+            check_bits(out.y, game::sse_multiply(v.y, scaled), "normalize_to y", i);
+            check_bits(out.z, game::sse_multiply(v.z, scaled), "normalize_to z", i);
+        }
+    }
 }

@@ -1,6 +1,11 @@
 // MMATRIX's rotations and matrix products (spec M9 §4). Angles are 16-bit binary angles (65,536 to a turn) looked up
 // in the game's table of 4,096 (sin, cos) pairs; the rotations multiply and add whole rows (MULPS, ADDPS, SUBPS) in
 // the original's order, so each lane rounds as the original's does (spec M9-D5, D6).
+//
+// The rotations about X, Y and Z, the 3x3 products and the matrix products take the fast path of spec M18-D8
+// (float4.h): rows are computed with Float4Unchecked and tested for NaN once before they are stored, and only a NaN
+// computes them again with Float4, whose SSE NaN rule then decides the NaN's bits. The expressions are templates on
+// the vector type, so both paths group the arithmetic the same way.
 #include "game/global.h"
 #include "matrix/matrix.h"
 #include "matrix/rows.h"
@@ -28,17 +33,86 @@ const AngleEntry& angle_entry(int32_t angle) {
 }
 
 // (a[0] * r0 + a[1] * r1) + a[2] * r2: how the original combines three rows with three coefficients.
-Float4 combine(const float* a, const Float4& r0, const Float4& r1, const Float4& r2) {
-    return (Float4::splat(a[0]) * r0 + Float4::splat(a[1]) * r1) + Float4::splat(a[2]) * r2;
+template <typename V>
+V combine(const float* a, const V& r0, const V& r1, const V& r2) {
+    return (V::splat(a[0]) * r0 + V::splat(a[1]) * r1) + V::splat(a[2]) * r2;
+}
+
+// (a[0] * r0 + a[1] * r1) + (a[2] * r2 + a[3] * r3): the products' row 3, which combines all four rows.
+template <typename V>
+V combine4(const float* a, const V& r0, const V& r1, const V& r2, const V& r3) {
+    return (V::splat(a[0]) * r0 + V::splat(a[1]) * r1) + (V::splat(a[2]) * r2 + V::splat(a[3]) * r3);
 }
 
 // Rows 0-2 of `m` replaced by combine(a[i], rows 0-2), all three computed from the old rows before any is stored.
 void apply_3x3(Matrix& m, const float a[3][3]) {
-    const Float4 r0 = row(m, 0), r1 = row(m, 1), r2 = row(m, 2);
-    const Float4 n0 = combine(a[0], r0, r1, r2), n1 = combine(a[1], r0, r1, r2), n2 = combine(a[2], r0, r1, r2);
-    set_row(m, 0, n0);
-    set_row(m, 1, n1);
-    set_row(m, 2, n2);
+    const Float4Unchecked r0 = row<Float4Unchecked>(m, 0), r1 = row<Float4Unchecked>(m, 1),
+                          r2 = row<Float4Unchecked>(m, 2);
+    const Float4Unchecked n0 = combine(a[0], r0, r1, r2), n1 = combine(a[1], r0, r1, r2),
+                          n2 = combine(a[2], r0, r1, r2);
+    if (!n0.has_nan() && !n1.has_nan() && !n2.has_nan()) {
+        set_row(m, 0, n0);
+        set_row(m, 1, n1);
+        set_row(m, 2, n2);
+        return;
+    }
+    const Float4 e0 = row(m, 0), e1 = row(m, 1), e2 = row(m, 2);   // not yet stored to
+    const Float4 exact0 = combine(a[0], e0, e1, e2), exact1 = combine(a[1], e0, e1, e2), exact2 = combine(a[2], e0, e1, e2);
+    set_row(m, 0, exact0);
+    set_row(m, 1, exact1);
+    set_row(m, 2, exact2);
+}
+
+// Rows P and Q of `m` turned by the angle (cos, sin): row P becomes cos * row_P + sin * row_Q and row Q becomes
+// cos * row_Q - sin * row_P, both from the old rows (MULPS by the cosine first, then ADDPS or SUBPS of the sine's).
+template <typename V>
+struct TurnedRows {
+    V p, q;
+};
+
+template <typename V, int P, int Q>
+TurnedRows<V> turned_rows(const Matrix& m, float cos, float sin) {
+    const V c = V::splat(cos), s = V::splat(sin);
+    return {c * row<V>(m, P) + s * row<V>(m, Q), c * row<V>(m, Q) - s * row<V>(m, P)};
+}
+
+// The rotation by a binary angle in the plane of rows P and Q. An angle of 0 returns at once (TEST ECX,ECX; JE).
+template <int P, int Q>
+void turn(int32_t angle) {
+    if (angle == 0) return;
+    const AngleEntry& e = angle_entry(angle);
+    Matrix& m = current();
+    const TurnedRows<Float4Unchecked> fast = turned_rows<Float4Unchecked, P, Q>(m, e.cos, e.sin);
+    if (!fast.p.has_nan() && !fast.q.has_nan()) {
+        set_row(m, P, fast.p);
+        set_row(m, Q, fast.q);
+        return;
+    }
+    const TurnedRows<Float4> exact = turned_rows<Float4, P, Q>(m, e.cos, e.sin);
+    set_row(m, P, exact.p);
+    set_row(m, Q, exact.q);
+}
+
+// Row r (0, 1 or 2) of a product: combine(a, r0, r1, r2) stored to row r of `m`. The coefficients `a` are read here,
+// after the rows before r were stored and before row r is, which is the original's order; a NaN computes the row
+// again from the same coefficients and rows.
+void store_product_row(Matrix& m, int r, const float* a, const Float4Unchecked& r0, const Float4Unchecked& r1,
+                       const Float4Unchecked& r2) {
+    const Float4Unchecked fast = combine(a, r0, r1, r2);
+    if (!fast.has_nan())
+        set_row(m, r, fast);
+    else
+        set_row(m, r, combine(a, r0.checked(), r1.checked(), r2.checked()));
+}
+
+// Row 3 of a product: combine4(a, r0, r1, r2, r3) stored to row 3 of `m`, the same way.
+void store_product_row3(Matrix& m, const float* a, const Float4Unchecked& r0, const Float4Unchecked& r1,
+                        const Float4Unchecked& r2, const Float4Unchecked& r3) {
+    const Float4Unchecked fast = combine4(a, r0, r1, r2, r3);
+    if (!fast.has_nan())
+        set_row(m, 3, fast);
+    else
+        set_row(m, 3, combine4(a, r0.checked(), r1.checked(), r2.checked(), r3.checked()));
 }
 
 Matrix& scratch_matrix() {
@@ -47,39 +121,21 @@ Matrix& scratch_matrix() {
 
 }  // namespace
 
-// 0x001BB2E0, 0x001BB330, 0x001BB380 (fastcall, the angle in ECX): rotations about X, Y and Z. An angle of 0 returns
-// at once (TEST ECX,ECX; JE). Both new rows are computed from the old ones before either is stored.
+// 0x001BB2E0, 0x001BB330, 0x001BB380 (fastcall, the angle in ECX): rotations about X, Y and Z. Both new rows are
+// computed from the old ones before either is stored.
+//   X: row1 = c * row1 + s * row2,  row2 = c * row2 - s * row1
+//   Y: row2 = c * row2 + s * row0,  row0 = c * row0 - s * row2
+//   Z: row0 = c * row0 + s * row1,  row1 = c * row1 - s * row0
 void rotate_x(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r1 = c * row(m, 1) + s * row(m, 2);
-    const Float4 r2 = c * row(m, 2) - s * row(m, 1);
-    set_row(m, 1, r1);
-    set_row(m, 2, r2);
+    turn<1, 2>(angle);
 }
 
 void rotate_y(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r0 = c * row(m, 0) - s * row(m, 2);
-    const Float4 r2 = c * row(m, 2) + s * row(m, 0);
-    set_row(m, 0, r0);
-    set_row(m, 2, r2);
+    turn<2, 0>(angle);
 }
 
 void rotate_z(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r0 = c * row(m, 0) + s * row(m, 1);
-    const Float4 r1 = c * row(m, 1) - s * row(m, 0);
-    set_row(m, 0, r0);
-    set_row(m, 1, r1);
+    turn<0, 1>(angle);
 }
 
 // 0x001BAC50 (fastcall, ECX: three angles): Z by angles[2], then Y by angles[1], then X by angles[0].
@@ -162,24 +218,20 @@ void rotate_quaternion(const Quaternion* q) {
 // matters only when m overlaps the current matrix at an offset (then a stored row can be read back as part of m).
 void multiply_left(const Matrix* left) {
     Matrix& m = current();
-    const Float4 c0 = row(m, 0), c1 = row(m, 1), c2 = row(m, 2), c3 = row(m, 3);
-    for (int i = 0; i < 3; ++i) set_row(m, i, combine(left->m[i], c0, c1, c2));
-    const float* a = left->m[3];
-    const Float4 first = Float4::splat(a[0]) * c0 + Float4::splat(a[1]) * c1;
-    const Float4 second = Float4::splat(a[2]) * c2 + Float4::splat(a[3]) * c3;
-    set_row(m, 3, first + second);
+    const Float4Unchecked c0 = row<Float4Unchecked>(m, 0), c1 = row<Float4Unchecked>(m, 1),
+                          c2 = row<Float4Unchecked>(m, 2), c3 = row<Float4Unchecked>(m, 3);
+    for (int i = 0; i < 3; ++i) store_product_row(m, i, left->m[i], c0, c1, c2);
+    store_product_row3(m, left->m[3], c0, c1, c2, c3);
 }
 
 // 0x001BAE90 (fastcall, ECX): current = current * m, the same affine product the other way round. All of m is read
 // first (MOVUPS, any alignment); the current matrix's row i is read just before it is stored.
 void multiply_right(const Matrix* right) {
-    const Float4 m0 = row(*right, 0), m1 = row(*right, 1), m2 = row(*right, 2), m3 = row(*right, 3);
+    const Float4Unchecked m0 = row<Float4Unchecked>(*right, 0), m1 = row<Float4Unchecked>(*right, 1),
+                          m2 = row<Float4Unchecked>(*right, 2), m3 = row<Float4Unchecked>(*right, 3);
     Matrix& m = current();
-    for (int i = 0; i < 3; ++i) set_row(m, i, combine(m.m[i], m0, m1, m2));
-    const float* a = m.m[3];
-    const Float4 first = Float4::splat(a[0]) * m0 + Float4::splat(a[1]) * m1;
-    const Float4 second = Float4::splat(a[2]) * m2 + Float4::splat(a[3]) * m3;
-    set_row(m, 3, first + second);
+    for (int i = 0; i < 3; ++i) store_product_row(m, i, m.m[i], m0, m1, m2);
+    store_product_row3(m, m.m[3], m0, m1, m2, m3);
 }
 
 }  // namespace game::matrix

@@ -13,20 +13,33 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 
 The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
 
-On the Vita's scalar VFP backend, `transform_points` performs the original
-multiply/add tree directly and checks the final four lanes for NaNs. A NaN
-result is recomputed with the strict SSE-compatible helper before storing, so
-payload priority and invalid-result bits are preserved (M15-D13). Matrix rows
-remain live between points, and descriptor fields are captured before the loop
-so overlapping output keeps the original order. The SSE and NEON paths retain
-their existing vector implementation. Permanent batch regressions live in
-`tests/game/test_matrix_batch.cpp`. Only the scalar `Float4` takes this branch (SSE
-and NEON take the vector one), so `scripts/portable_check.sh` also builds and runs
-the game tests with `-DJSRF_FLOAT4_SCALAR` (its `linux-gcc-scalar` pass); that pass
-is what runs the file against the scalar tree. Actual ARM qualification and repeated JSRF
-CPU measurements are recorded in the
-[promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md)
-and [optimization guide](../../../docs/optimizations.md).
+### The fast path (spec M18-D8)
+
+The functions that compute rows (`translate`, `translate_by`, `translate_back_by`, `translate_x`/`_y`/`_z`, the
+scales, `transform_point`, `transform_vector`, `transform_points`, `rotate_x`/`_y`/`_z` and so `rotate_xyz`, the 3x3
+step of `rotate_axis` and `rotate_quaternion`, `multiply_left` and `multiply_right`) compute with `Float4Unchecked`:
+the hardware's IEEE arithmetic with no NaN rule after each operation. They test the lanes they store for NaN once,
+and only a NaN computes the same expression again with `Float4`, whose SSE rule (M15-D13) then decides the NaN's bits.
+Addition, subtraction and multiplication return NaN whenever an operand is NaN, so a result that is not NaN had no NaN
+on its way and equals the per-operation result bit for bit; `game/include/game/float4.h` gives the argument and its
+conditions (the recomputation reads the same inputs: nothing is stored in between, and a product row's coefficients
+are read after the rows before it are stored, as the original reads them). Each expression is a template on the vector
+type, written once for both paths.
+
+On the Vita's VFP this removes the register transfer, compare and branch that followed every multiply and add (24 in a
+point transform; now 3 or 4 a stored row) and keeps the rows in floating-point registers. GCC's ARMv7 SLP vectorizer is
+turned off for `transform.cpp` and `rotate.cpp` (`game/CMakeLists.txt`), which would otherwise store each row through
+the stack. `transform_points`' scalar branch (M16) was the first function done this way; it is now the same code as
+the others. The [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md) and
+[optimization guide](../../../docs/optimizations.md) record that branch's ARM qualification and JSRF CPU measurements.
+
+`tests/game/test_matrix_fast_path.cpp` runs every one of these functions over matrices and inputs drawn from ordinary
+floats and special values (NaNs of both signs with payloads, quiet and signalling, infinities whose sums and products
+are invalid, signed zeros, denormals, values whose products underflow or overflow) and compares every stored bit with
+the original's expression evaluated one operation at a time with `Float4` and with `Float4Scalar`. On the PC the
+hardware's NaN choices mostly agree with SSE's; on ARM they do not (a positive default NaN for invalid operations), so
+the portable check's `armv7-qemu` pass, the tests on an emulated Cortex-A9, is where a missing recomputation fails.
+Batch regressions (aliasing and order) stay in `tests/game/test_matrix_batch.cpp`.
 
 ## Decompiled later
 

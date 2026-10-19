@@ -11,9 +11,13 @@
 #   2b. GCC for x86-64-v3, when the CPU has FMA: the compiler could then contract a * b + c into one fused
 #      multiply-add, so the tests show that the build forbids it (spec M9-D6 a).
 #   2c. GCC with JSRF_FLOAT4_SCALAR: the Vita builds the game with the scalar Float4 (ARMv7 without
-#      JSRF_FLOAT4_ARMV7_NEON, spec M9-D5), and game/src/matrix/transform.cpp's transform_points has a scalar branch
-#      only that build takes, so this pass runs the game tests on the scalar backend.
+#      JSRF_FLOAT4_ARMV7_NEON, spec M9-D5), and its Float4Unchecked (the matrix fast path, spec M18-D8) is plain float
+#      arithmetic only that backend has, so this pass runs the game tests on the scalar backend.
 #   3. ARMv7: compile the libraries with VitaSDK's GCC (cmake/toolchains/armv7-gcc.cmake), when it is installed.
+#   3b. ARMv7 Linux on the Vita's core: build with Ubuntu's arm-linux-gnueabihf GCC and run the tests under
+#      qemu-arm -cpu cortex-a9 (cmake/toolchains/armv7-linux-gnueabihf.cmake), Float4 on VFP as the Vita runs it, when
+#      both are installed. ARM's own NaN results (a positive default NaN for invalid operations) differ from SSE's, so
+#      this is where a missing NaN rule shows.
 #   4. AArch64: build and run under qemu-aarch64 when the cross compiler and the emulator are installed; compile only
 #      when just the compiler is; otherwise say how to install them.
 # Build trees go to $JSRF_PORTABLE_BUILD (default ~/.cache/jsrf-portable), outside the repository.
@@ -80,6 +84,12 @@ if [ -x "$vitasdk/bin/arm-vita-eabi-g++" ]; then
     build_only armv7 --toolchain "$repo/cmake/toolchains/armv7-gcc.cmake"
 else
     step "armv7 skipped: no arm-vita-eabi-g++ under $vitasdk"
+fi
+
+if command -v arm-linux-gnueabihf-g++ > /dev/null && command -v qemu-arm > /dev/null; then
+    build_and_test armv7-qemu --toolchain "$repo/cmake/toolchains/armv7-linux-gnueabihf.cmake"
+else
+    step "armv7-qemu skipped: no arm-linux-gnueabihf-g++ or qemu-arm (apt install g++-arm-linux-gnueabihf qemu-user to add it)"
 fi
 
 if command -v aarch64-linux-gnu-g++ > /dev/null; then
