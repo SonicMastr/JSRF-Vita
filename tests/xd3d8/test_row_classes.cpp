@@ -1,5 +1,5 @@
-// Spec M18-D4.1: every xd3d8 row is classed as front only (it never sends the back a packet), front plus packet (it may),
-// or exempt from the entry check. The classes are checked by what the rows do, not restated:
+// Spec M18-D4.1: every xd3d8 row is classed as front only (it never sends the back a packet), front plus packet (it
+// may), or exempt from the entry check. The classes are checked by what the rows do, not restated:
 //   - each front-only row is called in a world where a packet would be one step away: a frame open, a texture the game
 //     released still bound at stage 0, a vertex buffer and an index buffer bound and released, so that dropping D3D's
 //     reference would destroy them; it must send no packet;
@@ -152,10 +152,12 @@ std::vector<Driver> front_only_drivers(FrontOnlyWorld& w) {
          [&w] { D3DSurface* s = nullptr; D3DTexture_GetSurfaceLevel(gp(w.texture), 0, out(s)); }},
         {"D3DTexture_LockRect", nullptr,
          [&w] { D3DLOCKED_RECT r{}; D3DTexture_LockRect(gp(w.texture), 0, g(&r), nullptr, 0); }},
-        {"D3DSurface_LockRect", nullptr, [&w] { D3DLOCKED_RECT r{}; D3DSurface_LockRect(gp(w.level), g(&r), nullptr, 0); }},
+        {"D3DSurface_LockRect", nullptr,
+         [&w] { D3DLOCKED_RECT r{}; D3DSurface_LockRect(gp(w.level), g(&r), nullptr, 0); }},
         {"D3DVolumeTexture_LockBox", nullptr,
          [&w] { D3DLOCKED_BOX b{}; D3DVolumeTexture_LockBox(gp(w.volume), 0, g(&b), 0, 0); }},
-        {"D3DVertexBuffer_Lock", nullptr, [&w] { BYTE* p = nullptr; D3DVertexBuffer_Lock(gp(w.free_vb), 0, 0, out(p), 0); }},
+        {"D3DVertexBuffer_Lock", nullptr,
+         [&w] { BYTE* p = nullptr; D3DVertexBuffer_Lock(gp(w.free_vb), 0, 0, out(p), 0); }},
         {"D3DSurface_GetDesc", nullptr, [&w] { D3DSURFACE_DESC d{}; D3DSurface_GetDesc(gp(w.level), g(&d)); }},
         {"Get2DSurfaceDesc", nullptr,
          [&w] {
@@ -263,7 +265,8 @@ std::vector<Driver> packet_drivers(PacketWorld& w) {
          [] { D3DDevice_DrawVerticesUP(5, 3, g_as<BYTE>(kQuad), sizeof(ColorVertex)); }},
         {"D3DDevice_DrawIndexedVerticesUP", nullptr,
          [] {
-             D3DDevice_DrawIndexedVerticesUP(5, 6, g_as<uint16_t>(kQuadIndices), g_as<BYTE>(kQuad), sizeof(ColorVertex));
+             D3DDevice_DrawIndexedVerticesUP(5, 6, g_as<uint16_t>(kQuadIndices), g_as<BYTE>(kQuad),
+                                             sizeof(ColorVertex));
          }},
         {"D3DDevice_End",
          [] {

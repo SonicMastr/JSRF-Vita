@@ -3,7 +3,8 @@
 // thread's CPUs cannot change once it runs (M18 facts §7, MH3's finding). Spec M18-D5's layout pins the game thread,
 // the render thread and the DPC thread to one CPU each and puts the others in the common queue, so xplat creates those
 // threads itself. VitaSDK psp2/kernel/threadmgr/thread.h:
-//   sceKernelCreateThread(name, entry, initPriority, stackSize, attr, cpuAffinityMask, option): a UID or an error (< 0);
+//   sceKernelCreateThread(name, entry, initPriority, stackSize, attr, cpuAffinityMask, option): a UID, or an error
+//   (< 0);
 //   sceKernelStartThread(uid, arglen, argp) copies arglen bytes of argp to the new thread's stack and passes the copy;
 //   sceKernelWaitThreadEnd(uid, &status, timeout) and sceKernelDeleteThread(uid) end a joined thread;
 //   sceKernelExitDeleteThread(status) ends and deletes the calling thread (a detached thread's end);
