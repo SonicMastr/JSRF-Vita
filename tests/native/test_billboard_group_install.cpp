@@ -315,10 +315,16 @@ namespace {
 // predicted 0x000C2FE0 as the bodies themselves, every other indirect call through call_indirect.
 std::set<uint32_t> g_exercised;
 struct ReferenceCalls {
-    template <uint32_t Target, uint32_t Return>
-    static void direct(Cpu& c) {
-        c.esp -= 4;
-        store32(c.esp, Return);
+    template <uint32_t Target, class Registers>
+    static void helper(Registers& r, Cpu& c) {
+        c.eax = r.eax; c.ecx = r.ecx; c.edx = r.edx; c.ebx = r.ebx; c.esp = r.esp; c.ebp = r.ebp; c.esi = r.esi;
+        c.edi = r.edi;
+        call<Target>(c);
+        r.eax = c.eax; r.ecx = c.ecx; r.edx = c.edx; r.ebx = c.ebx; r.esp = c.esp; r.ebp = c.ebp; r.esi = c.esi;
+        r.edi = c.edi;
+    }
+    template <uint32_t Target>
+    static void call(Cpu& c) {
         g_exercised.insert(Target);
         if (Target == kLevel) {
             level<ReferenceCalls>(c);
@@ -328,7 +334,7 @@ struct ReferenceCalls {
         REQUIRE(it != kRows.end());
         native::run_game_row(c, it->entry, it->shape);
     }
-    static void indirect_entry(Cpu& c, uint32_t target) {
+    static void indirect(Cpu& c, uint32_t target) {
         g_exercised.insert(target);
         if (target == kDrawChild) {
             draw_child<ReferenceCalls>(c);

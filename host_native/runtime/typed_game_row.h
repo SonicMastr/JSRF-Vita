@@ -99,9 +99,17 @@ struct Direct<F, C> {
         return F(argument<I>(ecx, edx, words)...);
     }
 
-    JSRF_BRIDGE_INLINE static void run(game::recomp::Cpu& cpu) {
-        const uint32_t entry_sp = cpu.esp;
-        const uint32_t eax = cpu.eax, ecx = cpu.ecx, edx = cpu.edx;
+    JSRF_BRIDGE_INLINE static void run(game::recomp::Cpu& cpu) { run_on(cpu, cpu); }
+
+    // The body over a register view `r`: the Cpu itself, or a native body's registers in locals (any object with the
+    // fields eax, ecx, edx, esp, ebp, esi and edi; billboard_group.h), which the bridge reads and writes in place of
+    // the Cpu's. ST0 and returns_float go to the Cpu either way. With a view other than the Cpu, the Cpu's general
+    // registers are stale while the function runs, so the function must call no guest code (the six helpers of the
+    // billboard group are pure matrix and math functions).
+    template <class Registers>
+    JSRF_BRIDGE_INLINE static void run_on(Registers& r, game::recomp::Cpu& cpu) {
+        const uint32_t entry_sp = r.esp;
+        const uint32_t eax = r.eax, ecx = r.ecx, edx = r.edx;
         const uintptr_t base = xmem::base();
         // The stack arguments, above the caller's return address; the block ends below it, so writing the block cannot
         // change them.
@@ -113,16 +121,16 @@ struct Direct<F, C> {
         store(base, block + 0, 0);   // the save area's EDX and EAX: 0, as the switch writes them (run_game_row)
         store(base, block + 4, ecx);
         store(base, block + 8, 0);
-        store(base, block + 12, cpu.edi);
-        store(base, block + 16, cpu.esi);
-        store(base, block + 20, cpu.ebp);
+        store(base, block + 12, r.edi);
+        store(base, block + 16, r.esi);
+        store(base, block + 20, r.ebp);
         store(base, block + 24, 0);
         store(base, block + 28, 0);
         for (uint32_t i = 0; i < kArgumentWords; ++i) store(base, block + kCopies + 4 * i, words[i]);
         store(base, block + kKept, edx);
         store(base, block + kKept + 4, ecx);
         if constexpr (!kShape.result_in_eax) store(base, block + kKept + 8, eax);
-        cpu.esp = block;
+        r.esp = block;
         // The result where the adapter puts it (adapter.h store_result): EAX, EDX:EAX, or ST0 with returns_float.
         xkrnl::GuestFrame frame;
         frame.eax = eax;
@@ -136,10 +144,10 @@ struct Direct<F, C> {
         // frame), and through store32, which reads the base and the observer as they are now, as run_game_row does.
         if constexpr (kShape.callee_pops && kArgumentBytes != 0)
             game::recomp::store32(block + 28 + kArgumentBytes, 0);
-        cpu.eax = kShape.result_in_eax ? frame.eax : eax;
-        cpu.ecx = ecx;
-        cpu.edx = kShape.result_in_edx ? frame.edx : edx;
-        cpu.esp = entry_sp + 4 + kShape.popped();
+        r.eax = kShape.result_in_eax ? frame.eax : eax;
+        r.ecx = ecx;
+        r.edx = kShape.result_in_edx ? frame.edx : edx;
+        r.esp = entry_sp + 4 + kShape.popped();
         if (frame.returns_float) cpu.st0 = frame.st0;
         cpu.returns_float = frame.returns_float;
     }
@@ -165,6 +173,16 @@ void run_typed_game_row(game::recomp::Cpu& cpu) {
 template <auto F, xkrnl::CallConv C>
 void run_unobserved_typed_game_row(game::recomp::Cpu& cpu) {
     typed_game_row_detail::Direct<F, C>::run(cpu);
+}
+
+// run_unobserved_typed_game_row on a native body's registers in locals (billboard_group.h): the bridge reads and
+// writes the general registers in `r` in place of the Cpu's and leaves what run_unobserved_typed_game_row leaves in
+// them, the guest stack and the Cpu's ST0 and returns_float; the Cpu's own general registers stay as they were. So the
+// body need not write its registers to the Cpu and read them back around the call. Preconditions: those of
+// run_unobserved_typed_game_row, and a function that calls no guest code (it would see the Cpu's stale registers).
+template <auto F, xkrnl::CallConv C, class Registers>
+JSRF_BRIDGE_INLINE void run_unobserved_typed_game_row_on(Registers& r, game::recomp::Cpu& cpu) {
+    typed_game_row_detail::Direct<F, C>::run_on(r, cpu);
 }
 
 }  // namespace native

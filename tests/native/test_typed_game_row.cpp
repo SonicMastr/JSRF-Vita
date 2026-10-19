@@ -284,7 +284,12 @@ struct Call {
     uint32_t stack[2];   // the stack arguments' dwords, at ESP + 4 and + 8
 };
 
-enum class Bridge { Generic, Typed, Unobserved };
+enum class Bridge { Generic, Typed, Unobserved, OnRegisters };
+
+// A native body's registers in locals (host_native/runtime/billboard_group.h): the general registers only.
+struct RegisterView {
+    uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
+};
 
 game::recomp::Cpu helper_entry(const Call& call) {
     game::recomp::Cpu c{};
@@ -311,8 +316,17 @@ std::pair<game::recomp::Cpu, std::vector<uint8_t>> call_with(Bridge bridge, cons
         native::run_game_row(c, xkrnl::portable_adapter<F, C>(), xkrnl::portable_call_shape<F, C>());
     else if (bridge == Bridge::Typed)
         native::run_typed_game_row<F, C>(c);
-    else
+    else if (bridge == Bridge::Unobserved)
         native::run_unobserved_typed_game_row<F, C>(c);
+    else {
+        // The view starts with the Cpu's registers and the Cpu's own fields are then spoiled: the bridge must read and
+        // write the general registers through the view only. The view is written back afterwards.
+        RegisterView r{c.eax, c.ecx, c.edx, c.ebx, c.esp, c.ebp, c.esi, c.edi};
+        c.eax = c.ecx = c.edx = c.ebx = c.esp = c.ebp = c.esi = c.edi = 0x5A5A5A5A;
+        native::run_unobserved_typed_game_row_on<F, C>(r, c);
+        c.eax = r.eax; c.ecx = r.ecx; c.edx = r.edx; c.ebx = r.ebx;
+        c.esp = r.esp; c.ebp = r.ebp; c.esi = r.esi; c.edi = r.edi;
+    }
     xmem::set_base(previous);
     return {c, bytes};
 }
@@ -322,16 +336,20 @@ void compare_bridges(const Call& call) {
     const auto generic = call_with<F, C>(Bridge::Generic, call);
     const auto typed = call_with<F, C>(Bridge::Typed, call);
     const auto unobserved = call_with<F, C>(Bridge::Unobserved, call);
+    const auto on_registers = call_with<F, C>(Bridge::OnRegisters, call);
     CHECK(std::memcmp(&typed.first, &generic.first, sizeof(game::recomp::Cpu)) == 0);
     CHECK(std::memcmp(&unobserved.first, &generic.first, sizeof(game::recomp::Cpu)) == 0);
+    CHECK(std::memcmp(&on_registers.first, &generic.first, sizeof(game::recomp::Cpu)) == 0);
     CHECK(typed.second == generic.second);
     CHECK(unobserved.second == generic.second);
+    CHECK(on_registers.second == generic.second);
 }
 
 uint32_t float_bits(float f) { return game::recomp::bits_of(f); }
 }  // namespace
 
-TEST_CASE("unobserved typed game rows leave what both other bridges leave, for each attachment helper") {
+TEST_CASE("unobserved typed game rows, on the Cpu or on a body's registers, leave what both other bridges leave, "
+          "for each attachment and billboard group helper") {
     using xkrnl::CallConv;
     namespace m = game::math;
     namespace x = game::matrix;
@@ -365,6 +383,10 @@ TEST_CASE("unobserved typed game rows leave what both other bridges leave, for e
     compare_bridges<&x::transform_point, CallConv::Fastcall>({v1, v1, {0, 0}});
     compare_bridges<&x::transform_vector, CallConv::Fastcall>({v0, v2, {0, 0}});
     compare_bridges<&x::rotate_axis, CallConv::Fastcall>({v7, 0, {0, 0}});
+    // The billboard group's other two (plan Task T6.2): an angle in ECX, and a float whose result is ST0.
+    compare_bridges<&x::rotate_y, CallConv::Fastcall>({0x00009234, 0, {0, 0}});
+    compare_bridges<&m::absolute, CallConv::Cdecl>({0, 0, {float_bits(-7.75f), 0}});
+    compare_bridges<&m::absolute, CallConv::Cdecl>({0, 0, {0x7FC00001u, 0}});
 }
 
 TEST_CASE("unobserved typed game rows: the comparison sees a missing argument-copy zero") {

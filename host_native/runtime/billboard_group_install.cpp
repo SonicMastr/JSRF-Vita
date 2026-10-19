@@ -10,7 +10,6 @@
 #include "matrix/matrix.h"
 
 #include <cstddef>
-#include <cstring>
 
 namespace native {
 namespace {
@@ -58,37 +57,32 @@ Function* g_level_slot = nullptr;
 void native_level(Cpu& c);
 void native_draw_child(Cpu& c);
 
-// The return address of a CALL, with no observer to call (the installer requires none).
-void push_return(Cpu& c, uint32_t address) {
-    c.esp -= 4;
-    std::memcpy(xmem::host<uint8_t>(c.esp), &address, sizeof address);
-}
-
+// The bodies call these with the return address pushed (billboard_group.h).
 struct Calls {
-    template <uint32_t Target, uint32_t Return>
-    static void direct(Cpu& c) {
-        push_return(c, Return);
-        if constexpr (Target == group::kLevel) {
-            // 0x000C3000's CALL through 0x000C29C0's slot, read now, after the return address is pushed (the
-            // generated direct-call macro's order): this install's body when the slot still holds it, else whatever
-            // it holds.
-            const Function level = *g_level_slot;
-            if (level == &native_level)
-                group::level<Calls>(c);
-            else
-                level(c);
-        } else {
-            // A helper row: its typed bridge, which leaves the guest stack and registers as the hybrid host's
-            // register-keeping entry does (spec M14-D10).
-            using H = Helper<Target>;
-            run_unobserved_typed_game_row<H::entry, H::callconv>(c);
-        }
+    // A helper row on the body's registers: its typed bridge, which leaves the guest stack and the registers as the
+    // hybrid host's register-keeping entry does (spec M14-D10), without a round trip through the Cpu.
+    template <uint32_t Target, class Registers>
+    static void helper(Registers& r, Cpu& c) {
+        using H = Helper<Target>;
+        run_unobserved_typed_game_row_on<H::entry, H::callconv>(r, c);
     }
-    // An indirect CALL, its return address pushed. call_indirect runs the function in the target's dispatch slot (or
-    // a host function); for 0x000C2FE0, the children's +0x30 method (466 calls a tick in heavy and 816 in the stage,
-    // all of them; plan Task T6.2), reading that slot here runs the same function without call_indirect's lookup,
-    // and this install's body inline when the slot still holds it.
-    static void indirect_entry(Cpu& c, uint32_t target) {
+    // 0x000C3000's CALL through 0x000C29C0's slot, read now, after the return address is pushed (the generated
+    // direct-call macro's order), with the registers in the Cpu: this install's body when the slot still holds it,
+    // else whatever it holds.
+    template <uint32_t Target>
+    static void call(Cpu& c) {
+        static_assert(Target == group::kLevel, "the bodies call only 0x000C29C0 this way");
+        const Function level = *g_level_slot;
+        if (level == &native_level)
+            group::level<Calls>(c);
+        else
+            level(c);
+    }
+    // An indirect CALL. call_indirect runs the function in the target's dispatch slot (or a host function); for
+    // 0x000C2FE0, the children's +0x30 method (466 calls a tick in heavy and 816 in the stage, all of them; plan Task
+    // T6.2), reading that slot here runs the same function without call_indirect's lookup, and this install's body
+    // inline when the slot still holds it.
+    static void indirect(Cpu& c, uint32_t target) {
         if (target == group::kDrawChild) {
             const Function child = *g_child_slot;
             if (child == &native_draw_child)

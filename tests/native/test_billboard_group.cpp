@@ -90,11 +90,19 @@ void clobber(Cpu& c) {
     c.edx = 0xD0000000u | g_clobber;
 }
 
+// The bodies call it with the return address pushed. helper<> gets the body's registers, which it writes to the Cpu,
+// runs the Cpu fake on and reads back, as the generic bridge's view of a helper call.
 struct FakeCalls {
-    template <uint32_t Target, uint32_t Return>
-    static void direct(Cpu& c) {
-        c.esp -= 4;
-        store32(c.esp, Return);
+    template <uint32_t Target, class Registers>
+    static void helper(Registers& r, Cpu& c) {
+        c.eax = r.eax; c.ecx = r.ecx; c.edx = r.edx; c.ebx = r.ebx; c.esp = r.esp; c.ebp = r.ebp; c.esi = r.esi;
+        c.edi = r.edi;
+        call<Target>(c);
+        r.eax = c.eax; r.ecx = c.ecx; r.edx = c.edx; r.ebx = c.ebx; r.esp = c.esp; r.ebp = c.ebp; r.esi = c.esi;
+        r.edi = c.edi;
+    }
+    template <uint32_t Target>
+    static void call(Cpu& c) {
         if (Target == kLevel && g_behaviour.real_level) {
             level<FakeCalls>(c);
             return;
@@ -120,7 +128,7 @@ struct FakeCalls {
         }
         c.esp += 4;
     }
-    static void indirect_entry(Cpu& c, uint32_t target) {
+    static void indirect(Cpu& c, uint32_t target) {
         if (target == kDrawChild && g_behaviour.real_child) {
             draw_child<FakeCalls>(c);
             return;
