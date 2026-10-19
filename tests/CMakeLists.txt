@@ -17,7 +17,7 @@ set(JSRF_GAME_TESTS
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
   game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
-  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
+  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp game/test_collision_tree.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp game/test_recomp_dispatch.cpp)

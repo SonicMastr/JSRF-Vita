@@ -3,6 +3,7 @@
 #include "rows/rows.h"
 
 #include "collision/collision.h"
+#include "footprints.h"
 #include "footprints_support.h"
 
 namespace game::rows {

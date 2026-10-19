@@ -8,8 +8,9 @@ JSRF_ROW(FASTCALL, 0x00011000, task::destroy, "8B512C85D28B", footprints::task_d
 JSRF_ROW(THISCALL, 0x00011B60, task::append_sibling, "8B4424048B5030", footprints::sibling_appended, nullptr)
 JSRF_ROW(THISCALL, 0x00012020, task::attach, "568BF18B4C24", footprints::task_attached, nullptr)
 // Killing (kill.cpp). Neither reads ECX, so both bind as stdcall: the callee pops its one argument either way.
+// kill_list first differs from collision::move_tree at its twelfth byte (JE +0x40, or +0x44).
 JSRF_ROW(STDCALL, 0x00011BE0, task::kill, "568B7424088B", footprints::task_killed, nullptr)
-JSRF_ROW(STDCALL, 0x00011C20, task::kill_list, "568B74240885F657", nullptr, kTaskSubtree)
+JSRF_ROW(STDCALL, 0x00011C20, task::kill_list, "568B74240885F6578BF97440", nullptr, kTaskSubtree)
 // The manager (manager.cpp). 0x00012870, 0x00012890 and 0x000128C0 share their first 7 bytes
 // (MOV EAX,[ESP+4]; TEST EAX,EAX; JL) and first differ at the JL's displacement.
 JSRF_ROW(THISCALL, 0x000127C0, task::set_value,

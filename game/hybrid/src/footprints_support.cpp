@@ -1,11 +1,14 @@
 #include "footprints_support.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <vector>
 
 #include "collision/collision.h"
 #include "footprints.h"
 #include "game/global.h"
+#include "matrix/matrix.h"
 #include "task/task.h"
 
 namespace game::footprints {
@@ -161,6 +164,132 @@ void collision_entry_added(const FootprintCall& call, Footprint& out) {
     if (call.stack_count < 1) return;
     out.add(call.stack[0], sizeof(collision::Entry));
     out.add(xmem::host<collision::World>(call.ecx)->first_list_last_link, 4);
+}
+
+namespace {
+
+// A run of guest bytes [start, end), 64-bit so a run that would wrap past 4 GB can be refused.
+struct Span {
+    uint64_t start = 0, end = 0;
+};
+
+// The spans in at most `regions` regions (at least 1): sorted, overlapping or touching spans joined, then cut at the
+// `regions - 1` widest gaps, each run one region from its first start to its last end. The bytes between the spans of a
+// run are added too, which only adds memory the call leaves alone; cutting at the widest gaps keeps out the distance
+// between two heaps (clustered_regions in footprints.cpp does the same for addresses of one size).
+void clustered_spans(std::vector<Span> spans, uint32_t regions, Footprint& out) {
+    if (spans.empty()) return;
+    std::sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.start < b.start; });
+    std::vector<Span> joined;
+    for (const Span& s : spans) {
+        if (!joined.empty() && s.start <= joined.back().end) joined.back().end = std::max(joined.back().end, s.end);
+        else joined.push_back(s);
+    }
+    std::vector<size_t> gaps(joined.size() - 1);   // gap i lies between joined[i] and joined[i + 1]
+    for (size_t i = 0; i < gaps.size(); ++i) gaps[i] = i;
+    std::stable_sort(gaps.begin(), gaps.end(), [&](size_t a, size_t b) {
+        return joined[a + 1].start - joined[a].end > joined[b + 1].start - joined[b].end;
+    });
+    gaps.resize(std::min<size_t>(gaps.size(), regions - 1));
+    std::sort(gaps.begin(), gaps.end());
+    size_t first = 0;
+    for (size_t cut : gaps) {
+        out.add(uint32_t(joined[first].start), uint32_t(joined[cut].end - joined[first].start));
+        first = cut + 1;
+    }
+    out.add(uint32_t(joined[first].start), uint32_t(joined.back().end - joined[first].start));
+}
+
+// The bytes 0x0001B3A0 writes in a set besides its points: the box and the buffer index.
+constexpr uint32_t kPointSetWritten = uint32_t(offsetof(collision::PointSet, buffer_index)) + 4;
+
+// Adds [start, start + size) to `spans`, or sets `overflowed` when it would wrap past 4 GB.
+void add_span(std::vector<Span>& spans, xmem::GuestAddr start, uint64_t size, bool& overflowed) {
+    if (size == 0) return;
+    if (uint64_t(start) + size > (uint64_t(1) << 32)) {
+        overflowed = true;
+        return;
+    }
+    spans.push_back(Span{start, uint64_t(start) + size});
+}
+
+// What a walk from one node reaches: the deepest level it pushes, and its point sets' bytes.
+struct TreeWalk {
+    static constexpr uint32_t kMaxDepth = 256;
+    static constexpr uint32_t kMaxNodes = 0x10000;
+    std::vector<Span> spans;
+    uint32_t depth = 0;
+    uint32_t nodes = 0;
+    bool overflowed = false;
+};
+
+// 0x0001D7B0's walk, reading the links as it does (the first child, then the next sibling) and each set's fields.
+void walk_tree(xmem::GuestAddr node, uint32_t depth, TreeWalk& walk) {
+    while (node != 0 && !walk.overflowed) {
+        if (++walk.nodes > TreeWalk::kMaxNodes || depth >= TreeWalk::kMaxDepth) {
+            walk.overflowed = true;
+            return;
+        }
+        walk.depth = std::max(walk.depth, depth + 1);
+        const collision::TreeNode& n = *xmem::host<collision::TreeNode>(node);
+        const xmem::GuestAddr set = n.points.address();
+        if (set != 0) {
+            const collision::PointSet& s = *xmem::host<collision::PointSet>(set);
+            add_span(walk.spans, set, kPointSetWritten, walk.overflowed);
+            for (const xmem::GuestPtr<Vector3>& buffer : s.buffers)
+                add_span(walk.spans, buffer.address(), uint64_t(s.count) * sizeof(Vector3), walk.overflowed);
+        }
+        walk_tree(n.first_child.address(), depth + 1, walk);
+        node = n.next_sibling.address();
+    }
+}
+
+// The footprint of a walk from `root`: the matrix stack's slots it pushes and the cell, then the sets' bytes.
+void tree_moved(xmem::GuestAddr root, Footprint& out) {
+    TreeWalk walk;
+    walk_tree(root, 0, walk);
+    if (walk.overflowed) {
+        out.overflowed = true;
+        return;
+    }
+    if (walk.depth > 0) {
+        const xmem::GuestAddr cell = global<xmem::GuestAddr>(matrix::kCurrentCellPointer);
+        const xmem::GuestAddr current = global<xmem::GuestAddr>(cell);
+        out.add(current + uint32_t(sizeof(matrix::Matrix)), walk.depth * uint32_t(sizeof(matrix::Matrix)));
+        out.add(cell, 4);
+    }
+    const uint32_t left = Footprint::kMaxRegions - out.count;
+    if (walk.spans.size() <= left) {
+        for (const Span& s : walk.spans) out.add(uint32_t(s.start), uint32_t(s.end - s.start));
+    } else {
+        clustered_spans(std::move(walk.spans), left == 0 ? 1 : left, out);
+    }
+}
+
+}  // namespace
+
+void collision_point_set_moved(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 1 || call.stack[0] == 0) return;
+    const xmem::GuestAddr set = call.stack[0];
+    const collision::PointSet& s = *xmem::host<collision::PointSet>(set);
+    out.add(set, kPointSetWritten);
+    // The buffer the flipped index selects (0x0001B3AC-0x0001B3B3, then MOV ECX,[ESI+ECX*4+0x20]).
+    const uint32_t index = (s.buffer_index - 1) & 1;
+    std::vector<Span> spans;
+    bool overflowed = false;
+    add_span(spans, s.buffers[index].address(), uint64_t(s.count) * sizeof(Vector3), overflowed);
+    if (overflowed) out.overflowed = true;
+    for (const Span& span : spans) out.add(uint32_t(span.start), uint32_t(span.end - span.start));
+}
+
+void collision_tree_moved(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 1) return;
+    tree_moved(call.stack[0], out);
+}
+
+void collision_tree_at_moved(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 1 || call.stack[0] == 0) return;   // the original would fault reading the root
+    tree_moved(xmem::host<collision::Tree>(call.stack[0])->root.address(), out);
 }
 
 void digits_written(const FootprintCall& call, Footprint& out) {

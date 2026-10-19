@@ -80,6 +80,7 @@ JSRF_ROW(FASTCALL, 0x001BAF70, matrix::look_at,
          footprints::current_and_rotation_matrix, nullptr)
 JSRF_ROW(CDECL, 0x001BB460, matrix::invert, "A1044C26008B000F57", footprints::current_matrix, nullptr)
 JSRF_ROW(CDECL, 0x001BB9C0, matrix::matrix_angles, "51A1044C2600", footprints::three_dwords_at_first_argument, nullptr)
-// The stack's create and destroy, which allocate its block with VirtualAlloc (spec M11 §4 item 10).
-JSRF_ROW(STDCALL, 0x001BB690, matrix::create_stack, "55568B74240C", nullptr, kKernelCalls)
+// The stack's create and destroy, which allocate its block with VirtualAlloc (spec M11 §4 item 10). create_stack
+// first differs from collision::move_point_set at its seventh byte (INC ESI, or TEST ESI,ESI).
+JSRF_ROW(STDCALL, 0x001BB690, matrix::create_stack, "55568B74240C46", nullptr, kKernelCalls)
 JSRF_ROW(CDECL, 0x001BB720, matrix::destroy_stack, "A10C4C260056", nullptr, kKernelCalls)
