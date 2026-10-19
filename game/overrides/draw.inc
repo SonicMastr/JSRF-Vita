@@ -9,3 +9,5 @@ JSRF_ROW(FASTCALL, 0x00048100, draw::construct_draw_object,
 JSRF_ROW(CDECL, 0x0004A750, draw::transform_volume,
          "8B4424045355",
          (footprints::object_at_argument<0, sizeof(draw::Volume)>), nullptr)
+// The renderer's gamma ramp (gamma.cpp; plan M18 T6.4): it returns an HRESULT in EAX.
+JSRF_ROW(STDCALL, 0x00151DD0, draw::build_gamma_ramp, "558BEC83E4F8", footprints::gamma_tables_written, nullptr)

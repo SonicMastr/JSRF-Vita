@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "collision/collision.h"
+#include "draw/draw.h"
 #include "footprints.h"
 #include "game/global.h"
 #include "matrix/matrix.h"
@@ -290,6 +291,18 @@ void collision_tree_moved(const FootprintCall& call, Footprint& out) {
 void collision_tree_at_moved(const FootprintCall& call, Footprint& out) {
     if (call.stack_count < 1 || call.stack[0] == 0) return;   // the original would fault reading the root
     tree_moved(xmem::host<collision::Tree>(call.stack[0])->root.address(), out);
+}
+
+void gamma_tables_written(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 4 || call.stack[0] == 0) return;
+    const xmem::GuestAddr ramp = call.stack[0] + uint32_t(offsetof(draw::GammaControl, ramp));
+    switch (call.stack[3]) {
+    case draw::kGammaRed: out.add(ramp + uint32_t(offsetof(draw::GammaRamp, red)), 256); break;
+    case draw::kGammaGreen: out.add(ramp + uint32_t(offsetof(draw::GammaRamp, green)), 256); break;
+    case draw::kGammaBlue: out.add(ramp + uint32_t(offsetof(draw::GammaRamp, blue)), 256); break;
+    case draw::kGammaAll: out.add(ramp, sizeof(draw::GammaRamp)); break;
+    default: break;
+    }
 }
 
 void digits_written(const FootprintCall& call, Footprint& out) {

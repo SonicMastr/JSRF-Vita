@@ -52,6 +52,12 @@ void collision_point_set_moved(const FootprintCall& call, Footprint& out);
 void collision_tree_moved(const FootprintCall& call, Footprint& out);
 void collision_tree_at_moved(const FootprintCall& call, Footprint& out);
 
+// --- Drawing (game/src/draw/) ---
+
+// 0x00151DD0 (stack: the object, contrast, brightness, channels): the table or tables the channels argument names
+// (1 red at +0x004, 2 green at +0x104, 3 blue at +0x204, 256 bytes each; 4 all three, 0x300 bytes), nothing else.
+void gamma_tables_written(const FootprintCall& call, Footprint& out);
+
 // --- Digits (game/src/digits/) ---
 
 // 0x001087D0 (stack: value, count, digits, fill): the `count` dwords at `digits`.

@@ -301,3 +301,13 @@ TEST_CASE("support footprints: the collision tree's box helpers, point-set move 
     f.at<c::TreeNode>(kNodes + 0xC0).next_sibling = xmem::GuestPtr<c::TreeNode>::at(kNodes);
     CHECK(footprint_of("collision::move_tree", 0x0022FCE8, {kNodes}).overflowed);
 }
+
+TEST_CASE("support footprints: the gamma ramp's tables by channel") {
+    test_support::GuestMemory f(0x00239000, 0x0023B000);
+    constexpr uint32_t kObject = 0x00239000;
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 1}), 0, kObject + 0x004, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 2}), 0, kObject + 0x104, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 3}), 0, kObject + 0x204, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 4}), 0, kObject + 0x004, 0x300);
+    CHECK(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 5}).count == 0);
+}

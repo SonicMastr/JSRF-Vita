@@ -58,6 +58,9 @@ const std::set<std::string> kNotReached = {
     "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
     "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
     "math::planes_facing",
+    // The gamma ramp (0x00151DD0, plan M18 T6.4) was clamp_float's only caller in the garage; its C++ calls it
+    // directly.
+    "math::clamp_float",
     // XAPILIB's heap (game/src/xapi/README.md). Only RtlReAllocateHeap (0x0014A12E) calls extra_stuff, and no script
     // reaches that. RtlSizeHeap's only caller (_msize) and the return of a range record's (the range and decommit
     // helpers) are replaced rows, whose C++ calls these directly: their A/B entries are never reached.

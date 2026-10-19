@@ -9,6 +9,9 @@
 //
 // What the class draws is not known yet [I], so most fields are named for their offset and the value the constructor
 // gives them.
+//
+// Since plan M18 T6.4 the area also holds a function of the renderer's source file at 0x0014xxxx-0x0015xxxx
+// (gamma.cpp): the gamma ramp's builder, a method of the object whose vtable is at 0x001E1270.
 #include <xmem/guest.h>
 
 #include <cstddef>
@@ -75,5 +78,34 @@ DrawObject* construct_draw_object(DrawObject* self);
 // 0x0004A750, cdecl: for each plane, out's point is in's point by the current matrix (0x001BAB20), then out's normal is
 // in's normal by its rotation (0x001BAC00).
 void transform_volume(Volume* out, const Volume* in);
+
+// --- The gamma ramp (gamma.cpp, plan M18 T6.4) ---
+
+// A ramp of the display's gamma, as D3DGAMMARAMP lays it out: 256 bytes for each of red, green and blue.
+struct GammaRamp {
+    uint8_t red[256];
+    uint8_t green[256];
+    uint8_t blue[256];
+};
+static_assert(sizeof(GammaRamp) == 0x300, "three tables of 256 bytes");
+
+// The object whose vtable is at 0x001E1270 (slot 4, 0x00151DB0, copies `saved` back into `ramp`; slot 5 is 0x00151DD0).
+struct GammaControl {
+    xmem::GuestAddr vtable;   // +0x000
+    GammaRamp ramp;           // +0x004: the ramp 0x00151DD0 builds (red +0x004, green +0x104, blue +0x204)
+    GammaRamp saved;          // +0x304: 0x00151DB0 copies it into `ramp`
+};
+static_assert(offsetof(GammaControl, ramp) == 0x004 && offsetof(GammaControl, saved) == 0x304,
+              "the tables 0x00151DD0 and 0x00151DB0 address");
+
+// The channels argument of build_gamma_ramp: which table the ramp goes into (4: all three; anything else: none).
+constexpr uint32_t kGammaRed = 1, kGammaGreen = 2, kGammaBlue = 3, kGammaAll = 4;
+// E_INVALIDARG, which build_gamma_ramp returns for a contrast or brightness outside [-1, 1] or NaN.
+constexpr uint32_t kInvalidArgument = 0x80070057;
+
+// 0x00151DD0, stdcall (RET 0x10; the vtable slot 0x001E1284, `self` the first stack argument): builds a 256-entry ramp
+// from `contrast` and `brightness` (each in [-1, 1]) and copies it into the tables `channels` names. Returns 0, or
+// kInvalidArgument with nothing written.
+uint32_t build_gamma_ramp(GammaControl* self, float contrast, float brightness, uint32_t channels);
 
 }  // namespace game::draw

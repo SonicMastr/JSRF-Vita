@@ -49,7 +49,7 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 // - text: the text printer, the checkpoint list and the light (22), two folded setters (2), and the second batch:
 //   printing (4), the checkpoints' and the light's task methods (5 and 3), and a drawing object's constructor (1);
 // - collision: the collision world's entry list and block release (2), and the collision tree (6, plan M18 T6.1);
-// - draw: the drawing object's constructor and the volume transform (2);
+// - draw: the drawing object's constructor and the volume transform (2), and the gamma ramp (1, plan M18 T6.4);
 // - motion: the animation frame step and a read-only interval search (2);
 // - random, digits: the seeded generator and decimal digits (1 each).
 struct AreaCount {
@@ -58,8 +58,8 @@ struct AreaCount {
 };
 constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 60},     {"xapi", 25},   {"crt", 9},
                                     {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 14},   {"text", 37},
-                                    {"collision", 8}, {"draw", 2},    {"motion", 2},    {"random", 1},  {"digits", 1}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 14 + 37 + 8 + 2 + 2 + 1 + 1;
+                                    {"collision", 8}, {"draw", 3},    {"motion", 2},    {"random", 1},  {"digits", 1}};
+constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 14 + 37 + 8 + 3 + 2 + 1 + 1;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

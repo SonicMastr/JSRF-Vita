@@ -32,4 +32,5 @@ Every-call A/B over 60 virtual seconds of `tests/integration/inputs/new_game.txt
 - `math::subtract_in_place`, `math::horizontal_distance_squared`, `math::rotate_y`, `math::negate`;
 - `math::lerp_scalar`, `math::lerp_color`, `math::clamp_int`, `math::clamp_uint`, `math::scale_to_int`, `math::hypotenuse`;
 - `math::make_ray`, `math::planes_facing`;
+- `math::clamp_float` since plan M18 T6.4: in the garage only the gamma ramp (0x00151DD0) calls it, and its C++ calls it directly;
 - `math::inside_yz`, `math::inside_zx`, `math::inside_xy`, which the original reaches only by the tail jump in 0x0014BCB0. A/B of `math::point_in_triangle` does not compare them: when it runs the original 0x0014BCB0, its tail jump lands on the replaced C++, so both sides run the same `inside_*`.
