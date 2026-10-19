@@ -12,8 +12,9 @@ constexpr size_t round_up(size_t value, size_t unit) { return (value + unit - 1)
 
 PacketRing::PacketRing(size_t capacity_bytes) : capacity_(capacity_bytes) {
     if (capacity_bytes < 4 * kPacketUnit || (capacity_bytes & (capacity_bytes - 1)) != 0) {
-        std::fprintf(stderr, "xd3d8: a packet ring of %zu bytes (a power of two of at least 64 is needed)\n",
-                     capacity_bytes);
+        // %llu, not %zu: the Vita's newlib printf has no C99 length modifiers on this branch (recorder.cpp).
+        std::fprintf(stderr, "xd3d8: a packet ring of %llu bytes (a power of two of at least 64 is needed)\n",
+                     static_cast<unsigned long long>(capacity_bytes));
         std::abort();
     }
     storage_.reset(new uint8_t[capacity_bytes]);

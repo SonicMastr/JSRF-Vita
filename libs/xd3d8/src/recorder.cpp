@@ -177,16 +177,18 @@ std::string format_recorder_line(const Device& d) {
     const Handshake::Counters h = d.recorder.handshake_counts();
     const rhi::VertexDrawDataPool::Stats pool = vertex_draw_pool().stats();
     char line[512];
+    // Every count as uint64_t and PRIu64, none as size_t and %zu: this branch's VitaSDK newlib has no C99 length
+    // modifiers (its printf prints "zu" and shifts every later argument; main's 05d208cb wraps newlib's formatters).
     std::snprintf(line, sizeof line,
-                  "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points %" PRIu64
+                  "d3d recorder: %s, ring %" PRIu64 " KiB, packets %" PRIu64 " (%.2f MiB), check points %" PRIu64
                   ", waits: room %" PRIu64 " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64
                   " (%.2f ms); boosts %" PRIu64 " (%.2f ms), timeout wakes %" PRIu64 ", log drops %" PRIu64
-                  ", back block peak %zu, scratch peak %zu, vertex pool peak %zu/%zu",
-                  mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets,
+                  ", back block peak %" PRIu64 ", scratch peak %" PRIu64 ", vertex pool peak %" PRIu64 "/%" PRIu64,
+                  mode_name(d.recorder.mode()), uint64_t(d.recorder.ring_bytes() / 1024), c.packets,
                   double(c.bytes) / (1024.0 * 1024.0), h.check_points, c.room_waits, ms(c.room_ns), c.oversize,
                   ms(c.oversize_ns), c.lag_waits, ms(c.lag_ns), d.recorder.boosts(), ms(d.recorder.boosted_ns()),
-                  h.timeout_wakes, d.recorder.log_drops(), d.back_recorder.block_peak(),
-                  d.back_recorder.scratch_peak(), pool.peak[0], pool.peak[1]);
+                  h.timeout_wakes, d.recorder.log_drops(), uint64_t(d.back_recorder.block_peak()),
+                  uint64_t(d.back_recorder.scratch_peak()), uint64_t(pool.peak[0]), uint64_t(pool.peak[1]));
     return line;
 }
 
