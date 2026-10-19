@@ -1,12 +1,12 @@
-#include "vita/render_thread.h"
+#include "render_thread.h"
 
 #include <xplat/xplat.h>
 
 #include <cstdio>
 
-#include "boot.h"
+#include "../boot.h"
+#include "budget.h"
 #include "thread_layout.h"
-#include "vita/budget.h"
 
 namespace host::native_host {
 namespace {
