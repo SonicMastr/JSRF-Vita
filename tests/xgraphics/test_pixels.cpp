@@ -55,6 +55,19 @@ TEST_CASE("a1r5g5b5_to_rgba8 takes alpha from bit 15") {
     check_rgba(dst + 8, 255, 0, 0, 255);
 }
 
+TEST_CASE("a4r4g4b4_to_rgba8 widens 4-bit channels, alpha included") {
+    // A4R4G4B4 = bits 15-12 A, 11-8 R, 7-4 G, 3-0 B. A 4-bit channel widens as (v << 4) | v, which is v * 17: 0 -> 0,
+    // 15 -> 255, as the NV2A's v / 15 is. 0x8421: A = 8 -> 136, R = 4 -> 68, G = 2 -> 34, B = 1 -> 17.
+    const uint16_t src[5] = {0xFFFF, 0x0F00, 0x00F0, 0x000F, 0x8421};
+    uint8_t dst[20] = {};
+    xgraphics::a4r4g4b4_to_rgba8(src, 5, dst);
+    check_rgba(dst + 0, 255, 255, 255, 255);
+    check_rgba(dst + 4, 255, 0, 0, 0);
+    check_rgba(dst + 8, 0, 255, 0, 0);
+    check_rgba(dst + 12, 0, 0, 255, 0);
+    check_rgba(dst + 16, 68, 34, 17, 136);
+}
+
 TEST_CASE("r5g6b5_to_rgba8 widens 5-6-5 channels") {
     // 0x8410: R = 16 -> 132, G = (0x8410 >> 5) & 63 = 32 -> (32 << 2) | (32 >> 4) = 130, B = 16 -> 132.
     // 0x0841: R = 1 -> 8, G = (0x0841 >> 5) & 63 = 2 -> 8, B = 1 -> 8.

@@ -26,17 +26,15 @@
 #include "xapi/heap.h"
 #include "xapi/virtual_memory.h"
 
-// A row of an override list as the native host's override: the function's adapter and call shape under the
-// original's convention. The footprint and the lockstep-only reason are the hybrid host's A/B harness's, and are
-// dropped here.
+// A row of an override list as the native host's override: the function's adapter, call shape and compile-time
+// bridge under the original's convention, all three from the one function and convention (make_game_override). The
+// footprint and the lockstep-only reason are the hybrid host's A/B harness's, and are dropped here.
 #define JSRF_NATIVE_CONV_CDECL ::xkrnl::CallConv::Cdecl
 #define JSRF_NATIVE_CONV_FASTCALL ::xkrnl::CallConv::Fastcall
 #define JSRF_NATIVE_CONV_STDCALL ::xkrnl::CallConv::Stdcall
 #define JSRF_NATIVE_CONV_THISCALL ::xkrnl::CallConv::Thiscall
 #define JSRF_ROW(kind, address, function, bytes, footprint, lockstep_only_reason)                               \
-    ::native::GameOverride{address, #function, bytes,                                                       \
-                           ::xkrnl::portable_adapter<&function, JSRF_NATIVE_CONV_##kind>(),                \
-                           ::xkrnl::portable_call_shape<&function, JSRF_NATIVE_CONV_##kind>()},
+    ::native::make_game_override<&function, JSRF_NATIVE_CONV_##kind>(address, #function, bytes),
 
 namespace game {
 namespace {

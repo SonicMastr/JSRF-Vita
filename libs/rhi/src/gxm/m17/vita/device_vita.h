@@ -23,6 +23,15 @@ constexpr bool kRazorBuild = true;    // xplat built with JSRF_VITA_RAZOR (libs/
 #else
 constexpr bool kRazorBuild = false;
 #endif
+// What this build captures under Razor (razor_vita.h): GPU timings with JSRF_VITA_RAZOR_GPU_TRACE, which xplat passes
+// on as JSRF_RAZOR_GPU_TRACE, else CPU traces in a Razor build.
+#if defined(JSRF_ENABLE_RAZOR) && defined(JSRF_RAZOR_GPU_TRACE)
+constexpr RazorCapture kRazorCapture = RazorCapture::gpu_timing;
+#elif defined(JSRF_ENABLE_RAZOR)
+constexpr RazorCapture kRazorCapture = RazorCapture::cpu;
+#else
+constexpr RazorCapture kRazorCapture = RazorCapture::none;
+#endif
 
 struct DeviceOptions {
     BudgetOptions budget;
@@ -34,10 +43,14 @@ struct DeviceOptions {
     uint32_t display_queue_depth = 3;
     // The Razor contract (M17-D2). A test can force it either way; the default follows the build.
     bool razor = kRazorBuild;
-    // libperf's start and stop (xplat::profile_initialize / profile_shutdown). Left null in a JSRF_VITA_RAZOR build they
-    // default to xplat's; a build without it never calls them.
+    // libperf's start and stop (xplat::profile_initialize / profile_shutdown). Left null in a CPU-capture Razor build
+    // they default to xplat's; a GPU-timing build and a build without Razor never call them (choose_profile_hooks).
     int (*profile_start)() = nullptr;
     void (*profile_stop)() = nullptr;
+    // Razor's CPU frame boundary (xplat::profile_frame, sceRazorCpuSync), run once a displayed frame under Razor before
+    // the heartbeat: a Razor CPU capture stops only at that call (M18 T6.0). Defaults like the two above, so a
+    // GPU-timing build makes no CPU frame sync.
+    void (*profile_frame)() = nullptr;
     // One line per call: the "gxm memory:" lines. Default: stderr.
     std::function<void(const std::string&)> log;
 };

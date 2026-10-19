@@ -253,17 +253,45 @@ TEST_CASE("swizzled X1R5G5B5 of a non-square size is unswizzled and expanded to 
     CHECK((black[0] == 0 && black[1] == 0 && black[2] == 0 && black[3] == 255));
 }
 
+TEST_CASE("swizzled A4R4G4B4, bound in Dogenzaka's cutscenes, is unswizzled and expanded to RGBA8 with its alpha") {
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(2, 2, 1, 0x04);
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(gp(tex), 0, g(&locked), nullptr, 0) == kS_OK);
+    auto* p = detail::guest_ptr<uint16_t>(locked.pBits);
+    // 2x2 Morton: (1, 0) is texel 1, (0, 1) is texel 2. A4R4G4B4: bits 15-12 A, 11-8 R, 7-4 G, 3-0 B.
+    p[0] = 0x0000;
+    p[1] = 0x8F00;   // half-transparent red: A = 8 -> 136
+    p[2] = 0xF0F1;   // opaque green with B = 1 -> 17
+    p[3] = 0xFFFF;
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId id = detail::textures().bind(tex, frame);
+    CHECK(id != 0);
+    REQUIRE(frame.texture_creates().size() == 1);
+    CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
+    REQUIRE(frame.texture_updates().size() == 1);
+    REQUIRE(frame.texture_updates()[0].data.size == 16);
+    const uint8_t* rgba = texture_at(frame, frame.texture_updates()[0]);
+    const uint8_t want_10[4] = {255, 0, 0, 136};
+    const uint8_t want_01[4] = {0, 255, 17, 255};
+    const uint8_t want_11[4] = {255, 255, 255, 255};
+    CHECK(std::memcmp(rgba + 4, want_10, 4) == 0);
+    CHECK(std::memcmp(rgba + 8, want_01, 4) == 0);
+    CHECK(std::memcmp(rgba + 12, want_11, 4) == 0);
+}
+
 TEST_CASE("a format xd3d8 cannot convert binds one shared opaque magenta texture and warns once per format") {
     g_log.clear();
     D3dFixture f(xkrnl::HostHooks{nullptr, &capture_log});
     create_jsrf_device();
     D3DTexture* dxt5 = create(16, 16, 1, 0x0F);       // DXT4/5: rhi has no BC3
-    D3DTexture* argb4444 = create(16, 16, 1, 0x04);   // A4R4G4B4: no expander
+    D3DTexture* p8 = create(16, 16, 1, 0x0B);         // P8: no palette support
     rhi::FrameList& frame = detail::frame();
     const rhi::TextureId magenta = detail::textures().bind(dxt5, frame);
     CHECK(magenta != 0);
     CHECK(detail::textures().bind(dxt5, frame) == magenta);
-    CHECK(detail::textures().bind(argb4444, frame) == magenta);
+    CHECK(detail::textures().bind(p8, frame) == magenta);
     REQUIRE(frame.texture_creates().size() == 1);
     CHECK(frame.texture_creates()[0].desc.format == rhi::TextureFormat::RGBA8);
     CHECK(frame.texture_creates()[0].desc.width == 1);

@@ -213,9 +213,14 @@ bool present(Device& device, const PresentPrograms& programs, BackendStats& stat
     }
 
     // Under Razor the heartbeat comes after the frame's last scene and before the display queue entry (gxm/context.h).
-    if (device.razor.active() &&
-        !gxm_ok(sceGxmPadHeartbeat(&next.surface, next.sync), "pad heartbeat", err))
-        return false;
+    // The CPU frame boundary comes first: a Razor CPU capture stops only at sceRazorCpuSync, which vitaGL's swap used
+    // to make and this renderer otherwise never does, so CPU captures of a gxm build timed out (M18 T6.0,
+    // notes/2026-10-18-m18-t6-profile.md section 9; run d's relink called it here, once a displayed frame). A
+    // GPU-timing build has no profile_frame (razor_vita.h, choose_profile_hooks): it makes the heartbeat alone.
+    if (device.razor.active()) {
+        if (device.profile_frame) device.profile_frame();
+        if (!gxm_ok(sceGxmPadHeartbeat(&next.surface, next.sync), "pad heartbeat", err)) return false;
+    }
     DisplayEntry entry;
     entry.base = next.memory.base;
     entry.error = device.display_error.get();

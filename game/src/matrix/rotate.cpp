@@ -1,7 +1,13 @@
 // MMATRIX's rotations and matrix products (spec M9 §4). Angles are 16-bit binary angles (65,536 to a turn) looked up
 // in the game's table of 4,096 (sin, cos) pairs; the rotations multiply and add whole rows (MULPS, ADDPS, SUBPS) in
 // the original's order, so each lane rounds as the original's does (spec M9-D5, D6).
+//
+// The rotations about X, Y and Z, the 3x3 products and the matrix products take the fast path of spec M18-D8
+// (matrix/fast_path.h, run here with Float4Unchecked): rows are computed without SSE's NaN rule after every operation
+// and tested for NaN once before they are stored, and only a NaN computes them again with Float4, whose rule then
+// decides the NaN's bits.
 #include "game/global.h"
+#include "matrix/fast_path.h"
 #include "matrix/matrix.h"
 #include "matrix/rows.h"
 
@@ -27,18 +33,12 @@ const AngleEntry& angle_entry(int32_t angle) {
     return *xmem::host<AngleEntry>(table + ((uint32_t(angle) >> 1) & 0x7FF8));
 }
 
-// (a[0] * r0 + a[1] * r1) + a[2] * r2: how the original combines three rows with three coefficients.
-Float4 combine(const float* a, const Float4& r0, const Float4& r1, const Float4& r2) {
-    return (Float4::splat(a[0]) * r0 + Float4::splat(a[1]) * r1) + Float4::splat(a[2]) * r2;
-}
-
-// Rows 0-2 of `m` replaced by combine(a[i], rows 0-2), all three computed from the old rows before any is stored.
-void apply_3x3(Matrix& m, const float a[3][3]) {
-    const Float4 r0 = row(m, 0), r1 = row(m, 1), r2 = row(m, 2);
-    const Float4 n0 = combine(a[0], r0, r1, r2), n1 = combine(a[1], r0, r1, r2), n2 = combine(a[2], r0, r1, r2);
-    set_row(m, 0, n0);
-    set_row(m, 1, n1);
-    set_row(m, 2, n2);
+// The rotation by a binary angle in the plane of rows P and Q. An angle of 0 returns at once (TEST ECX,ECX; JE).
+template <int P, int Q>
+void turn(int32_t angle) {
+    if (angle == 0) return;
+    const AngleEntry& e = angle_entry(angle);
+    fast_path::turn<Float4Unchecked, P, Q>(current(), e.cos, e.sin);
 }
 
 Matrix& scratch_matrix() {
@@ -47,39 +47,21 @@ Matrix& scratch_matrix() {
 
 }  // namespace
 
-// 0x001BB2E0, 0x001BB330, 0x001BB380 (fastcall, the angle in ECX): rotations about X, Y and Z. An angle of 0 returns
-// at once (TEST ECX,ECX; JE). Both new rows are computed from the old ones before either is stored.
+// 0x001BB2E0, 0x001BB330, 0x001BB380 (fastcall, the angle in ECX): rotations about X, Y and Z. Both new rows are
+// computed from the old ones before either is stored.
+//   X: row1 = c * row1 + s * row2,  row2 = c * row2 - s * row1
+//   Y: row2 = c * row2 + s * row0,  row0 = c * row0 - s * row2
+//   Z: row0 = c * row0 + s * row1,  row1 = c * row1 - s * row0
 void rotate_x(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r1 = c * row(m, 1) + s * row(m, 2);
-    const Float4 r2 = c * row(m, 2) - s * row(m, 1);
-    set_row(m, 1, r1);
-    set_row(m, 2, r2);
+    turn<1, 2>(angle);
 }
 
 void rotate_y(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r0 = c * row(m, 0) - s * row(m, 2);
-    const Float4 r2 = c * row(m, 2) + s * row(m, 0);
-    set_row(m, 0, r0);
-    set_row(m, 2, r2);
+    turn<2, 0>(angle);
 }
 
 void rotate_z(int32_t angle) {
-    if (angle == 0) return;
-    const AngleEntry& e = angle_entry(angle);
-    const Float4 c = Float4::splat(e.cos), s = Float4::splat(e.sin);
-    Matrix& m = current();
-    const Float4 r0 = c * row(m, 0) + s * row(m, 1);
-    const Float4 r1 = c * row(m, 1) - s * row(m, 0);
-    set_row(m, 0, r0);
-    set_row(m, 1, r1);
+    turn<0, 1>(angle);
 }
 
 // 0x001BAC50 (fastcall, ECX: three angles): Z by angles[2], then Y by angles[1], then X by angles[0].
@@ -119,7 +101,7 @@ void rotate_axis(const AxisAngle* axis) {
     const float a[3][3] = {{s.m[0][0] + c, s.m[0][1] + sz, s.m[0][2] - sy},
                            {s.m[1][0] - sz, s.m[1][1] + c, s.m[1][2] + sx},
                            {s.m[2][0] + sy, s.m[2][1] - sx, s.m[2][2] + c}};
-    apply_3x3(current(), a);
+    fast_path::apply_3x3<Float4Unchecked>(current(), a);
 }
 
 // 0x001BB7C0 (fastcall, ECX): the rotation of the unit quaternion (w, x, y, z), applied to rows 0-2 of the current
@@ -151,7 +133,7 @@ void rotate_quaternion(const Quaternion* q) {
     const float a[3][3] = {{s.m[0][0], s.m[0][1], s.m[0][2]},
                            {s.m[1][0], s.m[1][1], s.m[1][2]},
                            {s.m[2][0], s.m[2][1], s.m[2][2]}};
-    apply_3x3(current(), a);
+    fast_path::apply_3x3<Float4Unchecked>(current(), a);
 }
 
 // 0x001BADB0 (fastcall, ECX): current = m * current, as an affine product: rows 0-2 of m combine the current rows
@@ -161,25 +143,13 @@ void rotate_quaternion(const Quaternion* q) {
 // The current rows c0-c3 are read first; m's row i is read just before row i is stored, as the original does, which
 // matters only when m overlaps the current matrix at an offset (then a stored row can be read back as part of m).
 void multiply_left(const Matrix* left) {
-    Matrix& m = current();
-    const Float4 c0 = row(m, 0), c1 = row(m, 1), c2 = row(m, 2), c3 = row(m, 3);
-    for (int i = 0; i < 3; ++i) set_row(m, i, combine(left->m[i], c0, c1, c2));
-    const float* a = left->m[3];
-    const Float4 first = Float4::splat(a[0]) * c0 + Float4::splat(a[1]) * c1;
-    const Float4 second = Float4::splat(a[2]) * c2 + Float4::splat(a[3]) * c3;
-    set_row(m, 3, first + second);
+    fast_path::multiply_left<Float4Unchecked>(current(), left);
 }
 
 // 0x001BAE90 (fastcall, ECX): current = current * m, the same affine product the other way round. All of m is read
-// first (MOVUPS, any alignment); the current matrix's row i is read just before it is stored.
+// first (MOVUPS, any alignment, hence row_any_alignment); the current matrix's row i is read just before it is stored.
 void multiply_right(const Matrix* right) {
-    const Float4 m0 = row(*right, 0), m1 = row(*right, 1), m2 = row(*right, 2), m3 = row(*right, 3);
-    Matrix& m = current();
-    for (int i = 0; i < 3; ++i) set_row(m, i, combine(m.m[i], m0, m1, m2));
-    const float* a = m.m[3];
-    const Float4 first = Float4::splat(a[0]) * m0 + Float4::splat(a[1]) * m1;
-    const Float4 second = Float4::splat(a[2]) * m2 + Float4::splat(a[3]) * m3;
-    set_row(m, 3, first + second);
+    fast_path::multiply_right<Float4Unchecked>(current(), right);
 }
 
 }  // namespace game::matrix

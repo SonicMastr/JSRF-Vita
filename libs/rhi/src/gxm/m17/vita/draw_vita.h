@@ -122,7 +122,8 @@ public:
     void end_frame();
 
     // Call right after sceGxmBeginScene: viewport, region clip and the default uniform reservations are gone, and the
-    // per-scene state is set (two-sided off, the 1e-5 W clamp off: NV2A already clamps w, SDK context.h).
+    // per-scene state is set (two-sided off, libgxm's 1e-5 W clamp on in every mode, spec M17-D4: the culls run on
+    // positions divided by w, so a vertex behind the camera must not be divided by a negative w).
     void scene_began();
     // The clear and present code set programs behind the shadow's back: tell the default-uniform planner (a program change
     // drops a reservation) and invalidate whatever else they touched with shadow().invalidate().

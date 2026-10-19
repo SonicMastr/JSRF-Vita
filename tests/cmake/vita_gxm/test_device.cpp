@@ -21,6 +21,7 @@ int fake_profile_start() {
 }
 int failing_profile_start() { return -1; }
 void fake_profile_stop() { g_profile_stopped_at = shim_calls().size(); }
+void fake_profile_frame() {}   // stands in for xplat::profile_frame (sceRazorCpuSync)
 
 void reset_profile_marks() { g_profile_started_at = g_profile_stopped_at = SIZE_MAX; }
 
@@ -413,6 +414,30 @@ GXM_TEST("Razor modules and libperf load before sceGxmInitialize and unload afte
     require(g_profile_stopped_at != SIZE_MAX && g_profile_stopped_at > terminate, "libperf stopped after sceGxmTerminate");
     require(sceSysmoduleIsLoaded(SCE_SYSMODULE_RAZOR_HUD) == code(SCE_SYSMODULE_ERROR_UNLOADED), "gone again");
     require_clean();
+}
+
+GXM_TEST("the libperf hooks: xplat's in a CPU-capture build, none in a GPU-timing build, a test's own in any") {
+    const vita::ProfileHooks xplat{&fake_profile_start, &fake_profile_stop, &fake_profile_frame};
+    const vita::ProfileHooks none{};
+    // A CPU-capture build (JSRF_VITA_RAZOR) starts libperf, stops it, and syncs a CPU frame once a displayed frame.
+    vita::ProfileHooks hooks = vita::choose_profile_hooks(none, vita::RazorCapture::cpu, xplat);
+    require(hooks.start == &fake_profile_start && hooks.stop == &fake_profile_stop && hooks.frame == &fake_profile_frame,
+            "xplat's three in a CPU-capture build");
+    // A GPU-timing build (JSRF_VITA_RAZOR_GPU_TRACE) takes none of them: CPU and GPU traces share the PA hardware, and
+    // the README's GPU-timing build makes no CPU frame sync and no CPU PERF initialization.
+    hooks = vita::choose_profile_hooks(none, vita::RazorCapture::gpu_timing, xplat);
+    require(!hooks.start && !hooks.stop && !hooks.frame, "no libperf and no sceRazorCpuSync in a GPU-timing build");
+    hooks = vita::choose_profile_hooks(none, vita::RazorCapture::none, xplat);
+    require(!hooks.start && !hooks.stop && !hooks.frame, "none outside a Razor build");
+    // A hook the options name (a test's) is run in any build; the others still follow the build.
+    const vita::ProfileHooks given{&failing_profile_start, nullptr, nullptr};
+    hooks = vita::choose_profile_hooks(given, vita::RazorCapture::gpu_timing, xplat);
+    require(hooks.start == &failing_profile_start && !hooks.stop && !hooks.frame, "the given start alone");
+    hooks = vita::choose_profile_hooks(given, vita::RazorCapture::cpu, xplat);
+    require(hooks.start == &failing_profile_start && hooks.stop == &fake_profile_stop && hooks.frame == &fake_profile_frame,
+            "the given start, xplat's stop and frame");
+    // This shim build defines neither JSRF_ENABLE_RAZOR nor JSRF_RAZOR_GPU_TRACE.
+    require(vita::kRazorCapture == vita::RazorCapture::none, "the shim build captures nothing");
 }
 
 GXM_TEST("a Razor module that was already loaded is kept loaded") {

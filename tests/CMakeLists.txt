@@ -3,7 +3,7 @@
 set(JSRF_GAME_TESTS
   game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
   game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp game/test_matrix_derived.cpp
-  game/test_matrix_batch.cpp
+  game/test_matrix_batch.cpp game/test_matrix_fast_path.cpp
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
@@ -17,8 +17,9 @@ set(JSRF_GAME_TESTS
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
   game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
-  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
+  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp game/test_collision_tree.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp
+  game/test_gamma_ramp.cpp game/test_colour_pack.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp game/test_recomp_dispatch.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
@@ -136,7 +137,8 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_host_stacks.cpp)
 
 target_sources(jsrf_tests PRIVATE xplat/test_xplat.cpp xplat/test_timers.cpp xplat/test_audio.cpp
   xplat/test_vm_book.cpp xplat/test_vita_path.cpp xplat/test_vita_pad.cpp xplat/test_stack_usage.cpp
-  xplat/test_thread_placement.cpp)
+  xplat/test_thread_placement.cpp
+  xplat/test_printf_c99.cpp)
 target_link_libraries(jsrf_tests PRIVATE xplat)
 
 # The window tests push SDL events directly, so they link SDL itself as well as xplat.
@@ -225,7 +227,11 @@ target_sources(jsrf_tests PRIVATE rhi/test_gxm_vertex_inputs.cpp)
 target_sources(jsrf_tests PRIVATE host_common/test_gxm_identities.cpp)
 # The GXM device fixtures' key collector (apps/gxm_smoke, spec M17-D15.3): it runs the fixtures' frames on the bank collector.
 if(TARGET gxm_smoke_collector)
-  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp)
+  # ... and its camera-plane family on the desktop GLES2 backend (spec M17-D4): the family's reference against a GPU that
+  # clips in homogeneous space.
+  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_collect.cpp rhi/test_camera_plane_gles2.cpp)
+  # ... and the frame arenas the device app records every frame into, as the game's frames reach the renderer (M17-D5a).
+  target_sources(jsrf_tests PRIVATE host_common/test_gxm_smoke_arenas.cpp)
   target_link_libraries(jsrf_tests PRIVATE gxm_smoke_collector)
 endif()
 # The M17 bank builder (tools/gxmbank, plan Task 24): its unit tests and, with JSRF_PSP2CGC set, the real compiler.
@@ -256,6 +262,8 @@ target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xd3d8/src
 
 # xdsound tests reach the buffer internals and the replaceable clock (libs/xdsound/src).
 target_sources(jsrf_tests PRIVATE xdsound/test_adpcm.cpp xdsound/test_api_table.cpp xdsound/test_cursor.cpp xdsound/test_mix_engine.cpp xdsound/test_mixer.cpp xdsound/test_spatial.cpp xdsound/test_dsound.cpp xdsound/test_replacements.cpp xdsound/test_threads.cpp)
+# The counting global operator new and delete (support/allocation_count.h), for tests that show a path allocates nothing.
+target_sources(jsrf_tests PRIVATE support/allocation_count.cpp)
 target_link_libraries(jsrf_tests PRIVATE xdsound)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xdsound/src)
 
@@ -286,7 +294,8 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
-    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp)
+    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp
+    game_hybrid/test_x87_store_hardware.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)
@@ -390,8 +399,9 @@ if(JSRF_BUILD_HOST)
   # (125 s with slack) and four deterministic unpaced runs of 60 virtual seconds held to kDeterministicBootSeconds plus
   # run()'s extra wait (275 s each): 1225, rounded up to 1300. The real total is about 4 minutes on the debug builds.
   add_test(NAME integration_native COMMAND jsrf_integration_tests --test-case=native:*)
-  # The new-game pairings (about 20 minutes), the recorder thread's (spec M18-D9, a few more) and spec M18's two routes
-  # (about 15 more on the debug builds).
+  # The new-game pairings and spec M18's two routes took 1,253 s in all on the debug builds (2026-10-18; the stage
+  # route, dogenzaka_stage.txt, about 900 s of it on a busy machine); the recorder thread's runs (spec M18-D9) add a
+  # few minutes.
   set_tests_properties(integration_native PROPERTIES TIMEOUT 4200 RESOURCE_LOCK jsrf_boot)
 endif()
 

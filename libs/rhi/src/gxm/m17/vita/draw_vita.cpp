@@ -347,13 +347,16 @@ void DrawEmitter::scene_began() {
     region.to.region_clip = RegionClip{};
     shadow_.apply(region);
     scene_fresh_ = true;
-    // The per-scene state: one front state serves both windings (two-sided off), and NV2A already clamps w itself (its
-    // signed window w), so libgxm's default 1e-5 W clamp is turned off (SDK context.h; notes 2026-10-10-m16-gxm-vertices.md).
-    // Under --gxm-gles2-compat it stays on, as on GLES2: the production vitaGL archive is built without
-    // DISABLE_W_CLAMPING (scripts/build_vitagl.sh; vitaGL gxm.c), so vitaGL never turns it off (M17-D1's table).
+    // The per-scene state: one front state serves both windings (two-sided off), and libgxm's W clamp stays on at its
+    // default value 1e-5 (context.h), in every mode, as vitaGL leaves it (M17-D4, amended 2026-10-18). The clamp is not
+    // a second NV2A clamp: the GPU divides by w before its back-face and off-screen culls and before clipping (GPU User's
+    // Guide, MTE; context.h, sceGxmSetViewport), and w < 0 reaches it from every vertex family (the fixed-function and
+    // pre-transformed programs pass the D3D clip w on, the NV2A tail keeps w's sign). With the clamp off, a vertex behind
+    // the camera lands mirrored through the screen centre, so near-camera triangles of the ground and walls were
+    // culled whole or drawn in the wrong place (notes 2026-10-17-m17-gxm-spikes.md, "The W clamp and the vanishing
+    // ground"). The value is never changed, so it stays 1e-5.
     sceGxmSetTwoSidedEnable(device_.context, SCE_GXM_TWO_SIDED_DISABLED);
-    sceGxmSetWClampEnable(device_.context,
-                          config_.compat ? SCE_GXM_WCLAMP_MODE_ENABLED : SCE_GXM_WCLAMP_MODE_DISABLED);
+    sceGxmSetWClampEnable(device_.context, SCE_GXM_WCLAMP_MODE_ENABLED);
 }
 
 void DrawEmitter::note_external_programs(uint32_t vertex_id, uint32_t fragment_id) {

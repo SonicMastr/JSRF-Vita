@@ -7,11 +7,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "guest_memory.h"
 #include "recomp_generated.h"
@@ -360,6 +363,38 @@ TEST_CASE("recomp: SSE dot product preserves denormals and invalid-operation NaN
         gen::f_00011700(call.c);
         CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0xFFC00000);
     }
+    // MULSS xmm0, [ecx] and ADDSS xmm0, xmm1 with NaNs in both operands: SSE returns the first's (Intel SDM vol. 1,
+    // 4.8.3.7), whichever order a host compiler gives the helpers' `a * b` and `a + b`. On the PC the helpers had kept
+    // the raw hardware result, and dogenzaka_stage.txt's frame 11,459 showed x64 and x86 builds of the same translation
+    // (0x001BAC00's MULPS and ADDPS) choosing different NaNs (notes/2026-10-18-recomp-table-coverage.md).
+    SUBCASE("NaN in both operands") {
+        call.memory.at<uint32_t>(kData) = 0x7FC00000;          // a.x: positive quiet NaN
+        call.memory.at<uint32_t>(kData + 4) = 0xFFC00001;      // a.y: negative, with a payload
+        call.memory.at<uint32_t>(kData + 0x10) = 0xFFC00000;   // b.x: FP indefinite
+        call.memory.at<float>(kData + 0x14) = 1.0f;
+        gen::f_00011700(call.c);
+        CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0x7FC00000);   // a.x * b.x is a.x's, and the sum keeps it
+    }
+}
+
+TEST_CASE("recomp: MULPS and ADDPS keep SSE's NaN priority however the host compiles them (transform_rows)") {
+    // out's x, y, z = (v.x * row0 + v.y * row1) + v.z * row2. The first part is the game's case at
+    // dogenzaka_stage.txt's frame 11,459 (0x001BAC00): a vector of positive NaNs through a matrix of FP indefinite
+    // gives the vector's NaN in every lane. In the second, x * row0 is row0's positive NaN, z * row2 row2's negative
+    // one, and the last ADDPS keeps its first operand's.
+    const xmem::GuestAddr v = kData, m = kData + 0x40, out = kData + 0x80;
+    for (int part = 0; part < 2; ++part) {
+        Call call({v, m, out});
+        for (int lane = 0; lane < 4; ++lane) {
+            call.memory.at<uint32_t>(m + 4 * lane) = part == 0 ? 0xFFC00000u : 0x7FC00000u;
+            call.memory.at<uint32_t>(m + 0x10 + 4 * lane) = part == 0 ? 0xFFC00000u : as_bits(1.0f);
+            call.memory.at<uint32_t>(m + 0x20 + 4 * lane) = 0xFFC00000u;
+        }
+        for (int i = 0; i < 3; ++i) call.memory.at<uint32_t>(v + 4 * i) = part == 0 ? 0x7FC00000u : as_bits(1.0f);
+        gen::f_00013A00(call.c);
+        INFO("part ", part);
+        for (int i = 0; i < 3; ++i) CHECK(call.memory.at<uint32_t>(out + 4 * i) == 0x7FC00000u);
+    }
 }
 
 TEST_CASE("recomp: a jump table becomes a switch over the function's labels") {
@@ -620,6 +655,176 @@ TEST_CASE("recomp: FLD of a signalling NaN gives its quiet NaN, in single and do
     CHECK(round_trip_32(0xFFC00001u) == 0xFFC00001u);
     CHECK(round_trip_64(0xFFF0000000000000ull) == 0xFFF0000000000000ull);
     CHECK(round_trip_64(0x7FF8000000000001ull) == 0x7FF8000000000001ull);
+}
+
+namespace {
+uint64_t bits_of_double(double d) {
+    uint64_t b;
+    std::memcpy(&b, &d, 8);
+    return b;
+}
+}  // namespace
+
+TEST_CASE("recomp: FLD m64 sets DE on a denormal, FST m32 and FSTP m64 set UE on a tiny inexact value (x87_narrow)") {
+    // FLD p[0] (a double), FST it as a float at p+8, FSTP it as a double at p+0x10, FNSTSW AX with the stack empty:
+    // TOP is 0, PE (0x20) is always reported, UE is 0x10 and DE 0x02 (game/recomp/ops.h). The x87 detects tininess
+    // after rounding (the value rounded to 24 bits with an unbounded exponent is below 2^-126), and with underflow
+    // masked reports it only when the stored value differs (Intel SDM vol. 1, 4.9.1.5). The status words are the
+    // x87's own: tests/game_hybrid/test_x87_store_hardware.cpp runs the same instructions on the PC's x87. The FSTP m64
+    // adds nothing here: a value it could underflow is a double denormal, which FST m32 has already flagged.
+    struct Case {
+        uint64_t input;
+        uint32_t single;     // the float FST m32 stores
+        uint16_t status;     // AX
+        const char* what;
+    };
+    const Case cases[] = {
+        {bits_of_double(1.5), 0x3FC00000u, 0x0020, "a normal value"},
+        {0x8000000000000000ull, 0x80000000u, 0x0020, "-0: zero is never tiny"},
+        {bits_of_double(std::ldexp(1.0, -126)), 0x00800000u, 0x0020, "FLT_MIN: not below the smallest normal float"},
+        {bits_of_double(std::ldexp(1.0, -130)), 0x00080000u, 0x0020, "a float denormal that fits: tiny but exact"},
+        {bits_of_double(std::ldexp(1.0, -130) + std::ldexp(1.0, -160)), 0x00080000u, 0x0030,
+         "tiny and inexact as a float"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -151)), 0x00800000u, 0x0020,
+         "2^-126 - 2^-151: 24 bits round it to FLT_MIN (a tie, to even), so it is not tiny after rounding: no UE"},
+        {0x380FFFFFEFFFFFFFull, 0x00800000u, 0x0030,
+         "just below 2^-126 - 2^-151: stored as FLT_MIN, but 24 bits round it to 2^-126 - 2^-150, which is tiny"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -150)), 0x00800000u, 0x0030,
+         "2^-126 - 2^-150: 24 bits hold it (tiny), and as a denormal it ties to FLT_MIN"},
+        {bits_of_double(std::ldexp(1.0, -126) - std::ldexp(1.0, -149)), 0x007FFFFFu, 0x0020,
+         "the largest float denormal: tiny but exact"},
+        {bits_of_double(-std::ldexp(1.0, -150)), 0x80000000u, 0x0030, "half the smallest float denormal: ties to -0"},
+        {0x0000000000000001ull, 0x00000000u, 0x0032, "the smallest double denormal: DE, then UE"},
+        {0x800FFFFFFFFFFFFFull, 0x80000000u, 0x0032, "the largest negative double denormal"},
+        {0x0010000000000000ull, 0x00000000u, 0x0030, "DBL_MIN: a normal double, tiny as a float"},
+        {0x7FF0000000000000ull, 0x7F800000u, 0x0020, "infinity"},
+        {0x7FF0000000012345ull, 0x7FC00000u, 0x0020, "a signalling NaN, quiet once loaded (IE is not tracked)"},
+        {bits_of_double(1e300), 0x7F800000u, 0x0020, "too large for a float: infinity (OE is not tracked)"},
+    };
+    for (const Case& test : cases) {
+        CAPTURE(test.what);
+        Call call({kData});
+        call.memory.at<uint64_t>(kData) = test.input;
+        gen::f_00013B00(call.c);
+        CHECK(call.memory.at<uint32_t>(kData + 8) == test.single);
+        const uint64_t quiet = test.input == 0x7FF0000000012345ull ? 0x7FF8000000012345ull : test.input;
+        CHECK(call.memory.at<uint64_t>(kData + 0x10) == quiet);
+        CHECK((call.c.eax & 0xFFFFu) == test.status);
+        CHECK(call.c.x87_status == (test.status & 0x12u));   // only the sticky flags it raised; PE is reported, not kept
+    }
+}
+
+TEST_CASE("recomp: FSTP m64 sets UE for every denormal double, the rule's documented approximation (x87_fst_f64)") {
+    // Not the x87's behaviour, a known deviation (spec M13-D5, AGENTS.md "Recompiling game code"). The x87 sets UE on
+    // FSTP m64 only when the store rounds: its register's 15-bit exponent holds a denormal double's value exactly, so
+    // FLD m64 of a denormal stored back, or an exact product, sets none (tests/game_hybrid/test_x87_store_hardware.cpp
+    // shows it on the PC's x87), while an inexact result rounded into the denormal range sets it. The translation's
+    // value is a double already: it cannot show whether the x87's value was exact, and the rule sets UE for every
+    // denormal double and for nothing else, not for zero, the smallest normal, an infinity or a NaN
+    // (game/recomp/ops.h). The NaNs are quiet: FLD quiets a signalling one, so no store sees one (and a 32-bit x86
+    // build returns a double in ST0, whose load would quiet it here too).
+    const std::pair<uint64_t, bool> cases[] = {
+        {0x0000000000000001ull, true},  {0x000FFFFFFFFFFFFFull, true},  {0x8000000000000001ull, true},
+        {0x0008000000000000ull, true},  {0x0000000000000000ull, false}, {0x8000000000000000ull, false},
+        {0x0010000000000000ull, false}, {0x3FF0000000000000ull, false}, {0x7FF0000000000000ull, false},
+        {0x7FF8000000000001ull, false}, {0xFFF8000000000001ull, false},
+    };
+    for (const auto& [input, underflow] : cases) {
+        CAPTURE(input);
+        rc::Cpu c;
+        const double out = rc::x87_fst_f64(c, rc::as_f64(input));
+        CHECK(bits_of_double(out) == input);
+        CHECK(c.x87_status == (underflow ? rc::kX87Underflow : 0u));
+    }
+}
+
+namespace {
+// The x87 helpers' rules written as one function each (game/recomp/ops.h splits each into an inlined test and an
+// outlined rest, spec M18 T5.2): the reference the split must equal, on every operand. The float store's UE is the
+// x87's: tiny after rounding to 24 bits with an unbounded exponent, which to nearest is a magnitude below
+// 2^-126 - 2^-151 (0x380FFFFFF0000000), and inexact.
+double reference_f32(uint16_t& status, uint32_t bits) {
+    if ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) status |= rc::kX87Denormal;
+    if ((bits & 0x7FFFFFFFu) > 0x7F800000u) bits |= 0x00400000u;
+    return double(rc::as_f32(bits));
+}
+double reference_f64(uint16_t& status, uint64_t bits) {
+    if ((bits & 0x7FF0000000000000ull) == 0 && (bits & 0x000FFFFFFFFFFFFFull) != 0) status |= rc::kX87Denormal;
+    if ((bits & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull) bits |= 0x0008000000000000ull;
+    return rc::as_f64(bits);
+}
+float reference_fst_f32(uint16_t& status, double v) {
+    const float f = float(v);
+    if (v != 0.0 && std::fabs(v) < std::ldexp(1.0, -126) - std::ldexp(1.0, -151) && double(f) != v)
+        status |= rc::kX87Underflow;
+    return f;
+}
+void reference_fst_f64(uint16_t& status, double v) {
+    if (std::fpclassify(v) == FP_SUBNORMAL) status |= rc::kX87Underflow;
+}
+
+// Operands at every exponent edge the helpers test (0, 1, the float range's ends inside a double, the largest, the
+// infinity and NaN field), with the fractions at their edges and both signs, then a spread of other patterns.
+std::vector<uint64_t> double_operands() {
+    std::vector<uint64_t> out;
+    const uint32_t exponents[] = {0x000, 0x001, 0x002, 0x368, 0x369, 0x36A, 0x36B, 0x37F, 0x380, 0x381,
+                                  0x382, 0x3FE, 0x3FF, 0x400, 0x47E, 0x47F, 0x480, 0x7FD, 0x7FE, 0x7FF};
+    const uint64_t fractions[] = {0, 1, 2, 0x0000000010000000ull, 0x000000001FFFFFFFull, 0x0000000020000000ull,
+                                  0x0007FFFFFFFFFFFFull, 0x0008000000000000ull, 0x0008000000000001ull,
+                                  0x000FFFFFE0000000ull, 0x000FFFFFF0000000ull, 0x000FFFFFFFFFFFFEull,
+                                  0x000FFFFFFFFFFFFFull, 0x00023456789ABCDEull};
+    for (uint64_t sign : {0ull, 1ull})
+        for (uint32_t exponent : exponents)
+            for (uint64_t fraction : fractions) out.push_back((sign << 63) | (uint64_t(exponent) << 52) | fraction);
+    uint64_t x = 0x9E3779B97F4A7C15ull;   // splitmix64's increment, as a seed
+    for (int i = 0; i < 200000; ++i) {
+        x = x * 6364136223846793005ull + 1442695040888963407ull;
+        out.push_back(x);
+        // And as many below FLT_MIN, where the float store's rule is decided.
+        out.push_back((x & 0x800FFFFFFFFFFFFFull) | (uint64_t(0x340 + (x >> 58)) << 52));
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("recomp: the x87 loads and stores keep DE, UE and NaN quieting exactly on every operand (game/recomp/ops.h)") {
+    // Every float bit pattern with an exponent at an edge, and a stride through the rest.
+    std::vector<uint32_t> singles;
+    for (uint32_t sign : {0u, 1u})
+        for (uint32_t exponent : {0x00u, 0x01u, 0x02u, 0x7Eu, 0x7Fu, 0x80u, 0xFDu, 0xFEu, 0xFFu})
+            for (uint32_t fraction : {0x000000u, 0x000001u, 0x000002u, 0x3FFFFFu, 0x400000u, 0x400001u, 0x7FFFFEu,
+                                      0x7FFFFFu, 0x123456u})
+                singles.push_back((sign << 31) | (exponent << 23) | fraction);
+    for (uint64_t bits = 0; bits <= 0xFFFFFFFFull; bits += 65521) singles.push_back(uint32_t(bits));
+    size_t mismatches = 0;
+    for (uint32_t bits : singles) {
+        rc::Cpu c;
+        uint16_t status = 0;
+        const double got = rc::x87_f32(c, bits);
+        const double want = reference_f32(status, bits);
+        if (bits_of_double(got) != bits_of_double(want) || c.x87_status != status) ++mismatches;
+    }
+    CHECK(mismatches == 0);
+    for (uint64_t bits : double_operands()) {
+        rc::Cpu c;
+        uint16_t status = 0;
+        const double got = rc::x87_f64(c, bits);
+        const double want = reference_f64(status, bits);
+        if (bits_of_double(got) != bits_of_double(want) || c.x87_status != status) ++mismatches;
+        // The stores take the value as the x87 stack holds it: a signalling NaN never reaches one (FLD quiets it).
+        const double value = want;
+        rc::Cpu store;
+        uint16_t store_status = 0;
+        const float single = rc::x87_fst_f32(store, value);
+        const float single_want = reference_fst_f32(store_status, value);
+        if (rc::bits_of(single) != rc::bits_of(single_want) || store.x87_status != store_status) ++mismatches;
+        rc::Cpu wide;
+        uint16_t wide_status = 0;
+        const double stored = rc::x87_fst_f64(wide, value);
+        reference_fst_f64(wide_status, value);
+        if (bits_of_double(stored) != bits_of_double(value) || wide.x87_status != wide_status) ++mismatches;
+    }
+    CHECK(mismatches == 0);
 }
 
 TEST_CASE("recomp: a value the caller keeps on the x87 stack stays under a callee's result (dynamic stacks)") {

@@ -3,9 +3,11 @@
 # 1600, A every 60 polls from 1700 to 2180, each held 10 polls), then A every 60 polls to 3380 to finish the garage
 # talk. From 3500 the left stick is held forward, turning straight, right (lx 20000), straight, left (-20000) every
 # 120 polls, with A (a jump) 50 polls into each turn: the player skates and grinds round the garage free roam
-# (frames 3,400-4,500; 0x00100770's state dispatch and the vtable row 0x001D1CBC first run here), leaves for
-# Rokkaku-dai Heights at about frame 4,600 and pushes into the stage's first wall to the end, poll 9020.
-# Run it from a warm --userdata snapshot with --run-for 160.
+# (frames 3,400-4,500; 0x00100770's state dispatch and the vtable row 0x001D1CBC first run here). At about frame
+# 4,600 it skates into the garage's passage signposted for Rokkaku-dai Heights, an exit a new game cannot take (that
+# area opens in Chapter 2, so no stage loads), and pushes into the passage's end wall near (-251, -35, -243) to the
+# end, poll 9020. The whole route stays in the garage; dogenzaka_stage.txt reaches a stage. Run it from a warm
+# --userdata snapshot with --run-for 160.
 100 0 START
 110 0 -
 200 0 START

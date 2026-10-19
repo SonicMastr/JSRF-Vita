@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <vector>
 
+#include "../game/matrix_fixture.h"
 #include "../game/task_fixture.h"
 #include "collision/collision.h"
 #include "game/hybrid/replacements.h"
@@ -215,4 +216,106 @@ TEST_CASE("support footprints: the collision world, the drawing objects, frames,
     check_region(footprint_of("random::next_fraction", 0x00251F28, {}), 0, 0x00251F28, 4);
     check_region(footprint_of("digits::write_digits", 0, {123, 3, 0x00239000, 0}), 0, 0x00239000, 12);
     CHECK(footprint_of("digits::write_digits", 0, {123, 0, 0x00239000, 0}).count == 0);
+}
+
+TEST_CASE("support footprints: the collision tree's box helpers, point-set move and walk") {
+    test_support::MatrixFixture f;   // the matrix stack: the current matrix at kFirst, its cell at kCell
+    namespace c = game::collision;
+    using test_support::MatrixFixture;
+    for (const char* name : {"collision::box_of_points", "collision::box_of_two_points", "collision::box_of_three_points"})
+        check_region(footprint_of(name, 0, {0x00239000, 0x0023A000, 3, 0}), 0, 0x00239000, 24);
+    CHECK(footprint_of("collision::box_of_points", 0, {0, 0x0023A000, 3}).count == 0);
+
+    // A point set at kSpare with 3 points: its box and index, and the buffer the flipped index selects.
+    constexpr xmem::GuestAddr kSet = MatrixFixture::kSpare, kBuffer0 = kSet + 0x100, kBuffer1 = kSet + 0x200;
+    c::PointSet& set = f.at<c::PointSet>(kSet);
+    set.buffer_index = 0;
+    set.buffers[0] = xmem::GuestPtr<game::Vector3>::at(kBuffer0);
+    set.buffers[1] = xmem::GuestPtr<game::Vector3>::at(kBuffer1);
+    set.count = 3;
+    game::Footprint moved = footprint_of("collision::move_point_set", 0, {kSet});
+    CHECK(moved.count == 2);
+    check_region(moved, 0, kSet, 0x1C);
+    check_region(moved, 1, kBuffer1, 36);   // (0 - 1) & 1 = 1
+    set.buffer_index = 1;
+    check_region(footprint_of("collision::move_point_set", 0, {kSet}), 1, kBuffer0, 36);
+    CHECK(footprint_of("collision::move_point_set", 0, {0}).count == 0);
+
+    // Two nodes, a root and its child, sharing the set: two pushes deep, the cell, then the set and both buffers.
+    constexpr xmem::GuestAddr kRoot = MatrixFixture::kSpare + 0x400, kChild = kRoot + 0x40, kTree = kRoot + 0x80;
+    c::TreeNode& root = f.at<c::TreeNode>(kRoot);
+    c::TreeNode& child = f.at<c::TreeNode>(kChild);
+    root.points = xmem::GuestPtr<c::PointSet>::at(kSet);
+    root.first_child = xmem::GuestPtr<c::TreeNode>::at(kChild);
+    child.points = xmem::GuestPtr<c::PointSet>::at(kSet);
+    const game::Footprint tree = footprint_of("collision::move_tree", 0x0022FCE8, {kRoot});
+    CHECK(tree.count == 8);
+    check_region(tree, 0, MatrixFixture::kFirst + 64, 2 * 64);
+    check_region(tree, 1, MatrixFixture::kCell, 4);
+    check_region(tree, 2, kSet, 0x1C);
+    check_region(tree, 3, kBuffer0, 36);
+    check_region(tree, 4, kBuffer1, 36);
+    check_region(tree, 5, kSet, 0x1C);   // the child's visit of the shared set
+    f.at<c::Tree>(kTree).root = xmem::GuestPtr<c::TreeNode>::at(kRoot);
+    const game::Footprint at = footprint_of("collision::move_tree_at", 0x0022FCE8, {kTree});
+    CHECK(at.count == tree.count);
+    CHECK(footprint_of("collision::move_tree", 0x0022FCE8, {0}).count == 0);
+
+    // More sets than regions: one run past the cell (the nodes' sets lie close together here).
+    constexpr xmem::GuestAddr kNodes = MatrixFixture::kSpare + 0x800, kSets = MatrixFixture::kSpare + 0x1000;
+    for (uint32_t i = 0; i < 4; ++i) {
+        c::TreeNode& n = f.at<c::TreeNode>(kNodes + 0x40 * i);
+        n.points = xmem::GuestPtr<c::PointSet>::at(kSets + 0x40 * i);
+        n.next_sibling = i < 3 ? xmem::GuestPtr<c::TreeNode>::at(kNodes + 0x40 * (i + 1)) : xmem::GuestPtr<c::TreeNode>();
+        f.at<c::PointSet>(kSets + 0x40 * i).count = 0;
+    }
+    const game::Footprint siblings = footprint_of("collision::move_tree", 0x0022FCE8, {kNodes});
+    REQUIRE(siblings.count == 6);   // 4 sets fit in the 6 regions left
+    check_region(siblings, 0, MatrixFixture::kFirst + 64, 64);   // siblings stay one level deep
+    for (uint32_t i = 0; i < 4; ++i) check_region(siblings, 2 + i, kSets + 0x40 * i, 0x1C);
+    // One point in each set and two buffers each, far from the sets: 12 spans in the 6 regions left, cut at the widest
+    // gaps, and every span inside a region.
+    const auto covered = [](const game::Footprint& fp, uint32_t address, uint32_t size) {
+        for (uint32_t r = 0; r < fp.count; ++r)
+            if (address >= fp.regions[r].address && address + size <= fp.regions[r].address + fp.regions[r].size)
+                return true;
+        return false;
+    };
+    for (uint32_t i = 0; i < 4; ++i) {
+        c::PointSet& s = f.at<c::PointSet>(kSets + 0x40 * i);
+        s.count = 1;
+        s.buffers[0] = xmem::GuestPtr<game::Vector3>::at(kSets + 0x800 + 0x20 * i);
+        s.buffers[1] = xmem::GuestPtr<game::Vector3>::at(kSets + 0x810 + 0x20 * i);
+    }
+    const game::Footprint clustered = footprint_of("collision::move_tree", 0x0022FCE8, {kNodes});
+    CHECK_FALSE(clustered.overflowed);
+    CHECK(clustered.count == game::Footprint::kMaxRegions);
+    for (uint32_t i = 0; i < 4; ++i) {
+        CHECK(covered(clustered, kSets + 0x40 * i, 0x1C));
+        CHECK(covered(clustered, kSets + 0x800 + 0x20 * i, 12));
+        CHECK(covered(clustered, kSets + 0x810 + 0x20 * i, 12));
+    }
+    CHECK_FALSE(covered(clustered, kSets + 0x100, 0x700));   // the widest gap, between the sets and the buffers, is cut
+
+    // A loop overflows the footprint.
+    f.at<c::TreeNode>(kNodes + 0xC0).next_sibling = xmem::GuestPtr<c::TreeNode>::at(kNodes);
+    CHECK(footprint_of("collision::move_tree", 0x0022FCE8, {kNodes}).overflowed);
+}
+
+TEST_CASE("support footprints: the gamma ramp's tables by channel, and the material colour's bytes by selector") {
+    test_support::GuestMemory f(0x00239000, 0x0023B000);
+    constexpr uint32_t kObject = 0x00239000;
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 1}), 0, kObject + 0x004, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 2}), 0, kObject + 0x104, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 3}), 0, kObject + 0x204, 256);
+    check_region(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 4}), 0, kObject + 0x004, 0x300);
+    CHECK(footprint_of("draw::build_gamma_ramp", 0, {kObject, 0, 0, 5}).count == 0);
+    CHECK(footprint_of("draw::pack_rgb", 0, {kObject}).count == 0);
+    CHECK(footprint_of("draw::pack_argb", 0, {kObject}).count == 0);
+    constexpr uint32_t kOut = 0x0023A000;
+    for (uint32_t selector : {1u, 2u, 4u, 8u, 0x10u})
+        check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, selector, kOut}), 0, kOut, 4);
+    check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, 0x20, kOut}), 0, kOut, 0x14);
+    check_region(footprint_of("draw::get_material_colour", 0, {kObject, 0, 0x100, kOut}), 0, kOut, 0x44);
+    CHECK(footprint_of("draw::get_material_colour", 0, {kObject, 0, 3, kOut}).count == 0);
 }

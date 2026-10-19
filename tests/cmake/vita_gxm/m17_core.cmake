@@ -41,7 +41,9 @@ set(m17_core_sources
   libs/rhi/src/gxm/m17/vita/razor_vita.cpp libs/rhi/src/gxm/m17/vita/target_sizes.cpp
   libs/rhi/src/gxm/m17/vita/render_targets_vita.cpp libs/rhi/src/gxm/m17/vita/scene_vita.cpp
   libs/rhi/src/gxm/m17/vita/texture_arena_vita.cpp libs/rhi/src/gxm/m17/vita/program_cache_vita.cpp
-  libs/rhi/src/gxm/m17/vita/draw_vita.cpp libs/rhi/src/gxm/m17/vita/renderer_vita.cpp)
+  libs/rhi/src/gxm/m17/vita/draw_vita.cpp libs/rhi/src/gxm/m17/vita/renderer_vita.cpp
+  # the GXM device fixtures' frame arenas and streaming frames (apps/gxm_smoke; fixture_streaming.cmake), portable C++
+  apps/gxm_smoke/frame_arenas.cpp apps/gxm_smoke/streaming_frames.cpp)
 list(REMOVE_DUPLICATES m17_core_sources)   # a belt-and-braces guard: a duplicate would be a link error
 
 list(TRANSFORM m17_core_sources PREPEND "${repo}/")
@@ -57,4 +59,5 @@ else()
 endif()
 
 list(APPEND renderer_sources $<TARGET_OBJECTS:m17_core>)
-list(APPEND renderer_include_dirs "${m17_rhi}/include" "${m17_rhi}/src" "${repo}/libs/xshader/include")
+list(APPEND renderer_include_dirs "${m17_rhi}/include" "${m17_rhi}/src" "${repo}/libs/xshader/include"
+  "${repo}/apps/gxm_smoke")

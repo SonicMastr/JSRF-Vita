@@ -170,7 +170,7 @@ T0a is done (on main at `da091d8`); its tasks stay below as built.
 **Files:**
 - Modify: `tests/integration/test_native.cpp`, `tests/CMakeLists.txt` (`integration_native`'s timeout)
 
-- [ ] **Step 1:** Add `TEST_CASE("native: the free-roam and stage routes match the hybrid host's --recompiled all run (spec M18-D3, D1)")`: for `garage_free_roam.txt` (`--run-for 160`) and `rokkaku_stage.txt` (`--run-for 190`), from the warm snapshot `warm_snapshot()` makes (`jsrf.exe` with `new_game.txt`, as T1's runs), the hybrid host's `--recompiled all` run with every decompiled function on, then jsrf-native's with `--hash-compare` and `--scene-windows t3600-4400,t5500-6500`. Checks: both exit 0 with `run-for elapsed`; no divergence; at least 9,000 and 11,000 frames; the stage window's draws a frame exceed free roam's. The per-run timeout is 900 s; `integration_native`'s is 3,600 s.
+- [ ] **Step 1:** Add `TEST_CASE("native: the free-roam and stage routes match the hybrid host's --recompiled all run (spec M18-D3, D1)")`: for `garage_free_roam.txt` (`--run-for 160`) and `dogenzaka_stage.txt` (`--run-for 425`; T1's `rokkaku_stage.txt` stayed in the garage and is `garage_skate.txt` now, spec M18-D0), from the warm snapshot `warm_snapshot()` makes (`jsrf.exe` with `new_game.txt`, as T1's runs), the hybrid host's `--recompiled all` run with every decompiled function on, then jsrf-native's with `--hash-compare` and `--scene-windows` (`t3600-4400` and `t24300-25300`). Checks: both exit 0 with `run-for elapsed`; no divergence; at least 9,000 and 25,000 frames; the stage window's draws a frame exceed free roam's. The per-run timeouts are 900 s and 1,800 s; `integration_native`'s is 4,200 s (the whole test took 1,253 s on 2026-10-18).
 - [ ] **Step 2:** Run `ctest -R integration_native` on `win-x86-debug` with `JSRF_XBE` and the x64 build's jsrf-native; expect PASS. Commit.
 
 ### Task T0a.9: verification
@@ -186,9 +186,9 @@ T0a is done (on main at `da091d8`); its tasks stay below as built.
 
 Base is the build at T0a's end with D5a merged (M18-D0 "Arms"). Every run: `--renderer gxm --gxm-strict-bank`, Console Size (DevKit Size reported beside it), 444/222/222/166 MHz, release libgxm, no probes, no hashing, after a reboot, interleaved in one session.
 
-- [ ] **Step 1 (T1's device check):** `garage_free_roam.txt` and `rokkaku_stage.txt` run to their end in deterministic mode with `--hash-compare` against the PC's hash log (jsrf.exe `--recompiled all`, every decompiled function on).
+- [ ] **Step 1 (T1's device check):** `garage_free_roam.txt` and `dogenzaka_stage.txt` run to their end in deterministic mode with `--hash-compare` against the PC's hash log (jsrf.exe `--recompiled all`, every decompiled function on).
 - [ ] **Step 2 (signature reference):** On the PC, the hybrid host's deterministic run of each route with `--scene-windows` gives the reference signature of each window. Check that it tells title, talk, free roam and stage apart; if not, find one guest word on the hybrid host that does and log it (M18-D0).
-- [ ] **Step 3 (runs a-d, per route):** with `--catch-up 1`, on fast_route213, attract (`none.txt`), `garage_free_roam.txt`, `rokkaku_stage.txt`, every run with `--scene-windows` and `--thread-census` over the route's windows and `--gxm-scope-windows` over its frame windows:
+- [ ] **Step 3 (runs a-d, per route):** with `--catch-up 1`, on fast_route213, attract (`none.txt`), `garage_free_roam.txt`, `dogenzaka_stage.txt`, every run with `--scene-windows` and `--thread-census` over the route's windows and `--gxm-scope-windows` over its frame windows:
   - a: `--game-phase-timers` against none, five pairs;
   - b: `--game-phase-timers --d3d-discard`, three runs;
   - c: b plus the scratch helper on CPU2 (scratch build), three runs;
@@ -578,10 +578,212 @@ recording cost. Spec M18-D4.10 says where the front's time went and what changed
 ### Task T5: runtime costs past G3 (M18-D7)
 
 - Run e's counts on the T4 build first (the counts build of T0b, rebased on T4). Then emulated TLS through TPIDRURW (after the ELF scan), host crossings and specialized entries, barriers; each item only past G3 (0.3 ms a tick in a goal window), A-B each.
+- T5.2, the x87 operand helpers (spec M18-D7): inline integer exponent tests, the rule outlined and cold, FST/FSTP through the function's `Memory`; `TRANSLATION_FORMAT` 6.
 
-### Task T6: native hot paths by ranking (M18-D8)
+### Task T6: decompiles and native hot paths by ranking (M18-D8)
 
-- G4's candidates from T4.6's sampled run, heavy's update and draw ranked separately, one sub-task each, under AGENTS' native-install and decompile rules, A/B and `integration_native`; kept only on a whole-frame gain.
+The ranking is `docs/superpowers/notes/2026-10-18-m18-t6-profile.md` (run d's device samples, placed by the PC's call
+chains and priced by the PC's crossing counts). Section 7 there gives each port's share, its local estimate and its G5
+planning value; this section turns the first five into tasks. The largest single cost the profile finds is the host
+crossing of a translated function into a decompiled row (0.36-0.42 µs, 30,163 a tick in heavy and 32,544 in the stage),
+so decompiling a crossing-dense caller, which then calls its rows as C++ functions, comes first; native hot paths
+follow where the subtree makes indirect calls a decompile cannot.
+
+**Rules for every T6 sub-task.**
+
+- **Starts now.** The ports touch `game/`, `game/overrides/`, `game/hybrid/src/` and `host_native/runtime/` only; the
+  recorder (T2-T4) touches xd3d8 and rhi. Code, tests, A/B and `integration_native` need nothing from T4. The device
+  A-B runs on the newest landed build (the recorder's, once T4 lands), the port against the build before it.
+- **Decompiles** follow AGENTS "Decompiling game code" in full: bottom-up (`tools/decomp_frontier.py` lists each one
+  as closable before its task starts), portable C++17 in the area's directory, an Xbox-layout struct for every record
+  read, cited addresses, the row in the area's `.inc` with its bytes and footprint, the table tests' counts
+  (`tests/game_hybrid/test_replacements.cpp`, the total in `tests/native/test_guest_calls.cpp`), the x87 rules (M9-D6,
+  M10).
+- **Native hot paths** follow AGENTS "Recompiling game code", "Native hot paths install like the four of spec
+  M16-D16": entries through `game::recomp::dispatch_entries()`, the original's RET n checked there, the body installed
+  with `native::override_with_function`, decompiled helpers bound by `run_unobserved_typed_game_row` after a startup
+  `game_row_matches` check, translated helpers through their slots read at each call, a null write hook required, skip
+  (installed = false) when a helper row is not the selected one or another override owns the slot, one log line. The
+  body is a template over its call policy, tested with a fake policy over hand-built records like
+  `tests/native/test_model_walker.cpp`; the differential proof against the translation stays outside Git (it is game
+  code), as M16's did.
+- **Checks, each task:** its unit tests on both presets; `--ab <rows> --ab-every 1` in deterministic mode from the warm
+  snapshot over `fast_route213.txt` (heavy) and `dogenzaka_stage.txt` (the stage), every row compared and no exit code
+  5 (decompiles); `integration_diff` with `--stack-scrub` (decompiles); `integration_native` (both forms); the
+  portable check in WSL (decompiles); the Vita build with the format-5 translation, warning-free.
+- **Device A-B:** M18-D0's method (reboot first, at least five interleaved pairs, Console Size, the scene signature
+  checked), `--catch-up 1`, the port's target window named below; the window's σ comes from the first session's base
+  runs and its sign rule is written here before the port's first pair. Heavy is reported beside every A-B (the user's
+  ruling of 2026-10-18 names it the game-thread target that remains); the decision is pass rule 3 in the target window.
+  A port whose predicted gain in its goal window is below E (T6.3, T6.4) is measured in one arm with T6.1, and one
+  Razor capture (the run-d harness) confirms its own samples left.
+- **Expected gains** are the note's: "removed" is the local estimate, "G5" the planning value (10% of the share,
+  [facts §6]). Section 7 of the note sums the seven candidates to 13.2 ms of share in heavy (9.7 removed, 1.3 G5) and
+  15.6 in the stage (10.4 removed, 1.6 G5).
+
+#### Task T6.0: the Razor CPU sync in the GXM renderer
+
+A Razor CPU capture stops only at `sceRazorCpuSync()`; the M17 renderer under Razor makes only the GPU heartbeat, so a
+capture of a gxm build times out (the note, section 9). T6's profile checks need captures.
+
+- Modify: `libs/rhi/src/gxm/m17/vita/display_vita.cpp` (under `device.razor.active()`, `sceRazorCpuSync()` before
+  `sceGxmPadHeartbeat`, once a displayed frame), `libs/rhi/src/gxm/m17/vita/razor_vita.{h,cpp}` if the declaration
+  belongs there, the libgxm shim's SDK subset (`tests/cmake/vita_gxm/`, regenerated with `generate_shim.py`).
+- Test: the shim records `sceRazorCpuSync` before `sceGxmPadHeartbeat` in a Razor-active present and neither in a
+  plain one (`tests/cmake/vita_gxm`).
+- [x] Step 1: the failing shim test. [x] Step 2: the call. [x] Step 3: the shim test on the desktop, the Vita build
+  with `JSRF_VITA_RAZOR=ON` and `OFF`. [x] Step 4: commit.
+- Done as (ruling): the device takes libperf's frame call beside its start and stop, `DeviceOptions::profile_frame`
+  (default `xplat::profile_frame`, which calls `sceRazorCpuSync`, in a `JSRF_VITA_RAZOR` build), so the declaration
+  stays in xplat and the shim's SDK subset is unchanged; the shim test passes a fake that records where in the call
+  list it ran (after the frame's last `sceGxmEndScene`, before `sceGxmPadHeartbeat`, once each frame) and checks that a
+  device not under Razor never calls it. Review fix: only a CPU-capture build defaults the three hooks to xplat's; a
+  GPU-timing build (`JSRF_VITA_RAZOR_GPU_TRACE`) makes no libperf call and no `sceRazorCpuSync`, as the README's
+  GPU-timing rule and the GLES2 path require (`choose_profile_hooks` in razor_vita.h, with its own shim test).
+
+#### Task T6.1: the collision-tree transform (decompile; target window: the stage)
+
+`0x0001D940` (15 B: replaces its argument by the pointer it holds and tail-jumps) → `0x0001D7B0` (85 B: per node push,
+`translate_by` the node's +0x00, `rotate_xyz` its +0x0C with EDX 0, `scale_by` its +0x18, `0x0001B3A0` on its record
+at +0x24, recurse into the first child at +0x28, pop, next sibling at +0x2C) → `0x0001B3A0` (92 B: flips the record's
+buffer index at +0x18 to `(index - 1) & 1`, `transform_point`s the record's count (+0x28) points from +0x1C into the
+buffer at +0x20 + 4 × index, then `0x00017CC0` on them) → `0x00017CC0` (202 B: the bounding box of N points into six
+floats, `min_float` and `max_float` per axis). With the two other bounding-box helpers that call only `min_float` and
+`max_float`, `0x00017A50` (155 B, two points) and `0x00017BC0` (252 B). 11 object methods call `0x0001D940` (heavy's
+and the stage's `0x000AD7C0` among them); `0x00017CC0` has 12 more callers, which gain too.
+
+Share (ms a tick): stage 5.04, heavy 5.40, gameplay 0.07, free roam 0.01; removed (estimate) 4.64, 5.01, 0.06, 0.01;
+G5 0.50 in the stage, 0.54 in heavy. Row crossings it removes: 11,390 a tick in the stage (9,073 of them
+`0x00017CC0`'s), 11,132 in heavy.
+
+**Files**
+- Create: `game/src/collision/tree.cpp` (the six functions), `tests/game/test_collision_tree.cpp`
+- Modify: `game/src/collision/collision.h` (the record: box at +0x00, 24 bytes; buffer index +0x18; source points
+  +0x1C; two point buffers +0x20, +0x24; count +0x28. The tree node: translation +0x00, angles +0x0C, scale +0x18,
+  record +0x24, first child +0x28, next sibling +0x2C; every offset asserted), `game/src/collision/README.md`,
+  `game/overrides/collision.inc` (six rows), `game/hybrid/src/footprints_support.{h,cpp}` (two footprints below),
+  `tests/game_hybrid/test_replacements.cpp` and `tests/native/test_guest_calls.cpp` (counts), `game/CMakeLists.txt`,
+  `tests/CMakeLists.txt`
+
+**Rows** (conventions from the disassembly; check each caller for registers read after the call before writing it):
+`STDCALL 0x00017CC0` (box, points, count; RET 0xC), `STDCALL 0x00017A50` (box, a, b; RET 0xC), `STDCALL
+0x00017BC0` (box, a, b, c; RET 0x10), and `0x0001B3A0`, `0x0001D7B0` and `0x0001D940` as `STDCALL` too (ruling: they
+are thiscalls on the world that never read ECX, only pass it on to each other and to `0x00017CC0`, which overwrites it
+before reading it, so they bind as `collision::free_block` does; RET 4). Footprints:
+`object_at_argument<0, 24>` for the three box helpers; `collision_record_points` (the record's bytes 0x00-0x1B and the
+buffer the new index selects, count × 12 bytes) for `0x0001B3A0`; `collision_tree` for `0x0001D7B0` and `0x0001D940`
+(each node's record and buffer through `each_or_clusters`, the walk bounded by depth and node count so a looping tree
+overflows the footprint; and the matrix stack's cells from the next one to the deepest push, as `next_matrix` names
+one cell).
+
+- [x] **Step 1:** the failing tests: the box of one, two and 33 points against hand-worked values, with points whose
+  coordinates tie and a NaN coordinate, where `min_float`'s and `max_float`'s operand order decides; count 0, a null
+  box and null points leave the box untouched (`0x00017CC0`'s early outs at 0x00017CC7-0x00017CDF); count 1 copies the
+  point into both corners; the buffer index flips 0 → 1 → 0 and the points land in the selected buffer, transformed by
+  the current matrix; a three-level tree with siblings visits nodes in the original's order (children before the next
+  sibling), leaves the matrix stack where it found it, and writes each record's box; the entry's dereference.
+- [x] **Step 2:** implement bottom-up: `0x00017CC0`, `0x00017A50`, `0x00017BC0`, then `0x0001B3A0`, `0x0001D7B0`
+  (recursion as a C++ call), `0x0001D940`; run `tools/decomp_frontier.py` between them. Rows, footprints, counts.
+- [x] **Step 3:** tests on both presets; `--ab` over the six rows on both routes; `integration_diff`;
+  `integration_native`; the portable check; the Vita build. Review ruling: `move_tree_at`'s A/B compares only its
+  stub (the walk under it stays replaced, and nested calls are not compared), so the walk is A/B'd as `move_tree` with
+  `-collision::move_tree_at` in a `--replacements` file (457,261 comparisons over the stage route; the note, section
+  11).
+- [x] **Step 4:** commit (one commit per function or per pair, bottom-up). The unit tests found that MSVC x86 folds
+  `math::min_float` and `math::max_float` into MINSS and MAXSS with their operands reordered, which take the other
+  operand on a tie of signed zeros; both now choose through the bits (a commit of its own before T6.1's).
+- [ ] **Step 5 (device):** the stage, the build before against this one; heavy reported beside it; with T6.3 and T6.4
+  in the same arm when they have landed.
+
+#### Task T6.4: the gamma ramp (decompile; target window: gameplay)
+
+`0x00151DD0` (654 B, STDCALL, RET 0x10; a vtable method at 0x001E1284, run from the main loop outside the update and
+the draw): from its two float arguments (the second and third: a slope and an offset added to every entry; x87,
+`math::clamp_float` to 0-255, `math::truncate_float`, `math::clamp_int`) it builds a 256-byte ramp and copies it into
+the R, G or B table, or all three, by its fourth argument (1-4) into the structure at its first (+0x4, +0x104,
++0x204). Three ramps a tick in every window: 1,536 row crossings a tick.
+
+Share: 0.84 heavy, 0.76 stage, 0.88 gameplay, 0.88 free roam; removed 0.67-0.79 in every window; G5 0.08-0.09.
+
+- Create: the function in `game/src/draw/` (or a `gamma` area if `draw` does not fit; README either way),
+  `tests/game/test_gamma_ramp.cpp`. Modify: the area's `.inc` (one row, STDCALL), the table counts, a footprint
+  `bytes_at_argument<0, 4, 0x300>` narrowed by the channel argument (1, 2, 3 or 4).
+- [x] Step 1: failing tests: each channel argument's tables; contrast and brightness at 0, at the x87 comparison
+  boundaries the original tests (`fcomp` with `test ah, 0x41`, `0x44`, `1`: map each by its condition bits, M10-D4),
+  and values that round differently at 53 bits and at 24; the ramp's clamp at 255.
+- [x] Step 2: implement (x87 values kept as `double`, stored dwords as `float`, M9-D6). [x] Step 3: the checks above.
+  [x] Step 4: commit. [ ] Step 5 (device): with T6.1's arm; gameplay is its own window (4.2% of the game thread).
+
+#### Task T6.3: the colour packers and `0x00150D90` (decompile; target window: the stage, heavy beside it)
+
+`0x001560C0` (81 B) packs three floats, `0x00156050` (107 B) four, each times 255.0 (`0x001C4CCC`) and rounded by
+`math::round_float`, into a D3DCOLOR (RGB and ARGB, no clamp). `0x00150D90` (270 B, STDCALL, RET 0x10; an indirect
+target of the material code) selects a record of the table at `*(0x00264D4C)` (0x50 bytes a record) and packs one of
+its colours into the dword at its fourth argument by its third (seven branches). The packers' other callers
+(`0x00152E90`, `0x00154560`, `0x00155150`) keep one crossing a call.
+
+Share: 2.03 heavy, 0.62 stage, 0.16 gameplay, 0.31 free roam; removed 1.53, 0.47, 0.12, 0.24; G5 0.20 in heavy. G4
+holds in heavy only (2.2% of its game thread), so this task is kept by heavy's A-B unless the stage's resolves it.
+
+- Create: the three functions in `game/src/draw/`, `tests/game/test_colour_pack.cpp`. Modify: the area's `.inc` (three
+  rows: the packers with `footprints::nothing`, `0x00150D90` with `bytes_at_argument<3, 0, 4>` after Ghidra confirms
+  every branch writes only that dword), the counts. Ruling: two branches write more (selector 0x20 five dwords, 0x100
+  the record's 0x44 bytes), so `0x00150D90`'s footprint is selector-dependent (`material_colour_written`: 4, 0x14 or
+  0x44 bytes, nothing for an invalid selector); its other selectors are 1, 2, 4, 8 and 0x10.
+- [x] Step 1: failing tests: channel order and shifts; values whose ×255 rounds to even (round_float's `cvtss2si` under
+  the default MXCSR); negative and over-255 values (no clamp: the bits the original's OR leaves); each of
+  `0x00150D90`'s branches and its return of 0. [x] Step 2: implement packers, then `0x00150D90`. [x] Step 3: the
+  checks. [x] Step 4: commit. [ ] Step 5 (device): with T6.1's arm.
+
+#### Task T6.2: the billboard group (native hot path; target window: the stage)
+
+`0x000C3A60` (224 B, THISCALL, RET 4: three passes over the child list at +0x44, next at +0xC8, with the renderer's
+render-state calls between them through `*(0x00251D6C)`'s vtable +0x128; per child push, its method +0x30, +0x38 or
++0x3C, pop), `0x000C2FE0` (211 B, RET 0; the +0x30 method 466 of heavy's 474 child calls a tick reach, and 816 of
+the stage's 821: `translate_by` +0x4, `0x000C29C0`, then `rotate_y` and the shared model's +0x14 draw by level),
+`0x000C29C0` (217 B, RET 4: `transform_point` of the child's centre, `math::absolute` of its depth, the renderer's
+sphere test +0x9C, `0x00153C50`, and the level).
+
+Share: 3.44 stage, 2.24 heavy; removed (estimate) 1.79, 1.17; G5 0.34, 0.22. Row crossings 4,096 a tick in the stage,
+typed after the port; indirect calls stay.
+
+- Create: `host_native/runtime/billboard_group.h` (the three bodies over a call policy),
+  `host_native/runtime/billboard_group_install.{h,cpp}`, `tests/native/test_billboard_group.cpp`,
+  `tests/native/test_billboard_group_install.cpp`. Modify: `host_native/boot.cpp` (install after the four, with its
+  line `native billboard group: 0x000C3A60 with <n> selected typed helpers`), `host_native/CMakeLists.txt`,
+  `tests/CMakeLists.txt`, README (the boot's lines).
+- Helpers: typed `matrix::push`, `pop`, `translate_by`, `rotate_y`, `transform_point`, `math::absolute`; the children's
+  methods, the renderer's +0x128 and +0x9C and the model's +0x14 through `call_indirect`, the return address pushed
+  first as the generated macro does; `0x000C29C0` called from `0x000C2FE0` through its slot, read at each call (the
+  native body when this install owns it).
+- [ ] Step 1: failing tests with a fake policy: the three passes' filters (`+0x30 & 2`, `+0x4C == 2`, the depth test
+  against `0x001CCA24`), the render-state calls' arguments and order, the per-child stack effects; the install's skips
+  (a helper row not selected, a slot owned by another override, a write hook) and its RET checks (4, 0, 4).
+  [ ] Step 2: implement. [ ] Step 3: tests, `integration_native`, the Vita build. [ ] Step 4: commit.
+  [ ] Step 5 (device): the stage; heavy beside it.
+
+#### Task T6.5: the task-tree traversals (native hot path; target window: the stage)
+
+`0x000110A0` (372 B, the draw walk: push, the task's +0xC method, pop, recursion; small helpers `0x000129D0`,
+`0x00012A00`, `0x000131A0`, `0x000129F0`), `0x00011070` (47 B, the update walk: `load_identity`, the task's +0x4
+method, recursion) and `0x00011D00` (157 B). The stage walks 1,359 tasks a tick in the draw (`0x000110A0` alone is
+1.76 ms of translated time there) and 746 in each update walk.
+
+Share: 4.77 stage, 0.97 heavy, 0.29 gameplay, 0.38 free roam; removed (estimate) 2.35, 0.50, 0.15, 0.19; G5 0.48 in
+the stage.
+
+- Create: `host_native/runtime/task_walk.h`, `task_walk_install.{h,cpp}`, `tests/native/test_task_walk.cpp`,
+  `tests/native/test_task_walk_install.cpp`. Modify as T6.2. The small helpers: decompile them first if
+  `tools/decomp_frontier.py` closes them (they are listed closable), so the walk binds them as typed rows.
+- [ ] Step 1: failing tests over a hand-built task tree (children, siblings, the flags the walk tests, recursion depth,
+  matrix-stack balance); install skips and RET checks. [ ] Step 2: implement. [ ] Step 3: tests, `integration_native`,
+  the Vita build. [ ] Step 4: commit. [ ] Step 5 (device): the stage; heavy beside it.
+
+#### Waiting candidates
+
+T6.6 (the keyframe update `0x000B45A0`, `0x000B46E0`: 0.63 ms share in the stage) and T6.7 (the mesh draw glue
+`0x00159650`, `0x00155F40`, `0x00155FE0`: 1.17 in heavy, 0.38 in the stage) are below G4 in every goal window. They
+are re-ranked after T6.1-T6.5 land, from a new run-d capture of each window (the run-d harness with T6.0's sync).
 
 ### Task T7: profile-guided compilation (M18-D6)
 

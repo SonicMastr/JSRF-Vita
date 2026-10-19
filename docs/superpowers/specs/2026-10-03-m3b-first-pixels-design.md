@@ -231,7 +231,9 @@ The tables are read from the mapped XBE at run time. Render-state numbers are th
 
 Formats:
 - DXT1 and DXT2/3 go up as BC1 and BC2 data, unchanged.
-- Swizzled A8R8G8B8 and X1R5G5B5 are unswizzled and expanded to RGBA8 by `xgraphics`.
+- Swizzled A8R8G8B8 and X1R5G5B5 are unswizzled and expanded to RGBA8 by `xgraphics`. So are the swizzled formats found
+  bound later: X8R8G8B8, A1R5G5B5, R5G6B5 and A4R4G4B4 (`0x04`, Dogenzaka Hill's cutscenes, 2026-10-19; a 4-bit channel
+  widens as `v × 17`).
 - Any other bound format → `warn_once`, and an opaque magenta 1×1 texture is bound instead.
 
 **Vertex path.**

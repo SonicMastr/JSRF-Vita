@@ -560,10 +560,12 @@ GXM_TEST("the emitter refuses a device whose static memory was not written by cr
     }
 }
 
-GXM_TEST("--gxm-gles2-compat truncates a fixed draw's viewport origin and leaves libgxm's W clamp on, as vitaGL does") {
-    // M17-D1's documented differences: GLES2's glViewport takes integers (a fixed-function viewport's 0.53125 screen-space
-    // offset is lost), and the production vitaGL archive is built without DISABLE_W_CLAMPING, so libgxm's default
-    // 1e-5 W clamp stays on. Without compat the viewport keeps its fraction and the clamp is turned off every scene.
+GXM_TEST("--gxm-gles2-compat truncates a fixed draw's viewport origin; libgxm's W clamp stays on in both modes") {
+    // M17-D1's documented difference: GLES2's glViewport takes integers (a fixed-function viewport's 0.53125 screen-space
+    // offset is lost); without compat the viewport keeps its fraction. The W clamp is no longer a difference (M17-D4,
+    // amended 2026-10-18): libgxm divides by w before its back-face and off-screen culls, so with the clamp off a vertex
+    // behind the camera lands mirrored and whole near-camera triangles of the ground and walls were culled. Every scene
+    // enables it, in both modes, as vitaGL leaves it.
     for (const bool compat : {false, true}) {
         shim_reset();
         Rig rig;
@@ -583,8 +585,9 @@ GXM_TEST("--gxm-gles2-compat truncates a fixed draw's viewport origin and leaves
                 compat ? "compat: the origin truncated to (0, 0)" : "the origin kept at (0.53125, 0.53125)");
         const std::vector<GxmCall> clamps = calls_named("sceGxmSetWClampEnable", start);
         require(clamps.size() == 1, "the W clamp is set once a scene");
-        require(clamps[0].args[1] == uint64_t(compat ? SCE_GXM_WCLAMP_MODE_ENABLED : SCE_GXM_WCLAMP_MODE_DISABLED),
-                compat ? "compat: libgxm's default clamp, enabled" : "the NV2A tail clamps w itself: disabled");
+        require(clamps[0].args[1] == uint64_t(SCE_GXM_WCLAMP_MODE_ENABLED),
+                compat ? "compat: libgxm's default clamp, enabled" : "normal mode: libgxm's default clamp, enabled");
+        require(count_calls("sceGxmSetWClampValue", start) == 0, "the clamp value stays libgxm's default, 1e-5");
         require_clean();
     }
 }

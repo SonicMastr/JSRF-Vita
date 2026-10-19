@@ -7,7 +7,11 @@
 
 namespace xkrnl {
 
-// printf-style; one line without a trailing newline. Dropped when no kernel is current or it has no log hook.
+// printf-style; one line without a trailing newline. Dropped when no kernel is current or it has no log hook. GCC and
+// Clang check every call's arguments against its format (on the Vita a mismatched size shifts every later argument).
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
 void log(LogLevel level, const char* format, ...);
 
 // M2-D7 for replacement libraries: one warning per (function, value), saying what was not supported and what

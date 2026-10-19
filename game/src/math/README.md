@@ -16,7 +16,7 @@ They use the three seams of spec M10:
 - the conversions in `game/convert.h`;
 - the x87 sequences in `game/x87.h`, which the hybrid host makes exact.
 
-Comparisons keep the original's outcome for NaN (M10-D4). The hybrid layer's rows and footprints are in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. The unit tests are `tests/game/test_math_*.cpp`.
+Comparisons keep the original's outcome for NaN (M10-D4). `max_float` and `min_float` also keep the original's operand on a tie of +0 and -0 (its FCMOV picks on the flags) and return a selected signalling NaN quieted, as the original's FLD loads it; they choose through the bits, since MSVC x86 folds the plain ternaries into MAXSS and MINSS with their operands reordered. The sum of squares behind the lengths, distances and normalizations, and the normalizations' products, take the matrix library's fast path (spec M18-D8, `game/src/matrix/README.md`): plain float arithmetic tested for NaN once, and SSE's NaN rule after each operation (M15-D13) only when a result is NaN. The two helpers live in `vector_fast_path.h`, templates on the arithmetic type, so that `tests/game/test_math_vector.cpp` also runs them with a float whose NaN results are deliberately wrong: a missing recomputation fails there on every target. The hybrid layer's rows and footprints are in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. The unit tests are `tests/game/test_math_*.cpp`.
 
 M11 decompiled the three functions M10 deferred (spec M10-D7): `math::build_angle_table` (0x0014C910), `math::create_angle_table` (0x0014CAA0) and `math::free_angle_table` (0x0014CAD0). Their FSINCOS is the x87 seam's `sin_cos` (spec M11-D7); its exact and portable bodies agree at all 4,096 angles of the table (`tests/game_hybrid/test_x87_exact.cpp`). They allocate, so they are lockstep-only rows (spec M11-D3), checked by the hash comparison.
 
@@ -32,4 +32,5 @@ Every-call A/B over 60 virtual seconds of `tests/integration/inputs/new_game.txt
 - `math::subtract_in_place`, `math::horizontal_distance_squared`, `math::rotate_y`, `math::negate`;
 - `math::lerp_scalar`, `math::lerp_color`, `math::clamp_int`, `math::clamp_uint`, `math::scale_to_int`, `math::hypotenuse`;
 - `math::make_ray`, `math::planes_facing`;
+- `math::clamp_float` since plan M18 T6.4: in the garage only the gamma ramp (0x00151DD0) calls it, and its C++ calls it directly;
 - `math::inside_yz`, `math::inside_zx`, `math::inside_xy`, which the original reaches only by the tail jump in 0x0014BCB0. A/B of `math::point_in_triangle` does not compare them: when it runs the original 0x0014BCB0, its tail jump lands on the replaced C++, so both sides run the same `inside_*`.

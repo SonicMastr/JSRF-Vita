@@ -66,6 +66,8 @@ Function f_00013920_slot = f_00013920;
 Function f_00013940_slot = f_00013940;
 Function f_00013960_slot = f_00013960;
 Function f_00013970_slot = f_00013970;
+Function f_00013A00_slot = f_00013A00;
+Function f_00013B00_slot = f_00013B00;
 
 // Flags: 1 a function start, 2 reached only by CALL (game/recomp/runtime.h). Then the bytes the function's RET pops
 // besides the return address (0xFFFFFFFF: it has no RET of its own), and the bytes of code decoded from the entry with
@@ -132,6 +134,8 @@ const DispatchEntry kDispatch[] = {
     {0x00013940u, f_00013940, 3u, &f_00013940_slot, 0u, 17u},
     {0x00013960u, f_00013960, 3u, &f_00013960_slot, 0u, 5u},
     {0x00013970u, f_00013970, 3u, &f_00013970_slot, 0u, 14u},
+    {0x00013A00u, f_00013A00, 3u, &f_00013A00_slot, 0u, 84u},
+    {0x00013B00u, f_00013B00, 3u, &f_00013B00_slot, 0u, 15u},
 };
 
 // Makes the translation's entry points known to call_indirect (spec M13-D7). The host calls it once at start.

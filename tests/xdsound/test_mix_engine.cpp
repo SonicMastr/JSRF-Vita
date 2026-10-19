@@ -19,6 +19,7 @@
 #include "mix_engine.h"
 #include "mixer.h"
 #include "sound_support.h"
+#include "../support/allocation_count.h"
 #include "../support/temp_path.h"
 
 using namespace xdsound;
@@ -239,6 +240,61 @@ TEST_CASE("the mix clock renders exactly the frames between its ticks, whatever 
     CHECK(f.capture.samples.size() == 1440 * 2);
     detail::mix_until(start + 300'000 + 50'000'000);   // a 5 s gap renders at most 1 s
     CHECK(f.capture.samples.size() == (1440 + 48000) * 2);
+}
+
+// The DPC runs at DISPATCH_LEVEL on the timer/DPC thread (spec M6-D2), where an allocation can fail or wait on the
+// allocator's lock: a cold-cache GLES2 run on the Vita (2026-10-18) died in mix_until's operator new once a runtime
+// shader compile had taken the whole newlib heap. Every tick renders into storage set aside when the outputs were set.
+TEST_CASE("a mix tick allocates nothing, and writes each tick at once, frame for frame as the mixer renders it") {
+    MixFixture f;
+    // Keeps every write in storage reserved here, so the output allocates nothing either.
+    struct ReservedOutput : AudioOutput {
+        std::vector<int16_t> samples;
+        std::vector<uint32_t> counts;
+        ReservedOutput() {
+            samples.reserve((480 + 33'600 + 48'000) * 2);
+            counts.reserve(3);
+        }
+        void write(const int16_t* frames, uint32_t count) override {
+            samples.insert(samples.end(), frames, frames + 2 * count);
+            counts.push_back(count);
+        }
+    } output;
+    set_outputs({&output});
+    // A ramp rather than a constant, so a frame rendered at the wrong position would show.
+    const xmem::GuestAddr b = create_buffer(f, f.ds, WAVEFORMATEX{1, 1, 48000, 96000, 2, 16, 0}, 0, 48000 * 2);
+    auto* data = xmem::host<int16_t>(detail::as_buffer(b)->data);
+    for (int i = 0; i < 48000; ++i) data[i] = int16_t((i * 37) % 30000 - 15000);
+    IDirectSoundBuffer_SetHeadroom(b, 0);
+    REQUIRE(IDirectSoundBuffer_Play(b, 0, 0, kPlayLooping) == kDS_OK);
+    const uint64_t start = g_now;
+    const uint64_t ends[3] = {start + 100'000,                    // 10 ms: 480 frames
+                              start + 100'000 + 7'000'000,        // 0.7 s: 33,600 frames
+                              start + 100'000 + 7'000'000 + 30'000'000};   // a 3 s gap: the last 1 s, 48,000 frames
+    detail::mix_until(start);   // the first tick only sets the clock
+    {
+        test_support::ScopedAllocationCount count;
+        for (const uint64_t end : ends) detail::mix_until(end);
+        CHECK(count.allocations() == 0);
+    }
+    REQUIRE(output.counts == std::vector<uint32_t>{480, 33'600, 48'000});
+    // The same frames rendered by a mixer of its own in one call each, converted as M6-D2's ticks convert.
+    detail::Mixer reference;
+    reference.set(&output, *detail::published_voice(*detail::as_buffer(b)));
+    const uint64_t firsts[3] = {detail::output_frame_at(start), detail::output_frame_at(ends[0]),
+                                detail::output_frame_at(ends[2]) - 48'000};
+    size_t at = 0;
+    unsigned wrong = 0;
+    for (int tick = 0; tick < 3; ++tick) {
+        std::vector<float> mixed(size_t(output.counts[size_t(tick)]) * 2, 0.0f);
+        reference.render(firsts[tick], output.counts[size_t(tick)], mixed.data());
+        for (const float x : mixed) {
+            if (output.samples[at++] != int16_t(std::clamp(x, -1.0f, 1.0f) * 32767.0f)) ++wrong;
+        }
+    }
+    CHECK(wrong == 0);
+    set_outputs({&f.capture});
+    IDirectSoundBuffer_Release(b);
 }
 
 TEST_CASE("the WAV output writes a 48 kHz stereo 16-bit file whose sizes are right after every flush") {

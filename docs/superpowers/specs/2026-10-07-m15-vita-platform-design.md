@@ -88,7 +88,12 @@ Translated scalar/packed SSE add, subtract, multiply, divide and square root,
 and scalar Float4 arithmetic, share helpers which preserve operand NaNs in
 SSE order and give newly invalid operations negative FP indefinite
 `0xFFC00000`. ARM's positive default NaN cannot satisfy the heap hashes.
-The PC paths retain their existing hardware arithmetic. This extends M9's
+The PC paths retain their existing hardware arithmetic. (Amended 2026-10-18:
+the PC keeps the hardware's ordinary results but resolves a NaN result by the
+same SSE rule, in Float4's SSE backend and in the translation's helpers. A
+compiler may swap a commutative ADDPS/MULPS or ADDSS/MULSS, which picks the
+other NaN when both operands are NaN: `dogenzaka_stage.txt` showed it at frame
+11,459, `notes/2026-10-18-recomp-table-coverage.md`.) This extends M9's
 NaN exclusion for these scalar/SSE paths; ARMv7 NEON remains disabled because
 its flush behavior is independent of FPSCR.FZ. Full-route verification remains
 required; the representative device probe passes before declaring parity.

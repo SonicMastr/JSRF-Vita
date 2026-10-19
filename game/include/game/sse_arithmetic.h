@@ -28,15 +28,12 @@ inline float sse_arithmetic_result(float result, float first, float second) {
     if (float_is_nan_bits(b)) return float_from_bits(b | 0x00400000u);
     return float_from_bits(0xFFC00000u);
 }
+// The hardware's `first op second`, its NaN chosen by SSE's rule on every host. The PC once kept the hardware result
+// unclassified, but a compiler may swap a commutative ADDSS or MULSS's operands, and then the other NaN comes out: the
+// x86 hybrid's translation of 0x001BAC00 did so at dogenzaka_stage.txt's frame 11,459, unlike the original and the x64
+// build (notes/2026-10-18-recomp-table-coverage.md, "The stage route"). An ordinary result costs one integer test.
 inline float host_sse_result(float result, float first, float second) {
-#if defined(_M_IX86) || defined(_M_X64) || defined(__SSE__)
-    // Keep the PC's existing hardware arithmetic, without a classification on its hot path.
-    (void)first;
-    (void)second;
-    return result;
-#else
     return sse_arithmetic_result(result, first, second);
-#endif
 }
 }  // namespace detail
 
