@@ -277,6 +277,23 @@ TEST_CASE("recomp dispatch: address 0 and an address in no entry reach call_exte
     check_address(taken_home, taken_home.entries[0].address);
 }
 
+TEST_CASE("recomp dispatch: an empty translation's placeholder entry is no target: address 0 reaches call_external") {
+    // tools/recomp/recomp.py writes one entry {0, no function, no slot} when a translation has no bodies (C++ has no
+    // empty array). It must not become a bucket: its Function is null, and a call of address 0 would call through it.
+    DispatchScope scope;
+    const rc::DispatchEntry placeholder[] = {{0u, nullptr, 0u, nullptr, 0u, 0u}};
+    rc::set_dispatch(placeholder, 1, "empty translation");
+    CHECK(rc::find_function(0) == nullptr);
+    rc::Cpu c;
+    rc::call_indirect_at_site(c, 0);
+    CHECK(c.eax == kRanExternal);
+    CHECK(c.ebx == 0u);
+    rc::Cpu d;
+    rc::call_indirect(d, 0);
+    CHECK(d.eax == kRanExternal);
+    CHECK(d.ebx == 0u);
+}
+
 TEST_CASE("recomp dispatch: a table longer than half the indirect-call table's buckets stops, and the table before it "
           "stays") {
     DispatchScope scope;

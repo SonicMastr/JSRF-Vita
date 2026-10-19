@@ -93,6 +93,10 @@ void build_indirect_table(const DispatchEntry* entries, size_t count) {
     std::fill(std::begin(g_indirect_table), std::end(g_indirect_table), IndirectBucket{});
     for (size_t i = 0; i < count; ++i) {
         const DispatchEntry& e = entries[i];
+        // An entry with nothing to run is no target: the placeholder {0, null, no slot} that tools/recomp/recomp.py
+        // writes for a translation with no bodies. A bucket for it would make a call of address 0 call through a null
+        // Function; without one, the call reaches call_external, as it did through the page index.
+        if (!e.slot && !e.function) continue;
         uint32_t bucket = indirect_home(e.address);
         while (g_indirect_table[bucket].function != nullptr) bucket = next_bucket(bucket);
         g_indirect_table[bucket].address = e.address;
