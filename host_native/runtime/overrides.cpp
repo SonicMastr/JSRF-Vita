@@ -43,10 +43,12 @@ void store_stack_words(uint32_t address, const uint32_t (&words)[N]) {
     // M14-D10's private save area is contiguous and unaligned guest memory.
     // No guest callback runs until it is complete. With no M13-D11 observer,
     // each word is one move from the base read once (not a memcpy of a local
-    // array, which GCC built in vector registers and stored lane by lane).
+    // array, which GCC built in vector registers and stored lane by lane), in
+    // xmem::host's integer arithmetic, which a base of 0 keeps well defined.
     if (!game::recomp::g_write_hook) {
-        uint8_t* const base = xmem::host<uint8_t>(0);
-        for (size_t i = 0; i < N; ++i) std::memcpy(base + uint32_t(address + i * 4), &words[i], 4);
+        const uintptr_t base = xmem::base();
+        for (size_t i = 0; i < N; ++i)
+            std::memcpy(reinterpret_cast<void*>(base + uint32_t(address + i * 4)), &words[i], 4);
         return;
     }
     // The original keeper/switch writes downward. Retain hook-before-write

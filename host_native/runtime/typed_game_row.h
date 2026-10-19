@@ -51,14 +51,16 @@ struct Direct<F, C> {
     static constexpr uint32_t kBlockBytes = kKept + (kShape.result_in_eax ? 8 : 12);
 
     // A dword of guest memory at guest address `address`, from the base read once at entry: base plus a 32-bit guest
-    // address, as xmem::host computes it. Unaligned and little-endian, as x86 allows.
-    static uint32_t load(const uint8_t* base, uint32_t address) {
+    // address in integer arithmetic, as xmem::host computes it, so a base of 0 (the hybrid host's, a test's) and a
+    // 32-bit host's sum that wraps are well defined; pointer arithmetic on a null or wrapping base would not be.
+    // Unaligned and little-endian, as x86 allows.
+    static uint32_t load(uintptr_t base, uint32_t address) {
         uint32_t value;
-        std::memcpy(&value, base + address, 4);
+        std::memcpy(&value, reinterpret_cast<const void*>(base + address), 4);
         return value;
     }
-    static void store(uint8_t* base, uint32_t address, uint32_t value) {
-        std::memcpy(base + address, &value, 4);
+    static void store(uintptr_t base, uint32_t address, uint32_t value) {
+        std::memcpy(reinterpret_cast<void*>(base + address), &value, 4);
     }
 
     // Parameter I, from the registers and the stack argument dwords where xkrnl's layout puts it and with its
@@ -90,7 +92,7 @@ struct Direct<F, C> {
     static void run(game::recomp::Cpu& cpu) {
         const uint32_t entry_sp = cpu.esp;
         const uint32_t eax = cpu.eax, ecx = cpu.ecx, edx = cpu.edx;
-        uint8_t* const base = xmem::host<uint8_t>(0);
+        const uintptr_t base = xmem::base();
         // The stack arguments, above the caller's return address; the block ends below it, so writing the block cannot
         // change them.
         uint32_t words[kArgumentWords == 0 ? 1 : kArgumentWords];
