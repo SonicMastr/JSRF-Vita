@@ -179,7 +179,8 @@ TEST_CASE("x87 on the hardware: FSTP m64 sets UE only when it rounds; x87_fst_f6
     // bit in the first factor the product needs 2^-1112, which the double's denormal range cannot hold, so the store
     // rounds and sets UE and PE. The translation stores the same double in both cases and sets UE in both.
     uint64_t exact_bits = 0, inexact_bits = 0;
-    const double two_to_minus_1000 = as_double(0x0170000000000000ull), two_to_minus_60 = as_double(0x3C30000000000000ull);
+    const double two_to_minus_1000 = as_double(0x0170000000000000ull);
+    const double two_to_minus_60 = as_double(0x3C30000000000000ull);
     const double just_above = as_double(0x0170000000000001ull);   // (1 + 2^-52) * 2^-1000
     CHECK(store_product_on_the_x87(two_to_minus_1000, two_to_minus_60, exact_bits) == 0x0000);
     CHECK(store_product_on_the_x87(just_above, two_to_minus_60, inexact_bits) == (rc::kX87Underflow | 0x0020));
