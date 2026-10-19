@@ -285,8 +285,13 @@ capture of a gxm build times out (the note, section 9). T6's profile checks need
   belongs there, the libgxm shim's SDK subset (`tests/cmake/vita_gxm/`, regenerated with `generate_shim.py`).
 - Test: the shim records `sceRazorCpuSync` before `sceGxmPadHeartbeat` in a Razor-active present and neither in a
   plain one (`tests/cmake/vita_gxm`).
-- [ ] Step 1: the failing shim test. [ ] Step 2: the call. [ ] Step 3: the shim test on the desktop, the Vita build
-  with `JSRF_VITA_RAZOR=ON` and `OFF`. [ ] Step 4: commit.
+- [x] Step 1: the failing shim test. [x] Step 2: the call. [x] Step 3: the shim test on the desktop, the Vita build
+  with `JSRF_VITA_RAZOR=ON` and `OFF`. [x] Step 4: commit.
+- Done as (ruling): the device takes libperf's frame call beside its start and stop, `DeviceOptions::profile_frame`
+  (default `xplat::profile_frame`, which calls `sceRazorCpuSync`, in a `JSRF_VITA_RAZOR` build), so the declaration
+  stays in xplat and the shim's SDK subset is unchanged; the shim test passes a fake that records where in the call
+  list it ran (after the frame's last `sceGxmEndScene`, before `sceGxmPadHeartbeat`, once each frame) and checks that a
+  device not under Razor never calls it.
 
 #### Task T6.1: the collision-tree transform (decompile; target window: the stage)
 
@@ -313,26 +318,29 @@ G5 0.50 in the stage, 0.54 in heavy. Row crossings it removes: 11,390 a tick in 
   `tests/CMakeLists.txt`
 
 **Rows** (conventions from the disassembly; check each caller for registers read after the call before writing it):
-`STDCALL 0x00017CC0` (box, points, count; RET 0xC), `STDCALL 0x00017A50` (box, a, b; RET 0xC), `0x00017BC0` (its
-convention read in Ghidra first), `THISCALL 0x0001B3A0` (ECX passed on to `0x00017CC0`, which never reads it; one
-stack argument, RET 4), `THISCALL 0x0001D7B0` and `THISCALL 0x0001D940` (RET 4). Footprints:
+`STDCALL 0x00017CC0` (box, points, count; RET 0xC), `STDCALL 0x00017A50` (box, a, b; RET 0xC), `STDCALL
+0x00017BC0` (box, a, b, c; RET 0x10), and `0x0001B3A0`, `0x0001D7B0` and `0x0001D940` as `STDCALL` too (ruling: they
+are thiscalls on the world that never read ECX, only pass it on to each other and to `0x00017CC0`, which overwrites it
+before reading it, so they bind as `collision::free_block` does; RET 4). Footprints:
 `object_at_argument<0, 24>` for the three box helpers; `collision_record_points` (the record's bytes 0x00-0x1B and the
 buffer the new index selects, count × 12 bytes) for `0x0001B3A0`; `collision_tree` for `0x0001D7B0` and `0x0001D940`
 (each node's record and buffer through `each_or_clusters`, the walk bounded by depth and node count so a looping tree
 overflows the footprint; and the matrix stack's cells from the next one to the deepest push, as `next_matrix` names
 one cell).
 
-- [ ] **Step 1:** the failing tests: the box of one, two and 33 points against hand-worked values, with points whose
+- [x] **Step 1:** the failing tests: the box of one, two and 33 points against hand-worked values, with points whose
   coordinates tie and a NaN coordinate, where `min_float`'s and `max_float`'s operand order decides; count 0, a null
   box and null points leave the box untouched (`0x00017CC0`'s early outs at 0x00017CC7-0x00017CDF); count 1 copies the
   point into both corners; the buffer index flips 0 → 1 → 0 and the points land in the selected buffer, transformed by
   the current matrix; a three-level tree with siblings visits nodes in the original's order (children before the next
   sibling), leaves the matrix stack where it found it, and writes each record's box; the entry's dereference.
-- [ ] **Step 2:** implement bottom-up: `0x00017CC0`, `0x00017A50`, `0x00017BC0`, then `0x0001B3A0`, `0x0001D7B0`
+- [x] **Step 2:** implement bottom-up: `0x00017CC0`, `0x00017A50`, `0x00017BC0`, then `0x0001B3A0`, `0x0001D7B0`
   (recursion as a C++ call), `0x0001D940`; run `tools/decomp_frontier.py` between them. Rows, footprints, counts.
-- [ ] **Step 3:** tests on both presets; `--ab` over the six rows on both routes; `integration_diff`;
+- [x] **Step 3:** tests on both presets; `--ab` over the six rows on both routes; `integration_diff`;
   `integration_native`; the portable check; the Vita build.
-- [ ] **Step 4:** commit (one commit per function or per pair, bottom-up).
+- [x] **Step 4:** commit (one commit per function or per pair, bottom-up). The unit tests found that MSVC x86 folds
+  `math::min_float` and `math::max_float` into MINSS and MAXSS with their operands reordered, which take the other
+  operand on a tie of signed zeros; both now choose through the bits (a commit of its own before T6.1's).
 - [ ] **Step 5 (device):** the stage, the build before against this one; heavy reported beside it; with T6.3 and T6.4
   in the same arm when they have landed.
 
@@ -349,11 +357,11 @@ Share: 0.84 heavy, 0.76 stage, 0.88 gameplay, 0.88 free roam; removed 0.67-0.79 
 - Create: the function in `game/src/draw/` (or a `gamma` area if `draw` does not fit; README either way),
   `tests/game/test_gamma_ramp.cpp`. Modify: the area's `.inc` (one row, STDCALL), the table counts, a footprint
   `bytes_at_argument<0, 4, 0x300>` narrowed by the channel argument (1, 2, 3 or 4).
-- [ ] Step 1: failing tests: each channel argument's tables; contrast and brightness at 0, at the x87 comparison
+- [x] Step 1: failing tests: each channel argument's tables; contrast and brightness at 0, at the x87 comparison
   boundaries the original tests (`fcomp` with `test ah, 0x41`, `0x44`, `1`: map each by its condition bits, M10-D4),
   and values that round differently at 53 bits and at 24; the ramp's clamp at 255.
-- [ ] Step 2: implement (x87 values kept as `double`, stored dwords as `float`, M9-D6). [ ] Step 3: the checks above.
-  [ ] Step 4: commit. [ ] Step 5 (device): with T6.1's arm; gameplay is its own window (4.2% of the game thread).
+- [x] Step 2: implement (x87 values kept as `double`, stored dwords as `float`, M9-D6). [x] Step 3: the checks above.
+  [x] Step 4: commit. [ ] Step 5 (device): with T6.1's arm; gameplay is its own window (4.2% of the game thread).
 
 #### Task T6.3: the colour packers and `0x00150D90` (decompile; target window: the stage, heavy beside it)
 
@@ -368,11 +376,13 @@ holds in heavy only (2.2% of its game thread), so this task is kept by heavy's A
 
 - Create: the three functions in `game/src/draw/`, `tests/game/test_colour_pack.cpp`. Modify: the area's `.inc` (three
   rows: the packers with `footprints::nothing`, `0x00150D90` with `bytes_at_argument<3, 0, 4>` after Ghidra confirms
-  every branch writes only that dword), the counts.
-- [ ] Step 1: failing tests: channel order and shifts; values whose ×255 rounds to even (round_float's `cvtss2si` under
+  every branch writes only that dword), the counts. Ruling: two branches write more (selector 0x20 five dwords, 0x100
+  the record's 0x44 bytes), so `0x00150D90`'s footprint is selector-dependent (`material_colour_written`: 4, 0x14 or
+  0x44 bytes, nothing for an invalid selector); its other selectors are 1, 2, 4, 8 and 0x10.
+- [x] Step 1: failing tests: channel order and shifts; values whose ×255 rounds to even (round_float's `cvtss2si` under
   the default MXCSR); negative and over-255 values (no clamp: the bits the original's OR leaves); each of
-  `0x00150D90`'s branches and its return of 0. [ ] Step 2: implement packers, then `0x00150D90`. [ ] Step 3: the
-  checks. [ ] Step 4: commit. [ ] Step 5 (device): with T6.1's arm.
+  `0x00150D90`'s branches and its return of 0. [x] Step 2: implement packers, then `0x00150D90`. [x] Step 3: the
+  checks. [x] Step 4: commit. [ ] Step 5 (device): with T6.1's arm.
 
 #### Task T6.2: the billboard group (native hot path; target window: the stage)
 
