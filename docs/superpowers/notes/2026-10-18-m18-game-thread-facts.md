@@ -45,14 +45,18 @@ What the windows show. In deterministic PC runs of `tests/integration/inputs/fas
 (1681-2941) is the garage talk, the player never under control. The device's landing in that window is unverified,
 because its loading ticks differ. A private route, `route_m18.txt` (fast_route213, then A every 60 polls to 3400, then
 the left stick forward with alternating turns and A every 120 polls, to poll 9020), reaches garage free roam by tick
-3800 and Rokkaku-dai Heights by tick 5300 (hybrid-host probes). Its trace windows, in calls of `0x00013A80`:
+3800 and by tick 5300 the garage's passage signposted for Rokkaku-dai Heights (hybrid-host probes). That passage is an
+exit a new game cannot take (the area opens in Chapter 2), so the window named "stage" below is the garage, the player
+pushing into the passage's end wall, not a stage (corrected 2026-10-18; the first stage a new game reaches is Dogenzaka
+Hill, `tests/integration/inputs/dogenzaka_stage.txt`, `notes/2026-10-18-recomp-table-coverage.md`). Its trace windows, in
+calls of `0x00013A80`:
 
 | Window | Ticks | Scene |
 |---|---|---|
 | title | 1300-1600 | the title-screen city flyover (the device's "heavy" window) |
 | talk | 2000-2400 | the garage talk ("gameplay" in PC runs) |
 | garage | 3800-4600 | garage free roam: skating, grinds, tricks, particles |
-| stage | 5300-6300 | Rokkaku-dai Heights, the player pushing into a wall |
+| stage | 5300-6300 | the garage: the closed Rokkaku-dai Heights passage, the player pushing into its end wall |
 
 ## 2. Sizes and guest accesses
 
@@ -181,7 +185,9 @@ draws, 5.17 MiB) are both game-thread bound. With S6's uncached append cost of 3
 `T = F + d × draws + 3.23 × MiB` gives d ≈ 123-125 µs a draw and F ≈ 8.2-8.9 ms a frame. It predicts about 25 ms for
 the garage, about 33 ms for new_game's later windows (149 draws, 2.04 MiB) and about 63 ms for none.txt 2942-6000 (310
 draws, 4.89 MiB). Taking the census's 13.7-16.7 KB of runs a draw, it predicts about 22-24 ms for garage free roam (81
-draws) and about 40-46 ms for the stage (212 draws). All unmeasured on the device.
+draws) and about 40-46 ms for the "stage" window (212 draws; the garage passage above). Dogenzaka Hill, the real first
+stage, logs 216.7 draws and 2.55 MiB a frame in ticks 24300-25300 of `dogenzaka_stage.txt` (PC scene signature,
+jsrf-native, 2026-10-18), which the model puts at about 43-44 ms. All unmeasured on the device.
 
 **The instrumented 333 MHz partition** (repeat398, vitaGL, scopes, garage entry; stale in four ways at once):
 update children 9.42 ms, object callbacks outside draw entries 18.07 ms, draw entries (host xd3d8) 16.56 ms, of about

@@ -365,6 +365,9 @@ T1's landing also changed the spec:
 - D3 is rewritten as done, citing `notes/2026-10-18-recomp-table-coverage.md`.
 - The committed routes are `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt`, not one
   `free_roam.txt`. The free-roam window is `garage_free_roam.txt` ticks 3600-4400 (free roam at frames 3,400-4,500 on
-  the PC), and the stage window `rokkaku_stage.txt` ticks 5500-6500 (the stage at 5,100-10,500).
+  the PC), and the stage window `rokkaku_stage.txt` ticks 5500-6500 (the stage at 5,100-10,500). Corrected later on
+  2026-10-18: that route never left the garage (it is `garage_skate.txt` now), and the stage window is
+  `dogenzaka_stage.txt` ticks 24300-25300, in Dogenzaka Hill (`notes/2026-10-18-recomp-table-coverage.md`, "The stage
+  route").
 - The six routes replace the five everywhere. T0a adds both routes to `integration_native`, which still runs
   `new_game.txt` only, and T0b runs T1's device check, because nothing ran on the devkit.

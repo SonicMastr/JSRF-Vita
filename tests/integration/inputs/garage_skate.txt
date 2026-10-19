@@ -1,9 +1,11 @@
-# Rokkaku-dai Heights, the first stage (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md). Button
-# timings only. Keyed by port 0's XInputGetState poll index (spec M4a-D4). garage_free_roam.txt to poll 4640, then
-# a stage pattern repeated to poll 11100: the left stick back for 120 polls (a turn round), forward for 300, hard
-# right for 90, forward for 500, hard left for 90, forward for 500, with A (a jump) every 100 polls while forward.
-# The player grinds and tricks through the stage's streets, alleys and courtyards (frames 5,100-10,500). Run it
-# from a warm --userdata snapshot with --run-for 190.
+# Garage free roam, then skating round the garage (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md).
+# Button timings only. Keyed by port 0's XInputGetState poll index (spec M4a-D4). garage_free_roam.txt to poll 4640
+# (into the passage signposted for Rokkaku-dai Heights, which a new game cannot take), then a pattern repeated to poll
+# 11100: the left stick back for 120 polls (a turn round), forward for 300, hard right for 90, forward for 500, hard
+# left for 90, forward for 500, with A (a jump) every 100 polls while forward. The player grinds and tricks through
+# the garage (frames 5,100-10,500): the passage, the west side's rails, the north side, the channel and the tag pit.
+# No stage loads; this file was rokkaku_stage.txt, named for a stage it never reached (dogenzaka_stage.txt does
+# reach one). Run it from a warm --userdata snapshot with --run-for 190.
 100 0 START
 110 0 -
 200 0 START

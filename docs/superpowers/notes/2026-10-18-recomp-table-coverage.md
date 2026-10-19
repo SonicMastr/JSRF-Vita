@@ -178,13 +178,13 @@ later on this route, and the guard above names it), and runs to `run-for elapsed
 Every run below is deterministic, unpaced and `--renderer null`, from a copy of the same warm userdata (the M18
 snapshot, made by `jsrf.exe` with `new_game.txt`), on the debug builds of this branch (format 5, 8,979 entries):
 
-| Run | `garage_free_roam.txt`, `--run-for 160` | `rokkaku_stage.txt`, `--run-for 190` |
+| Run | `garage_free_roam.txt`, `--run-for 160` | `rokkaku_stage.txt` (now `garage_skate.txt`), `--run-for 190` |
 |---|---|---|
 | hybrid, pristine: `--replacements none --stack-scrub` | exit 0, 9,591 frames, 497 s | exit 0, 11,389 frames, 536 s |
 | hybrid, `--recompiled all --stack-scrub` (8,480 translations on, 6,785 patched) | equal to the pristine hash log on all 9,591 frames | equal on all 11,389 frames |
 | hybrid, `--recompiled all` (every decompiled function on) | exit 0, 316 s | exit 0, 342 s |
 | `jsrf-native`, every override on (318 decompiled functions) | equal to the hybrid `--recompiled all` hash log on all 9,591 frames, 126 s | equal on all 11,389 frames, 116 s |
-| hybrid, `--recompiled all --stack-scrub --ab recompiled --ab-every 1` | exit 0 (no exit 5), 1,997 s: 36,568,459 comparisons of 682 functions, 49,482,064 calls not compared (they called out); equal to the pristine hash log on all 9,591 frames. Free roam starts near frame 3,400, so about 100 of its 160 virtual seconds are free roam and the stage | |
+| hybrid, `--recompiled all --stack-scrub --ab recompiled --ab-every 1` | exit 0 (no exit 5), 1,997 s: 36,568,459 comparisons of 682 functions, 49,482,064 calls not compared (they called out); equal to the pristine hash log on all 9,591 frames. Free roam starts near frame 3,400, so about 100 of its 160 virtual seconds are garage free roam | |
 
 On the hybrid host a found function such as `0x000FFFD0` is never patched (it is not call-only), so x86 code reaches its
 original; its translation runs on `jsrf-native`, whose runs match the hybrid's frame for frame.
@@ -201,3 +201,118 @@ GCC, 3 of 3 tests each; ARMv7 compiles; AArch64 is not installed). The Vita prod
 (the private fold-stage `stageb.sh`: `scripts/vita_build.sh Release` with this branch's format-5 translation as
 `JSRF_RECOMP_DIR`) builds `jsrf.self` and the VPK, 369 steps, no warning, with the production vitaGL archive (direct
 compressed uploads and the verified shader cache on). Nothing ran on the devkit.
+
+## The stage route (`dogenzaka_stage.txt`, 2026-10-18)
+
+`rokkaku_stage.txt`, verified above as "the stage", never left the garage. The device run's scene signature showed it
+(window t5500-6500 last opened `\??\Z:\Media\Event\TalkEvent\TalkCam.bin`, as free roam does, at 112 draws a frame),
+and hybrid probes agree: from about frame 4,600 `garage_free_roam.txt`, and so that route's first half, skates into a
+garage passage signposted for Rokkaku-dai Heights and pushes into its end wall near (-251, -35, -243). The warm snapshot
+holds no save (`hdd/UDATA/5345000a` has only `SaveImage.xbx`, `TitleImage.xbx` and `TitleMeta.xbx`), so every route
+plays a new game, which starts the garage tutorial (mssn0101), and Rokkaku-dai Heights opens only in Chapter 2. The
+file is `garage_skate.txt` now, described as what it is, and is in no ctest. `dogenzaka_stage.txt` reaches the first
+stage a new game can: Dogenzaka Hill (Stg12, mission mssn0110).
+
+**What it plays.** The game polls port 0 once a tick, so the tick (`*(*(0x0022FCE0)+0x87E0)`) is the poll less 2.
+
+| Ticks | What | Files it opens (under `Media\`) |
+|---|---|---|
+| 1,668 | New Game: the garage tutorial | `Mission\mssn0101`, `Stage\Stg00_*` |
+| 2,438-11,520 | Corn's talk; Gum's (RT beside her); one jump, then three; two grinds (the first up a rail to y = 101); "Collect 10 Spray Cans!" in the channel; the tag in the pit; the rail out of the pit; the cans by the start point; the boost dash | `Event\TalkEvent\TE002`, `TE005`, `TE006` |
+| 11,598-12,638 | Gum's, Roboy's and Corn's talks, A every 12 ticks | |
+| 12,638-21,308 | the Jet Set Radio broadcast, which no button skips (A, B, X, Y, START, BACK, black and white tried) | `Mission\mssn0196`, `Event\Event\e200`-`e206`, `Enemy\Keikan`, `Hayashi`, `Patcar`, `Stage\Custom\Stg08_*`, `Z_ADX\DJ_Demo\djv001_*` |
+| 21,308-22,108 | the hub (mssn0100); from tick 21,598 the player jumps the deck's railing, crosses the bridge over the pit and leaves by the alley signposted for Dogenzaka Hill, east of the start point | `Mission\mssn0100`, `Event\TalkEvent\TE000`, `TE010`-`TE014`, `TE021`-`TE024`, `Stage\Stg00_*` |
+| 22,108-23,958 | Dogenzaka Hill loads and plays its opening broadcast; the player skates in to (3378, 189, 1622) | `Mission\mssn0110`, `Event\Event\e001`, `Event\TalkEvent\TE221`, `Player\Beat`, `Enemy\Keikan`, `Barricad`, `StgObj\StgObj31`, `CarObj01`, `Disp\map\stage01`, `People\People01`, `Stage\Stg12_.bin`, `Stg12_t`, `Stg12_00`-`08`, `Z_ADX\BGM\s_set_01a`, `Event\Event\e002`, `Z_ADX\DJ_Demo\djv002_01`-`04`, then `Event\TalkEvent\TE015` |
+| 23,958-25,598 | free play: down the hill road and back up it twice, a jump every 70 ticks, tricks, traffic and pedestrians, and four short grinds on the median rail (actions 0x4C and 0x48 near ticks 24,140, 24,680, 25,030 and 25,520) | |
+| 25,598 on | the player stands in the stage to the run's end (frame 25,475, tick 26,060, at `--run-for 425`) | |
+
+Hybrid probes (frames run about 580 below ticks here) show frame 21,600 at the alley's "Dogenzaka Hill" banner, 22,000
+the opening broadcast's street, 23,200 "Cover Dogenzaka Hill in paint!" on the road, and 23,450-25,400 the player on
+Dogenzaka Hill's street: tricks (Method, Farside Mizsou, Stab Soul), sparks on the median rail at 24,450, knocked down
+by a taxi at 24,200, then standing on the road. The stage window is ticks 24300-25300; jsrf-native's scene signature
+there is 216.7 draws and 2.55 MiB of runs a frame, last file `TalkCam.bin` (garage free roam: 86.7 draws).
+
+**How it was made.** The steering is recorded, not written: a local build (never committed) read the player through
+the game object and held the left stick toward waypoints in deterministic runs, and `--record` wrote what the game
+read. Played back, the recording gives the same position at every traced poll. Facts found on the way (deterministic
+hybrid runs and dumps at frames 7,180-7,420, 9,560, 22,900 and 25,000):
+
+- The player is `*(*(0x0022FCE0)+0x148)` (game object +0x148): position at +0x13C/+0x140/+0x144, heading at
+  +0x34C/+0x354, action at +0x11C (7 skating, 0x48 grinding, 0xAA in a talk), spray cans at +0xFA0.
+- The tutorial's 62 cans are placed when "Collect 10 Spray Cans!" starts (tick 6,988): records of 0x54 bytes from
+  `0x05CB32F0` on this route, position first, +0x18 = 1 while the can is there. A record with +0xC = 1 is worth 5
+  (the rail's can at (239, 81, 342)).
+- The round-mark tag in the pit took 14 sprays, a can each, all the cans the route had. The boost-dash step needs 10
+  cans and B (mssn0101's line at `0x04DABCFF` on this route: "with 10 spray cans, press the B button"); the rail out of
+  the pit gives 8, the cans by the start point the rest.
+- Dogenzaka Hill: north of the spawn past about z = 1,800 near x = 3,170 leads back to the garage (mssn0100 loads
+  again), and a talk (`TE015`, about 1,000 ticks) starts near (3,466, 1,595); the loop stays south-west of both.
+
+**Normal mode.** The device runs the route paced and not deterministic, where a load can take a different number of
+ticks. On the PC, two paced normal-mode runs of the route (traced every 10 ticks) matched the deterministic run's
+positions from the garage to the stage's skate-in (tick 23,768), except that the hub's player appeared up to 10 ticks
+later (in place by tick 21,518, where the hub's inputs start at 21,598); they opened Dogenzaka Hill's files at the same
+ticks and were within half a unit of the deterministic run at tick 24,000. A paced run of an earlier version under heavy host load reached the hub 10 ticks late; that version's
+hub inputs began as the player got control, and inputs that start even 5 ticks early miss the exit, while a start 5 to
+400 ticks late reaches it. So the hub inputs now start 100 ticks after control. The stage's play is recorded steering
+too: started 10 to 40 ticks early or 10 to 80 late (the skate-in moved by 1-2 ticks in normal mode), it stays in
+Dogenzaka Hill through the stage window in every case tried, but its path differs, and in one case it is heading for
+the garage exit when the stick is released.
+
+**Verification** (debug builds of this branch with the two fixes below, deterministic, unpaced, `--renderer null`,
+`--run-for 425`, from copies of the M18 warm snapshot):
+
+| Run | Result |
+|---|---|
+| hybrid, pristine: `--replacements none --stack-scrub` | exit 0, 25,475 frames (tick 26,060), 1,271 s on a shared machine |
+| hybrid, `--recompiled all --stack-scrub` (8,480 translations on, 6,785 patched; every decompiled function on) | exit 0, 1,011 s; the game object and the heap equal the pristine log on all 25,475 frames, the game globals up to frame 7,339, then differ in `0x00265150` alone (item 3; dumps at frames 7,340 and 25,400) |
+| hybrid, `--recompiled all` (every decompiled function on) | exit 0, 616 s |
+| `jsrf-native`, every override on | equal to the hybrid `--recompiled all` log on all 25,475 frames, 235 s; scene t24300-25300: 216.7 draws and 2.55 MiB a frame, last file `TalkCam.bin` |
+| hybrid, `--recompiled all --replacements none` | exit 0, 640 s |
+| `jsrf-native`, `--replacements none` | equal to it on all 25,475 frames, 192 s (before item 2's fix it differed from frame 11,459) |
+| hybrid release, `--recompiled all --stack-scrub --ab recompiled --ab-every 1` (before the fixes) | exit 5 at `f_0015F6B0`, call 1,978, on MXCSR (item 3) |
+| the same with `--ab recompiled:10000-15F600,recompiled:15F800-200000`, `--run-for 200` | no exit 5: 43,265,913 comparisons of 703 functions, 54,007,281 calls not compared (they called out) |
+
+Builds and suites: `win-x86-debug`, `win-x64-debug` and `win-x86-release` build warning-free with `-Xbe`; the unit
+tests pass on both debug presets (2,413 and 2,273 cases) and the translator's (53); with `JSRF_XBE` set,
+`integration_recomp` (537 s) and `integration_native` (1,253 s, the stage route included) pass; and
+`scripts/portable_check.sh` passes (GCC, Clang, GCC with FMA and scalar GCC; ARMv7 compiles; AArch64 is not
+installed). Nothing ran on the devkit.
+
+**What the route found in the recompiler and the decompiled code.**
+
+1. No trap and no missing translation: jsrf-native runs the whole route, the stage included, and the coverage guard
+   above needed no new row.
+2. The PC's SSE arithmetic did not keep SSE's NaN priority. `0x001BAC00` (MMATRIX's vector transform) is
+   `MULPS splat(x), row` (y, z likewise), `ADDPS` of the products, and when both operands are NaN SSE returns the first
+   one's. At frame 11,459 the route sends a vector of positive NaNs through a matrix of FP indefinite, and the original
+   writes `0x7FC00000` (nine floats at `0x05D039C8` on this route). Two PC paths wrote `0xFFC00000` there, because the
+   compiler had swapped commutative operands:
+   - the decompiled `matrix::transform_vector`: MSVC x86 compiled `Float4::splat(x) * row` as `MULPS row, splat(x)` and
+     the last sum the other way round (pristine against replacements: heap hashes differ from frame 11,459;
+     `tools/bisect_replacements.py` named it among 318 in 10 runs);
+   - the translation's scalar helpers on the hybrid host (`game/include/game/sse_arithmetic.h` kept the PC's raw
+     hardware result): the x86 build's `f_001BAC00` wrote `0xFFC00000`, the x64 build's `0x7FC00000`, so jsrf-native
+     and the hybrid host differed with `--replacements none` (dumps at frame 11,459: those nine dwords only).
+
+   Both now resolve a NaN result by SSE's rule on every host, as the NEON and scalar backends already did (M15-D13):
+   Float4's SSE backend with CMPUNORDPS and MOVMSKPS and a per-lane fix only when a lane is NaN, the helpers with
+   their integer test. Tests first: `matrix: transform_vector keeps SSE's NaN priority, the first operand's NaN before
+   the second's` and `the SSE result helper keeps the first operand's NaN even when the hardware swapped the operands`
+   failed before and pass after. The fixture `transform_rows` (0x001BAC00's pattern) and a dot-product case with NaNs
+   in both operands check the same rule through translated code; on this compiler they pass either way, since a
+   fixture's small function is not register-starved the way the real one is. The translator's output is unchanged,
+   so `TRANSLATION_FORMAT` stays.
+3. M13-D6's documented MXCSR deviation shows on this route for the first time. From frame 7,340 (tick 7,612, the cans
+   in the channel) the hybrid host's `--recompiled all` runs differ from the pristine run in one dword of the game
+   globals, `0x00265150`: `0x1FB2` against `0x1FA0`. The game's one STMXCSR (`0x0015F0F1`, in `FUN_0015F0F0`) stores
+   MXCSR there; the original's SSE work had set DE and UE by then, and the translation does not collect the flags its
+   own SSE work would set. `FUN_0015F0F0` reads only the rounding control (`test ah, 0x60`), so nothing the game does
+   changes, but the hash differs on every later frame. `--ab recompiled --ab-every 1` stops at the same place:
+   `f_0015F6B0 differs from the original at call 1978 (ESP 0x040DFD84): MXCSR original 0x00001FA2, translation
+   0x00001FA0` (DE). `0x0015F6B0` evaluates a four-point spline (MULPS and ADDPS of a basis row by four control points)
+   and here multiplies a denormal. Making the comparison hold would mean tracking DE (a denormal operand) and UE (a
+   tiny, inexact result) in every translated SSE operation on every host, the Vita's included; that is a decision for
+   spec M13-D6 and is not taken here. With `0x0015F600`-`0x0015F800` left out, every-call A/B of every other
+   translation over the route's first 200 virtual seconds (to frame 11,400, where the broadcast begins) found no
+   difference.

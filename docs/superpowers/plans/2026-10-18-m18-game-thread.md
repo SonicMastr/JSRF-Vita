@@ -160,7 +160,7 @@
 **Files:**
 - Modify: `tests/integration/test_native.cpp`, `tests/CMakeLists.txt` (`integration_native`'s timeout)
 
-- [ ] **Step 1:** Add `TEST_CASE("native: the free-roam and stage routes match the hybrid host's --recompiled all run (spec M18-D3, D1)")`: for `garage_free_roam.txt` (`--run-for 160`) and `rokkaku_stage.txt` (`--run-for 190`), from the warm snapshot `warm_snapshot()` makes (`jsrf.exe` with `new_game.txt`, as T1's runs), the hybrid host's `--recompiled all` run with every decompiled function on, then jsrf-native's with `--hash-compare` and `--scene-windows t3600-4400,t5500-6500`. Checks: both exit 0 with `run-for elapsed`; no divergence; at least 9,000 and 11,000 frames; the stage window's draws a frame exceed free roam's. The per-run timeout is 900 s; `integration_native`'s is 3,600 s.
+- [ ] **Step 1:** Add `TEST_CASE("native: the free-roam and stage routes match the hybrid host's --recompiled all run (spec M18-D3, D1)")`: for `garage_free_roam.txt` (`--run-for 160`) and `dogenzaka_stage.txt` (`--run-for 425`; T1's `rokkaku_stage.txt` stayed in the garage and is `garage_skate.txt` now, spec M18-D0), from the warm snapshot `warm_snapshot()` makes (`jsrf.exe` with `new_game.txt`, as T1's runs), the hybrid host's `--recompiled all` run with every decompiled function on, then jsrf-native's with `--hash-compare` and `--scene-windows` (`t3600-4400` and `t24300-25300`). Checks: both exit 0 with `run-for elapsed`; no divergence; at least 9,000 and 25,000 frames; the stage window's draws a frame exceed free roam's. The per-run timeouts are 900 s and 1,800 s; `integration_native`'s is 4,200 s (the whole test took 1,253 s on 2026-10-18).
 - [ ] **Step 2:** Run `ctest -R integration_native` on `win-x86-debug` with `JSRF_XBE` and the x64 build's jsrf-native; expect PASS. Commit.
 
 ### Task T0a.9: verification
@@ -174,9 +174,9 @@
 
 Base is the build at T0a's end with D5a merged (M18-D0 "Arms"). Every run: `--renderer gxm --gxm-strict-bank`, Console Size (DevKit Size reported beside it), 444/222/222/166 MHz, release libgxm, no probes, no hashing, after a reboot, interleaved in one session.
 
-- [ ] **Step 1 (T1's device check):** `garage_free_roam.txt` and `rokkaku_stage.txt` run to their end in deterministic mode with `--hash-compare` against the PC's hash log (jsrf.exe `--recompiled all`, every decompiled function on).
+- [ ] **Step 1 (T1's device check):** `garage_free_roam.txt` and `dogenzaka_stage.txt` run to their end in deterministic mode with `--hash-compare` against the PC's hash log (jsrf.exe `--recompiled all`, every decompiled function on).
 - [ ] **Step 2 (signature reference):** On the PC, the hybrid host's deterministic run of each route with `--scene-windows` gives the reference signature of each window. Check that it tells title, talk, free roam and stage apart; if not, find one guest word on the hybrid host that does and log it (M18-D0).
-- [ ] **Step 3 (runs a-d, per route):** with `--catch-up 1`, on fast_route213, attract (`none.txt`), `garage_free_roam.txt`, `rokkaku_stage.txt`, every run with `--scene-windows` and `--thread-census` over the route's windows and `--gxm-scope-windows` over its frame windows:
+- [ ] **Step 3 (runs a-d, per route):** with `--catch-up 1`, on fast_route213, attract (`none.txt`), `garage_free_roam.txt`, `dogenzaka_stage.txt`, every run with `--scene-windows` and `--thread-census` over the route's windows and `--gxm-scope-windows` over its frame windows:
   - a: `--game-phase-timers` against none, five pairs;
   - b: `--game-phase-timers --d3d-discard`, three runs;
   - c: b plus the scratch helper on CPU2 (scratch build), three runs;

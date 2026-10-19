@@ -26,15 +26,17 @@ milestone.
 Two facts shape the design:
 
 - **"Gameplay" is the lightest 3D scene.** The device's gameplay window is, on the PC, the garage hub during Corn's
-  talk: 75 draws a tick. Garage free roam draws 81, a stage 212 and the title 565 [facts §1, §3]. The game thread's
-  cost grows by about 125 µs a draw (estimate, [facts §5]). So M18 is designed for the per-draw cost and is measured in
-  free roam and a stage as well as in gameplay.
+  talk: 75 draws a tick. Garage free roam draws 81, the title 565 [facts §1, §3] and Dogenzaka Hill, the first stage,
+  217 a frame on the PC (`notes/2026-10-18-recomp-table-coverage.md`, "The stage route"; the trace's "stage", 212, was
+  the garage's closed Rokkaku-dai Heights passage, not a stage). The game thread's cost grows by about 125 µs a draw
+  (estimate, [facts §5]). So M18 is designed for the per-draw cost and is measured in free roam and a stage as well as
+  in gameplay.
 - **Every lever is unmeasured on the current build.** M18 starts with instruments and a spike, and builds each
   mechanism only after a gate.
 
-In a stage, 60 shown frames a second is out of M18's reach: the stage's game thread is about 40-46 ms today
-(estimate, [facts §5]), and the expected-gains table below leaves it at 21.5-43 ms. There the goal is full game speed
-with catch-up (M18-D0 pass rule 1).
+In a stage, 60 shown frames a second is out of M18's reach: Dogenzaka Hill's game thread is about 43-44 ms today
+(estimate: [facts §5]'s model with its 216.7 draws and 2.55 MiB a frame), and the expected-gains table below leaves it
+at 21.5-43 ms. There the goal is full game speed with catch-up (M18-D0 pass rule 1).
 
 ## M18-D0: the acceptance test
 
@@ -74,16 +76,19 @@ Both arms use:
 | gameplay | fast_route213 frames 1681-2941 | frame | the garage talk on the PC: 71.9 draws [facts §1] |
 | attract | `none.txt` frames 2942-6000 | frame | 310 draws a frame in the census; T0b names the scene |
 | free roam | `garage_free_roam.txt` ticks 3600-4400 | tick | garage free roam: 81 draws a tick in the trace |
-| stage | `rokkaku_stage.txt` ticks 5500-6500 | tick | Rokkaku-dai Heights: 212 draws a tick in the trace |
+| stage | `dogenzaka_stage.txt` ticks 24300-25300 | tick | Dogenzaka Hill: 216.7 draws a frame in the PC's scene signature |
 
 With `--catch-up 3` every window is selected by tick, using the pacing line's tick field (M18-D10). Frame numbers no
 longer follow scene time with catch-up on (measurement note, rule 3).
 
-The last two windows use T1's committed routes (`tests/integration/inputs/`, M18-D3). On the PC, garage free roam runs
-from frame 3,400 to 4,500 of `garage_free_roam.txt`, and the stage from frame 5,100 to 10,500 of `rokkaku_stage.txt`
-(`notes/2026-10-18-recomp-table-coverage.md`, the routes' headers). Each window keeps a margin inside its scene for the
-device's different loading ticks. The draws a tick in the table come from the trace's private route [facts §1, §3];
-T0b counts them again on the committed routes, and the scene signature rejects a run that lands elsewhere.
+The last two windows use committed routes (`tests/integration/inputs/`, M18-D3). On the PC, garage free roam runs
+from frame 3,400 to 4,500 of T1's `garage_free_roam.txt`, and the stage from tick 23,960 to 25,600 of
+`dogenzaka_stage.txt` (Dogenzaka Hill: `notes/2026-10-18-recomp-table-coverage.md`, "The stage route", and the routes'
+headers). T1's own stage route, `rokkaku_stage.txt`, never left the garage (the passage it pushed into is signposted
+for Rokkaku-dai Heights, an area a new game cannot reach); it is `garage_skate.txt` now. Each window keeps a margin
+inside its scene for the device's different loading ticks. The free roam window's draws come from the trace's private
+route [facts §1, §3], the stage's from the PC's scene signature; T0b counts them again on the committed routes, and the
+scene signature rejects a run that lands elsewhere.
 
 **Scene signature.** The device's landing in these windows is unverified: its loading ticks differ from the PC's, and
 free roam is driven by the stick [facts §1]. So every timing run logs, per window:
@@ -150,8 +155,9 @@ word that does, found on the hybrid host and logged as a number.
    - D4's thread mode is measured with D5 on (D4.6).
 4. **Correctness.** Checked twice: with every M18 option off, and with every one on.
    - Deterministic guest hash logs and probes are byte-identical to base on the six routes: fast_route213, attract,
-     `new_game.txt`, `save_game.txt`, `garage_free_roam.txt` and `rokkaku_stage.txt`. Base runs the last two because
-     it includes T1, whose own check tied them to the hybrid host's pristine run (M18-D3).
+     `new_game.txt`, `save_game.txt`, `garage_free_roam.txt` and `dogenzaka_stage.txt`. Base runs the last two
+     because it includes T1, whose own check tied the translation to the hybrid host's pristine run (M18-D3; for
+     `dogenzaka_stage.txt` see `notes/2026-10-18-recomp-table-coverage.md`, "The stage route").
    - Both hold on the hybrid host, jsrf-native x64, Linux GCC and Clang, and the Vita.
    - `integration_native`, `integration_diff` and `integration_lockstep` pass.
    - The `--record-frames` frame lists are byte-identical to base in every recorder mode and capture policy, because D4
@@ -231,9 +237,10 @@ T0a commits the instruments, with tests. T0b runs them on the device on base, wh
   thread's return from its `NtSuspendThread`, so the ADX server's wake-to-run latency per resume is measured.
 - **The scene signature** (D0) and **the pacing line's tick field** (D10).
 - **The committed routes in `integration_native`.** T1 verified `garage_free_roam.txt` and `rokkaku_stage.txt` by hand
-  (M18-D3), and `integration_native` still runs `new_game.txt` alone (`tests/integration/test_native.cpp:28`, `:47`).
-  T0a adds both routes to it, from a warm snapshot on which they reach free roam and the stage (T1's runs used one made
-  by `jsrf.exe` with `new_game.txt`), because pass rule 4 rests on them.
+  (M18-D3), and `integration_native` then ran `new_game.txt` alone. T0a added both routes to it, from a warm snapshot
+  on which they reach free roam and the stage (T1's runs used one made by `jsrf.exe` with `new_game.txt`), because pass
+  rule 4 rests on them. `rokkaku_stage.txt` turned out to stay in the garage, so the stage route there is
+  `dogenzaka_stage.txt` (2026-10-18), and the garage pattern is kept as `garage_skate.txt`, outside the test.
 
 **Scratch tools for T0b** (not committed)
 
@@ -243,7 +250,7 @@ T0a commits the instruments, with tests. T0b runs them on the device on base, wh
 
 **Device runs (T0b).** First, T1's device check (M18-D3): both committed routes run to their end in deterministic mode
 with the PC's hash log. Then, with `--catch-up 1`, per window, on fast_route213, attract, `garage_free_roam.txt` and
-`rokkaku_stage.txt`:
+`dogenzaka_stage.txt`:
 
 | Run | What it gives |
 |---|---|
@@ -430,17 +437,29 @@ the XBE, and `TRANSLATION_FORMAT` is 5.
 `--userdata` snapshot, and replace the previous revision's single `free_roam.txt`:
 
 - `garage_free_roam.txt`: fast_route213, the rest of the garage talk, then garage free roam from frame 3,400 to 4,500
-  (`0x00100770`'s state dispatch and the vtable row `0x001D1CBC` first run there). It leaves for Rokkaku-dai Heights at
-  about frame 4,600 and pushes into the stage's first wall. `--run-for 160`.
-- `rokkaku_stage.txt`: the same to poll 4640, then a stage pattern from frame 5,100 to 10,500. `--run-for 190`.
+  (`0x00100770`'s state dispatch and the vtable row `0x001D1CBC` first run there). At about frame 4,600 it skates into
+  the garage's passage signposted for Rokkaku-dai Heights and pushes into its end wall: that area opens in Chapter 2,
+  so no stage loads. `--run-for 160`.
+- `rokkaku_stage.txt`, now `garage_skate.txt`: the same to poll 4640, then a turning and jumping pattern through the
+  garage from frame 5,100 to 10,500. It was taken for a stage route; it never leaves the garage. `--run-for 190`.
+- `dogenzaka_stage.txt` (added 2026-10-18, [coverage] "The stage route"): a new game's whole garage tutorial, the
+  Jet Set Radio broadcast and the hub, then Dogenzaka Hill, whose files open from tick 22,110 and where the player
+  skates from tick 23,960 to 25,600. `--run-for 425`.
 
-**Verification on the PC** ([coverage], "Verification"). It was run on both routes, deterministic, unpaced and with
-`--renderer null`:
+**Verification on the PC** ([coverage], "Verification"). It was run on T1's two routes (`garage_free_roam.txt` and
+what is now `garage_skate.txt`), deterministic, unpaced and with `--renderer null`:
 
 - the hybrid host's `--recompiled all --stack-scrub` hash log equals its pristine log on all 9,591 and 11,389 frames;
 - jsrf-native with every override equals the hybrid host's `--recompiled all` log on every frame, and so does
   jsrf-native with `--replacements none`;
 - `--ab recompiled --ab-every 1` ran `garage_free_roam.txt` to its end with no exit code 5.
+
+On `dogenzaka_stage.txt` ([coverage], "The stage route"), jsrf-native equals the hybrid host's `--recompiled all` log on
+all 25,475 frames with and without the decompiled functions, once the PC's SSE arithmetic kept SSE's NaN priority
+(Float4's SSE backend and the translation's helpers, fixed with it). The pristine comparison holds for the game object
+and the heap on every frame but not for the game globals from frame 7,340: M13-D6's documented MXCSR deviation (the
+STMXCSR at `0x0015F0F1` stores DE and UE that the translation's own SSE work does not collect) changes the hashed word
+`0x00265150`, and every-call A/B stops on it at `f_0015F6B0`.
 
 **What T1 leaves to M18.**
 
@@ -1072,8 +1091,8 @@ What follows from it:
 
 **Training** uses two sets of runs:
 
-- deterministic runs of fast_route213, attract and `rokkaku_stage.txt` (which includes garage free roam), for the
-  translation;
+- deterministic runs of fast_route213, attract and `dogenzaka_stage.txt` (which includes the garage tutorial, its
+  free roam and Dogenzaka Hill), for the translation;
 - normal-mode runs with `--catch-up 3` and D4 and D5 at their defaults, for the host paths deterministic mode never
   runs: pacing, catch-up, CRI's spin, the recorder thread.
 
@@ -1252,7 +1271,7 @@ AGENTS changes:
 
 | Task | Work | Tests | Device | Needs |
 |---|---|---|---|---|
-| **T1** | **Done**, on main at `8a45369`: D3's table-jump rules, the demoted starts, the host's skip, the coverage guard, and the routes `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt`; `notes/2026-10-18-recomp-table-coverage.md` | D3's fixtures and translator tests; the routes by hand on the PC (D3, "Verification") | Moved to T0b | |
+| **T1** | **Done**, on main at `8a45369`: D3's table-jump rules, the demoted starts, the host's skip, the coverage guard, and the routes `tests/integration/inputs/garage_free_roam.txt` and `rokkaku_stage.txt` (which stays in the garage: now `garage_skate.txt`, and the stage route is `dogenzaka_stage.txt`); `notes/2026-10-18-recomp-table-coverage.md` | D3's fixtures and translator tests; the routes by hand on the PC (D3, "Verification") | Moved to T0b | |
 | **T0a** | D1's committed instruments: the census, GPU-limit signals, `--game-phase-timers`, `--d3d-discard`, the audio counters and CRI timestamps, the scene signature, the pacing line's tick; both committed routes in `integration_native`. | CLI tests and refusals; census aggregation on synthetic samples; `FrameQueue::wait_stats`; timer accounting on a fake clock; the audio counters on synthetic due times and callbacks; `integration_native` on both routes | none | D5a landed |
 | **T0b** | T1's device check; D1's runs a-e and S15 on base, per window, free roam and stage included; σ per window for pass rule 3; the profile note; G1, G2a, G3, G4, and G5's first evaluation | | Both routes to their end with the PC hash log; runs a-e, S15 | T0a |
 | **T2a** | D4a items that pass their run-e prediction, one sub-task each. Dedupe brings D4.3's kernel hook, the write-open state and the tick check (D4.4 items 1 and 2), and runs its tracer gate | Doctests; frame lists (pool) or probes and hash logs (dedupe) against base; the hooks' invalidations, foreign events included; `--dedupe-check` | A-B per item, pass rule 3 | T0b |

@@ -4,11 +4,12 @@
 // garage: once with no decompiled function on either host (--replacements none), and once with every one on (the
 // hybrid host's replacements, the native host's overrides from the same lists, game/overrides/).
 //
-// Spec M18-D1, D3: the same comparison over T1's committed routes, garage_free_roam.txt and rokkaku_stage.txt, which
-// reach the code a new game's garage never runs (free roam's state dispatch 0x00100770, the vtable row 0x001D1CBC, the
-// stage). M18's pass rule 4 rests on them. jsrf-native also logs the scene signature (--scene-windows), so the hash
-// compare shows that instrument leaves the run byte-identical, and its numbers show the routes landed in free roam and
-// in the stage.
+// Spec M18-D1, D3: the same comparison over the committed routes garage_free_roam.txt (T1's) and dogenzaka_stage.txt,
+// which reach the code a new game's garage talk never runs (free roam's state dispatch 0x00100770, the vtable row
+// 0x001D1CBC, the rest of the garage tutorial, the Jet Set Radio broadcast and the first stage, Dogenzaka Hill). M18's
+// pass rule 4 rests on them. jsrf-native also logs the scene signature (--scene-windows), so the hash compare shows that
+// instrument leaves the run byte-identical, and its numbers show the routes landed in free roam and in the stage.
+// (T1's rokkaku_stage.txt, now garage_skate.txt, never left the garage, notes/2026-10-18-recomp-table-coverage.md.)
 //
 // jsrf-native is built by an x64 preset, this test by an x86 one, so it finds the executable through JSRF_NATIVE_EXE,
 // or else in build/win-x64-debug; with neither, or without JSRF_XBE, it skips. Both builds must
@@ -80,18 +81,19 @@ void compare_hosts(const std::string& xbe, const fs::path& native, const std::ws
     }
 }
 
-// One of T1's committed routes (spec M18-D3), how long it runs, the frames it must reach (T1 measured 9,591 and 11,389,
-// notes/2026-10-18-recomp-table-coverage.md), and the window of game ticks that lies in its scene (spec M18-D0).
+// One of the committed routes (spec M18-D3), how long it runs, the frames it must reach (9,591 and 25,475 measured,
+// notes/2026-10-18-recomp-table-coverage.md), the window of game ticks that lies in its scene (spec M18-D0), and the
+// host seconds each of its runs may take: the debug build's slowest, the hybrid host's --recompiled all, about 340 s for
+// free roam (T1) and 650 s for the stage on a busy machine, with room.
 struct Route {
     const char* script;
     unsigned run_for;
     size_t frames;
     const char* window;
+    unsigned timeout_s;
 };
-constexpr Route kFreeRoam{"garage_free_roam.txt", 160, 9000, "t3600-4400"};
-constexpr Route kStage{"rokkaku_stage.txt", 190, 11000, "t5500-6500"};
-// A debug build's longest run of either route: the hybrid host's --recompiled all, about 340 s (T1), with room.
-constexpr unsigned kRouteTimeoutSeconds = 900;
+constexpr Route kFreeRoam{"garage_free_roam.txt", 160, 9000, "t3600-4400", 900};
+constexpr Route kStage{"dogenzaka_stage.txt", 425, 25000, "t24300-25300", 1800};
 
 // The draws a frame of the window's scene line, "scene <w>: draws <x> a frame, ..."; nullopt without one.
 std::optional<double> scene_draws(const std::string& log_text, const char* window) {
@@ -111,7 +113,7 @@ std::optional<double> compare_route(const std::string& xbe, const fs::path& nati
     const std::wstring script = L"--input-script " + quote_path(script_path(route.script)) + L" --renderer null";
     RunOptions o;
     o.run_for = route.run_for;
-    o.timeout_s = kRouteTimeoutSeconds;
+    o.timeout_s = route.timeout_s;
     const std::string name = std::string(route.script).substr(0, std::string(route.script).find('.'));
     const DeterministicRun hybrid =
         deterministic_run(xbe, "jsrf_native_route_reference_" + name, script + L" --recompiled all", o);
@@ -158,8 +160,8 @@ TEST_CASE("native: the free-roam and stage routes match the hybrid host's --reco
     }
     const std::optional<double> free_roam = compare_route(xbe, native, kFreeRoam);
     const std::optional<double> stage = compare_route(xbe, native, kStage);
-    // The scenes are told apart (spec M18-D0): Rokkaku-dai Heights draws more a frame than garage free roam (212 and 81
-    // a tick in the M18 trace's private route, facts §3; 112.3 and 86.7 a frame in these windows on 2026-10-18).
+    // The scenes are told apart (spec M18-D0): Dogenzaka Hill draws more a frame than garage free roam (216.7 and 86.7 a
+    // frame in these windows on 2026-10-18; both last open TalkCam.bin, so the draws are what separates them).
     if (free_roam && stage) CHECK(*stage > *free_roam);
 }
 
