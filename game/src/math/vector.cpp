@@ -8,30 +8,15 @@
 #include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
+#include "math/vector_fast_path.h"
 
 namespace game::math {
 namespace {
 
-bool is_nan(float f) {
-    return detail::float_is_nan_bits(detail::float_bits(f));
-}
-
-// (x*x + y*y) + z*z, as the original sums its squares. The fast path of spec M18-D8 (float4.h): the plain float sum,
-// tested for NaN once; only a NaN sums again with SSE's NaN rule after each operation (M15-D13), which then decides
-// its bits. A result that is not NaN had no NaN on its way, so the rule changed nothing.
+// (x*x + y*y) + z*z, as the original sums its squares, on the fast path of spec M18-D8 (math/vector_fast_path.h) in
+// plain float. The normalizations' products, (v.x * r, v.y * r, v.z * r), take it as fast_path::scaled<float>.
 float squared_length(float x, float y, float z) {
-    const float fast = (x * x + y * y) + z * z;
-    if (!is_nan(fast)) return fast;
-    return sse_add(sse_add(sse_multiply(x, x), sse_multiply(y, y)), sse_multiply(z, z));
-}
-
-// (v.x * r, v.y * r, v.z * r), MULSS each, the same way: plain products, and SSE's rule for them when one is NaN. A
-// zero vector's normalization reaches 0 * infinity here, where ARM's raw multiply gives a positive NaN instead of SSE's
-// indefinite (M15-D13).
-Vector3 scaled(const Vector3& v, float r) {
-    const Vector3 fast = {v.x * r, v.y * r, v.z * r};
-    if (!(int(is_nan(fast.x)) | int(is_nan(fast.y)) | int(is_nan(fast.z)))) return fast;
-    return {sse_multiply(v.x, r), sse_multiply(v.y, r), sse_multiply(v.z, r)};
+    return fast_path::squared_length<float>(x, y, z);
 }
 
 // Stores `value` in the result dword and returns it, as the original does (MOVSS [0x00264BB4]; FLD [0x00264BB4]).
@@ -63,11 +48,12 @@ void cross(Vector3* out, const Vector3* a, const Vector3* b) {
 }
 
 // v times the estimate of 1/|v| (RSQRTSS, spec M10-D1).
-// The estimate is computed once, from the exact squared length, so both of scaled()'s paths multiply by the same r.
+// The estimate is computed once, from the exact squared length, so both of fast_path::scaled's paths multiply by the
+// same r.
 void normalize(Vector3* out, const Vector3* v) {
     const float r = rsqrt_estimate(squared_length(v->x, v->y, v->z));
     // 0x0014C442-0x0014C44A are MULSS.
-    const Vector3 n = scaled(*v, r);
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
 }
 
@@ -77,7 +63,7 @@ float normalize_and_length(Vector3* out, const Vector3* v) {
     const float len = sse_sqrt(squared);
     const float r = rsqrt_estimate(squared);
     global<float>(kResult) = len;
-    const Vector3 n = scaled(*v, r);
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
     return len;
 }
@@ -102,7 +88,7 @@ float distance_squared(const Vector3* a, const Vector3* b) {
 // v times (the estimate of 1/|v|) * length: the estimate is scaled first (0x0014C5F8), then each component.
 void normalize_to(Vector3* out, const Vector3* v, float length) {
     const float r = sse_multiply(rsqrt_estimate(squared_length(v->x, v->y, v->z)), length);
-    const Vector3 n = scaled(*v, r);
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
 }
 

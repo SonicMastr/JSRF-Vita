@@ -11,6 +11,7 @@
 #include <string>
 
 #include "game/float4.h"
+#include "math/vector_fast_path.h"
 #include "math_fixture.h"
 
 namespace m = game::math;
@@ -250,6 +251,50 @@ TEST_CASE("math fast path: lengths, distances and normalizations give the per-op
             check_bits(out.x, game::sse_multiply(v.x, scaled), "normalize_to x", i);
             check_bits(out.y, game::sse_multiply(v.y, scaled), "normalize_to y", i);
             check_bits(out.z, game::sse_multiply(v.z, scaled), "normalize_to z", i);
+        }
+    }
+}
+
+// On SSE hardware a plain float's NaNs already follow SSE's rule but where a compiler swaps a commutative operation's
+// operands, so the test above would mostly pass without the recomputation. math/vector_fast_path.h's helpers are
+// templates on the arithmetic type for this: run with PoisonedFloat, whose NaN results are kPoison (a NaN neither SSE's
+// rule nor any kVectorSpecials entry gives), a missing recomputation fails on every target.
+namespace {
+
+constexpr uint32_t kPoison = 0x7FDEAD00;
+
+struct PoisonedFloat {
+    float value;
+    PoisonedFloat(float v) : value(v) {}   // implicit, as the helpers convert their float inputs
+    explicit operator float() const { return value; }
+
+    friend PoisonedFloat operator+(PoisonedFloat a, PoisonedFloat b) { return poisoned(a.value + b.value); }
+    friend PoisonedFloat operator*(PoisonedFloat a, PoisonedFloat b) { return poisoned(a.value * b.value); }
+
+    static PoisonedFloat poisoned(float result) {
+        if ((bits_of(result) & 0x7FFFFFFFu) > 0x7F800000u) std::memcpy(&result, &kPoison, sizeof result);
+        return result;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("math fast path: the sums of squares and the products compute a NaN result again (poisoned float)") {
+    namespace fp = game::math::fast_path;
+    CHECK(bits_of(float(PoisonedFloat(0.0f) * PoisonedFloat(std::numeric_limits<float>::infinity()))) == kPoison);
+    for (uint32_t special : kVectorSpecials) CHECK((special | 0x00400000u) != kPoison);
+    for (uint32_t special_one_in : {1u << 30, 5u, 2u, 1u}) {
+        uint32_t state = 0xBEEF + special_one_in;
+        for (int i = 0; i < 2000; ++i) {
+            const Vector3 v = {vector_value(state, special_one_in), vector_value(state, special_one_in),
+                               vector_value(state, special_one_in)};
+            const float r = vector_value(state, special_one_in);
+            check_bits(fp::squared_length<PoisonedFloat>(v.x, v.y, v.z), squares_per_operation(v.x, v.y, v.z),
+                       "squared_length (poisoned)", i);
+            const Vector3 n = fp::scaled<PoisonedFloat>(v, r);
+            check_bits(n.x, game::sse_multiply(v.x, r), "scaled x (poisoned)", i);
+            check_bits(n.y, game::sse_multiply(v.y, r), "scaled y (poisoned)", i);
+            check_bits(n.z, game::sse_multiply(v.z, r), "scaled z (poisoned)", i);
         }
     }
 }

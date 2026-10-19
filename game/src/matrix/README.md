@@ -10,6 +10,7 @@ The game's matrix library, decompiled into portable C++ (spec `docs/superpowers/
 | `rotate.cpp` | Rotations about X, Y, Z, three angles, an axis and a quaternion; the two matrix products |
 | `derived.cpp` | The look-at, the inverse and the Euler angles (spec M10) |
 | `rows.h` | A matrix's rows as `Float4`s |
+| `fast_path.h` | The fast path's expressions and functions, templates on the unchecked vector type (spec M18-D8) |
 
 The hybrid host binds each function to its original's convention, and gives each its A/B footprint, in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. Unit tests are `tests/game/test_matrix_*.cpp`.
 
@@ -24,7 +25,11 @@ Addition, subtraction and multiplication return NaN whenever an operand is NaN, 
 on its way and equals the per-operation result bit for bit; `game/include/game/float4.h` gives the argument and its
 conditions (the recomputation reads the same inputs: nothing is stored in between, and a product row's coefficients
 are read after the rows before it are stored, as the original reads them). Each expression is a template on the vector
-type, written once for both paths.
+type, written once for both paths. The functions themselves are templates on the unchecked type too, in `fast_path.h`;
+`transform.cpp` and `rotate.cpp` run them with `Float4Unchecked`, and the tests also with a type whose NaNs are wrong
+(below). They have internal linkage, as they had in the two files, so GCC still inlines them into their one caller
+each: arm-vita-eabi-g++ 15 gives the same instructions as before on every path a number takes (only `multiply_right`
+now finds the current matrix before it reads its argument, two reads with no store between).
 
 The scales (`scale`, `scale_by`, `scale_uniform`, `scale_x`/`_y`/`_z`) stay on `Float4`: each lane is one MULPS, so
 the per-operation path already tests each lane once and the fast path has no test to save. The PC timed it slower on
@@ -40,10 +45,17 @@ the others. The [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-
 `tests/game/test_matrix_fast_path.cpp` runs every one of these functions over matrices and inputs drawn from ordinary
 floats and special values (NaNs of both signs with payloads, quiet and signalling, infinities whose sums and products
 are invalid, signed zeros, denormals, values whose products underflow or overflow) and compares every stored bit with
-the original's expression evaluated one operation at a time with `Float4` and with `Float4Scalar`. On the PC the
-hardware's NaN choices mostly agree with SSE's; on ARM they do not (a positive default NaN for invalid operations), so
-the portable check's `armv7-qemu` pass, the tests on an emulated Cortex-A9, is where a missing recomputation fails.
-Batch regressions (aliasing and order) stay in `tests/game/test_matrix_batch.cpp`.
+the original's expression evaluated one operation at a time with `Float4` and with `Float4Scalar`. Those comparisons
+alone catch a missing recomputation only where the hardware's NaNs differ from SSE's: on ARM (a positive default NaN
+for invalid operations), and on the PC only where a compiler swapped a commutative operation's operands. So the same
+file runs every function of `fast_path.h` with `Poisoned`, a `Float4Unchecked` whose arithmetic returns the NaN
+0x7FDEAD00 (which neither SSE's rule nor any input gives) for every NaN result: a function that stored an unchecked NaN
+instead of computing it again stores 0x7FDEAD00, and the test fails on every target. `tests/game/test_math_vector.cpp`
+does the same for the math library's helpers with a `PoisonedFloat`. Negative control (Linux GCC, x86-64, 2026-10-19):
+dropping any one of the twelve recomputations (`translate`, `translate_back`, `translate_along`, `transform_point`,
+`transform_point4`, `transform_vector`, `turn`, `apply_3x3`, `store_product_row`, `store_product_row3`, and the math
+library's `squared_length` and `scaled`) fails the poisoned tests every time; the older comparisons missed the dropped
+`translate_along`. Batch regressions (aliasing and order) stay in `tests/game/test_matrix_batch.cpp`.
 
 ## Decompiled later
 

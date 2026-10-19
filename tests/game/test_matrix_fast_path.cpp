@@ -14,6 +14,7 @@
 #include <string>
 
 #include "game/float4.h"
+#include "matrix/fast_path.h"
 #include "matrix_fixture.h"
 
 namespace mx = game::matrix;
@@ -490,4 +491,165 @@ TEST_CASE("matrix fast path: the recomputed NaNs follow SSE's rule, operand by o
     CHECK(bits_of(f.current().m[0][0]) == 0xFFC00000u);   // inf * 0 + 0 * 1
     CHECK(bits_of(f.current().m[1][1]) == 0xFFC00000u);   // inf * 0 - 0 * 1
     CHECK(f.current().m[0][1] == inf);                      // inf * 1 + 0 * 0
+}
+
+// The tests above compare with Float4Unchecked's own NaNs, which on SSE hardware (and in the PC's scalar build) already
+// follow SSE's rule except where a compiler swapped a commutative operation's operands: there a function that stored
+// an unchecked NaN instead of computing it again would mostly pass. Run with Poisoned instead (matrix/fast_path.h's
+// functions are templates on the unchecked type for this), such a function stores kPoison, which no per-operation
+// result is, so these tests fail on every target when a recomputation is missing.
+namespace {
+
+// A quiet NaN that neither SSE's rule nor any input here gives: SSE's invalid result is 0xFFC00000, and any other NaN
+// result is an input NaN's, quietened (bit 22 set); no kSpecials entry quietens to it.
+constexpr uint32_t kPoison = 0x7FDEAD00;
+
+bool is_nan_bits(float f) {
+    return (bits_of(f) & 0x7FFFFFFFu) > 0x7F800000u;
+}
+
+// Float4Unchecked whose arithmetic returns kPoison in every lane that comes out NaN. Loads and stores copy lanes as
+// they are, and checked() hands its lanes to Float4 unchanged: only arithmetic results are poisoned, and the functions
+// compute again from loaded rows and inputs, never from arithmetic results.
+class Poisoned {
+  public:
+    static Poisoned load(const float* p) { return Poisoned(game::Float4Unchecked::load(p)); }
+    void store(float* p) const { v_.store(p); }
+    static Poisoned splat(float x) { return Poisoned(game::Float4Unchecked::splat(x)); }
+    template <int Lane>
+    float lane() const {
+        return v_.template lane<Lane>();
+    }
+
+    friend Poisoned operator+(const Poisoned& a, const Poisoned& b) { return poisoned(a.v_ + b.v_); }
+    friend Poisoned operator-(const Poisoned& a, const Poisoned& b) { return poisoned(a.v_ - b.v_); }
+    friend Poisoned operator*(const Poisoned& a, const Poisoned& b) { return poisoned(a.v_ * b.v_); }
+
+    bool has_nan() const { return v_.has_nan(); }
+    bool has_nan_xyz() const { return v_.has_nan_xyz(); }
+    game::Float4 checked() const { return v_.checked(); }
+
+  private:
+    explicit Poisoned(const game::Float4Unchecked& v) : v_(v) {}
+    static Poisoned poisoned(const game::Float4Unchecked& v) {
+        float lanes[4];
+        v.store(lanes);
+        for (float& lane : lanes)
+            if (is_nan_bits(lane)) std::memcpy(&lane, &kPoison, sizeof lane);
+        return Poisoned(game::Float4Unchecked::load(lanes));
+    }
+    game::Float4Unchecked v_;
+};
+
+}  // namespace
+
+TEST_CASE("matrix fast path: the poisoned vector type marks every NaN its arithmetic returns") {
+    // The detector itself: an operation's NaN result is kPoison, a number is the operation's own result, and no input
+    // this file draws is kPoison or quietens to it.
+    const float nan = from_bits(0x7FC12345), inf = from_bits(0x7F800000);
+    float lanes[4];
+    (Poisoned::splat(nan) * Poisoned::splat(1.0f)).store(lanes);
+    CHECK(bits_of(lanes[0]) == kPoison);
+    (Poisoned::splat(inf) - Poisoned::splat(inf)).store(lanes);
+    CHECK(bits_of(lanes[3]) == kPoison);
+    (Poisoned::splat(0.5f) + Poisoned::splat(0.25f)).store(lanes);
+    CHECK(lanes[1] == 0.75f);
+    for (uint32_t special : kSpecials) CHECK((special | 0x00400000u) != kPoison);
+}
+
+TEST_CASE("matrix fast path: every function computes a NaN result again, shown with the poisoned vector type") {
+    namespace fp = mx::fast_path;
+    using R = Reference<game::Float4>;
+    for_each_case(0x9009, [](Values& values, int i) {
+        const mx::Matrix start = values.matrix(), other = values.matrix();
+        const float x = values.next(), y = values.next(), z = values.next();
+
+        mx::Matrix got = start, want = start;
+        fp::translate<Poisoned>(got, x, y, z);
+        R::set(want, 3, R::point(start, x, y, z));
+        check_matrix(got, want, "translate (poisoned)", i);
+
+        got = start;
+        want = start;
+        fp::translate_back<Poisoned>(got, x, y, z);
+        R::set(want, 3, R::back(start, x, y, z));
+        check_matrix(got, want, "translate_back (poisoned)", i);
+
+        mx::Matrix along[3] = {start, start, start};
+        fp::translate_along<Poisoned, 0>(along[0], x);
+        fp::translate_along<Poisoned, 1>(along[1], x);
+        fp::translate_along<Poisoned, 2>(along[2], x);
+        for (int axis = 0; axis < 3; ++axis) {
+            want = start;
+            R::set(want, 3, game::Float4::splat(x) * R::row(start, axis) + R::row(start, 3));
+            check_matrix(along[axis], want, "translate_along (poisoned)", i);
+        }
+
+        float lanes[4], out4[4];
+        mx::Vector3 out = {};
+        fp::transform_point<Poisoned>(start, x, y, z, &out);
+        R::point(start, x, y, z).store(lanes);
+        check_vector(out, lanes, "transform_point (poisoned)", i);
+        fp::transform_point4<Poisoned>(start, x, y, z, out4);
+        check_same_bits(out4, lanes, 4, "transform_point4 (poisoned)", i);
+        fp::transform_vector<Poisoned>(start, x, y, z, &out);
+        R::vector(start, x, y, z).store(lanes);
+        check_vector(out, lanes, "transform_vector (poisoned)", i);
+
+        // The three rotations in turn, with (cos, sin) drawn from x, y and z.
+        got = start;
+        fp::turn<Poisoned, 1, 2>(got, x, y);
+        fp::turn<Poisoned, 2, 0>(got, y, z);
+        fp::turn<Poisoned, 0, 1>(got, z, x);
+        want = start;
+        R::turn(want, 1, 2, x, y);
+        R::turn(want, 2, 0, y, z);
+        R::turn(want, 0, 1, z, x);
+        check_matrix(got, want, "turn (poisoned)", i);
+
+        // The 3x3 step, with other's rows 0-2 as its coefficients.
+        const float a[3][3] = {{other.m[0][0], other.m[0][1], other.m[0][2]},
+                               {other.m[1][0], other.m[1][1], other.m[1][2]},
+                               {other.m[2][0], other.m[2][1], other.m[2][2]}};
+        got = start;
+        fp::apply_3x3<Poisoned>(got, a);
+        want = start;
+        R::apply_3x3(want, a);
+        check_matrix(got, want, "apply_3x3 (poisoned)", i);
+
+        got = start;
+        fp::multiply_left<Poisoned>(got, &other);
+        want = start;
+        R::multiply_left(want, other);
+        check_matrix(got, want, "multiply_left (poisoned)", i);
+
+        got = start;
+        fp::multiply_right<Poisoned>(got, &other);
+        want = start;
+        R::multiply_right(want, other);
+        check_matrix(got, want, "multiply_right (poisoned)", i);
+    });
+}
+
+// multiply_left with `left` one row before m, as in the overlapping test above: a NaN row computed again must read the
+// coefficients the stores before it left there, as its first computation did.
+TEST_CASE("matrix fast path: multiply_left computes an overlapping NaN row again from the stored rows (poisoned)") {
+    for_each_case(0xA00A, [](Values& values, int i) {
+        MatrixFixture f;
+        const xmem::GuestAddr current = MatrixFixture::kFirst;
+        const mx::Matrix previous = values.matrix(), start = values.matrix();
+        f.matrix_at(current - 64) = previous;
+        f.matrix_at(current) = start;
+        mx::fast_path::multiply_left<Poisoned>(f.matrix_at(current), xmem::host<mx::Matrix>(current - 16));
+
+        float want[32];
+        std::memcpy(want, &previous, sizeof previous);
+        std::memcpy(want + 16, &start, sizeof start);
+        using R = Reference<game::Float4>;
+        const game::Float4 c0 = game::Float4::load(want + 16), c1 = game::Float4::load(want + 20),
+                           c2 = game::Float4::load(want + 24), c3 = game::Float4::load(want + 28);
+        for (int r = 0; r < 3; ++r) R::combine(want + 12 + 4 * r, c0, c1, c2).store(want + 16 + 4 * r);
+        R::combine4(want + 24, c0, c1, c2, c3).store(want + 28);
+        check_same_bits(&f.matrix_at(current - 64).m[0][0], want, 32, "multiply_left, overlapping (poisoned)", i);
+    });
 }
