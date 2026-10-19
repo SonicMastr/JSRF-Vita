@@ -1099,7 +1099,7 @@ What follows from it:
 
 | Counter | Source | Threshold |
 |---|---|---|
-| Late mix ticks | The mix clock DPC's due time, against when it runs (`libs/xdsound/src/mix_engine.cpp:22`, `:98-111`) | No tick later than 10 ms on any route. |
+| Late mix ticks | The mix clock DPC's due time, against when it runs (`libs/xdsound/src/mix_engine.cpp:22`, `:98-111`) | No tick later than the larger of 10 ms and the latest tick among base's runs of the same session, on any route. T3.8's base reached 10.75 ms on fast_route213 (`notes/2026-10-19-m18-t3-device.md` §3), so the previous revision's flat 10 ms failed base itself, as the ADX maximum's did. |
 | Underruns | SDL's get-callback asks for more bytes than are queued (`additional_amount > 0`), after the first 2 s of output | 0 on every route. |
 | ADX wake-to-run latency | The kernel's timestamps at the server's `NtResumeThread` and at its return from `NtSuspendThread` (D1) | p99 within 1 ms of base, and max at most the larger of 16.68 ms (one field) and the largest max among base's runs of the same session. T0b's base runs reach 21-28 ms, against 1.2-1.6 ms with recording discarded [profile §7], so the previous revision's flat 16.68 ms failed base itself. |
 
