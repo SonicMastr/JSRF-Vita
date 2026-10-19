@@ -26,6 +26,8 @@ the device: the work was done on the PC, and the devkit is the integrator's. Unt
   paired differences favouring the candidate by the window's sign rule, a median paired difference of at least E (1%
   of base), and rule 2 in every window. Kept if all hold; otherwise every commit of it is reverted, and this note and
   the spec say so with the numbers.
+- optionally, per function: `transform_points` (0x001BABA0) is the one function whose device-measured M16 loop was
+  replaced; a sampled run of each arm can compare its share (the next section is why it should not be slower).
 
 **How big it can be.** The ceiling is the self time of the functions it changes, in the T6 profile (run d,
 `m18-port-plan.out/analysis/<window>.json`: each function's share of the game thread's samples times the census's
@@ -54,3 +56,30 @@ estimate made before the review (the ceiling scaled by the instruction ratio) is
 This replaces the figures given before the review ("7.1 ms heavy, 5.4 ms stage" for the library, "6.6 / 5.0 ms" for
 the functions affected), which stated no definition; the table above sums every row of the analysis files by the
 definitions given.
+
+## `transform_points` on ARM: the M16 loop minus a stack round trip
+
+M16's scalar branch of `transform_points` was measured on the device (`notes/2026-10-15-m16-matrix-batch-promotion.md`,
+together with a collision-store change). The fast path replaced it with the generic `transform_point4<U>`, and on x86
+the scalar backend timed slower (78 to 109 ns for 32 points), because GCC turned the M16 lane loop into packed SSE
+there. ARMv7 GCC does not vectorize float arithmetic (NEON is not IEEE), so the x86 timing says nothing about the Vita.
+
+The Vita's own code (arm-vita-eabi-g++ 15 -O3, each file with its build's flags: b4a5cbab's `transform.cpp` as its
+stage B build compiled it, this branch's with `-fno-tree-slp-vectorize`), one point on the ordinary path:
+
+| | b4a5cbab (M16 loop) | this branch |
+|---|---:|---:|
+| instructions | 80 | 69 |
+| VFP loads (3 inputs, 16 matrix lanes; base also 2 reloads) | 21 | 19 |
+| multiplies and adds (VMUL, VMLA, VADD) | 16 | 16 |
+| VFP-to-core transfers for the NaN test | 4 | 4 |
+| VFP stores | 5 | 4 |
+| core loads and stores | 8 | 2 |
+
+The loads of the point and the matrix, the arithmetic and the NaN test are the same instructions, scheduled and
+register-allocated a little differently (VMLA on VFP rounds the product before the add: it is not fused). The M16 loop then wrote the four results to the
+stack (one core store, three VSTRs), read them back as two 64-bit VLDRs from the bytes just stored, stored those to a
+second stack slot, read that with an LDMIA and stored the four words to the output with four STRs (its `memcpy` of the
+result); this branch stores the four lanes to the output with four VSTRs (the output is 16-byte aligned: the original
+stores it with MOVAPS). So the new loop is the old one minus that round trip, two of whose loads read bytes stored just
+before them. It is not expected to be slower; the optional per-function check above can confirm it.

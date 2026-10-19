@@ -39,7 +39,10 @@ On the Vita's VFP this removes the register transfer, compare and branch that fo
 point transform; now 3 or 4 a stored row) and keeps the rows in floating-point registers. GCC's ARMv7 SLP vectorizer is
 turned off for `transform.cpp` and `rotate.cpp` (`game/CMakeLists.txt`), which would otherwise store each row through
 the stack. `transform_points`' scalar branch (M16) was the first function done this way; it is now the same code as
-the others. The [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md) and
+the others. On the Vita that loop is M16's minus a stack round trip (80 to 69 instructions a point: the same loads,
+arithmetic and NaN test, then four VSTRs to the output where M16 stored to the stack, reloaded and copied out); the
+x86 scalar timing that came out slower reflects GCC packing the old lane loop with SSE, which ARM cannot do (the fast
+path's note has the comparison). The [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md) and
 [optimization guide](../../../docs/optimizations.md) record that branch's ARM qualification and JSRF CPU measurements.
 
 These are instruction counts, not a measured gain. The fast path is a candidate under spec M18-D8: it stays only if the
