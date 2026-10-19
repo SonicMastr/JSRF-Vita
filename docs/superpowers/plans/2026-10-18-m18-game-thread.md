@@ -261,6 +261,11 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
     dispatch cache halved that line with no frame-rate gain (spec M18-D7's T5.3 caveats). Talk and free roam are below
     G3 and are reported only. If the text costs more than the lookups save, try the spec's remedies (an out-of-line
     table-jump default, format 8; a MOVW/MOVT multiplier; 2^14 buckets) before dropping the item.
+  - Merging with T6.2 and T6.5 (for the integrator): `claude/wt-m18-taskwalk`'s `Calls::indirect` pushes the return
+    address and then reads its target, under a comment that cites `JSRF_RC_CALL_INDIRECT`'s order, which format 7
+    reverses; `claude/wt-m18-billboard` calls `call_indirect` out of line. `git merge-tree` finds no textual conflict,
+    so on the combined tree read the target before `push_return` (or fix the comment), switch both ports to
+    `call_indirect_at_site` as their steps below say, and rerun `integration_native`, save_game included.
 
 ### Task T6: decompiles and native hot paths by ranking (M18-D8)
 
