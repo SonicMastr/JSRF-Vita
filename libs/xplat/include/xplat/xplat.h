@@ -94,6 +94,10 @@ int xplat_thread_set_priority_of(xplat_thread* thread, xplat_placement placement
  * level. For threads xplat did not create, which raise or lower themselves (the Vita's render thread, SDL's audio
  * thread). 1 on success. */
 int xplat_thread_set_own_placement(xplat_placement placement);
+/* Whether this application may run a thread on CPU `cpu` (0-3): on the PS Vita, whether the kernel accepts a thread
+ * created with that CPU's mask (CPU3's, SCE_KERNEL_CPU_MASK_SYSTEM, is refused to applications by a stock kernel); the
+ * probe thread is created dormant and deleted. On a desktop, whether the machine has that many logical CPUs. 1 or 0. */
+int xplat_cpu_usable(int cpu);
 
 /* Ends the calling thread at once, from any call depth (per-OS: SDL3 can only end a thread by returning from
  * its function). The thread must have been detached; joining it afterwards is not supported. */

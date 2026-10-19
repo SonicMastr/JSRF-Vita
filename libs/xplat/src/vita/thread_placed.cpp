@@ -126,3 +126,23 @@ int set_thread_priority_by_id(uint64_t id, xplat_placement placement) {
 }
 
 }  // namespace xplat::detail
+
+namespace {
+
+// The probe's body never runs: the thread is created dormant and deleted.
+int unused_probe_entry(SceSize, void*) {
+    return 0;
+}
+
+}  // namespace
+
+extern "C" int xplat_cpu_usable(int cpu) {
+    if (cpu < 0 || cpu > 3) return 0;
+    // SCE_KERNEL_CPU_MASK_USER_0 << cpu (psp2/kernel/cpu.h); CPU3's bit is SCE_KERNEL_CPU_MASK_SYSTEM, which a stock
+    // kernel's affinity check refuses at creation.
+    const int mask = int(0x00010000u << cpu);
+    const SceUID probe = sceKernelCreateThread("xplat cpu probe", &unused_probe_entry, 191, 0x1000, 0, mask, nullptr);
+    if (probe < 0) return 0;
+    sceKernelDeleteThread(probe);
+    return 1;
+}

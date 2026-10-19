@@ -450,6 +450,25 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             game_cpu_given = true;
             continue;
         }
+        if (a == "--recorder-cpu") {
+            // Spec M18-D5: the recorder thread on one CPU, at its own priority. CPU3 is the system's (VitaSDK
+            // SCE_KERNEL_CPU_MASK_SYSTEM); set_up_measurements checks that the kernel lets the run use it.
+            if (!gxm_available) {
+                err = "--recorder-cpu is PS Vita only";
+                return std::nullopt;
+            }
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            uint32_t cpu = 0;
+            if (value == "any") {
+                o.recorder_cpu = -1;
+            } else if (parse_bounded(value, 0, 3, cpu)) {
+                o.recorder_cpu = int(cpu);
+            } else {
+                err = "--recorder-cpu needs any or a CPU from 0 to 3";
+                return std::nullopt;
+            }
+            continue;
+        }
         if (a == "--d3d-ring") {
             uint32_t kib = 0;
             // Spec M18-D10: a power of two, so a position in the ring is a mask of the count.
@@ -937,6 +956,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (gxm_available && !d3d_recorder_given && o.thread_layout == ThreadLayout::M18 &&
         (o.renderer == Renderer::Gxm || (o.renderer == Renderer::Gles2 && o.gpu_vertices)))
         o.d3d_recorder = D3dRecorder::Thread;
+    // Spec M18-D5: only the recorder thread can be pinned (inline and deferred run the back on the game thread).
+    if (o.recorder_cpu >= 0 && o.d3d_recorder != D3dRecorder::Thread) {
+        err = "--recorder-cpu needs --d3d-recorder thread";
+        return std::nullopt;
+    }
     if (!o.shader_identity_dir.empty() && o.renderer != Renderer::Gles2) {
         err = "--shader-identities requires --renderer gles2";
         return std::nullopt;

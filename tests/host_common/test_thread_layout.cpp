@@ -63,6 +63,19 @@ TEST_CASE("M18-D5: the m18 layout places every role as the spec's table says") {
     }
 }
 
+TEST_CASE("M18-D5: --recorder-cpu pins the recorder to one CPU at its own priority, CPU3 included") {
+    // SCE_KERNEL_CPU_MASK_USER_0 << n; CPU3's bit is VitaSDK's SCE_KERNEL_CPU_MASK_SYSTEM (psp2/kernel/cpu.h), which a
+    // retail kernel refuses to applications unless a plugin such as CapUnlocker lifts the check.
+    const uint32_t masks[4] = {kCpu0, kCpu1, kCpu2, 0x80000};
+    for (int cpu = 0; cpu < 4; ++cpu) {
+        INFO("cpu " << cpu);
+        const xplat_placement p = host::recorder_pinned_placement(cpu);
+        CHECK(p.vita_priority == 191);   // the common queue's lowest, as unpinned: it never preempts a guest thread
+        CHECK(p.vita_cpu_mask == masks[cpu]);
+        CHECK(p.desktop_level == XPLAT_PRIORITY_LOW);
+    }
+}
+
 TEST_CASE("M18-D5: the default layout keeps every thread where it was before M18") {
     for (const int g : {0, 1}) {
         // The guests (the game thread among them) at xplat's four levels, as SDL's Vita values, on every CPU.

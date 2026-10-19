@@ -48,12 +48,22 @@ bool set_up_measurements(const Options& o, std::string& err) {
         xd3d8::RecorderThreadConfig thread;
         thread.placement = placement_of(ThreadRole::Recorder, o.thread_layout, o.game_cpu, 0);
         thread.boosted = recorder_boosted_placement(o.thread_layout);
+        if (o.recorder_cpu >= 0) {
+            // --recorder-cpu (spec M18-D5): one CPU, never boosted. CPU3 is the system's, and the kernel refuses it to
+            // an application unless its affinity check has been lifted, so ask before the thread is made.
+            if (!xplat_cpu_usable(o.recorder_cpu)) {
+                err = "--recorder-cpu " + std::to_string(o.recorder_cpu) +
+                      ": the kernel does not let this application run a thread on that CPU";
+                return false;
+            }
+            thread.placement = thread.boosted = recorder_pinned_placement(o.recorder_cpu);
+        }
         thread.may_spin = o.thread_layout == ThreadLayout::M18;
         xd3d8::set_recorder_thread(thread);
-        log::write(log::Level::Info, "d3d recorder: thread, ring %u KiB, copy %s, priority %d (%d boosted)%s "
+        log::write(log::Level::Info, "d3d recorder: thread, ring %u KiB, copy %s, priority %d (%d boosted), cpus 0x%08X%s "
                                      "(--d3d-recorder thread, spec M18-D4.5)",
                    ring_kib, copy_name, thread.placement.vita_priority, thread.boosted.vita_priority,
-                   thread.may_spin ? ", idle spin 50 us" : "");
+                   unsigned(thread.placement.vita_cpu_mask), thread.may_spin ? ", idle spin 50 us" : "");
     }
     xd3d8::set_discard_recording(o.d3d_discard);
     if (o.d3d_discard)

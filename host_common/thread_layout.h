@@ -32,6 +32,9 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
 // own placement, 191, since plan Task T4.6's device runs; at the default layout 128, the common queue's top (a
 // desktop raises it from LOW to NORMAL).
 xplat_placement recorder_boosted_placement(ThreadLayout layout);
+// The recorder pinned to `cpu` (0-3, --recorder-cpu): its own priority, 191, on that CPU alone. CPU3's bit is VitaSDK's
+// SCE_KERNEL_CPU_MASK_SYSTEM (psp2/kernel/cpu.h).
+xplat_placement recorder_pinned_placement(int cpu);
 // The render thread's placement when `main` creates it on the Vita: the render row's CPU, at 160 until it raises itself
 // (spec M18-D5, "The render thread").
 xplat_placement render_start_placement(ThreadLayout layout, int game_cpu);

@@ -100,6 +100,10 @@ extern "C" xplat_thread* xplat_thread_create_placed(xplat_thread_fn fn, void* ar
 extern "C" int xplat_thread_set_own_placement(xplat_placement placement) {
     return xplat_thread_set_priority(placement.desktop_level);
 }
+
+extern "C" int xplat_cpu_usable(int cpu) {
+    return cpu >= 0 && cpu < xplat_cpu_count() ? 1 : 0;
+}
 #endif
 
 extern "C" uint64_t xplat_thread_current_id(void) {

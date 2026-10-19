@@ -109,6 +109,10 @@ xplat_placement recorder_boosted_placement(ThreadLayout layout) {
     return make(128, 0, XPLAT_PRIORITY_NORMAL);
 }
 
+xplat_placement recorder_pinned_placement(int cpu) {
+    return make(191, cpu_mask(cpu), XPLAT_PRIORITY_LOW);
+}
+
 xplat_placement render_start_placement(ThreadLayout layout, int game_cpu) {
     if (layout == ThreadLayout::Default) return make(160, 0, XPLAT_PRIORITY_NORMAL);
     return make(160, cpu_mask(render_cpu(game_cpu)), XPLAT_PRIORITY_NORMAL);

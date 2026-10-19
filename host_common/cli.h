@@ -168,6 +168,10 @@ struct Options {
     // --game-cpu 0|1 (PS Vita, with --thread-layout m18): the game thread's CPU; the render thread takes the other.
     // The parser makes 1 the PS Vita's default (plan Task T3.8).
     int game_cpu = 0;
+    // --recorder-cpu any|0|1|2|3 (PS Vita, with the recorder thread): the one CPU the recorder thread runs on, at its own
+    // priority; -1 (`any`, the default) for every application CPU. CPU3 is usable only where the kernel lets an
+    // application use it, which set_up_measurements checks before the thread starts.
+    int recorder_cpu = -1;
     // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
     // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.
     std::filesystem::path frame_digest_log;

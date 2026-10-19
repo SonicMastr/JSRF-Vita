@@ -384,3 +384,43 @@ TEST_CASE("M18-D4.5, D10: the PS Vita runs the recorder thread with a GPU-vertex
     REQUIRE_MESSAGE(o, err);
     CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
 }
+
+TEST_CASE("M18-D5: --recorder-cpu takes any or a CPU from 0 to 3, PS Vita only, with m18 and the recorder thread") {
+    std::string err;
+    // The Vita's defaults with gxm: m18 and the recorder thread, which may run on any CPU.
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->recorder_cpu == -1);
+    for (int cpu = 0; cpu < 4; ++cpu) {
+        const std::string value = std::to_string(cpu);
+        o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--recorder-cpu", value}, true, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->recorder_cpu == cpu);
+    }
+    o = parse({"jsrf", "--xbe", "d.xbe", "--recorder-cpu", "any", "--renderer", "gxm"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->recorder_cpu == -1);
+    for (const char* bad : {"", "4", "-1", "x", "3x"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--recorder-cpu", bad}, true, err));
+        CHECK(err == "--recorder-cpu needs any or a CPU from 0 to 3");
+    }
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--recorder-cpu", "3"}, false, err));
+    CHECK(err == "--recorder-cpu is PS Vita only");
+    // A pinned recorder needs the recorder thread, and so the m18 layout.
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--d3d-recorder", "inline", "--recorder-cpu", "3"},
+                      true, err));
+    CHECK(err == "--recorder-cpu needs --d3d-recorder thread");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--thread-layout", "default", "--recorder-cpu", "2"},
+                      true, err));
+    CHECK(err == "--recorder-cpu needs --d3d-recorder thread");
+    // `any` asks for nothing, so it is accepted wherever the option is.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--d3d-recorder", "inline", "--recorder-cpu", "any"}, true,
+              err);
+    REQUIRE_MESSAGE(o, err);
+    // From the Vita's jsrf.cfg, as the device runs take it.
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--recorder-cpu 3\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->recorder_cpu == 3);
+}
