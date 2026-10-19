@@ -48,8 +48,10 @@ fs::path native_exe() {
     return {};
 }
 
-// One pairing: the hybrid host's run with `replacements`, then jsrf-native's compared with it.
-void compare_hosts(const std::string& xbe, const fs::path& native, const std::wstring& replacements, const char* name) {
+// One pairing: the hybrid host's run with `replacements`, then jsrf-native's compared with it, with `native_extra`
+// on jsrf-native's command line only.
+void compare_hosts(const std::string& xbe, const fs::path& native, const std::wstring& replacements, const char* name,
+                   const std::wstring& native_extra = L"") {
     INFO("pairing: ", name);
     const std::wstring script = L"--input-script " + quote_path(script_path("new_game.txt")) + L" --renderer null" +
                                 replacements;
@@ -64,8 +66,9 @@ void compare_hosts(const std::string& xbe, const fs::path& native, const std::ws
     bool ok = check_run(hybrid, kModeLine, true);
 
     o.exe = native;
-    const DeterministicRun run = deterministic_run(xbe, std::string("jsrf_native_run_") + name,
-                                                   script + L" --hash-compare " + quote_path(hybrid.hashes), o);
+    const DeterministicRun run =
+        deterministic_run(xbe, std::string("jsrf_native_run_") + name,
+                          script + native_extra + L" --hash-compare " + quote_path(hybrid.hashes), o);
     ok = check_run(run, kModeLine, true) && ok;
     CHECK(run.log_text.find("translation: ") != std::string::npos);   // jsrf-native's boot line
     CHECK(run.log_text.find("lockstep: diverged") == std::string::npos);
@@ -176,4 +179,20 @@ TEST_CASE("native: jsrf-native's run matches the hybrid host's --recompiled all 
     }
     compare_hosts(xbe, native, L" --replacements none", "none");
     compare_hosts(xbe, native, L"", "all");   // every decompiled function on, on both hosts (spec M14-D11)
+}
+
+TEST_CASE("native: jsrf-native with the recorder thread matches the hybrid host's inline run frame for frame (M18-D9)") {
+    const std::string xbe = xbe_from_env();
+    if (xbe.empty()) {
+        MESSAGE("JSRF_XBE not set; skipping");
+        return;
+    }
+    const fs::path native = native_exe();
+    if (native.empty() || !fs::exists(native)) {
+        MESSAGE("no jsrf-native.exe (set JSRF_NATIVE_EXE, or build an x64 preset with -Xbe); skipping");
+        return;
+    }
+    // Spec M18-D9: the recorder thread runs no guest code and reads no guest memory, so the guest's hash log is the
+    // inline run's whatever the thread's timing.
+    compare_hosts(xbe, native, L"", "thread", L" --d3d-recorder thread");
 }
