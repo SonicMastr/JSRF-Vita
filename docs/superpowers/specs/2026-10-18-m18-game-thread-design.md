@@ -1089,6 +1089,17 @@ The buffer is then copied until it again goes two frames without a Lock.
   buffer that stays resident is scanned once.
 - Counters: resident and copied run bytes, the Lock waits (count, ms) and the freezes, in the recorder's lines.
 
+*GLES2 parity (after M18; the user's ruling of 2026-10-18: no vitaGL change and no GLES2 run until M18 and the hot
+paths are done).* The GLES2 backend gets the same two levers through vitaGL's own API (VitaSDK `vitaGL.h`), changing only
+`libs/rhi/src/gles2/`, never vitaGL:
+1. Its per-draw `glBufferData` (an allocation and a copy of each run, `draw_buffers.h` with `patches_vertex_offsets`)
+   becomes zero-copy: the frame arenas come from `vglAllocFromScratch` (GPU-mapped, from vitaGL's circular scratch pool,
+   guaranteed for 3 frames, as the FrameQueue's three recordings are), and each draw binds its run with `vglBufferData`
+   (a buffer object over pre-mapped memory, no copy). Advice from vitaGL's author, relayed 2026-10-19.
+2. Resident runs: the guest arena mapped for the GPU, and `vglBufferData` over the resident run, with this section's
+   Lock freeze and wait unchanged (they are the front's).
+`rhi::refuse_resident_vertices` then leaves GLES2, and `--d3d-resident on` accepts `--renderer gles2`.
+
 *Expected.* Heavy's front loses its run copy (about 17 ms of the ~19 ms of D4.10 item 1) and the back its ring-to-arena
 copy (about 11 ms); the render thread its per-draw scans of uncached runs. The device A-B decides it (pass rule 3).
 
