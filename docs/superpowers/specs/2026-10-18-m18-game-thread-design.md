@@ -539,7 +539,9 @@ Its price is the front's copy of every run [profile §10]:
   in heavy, immutability and no lazy-read risk outweigh it.
 
 The front keeps the copy cheap: it copies into the cached packet ring, with a prefetch 256 bytes ahead of the source
-(S6's best distance for cached reads, [facts §5]), and the back appends the ring's bytes into the uncached arena.
+(S6's best distance for cached reads, [facts §5]), and the back appends the ring's bytes into the uncached arena. The
+first build (T4) copied with memcpy; since D4.10 the copy is `capture_copy` (NEON with PLD on ARMv7), and
+`--d3d-copy plain` keeps memcpy for the device's comparison.
 
 What eager removes from the previous revision: D4.3's range fences and their kernel hooks, D4.4's lazy-read invariant
 and its enforcement (write-open ranges, the tick check, the tracer report, `--d3d-recorder-check`), the foreign fences
@@ -569,8 +571,8 @@ that a later front decision depends on. These are today's functions, called from
   65,535, an invalid target size for `VertexDrawData`) come after today's `write_viewport_constants`
   (`vertex_program.cpp:199-251`), which may change the vertex constants and their generation; such a draw still sends
   a packet that applies the viewport constants on the back, so the generation stays today's;
-- the draw's vertex range: the index minimum and maximum (fused with the index copy in `thread` and `deferred` mode),
-  `lo`, `hi` and the scene signature's run bytes;
+- the draw's vertex range: the index minimum and maximum (a NEON scan with a prefetch on ARMv7, whose lines the index
+  copy then reads warm; not fused with the copy, D4.10), `lo`, `hi` and the scene signature's run bytes;
 - the snapshot decisions: the compare of the 1,096 shadow bytes (D4a item 2), the pipeline state and its unmapped flag
   (at `prepare`, as today), and the pixel key, which tells which stages read a texture (at the point today's
   `cached_pixel_half` computes it, so it warns for the same draws);
@@ -801,6 +803,12 @@ The handshake is a Dekker pattern, and its order matters: ARMv7 and x86 both let
   the last check point. A packet between check points makes only step 1. S15's 0.43 µs a push includes step 2, and
   heavy pushes about 5,200 packets a tick against 577 draws [profile §8, §9]. A back that went to sleep just before such
   a packet wakes at the next check point.
+  3. **Batched wakes** (D4.10). Only the Present's check point and the front's waits are forced. Any other check point
+     that finds `back_sleeping` set posts only when at least a quarter of the ring (at most 64 KiB) is unread (the
+     head less the back's progress); otherwise it holds the post and counts it. The back then runs those packets at
+     the next check point that posts, the next forced one, or its own 1 ms timeout (a timeout wake). A held post is
+     not a skipped one: the front read the flag set, so it leaves the lost-wake record alone, and lost wakes still
+     count only failed fences. Each side's fields are on cache lines of their own (D4.10).
 - **The back, idle.**
   1. The back spins for its next packet, for up to 50 µs, only with `--thread-layout m18`, where nothing else runs at its
      priority. Without it, it does not spin.
@@ -944,6 +952,72 @@ The recorder writes nothing the game can read.
     shorter log must equal the first lines of the longer.
   - `integration_native` also runs in `thread`.
 - **Normal mode.** D10's counters.
+
+**D4.10 The front's cost in `thread` mode (2026-10-19, after T4.6's first device series).**
+
+*What the device showed* (series s3: `--thread-layout m18 --game-cpu 1`, the 256 KiB ring, the T4 build; medians):
+`thread` gained 2.9-4.3% over `inline` (heavy 10.51 → 10.81 fps, gameplay 47.93 → 49.98, free roam 39.93 → 41.34),
+and the fast_route213 garage window, which the render thread bounds, lost 2.7%. Against X (the inline game thread less
+the `--d3d-discard` one) the game thread kept 86-91% of the recording cost (heavy 94.45 → 90.31 ms a frame, X 46.60),
+and the recorder thread spent 80-92% of X again (42.39 ms a frame in heavy): the split had moved almost nothing. A PC
+profile showed the same shape at its own scale: heavy's game thread was 14-18% slower in `thread` mode than `inline`.
+
+*Where the front's time went* (an audit of the T4 code, the s2/s3 logs and the PC profile, heavy):
+
+1. The eager copy of every view into the ring: about 6 MiB a frame, about 20 ms at S15's cold rate on the Vita, with
+   memcpy where D4.2 said "with a prefetch 256 bytes ahead".
+2. A post of the back's semaphore at almost every check point (about 720 a heavy frame): the back outruns the front and
+   sleeps between draws. On the PC the posts cost the game thread as much as its copy (0.65-0.79 ms of about 4.5).
+3. Cache lines both sides wrote: the ring's producer fields shared a line with the consumer's position, which every
+   begin loaded and every release stored, and the handshake's head shared one with the back's progress.
+4. Decisions that stay on the front, done slowly: the index scan (a scalar loop over about 0.5 MiB of cold indices),
+   `MmQueryAllocationSize` at every draw (the arena's lock and its block map), the vertex shader's two lookups.
+5. Oversize packets produced on the front (1.2-3.3 a heavy frame at 256 KiB).
+6. Interference: the back's uncached arena writes run beside the game's own memory-bound code (S6: a core copying into
+   uncached memory slows a memory-bound one by 42-62%), which inline's appends, on the game's own thread, never did.
+
+*What changed.* Each change is exact: the bytes copied, every decision and the packets' order are as before, so the
+FrameLists and the hash logs are byte-identical (the identity runs below).
+
+| Change | Where | Cost it removes |
+|---|---|---|
+| The views' copy is `capture_copy`: 64 bytes a step with four NEON loads and stores after a PLD 256 bytes ahead on ARMv7, memcpy elsewhere (desktop prefetchers already stream). `--d3d-copy plain` keeps memcpy for the device's comparison | `xd3d8_back/capture_copy.h`, `packets.h` | item 1's read stalls (S6: 8.08 against 2.24 ms/MiB for a cold cached read) |
+| Batched wakes (D4.6 step 3) | `handshake.cpp`, `recorder.h`, `recorder_thread.cpp` | item 2: about 100 posts a heavy frame instead of about 720 |
+| Each side's fields on cache lines of their own; each side keeps a copy of the other's position and reloads it only when it says there is no room or no packet | `packet_ring.h`, `handshake.h` | item 3 |
+| The index scan: 16 indices a step with NEON and a PLD 256 bytes ahead on ARMv7 | `xd3d8_back/index_range.h`, `draw_plan.cpp` | item 4's scan |
+| `MmQueryAllocationSize`'s answers remembered by the buffer's page with the arena's block generation (`xkrnl::arena_block_generation`, which moves at every block reserved or released, so an answer is reused only while every answer is the same) | `draws.cpp`, `device.h`, `libs/xkrnl/src/arena.*` | item 4's lock and map walk |
+| The vertex shader the last lookup found, remembered until it is deleted | `shaders.cpp` | item 4's lookups |
+
+D4.1's "fused with the index copy" is not built: between a draw's index scan and its draw packet the front sends the
+frame's, the textures' and the snapshot's packets, so the copy into the ring cannot happen during the scan. The scan
+leaves the index lines in the cache, and the copy reads them warm.
+
+*What stays on the front, and why.* The decisions D4.1 lists (every skip, the vertex range, the snapshot compare and
+the pipeline and pixel key the skips and binds depend on, the texture bookkeeping and level conversion, the frame's
+shape), the copy (the eager ruling), and the oversize path (T4.6 Step 3's ring sweep sizes the ring it depends on).
+
+*What did not change, on the evidence.*
+
+- The recorder's placement stays D5's row (191, every CPU, the common queue; 128 boosted). It never preempts the game
+  or the render thread: both are pinned in the individual queues at 96, which each CPU serves before the common queue.
+  In heavy it runs about 18 of its 42 ms a frame on CPU0 while the render thread waits for a frame, time CPU0 would
+  otherwise idle; the render thread's execute grew by the same 0.4-0.9 ms a frame in the windows where the recorder
+  never ran on CPU0 (the garage: CPU0 idle 0.62 → 0.57 ms a frame), so that growth is the memory bus, not the core.
+  Pinning the recorder to CPU2 would take CPU0's idle time from it in heavy and leave it behind the DPC thread and
+  libgxm's display queue, for no measured gain.
+- The ring's size and the room waits: the room waits outside heavy are back-pressure (the recorder waits for the GPU's
+  fence, the ring fills); T4.6 Step 3's sweep decides the size.
+- The boosts: one for each wait of the front and two a frame on the back.
+
+*What remains.* The copy is the floor of eager capture: with heavy's front at the discard run's 47.85 ms plus about
+19 ms of copy and 3 ms of decisions, about 70 ms a frame, the earlier expectation of about 50 ms does not hold under
+eager capture. The second copy (the back's, from the ring into the uncached arena, about 12 ms a heavy frame on the
+recorder) goes only if the front writes the arena itself: it would take the recording's acquire (and its fence waits)
+back, and allocate in production order, NV2A compaction included. Not built.
+
+*Instruments for the device.* `d3d recorder wakes:` (posts, held posts, the back's sleeps, the front's waits, the
+oversize packets' bytes) and the recorder's lines at every census window's edge (D10), so a window's counts are the
+difference of the lines around it.
 
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
@@ -1251,6 +1325,7 @@ counters and the audio counters.
 | `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` once T4 passes, with a GPU-vertex renderer. Elsewhere: `inline`. |
 | `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
 | `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 256 until T4's sweep sets it. Desktops: 16384 |
+| `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `prefetch` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |
@@ -1266,6 +1341,10 @@ New log lines:
   it increments, published to the line's reader with relaxed stores once a Swap: an atomic read-modify-write per
   packet is an `ldrexd`/`strexd` loop on ARMv7, and heavy sends about 5,200 packets a tick. Packets go to `send` by
   reference and are copied once, into the ring;
+- every 600 frames, at every census window's edge and at exit, how the two sides woke each other (D4.10), as of the
+  frame the last Swap published, so a window's counts are the difference of the lines at its edges:
+  `d3d recorder wakes: frame <n>, check points <n>, posts <n>, held posts <n>, back sleeps <n>, front waits <n> (<ms> ms), timeout wakes <n>, oversize <n> (<MiB> MiB)`;
+  the other two recorder lines are logged at the windows' edges too;
 - every 600 frames and at exit, the must-be-zero counters (D0 rule 5):
   `d3d recorder faults: lost wakes <n>, foreign entries <n>, back heap allocations after frame 600 <n> (pool <a>, scratch <b>, block <c>)`;
 - with `--frame-digest-log`, one line a frame in its file: `frame <n> <16 hex digits>`;

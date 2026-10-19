@@ -544,6 +544,22 @@ Freeze `t2` (T2's head, `inline`) and `t4` (T4's head) SELFs in `C:/Users/jaylo/
 - [ ] **Step 5 (for T5 and T6):** one Razor-sampled run of `t4` in `thread` (the `sampling` build recipe of T0b, scopes off) covering heavy, gameplay and free roam, with heavy's update and draw ranked separately (the user's direction of 2026-10-18, 14:50).
 - [ ] **Step 6:** when Step 2 passes, `thread` becomes the Vita's default with a GPU-vertex renderer and `--thread-layout m18` (`host_common/cli.cpp`, README, spec M18-D10's table); a note `docs/superpowers/notes/<date>-m18-t4-device.md` with the numbers; the run folders' `eboot.bin`, ELFs and probes deleted once it is committed; reboot idle in DevKit Size; release the lock.
 
+### Task T4.7: the front's cost (M18-D4.10)
+
+After T4.6's first series (s3) `thread` gained only about 3% over `inline`: the game thread kept 86-91% of the
+recording cost. Spec M18-D4.10 says where the front's time went and what changed. As built (commits on
+`claude/wt-front-cost`, 2026-10-19):
+
+**Files:**
+- Modify: `libs/xd3d8/back/include/xd3d8_back/packet_ring.h`, `libs/xd3d8/back/src/packet_ring.cpp`, `handshake.h`, `handshake.cpp` (each side's fields on cache lines of their own; the private copies of the other side's position; `Handshake::Config::wake_bytes`, `front_check_point(head, force)`, `Counters::posts` and `held_posts`), `libs/xd3d8/src/recorder.{h,cpp}` (only Present's check point forced; the oversize bytes; the `d3d recorder wakes:` line), `recorder_thread.cpp` (wake_bytes: a quarter of the ring, at most 64 KiB), `present.cpp` and `xd3d8.h` (`xd3d8::log_recorder_lines()`), `host_common/run_measurements.cpp` (the recorder's lines at every census window's edge; `--d3d-copy`)
+- Create: `libs/xd3d8/back/include/xd3d8_back/capture_copy.h`, `libs/xd3d8/back/src/capture_copy.cpp` (`prefetching_copy<Blocks>`, NEON blocks with PLD on ARMv7; in `xd3d8_back` and the portable build's `xd3d8_sync`), `libs/xd3d8/back/include/xd3d8_back/index_range.h` (`index_range_blocks<Lanes>`, NEON lanes with PLD on ARMv7)
+- Modify: `libs/xd3d8/back/include/xd3d8_back/packets.h` (`stage_packet(ring, packet, CaptureCopy)`), `host_common/cli.{h,cpp}` (`--d3d-copy prefetch|plain`), `libs/xd3d8/src/device.{h,cpp}` (`set_capture_copy`; `AllocationSizes`), `draws.cpp` (the remembered allocation sizes), `draw_plan.cpp` (the index scan), `shaders.cpp` (the remembered vertex shader), `libs/xkrnl/src/arena.{h,cpp}`, `mm.cpp`, `libs/xkrnl/include/xkrnl/kernel.h` (`arena_block_generation()`), `README.md`
+- Test: `tests/xd3d8/test_handshake.cpp` (batched wakes: held below the threshold, posted at it, forced always, a held post runs by the timeout with no lost wake; the stress test with batched check points), `test_capture_copy.cpp`, `test_index_range.cpp` (new, portable), `test_recorder_modes.cpp` (both copies give inline's frame lists), `test_present.cpp` (the wakes line), `test_shaders.cpp`, `test_draw_recording.cpp` (a buffer made again at a freed one's address is bounded by its own size), `tests/xkrnl/test_memory.cpp` (the block generation), `tests/host_common/test_cli_m18.cpp`
+
+- [x] **Step 1:** the failing tests, then the changes, one commit each (cache lines and batched wakes; the capture copy; the index scan; the remembered vertex shader; the remembered allocation sizes).
+- [x] **Step 2 (PC):** identity of hash and frame-digest logs across `inline`, `deferred` and `thread` and against the T4 build's `inline` on fast_route213, garage_free_roam and dogenzaka_stage, both recording configurations, jsrf-native and jsrf.exe `--skip-draw-every 2`; heavy's game thread in `thread` mode before and after (spec M18-D4.10's table).
+- [ ] **Step 3 (device):** the T4 build (`claude/wt-recorder` at `da626e79`) against this one, `thread` mode, interleaved pairs on fast_route213 and `rokkaku_stage.txt` as T4.6 Step 2; and `--d3d-copy plain` against `prefetch` on this build, to keep or drop the NEON copy. The census windows now carry the recorder's lines at their edges.
+
 ---
 
 ## Phase 3: runtime, ports and compilation (to be detailed when reached)
