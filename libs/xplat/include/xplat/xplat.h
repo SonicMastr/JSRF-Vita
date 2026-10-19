@@ -53,7 +53,8 @@ int xplat_thread_sample_pc(uint64_t thread_id, uint64_t* pc);
 int xplat_thread_stack_range(uint32_t* low, uint32_t* high);
 /* M15-D5 host measurements: full-width bounds of the calling thread, and committed bytes in those bounds.
  * Committed bytes include the Windows guard page; this is an upper bound on stack use, not an exact call depth.
- * Each returns 0 without changing outputs when unsupported or invalid. */
+ * Each returns 0 without changing outputs when unsupported or invalid. The bounds exist on Windows, the PS Vita and
+ * Linux; the committed bytes on Windows only. Spec M18-D4.1's entry check also compares with the bounds. */
 int xplat_thread_host_stack_range(uintptr_t* low, uintptr_t* high);
 int xplat_stack_committed_bytes(uintptr_t low, uintptr_t high, size_t* bytes);
 

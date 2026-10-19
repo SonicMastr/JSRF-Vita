@@ -253,6 +253,28 @@ TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and
     CHECK(g_frames.size() == 2);
 }
 
+TEST_CASE("M18-D4.3: stop_recorder off the front's thread only logs: it runs no packet the front still produces") {
+    // Both hosts call stop_recorder on the render thread at exit, while the game thread may still be producing (and, in
+    // deferred mode, consuming) packets: a second consumer of the single-consumer ring would race. The front is found
+    // by the thread that called CreateDevice, on every platform (spec M18-D4.3's teardown row).
+    ModeScope scope(RecorderMode::Deferred, 1u << 20);
+    D3dFixture f;
+    create_jsrf_device();
+    draw_colored(5, 0xFFFFFFFF, 0);
+    D3DDevice_Swap(0);
+    draw_colored(5, 0xFF000000, 0);
+    const detail::Recorder& recorder = detail::device().recorder;
+    const uint64_t consumed = recorder.ring_consumed();
+    REQUIRE(recorder.ring_pending() != 0);   // frame 1's packets and frame 2's draw wait in the ring
+    std::thread other([] { stop_recorder(); });
+    other.join();
+    CHECK(recorder.ring_consumed() == consumed);
+    CHECK(g_frames.empty());
+    stop_recorder();   // the front's own call drains
+    CHECK(recorder.ring_pending() == 0);
+    CHECK(g_frames.size() == 1);   // frame 1; frame 2 has no Present yet
+}
+
 TEST_CASE("M18-D4.2: a full 64 KiB ring runs the back at room waits, and a packet over half of it runs inline") {
     // 300 draws of 64 vertices: about 1.2 KiB a draw packet, several rings' worth in one frame.
     auto many_draws = [](D3dFixture& f) {

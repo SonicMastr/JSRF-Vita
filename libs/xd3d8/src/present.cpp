@@ -152,11 +152,10 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
 void stop_recorder() {
     detail::Device* d = detail::current_device();
     if (!d) return;
-    const char probe = 0;
-    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
-    const bool front = detail::g_front_stack_high == 0 ||
-                       (here >= detail::g_front_stack_low && here < detail::g_front_stack_high);
-    if (front) d->recorder.drain();
+    // Only the front may run the back here: the ring has one producer and one consumer, and in deferred mode the front
+    // is also the consumer. The hosts call this on the render thread at exit while the game thread may still be
+    // producing, so the front is found by its thread id, and off it this only logs (spec M18-D4.3's teardown row).
+    if (detail::on_front_thread()) d->recorder.drain();
     detail::log_recorder_lines(*d);
 }
 

@@ -470,7 +470,7 @@ up to date directly.
 
 ### Task T2.8: T2's verification, and AGENTS
 
-- [ ] **Identity:** `identity.ps1` on all six routes in `inline` and in `deferred`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every hash log and frame digest log equals T2a.0's.
+- [ ] **Identity:** `identity.ps1` on all six routes in `inline` and in `deferred`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every hash log and frame digest log equals T2a.0's. Also Linux jsrf-native (GCC and Clang) in `deferred` on the six routes, both configurations, against the same baseline (added after the split's review: the front is found by thread id and the entry check has a range on Linux too).
 - [ ] **Suites:** both presets with `-Xbe`, full `jsrf_tests` and ctest with `JSRF_XBE` (`integration_native`, `integration_diff`, `integration_lockstep`); `ctest -R xd3d8_back_fence`; `JSRF_PORTABLE_BUILD=$HOME/.cache/recorder-portable bash scripts/portable_check.sh`; Linux jsrf-native with GCC and Clang (README "jsrf-native"), under `$HOME/jsrf-builds/recorder-linux-gcc` and `recorder-linux-clang`; the Vita production build (`stageb.sh`, `STAGEB_BUILD_DIR=$HOME/jsrf-builds/recorder-stageb`), warning-free; the libgxm shim test.
 - [ ] **AGENTS:** the new xd3d8 rule of spec M18-D10 (the split, the ownership table, packets and views, `xd3d8_back` and its fence, immutability, the back's logging, the FrameQueue's lock only while boosted, the back reads no guest memory and writes nothing the game reads); "Workers only read the draw's guest vertex bytes" becomes "the draw's vertex bytes through its view"; `libs/xd3d8/src/vertex_workers.h:34-35` (now under `back/`) to match. Commit.
 - [ ] **Device** (in T4.6's first session): `inline` against base, five interleaved pairs on each route: pass rule 2 in every window.
@@ -527,7 +527,7 @@ up to date directly.
 
 ### Task T4.5: T4's verification on the PC
 
-- [ ] **Identity:** `identity.ps1` on all six routes in `thread`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every log equals T2a.0's.
+- [ ] **Identity:** `identity.ps1` on all six routes in `thread`, both configurations, jsrf-native plain and jsrf.exe with `--skip-draw-every 2` and `3`: every log equals T2a.0's. Also Linux jsrf-native in `deferred` and `thread` on the six routes, both configurations.
 - [ ] **`integration_native` in `thread`:** a `TEST_CASE` in `tests/integration/test_native.cpp` runs `new_game.txt` with `--d3d-recorder thread` against the hybrid host's `--recompiled all` run.
 - [ ] **Portable:** `scripts/portable_check.sh` also builds `packet_ring.cpp`, `handshake.cpp` and `priority_boost.cpp` with `tests/xd3d8/test_packet_ring.cpp`, `test_handshake.cpp` and `test_priority_boost.cpp` (the C++17 standard library only) with GCC and Clang, runs them, and compiles them for ARMv7 and AArch64; under qemu-arm the ARMv7 build runs where `qemu-arm` is installed.
 - [ ] **Suites:** as T2.8's, and the Vita production build. Commit what the checks needed.

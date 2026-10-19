@@ -24,6 +24,10 @@ Device g_device;
 bool g_device_created = false;
 uintptr_t g_front_stack_low = 0;
 uintptr_t g_front_stack_high = 0;
+// The front's xplat thread id, set at CreateDevice (on_front_thread). Atomic: stop_recorder reads it on the render
+// thread while the front may be creating the device.
+std::atomic<uint64_t> g_front_thread_id{0};
+std::atomic<bool> g_front_known{false};
 RecorderMode g_recorder_mode = RecorderMode::Inline;
 size_t g_recorder_ring_bytes = 0;
 std::atomic<uint64_t> g_foreign_entries{0};
@@ -46,6 +50,11 @@ void release_bound_resources(Device& d) {
 }
 
 }  // namespace
+
+bool on_front_thread() {
+    return g_front_known.load(std::memory_order_acquire) &&
+           g_front_thread_id.load(std::memory_order_relaxed) == xplat_thread_current_id();
+}
 
 void note_foreign_entry() {
     if (g_foreign_entries.fetch_add(1, std::memory_order_relaxed) == 0)
@@ -72,6 +81,7 @@ void destroy_device() {
     }
     forget_shaders();   // shader records live in the kernel pool, which the next test's kernel replaces
     g_front_stack_low = g_front_stack_high = 0;
+    g_front_known.store(false, std::memory_order_release);
     if (!g_device_created) return;
     // Reconstructed in place: VblankSource holds atomics (and pointers to its pool records), so Device cannot be
     // assigned.
@@ -119,6 +129,8 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
         detail::g_front_stack_low = low;
         detail::g_front_stack_high = high;
     }
+    detail::g_front_thread_id.store(xplat_thread_current_id(), std::memory_order_relaxed);
+    detail::g_front_known.store(true, std::memory_order_release);
     d.params = *p;
     // What write_viewport_constants warns about, which production reads from the back's copy (spec M18-D4.1).
     detail::DeviceParamsPacket params;

@@ -33,6 +33,30 @@ TEST_CASE("host stack budget: committed scan excludes holes and counts guard pag
     CHECK(xplat_stack_committed_bytes(low, low + size, nullptr) == 0);
 }
 #else
+#if defined(__linux__)
+#include <thread>
+#include <utility>
+
+TEST_CASE("host stack range: on Linux the calling thread's bounds contain its stack, on every thread") {
+    // Spec M18-D4.1's entry check compares a local's address with the front thread's range; without one on Linux the
+    // check, and its must-be-zero count, would be off by construction.
+    auto range = [] {
+        uintptr_t low = 0, high = 0;
+        const int ok = xplat_thread_host_stack_range(&low, &high);
+        const auto local = reinterpret_cast<uintptr_t>(&low);
+        return std::make_pair(ok == 1 && low < high && low <= local && local < high, std::make_pair(low, high));
+    };
+    const auto main_range = range();
+    CHECK(main_range.first);
+    std::pair<bool, std::pair<uintptr_t, uintptr_t>> other_range;
+    std::thread other([&] { other_range = range(); });
+    other.join();
+    CHECK(other_range.first);
+    // Two threads' stacks do not overlap, so a local of one is never inside the other's range.
+    const auto a = main_range.second, b = other_range.second;
+    CHECK((b.second <= a.first || b.first >= a.second));
+}
+#endif
 TEST_CASE("host stack budget: unavailable committed scans preserve outputs") {
     size_t bytes = 123;
     CHECK(xplat_stack_committed_bytes(0, 0, &bytes) == 0);

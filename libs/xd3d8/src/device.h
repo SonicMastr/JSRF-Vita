@@ -86,6 +86,11 @@ inline void check_front_entry() {
     const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
     if (g_front_stack_high != 0 && (here < g_front_stack_low || here >= g_front_stack_high)) note_foreign_entry();
 }
+// Whether the calling thread is the one that called CreateDevice, by its xplat thread id (device.cpp). False before
+// CreateDevice: an unknown front is never the caller. For the calls that are rare and must be exact on every platform,
+// such as stop_recorder, which drains the ring only on the front (spec M18-D4.3); the entry check keeps its two
+// compares.
+bool on_front_thread();
 
 // The one device and whether Direct3D_CreateDevice has made it (device.cpp). Reach them through the functions below,
 // which are defined here so they inline: every setter and draw asks for the device (M16 plan, survey item 8).

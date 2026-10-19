@@ -649,7 +649,11 @@ CMake test proves that the check fires.
 the address of a local against the front thread's host stack range, which CreateDevice records with
 `xplat_thread_host_stack_range` (two compares, no TLS). `BlockUntilVerticalBlank`, `d3d__FUN_0018D660` and the vblank
 source's own paths are exempt. An entry from another thread is counted as a foreign D3D entry, logged once, and then
-runs as today; the count must be 0 on every route (D0 rule 5), because front state has no lock.
+runs as today; the count must be 0 on every route (D0 rule 5), because front state has no lock. The range exists on
+Windows, the Vita and Linux (`pthread_getattr_np`). `xd3d8::stop_recorder`, which drains the ring only on the front,
+finds the front by the thread id CreateDevice recorded (`xplat_thread_current_id`), not by the range, and treats an
+unknown front as another thread: before the split's review it trusted a missing range, so on Linux the render thread
+became a second consumer of the ring at exit.
 
 xd3d8's exact-table test (`tests/xd3d8/test_replacements.cpp`, 92 rows) gains a class for every row: front only, or
 front plus packet.

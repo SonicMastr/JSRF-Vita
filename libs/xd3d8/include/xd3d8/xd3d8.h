@@ -66,9 +66,10 @@ enum class RowClass { FrontOnly, FrontAndPacket, Exempt };
 // The class of the row `name` (a name replacements() lists).
 RowClass replacement_class(const char* name);
 void set_recorder_mode(RecorderMode mode, size_t ring_bytes);
-// Runs every packet still pending (deferred mode) on the calling thread, when that is the thread that records, and
-// logs the recorder's lines (spec M18-D10). Called on each host's exit path and by destroy_device; idempotent. Off the
-// recording thread it only logs: the game thread may be inside a call, and the ring has one producer.
+// Runs every packet still pending (deferred mode) on the calling thread, when that is the front (the thread that called
+// CreateDevice, found by its thread id), and logs the recorder's lines (spec M18-D10). Idempotent. Each host calls it on
+// its exit path, on the render thread, where it only logs: the game thread may be inside a call, and the ring has one
+// producer and one consumer (spec M18-D4.3's teardown row). Before CreateDevice it does nothing.
 void stop_recorder();
 // Spec M18-D4.1: xd3d8 entries made on a thread other than the one that called CreateDevice (BlockUntilVerticalBlank and
 // the raster status excepted), which must stay 0: front state has no lock. Any thread.
