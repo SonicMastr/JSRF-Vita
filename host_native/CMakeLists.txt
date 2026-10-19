@@ -41,6 +41,13 @@ target_compile_features(native_runtime PUBLIC cxx_std_17)
 target_link_libraries(native_runtime PUBLIC game xkrnl)
 target_link_libraries(native_runtime PRIVATE xplat)
 
+# A host-only microbenchmark of a decompiled function's call from translated code (tools/bridge_bench, spec M18-D7
+# T5.1): the generic bridge against the compile-time one. Built only on request (`--target bridge_bench`); not a test.
+add_executable(bridge_bench EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/bridge_bench/bridge_bench.cpp)
+target_link_libraries(bridge_bench PRIVATE native_runtime)
+target_include_directories(bridge_bench PRIVATE ${CMAKE_SOURCE_DIR}/game/src)
+target_compile_options(bridge_bench PRIVATE ${JSRF_GAME_FP_OPTIONS} ${JSRF_BRIDGE_OPTIONS})
+
 # jsrf-native, the executable (spec M14-D9): on every desktop host but 32-bit Windows, where jsrf.exe runs the game
 # and the translation is built for the hybrid host's calls (game/CMakeLists.txt, JSRF_RECOMP_HYBRID).
 if(NOT JSRF_BUILD_HOST AND (NOT JSRF_VITA OR TARGET game_recomp))
