@@ -1099,13 +1099,16 @@ Contributors and AI agents should read [AGENTS.md](AGENTS.md) first. It has the 
 ## Vita matrix fast path
 
 The decompiled matrix library (translations, point, vector and batch transforms, the rotations, the 3x3 and matrix
-products; the scales, one multiply a lane, stay as they were) and the math library's sums of squares and normalizations compute with `Float4Unchecked`, the
-hardware's IEEE arithmetic, and test what they store for NaN once; only a NaN result computes the expression again
-with SSE's NaN rule after each operation (spec M18-D8, `game/include/game/float4.h`). Every result is bit-identical to
+products; the scales, one multiply a lane, stay as they were) and the math library's sums of squares and
+normalizations compute with `Float4Unchecked`, the hardware's IEEE arithmetic, and test what they store for NaN once;
+only a NaN result computes the expression again with SSE's NaN rule after each operation (spec M18-D8,
+`game/include/game/float4.h`). Every result is bit-identical to
 the per-operation path: rounding, signed zeros, infinities, denormals and each NaN's bits. On the Vita's VFP it removes
 the register transfer, compare and branch that followed every multiply and add: a point transform's ordinary path goes
-from about 230 instructions with 24 VFP-to-core transfers to 63-77 with 3 or 4 (arm-vita-eabi-g++ -O3). The batch
-transform was the first function done this way (M16: with the preceding collision-store change, observed
+from about 230 instructions with 24 VFP-to-core transfers to 63-77 with 3 or 4 (arm-vita-eabi-g++ -O3). Those are
+instruction counts, not a measured gain: the change is a candidate, kept only if the device A-B of spec M18-D0's pass
+rule 3 shows a whole-frame gain ([the fast path's note](docs/superpowers/notes/2026-10-19-m18-matrix-fast-path.md)).
+The batch transform was the first function done this way (M16: with the preceding collision-store change, observed
 gameplay-update CPU time fell from 11.24 to 9.89-9.98 ms, a local CPU measurement, not a whole-game FPS result). See
 the [matrix implementation and tests](game/src/matrix/README.md) and the
 [optimization guide](docs/optimizations.md) for qualification and limits.

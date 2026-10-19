@@ -1309,19 +1309,29 @@ Each port follows the native-install rules of AGENTS "Recompiling game code", pl
 port is kept only by pass rule 3, on a whole-frame gain. Local gains are not enough: the attachment port gained 29%
 locally and 2% of the update. G5 counts ports at 10% of their sample share.
 
-*Amendment (2026-10-19, the T6 profile's review): the matrix fast path.* The decompiled matrix library is the largest
-guest-code cost in every window of the T6 profile (`notes/2026-10-18-m18-t6-profile.md` on the T6 branch: about 7.1 ms
-a tick of heavy's game thread, 5.4 ms of the stage's, in `transformed_point`, the rotations, the translations and the
-products), much of it the per-operation NaN rule of M15-D13 on the Vita's scalar `Float4`: a VFP-to-core transfer, a
-compare and a branch after every multiply and add. The matrix functions that compute rows, and the math library's
-sums of squares and normalizations, now compute with `Float4Unchecked` (`game/include/game/float4.h`: the hardware's
-IEEE arithmetic, no rule after each operation), test the lanes they store for NaN once, and compute the same
-expression again with `Float4` only when one is NaN. It is exact because the rule changes only NaN results and
-addition, subtraction and multiplication propagate NaN: a result that is not NaN had no NaN on its way. The second
-computation reads the same inputs (nothing is stored in between), and the expressions are templates on the vector
-type, so both paths group the arithmetic the same way. It is a change of D8's kind on decompiled rows (no new row, no
-install); A/B, `integration_diff`, `integration_native` on every route and the unit tests on an emulated Cortex-A9
-(`scripts/portable_check.sh`, `armv7-qemu`) check it.
+*Amendment (2026-10-19, the T6 profile's review): the matrix fast path, a candidate until pass rule 3.* The decompiled
+matrix library is the largest guest-code cost in every window of the T6 profile (`notes/2026-10-18-m18-t6-profile.md`
+on the T6 branch). Its self time is 7.90 ms a tick of heavy's game thread, 2.31 of garage talk's, 3.31 of free roam's
+and 6.22 of the stage's, most of it in `transformed_point`, the rotations, the translations and the products
+(`notes/2026-10-19-m18-matrix-fast-path.md` gives the sums and their definitions). Much of that is the per-operation
+NaN rule of M15-D13 on the Vita's scalar `Float4`: a VFP-to-core transfer, a compare and a branch after every multiply
+and add. The matrix functions that compute rows (not the scales, one multiply a lane), and the math library's sums of
+squares and normalizations, now compute with `Float4Unchecked` (`game/include/game/float4.h`: the hardware's IEEE
+arithmetic, no rule after each operation), test the lanes they store for NaN once, and compute the same expression
+again with `Float4` only when one is NaN. It is exact because the rule changes only NaN results and addition,
+subtraction and multiplication propagate NaN: a result that is not NaN had no NaN on its way. The second computation
+reads the same inputs (nothing is stored in between), and the expressions are templates on the vector type, so both
+paths group the arithmetic the same way. It is a change of D8's kind on decompiled rows (no new row, no install).
+A/B, `integration_diff`, `integration_native`, hash logs on every route and the unit tests check that it is exact;
+the unit tests also run every function with a vector type whose NaNs are wrong, so a missing recomputation fails on
+every target (`game/src/matrix/README.md`).
+
+Exactness does not keep it. Like every D8 port it is kept only by pass rule 3, on a whole-frame gain: the integrator's
+device A-B of base `b4a5cbab` against base plus this change (reboot, at least five interleaved pairs, `--renderer gxm`,
+every window for rule 2 and the target window the plan names for rule 3, decided on the paired differences), as the
+note sets out. Its ceiling is the self time of the functions it changes, 7.48 ms a tick in heavy, 2.21 in garage talk,
+3.16 in free roam and 5.56 on the stage (8.0-12.5% of the game thread); how much of that it saves was not measured, and
+static instruction counts are not cycles. Until rule 3 passes it is a candidate; if rule 3 rejects it, it is reverted.
 
 ### M18-D9: deterministic mode, `--ab`, hash logs and `integration_native`
 

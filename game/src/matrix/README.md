@@ -42,6 +42,11 @@ the stack. `transform_points`' scalar branch (M16) was the first function done t
 the others. The [promotion note](../../../docs/superpowers/notes/2026-10-15-m16-matrix-batch-promotion.md) and
 [optimization guide](../../../docs/optimizations.md) record that branch's ARM qualification and JSRF CPU measurements.
 
+These are instruction counts, not a measured gain. The fast path is a candidate under spec M18-D8: it stays only if the
+integrator's device A-B passes pass rule 3 on a whole-frame gain, and is reverted otherwise. The
+[fast path's note](../../../docs/superpowers/notes/2026-10-19-m18-matrix-fast-path.md) has that run and the ceiling,
+the changed functions' self time in the T6 profile.
+
 `tests/game/test_matrix_fast_path.cpp` runs every one of these functions over matrices and inputs drawn from ordinary
 floats and special values (NaNs of both signs with payloads, quiet and signalling, infinities whose sums and products
 are invalid, signed zeros, denormals, values whose products underflow or overflow) and compares every stored bit with
