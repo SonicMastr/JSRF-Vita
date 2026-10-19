@@ -12,6 +12,7 @@ target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/colli
 set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>")
 target_sources(native_runtime PRIVATE runtime/attachment_install.cpp)
+target_sources(native_runtime PRIVATE runtime/billboard_group_install.cpp)
 # The bridges between translated code and host functions: the compile-time game-row bridges (runtime/typed_game_row.h,
 # spec M18-D7 T5.1), one for each decompiled row, instantiated in game_overrides.cpp and in the two hot paths that
 # bind helpers at compile time, and the generic ones and run_adapter in overrides.cpp. GCC's and Clang's vectorizers
@@ -29,7 +30,8 @@ set(JSRF_BRIDGE_OPTIONS
   "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fno-vectorize>"
   "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fno-slp-vectorize>")
 set_source_files_properties(runtime/game_overrides.cpp runtime/overrides.cpp runtime/model_walker_install.cpp
-  runtime/material_record_install.cpp PROPERTIES COMPILE_OPTIONS "${JSRF_BRIDGE_OPTIONS}")
+  runtime/material_record_install.cpp runtime/billboard_group_install.cpp
+  PROPERTIES COMPILE_OPTIONS "${JSRF_BRIDGE_OPTIONS}")
 # The native attachment simulation (its body is inlined into attachment_install.cpp) was qualified and measured on the
 # Vita compiled at -Os with -fno-strict-aliasing (private run 369, docs/superpowers/notes/
 # 2026-10-15-m16-attachment-simulation.md), so it keeps those flags, with the bridges' (above): at -Os GCC 15.2
