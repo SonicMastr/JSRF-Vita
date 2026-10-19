@@ -54,7 +54,7 @@ rhi::FrameList BackRecorder::finish() {
     uint64_t draw_bytes = 0;
     for (const auto& draw : recording_.draws()) {
         // Each copied vertex/index range starts on a four-byte boundary (rhi::FrameList::allocate).
-        draw_bytes += (uint64_t(draw.vertices.size) + 3) & ~uint64_t(3);
+        if (!draw.vertices.resident) draw_bytes += (uint64_t(draw.vertices.size) + 3) & ~uint64_t(3);   // M18-D4.11
         draw_bytes += (uint64_t(draw.indices.size) + 3) & ~uint64_t(3);
     }
     // Shared ranges can make the sum larger than the actual arena; this is only an allocation hint.

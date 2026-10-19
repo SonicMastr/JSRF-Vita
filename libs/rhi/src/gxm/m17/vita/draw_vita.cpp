@@ -427,10 +427,44 @@ const uint8_t* DrawEmitter::in_frame_arena(const uint8_t* data, size_t bytes) co
     return nullptr;
 }
 
+const uint8_t* DrawEmitter::in_resident(const uint8_t* data, size_t bytes) const {
+    const MappedArena& resident = device_.resident;
+    if (!resident.block.mapped) return nullptr;
+    const uintptr_t start = reinterpret_cast<uintptr_t>(data);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(resident.block.base);
+    if (start >= base && start - base <= resident.arena_bytes && bytes <= resident.arena_bytes - (start - base)) return data;
+    return nullptr;
+}
+
+bool DrawEmitter::resident_bounded(const DrawCall& call, const uint8_t* run, size_t count) {
+    const uint64_t epoch = resident_epoch();
+    // A bound on the memory the verdicts take: a scene draws a few thousand distinct runs.
+    constexpr size_t kMaxResidentScans = 16384;
+    if (epoch != resident_scans_epoch_ || resident_scans_.size() >= kMaxResidentScans) {
+        resident_scans_.clear();
+        resident_scans_epoch_ = epoch;
+    }
+    // The key: the run's address and count, and the layout the scan reads (stride and each attribute's type and
+    // offset), mixed by FNV-1a. A collision would reuse another run's verdict, so the stored entry repeats the address.
+    uint64_t key = 14695981039346656037ull;
+    const auto mix = [&key](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
+    mix(reinterpret_cast<uintptr_t>(run));
+    mix(count);
+    mix(call.layout.stride);
+    for (uint8_t i = 0; i < call.layout.count; ++i)
+        mix((uint64_t(call.layout.attributes[i].type) << 32) | (uint64_t(call.layout.attributes[i].slot) << 16) |
+            call.layout.attributes[i].offset);
+    const auto found = resident_scans_.find(key);
+    if (found != resident_scans_.end()) return found->second;
+    const bool bounded = VertexBoundsScan(call.layout).bounded(run, count);
+    resident_scans_.emplace(key, bounded);
+    return bounded;
+}
+
 bool DrawEmitter::copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err) {
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
     // 64-byte NEON steps: the slot is uncached memory (M17-D5).
-    rhi::copy_run(out.data, frame.arena().data() + run.offset, bytes);
+    rhi::copy_run(out.data, frame.bytes(run), bytes);
     ++stats_.arena_runs_copied;
     return true;
 }
@@ -438,12 +472,24 @@ bool DrawEmitter::copy_run(const FrameList& frame, ArenaRange run, size_t bytes,
 // Whether `call` is an NV2A draw whose bounded-or-strict lowering is still undecided, and its whole run is in the arena.
 static bool lowering_pending(const FrameList& frame, const DrawCall& call) {
     return call.program.vertex == VertexMode::Nv2a && call.vertex_data && call.vertex_data->lowering_pending() &&
-           call.layout.stride && size_t(call.vertices.offset) + call.vertices.size <= frame.arena().size();
+           call.layout.stride && frame.holds(call.vertices);
 }
 
 bool DrawEmitter::place_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out,
                                  std::string& err) {
-    const uint8_t* run = frame.arena().data() + call.vertices.offset;
+    const uint8_t* run = frame.bytes(call.vertices);
+    if (call.vertices.resident && in_resident(run, bytes)) {
+        // Spec M18-D4.11: a resident run is drawn where it lies in the mapped guest block, and an undecided draw is
+        // decided from the same vertices as below, the scan kept while the bytes cannot change.
+        if (lowering_pending(frame, call))
+            call.vertex_data->resolve_lowering_proved(resident_bounded(call, run, call.vertices.size / call.layout.stride));
+        out.data = const_cast<uint8_t*>(run);   // the GPU only reads it (mapped READ)
+        out.slot = SIZE_MAX;
+        out.offset = 0;
+        ++runs_in_place_;
+        ++stats_.resident_runs;
+        return true;
+    }
     if (!in_frame_arena(run, bytes)) return copy_vertices(frame, call, bytes, out, err);
     // Spec M17-D5a: the run is in a frame arena the GPU reads, so the draw reads it there. An undecided draw is decided
     // from the vertices [0, size / stride) of its run, as KeyDeriver::derive would decide it (program_keys.cpp
@@ -468,7 +514,7 @@ bool DrawEmitter::copy_vertices(const FrameList& frame, const DrawCall& call, si
     if (!lowering_pending(frame, call)) return copy_run(frame, call.vertices, bytes, out, err);
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
     const bool bounded = VertexBoundsScan(call.layout).copy_bounded(
-        out.data, frame.arena().data() + call.vertices.offset, bytes, call.vertices.size / call.layout.stride);
+        out.data, frame.bytes(call.vertices), bytes, call.vertices.size / call.layout.stride);
     call.vertex_data->resolve_lowering_proved(bounded);
     ++stats_.arena_runs_copied;
     return true;

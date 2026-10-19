@@ -191,6 +191,7 @@ public:
         device_options.budget.probe = !options_.probe_frames.empty();
         device_options.display_queue_depth = options_.gxm_display_queue;
         device_options.frame_arenas = options_.frame_arenas;   // the recordings' blocks, drawn in place (M17-D5a)
+        device_options.resident_memory = options_.resident_memory;   // the guest block, read in place (M18-D4.11)
         device_options.log = [this](const std::string& line) { log(line); };
         if (!create_device(device_, device_options, err)) return false;
         device_created_ = true;

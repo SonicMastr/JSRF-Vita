@@ -99,3 +99,50 @@ TEST_CASE("M18-D10: a digest line is the frame number and sixteen hex digits") {
     CHECK(host::format_frame_digest_line(42, 0x0123456789ABCDEFull) == "frame 42 0123456789abcdef\n");
     CHECK(host::format_frame_digest_line(1, 0) == "frame 1 0000000000000000\n");
 }
+
+TEST_CASE("M18-D4.11: resident vertices are written as their bytes, appended after the arena") {
+    // The frame with its draw's vertices resident, and the same frame with those bytes copied after the rest of the
+    // arena: --record-frames writes both as the second, so their files and digests are equal, and the file reads
+    // back as an arena range.
+    std::vector<uint8_t> memory(4096, 0);
+    for (size_t i = 0; i < 36; ++i) memory[1024 + i] = uint8_t(100 + i);
+    rhi::set_resident_memory(memory.data(), memory.size());
+    const auto frame_with = [&](bool resident) {
+        rhi::FrameList f;
+        f.begin_frame(3);
+        f.begin_pass(rhi::Target::Backbuffer, rhi::ClearOp{});
+        const uint8_t other[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+        f.append(other, sizeof other);   // arena bytes before the vertices
+        rhi::DrawCall draw;
+        draw.program.vertex = rhi::VertexMode::FixedFunction;
+        draw.layout.stride = 12;
+        draw.layout.count = 1;
+        draw.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float3, 0};
+        draw.vertices = resident ? rhi::resident_range(memory.data() + 1024, 36) : f.append(memory.data() + 1024, 36);
+        draw.count = 3;
+        f.draw(draw);
+        f.end_pass();
+        f.present();
+        return f;
+    };
+    const rhi::FrameList resident = frame_with(true);
+    const rhi::FrameList copied = frame_with(false);
+    std::string err;
+    const std::vector<uint8_t> resident_file = host::serialize_frame_alone(resident, err);
+    REQUIRE_MESSAGE(!resident_file.empty(), err);
+    CHECK(resident_file == host::serialize_frame_alone(copied, err));
+    CHECK(digest_of(resident) == digest_of(copied));
+
+    host::FrameRecord record;
+    record.frame = frame_with(true);
+    const std::vector<uint8_t> file = host::serialize_frame_record(record, err);
+    REQUIRE_MESSAGE(!file.empty(), err);
+    host::FrameRecord back;
+    REQUIRE_MESSAGE(host::parse_frame_record(file.data(), file.size(), back, err), err);
+    REQUIRE(back.frame.draws().size() == 1);
+    const rhi::ArenaRange range = back.frame.draws()[0].vertices;
+    CHECK(range.resident == nullptr);
+    REQUIRE(range.size == 36);
+    CHECK(std::memcmp(back.frame.bytes(range), memory.data() + 1024, 36) == 0);
+    rhi::set_resident_memory(nullptr, 0);
+}

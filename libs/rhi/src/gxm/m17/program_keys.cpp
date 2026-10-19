@@ -429,10 +429,9 @@ void KeyDeriver::resolve_deferred(const FrameList& frame, const DrawCall& draw) 
     // GLES2 backend decides it before choosing its pair (gles2/programs.cpp): the arena range holds exactly the draw's
     // vertices. Undecided, lowering() is the strict one, so without this every deferred draw would key strict. A draw
     // already decided (the gxm renderer decides while copying the run, VertexBoundsScan::copy_bounded) is left alone.
-    if (draw.program.vertex == VertexMode::Nv2a && draw.vertex_data && draw.layout.stride &&
-        size_t(draw.vertices.offset) + draw.vertices.size <= frame.arena().size())
-        draw.vertex_data->resolve_lowering(frame.arena().data() + draw.vertices.offset,
-                                           draw.vertices.size / draw.layout.stride, draw.layout);
+    if (draw.program.vertex == VertexMode::Nv2a && draw.vertex_data && draw.layout.stride && frame.holds(draw.vertices))
+        draw.vertex_data->resolve_lowering(frame.bytes(draw.vertices), draw.vertices.size / draw.layout.stride,
+                                           draw.layout);
 }
 
 DrawKeys KeyDeriver::derive(const FrameList& frame, const DrawCall& draw, bool compat) const {

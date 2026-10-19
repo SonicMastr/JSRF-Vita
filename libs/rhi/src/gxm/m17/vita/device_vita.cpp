@@ -319,6 +319,31 @@ bool map_frame_arenas(Build& build) {
     return true;
 }
 
+// Spec M18-D4.11: the guest block, mapped READ once so that resident vertex runs are drawn where they lie. USER_RW
+// memory is coherent with the GPU, which snoops the CPU's caches on a miss (SDK Graphics guide §3), so the game's
+// writes need no flush; the front never lets a run the GPU may still read be written (M18-D4.11, the Lock waits). The
+// host owns the block: teardown only unmaps it.
+bool map_resident_memory(Build& build) {
+    const ArenaBlock& block = build.options.resident_memory;
+    if (!block.data) return true;
+    Device& device = build.device;
+    constexpr uint32_t kOverfetchMargin = 64;
+    if (block.bytes <= kOverfetchMargin) {
+        build.err = "gxm memory: the resident memory is too small to map";
+        return false;
+    }
+    device.resident.block.base = block.data;
+    device.resident.block.bytes = uint32_t(block.bytes);
+    device.resident.arena_bytes = uint32_t(block.bytes) - kOverfetchMargin;
+    if (!gxm_ok(sceGxmMapMemory(device.resident.block.base, device.resident.block.bytes, SCE_GXM_MEMORY_ATTRIB_READ),
+                "map resident guest memory", build.err))
+        return false;
+    device.resident.block.mapped = true;
+    device.resident.block.map_kind = MapKind::Gpu;
+    build.log("gxm memory: resident guest memory read " + std::to_string(device.resident.block.bytes));
+    return true;
+}
+
 bool create_render_targets(Build& build) {
     Device& device = build.device;
     for (const TargetSizeBudget& size : device.budget.sizes) {
@@ -416,7 +441,7 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
         return fail(device);
 
     // 7. The host's frame arenas (spec M17-D5a).
-    if (!map_frame_arenas(build)) return fail(device);
+    if (!map_frame_arenas(build) || !map_resident_memory(build)) return fail(device);
 
     // 8. What is left.
     log_free_memory(build);
@@ -458,6 +483,7 @@ void destroy_device(Device& device) {
     for (DisplayBuffer& buffer : device.display) release(buffer.memory);
     for (Span& slot : device.frame_slots) release(slot);
     for (MappedArena& arena : device.frame_arenas) release(arena.block);   // unmapped only: the host's memblock
+    release(device.resident.block);                                         // unmapped only: the guest block
 
     if (device.initialized) (void)sceGxmTerminate();
     // Only after sceGxmTerminate, and on an init failure too (spec M17-D2).

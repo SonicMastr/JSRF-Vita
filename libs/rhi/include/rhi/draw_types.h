@@ -12,11 +12,44 @@ class VertexDrawData;
 // A texture's id. The recorder allocates ids; they are never reused and stay valid across frames. 0 = no texture.
 using TextureId = uint32_t;
 
-// Bytes in a FrameList's arena (FrameList::append). size 0 = none.
+// Bytes in a FrameList's arena (FrameList::append), or in resident memory. size 0 = none.
+// Spec M18-D4.11: a resident range names `size` bytes at `resident` in the memory the host registered
+// (set_resident_memory, the guest block): a vertex buffer the game is not writing, read where it lies until the
+// frame's recording is recycled, as the Xbox's GPU read it. `offset` is then unused. Read a range through
+// FrameList::bytes, never as arena().data() + offset.
 struct ArenaRange {
     uint32_t offset = 0;
     uint32_t size = 0;
+    const uint8_t* resident = nullptr;
 };
+
+// A resident range of `size` bytes at `bytes` (spec M18-D4.11).
+inline ArenaRange resident_range(const void* bytes, uint32_t size) {
+    ArenaRange r;
+    r.size = size;
+    r.resident = static_cast<const uint8_t*>(bytes);
+    return r;
+}
+
+// `size` bytes of `range` from its byte `start`, of the same kind (arena or resident).
+inline ArenaRange subrange(ArenaRange range, uint32_t start, uint32_t size) {
+    ArenaRange r = range;
+    r.size = size;
+    if (r.resident) r.resident += start;
+    else r.offset += start;
+    return r;
+}
+
+// The memory resident ranges may name: one block, registered once by the host before the first frame (the guest
+// block, spec M18-D4.11), or none (nullptr, 0). validate and the backends accept a resident range only inside it.
+void set_resident_memory(const void* base, size_t size);
+// Whether [bytes, bytes + size) lies inside the registered resident memory.
+bool in_resident_memory(const void* bytes, size_t size);
+// Resident memory's write epoch (spec M18-D4.11): the recorder calls note_resident_write before it lets the game write
+// a buffer that resident ranges named, so a renderer that keeps what it learnt from resident bytes (the gxm renderer's
+// bounds scans) starts again when resident_epoch() moves.
+void note_resident_write();
+uint64_t resident_epoch();
 
 // 2D texture formats (spec M3b §4.3, Textures). RGBA8 texels are R, G, B, A bytes. BC1 and BC2 are the DXT1 and DXT2/3
 // blocks the Xbox stores (survey §6), uploaded unchanged. D24S8 is a depth target's format (spec M8-D3): the backend's

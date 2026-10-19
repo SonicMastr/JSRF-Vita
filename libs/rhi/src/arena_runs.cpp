@@ -7,7 +7,7 @@ namespace rhi::detail {
 std::vector<ArenaRange> vertex_index_runs(const FrameList& frame) {
     std::vector<ArenaRange> ranges;
     for (const DrawCall& d : frame.draws()) {
-        if (d.vertices.size != 0) ranges.push_back(d.vertices);
+        if (d.vertices.size != 0 && !d.vertices.resident) ranges.push_back(d.vertices);   // resident: not in the arena
         if (d.indices.size != 0) ranges.push_back(d.indices);
     }
     std::sort(ranges.begin(), ranges.end(),

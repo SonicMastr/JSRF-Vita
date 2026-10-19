@@ -199,9 +199,12 @@ bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) 
 bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
     if (!opaque_stage_material(draw)) return false;
     const auto& layout = draw.layout;
-    if (!layout.stride || layout.count > 8 || !draw.vertices.size ||
-        draw.vertices.size % layout.stride || draw.vertices.offset > arena.size() ||
-        draw.vertices.size > arena.size() - draw.vertices.offset) return false;
+    if (!layout.stride || layout.count > 8 || !draw.vertices.size || draw.vertices.size % layout.stride) return false;
+    // The run: resident memory (spec M18-D4.11) or the arena.
+    if (draw.vertices.resident ? !in_resident_memory(draw.vertices.resident, draw.vertices.size)
+                               : draw.vertices.offset > arena.size() ||
+                                     draw.vertices.size > arena.size() - draw.vertices.offset)
+        return false;
     const VertexAttribute* attributes[9]{};
     for (uint8_t i = 0; i < layout.count; ++i) {
         const auto& attribute = layout.attributes[i];
@@ -222,7 +225,7 @@ bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
     }
     const float* transform = draw.vertex_uniforms.world_view_proj;
     for (size_t i = 0; i < 16; ++i) if (!bounded(transform[i],1000000)) return false;
-    const uint8_t* begin = arena.data() + draw.vertices.offset;
+    const uint8_t* begin = draw.vertices.resident ? draw.vertices.resident : arena.data() + draw.vertices.offset;
     const auto* uv0 = attributes[size_t(AttribSlot::Tex0)];
     const auto* uv1 = attributes[size_t(AttribSlot::Tex1)];
     if (layout.stride == 28 && layout.count == 3 && !diffuse &&

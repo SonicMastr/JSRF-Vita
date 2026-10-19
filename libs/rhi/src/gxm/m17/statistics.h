@@ -40,6 +40,8 @@ struct BackendStats {
     // into the frame slots (a heap arena, or a frame that outgrew its block).
     uint64_t arena_runs_in_place = 0;
     uint64_t arena_runs_copied = 0;
+    // Spec M18-D4.11: resident vertex runs drawn where they lie in the mapped guest block (not in the two above).
+    uint64_t resident_runs = 0;
     // The backend's time scopes, reported after the seven lines above; none gives no line.
     std::vector<TimeScope> time_scopes;
 

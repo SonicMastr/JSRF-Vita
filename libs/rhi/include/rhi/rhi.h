@@ -179,6 +179,11 @@ public:
     // the next append or allocate, which may move the arena. size 0 reserves nothing and returns an empty range.
     ArenaRange allocate(size_t size);
     uint8_t* arena_bytes(ArenaRange range) { return arena_.data() + range.offset; }
+    // A range's bytes: in the arena, or where a resident range names them (spec M18-D4.11). Valid until the next
+    // append or allocate for an arena range.
+    const uint8_t* bytes(ArenaRange range) const { return range.resident ? range.resident : arena_.data() + range.offset; }
+    // Whether the range lies inside this frame's arena, or inside the registered resident memory for a resident one.
+    bool holds(ArenaRange range) const;
     // Makes room for `arena_bytes` of arena and `draw_count` draws without recording anything, so a frame about as
     // large as the last one fills it without regrowing (xd3d8 passes the previous frame's sizes; spec M3b §4.5
     // "Cost"). A hint only: more data still fits. A recording bound to a block never reserves arena: the block is
@@ -255,6 +260,10 @@ private:
 //   LineStrip >= 2, PointList >= 1); a texture bound in every slot the program reads (program_reads_texture).
 // What needs earlier frames (does a texture exist, does an update fit its level) is the backends' check at execute.
 std::string validate(const FrameList& frame);
+// "" when no draw of `frame` names resident vertices, else the error of a backend that cannot read them: the GLES2 and
+// SDL GPU backends upload the arena into one buffer and bind offsets into it (spec M18-D4.11: only the gxm and null
+// renderers read resident memory).
+std::string refuse_resident_vertices(const FrameList& frame, const char* backend);
 
 // A colour image read back from a backend (Backend::read_color_image): RGBA8, rows top first, tightly packed, so
 // rgba.size() == width * height * 4. The back buffer's is 640x480 and a target's is its texture's size.
@@ -395,6 +404,10 @@ struct GpuOptions {
     // creates its device, and draws a vertex or index run that lies in one where it is instead of copying it into a
     // frame slot. Empty: every run is copied, as on a desktop.
     std::vector<ArenaBlock> frame_arenas;
+    // The gxm backend only (spec M18-D4.11): the memory resident ranges name (the guest block, also registered with
+    // set_resident_memory), mapped READ once when the renderer creates its device, so a resident vertex run is drawn
+    // where it lies. `data` null: none; a resident run is then copied into a frame slot.
+    ArenaBlock resident_memory;
 };
 using SdlGpuOptions = GpuOptions;   // the SDL GPU backend's name for them, from before the GLES2 backend
 

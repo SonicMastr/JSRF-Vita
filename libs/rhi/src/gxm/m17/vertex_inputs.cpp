@@ -198,8 +198,8 @@ bool check_point_sizes(const FrameList& frame, std::string& err) {
             const size_t vertex_count = draw.layout.stride ? draw.vertices.size / draw.layout.stride : 0;
             for (size_t vertex = 0; vertex < vertex_count; ++vertex) {
                 uint32_t bits;
-                std::memcpy(&bits, frame.arena().data() + draw.vertices.offset + vertex * draw.layout.stride +
-                                       attribute.offset, sizeof bits);
+                std::memcpy(&bits, frame.bytes(draw.vertices) + vertex * draw.layout.stride + attribute.offset,
+                            sizeof bits);
                 // Finite (exponent not all ones) and not negative; -0 passes.
                 const uint32_t magnitude = bits & 0x7FFFFFFFu;
                 if (magnitude >= 0x7F800000u || ((bits >> 31) && magnitude)) {

@@ -505,7 +505,7 @@ queue lends in order; `rhi::Backend::arena_fence`, `arena_fence_passed` and `wai
 which the gxm device maps READ as budget pools `frame-arena-<i>` of kind `uncached-main` (`PoolMemory::UncachedMain`,
 outside the CDRAM and contiguous totals, counted as memblocks); the notification region's entry 2 as the vertex word
 (entry 0 stays the fragment word, entry 1 the probe copies'); and the line `GXM frame arenas: runs drawn in place <n>,
-runs copied <n>` among the M17-D22 statistics. The render loop logs nothing per frame; jsrf-native logs at exit
+runs copied <n>, resident runs <n>` among the M17-D22 statistics. The render loop logs nothing per frame; jsrf-native logs at exit
 `render: recordings parked <n> (at most <m> at once), arena fence waits <k> (<ms> ms); the game thread waited <j> times
 (<ms> ms) for a recording`.
 
@@ -1062,7 +1062,7 @@ initialized libgxm (which powers the GPU), as it runs after vitaGL's initializat
 `report_statistics()` writes, at render-loop exit and every 600 frames: `GXM bank: misses <n> (strict fallback <a>,
 magenta <b>)`; `GXM slots: overflows <n>, split draws <n>, peak bytes <n>`; `GXM targets: scenes-per-frame overflows <n>`;
 `GXM patcher: failures <n>, vertex programs <n>, fragment programs <n>`; `GXM uniforms: reused <n> of <m>`;
-`GXM opaque alpha: <n> draws without fragment discard`; `GXM frame arenas: runs drawn in place <n>, runs copied <n>`
+`GXM opaque alpha: <n> draws without fragment discard`; `GXM frame arenas: runs drawn in place <n>, runs copied <n>, resident runs <n>`
 (M17-D5a: vertex and index runs read where a mapped frame arena holds them, and runs copied into the slots); and the
 backend's time scopes (M17-D4). README documents each
 option, these lines, the PSP2 SDK host tools a bank build needs (`psp2cgc`, `psp2shaderperf`, `psp2cgnm` or

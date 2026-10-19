@@ -15,7 +15,7 @@ std::vector<std::string> BackendStats::statistic_lines() const {
     lines.push_back("GXM uniforms: reused " + to_string(uniforms_reused) + " of " + to_string(uniforms_total));
     lines.push_back("GXM opaque alpha: " + to_string(opaque_alpha_draws) + " draws without fragment discard");
     lines.push_back("GXM frame arenas: runs drawn in place " + to_string(arena_runs_in_place) + ", runs copied " +
-                    to_string(arena_runs_copied));
+                    to_string(arena_runs_copied) + ", resident runs " + to_string(resident_runs));
     for (const TimeScope& scope : time_scopes) {
         lines.push_back("GXM time " + scope.name + ": " + to_string(scope.microseconds) + " us over " +
                         to_string(scope.count));

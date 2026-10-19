@@ -70,7 +70,7 @@ uint64_t diagnostic_vertex_bytes(const DrawCall& draw) {
     return uint64_t(draw.vertices.size/draw.layout.stride) * (uint32_t(draw.layout.stride)+4);
 }
 void diagnostic_write_vertices(const FrameList& frame, const DrawCall& draw, uint8_t* destination) {
-    const auto* source=frame.arena().data()+draw.vertices.offset;
+    const auto* source=frame.bytes(draw.vertices);
     if (!expand_point_vertices(draw)) {
         std::memcpy(destination,source,draw.vertices.size); return;
     }
@@ -184,7 +184,7 @@ std::string diagnostic_error(const FrameList& frame) {
                 if (draw.layout.attributes[i].slot==AttribSlot::PointSize) offset=draw.layout.attributes[i].offset;
             for (size_t vertex=0;vertex<draw.vertices.size/draw.layout.stride;++vertex) {
                 uint32_t bits;
-                std::memcpy(&bits,frame.arena().data()+draw.vertices.offset+vertex*draw.layout.stride+offset,4);
+                std::memcpy(&bits,frame.bytes(draw.vertices)+vertex*draw.layout.stride+offset,4);
                 // Bit checks retain negative-subnormal detection under Vita
                 // FPSCR.FZ, and admit either signed zero without changing it.
                 const auto magnitude=bits&0x7FFFFFFFu;

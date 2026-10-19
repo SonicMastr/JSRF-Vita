@@ -1037,6 +1037,54 @@ back, and allocate in production order, NV2A compaction included. Not built.
 oversize packets' bytes) and the recorder's lines at every census window's edge (D10), so a window's counts are the
 difference of the lines around it.
 
+**D4.11 Resident vertex buffers (2026-10-19).**
+
+*Why.* D4.10 leaves the copy as eager capture's floor. A PC study (an instrumented jsrf-native outside the repository,
+hashing every draw's vertex and index bytes at each draw, deterministic, inline) found that the bytes almost never
+change: in heavy 4.607 of the 4.610 MiB of vertex bytes a frame, and every index byte, were the bytes the same range
+held at its previous draw; in Dogenzaka Hill 1.856 of 1.858 MiB a frame; garage and the talk the same. Every range that
+did change had been locked (`D3DVertexBuffer_Lock`) since its previous draw: no write without a Lock in any route. The
+Xbox's own GPU read these buffers where they lay, and the game obeys its rule that a Lock waits for the GPU
+(`BlockOnResource`). So a stream-0 vertex buffer that is not being written is a resource, as a texture is: the frame
+names its bytes in guest memory instead of carrying a copy, and the GPU reads them there.
+
+*The rule.* A draw's vertex run is **resident** when all of these hold; otherwise it is copied as before:
+1. the renderer reads resident memory (`xd3d8::set_resident_vertices`, `--d3d-resident on|off`): gxm with the guest
+   block mapped for the GPU, the null backend and the desktop backends, which read the run during `execute()`;
+2. the draw reads stream 0's vertex buffer (not a `*UP` draw, not Begin/End);
+3. that buffer has gone two whole frames without a Lock since its last one (a buffer the game rewrites each frame is
+   never resident).
+
+A resident run is not compacted (the back's gather is a copy), and its indices are copied and rebased as before. The
+packet carries the run's address, not its bytes; the back makes the draw's `ArenaRange` a resident one; the frame list
+holds no copy. Index data stays copied: its writes are not seen (the index buffer's Lock is inline XDK code).
+
+*What a Lock waits for.* `D3DVertexBuffer_Lock` (and the release of a vertex buffer, whose memory the game frees next)
+on a buffer whose bytes a recording may still read:
+1. **Earlier frames.** The front waits until the back has run the Present of the last frame that named the buffer
+   (the handshake's lag record) and the frame queue has recycled every recording holding that frame (each recording
+   keeps the first front frame it holds; a dropped frame's passes carry theirs into the receiver). A recycled recording
+   is one the GPU has finished (M17-D5a). It does not deadlock: those frames' packets, Present included, are in the
+   ring already, and the back and the render thread never wait for the game thread.
+2. **The current frame.** Draws earlier in this frame named the buffer and nothing has read them yet. The front copies
+   the span they named into an immutable block (as D4.2 converts texture levels) before the Lock returns, and sends a
+   freeze packet; the back repoints the current recording's resident ranges in that span to the block.
+
+The buffer is then copied until it again goes two frames without a Lock.
+
+*What else changes.*
+- rhi: `ArenaRange::resident` (null: the arena) and `FrameList::bytes(range)`, through which every consumer reads a
+  range. `--record-frames` and the frame digest write a resident range's bytes as an arena range (D4.9's identity
+  holds between runs with the same `--d3d-resident`).
+- gxm: the guest block is mapped READ at device start (`sceGxmMapMemory`, 4 KiB-aligned; `USER_RW` memory is coherent
+  with the GPU, which snoops the CPU caches, SDK Graphics guide §3), and a resident run is read in place. The bounds
+  scan and the lowering proof of a resident run are kept by (address, size, layout, the buffer's lock count), so a
+  buffer that stays resident is scanned once.
+- Counters: resident and copied run bytes, the Lock waits (count, ms) and the freezes, in the recorder's lines.
+
+*Expected.* Heavy's front loses its run copy (about 17 ms of the ~19 ms of D4.10 item 1) and the back its ring-to-arena
+copy (about 11 ms); the render thread its per-draw scans of uncached runs. The device A-B decides it (pass rule 3).
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision

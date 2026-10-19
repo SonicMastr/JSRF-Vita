@@ -31,7 +31,7 @@ uint32_t components(AttribType type) {
     return 0;
 }
 bool range_inside(const FrameList& source, ArenaRange range) {
-    return uint64_t(range.offset) + range.size <= source.arena().size();
+    return source.holds(range);   // the arena, or resident memory (spec M18-D4.11)
 }
 #if defined(__ARM_NEON)
 bool supported_vector(uint32x4_t bits) {
@@ -237,7 +237,7 @@ bool lower_native_vertex_draw_impl(const FrameList& source, const DrawCall& draw
     for (size_t first = 0; first < vertex_count; first += xshader::kBatchLanes) {
         const size_t count = std::min(vertex_count - first, xshader::kBatchLanes);
         for (size_t vertex = 0; vertex < count; ++vertex) {
-            const uint8_t* raw = source.arena().data() + draw.vertices.offset + (first + vertex) * draw.layout.stride;
+            const uint8_t* raw = source.bytes(draw.vertices) + (first + vertex) * draw.layout.stride;
             for (size_t i = 0; i < draw.layout.count; ++i) {
                 const auto& attribute = draw.layout.attributes[i];
                 auto& input = scratch.inputs[vertex].v[shader.lowered().inputs[i]];
@@ -359,13 +359,13 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
         }
         if (binding_only && attribute.type != AttribType::UByte4Norm) {
 #if defined(__ARM_NEON)
-            const auto* base=frame.arena().data()+draw.vertices.offset+attribute.offset;
+            const auto* base=frame.bytes(draw.vertices)+attribute.offset;
             if(!float_attribute_supported(base,draw.layout.stride,draw.vertices.size/draw.layout.stride,lanes)) {
                 reason="exceptional vertex input requires CPU fallback";return false;
             }
 #else
             for (size_t vertex = 0; vertex < draw.vertices.size / draw.layout.stride; ++vertex) {
-                const auto* raw = frame.arena().data()+draw.vertices.offset+vertex*draw.layout.stride+attribute.offset;
+                const auto* raw = frame.bytes(draw.vertices)+vertex*draw.layout.stride+attribute.offset;
                 for (size_t lane = 0; lane < lanes; ++lane)
                     if (!supported(raw+lane*4)) { reason = "exceptional vertex input requires CPU fallback"; return false; }
             }
@@ -400,7 +400,7 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             const auto& attribute = draw.layout.attributes[binding];
             const auto lanes = components(attribute.type);
             auto& range = inputs[shader.lowered().inputs[binding]];
-            const auto* base=frame.arena().data()+draw.vertices.offset+
+            const auto* base=frame.bytes(draw.vertices)+
                 first*draw.layout.stride+attribute.offset;
             if(attribute.type==AttribType::UByte4Norm) {
                 packed_attribute_bounds(base,draw.layout.stride,end-first,range);
@@ -413,7 +413,7 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             continue;
 #else
             for (size_t vertex = first; vertex < end; ++vertex) {
-                const auto* raw = frame.arena().data() + draw.vertices.offset +
+                const auto* raw = frame.bytes(draw.vertices) +
                     vertex * draw.layout.stride + attribute.offset;
                 float values[4] = {0,0,0,1}; // FLOATn declaration padding, facts section 4
                 std::memcpy(values,raw,lanes*sizeof(float));
@@ -441,8 +441,8 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
             const auto original_reason = reason;
             auto part_draw = draw;
             for (size_t part = first; part < end; part += 4) {
-                part_draw.vertices = {draw.vertices.offset + uint32_t(part * draw.layout.stride),
-                    uint32_t(std::min(end-part,size_t(4)) * draw.layout.stride)};
+                part_draw.vertices = subrange(draw.vertices, uint32_t(part * draw.layout.stride),
+                    uint32_t(std::min(end-part,size_t(4)) * draw.layout.stride));
                 if (!native_vertex_bindings_supported(frame,part_draw,reason,domain)) {
                     reason = original_reason;
                     return false;

@@ -41,7 +41,10 @@ static_assert(sizeof(rhi::VertexUniforms) == 22 * 16, "frame_record.cpp: code(Ve
 static_assert(sizeof(rhi::PixelUniforms) == 16, "frame_record.cpp: code(PixelUniforms) lists every field");
 static_assert(sizeof(rhi::ClearOp) == 32, "frame_record.cpp: code(ClearOp) lists every field");
 static_assert(sizeof(rhi::TextureDesc) == 20, "frame_record.cpp: code(TextureDesc) lists every field");
-static_assert(sizeof(rhi::ArenaRange) == 8, "frame_record.cpp: code(ArenaRange) lists every field");
+// code(ArenaRange) writes offset and size; a resident range (its third field, spec M18-D4.11) never reaches it:
+// write_frame writes its bytes into the arena blob first.
+static_assert(sizeof(rhi::ArenaRange) == 2 * sizeof(uint32_t) + sizeof(const uint8_t*),
+              "frame_record.cpp: code(ArenaRange) lists every field");
 
 // The last enumerator of every enumeration that crosses the file as one byte.
 static_assert(uint8_t(rhi::Command::Draw) == 8);
@@ -184,6 +187,7 @@ private:
 // The value records, in the order of their declarations in rhi/draw_types.h and rhi/rhi.h.
 
 void code(Codec& c, rhi::ArenaRange& r) {
+    if (r.resident) c.fail("frame record: a resident range reached the codec (write_frame writes its bytes first)");
     c.u32(r.offset);
     c.u32(r.size);
 }
@@ -435,9 +439,8 @@ void code_vertex_data(Codec& c, ProgramTable& table, std::shared_ptr<const rhi::
 // vertex, gxm/m17/program_keys.cpp KeyDeriver::derive), and it is stored in the draw, so the renderer finds it made.
 void decide_lowering(const rhi::FrameList& frame, const rhi::DrawCall& d) {
     if (d.program.vertex != rhi::VertexMode::Nv2a || !d.vertex_data || !d.layout.stride) return;
-    if (size_t(d.vertices.offset) + d.vertices.size > frame.arena().size()) return;   // rhi::validate reports it
-    d.vertex_data->resolve_lowering(frame.arena().data() + d.vertices.offset, d.vertices.size / d.layout.stride,
-                                    d.layout);
+    if (!frame.holds(d.vertices)) return;   // rhi::validate reports it
+    d.vertex_data->resolve_lowering(frame.bytes(d.vertices), d.vertices.size / d.layout.stride, d.layout);
 }
 
 void code(Codec& c, rhi::DrawCall& d, ProgramTable& programs) {
@@ -516,7 +519,20 @@ bool write_frame(Codec& c, const rhi::FrameList& frame, std::string& err) {
     c.u64(number);
     const uint32_t programs = c.count(table.entries.size(), 1);
     for (uint32_t i = 0; i < programs; ++i) code(c, table.entries[i]);
+    // Spec M18-D4.11: a draw's resident vertices are written as arena bytes appended after the frame's own arena, each
+    // at a 4-byte boundary as FrameList::append places them, and the draw names them there. The file is then the file
+    // of the same frame with its vertices copied, and reads back as one.
     std::vector<uint8_t> arena(frame.arena().begin(), frame.arena().end());
+    std::vector<rhi::ArenaRange> written_vertices(frame.draws().size());
+    for (size_t i = 0; i < frame.draws().size(); ++i) {
+        const rhi::ArenaRange& vertices = frame.draws()[i].vertices;
+        if (!vertices.resident) continue;
+        const size_t at = (arena.size() + 3) & ~size_t(3);
+        arena.resize(at, 0);
+        arena.insert(arena.end(), vertices.resident, vertices.resident + vertices.size);
+        written_vertices[i].offset = uint32_t(at);
+        written_vertices[i].size = vertices.size;
+    }
     c.blob(arena);
     c.count(frame.commands().size(), 1);
     size_t passes = 0, creates = 0, updates = 0, destroys = 0, clears = 0, draws = 0;
@@ -572,8 +588,10 @@ bool write_frame(Codec& c, const rhi::FrameList& frame, std::string& err) {
                 break;
             }
             case rhi::Command::Draw: {
-                rhi::DrawCall draw = frame.draws()[draws++];
+                rhi::DrawCall draw = frame.draws()[draws];
                 decide_lowering(frame, draw);
+                if (draw.vertices.resident) draw.vertices = written_vertices[draws];
+                ++draws;
                 code(c, draw, table);
                 break;
             }

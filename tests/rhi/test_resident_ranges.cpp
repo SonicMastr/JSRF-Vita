@@ -1,0 +1,114 @@
+// Resident ranges (spec M18-D4.11): a draw's vertex run may name bytes in resident memory, the guest block the host
+// registers, instead of a copy in the frame's arena. Every consumer reads a range through FrameList::bytes, validate
+// accepts a resident range only inside the registered memory, and a dropped frame's passes move their resident
+// ranges as they are, without copying the bytes.
+#include <doctest/doctest.h>
+#include <rhi/rhi.h>
+
+#include <cstring>
+#include <vector>
+
+#include "rhi_test_helpers.h"
+
+namespace {
+
+// Registers `memory` as the resident memory for one test, and unregisters it at the end.
+struct ResidentMemoryScope {
+    explicit ResidentMemoryScope(const std::vector<uint8_t>& memory) {
+        rhi::set_resident_memory(memory.data(), memory.size());
+    }
+    ~ResidentMemoryScope() { rhi::set_resident_memory(nullptr, 0); }
+};
+
+// Three ColorVertex vertices laid in `memory` at `offset`, as a guest vertex buffer holds them.
+void put_triangle(std::vector<uint8_t>& memory, size_t offset) {
+    const std::vector<rhi_test::ColorVertex> triangle = rhi_test::full_screen_triangle(1, 0, 0, 1);
+    std::memcpy(memory.data() + offset, triangle.data(), triangle.size() * sizeof(rhi_test::ColorVertex));
+}
+
+// A colour draw of the triangle at `offset` in `memory`, named in place.
+rhi::DrawCall resident_draw(const std::vector<uint8_t>& memory, size_t offset) {
+    rhi::FrameList scratch;
+    rhi::DrawCall d = rhi_test::color_draw(scratch, rhi_test::full_screen_triangle(1, 0, 0, 1));
+    d.vertices = rhi::resident_range(memory.data() + offset, 3 * sizeof(rhi_test::ColorVertex));
+    return d;
+}
+
+}  // namespace
+
+TEST_CASE("M18-D4.11: a resident range names bytes outside the arena; bytes() returns them, the arena holds none") {
+    std::vector<uint8_t> memory(4096);
+    put_triangle(memory, 256);
+    const rhi::ArenaRange resident = rhi::resident_range(memory.data() + 256, 96);
+    CHECK(resident.resident == memory.data() + 256);
+    CHECK(resident.size == 96);
+
+    rhi::FrameList f;
+    f.begin_frame(1);
+    const uint32_t before = uint32_t(f.arena().size());
+    const rhi::ArenaRange copied = f.append(memory.data() + 256, 96);
+    CHECK(copied.resident == nullptr);
+    CHECK(f.bytes(copied) == f.arena().data() + copied.offset);
+    CHECK(f.bytes(resident) == memory.data() + 256);
+    CHECK(std::memcmp(f.bytes(copied), f.bytes(resident), 96) == 0);
+    CHECK(f.arena().size() == before + 96);   // only the copy took arena bytes
+}
+
+TEST_CASE("M18-D4.11: validate accepts resident vertices only inside the registered resident memory") {
+    std::vector<uint8_t> memory(4096);
+    put_triangle(memory, 128);
+    std::vector<uint8_t> elsewhere(4096);
+    put_triangle(elsewhere, 0);
+
+    const auto frame_with = [](const rhi::DrawCall& d) {
+        rhi::FrameList f;
+        f.begin_frame(1);
+        f.begin_pass(rhi::Target::Backbuffer, {});
+        f.draw(d);
+        f.end_pass();
+        f.present();
+        return f;
+    };
+    SUBCASE("nothing registered") {
+        CHECK(rhi::validate(frame_with(resident_draw(memory, 128))) == "Draw vertices outside resident memory");
+    }
+    SUBCASE("inside the registered memory") {
+        ResidentMemoryScope scope(memory);
+        CHECK(rhi::validate(frame_with(resident_draw(memory, 128))) == "");
+    }
+    SUBCASE("in other memory") {
+        ResidentMemoryScope scope(memory);
+        CHECK(rhi::validate(frame_with(resident_draw(elsewhere, 0))) == "Draw vertices outside resident memory");
+    }
+    SUBCASE("running past the end of the registered memory") {
+        ResidentMemoryScope scope(memory);
+        rhi::DrawCall d = resident_draw(memory, 128);
+        d.vertices = rhi::resident_range(memory.data() + memory.size() - 64, 96);
+        CHECK(rhi::validate(frame_with(d)) == "Draw vertices outside resident memory");
+    }
+}
+
+TEST_CASE("M18-D4.11: a dropped frame's passes move their resident vertices without copying them") {
+    std::vector<uint8_t> memory(4096);
+    put_triangle(memory, 512);
+    ResidentMemoryScope scope(memory);
+
+    rhi::FrameList dropped;
+    dropped.begin_frame(1);
+    dropped.begin_pass(rhi::Target{11, 0}, {});
+    dropped.draw(resident_draw(memory, 512));
+    dropped.end_pass();
+    dropped.present();
+
+    rhi::FrameList next;
+    next.begin_frame(2);
+    next.present();
+    const size_t arena_before = next.arena().size();
+    const rhi::AbsorbResult r = next.absorb_resources(std::move(dropped));
+    CHECK(r.passes_moved == 1);
+    CHECK(r.bytes_moved == 0);   // nothing was copied into the receiver's arena
+    REQUIRE(next.draws().size() == 1);
+    CHECK(next.draws()[0].vertices.resident == memory.data() + 512);
+    CHECK(next.arena().size() == arena_before);
+    CHECK(rhi::validate(next) == "");
+}

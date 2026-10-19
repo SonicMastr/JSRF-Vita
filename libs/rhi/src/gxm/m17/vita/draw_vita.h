@@ -158,6 +158,12 @@ private:
     bool inputs_for(const DrawCall& call, KeyId vertex_key, const KeyTable& keys, KeyId& out, std::string& err);
     // [data, data + bytes) when it lies inside one of the Device's mapped frame arenas (spec M17-D5a), else nullptr.
     const uint8_t* in_frame_arena(const uint8_t* data, size_t bytes) const;
+    // [data, data + bytes) when it lies inside the mapped guest block, short of its overfetch margin (spec M18-D4.11),
+    // else nullptr.
+    const uint8_t* in_resident(const uint8_t* data, size_t bytes) const;
+    // The bounds scan of a resident run, kept until resident_epoch() moves (spec M18-D4.11): resident bytes do not
+    // change while any recording names them, so a buffer drawn every frame is scanned once.
+    bool resident_bounded(const DrawCall& call, const uint8_t* run, size_t count);
     bool copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err);
     bool place_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
     bool copy_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
@@ -182,6 +188,9 @@ private:
 
     bool frame_open_ = false;
     uint64_t runs_in_place_ = 0;   // this frame's (begin_frame resets it)
+    // resident_bounded's verdicts, by run address, vertex count and layout; cleared when the epoch moves.
+    std::unordered_map<uint64_t, bool> resident_scans_;
+    uint64_t resident_scans_epoch_ = 0;
     size_t current_slot_ = SIZE_MAX;
     bool slot_changed_ = false;
     const void* last_block_[kBlockKinds] = {};

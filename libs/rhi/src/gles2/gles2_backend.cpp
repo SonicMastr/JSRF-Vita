@@ -190,6 +190,7 @@ public:
         invalidate_draw_state();
         const xplat::ProfileScope profile("GLES2 frame execute");
         err = profile_step("GLES2 frame validation", [&] { return validate(frame); });
+        if (err.empty()) err = refuse_resident_vertices(frame, "the GLES2 backend");
         if (!err.empty()) return false;
         // Fixed point packets carry an explicit float PSIZE. Validate before
         // changing resources; NV2A fallback validates its generated packet.
@@ -203,7 +204,7 @@ public:
                 }
                 for (size_t vertex = 0; vertex < draw.vertices.size / draw.layout.stride; ++vertex) {
                     uint32_t bits;
-                    std::memcpy(&bits, frame.arena().data() + draw.vertices.offset +
+                    std::memcpy(&bits, frame.bytes(draw.vertices) +
                         vertex * draw.layout.stride + attribute.offset, sizeof bits);
                     const uint32_t magnitude = bits & 0x7FFFFFFFu;
                     if (magnitude >= 0x7F800000u || ((bits >> 31) && magnitude)) {

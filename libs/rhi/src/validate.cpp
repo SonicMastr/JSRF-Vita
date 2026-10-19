@@ -6,7 +6,7 @@ namespace rhi {
 namespace {
 
 bool inside_arena(const FrameList& frame, ArenaRange range) {
-    return uint64_t(range.offset) + range.size <= frame.arena().size();
+    return !range.resident && uint64_t(range.offset) + range.size <= frame.arena().size();
 }
 
 uint32_t attribute_size(AttribType type) {
@@ -72,7 +72,12 @@ std::string check_draw(const FrameList& frame, const DrawCall& d) {
                 return "NV2A draw input layout disagrees with its program";
     } else if (d.vertex_data) return "vertex payload on a fixed draw";
     if (d.vertices.size == 0) return "Draw without vertices";
-    if (!inside_arena(frame, d.vertices)) return "Draw vertices outside the arena";
+    if (d.vertices.resident) {
+        // Spec M18-D4.11: a resident run must lie in the memory the host registered.
+        if (!in_resident_memory(d.vertices.resident, d.vertices.size)) return "Draw vertices outside resident memory";
+    } else if (!inside_arena(frame, d.vertices)) {
+        return "Draw vertices outside the arena";
+    }
     if (!count_fits(d.prim, d.count)) return "Draw count " + std::to_string(d.count) + " does not fit its primitive";
     const uint64_t end = uint64_t(d.first) + d.count;
     if (d.indices.size != 0) {
@@ -91,6 +96,14 @@ std::string check_draw(const FrameList& frame, const DrawCall& d) {
 }
 
 }  // namespace
+
+std::string refuse_resident_vertices(const FrameList& frame, const char* backend) {
+    for (const DrawCall& d : frame.draws())
+        if (d.vertices.resident)
+            return std::string(backend) + " cannot read resident vertices (spec M18-D4.11: --d3d-resident needs the gxm "
+                                          "or null renderer)";
+    return "";
+}
 
 std::string validate(const FrameList& frame) {
     const std::vector<Command>& c = frame.commands();

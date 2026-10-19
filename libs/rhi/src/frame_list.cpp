@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
@@ -143,6 +144,46 @@ void FrameList::present() {
     commands_.push_back(Command::Present);
 }
 
+namespace {
+
+// The registered resident memory (spec M18-D4.11). Written once by the host before the first frame, read by every
+// thread after, so plain atomics with relaxed order are enough: the threads that read it start after it is set.
+std::atomic<const uint8_t*> g_resident_base{nullptr};
+std::atomic<size_t> g_resident_size{0};
+
+}  // namespace
+
+void set_resident_memory(const void* base, size_t size) {
+    g_resident_base.store(static_cast<const uint8_t*>(base), std::memory_order_relaxed);
+    g_resident_size.store(base ? size : 0, std::memory_order_relaxed);
+}
+
+bool in_resident_memory(const void* bytes, size_t size) {
+    const uint8_t* base = g_resident_base.load(std::memory_order_relaxed);
+    const size_t limit = g_resident_size.load(std::memory_order_relaxed);
+    const auto* p = static_cast<const uint8_t*>(bytes);
+    if (!base || !p || p < base) return false;
+    const size_t offset = size_t(p - base);
+    return offset <= limit && size <= limit - offset;
+}
+
+namespace {
+std::atomic<uint64_t> g_resident_epoch{0};
+}  // namespace
+
+void note_resident_write() {
+    g_resident_epoch.fetch_add(1, std::memory_order_release);
+}
+
+uint64_t resident_epoch() {
+    return g_resident_epoch.load(std::memory_order_acquire);
+}
+
+bool FrameList::holds(ArenaRange range) const {
+    if (range.resident) return in_resident_memory(range.resident, range.size);
+    return uint64_t(range.offset) + range.size <= arena_.size();
+}
+
 ArenaRange FrameList::append(const void* bytes, size_t size) {
     if (size == 0) return ArenaRange{};
     const auto source_address = reinterpret_cast<uintptr_t>(bytes);
@@ -249,7 +290,9 @@ std::vector<PassCost> pass_costs(const FrameList& frame) {
                 break;
             case Command::Draw: {
                 const DrawCall& call = frame.draws()[draw++];
-                costs.back().arena_bytes += aligned4(call.vertices.size) + aligned4(call.indices.size);
+                // A resident run takes no arena bytes (spec M18-D4.11).
+                costs.back().arena_bytes += (call.vertices.resident ? 0 : aligned4(call.vertices.size)) +
+                                            aligned4(call.indices.size);
                 ++costs.back().draws;
                 break;
             }
@@ -342,7 +385,9 @@ AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits
             case Command::Draw:
                 if (moving_pass) {
                     DrawCall call = dropped.draws_[draw];
-                    call.vertices = append(dropped.arena_.data() + call.vertices.offset, call.vertices.size);
+                    // A resident run stays where it is (spec M18-D4.11): the receiving frame's recycling covers it.
+                    if (!call.vertices.resident)
+                        call.vertices = append(dropped.arena_.data() + call.vertices.offset, call.vertices.size);
                     if (call.indices.size != 0)
                         call.indices = append(dropped.arena_.data() + call.indices.offset, call.indices.size);
                     draws.push_back(call);

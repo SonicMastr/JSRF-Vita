@@ -173,7 +173,7 @@ target_sources(jsrf_tests PRIVATE native/test_collision_gather.cpp)
 target_sources(jsrf_tests PRIVATE native/test_attachment_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
-target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_arena_block.cpp rhi/test_frame_queue.cpp rhi/test_arena_bounds.cpp rhi/test_null_backend.cpp
+target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_resident_ranges.cpp rhi/test_frame_arena_block.cpp rhi/test_frame_queue.cpp rhi/test_arena_bounds.cpp rhi/test_null_backend.cpp
   rhi/test_frame_commands.cpp rhi/test_validate_draws.cpp rhi/test_null_backend_textures.cpp rhi/test_probe.cpp
   rhi/test_render_targets.cpp
   rhi/test_draw_types.cpp

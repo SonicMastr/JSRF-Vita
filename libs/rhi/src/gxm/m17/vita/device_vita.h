@@ -39,6 +39,10 @@ struct DeviceOptions {
     // allocates: "gxm memory: frame-arena-<i> uncached-main read <bytes>". The budget lists them from here (its own
     // frame_arena_bytes is filled from these).
     std::vector<ArenaBlock> frame_arenas;
+    // The guest block resident vertex runs lie in (spec M18-D4.11; GpuOptions::resident_memory), mapped READ after the
+    // frame arenas: "gxm memory: resident guest memory read <bytes>". Not a pool of the budget: the host owns it and
+    // the GPU only reads it. data null: none.
+    ArenaBlock resident_memory;
     // displayQueueMaxPendingCount: 3 until the depth trial, then 3 or 4 (--gxm-display-queue, spec M17-D13, D22).
     uint32_t display_queue_depth = 3;
     // The Razor contract (M17-D2). A test can force it either way; the default follows the build.

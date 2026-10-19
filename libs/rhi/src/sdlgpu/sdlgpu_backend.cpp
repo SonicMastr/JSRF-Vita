@@ -66,6 +66,7 @@ public:
 
     bool execute(const FrameList& frame, std::string& err) override {
         err = validate(frame);
+        if (err.empty()) err = refuse_resident_vertices(frame, "the SDL GPU backend");
         if (!err.empty()) return false;
         for (const auto& draw : frame.draws()) {
             // M16: the optional GXM point layout needs a qualified desktop

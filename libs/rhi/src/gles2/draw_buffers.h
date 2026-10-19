@@ -20,8 +20,8 @@ DrawBufferBinding bind_draw_buffers(Gl& gl, const DriverTraits& traits, const Fr
         // BufferData gives each draw fresh driver-owned storage, retained until
         // its GPU commands finish (installed buffers.o's frame purge path).
         // Relative offsets depend only on the layout, never the frame address.
-        gl.BufferData(gl::ARRAY_BUFFER, gl::GLsizeiptr(draw.vertices.size),
-                      frame.arena().data() + draw.vertices.offset, gl::STREAM_DRAW);
+        gl.BufferData(gl::ARRAY_BUFFER, gl::GLsizeiptr(draw.vertices.size), frame.bytes(draw.vertices),
+                      gl::STREAM_DRAW);
         if (draw.indices.size) {
             gl.BindBuffer(gl::ELEMENT_ARRAY_BUFFER, index_buffer);
             gl.BufferData(gl::ELEMENT_ARRAY_BUFFER, gl::GLsizeiptr(draw.indices.size),

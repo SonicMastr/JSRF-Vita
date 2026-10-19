@@ -115,6 +115,10 @@ struct Device {
     Span probe;                                  // --probe-frames only
     Span bank;                                   // the shader bank's GXPs, resident until unregistered (M17-D10)
     std::vector<MappedArena> frame_arenas;       // the host's, mapped READ (M17-D5a); empty on a desktop
+    // The guest block, mapped READ (spec M18-D4.11): resident vertex runs are drawn where they lie. Its arena_bytes
+    // keeps a 64-byte tail no run may reach, the overfetch margin (the SGX reads up to 3 bytes past an attribute,
+    // M17-D5). block.base null: none.
+    MappedArena resident;
 
     // The back buffer: 640x480 colour + DF32_S8 depth/stencil (M17-D3, D4a).
     Span back_color;
