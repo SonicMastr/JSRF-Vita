@@ -83,3 +83,15 @@ second stack slot, read that with an LDMIA and stored the four words to the outp
 result); this branch stores the four lanes to the output with four VSTRs (the output is 16-byte aligned: the original
 stores it with MOVAPS). So the new loop is the old one minus that round trip, two of whose loads read bytes stored just
 before them. It is not expected to be slower; the optional per-function check above can confirm it.
+
+## The save route: a host difference the build before has too
+
+On `save_game.txt` (100 s, with the save test's unlock poke `*0x0022FCE0+0x7F34=0x80000001@4700`) jsrf-native differs
+from the hybrid host at frame 5033 (tick 5299), in the heap, with every row and with `--replacements none`. It is not
+this change's: b4a5cbab's own jsrf-native (win-x64-debug, built from b4a5cbab's tree) gives the same divergence at the
+same frame against b4a5cbab's hybrid log, both with every row and with none, and its hash logs are equal frame for
+frame to this branch's jsrf-native's (only the header's host-sha1 differs). With `--replacements none` no decompiled
+code runs on either host, so the difference lies between the hosts and the translation. The hybrid logs of this branch
+and of b4a5cbab are equal on the route when made back to back. The M18-D7 T5.1 record (on the bridge branch, spec
+M18-D7) tracks the same frame-5033 heap difference (two heap dwords the hybrid host's stack switch leaves and
+jsrf-native does not) under its open item on the save route, whose hash log also depends on when it runs.

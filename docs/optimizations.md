@@ -660,7 +660,8 @@ tests over special values on x86, x64 and an emulated Cortex-A9, run also with a
 vector type whose NaNs are wrong so that a missing recomputation fails on every
 target; A/B over the routes with no difference; hash logs equal to the build
 before on every route; jsrf-native equal to the hybrid, also built with the
-scalar `Float4` (the Vita's backend) on Linux. Ordinary-path instructions on ARM
+scalar `Float4` (the Vita's backend) on Linux, on every route but the save
+route, whose frame-5033 difference between the hosts the build before has too. Ordinary-path instructions on ARM
 (arm-vita-eabi-g++ -O3): point transforms about 230 to 63-77,
 `translate_back_by` 218 to 77, `transform_vector` 142 to 56, the rotations 231
 to 100, the 3x3 step 495 to 142; VFP-to-core transfers 24 to 3-8. GCC's SLP
