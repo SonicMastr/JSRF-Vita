@@ -144,11 +144,12 @@ JSRF_TASK_WALK_INLINE void draw_unsorted(game::recomp::Cpu& c, const game::recom
             Calls::indirect(c, 0x000111F4, c.edx + 0xC);
             Calls::template direct<0x001BAA50, 0x000111F9>(c);
         }
-        // 111F9..111FE: MOV EAX,[ESI]; PUSH EDI; MOV ECX,ESI; CALL [EAX+0xC].
+        // 111F9..111FE: MOV EAX,[ESI]; PUSH EDI; MOV ECX,ESI; CALL [EAX+0xC] (3 bytes, at 0x111FE), which returns to
+        // 0x11201, matrix::pop's call below.
         c.eax = mem.load32(c.esi);
         push(c, mem, c.edi);
         c.ecx = c.esi;
-        Calls::indirect(c, 0x000111FE, c.eax + 0xC);
+        Calls::indirect(c, 0x00011201, c.eax + 0xC);
     }
     Calls::template direct<0x001BAA50, 0x00011206>(c);   // 11201: matrix::pop
 }

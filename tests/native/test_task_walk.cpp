@@ -242,7 +242,7 @@ TEST_CASE("task draw walk: in run-list order, the three tests, the skip flags an
     CHECK(g_events[0].edi == 0xA1A1);
     CHECK(g_events[0].esi == t1);
     CHECK(g_events[0].esp == kEntryEsp - 0x14);
-    check_event(1, Kind::Indirect, method(1, 0xC), 0x000111FE);
+    check_event(1, Kind::Indirect, method(1, 0xC), 0x00011201);
     CHECK(g_events[1].ecx == t1);
     CHECK(g_events[1].eax == kVtables + 0x20);   // 111F9: MOV EAX,[ESI]
     CHECK(g_events[1].arg == 0xA1A1);
@@ -264,7 +264,7 @@ TEST_CASE("task draw walk: in run-list order, the three tests, the skip flags an
     CHECK(g_events[8].arg == 0xA1A1);
     check_event(9, Kind::Direct, 0x001BAA50, 0x000111F9);
     CHECK(g_events[9].eax == kDrawEax);
-    check_event(10, Kind::Indirect, method(5, 0xC), 0x000111FE);
+    check_event(10, Kind::Indirect, method(5, 0xC), 0x00011201);
     CHECK(g_events[10].arg == 0xA1A1);
     check_event(11, Kind::Direct, 0x001BAA50, 0x00011206);
 }

@@ -14,8 +14,8 @@ set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
 target_sources(native_runtime PRIVATE runtime/attachment_install.cpp)
 target_sources(native_runtime PRIVATE runtime/task_walk_install.cpp)
 # The bridges between translated code and host functions: the compile-time game-row bridges (runtime/typed_game_row.h,
-# spec M18-D7 T5.1), one for each decompiled row, instantiated in game_overrides.cpp and in the two hot paths that
-# bind helpers at compile time, and the generic ones and run_adapter in overrides.cpp. GCC's and Clang's vectorizers
+# spec M18-D7 T5.1), one for each decompiled row, instantiated in game_overrides.cpp and in every hot path that
+# binds helpers at compile time, and the generic ones and run_adapter in overrides.cpp. GCC's and Clang's vectorizers
 # turn their register loads, argument loads and stack stores into vector loads, lane moves and stores of registers
 # first spilled to the host stack: on the Cortex-A9 a vector load of what a core store just wrote, or a lane moved back
 # to a core register, stalls the core until the NEON pipeline catches up, and on x86-64 a load of two dwords at once
