@@ -17,7 +17,8 @@ set(JSRF_GAME_TESTS
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
   game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
-  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp game/test_collision_tree.cpp
+  game/test_task_tree.cpp game/test_task_manager.cpp game/test_task_sort_list.cpp
+  game/test_collision_world.cpp game/test_collision_tree.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp
   game/test_gamma_ramp.cpp game/test_colour_pack.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
@@ -171,6 +172,7 @@ target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp native/te
 target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_collision_gather.cpp)
 target_sources(jsrf_tests PRIVATE native/test_attachment_install.cpp)
+target_sources(jsrf_tests PRIVATE native/test_task_walk.cpp native/test_task_walk_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_resident_ranges.cpp rhi/test_frame_arena_block.cpp rhi/test_frame_queue.cpp rhi/test_arena_bounds.cpp rhi/test_null_backend.cpp

@@ -27,5 +27,11 @@ JSRF_ROW(THISCALL, 0x00012890, task::unregister_task,
 JSRF_ROW(THISCALL, 0x000128C0, task::find_task, "8B44240485C07C0A", footprints::nothing, nullptr)
 // The sort list (radix_pass.cpp): PUSH EBX; PUSH ESI; PUSH EDI; MOV EDI,ECX; LEA EAX,[EDI+0x7FB4].
 JSRF_ROW(THISCALL, 0x00012A20, task::radix_pass_descending, "5356578BF98D", footprints::radix_pass_sorted, nullptr)
+// Around it (sort_list.cpp, plan M18 T6.5), as the draw walk 0x000110A0 calls them: empty, append, sort, read the head.
+// The three methods with no stack argument bind as fastcall of the manager. 0x000129F0 is 7 bytes, whole with its RET.
+JSRF_ROW(FASTCALL, 0x000129D0, task::clear_sort_list, "C781AC7F0000", (footprints::bytes_at_ecx<0x7FAC, 8>), nullptr)
+JSRF_ROW(FASTCALL, 0x000129F0, task::first_sorted, "8B81AC7F0000C3", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00012A00, task::append_sorted, "8B5424048D4240", footprints::sort_node_appended, nullptr)
+JSRF_ROW(FASTCALL, 0x000131A0, task::sort_descending, "566A008BF1E8", footprints::radix_pass_sorted, nullptr)
 // Chains of children (chain.cpp).
 JSRF_ROW(THISCALL, 0x000607B0, task::clear_chain, "8B5424048B41", footprints::chain_cleared, nullptr)

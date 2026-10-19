@@ -189,6 +189,39 @@ TEST_CASE("support footprints: the radix pass names the buckets and each node's 
     check_region(twenty, 7, TaskFixture::node(10) + 0x20040, 9 * 0x100 + 4);   // the other heap's ten
 }
 
+TEST_CASE("support footprints: the sort list's clear, head, append and sort (plan M18 T6.5)") {
+    TaskFixture f;
+    constexpr uint32_t kSortFields = TaskFixture::kManager + 0x7FAC;
+    // 0x000129D0 writes sort_first and sort_last_link; 0x000129F0 writes nothing.
+    const game::Footprint cleared = footprint_of("task::clear_sort_list", TaskFixture::kManager, {});
+    CHECK(cleared.count == 1);
+    check_region(cleared, 0, kSortFields, 8);
+    CHECK(footprint_of("task::first_sorted", TaskFixture::kManager, {}).count == 0);
+
+    // 0x00012A00 on an empty list: the node's link, the last link, and the dword it names (sort_first).
+    f.make_sort_list({});
+    const xmem::GuestAddr node = TaskFixture::node(2, 1);
+    const game::Footprint first = footprint_of("task::append_sorted", TaskFixture::kManager, {node});
+    CHECK(first.count == 3);
+    check_region(first, 0, node + 0x40, 4);
+    check_region(first, 1, kSortFields + 4, 4);
+    check_region(first, 2, kSortFields, 4);
+    // After a node: the dword the last link names is that node's link.
+    f.make_sort_list({TaskFixture::node(5)});
+    const game::Footprint second = footprint_of("task::append_sorted", TaskFixture::kManager, {node});
+    CHECK(second.count == 3);
+    check_region(second, 2, TaskFixture::node(5) + 0x40, 4);
+    CHECK(footprint_of("task::append_sorted", 0, {node}).count == 0);
+
+    // 0x000131A0 moves the same nodes as each of its four passes: the radix pass's footprint.
+    f.make_sort_list({TaskFixture::node(3), TaskFixture::node(1, 1)});
+    const game::Footprint sorted = footprint_of("task::sort_descending", TaskFixture::kManager, {});
+    CHECK(sorted.count == 3);
+    check_region(sorted, 0, kSortFields, 0x87B4 - 0x7FAC);
+    check_region(sorted, 1, TaskFixture::node(3) + 0x40, 4);
+    check_region(sorted, 2, TaskFixture::node(1, 1) + 0x40, 4);
+}
+
 TEST_CASE("support footprints: the task manager's table and values, by template") {
     TaskFixture f;
     for (const char* name : {"task::set_value", "task::register_task", "task::unregister_task"}) {

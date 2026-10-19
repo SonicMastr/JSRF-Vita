@@ -194,6 +194,23 @@ xmem::GuestAddr find_in_game(int32_t id);
 // Its callers read none of EAX, ECX or EDX after it (0x000131A0, 0x000131F0).
 void radix_pass_descending(TaskManager* self, uint32_t shift);
 
+// --- The sort list around the pass (sort_list.cpp; plan M18 T6.5) ---
+// The draw walk 0x000110A0 and its four siblings call these four in this order: clear, append each task they draw,
+// sort, then walk the list from its head. No caller reads EAX, ECX or EDX after one of them (each caller's next
+// instruction loads what it uses), so the three without a result return nothing.
+
+// 0x000129D0, thiscall with no stack arguments (fastcall of the manager): empties the sort list, sort_first = 0, and
+// sets its last link to the sort_first of the manager at *(0x0022FCE0), which it reads again rather than use ECX.
+void clear_sort_list(TaskManager* self);
+// 0x000129F0, thiscall with no stack arguments (fastcall of the manager): the sort list's first node (EAX), or 0.
+xmem::GuestAddr first_sorted(TaskManager* self);
+// 0x00012A00, thiscall (RET 4): appends `node` to the sort list: clears its sort_next, stores its address through
+// the list's last link, and makes its sort_next the last link, in that order.
+void append_sorted(TaskManager* self, SortNode* node);
+// 0x000131A0, thiscall with no stack arguments (fastcall of the manager): radix_pass_descending at shifts 0, 8, 16
+// and 24, which sorts the list by key, descending; equal keys keep their order.
+void sort_descending(TaskManager* self);
+
 // --- Chains of children (chain.cpp) ---
 
 // 0x000607B0, thiscall (RET 4): finds the child whose chain_id is `id`, clears its chain_state, and goes on to the

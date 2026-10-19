@@ -1415,6 +1415,8 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     - The overlap was 3.7-4.7 ms in heavy and 4.1-4.9 ms in the stage. T5.1 and the re-priced T6 together are
       12.6-13.6 ms in heavy, 12.4-13.6 in the stage, 1.9-2.1 in talk and 2.3-2.6 in free roam (each k with its own
       T5.1 figure: k = 0.50 with the low one), still estimates.
+    - T6.5's row is superseded by its port's own measurement (D8's amendment of 2026-10-19): 0.06-0.14 ms a tick in
+      the stage, 0.01-0.03 in heavy, under 0.01 in talk and free roam (estimates).
     - Re-priced, T6.1 still leads in heavy and the stage (2.1-2.8 and 1.9-2.6 ms); next come T6.5 and T6.2 in the
       stage and T6.3 in heavy, and T6.4 is still the one port that counts in talk and free roam. Ports are ranked on
       these figures, not T6's.
@@ -1676,6 +1678,30 @@ every window for rule 2 and the target window the plan names for rule 3, decided
 note sets out. Its ceiling is the self time of the functions it changes, 7.48 ms a tick in heavy, 2.21 in garage talk,
 3.16 in free roam and 5.56 on the stage (8.0-12.5% of the game thread); how much of that it saves was not measured, and
 static instruction counts are not cycles. Until rule 3 passes it is a candidate; if rule 3 rejects it, it is reverted.
+
+*Amendment (2026-10-19, plan T6.5): the task-tree walks, a candidate until pass rule 3.* The T6 profile called the
+three functions recursive tree walks; only the update walks (`0x00011070`, `0x00011D00`) recurse. The draw walk
+`0x000110A0` walks a run list, 17 calls a tick visiting 12,416 tasks in the stage and drawing 1,359, and with argument
+bits 0x1110 keys, sorts and draws its tasks a second time in key order (`notes/2026-10-19-m18-task-walks.md` section
+1). What was built:
+
+- the sort list's four helpers, which close, are decompiled rows (`task::clear_sort_list`, `first_sorted`,
+  `append_sorted`, `sort_descending`; 332 rows);
+- the three walks are native hot paths installed as M16-D16's (`host_native/runtime/task_walk.h`): the rows they call
+  bound at compile time after `game_row_matches`, the recursion and the translated `0x00011B90` through their slots,
+  the task methods through `call_indirect`, each walk installed on its own. The draw walk reads a run-list task's next
+  task before its tests and its stack arguments once between calls; both are the same dwords, because nothing in
+  between stores.
+
+It is exact by unit tests (the bodies against hand-worked sequences, and against the same bodies over the generic
+bridges), every-call A/B of the four rows, the stage's scrubbed hash compare of every row against the original code,
+`integration_native` and the hybrid host's `fast_route213.txt` and `save_game.txt` hash logs. Measured on the PC, the
+native draw walk spends 2.7-5.6% less own time than its translation, the update walk 0.4-4.2% less and the late update
+walk up to 9.5% more (about 1 us a tick): about 9 us a tick less in the stage. Expected on the device (estimate):
+0.06-0.14 ms a tick in the stage, 0.01-0.03 in heavy and under 0.01 in garage talk and free roam, against the 1.60 ms
+D7's re-priced table carried and G5's 0.48. That table priced a native port at half its translated time; this one's
+translated time is the run list's memory latency, which an exact port keeps. The estimate is below pass rule 3's E
+(0.64 ms in the stage), so the plan A-Bs it in one arm with T6.2 and keeps or reverts both by that arm.
 
 ### M18-D9: deterministic mode, `--ab`, hash logs and `integration_native`
 

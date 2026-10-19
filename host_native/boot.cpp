@@ -11,6 +11,7 @@
 #include <collision_gather_install.h>
 #include <material_record_install.h>
 #include <attachment_install.h>
+#include <task_walk_install.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
@@ -643,6 +644,36 @@ int boot(const Options& o) {
         if (std::memcmp(xmem::host<const uint8_t>(0x15520), expected, sizeof expected) != 0)
             return fail("native attachment: original entry bytes differ (" + cert + ")");
         log::write(log::Level::Info, "native attachment: 0x00015520 with nineteen selected typed helpers");
+    }
+    native::TaskWalks task_walks;
+    if (!native::install_task_walks(task_walks, err)) return fail(err + " (" + cert + ")");
+    {
+        // Read-only XBE/Ghidra, plan M18 T6.5. Each native body pushes what its original pushes and ends with its RET.
+        struct Entry {
+            bool on;
+            uint32_t address;
+            uint8_t bytes[11];
+            size_t size;
+            const char* name;
+            const char* helpers;
+        };
+        const Entry entries[] = {
+            // 0x000110A0: PUSH EBX; MOV EBX,[ESP+8]; TEST EBX,0x1110 (RET 0x1C at 0x0001119E and 0x00011211).
+            {task_walks.draw, 0x110A0, {0x53, 0x8B, 0x5C, 0x24, 0x08, 0xF7, 0xC3, 0x10, 0x11, 0x00, 0x00}, 11,
+             "native task draw walk", "seven selected typed helpers"},
+            // 0x00011070: PUSH ESI; MOV ESI,ECX; TEST ESI,ESI; JE 0x0001109D (RET at 0x0001109E).
+            {task_walks.update, 0x11070, {0x56, 0x8B, 0xF1, 0x85, 0xF6, 0x74, 0x26}, 7, "native task update walk",
+             "one selected typed helper"},
+            // 0x00011D00: PUSH ECX; PUSH EBP; MOV EBP,ECX; TEST EBP,EBP; PUSH EDI; MOV EDI,EBP (RET at 0x00011D9C).
+            {task_walks.late_update, 0x11D00, {0x51, 0x55, 0x8B, 0xE9, 0x85, 0xED, 0x57, 0x8B, 0xFD}, 9,
+             "native task late update walk", "one selected typed helper and 0x00011B90 through its slot"},
+        };
+        for (const Entry& e : entries) {
+            if (!e.on) continue;
+            if (std::memcmp(xmem::host<const uint8_t>(e.address), e.bytes, e.size) != 0)
+                return fail(std::string(e.name) + ": original entry bytes differ (" + cert + ")");
+            log::write(log::Level::Info, "%s: 0x%08X with %s", e.name, static_cast<unsigned>(e.address), e.helpers);
+        }
     }
     // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
     // reads no C99 length modifier, and xplat rewrites them for it, libs/xplat/src/vita/printf_wrap.cpp.)
