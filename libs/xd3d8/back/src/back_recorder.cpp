@@ -55,6 +55,9 @@ rhi::FrameList BackRecorder::finish() {
 }
 
 void BackRecorder::run(PresentPacket&) {
+    const size_t scratch =
+        clip_.capacity() * sizeof(ClipVertex) + converted_.capacity() * sizeof(uint16_t) + compact_.bytes();
+    if (scratch > scratch_peak_.load(std::memory_order_relaxed)) scratch_peak_.store(scratch, std::memory_order_relaxed);
     rhi::FrameList frame = finish();
     // Spec M18-D10: the digest is taken before the queue, which may drop the frame.
     if (sink_.finished) sink_.finished(sink_.ctx, frame);

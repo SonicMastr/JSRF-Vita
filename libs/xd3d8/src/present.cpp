@@ -81,6 +81,7 @@ const FrameSink& front_frame_sink() {
 }  // namespace detail
 
 void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT>, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) {
+    detail::check_front_entry();
     // Spec M8-D3: the clear goes to the open pass, which is on the bound render target (frame_builder.cpp).
     if (Count != 0) xkrnl::warn_once("D3DDevice_Clear", Count, "rectangle clears are treated as full clears");
     rhi::ClearOp c;
@@ -110,26 +111,32 @@ void XBOXAPI D3DDevice_Clear(DWORD Count, GuestPtr<const D3DRECT>, DWORD Flags, 
 }
 
 DWORD XBOXAPI D3DDevice_Swap(DWORD) {
+    detail::check_front_entry();
     // Spec M18-D1: the draw phase ends here (--game-phase-timers).
     if (g_swap_began) g_swap_began();
     // Every flag the game passes (0, 2 = BYPASSCOPY, 4 = FINISH; notes §2.4) presents the frame.
     detail::Device& d = detail::device();
     detail::end_frame();    // a Swap with nothing recorded still presents a frame
     ++d.frames_presented;   // the number ensure_frame() gave this frame's BeginFrame
+    d.recorder.frame_presented(d.frames_presented);
     // Spec M18-D0: the scene signature's totals, once a frame.
     uint64_t draws = 0;
     for (const uint64_t n : d.draws.by_kind) draws += n;
     g_published_draws.store(draws, std::memory_order_relaxed);
     g_published_run_bytes.store(d.draws.run_bytes, std::memory_order_relaxed);
     g_published_frames.store(d.frames_presented, std::memory_order_relaxed);
-    // The back ends the pass, presents, gives the frame to the digest log and hands it to the queue.
+    // The back ends the pass, presents, gives the frame to the digest log and hands it to the queue. Spec M18-D4.3: in
+    // deferred mode the back runs frame N-1's packets now (the one-frame lag), and this frame's at the next Swap.
+    d.recorder.before_present();
     detail::PresentPacket present;
     present.frame_number = d.frames_presented;
     d.recorder.send(present);
+    d.recorder.after_present();
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
     if (d.frames_presented % detail::kDrawStatsFrames == 0) {
         xkrnl::log(xkrnl::LogLevel::Info, "%s", detail::format_draw_stats(d.stats).c_str());
+        detail::log_recorder_lines(d);   // spec M18-D10, every 600 frames
         d.stats = detail::DrawStats{};
     }
     d.vblank.note_swap();
@@ -142,7 +149,19 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     return DWORD(d.frames_presented);
 }
 
+void stop_recorder() {
+    detail::Device* d = detail::current_device();
+    if (!d) return;
+    const char probe = 0;
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
+    const bool front = detail::g_front_stack_high == 0 ||
+                       (here >= detail::g_front_stack_low && here < detail::g_front_stack_high);
+    if (front) d->recorder.drain();
+    detail::log_recorder_lines(*d);
+}
+
 void XBOXAPI D3DDevice_SetVerticalBlankCallback(D3DVBLANKCALLBACK pCallback) {
+    detail::check_front_entry();
     detail::device().vblank.set_callback(pCallback);
 }
 

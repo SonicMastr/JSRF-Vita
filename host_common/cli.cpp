@@ -172,7 +172,8 @@ const char* const kUsage =
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
-    "            [--frame-digest-log <file> (needs --deterministic)]\n"
+    "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred (deferred needs --deterministic)]\n"
+    "            [--d3d-ring <KiB> (a power of two from 64 to 16384)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -391,6 +392,28 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         if (a == "--game-phase-timers") { o.game_phase_timers = true; continue; }
         if (a == "--d3d-discard") { o.d3d_discard = true; continue; }
+        if (a == "--d3d-recorder") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "inline") {
+                o.d3d_recorder_deferred = false;
+            } else if (value == "deferred") {
+                o.d3d_recorder_deferred = true;
+            } else {
+                err = "--d3d-recorder needs inline or deferred";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (a == "--d3d-ring") {
+            uint32_t kib = 0;
+            // Spec M18-D10: a power of two, so a position in the ring is a mask of the count.
+            if (i + 1 >= argc || !parse_bounded(argv[++i], 64, 16384, kib) || (kib & (kib - 1)) != 0) {
+                err = "--d3d-ring needs a power of two from 64 to 16384 (KiB)";
+                return std::nullopt;
+            }
+            o.d3d_ring_kib = kib;
+            continue;
+        }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }
         if (a == "--stock-clocks") { o.stock_clocks = true; continue; }
         if (a == "--renderer") {
@@ -676,6 +699,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     // Spec M18-D10: the digests name the same frames only in a deterministic run, as the hash log's lines do.
     if (!o.frame_digest_log.empty() && !o.deterministic) {
         err = "--frame-digest-log needs --deterministic";
+        return std::nullopt;
+    }
+    // Spec M18-D4.5: deferred mode runs the back a frame late on the game's thread, an identity check only.
+    if (o.d3d_recorder_deferred && !o.deterministic) {
+        err = "--d3d-recorder deferred needs --deterministic";
         return std::nullopt;
     }
     if (!o.pokes.empty() && !o.deterministic) {

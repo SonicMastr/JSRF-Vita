@@ -166,3 +166,47 @@ TEST_CASE("M18-D10: --frame-digest-log takes a file in a folder that exists, on 
     REQUIRE_MESSAGE(o, err);
     CHECK(o->frame_digest_log == std::filesystem::path(file));
 }
+
+TEST_CASE("M18-D4.5: --d3d-recorder takes inline or deferred, and deferred needs --deterministic") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK_FALSE(o->d3d_recorder_deferred);   // inline, today's behaviour, by default
+        o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "inline"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK_FALSE(o->d3d_recorder_deferred);
+        o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--d3d-recorder", "deferred"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_recorder_deferred);
+        CHECK(o->hybrid_only_options.empty());   // both hosts
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "deferred"}, vita, err));
+        CHECK(err == "--d3d-recorder deferred needs --deterministic");
+        for (const char* bad : {"thread", "", "Inline"}) {
+            CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", bad}, vita, err));
+            CHECK(err == "--d3d-recorder needs inline or deferred");
+        }
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder"}, vita, err));
+        CHECK(err == "--d3d-recorder needs inline or deferred");
+    }
+}
+
+TEST_CASE("M18-D10: --d3d-ring takes a power of two from 64 to 16384 KiB") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_ring_kib == 0);   // the platform's default
+        for (const uint32_t kib : {64u, 256u, 1024u, 16384u}) {
+            o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-ring", std::to_string(kib)}, vita, err);
+            REQUIRE_MESSAGE(o, err);
+            CHECK(o->d3d_ring_kib == kib);
+        }
+        for (const char* bad : {"32", "32768", "100", "0", "-64", "abc", ""}) {
+            CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-ring", bad}, vita, err));
+            CHECK(err == "--d3d-ring needs a power of two from 64 to 16384 (KiB)");
+        }
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-ring"}, vita, err));
+        CHECK(err == "--d3d-ring needs a power of two from 64 to 16384 (KiB)");
+    }
+}

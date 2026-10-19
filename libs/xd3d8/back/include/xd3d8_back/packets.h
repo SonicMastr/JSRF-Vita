@@ -296,4 +296,16 @@ bool stage_packet(PacketRing& ring, P&& packet) {
     return true;
 }
 
+// PLANTED, tests only (plan Task T2.7): writes `packet` into the ring with its views left pointing at the live bytes,
+// as a packet that kept a pointer into front state would. Deferred mode then reads them a frame late, so the frame lists
+// differ from inline mode's; the test proves that the comparison catches it. Never used outside the tests.
+template <typename P>
+bool stage_packet_unstaged(PacketRing& ring, P&& packet) {
+    using Body = std::decay_t<P>;
+    uint8_t* payload = nullptr;
+    if (!ring.begin<Body>(uint16_t(Body::kType), 0, payload, std::forward<P>(packet))) return false;
+    ring.commit();
+    return true;
+}
+
 }  // namespace xd3d8::detail

@@ -74,6 +74,7 @@ void write_register(detail::ImmediateDraw& im, INT reg, const float v[4], const 
 }  // namespace
 
 void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT VertexCount) {
+    detail::check_front_entry();
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVertices")) return;
     count(detail::kDrawVertices, PrimitiveType, VertexCount);
     if (detail::discard_recording()) return;   // spec M18-D1: after the counters, nothing (xd3d8.h)
@@ -87,6 +88,7 @@ void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT 
 }
 
 void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData) {
+    detail::check_front_entry();
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVertices")) return;
     count(detail::kDrawIndexedVertices, PrimitiveType, VertexCount);
     if (detail::discard_recording()) return;
@@ -108,6 +110,7 @@ void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount
 
 void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const BYTE> pVertexStreamZeroData,
                                       UINT VertexStreamZeroStride) {
+    detail::check_front_entry();
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawVerticesUP")) return;
     count(detail::kDrawVerticesUP, PrimitiveType, VertexCount);
     if (detail::discard_recording()) return;
@@ -123,6 +126,7 @@ void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, Gue
 
 void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData,
                                              GuestPtr<const BYTE> pVertexStreamZeroData, UINT VertexStreamZeroStride) {
+    detail::check_front_entry();
     if (!valid_primitive(PrimitiveType, "D3DDevice_DrawIndexedVerticesUP")) return;
     count(detail::kDrawIndexedVerticesUP, PrimitiveType, VertexCount);
     if (detail::discard_recording()) return;
@@ -140,6 +144,7 @@ void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCou
 }
 
 void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     if (d.immediate.active) xkrnl::warn_once("D3DDevice_Begin", PrimitiveType, "Begin inside Begin/End; restarted");
     d.immediate = detail::ImmediateDraw{};
@@ -148,6 +153,7 @@ void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType) {
 }
 
 void XBOXAPI D3DDevice_SetVertexData2f(INT Register, float a, float b) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     if (!d.immediate.active) {
         xkrnl::warn_once("D3DDevice_SetVertexData2f", 0, "vertex data outside Begin/End; ignored");
@@ -159,6 +165,7 @@ void XBOXAPI D3DDevice_SetVertexData2f(INT Register, float a, float b) {
 }
 
 void XBOXAPI D3DDevice_SetVertexData4f(INT Register, float a, float b, float c, float dd) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     if (!d.immediate.active) {
         xkrnl::warn_once("D3DDevice_SetVertexData4f", DWORD(Register), "vertex data outside Begin/End; ignored");
@@ -170,6 +177,7 @@ void XBOXAPI D3DDevice_SetVertexData4f(INT Register, float a, float b, float c, 
 }
 
 void XBOXAPI D3DDevice_End() {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     if (!d.immediate.active) {
         xkrnl::warn_once("D3DDevice_End", 0, "End without Begin; ignored");

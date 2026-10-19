@@ -197,6 +197,7 @@ void forget_shaders() {
 
 HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, GuestPtr<const DWORD> function,
                                              GuestPtr<DWORD> pHandle, DWORD Usage) {
+    detail::check_front_entry();
     const DWORD* pDeclaration = declaration.get();
     const DWORD* pFunction = function.get();
     auto* record = detail::new_record<detail::VertexShaderRecord>();
@@ -262,6 +263,7 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
 }
 
 void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle) {
+    detail::check_front_entry();
     if (detail::vertex_shader(Handle)) {
         detail::g_vertex_handles.erase(Handle);
         // Spec M18-D4.4: a packet the back has not run yet may name the shader's state, so the state is retired
@@ -273,11 +275,13 @@ void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle) {
 }
 
 void XBOXAPI D3DDevice_SetVertexShader(DWORD Handle) {
+    detail::check_front_entry();
     detail::device().state.vertex_shader = Handle;
     detail::shadows().or_dirty(0x70 | 0x400 | 0x1200);   // 0x00190490 ORs the last two conditionally (see the top)
 }
 
 void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
+    detail::check_front_entry();
     const INT first = Register + 96;   // c[-96..95] are stored at index 0..191 (umbrella spec §9.3)
     if (first < 0 || first >= 192 || ConstantCount > DWORD(192 - first)) {
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
@@ -293,6 +297,7 @@ void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const floa
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {
+    detail::check_front_entry();
     auto* rec = detail::new_record<detail::PixelShaderRecord>();
     if (!rec) return kOutOfMemory;
     std::memcpy(rec->definition, pPSDef.get(), sizeof rec->definition);
@@ -309,6 +314,7 @@ HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPt
 }
 
 void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle) {
+    detail::check_front_entry();
     if (detail::PixelShaderRecord* rec = detail::pixel_shader(Handle)) {
         detail::g_pixel_handles.erase(Handle);
         detail::pool_free(rec);
@@ -316,6 +322,7 @@ void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle) {
 }
 
 void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
+    detail::check_front_entry();
     detail::StateBlock& s = detail::device().state;
     s.pixel_shader = Handle;
     const detail::PixelShaderRecord* rec = detail::pixel_shader(Handle);
@@ -337,6 +344,7 @@ void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
 }
 
 void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
+    detail::check_front_entry();
     detail::StateBlock& s = detail::device().state;
     if (Register >= 16 || ConstantCount > 16 - Register) {
         xkrnl::warn_once("D3DDevice_SetPixelShaderConstant", Register, "constants past c15; ignored");

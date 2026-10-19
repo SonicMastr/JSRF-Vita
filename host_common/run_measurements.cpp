@@ -22,6 +22,18 @@ void digest_finished_frame(const rhi::FrameList& frame) {
 }  // namespace
 
 bool set_up_measurements(const Options& o, std::string& err) {
+    // Spec M18-D4.5, D10: the recorder's mode and ring, before the guest starts (CreateDevice applies them).
+#if defined(__vita__)
+    constexpr uint32_t kDefaultRingKib = 256;
+#else
+    constexpr uint32_t kDefaultRingKib = 16384;
+#endif
+    const uint32_t ring_kib = o.d3d_ring_kib ? o.d3d_ring_kib : kDefaultRingKib;
+    xd3d8::set_recorder_mode(o.d3d_recorder_deferred ? xd3d8::RecorderMode::Deferred : xd3d8::RecorderMode::Inline,
+                             size_t(ring_kib) * 1024);
+    if (o.d3d_recorder_deferred)
+        log::write(log::Level::Info, "d3d recorder: deferred, ring %u KiB: frame N's packets run during Swap N+1 "
+                                     "(--d3d-recorder deferred, spec M18-D4.5)", ring_kib);
     xd3d8::set_discard_recording(o.d3d_discard);
     if (o.d3d_discard)
         log::write(log::Level::Info, "d3d: recording discarded: no draw or texture reaches the renderer "

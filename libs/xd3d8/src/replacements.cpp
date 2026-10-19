@@ -1,7 +1,30 @@
 // The D3D8 functions xd3d8 replaces, named as in symbols/xdk.csv. Conventions: plan Task 1 (notes §1).
 #include "xd3d8/xd3d8.h"
 
+#include <cstring>
+
 namespace xd3d8 {
+
+RowClass replacement_class(const char* name) {
+    // Spec M18-D4.1. A row sends a packet when it changes what the back records: the frame's lifecycle (Clear, Swap,
+    // the target), a texture (created, uploaded at a draw's bind, destroyed with its memory), the transforms, lights,
+    // material, viewport and vertex constants the back keeps (BackState), a draw, or a retired vertex shader. Reset
+    // sets the target and clears; CreateDevice sends the device's parameters and the default state's transforms and
+    // viewport; a Release that frees memory destroys its textures and targets.
+    static const char* const kPacketRows[] = {
+        "Direct3D_CreateDevice", "D3DDevice_Release", "D3DDevice_Reset", "D3DResource_Release", "D3DDevice_Clear",
+        "D3DDevice_Swap", "D3DDevice_SetRenderTarget", "D3DDevice_SetTransform", "D3DDevice_SetMaterial",
+        "D3DDevice_SetLight", "D3DDevice_LightEnable", "D3DDevice_SetViewport", "D3DDevice_DeleteVertexShader",
+        "D3DDevice_SetVertexShaderConstant", "D3DDevice_DrawVertices", "D3DDevice_DrawIndexedVertices",
+        "D3DDevice_DrawVerticesUP", "D3DDevice_DrawIndexedVerticesUP", "D3DDevice_End",
+    };
+    static const char* const kExemptRows[] = {"D3DDevice_BlockUntilVerticalBlank", "d3d__FUN_0018D660"};
+    for (const char* row : kPacketRows)
+        if (std::strcmp(row, name) == 0) return RowClass::FrontAndPacket;
+    for (const char* row : kExemptRows)
+        if (std::strcmp(row, name) == 0) return RowClass::Exempt;
+    return RowClass::FrontOnly;
+}
 const std::vector<xkrnl::XdkReplacement>& replacements() {
     static const std::vector<xkrnl::XdkReplacement> list = {
         // Device (spec M3a §4.3)

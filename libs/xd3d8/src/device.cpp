@@ -3,6 +3,9 @@
 #include <xkrnl/functions.h>
 #include <xkrnl/log.h>
 
+#include <xplat/xplat.h>
+
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -19,6 +22,11 @@ namespace detail {
 
 Device g_device;
 bool g_device_created = false;
+uintptr_t g_front_stack_low = 0;
+uintptr_t g_front_stack_high = 0;
+RecorderMode g_recorder_mode = RecorderMode::Inline;
+size_t g_recorder_ring_bytes = 0;
+std::atomic<uint64_t> g_foreign_entries{0};
 
 namespace {
 
@@ -39,20 +47,32 @@ void release_bound_resources(Device& d) {
 
 }  // namespace
 
+void note_foreign_entry() {
+    if (g_foreign_entries.fetch_add(1, std::memory_order_relaxed) == 0)
+        xkrnl::warn_once("xd3d8 entry check", 0,
+                         "a D3D call from a thread other than the one that created the device (spec M18-D4.1); counted");
+}
+
 void device_missing() {
     std::fprintf(stderr, "xd3d8: a D3D device function was called before Direct3D_CreateDevice\n");
     std::abort();
 }
 
 void destroy_device() {
-    forget_shaders();   // shader records live in the kernel pool, which the next test's kernel replaces
-    if (!g_device_created) return;
-    g_device.vblank.stop();
-    release_bound_resources(g_device);
-    for (D3DSurface* s : {g_device.front, g_device.back[0], g_device.back[1], g_device.depth}) {
-        if (s) destroy_resource(reinterpret_cast<D3DResource*>(s));
+    if (g_device_created) {
+        g_device.vblank.stop();
+        release_bound_resources(g_device);
+        for (D3DSurface* s : {g_device.front, g_device.back[0], g_device.back[1], g_device.depth}) {
+            if (s) destroy_resource(reinterpret_cast<D3DResource*>(s));
+        }
+        if (g_device.token) xkrnl::ExFreePool(g_device.token);
+        // Spec M18-D4.4: every packet still pending (deferred mode), the destroys just sent included, runs before the
+        // shader states it may name are freed and before the ring goes with the device.
+        g_device.recorder.drain();
     }
-    if (g_device.token) xkrnl::ExFreePool(g_device.token);
+    forget_shaders();   // shader records live in the kernel pool, which the next test's kernel replaces
+    g_front_stack_low = g_front_stack_high = 0;
+    if (!g_device_created) return;
     // Reconstructed in place: VblankSource holds atomics (and pointers to its pool records), so Device cannot be
     // assigned.
     g_device.~Device();
@@ -72,8 +92,18 @@ void mark_device_created() {
 
 using detail::Device;
 
+void set_recorder_mode(RecorderMode mode, size_t ring_bytes) {
+    detail::g_recorder_mode = mode;
+    detail::g_recorder_ring_bytes = ring_bytes;
+}
+
+uint64_t foreign_entries() {
+    return detail::g_foreign_entries.load(std::memory_order_relaxed);
+}
+
 HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRESENT_PARAMETERS> pParameters,
                                       GuestSlot ppDevice) {
+    detail::check_front_entry();
     const D3DPRESENT_PARAMETERS* p = pParameters.get();
     if (!p || !ppDevice || p->BackBufferCount < 1 || p->BackBufferCount > 2) return kInvalidCall;
     if (detail::current_device()) {
@@ -82,6 +112,13 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
         return kS_OK;
     }
     Device& d = detail::device_storage();   // not device(): it does not exist yet
+    // Spec M18-D4.5: the recorder's mode, before the first packet; spec M18-D4.1: this is the front's thread.
+    d.recorder.set_mode(detail::g_recorder_mode, detail::g_recorder_ring_bytes);
+    uintptr_t low = 0, high = 0;
+    if (xplat_thread_host_stack_range(&low, &high)) {
+        detail::g_front_stack_low = low;
+        detail::g_front_stack_high = high;
+    }
     d.params = *p;
     // What write_viewport_constants warns about, which production reads from the back's copy (spec M18-D4.1).
     detail::DeviceParamsPacket params;
@@ -115,10 +152,12 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
 }
 
 DWORD XBOXAPI D3DDevice_AddRef() {
+    detail::check_front_entry();
     return ++detail::device().refcount;
 }
 
 DWORD XBOXAPI D3DDevice_Release() {
+    detail::check_front_entry();
     // The Xbox device is never really destroyed while the game runs; the game's teardown loop (0x00155020) only needs
     // the count to reach 0 and stay there.
     Device& d = detail::device();
@@ -127,6 +166,7 @@ DWORD XBOXAPI D3DDevice_Release() {
 }
 
 HRESULT XBOXAPI D3DDevice_Reset(GuestPtr<D3DPRESENT_PARAMETERS> pParameters) {
+    detail::check_front_entry();
     const D3DPRESENT_PARAMETERS* p = pParameters.get();
     // Plan ruling P6: only a reset that changes nothing is supported; the boot path never calls Reset.
     const D3DPRESENT_PARAMETERS& cur = detail::device().params;
@@ -146,6 +186,7 @@ HRESULT XBOXAPI D3DDevice_Reset(GuestPtr<D3DPRESENT_PARAMETERS> pParameters) {
 }
 
 HRESULT XBOXAPI D3DDevice_GetBackBuffer(INT BackBuffer, DWORD, GuestSlot pp) {
+    detail::check_front_entry();
     Device& d = detail::device();
     D3DSurface* s = BackBuffer == -1 ? d.front : BackBuffer == 0 ? d.back[0] : d.back[1];
     s->Common += 1;   // AddRef: the low 16 bits are the game's references (notes §C)
@@ -154,6 +195,7 @@ HRESULT XBOXAPI D3DDevice_GetBackBuffer(INT BackBuffer, DWORD, GuestSlot pp) {
 }
 
 HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(GuestSlot pp) {
+    detail::check_front_entry();
     Device& d = detail::device();
     if (!d.depth_target) {
         *pp = 0;
@@ -165,6 +207,7 @@ HRESULT XBOXAPI D3DDevice_GetDepthStencilSurface(GuestSlot pp) {
 }
 
 DWORD XBOXAPI D3DResource_Release(GuestPtr<D3DResource> resource) {
+    detail::check_front_entry();
     D3DResource* r = resource.get();
     // D3DResource_Release (0x00192990): the last game reference releases a surface level's parent texture, and destroys
     // the resource unless D3D still holds internal references. One deviation: releasing at a count of 0 would borrow

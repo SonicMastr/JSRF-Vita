@@ -47,21 +47,35 @@ constexpr DWORD render_state_slot(DWORD state) { return detail::kRenderStateBase
 
 }  // namespace
 
-void XBOXAPI D3DDevice_SetRenderState_PSTextureModes(DWORD v) { set_complex(0x0019E2B4, v, 0x4000); }
-void XBOXAPI D3DDevice_SetRenderState_VertexBlend(DWORD v) { set_complex(0x0019E2B8, v, 0x200); }
-void XBOXAPI D3DDevice_SetRenderState_FogColor(DWORD v) { set_complex(0x0019E2BC, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_FillMode(DWORD v) { set_complex(0x0019E2C0, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_BackFillMode(DWORD v) { set_complex(0x0019E2C4, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_TwoSidedLighting(DWORD v) { set_complex(0x0019E2C8, v, 0x1000); }
-void XBOXAPI D3DDevice_SetRenderState_NormalizeNormals(DWORD v) { set_complex(0x0019E2CC, v, 0x200); }
-void XBOXAPI D3DDevice_SetRenderState_ZEnable(DWORD v) { set_complex(0x0019E2D0, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_StencilEnable(DWORD v) { set_complex(0x0019E2D4, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_StencilFail(DWORD v) { set_complex(0x0019E2D8, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_FrontFace(DWORD v) { set_complex(0x0019E2DC, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_CullMode(DWORD v) { set_complex(0x0019E2E0, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_TextureFactor(DWORD v) { set_complex(0x0019E2E4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_PSTextureModes(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2B4, v, 0x4000); }
+void XBOXAPI D3DDevice_SetRenderState_VertexBlend(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2B8, v, 0x200); }
+void XBOXAPI D3DDevice_SetRenderState_FogColor(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2BC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_FillMode(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2C0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_BackFillMode(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2C4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_TwoSidedLighting(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2C8, v, 0x1000); }
+void XBOXAPI D3DDevice_SetRenderState_NormalizeNormals(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2CC, v, 0x200); }
+void XBOXAPI D3DDevice_SetRenderState_ZEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2D0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2D4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilFail(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2D8, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_FrontFace(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2DC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_CullMode(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2E0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_TextureFactor(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2E4, v, 0); }
 
 void XBOXAPI D3DDevice_SetRenderState_ZBias(DWORD v) {
+    detail::check_front_entry();
     // 0x0018EE10: five SetRenderStateNotInline calls, then the slot. Value is read as unsigned (the original adds 2^32
     // when the signed integer is negative, constant 0x4F800000 at 0x001C4558) and converted to float:
     //   state 0x4D = -(float)Value * 0.25 (constant 0x3E800000 at 0x001CA59C), state 0x4E = -(float)Value,
@@ -78,12 +92,17 @@ void XBOXAPI D3DDevice_SetRenderState_ZBias(DWORD v) {
     set_complex(0x0019E2E8, v, 0);
 }
 
-void XBOXAPI D3DDevice_SetRenderState_LogicOp(DWORD v) { set_complex(0x0019E2EC, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_EdgeAntiAlias(DWORD v) { set_complex(0x0019E2F0, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_MultiSampleAntiAlias(DWORD v) { set_complex(0x0019E2F4, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_MultiSampleMask(DWORD v) { set_complex(0x0019E2F8, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_LogicOp(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2EC, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_EdgeAntiAlias(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2F0, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleAntiAlias(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2F4, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_MultiSampleMask(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E2F8, v, 0); }
 
 void XBOXAPI D3DDevice_SetRenderState_MultiSampleMode(DWORD v) {
+    detail::check_front_entry();
     // 0x0018E8A0: stores the slot, then re-runs SetRenderTarget(current target, current depth) only when the current
     // target is the back buffer. SetRenderTarget's tail resets the viewport and ORs 0x100 (targets.cpp).
     set_complex(0x0019E2FC, v, 0);
@@ -93,6 +112,7 @@ void XBOXAPI D3DDevice_SetRenderState_MultiSampleMode(DWORD v) {
 }
 
 void XBOXAPI D3DDevice_SetRenderState_MultiSampleRenderTargetMode(DWORD v) {
+    detail::check_front_entry();
     // 0x0018E8D0: the mirror image of MultiSampleMode: re-runs SetRenderTarget only when an offscreen target is bound.
     set_complex(0x0019E300, v, 0);
     detail::Device& d = detail::device();
@@ -100,23 +120,34 @@ void XBOXAPI D3DDevice_SetRenderState_MultiSampleRenderTargetMode(DWORD v) {
         D3DDevice_SetRenderTarget(detail::as_guest(d.render_target), detail::as_guest(d.depth_target));
 }
 
-void XBOXAPI D3DDevice_SetRenderState_ShadowFunc(DWORD v) { set_complex(0x0019E304, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_LineWidth(DWORD v) { set_complex(0x0019E308, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_Dxt1NoiseEnable(DWORD v) { set_complex(0x0019E30C, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_YuvEnable(DWORD v) { set_complex(0x0019E310, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_OcclusionCullEnable(DWORD v) { set_complex(0x0019E314, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_StencilCullEnable(DWORD v) { set_complex(0x0019E318, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_RopZCmpAlwaysRead(DWORD v) { set_complex(0x0019E31C, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_RopZRead(DWORD v) { set_complex(0x0019E320, v, 0); }
-void XBOXAPI D3DDevice_SetRenderState_DoNotCullUncompressed(DWORD v) { set_complex(0x0019E324, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_ShadowFunc(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E304, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_LineWidth(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E308, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_Dxt1NoiseEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E30C, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_YuvEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E310, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_OcclusionCullEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E314, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_StencilCullEnable(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E318, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_RopZCmpAlwaysRead(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E31C, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_RopZRead(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E320, v, 0); }
+void XBOXAPI D3DDevice_SetRenderState_DoNotCullUncompressed(DWORD v) {
+    detail::check_front_entry(); set_complex(0x0019E324, v, 0); }
 
 void XFASTCALL D3DDevice_SetRenderState_Simple(DWORD Method, DWORD Value) {
+    detail::check_front_entry();
     // The original only appends (Method, Value) to the push buffer (0x0018E930, notes §2.1); the game writes the
     // matching D3D_g_RenderState mirror itself right after the call. So: record, and write no shadow slot.
     detail::device().state.simple[Method] = Value;
 }
 
 void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value) {
+    detail::check_front_entry();
     // 0x0018F060: [Stage*0x80 + 0x19DF50] = Value (D3D_g_DeferredTextureState[Stage*32 + 0x1C]). It also writes a byte
     // at 0x0022E55D + Stage that only D3D's own push-buffer code reads, and sets a bit of a device word; neither
     // exists here. The dirty bits are 0x47F: the branch that would add 0x200 (notes §2.2 "0x67F") tests flags left by
@@ -127,14 +158,17 @@ void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value) {
 }
 
 void XBOXAPI D3DDevice_SetTextureState_BumpEnv(DWORD Stage, DWORD Type, DWORD Value) {
+    detail::check_front_entry();
     shadows().write(detail::kTextureStateBase + (Stage * 32 + Type) * 4, Value);   // 0x0018F180
 }
 
 void XBOXAPI D3DDevice_SetTextureState_BorderColor(DWORD Stage, DWORD Value) {
+    detail::check_front_entry();
     shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1D * 4, Value);   // 0x0018F1F0
 }
 
 void XBOXAPI D3DDevice_SetTextureState_ColorKeyColor(DWORD Stage, DWORD Value) {
+    detail::check_front_entry();
     shadows().write(detail::kTextureStateBase + Stage * detail::kTextureStageStride + 0x1E * 4, Value);   // 0x0018F230
 }
 
@@ -153,15 +187,18 @@ void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
 }
 
 void XBOXAPI D3DDevice_SetTransform(DWORD State, GuestPtr<const D3DMATRIX> pMatrix) {
+    detail::check_front_entry();
     detail::set_transform(State, *pMatrix);
 }
 
 void XBOXAPI D3DDevice_GetTransform(DWORD State, GuestPtr<D3DMATRIX> pMatrix) {
+    detail::check_front_entry();
     const detail::StateBlock& s = detail::device().state;
     *pMatrix = State < s.transforms.size() ? s.transforms[State] : D3DMATRIX{};
 }
 
 void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     d.state.material = *pMaterial;
     detail::MaterialPacket packet;
@@ -171,6 +208,7 @@ void XBOXAPI D3DDevice_SetMaterial(GuestPtr<const D3DMATERIAL8> pMaterial) {
 }
 
 void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     d.state.lights[Index].light = *pLight;
     detail::LightPacket packet;
@@ -181,6 +219,7 @@ void XBOXAPI D3DDevice_SetLight(DWORD Index, GuestPtr<const D3DLIGHT8> pLight) {
 }
 
 void XBOXAPI D3DDevice_LightEnable(DWORD Index, BOOL Enable) {
+    detail::check_front_entry();
     detail::Device& d = detail::device();
     d.state.lights[Index].enabled = Enable != 0;
     detail::LightEnablePacket packet;
@@ -212,19 +251,23 @@ void detail::set_viewport(const D3DVIEWPORT8& viewport) {
 }
 
 void XBOXAPI D3DDevice_SetViewport(GuestPtr<const D3DVIEWPORT8> pViewport) {
+    detail::check_front_entry();
     detail::set_viewport(*pViewport);
 }
 
 HRESULT XBOXAPI D3DDevice_SetGammaRamp(DWORD, GuestPtr<const D3DGAMMARAMP> pRamp) {
+    detail::check_front_entry();
     detail::device().state.gamma = *pRamp;   // the RAMDAC programming (0x0018E584) has nothing to talk to
     return kS_OK;
 }
 
 void XBOXAPI D3DDevice_GetGammaRamp(GuestPtr<D3DGAMMARAMP> pRamp) {
+    detail::check_front_entry();
     *pRamp = detail::device().state.gamma;
 }
 
 void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture) {
+    detail::check_front_entry();
     D3DBaseTexture* pTexture = texture.get();
     detail::StateBlock& s = detail::device().state;
     if (Stage >= s.textures.size()) {
@@ -257,6 +300,7 @@ void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture)
 }
 
 HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot pp) {
+    detail::check_front_entry();
     const detail::StateBlock& s = detail::device().state;
     D3DBaseTexture* t = Stage < s.textures.size() ? s.textures[Stage] : nullptr;
     if (t) t->Common += 1;   // D3DResource_AddRef (0x00192950)
@@ -265,6 +309,7 @@ HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot pp) {
 }
 
 void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer, UINT Stride) {
+    detail::check_front_entry();
     D3DVertexBuffer* pVB = buffer.get();
     detail::StateBlock& s = detail::device().state;
     if (n >= s.streams.size()) {
@@ -286,6 +331,7 @@ void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer,
 }
 
 void XBOXAPI D3DDevice_SetIndices(GuestPtr<D3DIndexBuffer> buffer, UINT BaseVertexIndex) {
+    detail::check_front_entry();
     D3DIndexBuffer* pIB = buffer.get();
     detail::StateBlock& s = detail::device().state;
     if (pIB != s.indices) {
@@ -299,6 +345,7 @@ void XBOXAPI D3DDevice_SetIndices(GuestPtr<D3DIndexBuffer> buffer, UINT BaseVert
 }
 
 void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode) {
+    detail::check_front_entry();
     detail::device().state.shader_constant_mode = Mode;
     shadows().or_dirty(0x1600);
 }

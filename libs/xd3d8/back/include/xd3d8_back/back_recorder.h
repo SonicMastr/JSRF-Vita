@@ -8,6 +8,7 @@
 // packet by its type and destroys its body.
 #include <rhi/rhi.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -102,6 +103,9 @@ public:
         uint64_t samplers = 0;
     };
     const Counts& counts() const { return counts_; }
+    // The most bytes the back's scratch has held (its vectors' capacity, which never shrinks), as of the last Present:
+    // the `d3d recorder:` line's scratch peak. Any thread.
+    size_t scratch_peak() const { return scratch_peak_.load(std::memory_order_relaxed); }
 
 private:
     // The values a run of draws shares, computed from the snapshot on first use and forgotten with it: the pixel half's
@@ -136,6 +140,7 @@ private:
     uint32_t host_inputs_ = 0;
     SnapshotValues values_;
     Counts counts_;
+    std::atomic<size_t> scratch_peak_{0};
     // Scratch, kept from draw to draw so production allocates only when a draw is larger than any before it: the
     // compaction of an indexed NV2A draw, the pre-transformed vertices, a converted primitive's indices.
     IndexedVertices compact_;

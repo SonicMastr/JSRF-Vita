@@ -797,6 +797,7 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     const uint64_t run_for_ns = uint64_t(o.run_for_seconds) * 1'000'000'000;
     const uint64_t deadline = !o.run_for_seconds ? 0 : o.deterministic ? run_for_ns : boot_start_ns + run_for_ns;
     const LoopResult result = run_render_loop(*backend, rt.frames(), hooks, deadline);
+    xd3d8::stop_recorder();   // spec M18-D10: the recorder's lines at exit (this thread does not record: it only logs)
     measurements.run_ended();
     // Spec M17-D16: a probe comparison's queue drops nothing; the line lets the comparison check that it did not.
     if (o.keep_every_frame)

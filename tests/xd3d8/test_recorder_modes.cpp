@@ -1,0 +1,354 @@
+// The recorder's modes (spec M18-D4.3, D4.5; plan Task T2.7): `deferred` runs every packet a frame late on the front's
+// thread, so a packet that is not self-contained changes the frame lists, and identical frame lists in `inline` and
+// `deferred` show that every packet carries what its production reads. Also the waits, the entry check and the rows'
+// classes.
+#include <doctest/doctest.h>
+
+#include <xplat/xplat.h>
+
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../xshader/microcode_builder.h"
+#include "d3d_fixture.h"
+#include "frame_record.h"
+#include "guest_ptr.h"
+#include "recorder.h"
+#include "shaders.h"
+
+using namespace xd3d8;
+
+namespace {
+
+// Each finished frame, serialized as --record-frames writes it (host_common/frame_record.h): equal bytes are equal
+// frame lists, the textures and vertices included.
+std::vector<std::vector<uint8_t>> g_frames;
+void capture_frame(const rhi::FrameList& frame) {
+    std::string err;
+    g_frames.push_back(host::serialize_frame_alone(frame, err));
+    REQUIRE_MESSAGE(err.empty(), err);
+}
+
+// The mode for the next CreateDevice, and frame capture, for one test; inline again afterwards.
+struct ModeScope {
+    ModeScope(RecorderMode mode, size_t ring_bytes) {
+        g_frames.clear();
+        set_recorder_mode(mode, ring_bytes);
+        set_frame_finished(&capture_frame);
+    }
+    ~ModeScope() {
+        set_frame_finished(nullptr);
+        set_recorder_mode(RecorderMode::Inline, 0);
+        set_gpu_vertex_recording(false);
+    }
+};
+
+struct ColorVertex {
+    float x, y, z;
+    uint32_t diffuse;
+};
+struct LitVertex {   // FVF 0x012: XYZ | NORMAL
+    float position[3];
+    float normal[3];
+};
+struct ScreenVertex {   // FVF 0x104: XYZRHW | TEX1
+    float x, y, z, rhw;
+    float u, v;
+};
+struct ShaderVertex {   // vs144's declaration: v0 FLOAT3, v1 FLOAT3, v2 FLOAT2
+    float position[3];
+    float normal[3];
+    float uv[2];
+};
+const DWORD kVs144Declaration[] = {0x20000000, 0x40320000, 0x40320001, 0x40220002, 0xFFFFFFFF};
+
+DWORD create_vs144_like_shader() {
+    const std::vector<uint32_t> program = xshader_test::vs144_like_program();
+    DWORD handle = 0;
+    REQUIRE(D3DDevice_CreateVertexShader(g(kVs144Declaration, 5), g(program.data(), program.size()), g(&handle), 0) ==
+            kS_OK);
+    for (const xshader_test::ConstantValue& k : xshader_test::vs144_like_constants()) {
+        const float value[4] = {k.x, k.y, k.z, k.w};
+        D3DDevice_SetVertexShaderConstant(k.reg, g_as<float>(value), 1);
+    }
+    return handle;
+}
+
+D3DTexture* filled_texture(UINT size, uint8_t seed) {
+    D3DTexture* texture = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(size, size, 1, 0, 0x06, 0, out(texture)) == kS_OK);   // A8R8G8B8, swizzled
+    D3DLOCKED_RECT locked{};
+    REQUIRE(D3DTexture_LockRect(gp(texture), 0, g(&locked), nullptr, 0) == kS_OK);
+    uint8_t* p = detail::guest_ptr<uint8_t>(locked.pBits);
+    for (UINT i = 0; i < size * size * 4; ++i) p[i] = uint8_t(i * 13 + seed);
+    return texture;
+}
+
+void select_texture_stage(D3dFixture& f) {
+    f.set_stage_state(0, 12, 2);   // COLOROP SELECTARG1
+    f.set_stage_state(0, 14, 2);   // COLORARG1 TEXTURE
+    f.set_stage_state(0, 16, 2);   // ALPHAOP SELECTARG1
+    f.set_stage_state(0, 18, 2);   // ALPHAARG1 TEXTURE
+}
+
+void untextured_stage(D3dFixture& f) {
+    f.set_stage_state(0, 12, 1);   // COLOROP DISABLE
+    f.set_stage_state(0, 16, 1);
+}
+
+void draw_colored(DWORD prim, uint32_t color, float x0) {
+    D3DDevice_SetVertexShader(0x042);   // XYZ | DIFFUSE
+    const ColorVertex v[4] = {{x0, 0, 0.5f, color}, {x0 + 1, 0, 0.5f, color}, {x0, 1, 0.5f, color},
+                              {x0 + 1, 1, 0.5f, color}};
+    D3DDevice_DrawVerticesUP(prim, 4, g_as<BYTE>(v), sizeof(ColorVertex));
+}
+
+// A sequence of calls that sends every packet type: DeviceParams (CreateDevice), Transform, Material, Light,
+// LightEnable, Viewport, Clear, OpenFrame and BeginPass (the frame's first pass), Snapshot and Draw (every draw entry),
+// Immediate (Begin/End), TextureCreate and TextureUpload (a bind), EndPass (a target change), VertexConstants and
+// ViewportConstants (program draws, one refused after its viewport registers), Retire (DeleteVertexShader),
+// TextureDestroy (a Release) and Present (Swap). The front changes the state it already sent between the packets, so
+// a packet that kept a pointer instead of a copy would read the wrong bytes a frame later.
+void run_every_packet_type(D3dFixture& f) {
+    create_jsrf_device();
+    // Frame 1: fixed function, lit and unlit, the immediate path and a texture.
+    D3DMATRIX world{};
+    for (int i = 0; i < 4; ++i) world.m[i][i] = 0.5f;
+    world.m[3][0] = 0.25f;
+    D3DDevice_SetTransform(6, g(&world));
+    D3DMATERIAL8 material{};
+    material.Diffuse = {0.25f, 0.5f, 0.75f, 1.0f};
+    D3DDevice_SetMaterial(g(&material));
+    D3DLIGHT8 light{};
+    light.Type = 3;   // DIRECTIONAL
+    light.Diffuse = {1, 0.5f, 0.25f, 1};
+    light.Direction = {0, 0, 1};
+    D3DDevice_SetLight(0, g(&light));
+    D3DDevice_LightEnable(0, 1);
+    const D3DVIEWPORT8 vp{0, 0, 640, 480, 0.0f, 1.0f};
+    D3DDevice_SetViewport(g(&vp));
+    D3DDevice_Clear(0, nullptr, 0x3, 0xFF102030, 1.0f, 0);
+    untextured_stage(f);
+    D3DDevice_SetVertexShader(0x012);   // XYZ | NORMAL: lit
+    const LitVertex lit[3] = {{{0, 0, 0}, {0, 0, -1}}, {{1, 0, 0}, {0, 0, -1}}, {{0, 1, 0}, {0, 0, -1}}};
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(lit), sizeof(LitVertex));
+    light.Diffuse = {0, 1, 0, 1};       // the light changes after its packet was sent
+    D3DDevice_SetLight(0, g(&light));
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(lit), sizeof(LitVertex));
+    f.set_render_state(92, 0);          // LIGHTING off
+    draw_colored(5, 0xFF00FF00, 0);
+    f.set_render_state(61, 0x40);       // ALPHAREF: a new snapshot
+    draw_colored(6, 0x80FF0000, 2);
+    const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
+    const ColorVertex quad[4] = {{0, 0, 0, 0xFFFFFFFF}, {1, 0, 0, 0xFF0000FF}, {0, 1, 0, 0xFF00FF00},
+                                 {1, 1, 0, 0xFFFF0000}};
+    D3DDevice_DrawIndexedVerticesUP(4, 6, g_as<uint16_t>(indices), g_as<BYTE>(quad), sizeof(ColorVertex));
+    D3DDevice_SetVertexShader(0x1C4);   // the immediate path's FVF
+    D3DDevice_Begin(6);
+    D3DDevice_SetVertexData4f(3, 0.5f, 0.25f, 0.0f, 0.75f);
+    for (int corner = 0; corner < 4; ++corner) {
+        D3DDevice_SetVertexData2f(9, float(corner & 1), float(corner >> 1));
+        D3DDevice_SetVertexData4f(-1, float(corner & 1) * 64, float(corner >> 1) * 64, 0.5f, 0.5f);
+    }
+    D3DDevice_End();
+    D3DTexture* texture = filled_texture(8, 3);
+    select_texture_stage(f);
+    D3DDevice_SetTexture(0, gp(texture));
+    D3DDevice_SetVertexShader(0x104);
+    const ScreenVertex screen[3] = {{0, 0, 0.5f, 1, 0, 0}, {32, 0, 0.5f, 1, 1, 0}, {0, 32, 0.5f, 1, 0, 1}};
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(screen), sizeof(ScreenVertex));
+    D3DDevice_Swap(0);
+
+    // Frame 2: a render target, vertex programs (one refused after its viewport registers), a retired shader and a
+    // destroyed texture.
+    D3DTexture* target = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(64, 64, 1, 0, 0x12, 0, out(target)) == kS_OK);   // LIN_A8R8G8B8
+    D3DSurface* level = nullptr;
+    REQUIRE(D3DTexture_GetSurfaceLevel(gp(target), 0, out(level)) == kS_OK);
+    D3DSurface* back = nullptr;
+    D3DSurface* back_depth = nullptr;
+    D3DDevice_GetBackBuffer(0, 0, out(back));
+    D3DDevice_GetDepthStencilSurface(out(back_depth));
+    REQUIRE(D3DDevice_SetRenderTarget(gp(level), nullptr) == kS_OK);
+    D3DDevice_Clear(0, nullptr, 0x1, 0xFF0000FF, 1.0f, 0);
+    untextured_stage(f);
+    draw_colored(5, 0xFFFFFF00, 0);
+    REQUIRE(D3DDevice_SetRenderTarget(gp(back), gp(back_depth)) == kS_OK);
+    const DWORD cpu_shader = create_vs144_like_shader();   // made with GPU recording off: no GPU program
+    set_gpu_vertex_recording(true);
+    const DWORD gpu_shader = create_vs144_like_shader();
+    const ShaderVertex sv[3] = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}},
+                                {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
+    D3DDevice_SetVertexShader(gpu_shader);
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+    const float changed[4] = {0.5f, 0.25f, 2.0f, 1.0f};
+    D3DDevice_SetVertexShaderConstant(4, g_as<float>(changed), 1);   // after the first program draw's packets
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+    D3DDevice_SetVertexShader(cpu_shader);   // refused: no GPU program, after the viewport registers
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+    set_gpu_vertex_recording(false);
+    D3DDevice_SetVertexShader(cpu_shader);   // the CPU interpreter's path
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_DeleteVertexShader(gpu_shader);
+    D3DDevice_DeleteVertexShader(cpu_shader);
+    select_texture_stage(f);
+    D3DDevice_SetTexture(0, gp(target));     // the target's texture, drawn on screen
+    D3DDevice_SetVertexShader(0x104);
+    D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(screen), sizeof(ScreenVertex));
+    D3DDevice_SetTexture(0, nullptr);
+    D3DResource_Release(resource(texture));
+    D3DDevice_Swap(0);
+
+    // Frame 3: the target's memory freed (its textures destroyed), and a draw.
+    D3DResource_Release(resource(level));
+    D3DResource_Release(resource(target));
+    D3DResource_Release(resource(back));
+    D3DResource_Release(resource(back_depth));
+    untextured_stage(f);
+    draw_colored(5, 0xFF808080, 1);
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);   // a Swap with nothing recorded
+}
+
+// The frames a sequence finishes in `mode`, the device destroyed (which runs whatever is pending).
+template <typename Fn>
+std::vector<std::vector<uint8_t>> frames_of(RecorderMode mode, size_t ring_bytes, Fn&& sequence) {
+    ModeScope scope(mode, ring_bytes);
+    {
+        D3dFixture f;
+        sequence(f);
+    }
+    return g_frames;
+}
+
+}  // namespace
+
+TEST_CASE("M18-D4.3: a sequence of every packet type gives the same frame lists in inline and deferred mode") {
+    const auto inline_frames = frames_of(RecorderMode::Inline, 0, run_every_packet_type);
+    REQUIRE(inline_frames.size() == 4);
+    CHECK(frames_of(RecorderMode::Inline, 0, run_every_packet_type) == inline_frames);   // the comparison's premise
+    CHECK(frames_of(RecorderMode::Deferred, 1u << 20, run_every_packet_type) == inline_frames);
+    // A 64 KiB ring: the back runs at room waits as well.
+    CHECK(frames_of(RecorderMode::Deferred, 64u << 10, run_every_packet_type) == inline_frames);
+}
+
+TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and stop_recorder runs the rest") {
+    ModeScope scope(RecorderMode::Deferred, 1u << 20);
+    D3dFixture f;
+    create_jsrf_device();
+    draw_colored(5, 0xFFFFFFFF, 0);
+    D3DDevice_Swap(0);
+    CHECK(g_frames.empty());   // frame 1's packets wait in the ring
+    draw_colored(5, 0xFF000000, 0);
+    D3DDevice_Swap(0);
+    CHECK(g_frames.size() == 1);
+    const detail::Recorder::Counts& counts = detail::device().recorder.counts();
+    CHECK(counts.lag_waits.load() == 1);   // Swap 2 ran frame 1; Swap 1 had nothing to wait for
+    stop_recorder();                       // on the recording thread: it drains
+    CHECK(g_frames.size() == 2);
+    stop_recorder();                       // idempotent
+    CHECK(g_frames.size() == 2);
+}
+
+TEST_CASE("M18-D4.2: a full 64 KiB ring runs the back at room waits, and a packet over half of it runs inline") {
+    // 300 draws of 64 vertices: about 1.2 KiB a draw packet, several rings' worth in one frame.
+    auto many_draws = [](D3dFixture& f) {
+        create_jsrf_device();
+        D3DDevice_SetVertexShader(0x042);
+        std::vector<ColorVertex> v(64);
+        for (int draw = 0; draw < 300; ++draw) {
+            for (size_t i = 0; i < v.size(); ++i)
+                v[i] = {float(i), float(draw), 0.5f, uint32_t(0xFF000000u | uint32_t(draw * 977 + int(i)))};
+            f.set_render_state(61, uint32_t(draw & 0xFF));   // a snapshot every draw
+            D3DDevice_DrawVerticesUP(5, 63, test_support::GuestCopy<const BYTE>(reinterpret_cast<const BYTE*>(v.data()),
+                                                                                v.size() * sizeof(ColorVertex)),
+                                     sizeof(ColorVertex));
+        }
+        D3DDevice_Swap(0);
+        // One draw of 3,000 vertices: 47 KiB of vertex bytes, over half the ring.
+        std::vector<ColorVertex> big(3000);
+        for (size_t i = 0; i < big.size(); ++i) big[i] = {float(i % 640), float(i / 640), 0.5f, uint32_t(i * 2654435761u)};
+        D3DDevice_DrawVerticesUP(4, 3000, test_support::GuestCopy<const BYTE>(reinterpret_cast<const BYTE*>(big.data()),
+                                                                              big.size() * sizeof(ColorVertex)),
+                                 sizeof(ColorVertex));
+        D3DDevice_Swap(0);
+        const detail::Recorder::Counts& counts = detail::device().recorder.counts();
+        if (detail::device().recorder.mode() == RecorderMode::Deferred) {
+            CHECK(counts.room_waits.load() > 0);
+            CHECK(counts.oversize.load() == 1);
+        }
+    };
+    const auto inline_frames = frames_of(RecorderMode::Inline, 0, many_draws);
+    REQUIRE(inline_frames.size() == 2);
+    CHECK(frames_of(RecorderMode::Deferred, 64u << 10, many_draws) == inline_frames);
+}
+
+TEST_CASE("M18-D4.3: PLANTED: a snapshot packet that keeps a pointer into the shadows makes deferred differ") {
+    auto changing_state = [](D3dFixture& f) {
+        create_jsrf_device();
+        detail::device().recorder.plant_unstaged_snapshots(true);   // no effect inline: the back runs inside the call
+        f.set_render_state(61, 0x10);
+        draw_colored(5, 0xFFFFFFFF, 0);
+        f.set_render_state(61, 0x80);   // the front changes the bytes the first snapshot pointed at
+        draw_colored(5, 0xFFFFFFFF, 1);
+        D3DDevice_Swap(0);
+    };
+    const auto inline_frames = frames_of(RecorderMode::Inline, 0, changing_state);
+    REQUIRE(inline_frames.size() == 1);
+    CHECK(frames_of(RecorderMode::Deferred, 1u << 20, changing_state) != inline_frames);
+}
+
+TEST_CASE("M18-D4.1: an entry from another thread counts one foreign entry; the vblank rows are exempt") {
+    D3dFixture f;
+    create_jsrf_device();
+    uintptr_t low = 0, high = 0;
+    if (!xplat_thread_host_stack_range(&low, &high)) {
+        MESSAGE("this platform cannot tell a thread's host stack: no entry check");
+        return;
+    }
+    D3DDevice_SetShaderConstantMode(0);   // on the front's thread: not counted
+    const uint64_t before = foreign_entries();
+    std::thread other([] {
+        D3DDevice_SetShaderConstantMode(0);
+        D3DDevice_BlockUntilVerticalBlank();   // exempt
+    });
+    other.join();
+    CHECK(foreign_entries() == before + 1);
+    D3DDevice_SetShaderConstantMode(0);
+    CHECK(foreign_entries() == before + 1);
+}
+
+TEST_CASE("M18-D4.1: a front-only row sends no packet and a front-and-packet row sends one") {
+    D3dFixture f;
+    create_jsrf_device();
+    const detail::Recorder::Counts& counts = detail::device().recorder.counts();
+    uint64_t packets = counts.packets.load();
+    auto sent = [&counts, &packets] {
+        const uint64_t now = counts.packets.load();
+        const bool any = now != packets;
+        packets = now;
+        return any;
+    };
+    D3DDevice_SetShaderConstantMode(0);
+    D3DDevice_SetRenderState_Simple(0x0004035C, 1);   // a simple state's (method, value)
+    D3DDevice_SetVertexShader(0x042);
+    D3DDevice_SetPixelShader(0);
+    D3DDevice_SetTexture(0, nullptr);
+    CHECK_FALSE(sent());
+    CHECK(replacement_class("D3DDevice_SetShaderConstantMode") == RowClass::FrontOnly);
+    CHECK(replacement_class("D3DDevice_SetVertexShader") == RowClass::FrontOnly);
+    D3DMATRIX world{};
+    D3DDevice_SetTransform(6, g(&world));
+    CHECK(sent());
+    D3DDevice_Clear(0, nullptr, 0x1, 0, 1.0f, 0);
+    CHECK(sent());
+    draw_colored(5, 0xFFFFFFFF, 0);
+    CHECK(sent());
+    D3DDevice_Swap(0);
+    CHECK(sent());
+    for (const char* row : {"D3DDevice_SetTransform", "D3DDevice_Clear", "D3DDevice_DrawVerticesUP", "D3DDevice_Swap"})
+        CHECK(replacement_class(row) == RowClass::FrontAndPacket);
+}

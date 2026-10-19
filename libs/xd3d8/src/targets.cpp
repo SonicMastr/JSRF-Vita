@@ -14,6 +14,7 @@
 namespace xd3d8 {
 
 void XBOXAPI D3DDevice_GetTile(DWORD Index, GuestPtr<D3DTILE> pTile) {
+    detail::check_front_entry();
     if (Index >= 8) {
         xkrnl::warn_once("D3DDevice_GetTile", Index, "tile index past 7; an empty tile is returned");
         *pTile = D3DTILE{};
@@ -23,6 +24,7 @@ void XBOXAPI D3DDevice_GetTile(DWORD Index, GuestPtr<D3DTILE> pTile) {
 }
 
 void XBOXAPI D3DDevice_SetTile(DWORD Index, GuestPtr<const D3DTILE> pTile) {
+    detail::check_front_entry();
     if (Index >= 8) {
         xkrnl::warn_once("D3DDevice_SetTile", Index, "tile index past 7; ignored");
         return;
@@ -35,6 +37,7 @@ void XBOXAPI D3DDevice_SetTile(DWORD Index, GuestPtr<const D3DTILE> pTile) {
 }
 
 HRESULT XBOXAPI D3DDevice_SetRenderTarget(GuestPtr<D3DSurface> pTarget, GuestPtr<D3DSurface> pZStencil) {
+    detail::check_front_entry();
     D3DSurface* pRenderTarget = pTarget.get();
     D3DSurface* pNewZStencil = pZStencil.get();
     detail::Device& d = detail::device();
@@ -73,6 +76,7 @@ bool rect_fits(const D3DRECT& r, DWORD width, DWORD height) {
 
 HRESULT XBOXAPI D3DDevice_CopyRects(GuestPtr<D3DSurface> pSource, GuestPtr<const D3DRECT> pRects, UINT count,
                                     GuestPtr<D3DSurface> pDestination, GuestPtr<const D3DPOINT> pPoints) {
+    detail::check_front_entry();
     const D3DSurface* src = pSource.get();
     const D3DSurface* dst = pDestination.get();
     const D3DRECT* rects = pRects.get();

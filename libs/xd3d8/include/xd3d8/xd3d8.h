@@ -49,6 +49,30 @@ void set_swap_observers(SwapBegan began, SwapEnded ended);
 // change the frame. Set before the guest runs; null: none (set_services leaves it as it is).
 using FrameFinished = void (*)(const rhi::FrameList& frame);
 void set_frame_finished(FrameFinished finished);
+// Spec M18-D4.5 (--d3d-recorder, --d3d-ring): how the Direct3D recorder's back runs the packets the front hands it.
+//   Inline:   at once, inside each call (today's behaviour; the default).
+//   Deferred: copied into a ring of `ring_bytes` (a power of two) and run on the calling thread only when a wait needs
+//             it: frame N's packets during Swap N+1, or earlier when the ring is full. Deterministic runs only (the
+//             identity runs and the tests).
+//   Thread:   the recorder thread (plan Task T4).
+// Set before CreateDevice, which applies it.
+enum class RecorderMode { Inline, Deferred, Thread };
+// Spec M18-D4.1: what each replacement row does, by xd3d8's exact-table test (tests/xd3d8/test_replacements.cpp).
+//   FrontOnly:      front state only; the call sends no packet.
+//   FrontAndPacket: front state, and one or more packets for the back.
+//   Exempt:         no entry check: BlockUntilVerticalBlank and d3d__FUN_0018D660 (the raster status) may run on any
+//                   thread; front only.
+enum class RowClass { FrontOnly, FrontAndPacket, Exempt };
+// The class of the row `name` (a name replacements() lists).
+RowClass replacement_class(const char* name);
+void set_recorder_mode(RecorderMode mode, size_t ring_bytes);
+// Runs every packet still pending (deferred mode) on the calling thread, when that is the thread that records, and
+// logs the recorder's lines (spec M18-D10). Called on each host's exit path and by destroy_device; idempotent. Off the
+// recording thread it only logs: the game thread may be inside a call, and the ring has one producer.
+void stop_recorder();
+// Spec M18-D4.1: xd3d8 entries made on a thread other than the one that called CreateDevice (BlockUntilVerticalBlank and
+// the raster status excepted), which must stay 0: front state has no lock. Any thread.
+uint64_t foreign_entries();
 // Spec M18-D1 (--d3d-discard, a measurement mode refused with --deterministic, --probe-frames and --record-frames): with
 // it on, xd3d8 records no draw and no texture. Every draw entry returns right after its counters (DrawCounters, the
 // "d3d: first ..." lines), End records nothing, and CreateTexture creates no rhi texture, so nothing is ever uploaded;

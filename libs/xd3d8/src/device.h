@@ -75,6 +75,18 @@ struct Device {
     VblankSource vblank;
 };
 
+// Spec M18-D4.1's entry check: the host stack of the thread that called CreateDevice, the front's (0, 0 before, or when
+// the platform cannot tell). Every entry compares the address of one of its locals with it: two compares, no TLS.
+extern uintptr_t g_front_stack_low;
+extern uintptr_t g_front_stack_high;
+// An entry from another thread: counted, logged once, then run as before (device.cpp).
+void note_foreign_entry();
+inline void check_front_entry() {
+    const char probe = 0;
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
+    if (g_front_stack_high != 0 && (here < g_front_stack_low || here >= g_front_stack_high)) note_foreign_entry();
+}
+
 // The one device and whether Direct3D_CreateDevice has made it (device.cpp). Reach them through the functions below,
 // which are defined here so they inline: every setter and draw asks for the device (M16 plan, survey item 8).
 extern Device g_device;

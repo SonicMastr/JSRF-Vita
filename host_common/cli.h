@@ -142,6 +142,13 @@ struct Options {
     bool d3d_discard = false;
     // --scene-windows <windows>: the scene signature per window (host_common/scene_signature.h); any mode, both hosts.
     std::vector<MeasureWindow> scene_windows;
+    // --d3d-recorder inline|deferred (spec M18-D4.5): how xd3d8's recorder runs its back. `deferred` (deterministic runs
+    // only) runs frame N's packets during Swap N+1, the identity check of the packets' immutability. `thread` is plan
+    // Task T4.1's.
+    bool d3d_recorder_deferred = false;
+    // --d3d-ring <KiB>: the packet ring's size, a power of two from 64 to 16384; 0 when not given (the platform's
+    // default: 256 on the PS Vita, 16384 elsewhere).
+    uint32_t d3d_ring_kib = 0;
     // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
     // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.
     std::filesystem::path frame_digest_log;

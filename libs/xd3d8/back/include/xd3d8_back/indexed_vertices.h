@@ -21,6 +21,10 @@ public:
     const std::vector<uint16_t>& indices() const { return indices_; }        // the indices, renumbered to that order
     uint32_t count() const { return uint32_t(source_indices_.size()); }
     uint32_t stride() const { return stride_; }
+    // The bytes its scratch holds (the vectors' capacity).
+    size_t bytes() const {
+        return remap_.capacity() * sizeof(uint32_t) + (source_indices_.capacity() + indices_.capacity()) * sizeof(uint16_t);
+    }
 private:
     bool try_compact(uint32_t vertex_count, const uint16_t* indices, uint32_t index_count, uint16_t base);
     const uint8_t* source_ = nullptr;
