@@ -54,7 +54,8 @@ void update_method(Cpu& c) {
 }
 void late_update_method(Cpu& c) {
     g_calls.push_back({8, c.ecx, 0});
-    if (std::find(g_kill.begin(), g_kill.end(), c.ecx) != g_kill.end()) store32(c.ecx + 4, load32(c.ecx + 4) | 0x80000000u);
+    if (std::find(g_kill.begin(), g_kill.end(), c.ecx) != g_kill.end())
+        store32(c.ecx + 4, load32(c.ecx + 4) | 0x80000000u);
     c.esp += 4;
 }
 void deleting_destructor(Cpu& c) {
@@ -103,10 +104,14 @@ struct Translation {
             Function function;
             uint32_t ret_bytes;
         };
-        std::vector<Plain> plain = {{0x11070, &translated, 0}, {0x110A0, &translated, 0x1C},
-                                    {0x11B90, &delete_children, 4}, {0x11D00, &translated, 0},
-                                    {kDrawMethod, &draw_method, 4}, {kUpdateMethod, &update_method, 0},
-                                    {kLateUpdateMethod, &late_update_method, 0}, {kDestructor, &deleting_destructor, 4}};
+        std::vector<Plain> plain = {{0x11070, &translated, 0},
+                                    {0x110A0, &translated, 0x1C},
+                                    {0x11B90, &delete_children, 4},
+                                    {0x11D00, &translated, 0},
+                                    {kDrawMethod, &draw_method, 4},
+                                    {kUpdateMethod, &update_method, 0},
+                                    {kLateUpdateMethod, &late_update_method, 0},
+                                    {kDestructor, &deleting_destructor, 4}};
         for (const Row& r : kRows) plain.push_back({r.address, &translated, r.shape.popped()});
         std::sort(plain.begin(), plain.end(), [](const Plain& a, const Plain& b) { return a.address < b.address; });
         for (size_t i = 0; i < entries.size(); ++i) {
@@ -124,7 +129,8 @@ struct Translation {
     // Selects the rows whose bit is set in `mask` (bit i: kRows[i]).
     void select(uint32_t mask = 0xFF) {
         for (size_t i = 0; i < kRows.size(); ++i)
-            if (mask & (1u << i)) REQUIRE(native::override_with_game_row(kRows[i].address, kRows[i].entry, kRows[i].shape));
+            if (mask & (1u << i))
+                REQUIRE(native::override_with_game_row(kRows[i].address, kRows[i].entry, kRows[i].shape));
     }
     native::TaskWalks install() {
         native::TaskWalks installed;
@@ -192,8 +198,8 @@ TEST_CASE("native task walks install: a helper of another function, shape or kin
             const Row& r = kRows[i];
             xkrnl::CallShape shape = r.shape;
             if (kind == 0) {
-                REQUIRE(native::override_with_game_row(r.address, xkrnl::portable_adapter<&unrelated, CallConv::Cdecl>(),
-                                                       shape));
+                const xkrnl::NativeEntry wrong = xkrnl::portable_adapter<&unrelated, CallConv::Cdecl>();
+                REQUIRE(native::override_with_game_row(r.address, wrong, shape));
             } else if (kind == 1) {
                 shape.stack_bytes += 4;
                 REQUIRE(native::override_with_game_row(r.address, r.entry, shape));

@@ -46,7 +46,8 @@ std::vector<Event> g_events;
 int g_depth = 0;   // the matrix stack's depth: push +1, pop -1
 
 Event event(Kind kind, uint32_t target, const Cpu& c) {
-    return Event{kind, target, load32(c.esp), c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp, c.esp, load32(c.esp + 4)};
+    return Event{kind,  target, load32(c.esp), c.eax, c.ecx, c.edx,
+                 c.ebx, c.esi,  c.edi,         c.ebp, c.esp, load32(c.esp + 4)};
 }
 
 // What the methods do. A draw method (+0xC) leaves EAX = kDrawEax and pops its argument; an update (+4) or late update

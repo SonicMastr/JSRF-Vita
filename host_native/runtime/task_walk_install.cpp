@@ -143,7 +143,8 @@ bool install_task_walks(TaskWalks& installed, std::string& error) {
     installed = TaskWalks{};
     error.clear();
     if (game::recomp::g_write_hook) return true;
-    const bool draw = all_selected<0x001BA9C0, 0x001BAA50, 0x001BAAA0, 0x000129D0, 0x000129F0, 0x00012A00, 0x000131A0>();
+    const bool draw =
+        all_selected<0x001BA9C0, 0x001BAA50, 0x001BAAA0, 0x000129D0, 0x000129F0, 0x00012A00, 0x000131A0>();
     const bool update = helper_selected<0x001BA8A0>();
 
     // Every entry a selected walk needs, checked before any slot changes: 0x000110A0 pops 0x1C argument bytes (seven
@@ -163,7 +164,8 @@ bool install_task_walks(TaskWalks& installed, std::string& error) {
     }
     if (draw && !install_one(*draw_entry, &native_draw_walk, installed.draw, error)) return false;
     if (update && !install_one(*update_entry, &native_update_walk, installed.update, error)) return false;
-    if (update && !install_one(*late_update_entry, &native_late_update_walk, installed.late_update, error)) return false;
+    if (update && !install_one(*late_update_entry, &native_late_update_walk, installed.late_update, error))
+        return false;
     return true;
 }
 }  // namespace native

@@ -27,9 +27,10 @@
 // the sort list). Two of the draw walk's loads move: it reads a run-list task's next task before the task's tests, not
 // after them (detail::next_on_run_list says why it is the same dword), and the stack arguments its tests read once
 // between calls rather than at every test (no store comes between). Its skipped tasks' registers stay in locals and
-// reach the Cpu before every call and at the end, as the translation keeps them. Local TEST/CMP/FCOM flags are never published to the Cpu, as the translation publishes none of these
-// functions'; whatever a callee changes in the Cpu stays. The x87 compare of draw_walk reads its operands through the
-// translation's own helpers (game/recomp/ops.h), which set the sticky flags as it does.
+// reach the Cpu before every call and at the end, as the translation keeps them. Local TEST/CMP/FCOM flags are never
+// published to the Cpu, as the translation publishes none of these functions'; whatever a callee changes in the Cpu
+// stays. The x87 compare of draw_walk reads its operands through the translation's own helpers (game/recomp/ops.h),
+// which set the sticky flags as it does.
 //
 // Precondition: no write observer (game::recomp::g_write_hook is null) for the whole call: the bodies write guest
 // memory directly (DirectMemory, as a native translation does). The installer checks it at startup
