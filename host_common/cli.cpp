@@ -65,6 +65,10 @@ bool parse_name_list(const std::string& text, std::vector<std::string>& names) {
     }
 }
 
+// The game thread's CPU on the PS Vita when --game-cpu is not given (spec M18-D5, D10): plan Task T3.8 measured the
+// m18 layout with the game on CPU0 and on CPU1, and CPU1 had the better garage free-roam median.
+constexpr int kVitaGameCpu = 1;
+
 // The options only the hybrid host has: they patch or run the original x86 code (spec M14-D9, Options), or only its
 // boot wires them (the draw-tick developer options, spec M16-D12).
 constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",          "--ab-every",
@@ -174,7 +178,7 @@ const char* const kUsage =
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
     "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred|thread (deferred needs --deterministic)]\n"
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)]\n"
-    "            [--thread-layout default|m18 (PS Vita only) [--game-cpu 0|1 (needs --thread-layout m18)]]\n"
+    "            [--thread-layout default|m18 (PS Vita only; m18 by default) [--game-cpu 0|1 (with m18; 1 by default)]]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -191,6 +195,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     bool have_catch_up = false;
     bool have_ab_every = false;
     bool game_cpu_given = false;   // --game-cpu needs --thread-layout m18, given before or after it
+    bool thread_layout_given = false;   // without it the PS Vita takes m18 (spec M18-D10)
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
     o.log_file = exe_dir / "jsrf.log";
@@ -416,6 +421,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 return std::nullopt;
             }
             const std::string value = i + 1 < argc ? argv[++i] : "";
+            thread_layout_given = true;
             if (value == "default") {
                 o.thread_layout = ThreadLayout::Default;
             } else if (value == "m18") {
@@ -739,7 +745,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--frame-digest-log needs --deterministic";
         return std::nullopt;
     }
-    // Spec M18-D4.5: deferred mode runs the back a frame late on the game's thread, an identity check only.
+    // Spec M18-D10: the PS Vita's layout defaults, which plan Task T3.8's device session kept: the m18 layout passed
+    // pass rules 2 and 5 against the old one, and the game thread on CPU1 had the better free-roam median of the two
+    // CPUs (docs/superpowers/notes/2026-10-19-m18-t3-device.md). A desktop places no thread, so its layout stays.
+    if (gxm_available && !thread_layout_given) o.thread_layout = ThreadLayout::M18;
+    if (gxm_available && !game_cpu_given) o.game_cpu = kVitaGameCpu;
     if (game_cpu_given && o.thread_layout != ThreadLayout::M18) {
         err = "--game-cpu needs --thread-layout m18";
         return std::nullopt;
@@ -750,6 +760,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--d3d-recorder thread needs --thread-layout m18 on the PS Vita";
         return std::nullopt;
     }
+    // Spec M18-D4.5: deferred mode runs the back a frame late on the game's thread, an identity check only.
     if (o.d3d_recorder == D3dRecorder::Deferred && !o.deterministic) {
         err = "--d3d-recorder deferred needs --deterministic";
         return std::nullopt;

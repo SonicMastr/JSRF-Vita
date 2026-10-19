@@ -155,9 +155,11 @@ struct Options {
     // default: 256 on the PS Vita, 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;
     // --thread-layout default|m18 (spec M18-D5, PS Vita only): where the threads run. `default` keeps every thread where
-    // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue.
+    // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue. The
+    // parser makes `m18` the PS Vita's default (spec M18-D10, plan Task T3.8); a desktop keeps `default`.
     ThreadLayout thread_layout = ThreadLayout::Default;
     // --game-cpu 0|1 (PS Vita, with --thread-layout m18): the game thread's CPU; the render thread takes the other.
+    // The parser makes 1 the PS Vita's default (plan Task T3.8).
     int game_cpu = 0;
     // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
     // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.

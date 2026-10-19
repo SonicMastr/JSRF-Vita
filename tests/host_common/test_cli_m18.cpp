@@ -202,12 +202,15 @@ TEST_CASE("M18-D4.5: --d3d-recorder thread runs anywhere on a desktop, and on th
         CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
     }
     // The Vita does not time-slice equal priorities, and at the default layout CRI's ADX server runs at 191, the
-    // recorder's (spec M18-D4.5).
-    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread"}, true, err));
-    CHECK(err == "--d3d-recorder thread needs --thread-layout m18 on the PS Vita");
+    // recorder's (spec M18-D4.5). m18 is the Vita's layout unless --thread-layout default names the old one.
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread", "--thread-layout", "default"}, true, err));
     CHECK(err == "--d3d-recorder thread needs --thread-layout m18 on the PS Vita");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default", "--d3d-recorder", "thread"}, true, err));
+    CHECK(err == "--d3d-recorder thread needs --thread-layout m18 on the PS Vita");
     auto o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread", "--thread-layout", "m18"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread"}, true, err);   // the Vita's default layout
     REQUIRE_MESSAGE(o, err);
     CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
     const ConfigFile cfg("--xbe d.xbe\n--thread-layout m18\n--d3d-recorder thread\n");
@@ -238,11 +241,7 @@ TEST_CASE("M18-D10: --d3d-ring takes a power of two from 64 to 16384 KiB") {
 
 TEST_CASE("M18-D5: --thread-layout takes default or m18 on the PS Vita and is refused on a PC build") {
     std::string err;
-    auto o = parse({"jsrf", "--xbe", "d.xbe"}, true, err);
-    REQUIRE_MESSAGE(o, err);
-    CHECK(o->thread_layout == host::ThreadLayout::Default);   // until T3's device session keeps m18
-    CHECK(o->game_cpu == 0);
-    o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18"}, true, err);
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18"}, true, err);
     REQUIRE_MESSAGE(o, err);
     CHECK(o->thread_layout == host::ThreadLayout::M18);
     o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default"}, true, err);
@@ -278,10 +277,40 @@ TEST_CASE("M18-D5: --game-cpu takes 0 or 1 and needs --thread-layout m18") {
         CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18", "--game-cpu", bad}, true, err));
         CHECK(err == "--game-cpu needs 0 or 1");
     }
-    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "1"}, true, err));
-    CHECK(err == "--game-cpu needs --thread-layout m18");
+    o = parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "0"}, true, err);   // m18 is the Vita's default layout
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    CHECK(o->game_cpu == 0);
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default", "--game-cpu", "1"}, true, err));
+    CHECK(err == "--game-cpu needs --thread-layout m18");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "1", "--thread-layout", "default"}, true, err));
     CHECK(err == "--game-cpu needs --thread-layout m18");
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--game-cpu", "1"}, false, err));
     CHECK(err == "--game-cpu is PS Vita only");
+}
+
+TEST_CASE("M18-D10: the PS Vita runs the m18 layout with the game on CPU1 unless told otherwise (plan Task T3.8)") {
+    std::string err;
+    // T3.8's device session kept the layout (rules 2 and 5 against the old one) and chose CPU1 for the game thread:
+    // docs/superpowers/notes/2026-10-19-m18-t3-device.md.
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    CHECK(o->game_cpu == 1);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic"}, true, err);   // placement only: any mode
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "default"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::Default);
+    // The same defaults when the options come from the Vita's jsrf.cfg.
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::M18);
+    CHECK(o->game_cpu == 1);
+    // A desktop places no thread: its layout stays the old one.
+    o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->thread_layout == host::ThreadLayout::Default);
 }

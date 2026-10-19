@@ -1254,8 +1254,8 @@ counters and the audio counters.
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |
-| `--thread-layout default\|m18` | Vita | `m18` once T3 passes |
-| `--game-cpu 0\|1` | Vita, with `--thread-layout m18` (exit code 2 otherwise): the game thread's CPU; the render thread takes the other | the CPU T3 chooses |
+| `--thread-layout default\|m18` | Vita | `m18` (T3 passed: plan Task T3.8, `notes/2026-10-19-m18-t3-device.md`) |
+| `--game-cpu 0\|1` | Vita, with `--thread-layout m18` (exit code 2 otherwise): the game thread's CPU; the render thread takes the other | 1 (T3.8: the better free-roam median) |
 | CMake `JSRF_VITA_PGO=off\|generate\|use`, `JSRF_VITA_PGO_DIR`, `JSRF_VITA_PGO_OPT=os\|o2`, `JSRF_VITA_LTO` | Vita build | `off` |
 
 New log lines:
