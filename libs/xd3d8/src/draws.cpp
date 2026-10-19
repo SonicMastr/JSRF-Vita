@@ -61,9 +61,16 @@ detail::VertexSource stream_zero(detail::Device& d) {
     const detail::StreamSlot& s = d.state.streams[0];
     if (!s.buffer) return {};
     void* data = detail::guest_ptr<void>(s.buffer->Data);
-    detail::VertexSource source{static_cast<const uint8_t*>(data), d.allocation_sizes.size_of(s.buffer->Data), s.stride};
-    // Spec M18-D4.11: only a buffer D3D created may be named in place; its memory is freed through destroy_resource.
-    if (s.buffer->Common & kCommonD3DCreated) source.buffer = s.buffer->Data;
+    detail::VertexSource source{static_cast<const uint8_t*>(data), 0, s.stride};
+    // Spec M18-D4.11: only a buffer D3D created may be named in place; its memory is freed through destroy_resource,
+    // which drops its resident record, so the record also keeps its size.
+    if (s.buffer->Common & kCommonD3DCreated) {
+        source.buffer = s.buffer->Data;
+        source.readable =
+            d.resident_buffers.readable(s.buffer->Data, [&d](uint32_t a) { return d.allocation_sizes.size_of(a); });
+    } else {
+        source.readable = d.allocation_sizes.size_of(s.buffer->Data);
+    }
     return source;
 }
 

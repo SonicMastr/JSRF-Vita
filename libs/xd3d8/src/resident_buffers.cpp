@@ -11,15 +11,14 @@
 
 namespace xd3d8::detail {
 
-bool ResidentBuffers::may_name(uint32_t data, uint64_t frame) const {
+bool ResidentBuffers::may_name(uint32_t data, uint64_t frame) {
     if (!enabled_) return false;
-    const auto found = entries_.find(data);
-    if (found == entries_.end() || found->second.last_lock == kNever) return true;
-    return frame >= found->second.last_lock + kQuietFrames;
+    const Entry& e = entry(data);
+    return e.last_lock == kNever || frame >= e.last_lock + kQuietFrames;
 }
 
 void ResidentBuffers::note_named(uint32_t data, const uint8_t* base, const uint8_t* run, uint32_t size, uint64_t frame) {
-    Entry& e = entries_[data];
+    Entry& e = entry(data);
     const uint32_t lo = uint32_t(run - base), hi = lo + size;
     if (e.named_frame != frame) {
         // A new frame names it: the frame before keeps naming it until it is recycled.
@@ -50,10 +49,13 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
     }
     if (freed) {
         // The memory goes back to the arena; a buffer made there later starts with no record.
-        if (found != entries_.end()) entries_.erase(found);
+        if (found != entries_.end()) {
+            if (last_entry_ == &found->second) last_entry_ = nullptr;
+            entries_.erase(found);
+        }
         return plan;
     }
-    Entry& e = entries_[data];
+    Entry& e = entry(data);
     e.last_lock = frame;
     e.named_frame = kNever;
     e.earlier_frame = kNever;

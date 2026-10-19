@@ -40,9 +40,23 @@ public:
 
     // Whether a draw in front frame `frame` may name the run of the vertex buffer whose memory starts at guest `data`
     // in place. False when disabled.
-    bool may_name(uint32_t data, uint64_t frame) const;
+    bool may_name(uint32_t data, uint64_t frame);
     // A draw in frame `frame` named [run, run + size) of the buffer at guest `data`, whose memory starts at host `base`.
     void note_named(uint32_t data, const uint8_t* base, const uint8_t* run, uint32_t size, uint64_t frame);
+    // The bytes a draw may read from the buffer at guest `data`: `query(data)` the first time (MmQueryAllocationSize),
+    // then kept with the buffer's record. A buffer D3D created keeps its one allocation until destroy_resource frees it,
+    // which drops the record (before_write with `freed`), so the kept size is never a freed block's. When disabled it
+    // asks every time, as before.
+    template <typename Query>
+    uint32_t readable(uint32_t data, Query&& query) {
+        if (!enabled_) return query(data);
+        Entry& e = entry(data);
+        if (!e.readable_known) {
+            e.readable = query(data);
+            e.readable_known = true;
+        }
+        return e.readable;
+    }
 
     // What a write of the buffer at guest `data` in frame `frame` needs, and the buffer's record of it: the write counts
     // as a Lock (the buffer is copied until it is quiet again), or, with `freed`, the record is dropped.
@@ -70,8 +84,21 @@ private:
         uint64_t earlier_frame = kNever; // the last frame before named_frame that named it
         const uint8_t* base = nullptr;   // the buffer's memory, host address
         uint32_t lo = 0, hi = 0;         // named_frame's runs, as offsets from base: [lo, hi)
+        uint32_t readable = 0;           // readable()'s kept answer
+        bool readable_known = false;
     };
+    // The record of `data`, made if needed. The last one found is kept: a run of draws uses one buffer, and the map's
+    // search at every draw was 3% of heavy's game thread on the PC. Map nodes stay put, so the pointer is valid until
+    // its record is erased (before_write with `freed`, which forgets it).
+    Entry& entry(uint32_t data) {
+        if (last_entry_ && last_data_ == data) return *last_entry_;
+        last_data_ = data;
+        last_entry_ = &entries_[data];
+        return *last_entry_;
+    }
     std::unordered_map<uint32_t, Entry> entries_;
+    uint32_t last_data_ = 0;
+    Entry* last_entry_ = nullptr;
     bool enabled_ = false;
     std::atomic<uint64_t> published_[6] = {};
 };

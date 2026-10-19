@@ -4,6 +4,7 @@
 #include <xkrnl/functions.h>
 
 #include <cstring>
+#include <vector>
 
 #include "d3d_fixture.h"
 #include "shaders.h"
@@ -107,6 +108,20 @@ TEST_CASE("the remembered vertex shader follows the handle asked for, and a new 
     REQUIRE(state_c);
     CHECK(state_c->handle == c);
     CHECK(state_c->declaration.size() == 3);   // c's declaration, not b's 7 dwords
+    // Several shaders alternating, as heavy's draws do: each lookup names its own state every time.
+    std::vector<DWORD> handles;
+    for (int i = 0; i < 24; ++i) {
+        DWORD h = 0;
+        REQUIRE(D3DDevice_CreateVertexShader(g_as<DWORD>(kDeclaration), g_as<DWORD>(kProgram), g(&h), 0) == kS_OK);
+        handles.push_back(h);
+    }
+    for (int round = 0; round < 3; ++round)
+        for (const DWORD h : handles) {
+            const detail::VertexShaderState* state = detail::vertex_shader(h);
+            REQUIRE(state);
+            CHECK(state->handle == h);
+        }
+    for (const DWORD h : handles) D3DDevice_DeleteVertexShader(h);
 }
 
 TEST_CASE("constant data inside a declaration does not end it early") {
