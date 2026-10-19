@@ -1333,6 +1333,21 @@ note sets out. Its ceiling is the self time of the functions it changes, 7.48 ms
 3.16 in free roam and 5.56 on the stage (8.0-12.5% of the game thread); how much of that it saves was not measured, and
 static instruction counts are not cycles. Until rule 3 passes it is a candidate; if rule 3 rejects it, it is reverted.
 
+*Amendment (2026-10-19, plan Task T6.2): the billboard group, and what a native hot path must remove now.* Since T5.1
+every translated caller reaches a decompiled row through a typed bridge, so a native hot path no longer gains by
+typing its helpers' crossings: a first T6.2 body that called the six helpers through their typed bridges, with the
+registers written to the Cpu and read back around every call as the translation does, executed as many instructions
+as the translation (callgrind, 588 against 584 a child) and ran slower on the PC. What a native body can still remove
+is the crossing's round trip through the Cpu: its registers stay in locals, reach the Cpu only around the calls guest
+code or another body can see (indirect calls, `0x000C29C0`) and at the return, and a helper row's typed bridge runs on
+the locals themselves (`run_unobserved_typed_game_row_on`, `typed_game_row.h`), leaving the guest stack and the
+registers as the bridge on the Cpu does; the helpers call no guest code, so the Cpu's stale registers meanwhile are
+never seen. Two calls skip `call_indirect`'s lookup: `0x000C2FE0` calls `0x000C29C0` through its slot, and
+`0x000C3A60` compares each child's +0x30 target with `0x000C2FE0` (all of them in the PC counts) and calls that entry's
+slot, read at each call, which is what `call_indirect` runs for it. The three bodies are installed together, all or
+none. Like every D8 port it is kept only by pass rule 3 in its target window, the stage; the PC measurements and the
+estimates are in the T6 profile note's section 12.
+
 ### M18-D9: deterministic mode, `--ab`, hash logs and `integration_native`
 
 M18 changes neither what guest code runs nor its order:
