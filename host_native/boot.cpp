@@ -349,7 +349,7 @@ bool override_game_functions(const std::string& replacements, size_t& count, std
             err = row + " " + err;
             return false;
         }
-        if (!native::override_with_game_row(r.address, r.entry, r.shape)) {
+        if (!native::override_with_game_row(r.address, r.entry, r.shape, r.bridge)) {
             err = row + ": no translated function there";
             return false;
         }

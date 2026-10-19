@@ -7,6 +7,7 @@
 #include <guest_calls.h>
 #include <overrides.h>
 #include <recomp_generated.h>
+#include <typed_game_row.h>
 #include <xkrnl/adapter.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
@@ -219,16 +220,13 @@ uint32_t portable_scale(uint32_t* self, uint32_t a, uint32_t b) {
     *self = a * b;
     return a + b;
 }
-}  // namespace
 
-TEST_CASE("a game override leaves the guest stack and registers as the hybrid host's entry for it does (M14-D10)") {
+// A call of kAddArgs, overridden by portable_scale, from translated code: what it must leave.
+void check_game_override_call(FixtureTranslation& f) {
     // host/patch/register_keeper.cpp keeps ECX and EDX (and EAX when the result is not there) below the return address,
     // copies the stack arguments below them and CALLs the row through the stack switch, which leaves its own residue
     // below that call's return address (xkrnl_guest_entry_common); the keeper zeroes that return address where the
     // switch left it, drops the copies, puts the registers back and returns as the original's RET 8 would.
-    FixtureTranslation f;
-    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
-                                           portable_call_shape<&portable_scale, CallConv::Thiscall>()));
     auto& self = f.block.object<uint32_t>(0);
     game::recomp::Cpu& cpu = native::thread_cpu();
     const uint32_t esp = cpu.esp;
@@ -266,6 +264,33 @@ TEST_CASE("a game override leaves the guest stack and registers as the hybrid ho
     CHECK(game::recomp::load32(e + 4) == 7);
     CHECK(game::recomp::load32(e + 8) == 3);
 }
+}  // namespace
+
+TEST_CASE("a game override leaves the guest stack and registers as the hybrid host's entry for it does (M14-D10)") {
+    FixtureTranslation f;
+    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
+                                           portable_call_shape<&portable_scale, CallConv::Thiscall>()));
+    check_game_override_call(f);
+}
+
+TEST_CASE("a game override's compile-time bridge runs from its slot and leaves what the generic bridge leaves") {
+    // boot.cpp installs every selected row with its compile-time bridge (typed_game_row.h, game_overrides.cpp): the
+    // slot runs it directly, and game_row_matches still knows the row by its adapter and shape (M16-D16's checks).
+    FixtureTranslation f;
+    const auto entry = portable_adapter<&portable_scale, CallConv::Thiscall>();
+    const auto shape = portable_call_shape<&portable_scale, CallConv::Thiscall>();
+    const game::recomp::Function bridge = &native::run_typed_game_row<&portable_scale, CallConv::Thiscall>;
+    REQUIRE(native::override_with_game_row(kAddArgs, entry, shape, bridge));
+    CHECK(game::recomp::find_function(kAddArgs) == bridge);
+    CHECK(native::game_row_matches(kAddArgs, entry, shape));
+    xkrnl::CallShape other = shape;
+    other.callee_pops = false;
+    CHECK_FALSE(native::game_row_matches(kAddArgs, entry, other));
+    check_game_override_call(f);
+    native::clear_overrides();
+    CHECK(game::recomp::find_function(kAddArgs) != bridge);   // the translation again
+    CHECK_FALSE(native::game_row_matches(kAddArgs, entry, shape));
+}
 
 TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
     const std::vector<native::GameOverride>& rows = native::game_overrides();
@@ -273,6 +298,7 @@ TEST_CASE("the native host's game overrides are the override lists' rows, each w
     for (const native::GameOverride& r : rows) {
         INFO(r.name);
         CHECK(r.entry != nullptr);
+        CHECK(r.bridge != nullptr);   // its compile-time bridge (typed_game_row.h), which boot.cpp installs
         CHECK(std::strlen(r.bytes) >= 10);   // at least the 5 bytes a JMP covers
     }
     CHECK(std::string(rows.front().name) == "rng_seed");

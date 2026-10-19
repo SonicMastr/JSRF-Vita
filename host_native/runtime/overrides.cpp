@@ -23,6 +23,8 @@ struct Override {
     uint32_t address = 0;
     bool game_row = false;      // a decompiled function: run_game_row with `shape`
     xkrnl::CallShape shape{};
+    // What the slot runs: the bridge at this record's index, or a game row's compile-time bridge.
+    game::recomp::Function installed = nullptr;
 };
 std::array<Override, kMaxOverrides> g_overrides{};
 std::mutex g_lock;
@@ -40,9 +42,11 @@ template <size_t N>
 void store_stack_words(uint32_t address, const uint32_t (&words)[N]) {
     // M14-D10's private save area is contiguous and unaligned guest memory.
     // No guest callback runs until it is complete. With no M13-D11 observer,
-    // one memcpy avoids a base lookup/hook call for every saved register.
+    // each word is one move from the base read once (not a memcpy of a local
+    // array, which GCC built in vector registers and stored lane by lane).
     if (!game::recomp::g_write_hook) {
-        std::memcpy(xmem::host<uint8_t>(address), words, sizeof words);
+        uint8_t* const base = xmem::host<uint8_t>(0);
+        for (size_t i = 0; i < N; ++i) std::memcpy(base + uint32_t(address + i * 4), &words[i], 4);
         return;
     }
     // The original keeper/switch writes downward. Retain hook-before-write
@@ -82,16 +86,18 @@ constexpr std::array<game::recomp::Function, sizeof...(I)> make_bridges(std::ind
 constexpr std::array<game::recomp::Function, kMaxOverrides> kBridges =
     make_bridges(std::make_index_sequence<kMaxOverrides>{});
 
-// Points the next bridge at `o` and the translation's slot at that bridge.
-bool install(uint32_t address, const Override& o) {
+// Points the next bridge at `o` and the translation's slot at that bridge, or at `specialized` when one is given: a
+// game row's compile-time bridge, which needs no record to run but keeps one for game_row_matches.
+bool install(uint32_t address, Override o, game::recomp::Function specialized = nullptr) {
     std::lock_guard<std::mutex> guard(g_lock);
     if (g_used == kMaxOverrides) {
         std::fprintf(stderr, "native: more than %llu overrides (override at 0x%08X)\n",
                      static_cast<unsigned long long>(kMaxOverrides), unsigned(address));
         std::abort();
     }
+    o.installed = specialized ? specialized : kBridges[g_used];
     g_overrides[g_used] = o;
-    if (!game::recomp::set_override(address, kBridges[g_used])) return false;
+    if (!game::recomp::set_override(address, o.installed)) return false;
     ++g_used;
     g_overridden.push_back(address);
     return true;
@@ -192,6 +198,17 @@ bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xk
     return install(address, o);
 }
 
+bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape,
+                            game::recomp::Function bridge) {
+    if (!bridge) return false;
+    Override o;
+    o.entry = entry;
+    o.address = address;
+    o.game_row = true;
+    o.shape = shape;
+    return install(address, o, bridge);
+}
+
 bool override_with_trap(uint32_t address, const char* name) {
     Override o;
     o.trap_name = name;
@@ -212,7 +229,7 @@ bool game_row_matches(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::C
     const auto current = game::recomp::find_function(address);
     for (size_t i = 0; i < g_used; ++i) {
         const Override& row = g_overrides[i];
-        if (row.address != address || current != kBridges[i]) continue;
+        if (row.address != address || current != row.installed) continue;
         return row.game_row && row.entry == entry && row.shape.stack_bytes == shape.stack_bytes &&
                row.shape.callee_pops == shape.callee_pops && row.shape.result_in_eax == shape.result_in_eax &&
                row.shape.result_in_edx == shape.result_in_edx;

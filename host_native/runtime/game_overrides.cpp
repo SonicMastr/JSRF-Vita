@@ -1,5 +1,7 @@
 #include "game_overrides.h"
 
+#include "typed_game_row.h"
+
 // The core's functions the override lists name (their headers are private to the core, game/src), as the hybrid
 // host's area tables include them (game/hybrid/src/rows/).
 #include "collision/collision.h"
@@ -26,9 +28,9 @@
 #include "xapi/heap.h"
 #include "xapi/virtual_memory.h"
 
-// A row of an override list as the native host's override: the function's adapter and call shape under the
-// original's convention. The footprint and the lockstep-only reason are the hybrid host's A/B harness's, and are
-// dropped here.
+// A row of an override list as the native host's override: the function's adapter, call shape and compile-time
+// bridge under the original's convention. The footprint and the lockstep-only reason are the hybrid host's A/B
+// harness's, and are dropped here.
 #define JSRF_NATIVE_CONV_CDECL ::xkrnl::CallConv::Cdecl
 #define JSRF_NATIVE_CONV_FASTCALL ::xkrnl::CallConv::Fastcall
 #define JSRF_NATIVE_CONV_STDCALL ::xkrnl::CallConv::Stdcall
@@ -36,7 +38,8 @@
 #define JSRF_ROW(kind, address, function, bytes, footprint, lockstep_only_reason)                               \
     ::native::GameOverride{address, #function, bytes,                                                       \
                            ::xkrnl::portable_adapter<&function, JSRF_NATIVE_CONV_##kind>(),                \
-                           ::xkrnl::portable_call_shape<&function, JSRF_NATIVE_CONV_##kind>()},
+                           ::xkrnl::portable_call_shape<&function, JSRF_NATIVE_CONV_##kind>(),            \
+                           &::native::run_typed_game_row<&function, JSRF_NATIVE_CONV_##kind>},
 
 namespace game {
 namespace {

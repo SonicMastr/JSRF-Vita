@@ -1,8 +1,19 @@
 #pragma once
-// Compile-time M14-D10 game-row bridge. Use only for explicitly owned mappings;
-// argument copies, keeper/switch residue and guest callback floor stay exact.
+// The compile-time game-row bridge (spec M14-D10, M18-D7 T5.1): a decompiled function's call from translated code,
+// for a function, convention and call shape known when it is compiled. It leaves exactly what the generic bridge,
+// run_game_row (overrides.cpp), leaves: the same guest stack bytes, the same registers, the same stack floor for the
+// guest code the function calls. Every selected row's dispatch slot runs it (boot.cpp, game_overrides.cpp), and the
+// native hot paths call it for the decompiled helpers they bind at compile time (AGENTS "Recompiling game code").
+//
+// Why it is cheaper than run_game_row: the generic bridge reads the row's shape at run time, copies a variable number
+// of argument bytes with memcpy (which newlib on the Vita sends to SceLibKernel's sceClibMemcpy), reloads the guest
+// base after every store, and calls the adapter through a pointer from one call site that every row shares, so the
+// branch predictor cannot learn its target. Here the shape is a constant, the guest stack is written with fixed-size
+// moves from one base, and the function is called directly. Before this bridge a crossing cost 0.36-0.42 us on the
+// device, about 30,000 of them a tick in the heavy window and the Dogenzaka stage (M18 T6 profile, section 3).
 #include <game/recomp/cpu.h>
 #include <xkrnl/adapter.h>
+#include <xmem/guest.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -11,172 +22,137 @@
 #include <type_traits>
 #include <utility>
 
+#include "overrides.h"
+
 namespace native {
 namespace typed_game_row_detail {
-template <size_t N>
-inline void save(uint32_t address, const uint32_t (&words)[N]) {
-    // M14-D10 and run_game_row: private spans are contiguous. Observer writes
-    // remain downward, with each store resolving the base after its callback.
-    if (!game::recomp::g_write_hook) {
-        std::memcpy(xmem::host<uint8_t>(address), words, sizeof words);
-        return;
-    }
-    for (size_t i = N; i-- > 0;)
-        game::recomp::store32(address + uint32_t(i * 4), words[i]);
-}
-template <uint32_t Bytes>
-inline void copy_arguments(uint32_t destination, uint32_t source) {
-    if constexpr (Bytes != 0) {
-        // The original arguments are above the return address; copies are
-        // below the saved registers, so the two spans cannot overlap.
-        if (!game::recomp::g_write_hook) {
-            std::memcpy(xmem::host<uint8_t>(destination), xmem::host<uint8_t>(source), Bytes);
-            return;
-        }
-        for (uint32_t i = 0; i < Bytes; i += 4)
-            game::recomp::store32(destination + i, game::recomp::load32(source + i));
-    }
-}
-}
 
+// The bridge's body when no write observer is installed (game::recomp::g_write_hook is null), for a portable function
+// R F(A...) standing in for an original of convention C (spec M9-D3).
 template <auto F, xkrnl::CallConv C>
-void run_typed_game_row(game::recomp::Cpu& cpu) {
-    // Specialize only the existing M14-D10 keeper/switch semantics. The known
-    // function and shape let the compiler remove generic shape loads, branches
-    // and adapter indirection. Guest stack residue and callback floor remain.
-    constexpr auto shape = xkrnl::portable_call_shape<F, C>();
-    constexpr uint32_t args = shape.stack_bytes;
-    const uint32_t entry_sp = cpu.esp;
-    const uint32_t eax = cpu.eax, ecx = cpu.ecx, edx = cpu.edx;
-    uint32_t stack = entry_sp;
-    if constexpr (shape.result_in_eax) {
-        const uint32_t kept[] = {edx, ecx};
-        stack -= sizeof kept;
-        typed_game_row_detail::save(stack, kept);
-    } else {
-        const uint32_t kept[] = {edx, ecx, eax};
-        stack -= sizeof kept;
-        typed_game_row_detail::save(stack, kept);
-    }
-    typed_game_row_detail::copy_arguments<args>(stack - args, entry_sp + 4);
-    const uint32_t keeper_return = stack - args - 4;
-    const uint32_t saved[] = {edx, ecx, eax, cpu.edi, cpu.esi, cpu.ebp, 0, 0};
-    typed_game_row_detail::save(keeper_return - 28, saved);
-    xkrnl::GuestFrame frame;
-    frame.eax = eax;
-    frame.ecx = ecx;
-    frame.edx = edx;
-    frame.esp = keeper_return;
-    cpu.esp = keeper_return - 28;
-    xkrnl::adapter_detail::PortableAdapter<F, C>::call(frame);
-    if constexpr (shape.callee_pops && args != 0)
-        game::recomp::store32(keeper_return + args, 0);
-    cpu.eax = shape.result_in_eax ? frame.eax : eax;
-    cpu.ecx = ecx;
-    cpu.edx = shape.result_in_edx ? frame.edx : edx;
-    cpu.esp = entry_sp + 4 + (shape.callee_pops ? args : 0);
-    if (frame.returns_float) cpu.st0 = frame.st0;
-    cpu.returns_float = frame.returns_float;
-}
-
-namespace typed_game_row_detail {
-// Whether the unobserved bridge handles a result of type R: none, a float in ST0, or an integer of 4 bytes or fewer
-// in EAX.
-template <typename R>
-constexpr bool unobserved_result() {
-    if constexpr (std::is_void_v<R> || std::is_floating_point_v<R>)
-        return true;
-    else
-        return (std::is_integral_v<R> || std::is_enum_v<R>) && sizeof(R) <= 4;
-}
-
-// run_unobserved_typed_game_row's body, for a portable function R F(A...) (spec M9-D3).
-template <auto F, xkrnl::CallConv C>
-struct Unobserved;
+struct Direct;
 template <typename R, typename... A, R (*F)(A...), xkrnl::CallConv C>
-struct Unobserved<F, C> {
-    static constexpr xkrnl::CallShape shape = xkrnl::portable_call_shape<F, C>();
-    static_assert(!shape.result_in_edx, "a 64-bit result needs run_typed_game_row");
-    static_assert(unobserved_result<R>(), "the unobserved bridge returns nothing, a float in ST0 or an integer in EAX");
+struct Direct<F, C> {
+    static constexpr xkrnl::CallShape kShape = xkrnl::portable_call_shape<F, C>();
+    static constexpr uint32_t kArgumentBytes = kShape.stack_bytes;
+    static constexpr uint32_t kArgumentWords = kArgumentBytes / 4;
+    static_assert(kArgumentBytes % 4 == 0, "x86 stack arguments are whole dwords");
+    // What the hybrid host's register-keeping entry and its stack switch leave below the caller's return address at E
+    // (host/patch/register_keeper.cpp, libs/xkrnl/src/x86/stack_switch.cpp; run_game_row lists them), as one block,
+    // from its lowest address:
+    //   +0                 the switch's save area: EDX, ECX, EAX, EDI, ESI, EBP;
+    //   +24                the switch's target slot, zeroed;
+    //   +28                the keeper's CALL's return address, zeroed (run_game_row's keeper_return);
+    //   +32                the copies of the stack arguments;
+    //   +32 + their bytes  the keeper's saved EDX and ECX, and EAX when the result is not in EAX. It ends at E.
+    // The function runs with ESP at the block's start, so guest code it calls runs below the block.
+    static constexpr uint32_t kCopies = 32;
+    static constexpr uint32_t kKept = kCopies + kArgumentBytes;
+    static constexpr uint32_t kBlockBytes = kKept + (kShape.result_in_eax ? 8 : 12);
 
-    // The helper's arguments, read with xkrnl's own layout and conversions (adapter.h) from the registers and the
-    // argument copies above `frame.esp`, as PortableAdapter<F, C> reads them.
+    // A dword of guest memory at guest address `address`, from the base read once at entry: base plus a 32-bit guest
+    // address, as xmem::host computes it. Unaligned and little-endian, as x86 allows.
+    static uint32_t load(const uint8_t* base, uint32_t address) {
+        uint32_t value;
+        std::memcpy(&value, base + address, 4);
+        return value;
+    }
+    static void store(uint8_t* base, uint32_t address, uint32_t value) {
+        std::memcpy(base + address, &value, 4);
+    }
+
+    // Parameter I, from the registers and the stack argument dwords where xkrnl's layout puts it and with its
+    // conversions (adapter.h), as PortableAdapter<F, C> reads it. The adapter reads the copies; `words` holds the same
+    // values, read from the originals, which nothing writes in between.
+    template <size_t I>
+    static decltype(auto) argument(uint32_t ecx, uint32_t edx, const uint32_t* words) {
+        using T = std::tuple_element_t<I, std::tuple<A...>>;
+        constexpr xkrnl::adapter_detail::Slot slot = xkrnl::adapter_detail::Layout<C, A...>::slots()[I];
+        if constexpr (slot.reg == 0) {
+            return xkrnl::adapter_detail::from_dwords<T>(ecx, 0);
+        } else if constexpr (slot.reg == 1) {
+            return xkrnl::adapter_detail::from_dwords<T>(edx, 0);
+        } else if constexpr (xkrnl::adapter_detail::dwords_of<T>() == 2) {
+            return xkrnl::adapter_detail::from_dwords<T>(words[slot.offset / 4], words[slot.offset / 4 + 1]);
+        } else {
+            return xkrnl::adapter_detail::from_dwords<T>(words[slot.offset / 4], 0);
+        }
+    }
     template <size_t... I>
-    static R invoke(const xkrnl::GuestFrame& frame, std::index_sequence<I...>) {
-        return F(xkrnl::adapter_detail::argument<C, I, A...>(frame)...);
+    static R invoke(uint32_t ecx, uint32_t edx, const uint32_t* words, std::index_sequence<I...>) {
+        // Marked used: a function with no register or no stack parameter reads only some of them.
+        static_cast<void>(ecx);
+        static_cast<void>(edx);
+        static_cast<void>(words);
+        return F(argument<I>(ecx, edx, words)...);
     }
 
     static void run(game::recomp::Cpu& cpu) {
-        constexpr uint32_t args = shape.stack_bytes;
         const uint32_t entry_sp = cpu.esp;
         const uint32_t eax = cpu.eax, ecx = cpu.ecx, edx = cpu.edx;
-        // The same guest stack as run_typed_game_row: the keeper's saves, the argument copies, its zeroed return
-        // address, the switch's zeroed target slot and its save area. With no observer each span is one memcpy.
-        uint32_t stack = entry_sp;
-        if constexpr (shape.result_in_eax) {
-            const uint32_t kept[] = {edx, ecx};
-            stack -= sizeof kept;
-            std::memcpy(xmem::host<uint8_t>(stack), kept, sizeof kept);
-        } else {
-            const uint32_t kept[] = {edx, ecx, eax};
-            stack -= sizeof kept;
-            std::memcpy(xmem::host<uint8_t>(stack), kept, sizeof kept);
-        }
-        if constexpr (args != 0) {
-            // The originals are above the caller's return address, the copies below the keeper's saves: no overlap.
-            std::memcpy(xmem::host<uint8_t>(stack - args), xmem::host<uint8_t>(entry_sp + 4), args);
-        }
-        const uint32_t keeper_return = stack - args - 4;
-        const uint32_t saved[] = {edx, ecx, eax, cpu.edi, cpu.esi, cpu.ebp, 0, 0};
-        std::memcpy(xmem::host<uint8_t>(keeper_return - 28), saved, sizeof saved);
-        cpu.esp = keeper_return - 28;
-        xkrnl::GuestFrame frame;   // only the fields argument() reads
-        frame.ecx = ecx;
+        uint8_t* const base = xmem::host<uint8_t>(0);
+        // The stack arguments, above the caller's return address; the block ends below it, so writing the block cannot
+        // change them.
+        uint32_t words[kArgumentWords == 0 ? 1 : kArgumentWords];
+        for (uint32_t i = 0; i < kArgumentWords; ++i) words[i] = load(base, entry_sp + 4 + 4 * i);
+        // The block. With no observer the order of these writes cannot be seen: they do not overlap, and nothing runs
+        // until all of them are done.
+        const uint32_t block = entry_sp - kBlockBytes;
+        store(base, block + 0, edx);
+        store(base, block + 4, ecx);
+        store(base, block + 8, eax);
+        store(base, block + 12, cpu.edi);
+        store(base, block + 16, cpu.esi);
+        store(base, block + 20, cpu.ebp);
+        store(base, block + 24, 0);
+        store(base, block + 28, 0);
+        for (uint32_t i = 0; i < kArgumentWords; ++i) store(base, block + kCopies + 4 * i, words[i]);
+        store(base, block + kKept, edx);
+        store(base, block + kKept + 4, ecx);
+        if constexpr (!kShape.result_in_eax) store(base, block + kKept + 8, eax);
+        cpu.esp = block;
+        // The result where the adapter puts it (adapter.h store_result): EAX, EDX:EAX, or ST0 with returns_float.
+        xkrnl::GuestFrame frame;
+        frame.eax = eax;
         frame.edx = edx;
-        frame.esp = keeper_return;
-        // The keeper zeroes its own return address, moved over the last argument copy, after the call: the helper may
-        // have written its output there, so the zero must follow the call, not be folded into the saves above.
-        const auto zero_keeper_return = [keeper_return] {
-            // Clang warns that the capture is unused (-Wunused-lambda-capture) in the shapes whose branch below is
-            // discarded; the cast marks it used in every shape.
-            static_cast<void>(keeper_return);
-            if constexpr (shape.callee_pops && args != 0) {
-                const uint32_t zero = 0;
-                std::memcpy(xmem::host<uint8_t>(keeper_return + args), &zero, sizeof zero);
-            }
-        };
-        if constexpr (std::is_void_v<R>) {
-            invoke(frame, std::index_sequence_for<A...>{});
-            zero_keeper_return();
-            cpu.eax = eax;
-        } else if constexpr (std::is_floating_point_v<R>) {
-            const double result = double(invoke(frame, std::index_sequence_for<A...>{}));   // ST0 holds a double
-            zero_keeper_return();
-            cpu.eax = eax;
-            cpu.st0 = result;
-        } else {
-            const R result = invoke(frame, std::index_sequence_for<A...>{});
-            zero_keeper_return();
-            // Extended from the type's width, as adapter.h's store_result does.
-            if constexpr (xkrnl::adapter_detail::is_signed_value<R>())
-                cpu.eax = uint32_t(int32_t(result));
-            else
-                cpu.eax = uint32_t(result);
-        }
+        if constexpr (std::is_void_v<R>)
+            invoke(ecx, edx, words, std::index_sequence_for<A...>{});
+        else
+            xkrnl::adapter_detail::store_result<R>(frame, invoke(ecx, edx, words, std::index_sequence_for<A...>{}));
+        // The keeper zeroes its own return address, which the switch moved over the last argument copy when the callee
+        // pops its arguments. After the call, because the function may have written there (an output in its caller's
+        // frame), and through store32, which reads the base and the observer as they are now, as run_game_row does.
+        if constexpr (kShape.callee_pops && kArgumentBytes != 0)
+            game::recomp::store32(block + 28 + kArgumentBytes, 0);
+        cpu.eax = kShape.result_in_eax ? frame.eax : eax;
         cpu.ecx = ecx;
-        cpu.edx = edx;
-        cpu.esp = entry_sp + 4 + (shape.callee_pops ? args : 0);
-        cpu.returns_float = std::is_floating_point_v<R> ? 1u : 0u;
+        cpu.edx = kShape.result_in_edx ? frame.edx : edx;
+        cpu.esp = entry_sp + 4 + kShape.popped();
+        if (frame.returns_float) cpu.st0 = frame.st0;
+        cpu.returns_float = frame.returns_float;
     }
 };
+
 }  // namespace typed_game_row_detail
 
+// A decompiled function's call through its compile-time bridge. With a write observer installed (a qualification
+// build's, a test's) it runs the generic bridge, whose writes the observer sees one at a time, each before its bytes
+// change (tests/native/test_stack_residue.cpp has their order); with none, the direct body.
+template <auto F, xkrnl::CallConv C>
+void run_typed_game_row(game::recomp::Cpu& cpu) {
+    if (game::recomp::g_write_hook) {
+        run_game_row(cpu, xkrnl::portable_adapter<F, C>(), xkrnl::portable_call_shape<F, C>());
+        return;
+    }
+    typed_game_row_detail::Direct<F, C>::run(cpu);
+}
+
 // run_typed_game_row for a caller that has proved there is no write observer for the whole call (a null
-// game::recomp::g_write_hook, checked at startup, and helpers that call no guest code and set none). It leaves exactly
-// what run_typed_game_row leaves, but stores without the observer branch and reads the helper's arguments without
-// going through the adapter's GuestFrame result path (M16 native attachment, private run 369).
+// game::recomp::g_write_hook, checked at startup, and helpers that call no guest code and set none): the direct body
+// without the check (M16 native attachment, private run 369).
 template <auto F, xkrnl::CallConv C>
 void run_unobserved_typed_game_row(game::recomp::Cpu& cpu) {
-    typed_game_row_detail::Unobserved<F, C>::run(cpu);
+    typed_game_row_detail::Direct<F, C>::run(cpu);
 }
-}
+
+}  // namespace native

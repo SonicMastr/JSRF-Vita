@@ -60,6 +60,183 @@ TEST_CASE("typed native game rows preserve generic bridge results and guest stac
     }
 }
 
+// --- Every parameter and result kind the adapter converts, through both bridges, with and without an observer -----
+
+namespace {
+// Functions of the shapes the override lists use and the conversions adapter.h makes: none, many and 8-byte stack
+// arguments, a bool and a pointer in registers, `this` with stack arguments, results in EAX (extended from 16 bits,
+// a pointer), EDX:EAX and ST0, and none.
+uint32_t g_sink = 0;
+void no_arguments() { g_sink += 1; }
+void two_arguments(uint32_t a, uint32_t b) { g_sink = a * 3 + b; }
+uint32_t six_arguments(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f) {
+    return a ^ (b << 1) ^ (c << 2) ^ (d << 3) ^ (e << 4) ^ (f << 5);
+}
+double double_argument(double d, uint32_t k) { return d * double(k); }
+uint32_t bool_argument(bool b, uint32_t k) { return b ? k : ~k; }   // the low byte of its dword decides
+int16_t signed_result(uint32_t a) { return int16_t(a); }           // sign-extended into EAX
+uint64_t wide_with_stack(uint32_t a, uint32_t b, uint32_t c) { return (uint64_t(a ^ b) << 32) | (b + c); }
+float min_of(float a, float b) { return a < b ? a : b; }
+// A pointer in and out: the result is a guest address, written through the parameter.
+uint32_t* pointer_result(uint32_t* p, uint32_t k) {
+    p[0] += k;
+    return p + 1;
+}
+// A method: `this` in ECX, then a dword and a float on the stack; writes its object.
+uint32_t method(uint32_t* self, uint32_t a, float f) {
+    self[0] = a + uint32_t(int32_t(f));
+    return self[0] ^ 0x5A5A5A5Au;
+}
+// A function whose output lands on its own argument copy: the bridge's zero of that copy must follow the call.
+void write_over_copy(uint32_t* out, uint32_t value) { *out = value; }
+
+// What an observer saw: each write's address and the dword there before it.
+struct Write {
+    uint32_t address, before;
+    bool operator==(const Write& other) const { return address == other.address && before == other.before; }
+};
+std::vector<Write> g_writes;
+void record_write(uint32_t address, uint32_t size) {
+    CHECK(size == 4);
+    g_writes.push_back({address, game::recomp::load32(address)});
+}
+struct HookScope {
+    game::recomp::WriteHook prior = game::recomp::g_write_hook;
+    ~HookScope() { game::recomp::g_write_hook = prior; }
+};
+
+// The guest block the shape tests run in: ESP at +256, the arguments above it, the object and pointer targets at
+// +512. Stack arguments and ECX/EDX are given as dwords; `object` asks for ECX (and the first stack dword when
+// `object_on_stack`) to be the address of the object at +512.
+struct Shape {
+    uint32_t ecx = 23, edx = 29;
+    uint32_t stack[8] = {13, 17, 19, 0x3FF80000u, 7, 11, 0, 0};
+    bool object_in_ecx = false;
+    bool object_on_stack = false;
+    // The first stack dword: the address of the last argument's copy, which the keeper zeroes after the call when the
+    // callee pops its arguments.
+    bool copy_target_on_stack = false;
+};
+
+struct Outcome {
+    game::recomp::Cpu cpu;
+    std::vector<uint8_t> memory;
+    std::vector<Write> writes;
+    uint32_t sink;
+};
+
+enum class Run { Generic, Typed, Unobserved };
+
+template <auto F, xkrnl::CallConv C>
+Outcome run_shape(uint8_t* memory, uint32_t address, const Shape& shape, Run run, bool observe) {
+    constexpr size_t kBytes = 1024;
+    for (size_t i = 0; i < kBytes; ++i) memory[i] = uint8_t(i * 29u + 7u);
+    const uint32_t esp = address + 256;
+    const uint32_t object = address + 512;
+    uint32_t stack[8];
+    std::memcpy(stack, shape.stack, sizeof stack);
+    if (shape.object_on_stack) stack[0] = object;
+    if (shape.copy_target_on_stack) {
+        // The copies end below the keeper's saved registers (two dwords, three when the result is not in EAX).
+        constexpr xkrnl::CallShape s = xkrnl::portable_call_shape<F, C>();
+        stack[0] = esp - (s.result_in_eax ? 8 : 12) - 4;
+    }
+    game::recomp::store32(esp, 0x00ABCDEF);   // the caller's return address
+    for (uint32_t i = 0; i < 8; ++i) game::recomp::store32(esp + 4 + 4 * i, stack[i]);
+    game::recomp::Cpu c{};
+    c.eax = 0xAABBCCDD;
+    c.ecx = shape.object_in_ecx ? object : shape.ecx;
+    c.edx = shape.edx;
+    c.ebx = 31; c.ebp = 37; c.esi = 41; c.edi = 43;
+    c.esp = esp;
+    c.x87_status = 0x20; c.st0 = 1.25; c.returns_float = 1;
+    c.xmm[3].lane[1] = 0x87654321;
+    g_sink = 0;
+    g_writes.clear();
+    HookScope hook;
+    game::recomp::g_write_hook = observe ? &record_write : nullptr;
+    if (run == Run::Generic)
+        native::run_game_row(c, xkrnl::portable_adapter<F, C>(), xkrnl::portable_call_shape<F, C>());
+    else if (run == Run::Typed)
+        native::run_typed_game_row<F, C>(c);
+    else
+        native::run_unobserved_typed_game_row<F, C>(c);
+    game::recomp::g_write_hook = nullptr;
+    return {c, std::vector<uint8_t>(memory, memory + kBytes), g_writes, g_sink};
+}
+
+template <auto F, xkrnl::CallConv C>
+void compare_shape(uint8_t* memory, uint32_t address, const Shape& shape = {}) {
+    const Outcome generic = run_shape<F, C>(memory, address, shape, Run::Generic, false);
+    const Outcome typed = run_shape<F, C>(memory, address, shape, Run::Typed, false);
+    const Outcome unobserved = run_shape<F, C>(memory, address, shape, Run::Unobserved, false);
+    CHECK(std::memcmp(&typed.cpu, &generic.cpu, sizeof generic.cpu) == 0);
+    CHECK(std::memcmp(&unobserved.cpu, &generic.cpu, sizeof generic.cpu) == 0);
+    CHECK(typed.memory == generic.memory);
+    CHECK(unobserved.memory == generic.memory);
+    CHECK(typed.sink == generic.sink);
+    // With an observer the typed bridge makes the generic bridge's writes, in its order, each seen before it lands.
+    const Outcome generic_observed = run_shape<F, C>(memory, address, shape, Run::Generic, true);
+    const Outcome typed_observed = run_shape<F, C>(memory, address, shape, Run::Typed, true);
+    CHECK(std::memcmp(&typed_observed.cpu, &generic.cpu, sizeof generic.cpu) == 0);
+    CHECK(typed_observed.memory == generic.memory);
+    CHECK_FALSE(generic_observed.writes.empty());
+    CHECK(typed_observed.writes == generic_observed.writes);
+}
+}  // namespace
+
+TEST_CASE("typed game rows leave what the generic bridge leaves for every parameter and result kind") {
+    using xkrnl::CallConv;
+    NativeFixture fixture;
+    auto* memory = static_cast<uint8_t*>(fixture.block.bytes(1024 + 4));
+    const uint32_t address = test_support::GuestBlock::addr(memory);
+    for (uint32_t skew = 0; skew < 4; ++skew) {
+        CAPTURE(skew);
+        uint8_t* m = memory + skew;
+        const uint32_t a = address + skew;
+        compare_shape<&no_arguments, CallConv::Cdecl>(m, a);
+        compare_shape<&two_arguments, CallConv::Cdecl>(m, a);
+        compare_shape<&two_arguments, CallConv::Stdcall>(m, a);
+        compare_shape<&two_arguments, CallConv::Fastcall>(m, a);   // both in registers: no stack arguments
+        compare_shape<&six_arguments, CallConv::Cdecl>(m, a);
+        compare_shape<&six_arguments, CallConv::Stdcall>(m, a);
+        compare_shape<&six_arguments, CallConv::Fastcall>(m, a);
+        Shape one_and_a_half;
+        one_and_a_half.stack[0] = 0;
+        one_and_a_half.stack[1] = 0x3FF80000u;   // 1.5, low dword first
+        compare_shape<&double_argument, CallConv::Cdecl>(m, a, one_and_a_half);      // two dwords, then one
+        compare_shape<&double_argument, CallConv::Fastcall>(m, a, one_and_a_half);   // a double takes no register
+        Shape low_byte_clear;
+        low_byte_clear.ecx = 0x100;   // a bool reads the low byte only: false
+        compare_shape<&bool_argument, CallConv::Fastcall>(m, a, low_byte_clear);
+        compare_shape<&bool_argument, CallConv::Fastcall>(m, a);
+        Shape negative;
+        negative.ecx = 0x8001;
+        compare_shape<&signed_result, CallConv::Fastcall>(m, a, negative);
+        compare_shape<&signed_result, CallConv::Stdcall>(m, a);
+        compare_shape<&wide_with_stack, CallConv::Stdcall>(m, a);
+        compare_shape<&wide_with_stack, CallConv::Fastcall>(m, a);
+        Shape floats;
+        floats.stack[0] = game::recomp::bits_of(-2.5f);
+        floats.stack[1] = game::recomp::bits_of(0.75f);
+        compare_shape<&min_of, CallConv::Cdecl>(m, a, floats);
+        Shape object_in_ecx;
+        object_in_ecx.object_in_ecx = true;
+        compare_shape<&pointer_result, CallConv::Fastcall>(m, a, object_in_ecx);
+        Shape object_on_stack;
+        object_on_stack.object_on_stack = true;
+        compare_shape<&pointer_result, CallConv::Cdecl>(m, a, object_on_stack);
+        compare_shape<&pointer_result, CallConv::Stdcall>(m, a, object_on_stack);
+        Shape this_and_float = object_in_ecx;
+        this_and_float.stack[1] = game::recomp::bits_of(-3.75f);
+        compare_shape<&method, CallConv::Thiscall>(m, a, this_and_float);
+        Shape over_copy;
+        over_copy.copy_target_on_stack = true;
+        compare_shape<&write_over_copy, CallConv::Stdcall>(m, a, over_copy);
+        compare_shape<&write_over_copy, CallConv::Cdecl>(m, a, over_copy);
+    }
+}
+
 // --- run_unobserved_typed_game_row against both bridges, for each of the attachment simulation's helpers -----------
 
 namespace {
