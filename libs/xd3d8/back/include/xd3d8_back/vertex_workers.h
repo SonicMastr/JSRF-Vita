@@ -32,7 +32,8 @@ public:
     size_t worker_count() const { return threads_.size(); }
 
     // Runs job(context, ...) over [0, total) in parts of part_size items (the last part may be shorter) and returns
-    // when all of them are done. One caller at a time: xd3d8 calls it only from the game thread.
+    // when all of them are done. One caller at a time: xd3d8 calls it only from the recording thread, the one that
+    // runs the recorder's packets (spec M18-D4.1), and a job reads the draw's vertex bytes through its view.
     void run(Job job, void* context, uint32_t total, uint32_t part_size);
 
 private:
