@@ -1404,13 +1404,20 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     | fast_route213 (120 virtual s) | jsrf-native (Windows, Linux GCC, Linux Clang) equal to the hybrid host's `--recompiled all` run on all 7,193 frames, and both equal to the first wave's hybrid run |
     | dogenzaka_stage on Linux | jsrf-native (Linux GCC and Clang, 425 virtual s) equal to the hybrid host's `--recompiled all` run on all 25,475 frames |
     | save_game (100 virtual s) | jsrf-native equal to the hybrid host's run made at the same time on all 5,995 frames; both differ from the first wave's run (07:42) from frame 4,700 (tick 4,966) in the game object and the heap: the save route's open time dependence (T5.1's open item), not this change |
-    | `integration_recomp`, `integration_diff` | passed (997 s and 1,221 s) |
-    | `--recompiled all --stack-scrub` against `--replacements none --stack-scrub` | fast_route213: all 7,193 frames equal. dogenzaka_stage: the game object and the heap equal on all 25,475 frames, the game globals to frame 7,339, then M13-D6's MXCSR word `0x00265150` (T1's finding, `notes/2026-10-18-recomp-table-coverage.md` item 3) |
-    | `--ab recompiled` (every 64th call, scrubbed) | fast_route213: 342,185 comparisons of 736 functions, no difference, its hash log equal to the pristine run's. dogenzaka_stage: stops at `f_0015F6B0` call 2,368 on MXCSR (0x1FB2 against 0x1FA0, the same deviation); with 0x0015F600-0x0015F800 left out, 934,698 comparisons of 872 functions, then `f_0015F3F0` call 83,328 (frame 13,698) on the same flags, its hash log equal to the `--recompiled all` run's to there; with 0x0015F000-0x0015F800 left out, 2,635,585 comparisons of 930 functions to the route's end, no difference, its hash log equal to the `--recompiled all` run's on all 25,475 frames |
+    | `integration_recomp`, `integration_diff` (hybrid unchanged; no coverage of T5.3) | passed (997 s and 1,221 s) |
+    | `--recompiled all --stack-scrub` against `--replacements none --stack-scrub` (hybrid unchanged; no coverage of T5.3) | fast_route213: all 7,193 frames equal. dogenzaka_stage: the game object and the heap equal on all 25,475 frames, the game globals to frame 7,339, then M13-D6's MXCSR word `0x00265150` (T1's finding, `notes/2026-10-18-recomp-table-coverage.md` item 3) |
+    | `--ab recompiled` (every 64th call, scrubbed; hybrid unchanged, no coverage of T5.3) | fast_route213: 342,185 comparisons of 736 functions, no difference, its hash log equal to the pristine run's. dogenzaka_stage: stops at `f_0015F6B0` call 2,368 on MXCSR (0x1FB2 against 0x1FA0, the same deviation); with 0x0015F600-0x0015F800 left out, 934,698 comparisons of 872 functions, then `f_0015F3F0` call 83,328 (frame 13,698) on the same flags, its hash log equal to the `--recompiled all` run's to there; with 0x0015F000-0x0015F800 left out, 2,635,585 comparisons of 930 functions to the route's end, no difference, its hash log equal to the `--recompiled all` run's on all 25,475 frames (both stops: `notes/2026-10-18-recomp-table-coverage.md` item 3) |
     | Portable check | GCC, Clang, GCC with FMA, the scalar `Float4`, the ARMv7 compile, and the armv7-qemu step (Docker, `qemu-arm -cpu cortex-a9`): all pass |
     | Vita stage B (Release, FVL on, Razor off) | built; the SELF's SHA-256 `6df3e340179d9f5df0d378cc04f34db8a38190063d3d1b4c90546b47eb0936e6`, its ELF's `9361640cdceeae964e2f7e238949c49d96e7a20453e1db7c620937c46b99a607`, frozen outside the repository for the device A-B against 77060b1a's (`7da23e790a87add299e44bd667a98dbe2f1d79d606678b97929050a13cf6c9d9`) |
 
-    The hybrid host's runs check that it is unchanged: its macros, and so its translated calls, are format 6's.
+    The hybrid host's runs (`integration_recomp`, `integration_diff`, `--recompiled all`, `--ab recompiled`) show only
+    that the hybrid host is unchanged: its `JSRF_RC_CALL_INDIRECT` and `JSRF_RC_TAIL_INDIRECT` are still `call_guest`
+    and `tail_guest`, so they run none of T5.3's code and are no coverage of it. T5.3 is covered by the unit and
+    fixture tests (the fixtures also under qemu's Cortex-A9 in the armv7-qemu step), by `integration_native` and by
+    the native route runs on Windows and Linux. The ARMv7 code GCC 15.2 makes of it (the forced-inline sites, the
+    literal-pool loads, the Thumb MULS and LSRS of the hash) has run only in the fixtures, never on a game route, so
+    the device A-B also compares the frozen SELF's deterministic hash log with 77060b1a's SELF's on fast_route213 (or
+    dogenzaka_stage) before the change is kept.
 
 ### M18-D8: native hot paths, chosen by the profile (Task T6)
 

@@ -252,8 +252,15 @@ The harness (outside the repository, `C:/Users/jaylo/jsrf-wt/m18-t0a.out/harness
   - [x] Step 4: unit tests on both presets, `integration_native`, `integration_recomp`, `integration_diff`, the
     remaining routes by hand (fast_route213, save_game), `--recompiled all` and `--ab recompiled` on fast_route213 and
     the stage, the portable check, Linux GCC and Clang, the Vita build (the spec has the results).
-  - [ ] Step 5 (device): A-B against 77060b1a's SELF in the stage, heavy beside it (pass rule 3); talk and free roam
-    are below G3 and are reported only.
+  - [ ] Step 5 (device): first the exactness check the PC cannot make, since the hybrid host's runs do not reach
+    T5.3's code and the ARMv7 sites have run only in the fixtures: the frozen SELF
+    (`m18-dispatch.out/selfs/dispatch/`) writes a deterministic hash log of fast_route213 (or dogenzaka_stage) equal to
+    77060b1a's SELF's. Then the whole-tick A-B against 77060b1a's SELF in the stage, heavy beside it (pass rule 3),
+    after a reboot and with an ABA control. The decision rests on the game thread's ms a tick only, never on the
+    profile's `call_indirect` line, which falls once the hit is inlined into the callers whatever the tick does; M16's
+    dispatch cache halved that line with no frame-rate gain (spec M18-D7's T5.3 caveats). Talk and free roam are below
+    G3 and are reported only. If the text costs more than the lookups save, try the spec's remedies (an out-of-line
+    table-jump default, format 8; a MOVW/MOVT multiplier; 2^14 buckets) before dropping the item.
 
 ### Task T6: decompiles and native hot paths by ranking (M18-D8)
 
