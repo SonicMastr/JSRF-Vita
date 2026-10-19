@@ -10,15 +10,31 @@
 #include <cstdlib>
 
 #include "device.h"
+#include "kernel_log.h"
 
 namespace xd3d8::detail {
 
-void Recorder::set_mode(RecorderMode mode, size_t ring_bytes) {
+Recorder::~Recorder() {
+    // The thread runs what was published; the device's teardown (destroy_device) has drained already.
+    if (thread_) {
+        thread_->channel().wait_until_empty();
+        thread_.reset();
+    }
+}
+
+void Recorder::set_mode(RecorderMode mode, size_t ring_bytes, const RecorderThreadConfig& thread_config) {
     drain();
+    if (thread_) {
+        thread_.reset();
+        back_.set_log(kernel_log());
+        back_.set_messages(nullptr);
+    }
     mode_ = mode;
     ring_.reset();
-    if (mode != RecorderMode::Inline) ring_ = std::make_unique<PacketRing>(ring_bytes);
+    if (mode == RecorderMode::Deferred) ring_ = std::make_unique<PacketRing>(ring_bytes);
+    if (mode == RecorderMode::Thread) thread_ = std::make_unique<RecorderThread>(back_, ring_bytes, thread_config);
     previous_present_end_ = 0;
+    since_check_point_ = 0;
 }
 
 uint64_t Recorder::now_ns() {
@@ -38,13 +54,53 @@ bool Recorder::run_one() {
     return true;
 }
 
+void Recorder::wait_for_room(size_t bytes) {
+    thread_->channel().wait_for_room(bytes);
+    deliver_messages();
+}
+
+void Recorder::wait_until_empty() {
+    thread_->channel().wait_until_empty();
+    deliver_messages();
+}
+
+void Recorder::wait_until_released(uint64_t position) {
+    thread_->channel().wait_until_released(position);
+    deliver_messages();
+}
+
 void Recorder::drain() {
+    if (thread_) {
+        wait_until_empty();
+        return;
+    }
     if (!ring_) return;
     while (run_one()) {}
 }
 
+void Recorder::deliver_messages() {
+    if (!thread_) return;
+    // On the front's thread: the kernel's warned set still removes duplicates, and its lock and the log's mutex are
+    // taken here, never by the recorder (spec M18-D4.1 "Logging"). Retired shaders are freed by drain itself.
+    thread_->messages().drain([](const BackMessages::Message& m) {
+        if (m.kind == BackMessages::Message::Kind::Warn) xkrnl::warn_once(m.function, m.value, m.text);
+        else if (m.kind == BackMessages::Message::Kind::Info) xkrnl::log(xkrnl::LogLevel::Info, "%s", m.text);
+    });
+}
+
 void Recorder::before_present() {
     if (mode_ == RecorderMode::Inline) return;
+    if (mode_ == RecorderMode::Thread) {
+        // Frame N-1's packets, through its Present, have run by the end of this wait: the recorder is never more than
+        // one frame behind, and this is the only wait a Swap has (spec M18-D4.3).
+        deliver_messages();
+        if (thread_->channel().handshake().progress() >= previous_present_end_) return;
+        const uint64_t start = now_ns();
+        wait_until_released(previous_present_end_);
+        ++counts_.lag_waits;
+        counts_.lag_ns += now_ns() - start;
+        return;
+    }
     // Deferred: frame N-1's packets, through its Present, run now, during Swap N; frame N's stay in the ring until
     // Swap N+1. The back is never more than one frame behind.
     if (ring_->consumed() >= previous_present_end_) return;
@@ -56,7 +112,12 @@ void Recorder::before_present() {
 
 void Recorder::after_present() {
     if (mode_ == RecorderMode::Inline) return;
-    previous_present_end_ = ring_->produced();
+    // Thread: the byte position right after Present N, which is a check point, so it is published already.
+    previous_present_end_ = thread_ ? thread_->channel().ring().write_position() : ring_->produced();
+}
+
+Handshake::Counters Recorder::handshake_counts() const {
+    return thread_ ? thread_->channel().handshake().counters() : Handshake::Counters{};
 }
 
 void Recorder::publish_counts() {
@@ -97,28 +158,30 @@ double ms(uint64_t ns) { return double(ns) / 1e6; }
 
 std::string format_recorder_line(const Device& d) {
     const Recorder::Counts c = d.recorder.published_counts();
+    const Handshake::Counters h = d.recorder.handshake_counts();
     const rhi::VertexDrawDataPool::Stats pool = vertex_draw_pool().stats();
     char line[512];
     std::snprintf(line, sizeof line,
-                  "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points 0, waits: room %" PRIu64
-                  " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64 " (%.2f ms); boosts 0 (0.00 ms), timeout "
-                  "wakes 0, log drops 0, back block peak 0, scratch peak %zu, vertex pool peak %zu/%zu",
+                  "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points %" PRIu64
+                  ", waits: room %" PRIu64 " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64
+                  " (%.2f ms); boosts 0 (0.00 ms), timeout wakes %" PRIu64 ", log drops %" PRIu64
+                  ", back block peak 0, scratch peak %zu, vertex pool peak %zu/%zu",
                   mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets,
-                  double(c.bytes) / (1024.0 * 1024.0), c.room_waits, ms(c.room_ns), c.oversize, ms(c.oversize_ns),
-                  c.lag_waits, ms(c.lag_ns),
+                  double(c.bytes) / (1024.0 * 1024.0), h.check_points, c.room_waits, ms(c.room_ns), c.oversize,
+                  ms(c.oversize_ns), c.lag_waits, ms(c.lag_ns), h.timeout_wakes, d.recorder.log_drops(),
                   d.back_recorder.scratch_peak(), pool.peak[0], pool.peak[1]);
     return line;
 }
 
 std::string format_recorder_faults_line(const Device& d) {
     char line[256];
-    // T2's form: the vertex pool's fallbacks are the back's one counted heap allocation; the scratch's growths and the
-    // block's misses are counted from plan Task T4.3, and lost wakes once there is a thread to wake (T4.1).
+    // The vertex pool's fallbacks are the back's one counted heap allocation until plan Task T4.3 counts the scratch's
+    // growths and the block's misses. Lost wakes: the handshake's (thread mode; 0 in the others).
     const uint64_t pool = d.recorder.pool_fallbacks_after_frame_600();
     std::snprintf(line, sizeof line,
-                  "d3d recorder faults: lost wakes 0, foreign entries %" PRIu64 ", back heap allocations after frame "
-                  "600 %" PRIu64 " (pool %" PRIu64 ", scratch 0, block 0)",
-                  foreign_entries(), pool, pool);
+                  "d3d recorder faults: lost wakes %" PRIu64 ", foreign entries %" PRIu64
+                  ", back heap allocations after frame 600 %" PRIu64 " (pool %" PRIu64 ", scratch 0, block 0)",
+                  d.recorder.handshake_counts().lost_wakes, foreign_entries(), pool, pool);
     return line;
 }
 

@@ -172,7 +172,7 @@ const char* const kUsage =
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
-    "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred (deferred needs --deterministic)]\n"
+    "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred|thread (deferred needs --deterministic)]\n"
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)]\n"
     "            [--thread-layout default|m18 (PS Vita only) [--game-cpu 0|1 (needs --thread-layout m18)]]\n"
     "       jsrf --check-layout\n";
@@ -397,11 +397,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         if (a == "--d3d-recorder") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
             if (value == "inline") {
-                o.d3d_recorder_deferred = false;
+                o.d3d_recorder = D3dRecorder::Inline;
             } else if (value == "deferred") {
-                o.d3d_recorder_deferred = true;
+                o.d3d_recorder = D3dRecorder::Deferred;
+            } else if (value == "thread") {
+                o.d3d_recorder = D3dRecorder::Thread;
             } else {
-                err = "--d3d-recorder needs inline or deferred";
+                err = "--d3d-recorder needs inline, deferred or thread";
                 return std::nullopt;
             }
             continue;
@@ -742,7 +744,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--game-cpu needs --thread-layout m18";
         return std::nullopt;
     }
-    if (o.d3d_recorder_deferred && !o.deterministic) {
+    // Spec M18-D4.5: the Vita does not time-slice equal priorities, and at the default layout CRI's ADX server runs at
+    // 191, the recorder's own priority; under m18 the ADX server's LOW is 180.
+    if (o.d3d_recorder == D3dRecorder::Thread && gxm_available && o.thread_layout != ThreadLayout::M18) {
+        err = "--d3d-recorder thread needs --thread-layout m18 on the PS Vita";
+        return std::nullopt;
+    }
+    if (o.d3d_recorder == D3dRecorder::Deferred && !o.deterministic) {
         err = "--d3d-recorder deferred needs --deterministic";
         return std::nullopt;
     }

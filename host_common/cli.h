@@ -41,6 +41,9 @@ struct RenderStall {
     uint32_t milliseconds = 0;
 };
 
+// --d3d-recorder's three modes (xd3d8::RecorderMode, spec M18-D4.5).
+enum class D3dRecorder { Inline, Deferred, Thread };
+
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
     bool check_layout = false;
@@ -143,10 +146,11 @@ struct Options {
     bool d3d_discard = false;
     // --scene-windows <windows>: the scene signature per window (host_common/scene_signature.h); any mode, both hosts.
     std::vector<MeasureWindow> scene_windows;
-    // --d3d-recorder inline|deferred (spec M18-D4.5): how xd3d8's recorder runs its back. `deferred` (deterministic runs
-    // only) runs frame N's packets during Swap N+1, the identity check of the packets' immutability. `thread` is plan
-    // Task T4.1's.
-    bool d3d_recorder_deferred = false;
+    // --d3d-recorder inline|deferred|thread (spec M18-D4.5): how xd3d8's recorder runs its back. `deferred`
+    // (deterministic runs only) runs frame N's packets during Swap N+1, the identity check of the packets'
+    // immutability; `thread` runs them on the recorder thread while the game goes on (on the Vita only with
+    // --thread-layout m18).
+    D3dRecorder d3d_recorder = D3dRecorder::Inline;
     // --d3d-ring <KiB>: the packet ring's size, a power of two from 64 to 16384; 0 when not given (the platform's
     // default: 256 on the PS Vita, 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;

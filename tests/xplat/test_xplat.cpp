@@ -492,3 +492,26 @@ TEST_CASE("xplat_thread_stack_range gives a range with the caller's stack in it"
     CHECK(seen.local >= seen.low);
     CHECK(seen.local < seen.high);
 }
+
+// Spec M18-D4.6: the recorder's handshake sleeps on counting semaphores, which take no lock the other thread could hold.
+TEST_CASE("xplat semaphores count posts, wake a waiter on another thread and time out") {
+    xplat_semaphore* s = xplat_semaphore_create(0);
+    REQUIRE(s);
+    CHECK(xplat_semaphore_wait_timeout_ns(s, 1'000'000) == 0);   // nothing posted: the timeout
+    xplat_semaphore_post(s);
+    xplat_semaphore_post(s);
+    CHECK(xplat_semaphore_wait_timeout_ns(s, 0) == 1);           // two posts while nobody waited: two takes
+    CHECK(xplat_semaphore_wait_timeout_ns(s, 0) == 1);
+    CHECK(xplat_semaphore_wait_timeout_ns(s, 1'000'000) == 0);
+    xplat_thread* poster = xplat_thread_create(
+        [](void* arg) {
+            xplat_sleep_ns(20'000'000);
+            xplat_semaphore_post(static_cast<xplat_semaphore*>(arg));
+            return 0;
+        },
+        s, 0, "semaphore poster");
+    REQUIRE(poster);
+    CHECK(xplat_semaphore_wait_timeout_ns(s, 5'000'000'000ull) == 1);
+    xplat_thread_join(poster);
+    xplat_semaphore_destroy(s);
+}

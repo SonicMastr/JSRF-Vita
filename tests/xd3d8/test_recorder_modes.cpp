@@ -24,11 +24,14 @@ namespace {
 
 // Each finished frame, serialized as --record-frames writes it (host_common/frame_record.h): equal bytes are equal
 // frame lists, the textures and vertices included.
+// In `thread` mode the recorder thread finishes the frames, so this runs there: a CHECK (doctest's assertions may be
+// used from other threads; a REQUIRE's throw may not), and the test reads g_frames only after a wait or a join orders
+// it after the thread's writes.
 std::vector<std::vector<uint8_t>> g_frames;
 void capture_frame(const rhi::FrameList& frame) {
     std::string err;
     g_frames.push_back(host::serialize_frame_alone(frame, err));
-    REQUIRE_MESSAGE(err.empty(), err);
+    CHECK_MESSAGE(err.empty(), err);
 }
 
 // The mode for the next CreateDevice, and frame capture, for one test; inline again afterwards.
@@ -235,6 +238,15 @@ TEST_CASE("M18-D4.3: a sequence of every packet type gives the same frame lists 
     CHECK(frames_of(RecorderMode::Deferred, 64u << 10, run_every_packet_type) == inline_frames);
 }
 
+TEST_CASE("M18-D4.5: thread mode gives the same frame lists as inline mode, the 64 KiB ring's room waits included") {
+    const auto inline_frames = frames_of(RecorderMode::Inline, 0, run_every_packet_type);
+    REQUIRE(inline_frames.size() == 4);
+    for (int round = 0; round < 3; ++round) {   // the thread's timing differs every run; the frames must not
+        CHECK(frames_of(RecorderMode::Thread, 1u << 20, run_every_packet_type) == inline_frames);
+        CHECK(frames_of(RecorderMode::Thread, 64u << 10, run_every_packet_type) == inline_frames);
+    }
+}
+
 TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and stop_recorder runs the rest") {
     ModeScope scope(RecorderMode::Deferred, 1u << 20);
     D3dFixture f;
@@ -277,9 +289,9 @@ TEST_CASE("M18-D10: the recorder's counts are the front's own, published to othe
 TEST_CASE("M18-D4.4: in deferred mode a deleted vertex shader's state lives until its retire packet has run") {
     // Frame N's draw packets name the shader's state, and DeleteVertexShader in frame N retires it through the ring:
     // the back must still find it when it runs frame N during Swap N+1, so it is freed only then (spec M18-D4.4, D4.9).
-    // If DeleteVertexShader freed it at once, the deferred back would read freed memory, which could still hold the same
-    // bytes; so this counts the states' destructions instead of comparing frames.
-    for (const RecorderMode mode : {RecorderMode::Inline, RecorderMode::Deferred}) {
+    // If DeleteVertexShader freed it at once, the deferred back would read freed memory, which could still hold the
+    // same bytes; so this counts the states' destructions instead of comparing frames.
+    for (const RecorderMode mode : {RecorderMode::Inline, RecorderMode::Deferred, RecorderMode::Thread}) {
         INFO(int(mode));
         ModeScope scope(mode, 1u << 20);
         D3dFixture f;
@@ -298,46 +310,52 @@ TEST_CASE("M18-D4.4: in deferred mode a deleted vertex shader's state lives unti
             continue;
         }
         CHECK(detail::VertexShaderState::destroyed() == destroyed);
-        D3DDevice_Swap(0);   // frame 1's packets, the retire packet among them, wait in the ring
+        // Deferred: frame 1's packets, the retire packet among them, wait in the ring. Thread: the retire packet is
+        // published with Swap 1's Present, and the thread hands the state back to the front, which frees it at a
+        // later Swap or wait: not before Swap 1 returns.
+        D3DDevice_Swap(0);
         CHECK(detail::VertexShaderState::destroyed() == destroyed);
         draw_colored(5, 0xFFFFFFFF, 0);
-        D3DDevice_Swap(0);   // runs frame 1: the draw, then the retire
+        D3DDevice_Swap(0);   // frame 1 has run by now: the draw, then the retire
         CHECK(detail::VertexShaderState::destroyed() == destroyed + 1);
-        CHECK(g_frames.size() == 1);
+        CHECK(g_frames.size() >= 1);
     }
 }
 
 TEST_CASE("M18-D4.6: the faults line counts heap allocations from the frame 600 the back produced, whatever its lag") {
-    // Spec M18-D0 rule 5 holds the back's heap allocations after frame 600 to 0. The back is a frame behind the front in
-    // deferred mode (and up to one in thread mode), so a baseline taken at the front's Swap 600 would count the
+    // Spec M18-D0 rule 5 holds the back's heap allocations after frame 600 to 0. The back is a frame behind the front
+    // in deferred mode (and up to one in thread mode), so a baseline taken at the front's Swap 600 would count the
     // fallbacks of the back's frames 599 and 600 as later ones. The back takes it when it produces frame 600.
-    ModeScope scope(RecorderMode::Deferred, 8u << 20);
-    D3dFixture f;
-    D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
-    p.FullScreen_PresentationInterval = kPresentIntervalImmediate;   // no vblank wait: 600 frames at once
-    xmem::GuestAddr device = 0;
-    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
-    set_gpu_vertex_recording(true);
-    const DWORD shader = create_vs144_like_shader();
-    const ShaderVertex sv[3] = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}},
-                                {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
-    // More NV2A draws than either of the vertex pool's classes holds (320 and 1,216 slots), so a frame of them makes
-    // the back fall back to the heap.
-    auto heavy_frame = [&] {
-        D3DDevice_SetVertexShader(shader);
-        for (int i = 0; i < 1300; ++i) D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+    for (const RecorderMode mode : {RecorderMode::Deferred, RecorderMode::Thread}) {
+        INFO(int(mode));
+        ModeScope scope(mode, 8u << 20);
+        D3dFixture f;
+        D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
+        p.FullScreen_PresentationInterval = kPresentIntervalImmediate;   // no vblank wait: 600 frames at once
+        xmem::GuestAddr device = 0;
+        REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
+        set_gpu_vertex_recording(true);
+        const DWORD shader = create_vs144_like_shader();
+        const ShaderVertex sv[3] = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}},
+                                    {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
+        // More NV2A draws than either of the vertex pool's classes holds (320 and 1,216 slots), so a frame of them
+        // makes the back fall back to the heap.
+        auto heavy_frame = [&] {
+            D3DDevice_SetVertexShader(shader);
+            for (int i = 0; i < 1300; ++i) D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+            D3DDevice_Swap(0);
+        };
+        for (int frame = 1; frame < 600; ++frame) D3DDevice_Swap(0);
+        const detail::Recorder& recorder = detail::device().recorder;
+        const uint64_t before = detail::vertex_draw_pool().stats().heap_fallbacks;
+        heavy_frame();        // frame 600; at its Swap the back produces frame 599
+        D3DDevice_Swap(0);    // frame 601; the back produces frame 600, its fallbacks among them
+        REQUIRE(detail::vertex_draw_pool().stats().heap_fallbacks > before);   // the premise
+        CHECK(recorder.pool_fallbacks_after_frame_600() == 0);
+        heavy_frame();        // frame 602, which the back has produced by the end of Swap 603
         D3DDevice_Swap(0);
-    };
-    for (int frame = 1; frame < 600; ++frame) D3DDevice_Swap(0);
-    const detail::Recorder& recorder = detail::device().recorder;
-    const uint64_t before = detail::vertex_draw_pool().stats().heap_fallbacks;
-    heavy_frame();        // frame 600; at its Swap the back produces frame 599
-    D3DDevice_Swap(0);    // frame 601; the back produces frame 600, its fallbacks among them
-    REQUIRE(detail::vertex_draw_pool().stats().heap_fallbacks > before);   // the premise
-    CHECK(recorder.pool_fallbacks_after_frame_600() == 0);
-    heavy_frame();        // frame 602, which the back produces at Swap 603
-    D3DDevice_Swap(0);
-    CHECK(recorder.pool_fallbacks_after_frame_600() > 0);
+        CHECK(recorder.pool_fallbacks_after_frame_600() > 0);
+    }
 }
 
 TEST_CASE("M18-D4.3: stop_recorder off the front's thread only logs: it runs no packet the front still produces") {
@@ -385,14 +403,17 @@ TEST_CASE("M18-D4.2: a full 64 KiB ring runs the back at room waits, and a packe
                                  sizeof(ColorVertex));
         D3DDevice_Swap(0);
         const detail::Recorder::Counts& counts = detail::device().recorder.counts();
-        if (detail::device().recorder.mode() == RecorderMode::Deferred) {
-            CHECK(counts.room_waits > 0);
+        if (detail::device().recorder.mode() != RecorderMode::Inline) {
             CHECK(counts.oversize == 1);
+            if (detail::device().recorder.mode() == RecorderMode::Deferred) CHECK(counts.room_waits > 0);
         }
     };
     const auto inline_frames = frames_of(RecorderMode::Inline, 0, many_draws);
     REQUIRE(inline_frames.size() == 2);
     CHECK(frames_of(RecorderMode::Deferred, 64u << 10, many_draws) == inline_frames);
+    // Thread mode waits for room only when the recorder thread falls behind, which depends on timing; the frames do
+    // not.
+    CHECK(frames_of(RecorderMode::Thread, 64u << 10, many_draws) == inline_frames);
 }
 
 TEST_CASE("M18-D4.3: PLANTED: a snapshot packet that keeps a pointer into the shadows makes deferred differ") {

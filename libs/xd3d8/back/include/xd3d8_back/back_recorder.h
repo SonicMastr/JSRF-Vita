@@ -40,6 +40,9 @@ public:
     BackRecorder& operator=(const BackRecorder&) = delete;
 
     const BackLog& log() const { return log_; }
+    // `thread` mode: the back logs through its message ring (BackMessages::log) instead of the kernel (spec M18-D4.1);
+    // back to the front's kernel log when the thread goes. Set while no packet runs.
+    void set_log(const BackLog& log) { log_ = log; }
     BackState& state() { return state_; }
     const BackState& state() const { return state_; }
 

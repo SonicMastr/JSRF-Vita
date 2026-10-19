@@ -182,6 +182,16 @@ void xplat_cond_signal(xplat_cond* c);
 void xplat_cond_broadcast(xplat_cond* c);
 void xplat_cond_destroy(xplat_cond* c);
 
+/* Counting semaphores (spec M18-D4.6: the recorder thread's handshake). Unlike a mutex and condition variable, posting
+ * and waiting take no lock the other thread could hold while preempted: the PS Vita's are kernel semaphores (SDL's
+ * sceKernelCreateSema), Windows' Win32 semaphores, POSIX's sem_t. NULL on failure. */
+typedef struct xplat_semaphore xplat_semaphore;
+xplat_semaphore* xplat_semaphore_create(uint32_t initial_count);
+void xplat_semaphore_post(xplat_semaphore* s);
+/* 1 if a post was taken, 0 on timeout. The timeout is rounded up to whole milliseconds, as condition waits are. */
+int xplat_semaphore_wait_timeout_ns(xplat_semaphore* s, uint64_t ns);
+void xplat_semaphore_destroy(xplat_semaphore* s);
+
 /* ---- Time --------------------------------------------------------------------------------------------- */
 
 /* Nanoseconds from an arbitrary start; never goes backwards. */

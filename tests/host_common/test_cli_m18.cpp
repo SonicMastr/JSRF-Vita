@@ -167,28 +167,53 @@ TEST_CASE("M18-D10: --frame-digest-log takes a file in a folder that exists, on 
     CHECK(o->frame_digest_log == std::filesystem::path(file));
 }
 
-TEST_CASE("M18-D4.5: --d3d-recorder takes inline or deferred, and deferred needs --deterministic") {
+TEST_CASE("M18-D4.5: --d3d-recorder takes inline, deferred or thread; deferred needs --deterministic") {
     std::string err;
     for (const bool vita : {false, true}) {
         auto o = parse({"jsrf", "--xbe", "d.xbe"}, vita, err);
         REQUIRE_MESSAGE(o, err);
-        CHECK_FALSE(o->d3d_recorder_deferred);   // inline, today's behaviour, by default
+        CHECK(o->d3d_recorder == host::D3dRecorder::Inline);   // today's behaviour, by default (until T4's device A-B)
         o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "inline"}, vita, err);
         REQUIRE_MESSAGE(o, err);
-        CHECK_FALSE(o->d3d_recorder_deferred);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Inline);
         o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--d3d-recorder", "deferred"}, vita, err);
         REQUIRE_MESSAGE(o, err);
-        CHECK(o->d3d_recorder_deferred);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Deferred);
         CHECK(o->hybrid_only_options.empty());   // both hosts
         CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "deferred"}, vita, err));
         CHECK(err == "--d3d-recorder deferred needs --deterministic");
-        for (const char* bad : {"thread", "", "Inline"}) {
+        for (const char* bad : {"threads", "", "Inline"}) {
             CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", bad}, vita, err));
-            CHECK(err == "--d3d-recorder needs inline or deferred");
+            CHECK(err == "--d3d-recorder needs inline, deferred or thread");
         }
         CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder"}, vita, err));
-        CHECK(err == "--d3d-recorder needs inline or deferred");
+        CHECK(err == "--d3d-recorder needs inline, deferred or thread");
     }
+}
+
+TEST_CASE("M18-D4.5: --d3d-recorder thread runs anywhere on a desktop, and on the Vita needs --thread-layout m18") {
+    std::string err;
+    // A desktop: in any mode, deterministic included (the recorder needs no run token).
+    for (const bool deterministic : {false, true}) {
+        std::vector<std::string> args = {"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread"};
+        if (deterministic) args.push_back("--deterministic");
+        auto o = parse(args, false, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+    }
+    // The Vita does not time-slice equal priorities, and at the default layout CRI's ADX server runs at 191, the
+    // recorder's (spec M18-D4.5).
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread"}, true, err));
+    CHECK(err == "--d3d-recorder thread needs --thread-layout m18 on the PS Vita");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread", "--thread-layout", "default"}, true, err));
+    CHECK(err == "--d3d-recorder thread needs --thread-layout m18 on the PS Vita");
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-recorder", "thread", "--thread-layout", "m18"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
+    const ConfigFile cfg("--xbe d.xbe\n--thread-layout m18\n--d3d-recorder thread\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_recorder == host::D3dRecorder::Thread);
 }
 
 TEST_CASE("M18-D10: --d3d-ring takes a power of two from 64 to 16384 KiB") {

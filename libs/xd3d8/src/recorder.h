@@ -7,7 +7,10 @@
 //     views staged, and the back runs them on the front's thread only when a wait needs it (D4.3): at a full ring, for a
 //     packet over half the ring, at Swap N+1 for frame N's packets (the one-frame lag), and at teardown. That is the
 //     latest moment D4.3 allows, so a packet that is not self-contained changes the frame lists.
-// `thread` mode (the recorder thread) is plan Task T4's.
+//   - `thread`: packets are copied into the ring as in `deferred`, and the recorder thread runs them as they become
+//     visible (recorder_thread.h). The front publishes at check points: every draw and Immediate packet, every Present,
+//     every wait and the 32nd packet since the last (spec M18-D4.6). It waits for the back only when the ring is full,
+//     for a packet over half the ring, and at Swap N+1 until the back has run Present N.
 #include <xd3d8_back/back_recorder.h>
 #include <xd3d8_back/packets.h>
 
@@ -20,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "recorder_thread.h"
 #include "texture_cache.h"
 #include "xd3d8/xd3d8.h"
 
@@ -30,11 +34,14 @@ struct Device;
 class Recorder : public TextureSink {
 public:
     explicit Recorder(BackRecorder& back) : back_(back) {}
+    // Stops the recorder thread, if there is one, after it has run everything the front published.
+    ~Recorder();
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;
 
-    // Before the first packet (CreateDevice): the mode and, for `deferred`, the ring's size in bytes.
-    void set_mode(RecorderMode mode, size_t ring_bytes);
+    // Before the first packet (CreateDevice): the mode and, for `deferred` and `thread`, the ring's size in bytes.
+    // `thread` starts the recorder thread with `thread_config`'s placement.
+    void set_mode(RecorderMode mode, size_t ring_bytes, const RecorderThreadConfig& thread_config = {});
     RecorderMode mode() const { return mode_; }
 
     // Hands one packet to the back. It is taken by reference: inline mode runs it where it is, and staging copies it
@@ -48,6 +55,10 @@ public:
         counts_.bytes += bytes;
         if (mode_ == RecorderMode::Inline) {
             back_.run(packet);
+            return;
+        }
+        if (mode_ == RecorderMode::Thread) {
+            stage_threaded(std::forward<P>(packet), bytes, Body::kType);
             return;
         }
         if constexpr (std::is_same_v<Body, SnapshotPacket>) {
@@ -69,8 +80,12 @@ public:
     // last packet of the previous frame. Then notes where Present N will be in the ring. Nothing in `inline` mode.
     void before_present();
     void after_present();
-    // Runs every packet sent so far (teardown, destroy_device, the tests). Nothing pending in `inline` mode.
+    // Runs (deferred) or waits for (thread) every packet sent so far: teardown, destroy_device, the tests. Nothing is
+    // pending in `inline` mode.
     void drain();
+    // `thread` mode: hands the back's messages to the kernel's log on this thread and frees the vertex shaders the
+    // back retired (spec M18-D4.1, D4.4). At every Swap and every wait; nothing in the other modes.
+    void deliver_messages();
 
     // TextureSink: the texture bookkeeping's commands, as texture packets (spec M18-D4.2).
     void create(rhi::TextureId id, const rhi::TextureDesc& desc) override;
@@ -93,14 +108,21 @@ public:
     // The counts as of the last publish_counts. Any thread. Each field is its own relaxed atomic, so a reader may see
     // two publications' fields together, which a log line once a Swap absorbs.
     Counts published_counts() const;
-    size_t ring_bytes() const { return ring_ ? ring_->capacity() : 0; }
+    size_t ring_bytes() const { return ring() ? ring()->capacity() : 0; }
     // Packets sent so far (the front's thread).
     uint64_t packets_sent() const { return counts_.packets; }
     // Packets the back has run from the ring, and packets staged that it has not run yet (0 in `inline` mode).
-    uint64_t ring_consumed() const { return ring_ ? ring_->consumed() : 0; }
-    uint64_t ring_pending() const { return ring_ ? ring_->produced() - ring_->consumed() : 0; }
+    uint64_t ring_consumed() const { return ring() ? ring()->consumed() : 0; }
+    uint64_t ring_pending() const { return ring() ? ring()->produced() - ring()->consumed() : 0; }
+    // `thread` mode: the handshake's counts (check points, waits, timeout and lost wakes) and the message ring's drops;
+    // zeros in the other modes. Any thread.
+    Handshake::Counters handshake_counts() const;
+    uint64_t log_drops() const { return thread_ ? thread_->messages().drops() : 0; }
 
 private:
+    const PacketRing* ring() const { return thread_ ? &thread_->channel().ring() : ring_.get(); }
+
+    // ---- deferred ----
     // Copies a packet of `bytes` (staged_bytes) into the ring, running the back first when it needs room; a packet over
     // half the ring runs as `inline` mode runs it, after the ring is empty.
     template <typename P>
@@ -142,16 +164,63 @@ private:
         }
         ring_->publish();
     }
-    [[noreturn]] static void staging_failed();
     // Runs the oldest packet in the ring on this thread; false when there is none.
     bool run_one();
+
+    // ---- thread ----
+    // The same for `thread` mode: the waits wait for the recorder thread instead of running the back here, except for
+    // a packet over half the ring, which runs here once the thread has emptied the ring (as inline mode runs it).
+    template <typename P>
+    void stage_threaded(P&& packet, size_t bytes, PacketType type) {
+        RingChannel& channel = thread_->channel();
+        PacketRing& ring = channel.ring();
+        if (!ring.fits_ever(bytes)) {
+            const uint64_t start = now_ns();
+            wait_until_empty();
+            ++counts_.oversize;
+            counts_.oversize_ns += now_ns() - start;
+            // The thread is idle with nothing to run: the next publication orders this run before its next packet.
+            back_.run(packet);
+            return;
+        }
+        if (!stage_packet(ring, std::forward<P>(packet))) {
+            // Room (spec M18-D4.2): a quarter of the ring, or the packet's bytes if more.
+            const uint64_t start = now_ns();
+            wait_for_room(std::max(ring.capacity() / 4, bytes));
+            ++counts_.room_waits;
+            counts_.room_ns += now_ns() - start;
+            if (!stage_packet(ring, std::forward<P>(packet))) {
+                // The free bytes were split by the ring's end: once it is empty, a packet within half of it fits.
+                wait_until_empty();
+                if (!stage_packet(ring, std::forward<P>(packet))) staging_failed();
+            }
+        }
+        // Spec M18-D4.6's check points: every draw and Immediate packet and every Present (Swap), and the 32nd packet
+        // since the last; a packet between them is written and not yet published.
+        const bool check_point = type == PacketType::Draw || type == PacketType::Immediate ||
+                                 type == PacketType::Present || ++since_check_point_ >= kCheckPointPackets;
+        if (check_point) {
+            channel.check_point();
+            since_check_point_ = 0;
+        }
+    }
+    // The front's waits in `thread` mode, each with the back's messages delivered after it.
+    void wait_for_room(size_t bytes);
+    void wait_until_empty();
+    void wait_until_released(uint64_t position);
+
+    [[noreturn]] static void staging_failed();
     static uint64_t now_ns();
+
+    static constexpr uint32_t kCheckPointPackets = 32;
 
     BackRecorder& back_;
     RecorderMode mode_ = RecorderMode::Inline;
-    std::unique_ptr<PacketRing> ring_;
-    // The ring's packet count right after the previous frame's Present was staged (the lag's target), and after this
-    // frame's (the next one's).
+    std::unique_ptr<PacketRing> ring_;              // deferred
+    std::unique_ptr<RecorderThread> thread_;        // thread: the ring is its channel's
+    uint32_t since_check_point_ = 0;
+    // Where the ring stood right after the previous frame's Present was staged (the lag's target): a packet count in
+    // `deferred` mode, a byte position in `thread` mode.
     uint64_t previous_present_end_ = 0;
     Counts counts_;
     // The last publish_counts's copy, field by field (Counts' order).
@@ -159,7 +228,7 @@ private:
     bool planted_unstaged_snapshots_ = false;
 };
 
-// The `d3d recorder:` and `d3d recorder faults:` lines (spec M18-D10), in their T2 form: the thread's counts read 0.
+// The `d3d recorder:` and `d3d recorder faults:` lines (spec M18-D10).
 std::string format_recorder_line(const Device& d);
 std::string format_recorder_faults_line(const Device& d);
 // Logs both (every 600 frames at Swap, and at exit through stop_recorder).

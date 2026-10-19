@@ -6,6 +6,7 @@
 #include <xkrnl/callconv.h>
 #include <xkrnl/xdk_replacement.h>
 #include <xmem/guest.h>
+#include <xplat/xplat.h>
 
 #include <vector>
 
@@ -54,9 +55,22 @@ void set_frame_finished(FrameFinished finished);
 //   Deferred: copied into a ring of `ring_bytes` (a power of two) and run on the calling thread only when a wait needs
 //             it: frame N's packets during Swap N+1, or earlier when the ring is full. Deterministic runs only (the
 //             identity runs and the tests).
-//   Thread:   the recorder thread (plan Task T4).
+//   Thread:   copied into the ring as in Deferred, and run by the recorder thread as they arrive, while the game
+//             thread goes on; a Swap waits only until the previous frame's Present has run (spec M18-D4.3, D4.6).
 // Set before CreateDevice, which applies it.
 enum class RecorderMode { Inline, Deferred, Thread };
+// Spec M18-D4.5, D4.6: the recorder thread's placement in Thread mode. `placement` is its own, the lowest (191 on the
+// Vita); `boosted` its level while the front waits on it or it holds the FrameQueue's lock (128). With `may_spin` the
+// thread spins up to 50 us for its next packet before it sleeps (only with --thread-layout m18, where nothing else runs
+// at its priority). Every sleep of the handshake is limited to `timeout_us` (spec M18-D4.6: 1 ms).
+struct RecorderThreadConfig {
+    xplat_placement placement{0, 0, XPLAT_PRIORITY_LOW};
+    xplat_placement boosted{0, 0, XPLAT_PRIORITY_NORMAL};
+    bool may_spin = false;
+    uint32_t timeout_us = 1000;
+};
+// Set before CreateDevice, which starts the thread in Thread mode.
+void set_recorder_thread(const RecorderThreadConfig& config);
 // Spec M18-D4.1: what each replacement row does, checked by driving every row (tests/xd3d8/test_row_classes.cpp).
 //   FrontOnly:      front state only; no path through the call sends a packet.
 //   FrontAndPacket: front state, and on some path one or more packets for the back.

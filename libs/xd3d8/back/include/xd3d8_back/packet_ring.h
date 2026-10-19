@@ -69,6 +69,8 @@ public:
     size_t free_bytes() const;
     // Packets committed so far (the next packet's sequence number), and committed bytes not yet published.
     uint64_t produced() const { return produced_; }
+    // Bytes committed so far: where the next packet starts (the producer's own). Positions only grow.
+    uint64_t write_position() const { return write_; }
     bool unpublished() const { return write_ != published_.load(std::memory_order_relaxed); }
 
     // ---- The consumer ----
@@ -82,6 +84,8 @@ public:
     void release();
     // Packets released so far.
     uint64_t consumed() const { return consumed_.load(std::memory_order_acquire); }
+    // Bytes released so far, padding included: the consumer's position. Any thread.
+    uint64_t read_position() const { return read_.load(std::memory_order_acquire); }
 
     // Any thread: whether every published packet has been released.
     bool empty() const {
