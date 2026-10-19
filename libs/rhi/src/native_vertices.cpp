@@ -377,8 +377,11 @@ bool native_vertex_bindings_supported(const FrameList& frame, const DrawCall& dr
     // 6 KiB constant range table only for programs that propagate intervals;
     // unbound registers still start at zero for relative reads (M16 domain).
     xshader::VertexConstantRanges constants{};
-    for (size_t binding = 0; binding < draw.vertex_data->constants().size(); ++binding) {
-        const auto& constant = draw.vertex_data->constants()[binding];
+    // The rows are a view into the draw's data, named first: GCC 13's -Wdangling-reference cannot tell that a
+    // reference into the view's rows outlives the view object constants() returns.
+    const ConstantRows bound_rows = draw.vertex_data->constants();
+    for (size_t binding = 0; binding < bound_rows.size(); ++binding) {
+        const auto& constant = bound_rows[binding];
         for (size_t lane = 0; lane < 4; ++lane)
             constants[shader.lowered().constants[binding]][lane] = {constant[lane],constant[lane]};
     }
