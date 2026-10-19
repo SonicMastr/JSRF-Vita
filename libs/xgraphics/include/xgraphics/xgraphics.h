@@ -23,5 +23,6 @@ void x8r8g8b8_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   /
 void x1r5g5b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // bit 15 unused; alpha = 255
 void a1r5g5b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // bit 15 alpha: 255 or 0
 void r5g6b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);     // alpha = 255
+void a4r4g4b4_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst);   // 4 bits each, alpha in bits 15-12
 
 }  // namespace xgraphics

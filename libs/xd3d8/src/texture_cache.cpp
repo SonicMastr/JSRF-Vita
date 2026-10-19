@@ -33,6 +33,9 @@ bool conversion_for(DWORD code, Conversion& c) {
         case 0x02: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::a1r5g5b5_to_rgba8}; return true;
         case 0x03: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::x1r5g5b5_to_rgba8}; return true;
         case 0x05: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::r5g6b5_to_rgba8}; return true;
+        // A4R4G4B4 (swizzled), bound in Dogenzaka Hill's cutscenes (the T6 Dogenzaka run warned for 0x4), which the
+        // survey's routes never reached; magenta until 2026-10-19.
+        case 0x04: c = Conversion{rhi::TextureFormat::RGBA8, true, 2, &xgraphics::a4r4g4b4_to_rgba8}; return true;
         case 0x06: c = Conversion{rhi::TextureFormat::RGBA8, true, 4, &xgraphics::a8r8g8b8_to_rgba8}; return true;
         // X8R8G8B8 (swizzled), bound in the GG's Garage (spec M5 §1 census): the X byte is ignored, alpha is opaque.
         case 0x07: c = Conversion{rhi::TextureFormat::RGBA8, true, 4, &xgraphics::x8r8g8b8_to_rgba8}; return true;

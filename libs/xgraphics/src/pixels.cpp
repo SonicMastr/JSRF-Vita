@@ -1,5 +1,6 @@
 // Pixel expansion to RGBA8 (spec M3b §4.3 Formats). Channel layouts are the D3DFMT ones: X1R5G5B5 / A1R5G5B5 =
-// bit 15 X/A, 14-10 R, 9-5 G, 4-0 B; R5G6B5 = 15-11 R, 10-5 G, 4-0 B; A8R8G8B8 = bytes B, G, R, A in memory.
+// bit 15 X/A, 14-10 R, 9-5 G, 4-0 B; R5G6B5 = 15-11 R, 10-5 G, 4-0 B; A4R4G4B4 = 15-12 A, 11-8 R, 7-4 G, 3-0 B;
+// A8R8G8B8 = bytes B, G, R, A in memory.
 #include "xgraphics/xgraphics.h"
 
 namespace xgraphics {
@@ -8,6 +9,7 @@ namespace {
 // Widening by bit replication: the top bits repeat into the new low bits, so 0 stays 0 and the maximum becomes 255.
 uint8_t widen5(uint32_t v) { return uint8_t((v << 3) | (v >> 2)); }
 uint8_t widen6(uint32_t v) { return uint8_t((v << 2) | (v >> 4)); }
+uint8_t widen4(uint32_t v) { return uint8_t((v << 4) | v); }   // v * 17, the NV2A's v / 15 on 8 bits
 
 // One little-endian 16-bit pixel. Read byte by byte: the source has no alignment guarantee.
 uint32_t pixel16(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8); }
@@ -52,6 +54,14 @@ void r5g6b5_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst) {
     for (uint32_t i = 0; i < pixel_count; ++i, s += 2, dst += 4) {
         const uint32_t v = pixel16(s);
         put(dst, widen5((v >> 11) & 31), widen6((v >> 5) & 63), widen5(v & 31), 255);
+    }
+}
+
+void a4r4g4b4_to_rgba8(const void* src, uint32_t pixel_count, uint8_t* dst) {
+    const auto* s = static_cast<const uint8_t*>(src);
+    for (uint32_t i = 0; i < pixel_count; ++i, s += 2, dst += 4) {
+        const uint32_t v = pixel16(s);
+        put(dst, widen4((v >> 8) & 15), widen4((v >> 4) & 15), widen4(v & 15), widen4(v >> 12));
     }
 }
 
