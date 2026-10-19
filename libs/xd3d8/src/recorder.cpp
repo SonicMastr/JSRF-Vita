@@ -50,13 +50,34 @@ void Recorder::before_present() {
     if (ring_->consumed() >= previous_present_end_) return;
     const uint64_t start = now_ns();
     while (ring_->consumed() < previous_present_end_ && run_one()) {}
-    counts_.lag_waits.fetch_add(1, std::memory_order_relaxed);
-    counts_.lag_ns.fetch_add(now_ns() - start, std::memory_order_relaxed);
+    ++counts_.lag_waits;
+    counts_.lag_ns += now_ns() - start;
 }
 
 void Recorder::after_present() {
     if (mode_ == RecorderMode::Inline) return;
     previous_present_end_ = ring_->produced();
+}
+
+void Recorder::publish_counts() {
+    const uint64_t fields[8] = {counts_.packets,   counts_.bytes,       counts_.room_waits, counts_.room_ns,
+                                counts_.oversize, counts_.oversize_ns, counts_.lag_waits,  counts_.lag_ns};
+    for (size_t i = 0; i < 8; ++i) published_[i].store(fields[i], std::memory_order_relaxed);
+}
+
+Recorder::Counts Recorder::published_counts() const {
+    uint64_t f[8];
+    for (size_t i = 0; i < 8; ++i) f[i] = published_[i].load(std::memory_order_relaxed);
+    Counts c;
+    c.packets = f[0];
+    c.bytes = f[1];
+    c.room_waits = f[2];
+    c.room_ns = f[3];
+    c.oversize = f[4];
+    c.oversize_ns = f[5];
+    c.lag_waits = f[6];
+    c.lag_ns = f[7];
+    return c;
 }
 
 namespace {
@@ -75,16 +96,16 @@ double ms(uint64_t ns) { return double(ns) / 1e6; }
 }  // namespace
 
 std::string format_recorder_line(const Device& d) {
-    const Recorder::Counts& c = d.recorder.counts();
+    const Recorder::Counts c = d.recorder.published_counts();
     const rhi::VertexDrawDataPool::Stats pool = vertex_draw_pool().stats();
     char line[512];
     std::snprintf(line, sizeof line,
                   "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points 0, waits: room %" PRIu64
                   " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64 " (%.2f ms); boosts 0 (0.00 ms), timeout "
                   "wakes 0, log drops 0, back block peak 0, scratch peak %zu, vertex pool peak %zu/%zu",
-                  mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets.load(),
-                  double(c.bytes.load()) / (1024.0 * 1024.0), c.room_waits.load(), ms(c.room_ns.load()),
-                  c.oversize.load(), ms(c.oversize_ns.load()), c.lag_waits.load(), ms(c.lag_ns.load()),
+                  mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets,
+                  double(c.bytes) / (1024.0 * 1024.0), c.room_waits, ms(c.room_ns), c.oversize, ms(c.oversize_ns),
+                  c.lag_waits, ms(c.lag_ns),
                   d.back_recorder.scratch_peak(), pool.peak[0], pool.peak[1]);
     return line;
 }

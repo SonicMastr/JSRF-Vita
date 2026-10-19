@@ -37,21 +37,26 @@ public:
     void set_mode(RecorderMode mode, size_t ring_bytes);
     RecorderMode mode() const { return mode_; }
 
-    // Hands one packet to the back.
+    // Hands one packet to the back. It is taken by reference: inline mode runs it where it is, and staging copies it
+    // into the ring once (moving what it owns).
     template <typename P>
-    void send(P packet) {
-        count(staged_bytes(packet));
+    void send(P&& packet) {
+        using Body = std::decay_t<P>;
+        const size_t bytes = staged_bytes(packet);
+        // The front is the counts' only writer: plain increments, published once a Swap (publish_counts).
+        ++counts_.packets;
+        counts_.bytes += bytes;
         if (mode_ == RecorderMode::Inline) {
             back_.run(packet);
             return;
         }
-        if constexpr (std::is_same_v<P, SnapshotPacket>) {
+        if constexpr (std::is_same_v<Body, SnapshotPacket>) {
             if (planted_unstaged_snapshots_) {
-                stage_planted(std::move(packet));
+                stage_planted(packet);
                 return;
             }
         }
-        stage(std::move(packet));
+        stage(std::forward<P>(packet), bytes);
     }
 
     // PLANTED, tests only: deferred mode keeps snapshot packets' views on the live shadows (stage_packet_unstaged).
@@ -72,40 +77,44 @@ public:
     void upload(rhi::TextureId id, uint32_t mip, std::shared_ptr<const std::vector<uint8_t>> pixels) override;
     void destroy(rhi::TextureId id) override;
 
-    // The `d3d recorder:` line's counts (spec M18-D10), readable on any thread.
+    // The `d3d recorder:` line's counts (spec M18-D10). The front writes them, as plain integers: an atomic
+    // read-modify-write per packet is an ldrexd/strexd loop on ARMv7, and heavy sends about 5,200 packets a tick.
     struct Counts {
-        std::atomic<uint64_t> packets{0}, bytes{0};
-        std::atomic<uint64_t> room_waits{0}, room_ns{0};
-        std::atomic<uint64_t> oversize{0}, oversize_ns{0};
-        std::atomic<uint64_t> lag_waits{0}, lag_ns{0};
+        uint64_t packets = 0, bytes = 0;
+        uint64_t room_waits = 0, room_ns = 0;
+        uint64_t oversize = 0, oversize_ns = 0;
+        uint64_t lag_waits = 0, lag_ns = 0;
     };
+    // The live counts: the front's thread only.
     const Counts& counts() const { return counts_; }
+    // Copies the live counts where other threads read them (published_counts): at every Swap, and before the front
+    // logs the lines. The front's thread only.
+    void publish_counts();
+    // The counts as of the last publish_counts. Any thread. Each field is its own relaxed atomic, so a reader may see
+    // two publications' fields together, which a log line once a Swap absorbs.
+    Counts published_counts() const;
     size_t ring_bytes() const { return ring_ ? ring_->capacity() : 0; }
     // Packets sent so far (the front's thread).
-    uint64_t packets_sent() const { return counts_.packets.load(std::memory_order_relaxed); }
+    uint64_t packets_sent() const { return counts_.packets; }
     // Packets the back has run from the ring, and packets staged that it has not run yet (0 in `inline` mode).
     uint64_t ring_consumed() const { return ring_ ? ring_->consumed() : 0; }
     uint64_t ring_pending() const { return ring_ ? ring_->produced() - ring_->consumed() : 0; }
 
 private:
-    void count(size_t bytes) {
-        counts_.packets.fetch_add(1, std::memory_order_relaxed);
-        counts_.bytes.fetch_add(bytes, std::memory_order_relaxed);
-    }
-    // Copies a packet into the ring, running the back first when it needs room; a packet over half the ring runs as
-    // `inline` mode runs it, after the ring is empty.
+    // Copies a packet of `bytes` (staged_bytes) into the ring, running the back first when it needs room; a packet over
+    // half the ring runs as `inline` mode runs it, after the ring is empty.
     template <typename P>
-    void stage(P packet) {
-        const size_t bytes = staged_bytes(packet);
+    void stage(P&& packet, size_t bytes) {
         if (!ring_->fits_ever(bytes)) {
             const uint64_t start = now_ns();
             drain();
-            counts_.oversize.fetch_add(1, std::memory_order_relaxed);
-            counts_.oversize_ns.fetch_add(now_ns() - start, std::memory_order_relaxed);
+            ++counts_.oversize;
+            counts_.oversize_ns += now_ns() - start;
             back_.run(packet);   // nothing is pending, so its direct views read what they would have staged
             return;
         }
-        if (stage_packet(*ring_, std::move(packet))) {
+        // stage_packet moves the packet into the ring only when it fits, so a failed attempt leaves it whole.
+        if (stage_packet(*ring_, std::forward<P>(packet))) {
             ring_->publish();
             return;
         }
@@ -114,20 +123,20 @@ private:
         const uint64_t start = now_ns();
         const size_t wanted = std::max(ring_->capacity() / 4, bytes);
         while (ring_->free_bytes() < wanted && run_one()) {}
-        counts_.room_waits.fetch_add(1, std::memory_order_relaxed);
-        counts_.room_ns.fetch_add(now_ns() - start, std::memory_order_relaxed);
+        ++counts_.room_waits;
+        counts_.room_ns += now_ns() - start;
         for (;;) {
-            if (stage_packet(*ring_, std::move(packet))) break;   // not moved from when it does not fit
+            if (stage_packet(*ring_, std::forward<P>(packet))) break;
             if (!run_one()) {
                 // The ring is empty, and a packet within half of it fits an empty ring, padding included.
-                if (!stage_packet(*ring_, std::move(packet))) staging_failed();
+                if (!stage_packet(*ring_, std::forward<P>(packet))) staging_failed();
                 break;
             }
         }
         ring_->publish();
     }
     template <typename P>
-    void stage_planted(P packet) {
+    void stage_planted(P& packet) {
         while (!stage_packet_unstaged(*ring_, packet)) {
             if (!run_one()) staging_failed();
         }
@@ -145,6 +154,8 @@ private:
     // frame's (the next one's).
     uint64_t previous_present_end_ = 0;
     Counts counts_;
+    // The last publish_counts's copy, field by field (Counts' order).
+    std::atomic<uint64_t> published_[8] = {};
     bool planted_unstaged_snapshots_ = false;
 };
 

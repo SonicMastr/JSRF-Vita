@@ -131,6 +131,7 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     present.frame_number = d.frames_presented;
     d.recorder.send(present);
     d.recorder.after_present();
+    d.recorder.publish_counts();   // spec M18-D10: what the recorder's lines read on any thread
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.
     if (d.frames_presented % detail::kDrawStatsFrames == 0) {
@@ -154,7 +155,10 @@ void stop_recorder() {
     // Only the front may run the back here: the ring has one producer and one consumer, and in deferred mode the front
     // is also the consumer. The hosts call this on the render thread at exit while the game thread may still be
     // producing, so the front is found by its thread id, and off it this only logs (spec M18-D4.3's teardown row).
-    if (detail::on_front_thread()) d->recorder.drain();
+    if (detail::on_front_thread()) {
+        d->recorder.drain();
+        d->recorder.publish_counts();
+    }
     detail::log_recorder_lines(*d);
 }
 

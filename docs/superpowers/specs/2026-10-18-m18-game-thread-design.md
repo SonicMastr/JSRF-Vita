@@ -1257,6 +1257,10 @@ New log lines:
 
 - every 600 frames and at exit, in every mode (a count the mode does not have reads 0):
   `d3d recorder: <mode>, ring <KiB> KiB, packets <n> (<MiB> MiB), check points <n>, waits: room <n> (<ms> ms), oversize <n> (<ms> ms), lag <n> (<ms> ms); boosts <n> (<ms> ms), timeout wakes <n>, log drops <n>, back block peak <bytes>, scratch peak <bytes>, vertex pool peak <small>/<full>`;
+  The front is the only writer of its counts (packets, bytes, room, oversize and lag waits), so they are plain integers
+  it increments, published to the line's reader with relaxed stores once a Swap: an atomic read-modify-write per
+  packet is an `ldrexd`/`strexd` loop on ARMv7, and heavy sends about 5,200 packets a tick. Packets go to `send` by
+  reference and are copied once, into the ring;
 - every 600 frames and at exit, the must-be-zero counters (D0 rule 5):
   `d3d recorder faults: lost wakes <n>, foreign entries <n>, back heap allocations after frame 600 <n> (pool <a>, scratch <b>, block <c>)`;
 - with `--frame-digest-log`, one line a frame in its file: `frame <n> <16 hex digits>`;

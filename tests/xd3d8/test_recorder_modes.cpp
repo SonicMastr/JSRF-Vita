@@ -246,11 +246,32 @@ TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and
     D3DDevice_Swap(0);
     CHECK(g_frames.size() == 1);
     const detail::Recorder::Counts& counts = detail::device().recorder.counts();
-    CHECK(counts.lag_waits.load() == 1);   // Swap 2 ran frame 1; Swap 1 had nothing to wait for
-    stop_recorder();                       // on the recording thread: it drains
+    CHECK(counts.lag_waits == 1);   // Swap 2 ran frame 1; Swap 1 had nothing to wait for
+    stop_recorder();                // on the recording thread: it drains
     CHECK(g_frames.size() == 2);
-    stop_recorder();                       // idempotent
+    stop_recorder();                // idempotent
     CHECK(g_frames.size() == 2);
+}
+
+TEST_CASE("M18-D10: the recorder's counts are the front's own, published to other threads once a Swap") {
+    // Every packet counts on the front, which is the counts' only writer, so they are plain integers there; the log
+    // lines another thread formats (stop_recorder at exit) read the copy each Swap publishes.
+    D3dFixture f;
+    create_jsrf_device();
+    const detail::Recorder& recorder = detail::device().recorder;
+    D3DDevice_Swap(0);
+    const detail::Recorder::Counts at_swap = recorder.published_counts();
+    CHECK(at_swap.packets == recorder.counts().packets);
+    draw_colored(5, 0xFFFFFFFF, 0);
+    CHECK(recorder.counts().packets > at_swap.packets);
+    CHECK(recorder.published_counts().packets == at_swap.packets);   // not yet: no Swap since
+    detail::Recorder::Counts seen{};
+    std::thread other([&] { seen = recorder.published_counts(); });
+    other.join();
+    CHECK(seen.packets == at_swap.packets);
+    D3DDevice_Swap(0);
+    CHECK(recorder.published_counts().packets == recorder.counts().packets);
+    CHECK(recorder.published_counts().bytes == recorder.counts().bytes);
 }
 
 TEST_CASE("M18-D4.4: in deferred mode a deleted vertex shader's state lives until its retire packet has run") {
@@ -365,8 +386,8 @@ TEST_CASE("M18-D4.2: a full 64 KiB ring runs the back at room waits, and a packe
         D3DDevice_Swap(0);
         const detail::Recorder::Counts& counts = detail::device().recorder.counts();
         if (detail::device().recorder.mode() == RecorderMode::Deferred) {
-            CHECK(counts.room_waits.load() > 0);
-            CHECK(counts.oversize.load() == 1);
+            CHECK(counts.room_waits > 0);
+            CHECK(counts.oversize == 1);
         }
     };
     const auto inline_frames = frames_of(RecorderMode::Inline, 0, many_draws);
