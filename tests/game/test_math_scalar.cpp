@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 #include "math_fixture.h"
@@ -15,6 +16,12 @@ using test_support::MathFixture;
 namespace {
 
 const float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+float float_from_bits(uint32_t bits) {
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
 
 }  // namespace
 
@@ -51,6 +58,19 @@ TEST_CASE("math: max and min, with the x87's outcome when an operand is NaN") {
     CHECK(bits_of(m::max_float(-0.0f, 0.0f)) == 0u);
     CHECK(bits_of(m::min_float(0.0f, -0.0f)) == 0u);
     CHECK(bits_of(m::min_float(-0.0f, 0.0f)) == 0x80000000u);
+}
+
+TEST_CASE("math: max and min return a selected signalling NaN quieted, as the original's FLD leaves it") {
+    // 0x0014C850 and 0x0014C870 load both operands with FLD dword, which quiets a signalling NaN as it loads it (sets
+    // the mantissa's top bit, 0x00400000; Intel SDM, FLD, #IA masked) before FCMOV selects, and the caller stores the
+    // selection from ST0 (0x00017D2C's FSTP). A float returned in XMM0 or S0 (x64, ARM) would keep the signalling bits.
+    const float snan = float_from_bits(0x7F800001u);
+    CHECK(bits_of(m::max_float(snan, 1.0f)) == 0x7FC00001u);   // unordered: the larger takes a
+    CHECK(bits_of(m::min_float(1.0f, snan)) == 0x7FC00001u);   // unordered: the smaller takes b
+    CHECK(bits_of(m::max_float(1.0f, snan)) == bits_of(1.0f));  // the operand selected is not a NaN
+    CHECK(bits_of(m::min_float(snan, 1.0f)) == bits_of(1.0f));
+    CHECK(bits_of(m::max_float(float_from_bits(0xFF812345u), 0.0f)) == 0xFFC12345u);   // sign and payload kept
+    CHECK(bits_of(m::min_float(0.0f, float_from_bits(0x7FC00005u))) == 0x7FC00005u);   // a quiet NaN as it is
 }
 
 TEST_CASE("math: lerp_scalar is computed and returned at the x87's 53 bits, not rounded to float") {

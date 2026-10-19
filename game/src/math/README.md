@@ -16,7 +16,7 @@ They use the three seams of spec M10:
 - the conversions in `game/convert.h`;
 - the x87 sequences in `game/x87.h`, which the hybrid host makes exact.
 
-Comparisons keep the original's outcome for NaN (M10-D4). The hybrid layer's rows and footprints are in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. The unit tests are `tests/game/test_math_*.cpp`.
+Comparisons keep the original's outcome for NaN (M10-D4). `max_float` and `min_float` also keep the original's operand on a tie of +0 and -0 (its FCMOV picks on the flags) and return a selected signalling NaN quieted, as the original's FLD loads it; they choose through the bits, since MSVC x86 folds the plain ternaries into MAXSS and MINSS with their operands reordered. The hybrid layer's rows and footprints are in `game/hybrid/src/replacements.cpp` and `footprints.cpp`. The unit tests are `tests/game/test_math_*.cpp`.
 
 M11 decompiled the three functions M10 deferred (spec M10-D7): `math::build_angle_table` (0x0014C910), `math::create_angle_table` (0x0014CAA0) and `math::free_angle_table` (0x0014CAD0). Their FSINCOS is the x87 seam's `sin_cos` (spec M11-D7); its exact and portable bodies agree at all 4,096 angles of the table (`tests/game_hybrid/test_x87_exact.cpp`). They allocate, so they are lockstep-only rows (spec M11-D3), checked by the hash comparison.
 

@@ -50,12 +50,17 @@ namespace {
 // below into MINSS and MAXSS with their operands reordered, even under /fp:strict, and those take the other operand on
 // that tie: min_float(+0, -0) came out -0 (M18 T6.1's unit tests, tests/game/test_math_scalar.cpp). A selection of
 // bits is not a float select, so no compiler turns it into one.
+// The original loads both operands with FLD dword, which quiets a signalling NaN as it loads it (sets the mantissa's top
+// bit; Intel SDM, FLD, #IA masked), so what it leaves in ST0 is never one. A float returned in XMM0 or S0 (x64, ARM)
+// keeps whatever bits it holds, so a selected NaN is quieted here (MSVC x86 returns through FLD and quiets it anyway).
 float select_float(bool take_a, float a, float b) {
     uint32_t a_bits, b_bits;
     std::memcpy(&a_bits, &a, 4);
     std::memcpy(&b_bits, &b, 4);
     const uint32_t mask = 0u - uint32_t(take_a);
-    const uint32_t bits = (a_bits & mask) | (b_bits & ~mask);
+    uint32_t bits = (a_bits & mask) | (b_bits & ~mask);
+    const bool nan = (bits & 0x7F800000u) == 0x7F800000u && (bits & 0x007FFFFFu) != 0;   // all-ones exponent, mantissa
+    if (nan) bits |= 0x00400000u;                                                         // the quiet bit
     float result;
     std::memcpy(&result, &bits, 4);
     return result;
