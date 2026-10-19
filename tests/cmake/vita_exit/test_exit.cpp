@@ -17,6 +17,8 @@ std::optional<Options> parse_vita_cli(int, char**, const std::filesystem::path&,
 }
 namespace native_host {
 int boot(const Options&) { return boot_result; }
+// Spec M18-D5: main runs boot on the render thread it creates (tests/cmake/vita_threads checks that thread).
+int run_on_render_thread(const Options& options) { return boot(options); }
 }
 namespace log {
 bool init(const std::filesystem::path&, std::string&) { return true; }

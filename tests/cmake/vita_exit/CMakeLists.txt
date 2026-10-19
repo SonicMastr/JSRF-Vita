@@ -7,7 +7,7 @@ target_compile_features(vita_exit_regression PRIVATE cxx_std_17)
 target_compile_definitions(vita_exit_regression PRIVATE __vita__)
 set_source_files_properties("${repo}/host_native/main.cpp" PROPERTIES COMPILE_DEFINITIONS "main=jsrf_native_main")
 target_include_directories(vita_exit_regression PRIVATE
-  "${CMAKE_CURRENT_LIST_DIR}/shim" "${repo}/host_common" "${repo}/host_native")
+  "${CMAKE_CURRENT_LIST_DIR}/shim" "${repo}/host_common" "${repo}/host_native" "${repo}/libs/xplat/include")
 if(MSVC)
   target_compile_options(vita_exit_regression PRIVATE /W4 /WX)
 else()

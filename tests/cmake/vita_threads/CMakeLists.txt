@@ -22,3 +22,20 @@ else()
   target_compile_options(vita_threads_regression PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME vita_threads_placement COMMAND vita_threads_regression)
+
+# The render thread main creates on the Vita (host_native/vita/render_thread.cpp), with the layout table it takes its
+# placement from (host_common/thread_layout.cpp); xplat's thread calls, boot and xkrnl's policy are the test's.
+add_executable(vita_render_thread_regression test_render_thread.cpp
+  "${repo}/host_native/vita/render_thread.cpp"
+  "${repo}/host_common/thread_layout.cpp")
+target_compile_features(vita_render_thread_regression PRIVATE cxx_std_20)
+target_include_directories(vita_render_thread_regression PRIVATE
+  "${repo}/host_common" "${repo}/host_native" "${repo}/libs/xplat/include" "${repo}/libs/xkrnl/include"
+  "${repo}/libs/xmem/include")
+target_link_libraries(vita_render_thread_regression PRIVATE Threads::Threads)
+if(MSVC)
+  target_compile_options(vita_render_thread_regression PRIVATE /W4 /WX)
+else()
+  target_compile_options(vita_render_thread_regression PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME vita_render_thread COMMAND vita_render_thread_regression)

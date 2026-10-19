@@ -12,6 +12,10 @@ inline constexpr uint32_t kHeapBytes = 40u << 20;
 // PC Windows x64 committed backing: guest max 28,672 bytes, launcher 73,728 bytes (M15 memory note).
 // Allow larger ARM/compiler/platform frames and unmeasured routes; device checks are still required.
 inline constexpr uint32_t kGuestHostStackBytes = 256u << 10;
+// The process main thread's stack (budget.cpp's sceUserMainThreadStackSize) and, from spec M18-D5, the render thread's:
+// main creates the render thread (vita/render_thread.cpp) with a stack of its own of the same size and waits, so the
+// render loop's stack is now two 512 KiB stacks in the budget below (the main thread keeps its size until T3's device
+// session measures its use).
 inline constexpr uint32_t kMainStackBytes = 512u << 10;
 // Future guest/worker/service stacks use at most 2.5 MiB in the observed route; retain 5.5 MiB extra headroom.
 // This is free RAM outside vitaGL, after the heap and guest block are backed (M15 memory note).

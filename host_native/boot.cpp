@@ -362,7 +362,8 @@ bool override_game_functions(const std::string& replacements, size_t& count, std
 
 int boot(const Options& o) {
     xplat_request_precise_timers();
-    // The thread census (spec M18-D1) names the threads xplat creates; this one, which runs the render loop, it did not.
+    // The thread census (spec M18-D1) names the threads xplat creates; on a desktop the render loop runs on the process
+    // main thread, which it did not. On the Vita this is the render thread `main` created (spec M18-D5), named again.
     xplat_thread_register_current("main (render)");
     std::string err;
     if (!log::init(o.log_file, err)) {
@@ -762,7 +763,21 @@ int boot(const Options& o) {
     hooks.poll_exit = [] { return kernel.wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
     hooks.counters = measurements.counters();
-    hooks.frame_presented = [window, &stats, &o, &capture_control](uint64_t frames_presented, uint64_t now_ns) {
+    // Spec M18-D5: under --thread-layout m18 (the Vita) the render thread was created at 160 and raises itself to its
+    // row's 96 at the first frame after SDL's audio thread has made its first callback, so that SDL thread, which takes
+    // its priority from its creator's, was never created from a thread at 96 (in the individual queue, unpinned).
+    bool render_raise_pending = o.thread_layout == ThreadLayout::M18;
+    hooks.frame_presented = [window, &stats, &o, &capture_control, &audio_outputs,
+                             &render_raise_pending](uint64_t frames_presented, uint64_t now_ns) {
+        if (render_raise_pending && audio_threads_started(audio_outputs)) {
+            render_raise_pending = false;
+            const xplat_placement raised = placement_of(ThreadRole::Render, o.thread_layout, o.game_cpu, 0);
+            if (xplat_thread_set_own_placement(raised))
+                log::write(log::Level::Info, "render thread: priority %d from frame %llu (spec M18-D5)",
+                           raised.vita_priority, static_cast<unsigned long long>(frames_presented));
+            else
+                log::write(log::Level::Warn, "render thread: could not raise its priority to %d", raised.vita_priority);
+        }
         measurements.frame_presented(frames_presented, now_ns);
         if (capture_control.frame_presented(frames_presented))
             log::write(log::Level::Info, "Razor GPU capture requested after %llu successful frames for next actual frame: host0:jsrf-razor-gpu.sgx",
