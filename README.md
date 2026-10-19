@@ -590,7 +590,12 @@ VitaGL owns all capture modules, heartbeats and display synchronization.
 For GPU hardware timings, also set `JSRF_VITA_RAZOR_GPU_TRACE=ON` when building.
 The selected vitaGL archive loads Razor HUD/capture and owns display
 heartbeats. The RHI disables automatic CPU scopes and CPU PERF initialization
-for this mode; the GPU archive must omit CPU frame synchronization. Collect CPU
+for this mode; the GPU archive must omit CPU frame synchronization. With
+`--renderer gxm` the renderer loads the Razor modules and makes the heartbeats
+itself (spec M17-D2): a CPU-capture build starts libperf and calls
+`sceRazorCpuSync` once a displayed frame, just before the heartbeat (a CPU
+capture stops only there), and a GPU-timing build does neither, so it imports
+no `sceRazorCpuSync`. Collect CPU
 captures in a separate build with this option OFF. An SGX capture alone has
 no per-draw timings.
 Generate a new configuration with Windows PowerShell:

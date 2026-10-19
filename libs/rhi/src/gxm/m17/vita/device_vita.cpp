@@ -10,13 +10,25 @@
 #include "gxm/m17/slot_ring.h"
 #include "gxm/m17/vita/display_vita.h"
 
-#if defined(JSRF_ENABLE_RAZOR)
+#if defined(JSRF_ENABLE_RAZOR) && !defined(JSRF_RAZOR_GPU_TRACE)
 #include <xplat/profile.h>
 #endif
 
 namespace rhi::gxm::m17::vita {
 
 namespace {
+
+// xplat's libperf hooks, referenced only in a CPU-capture build: a GPU-timing build must not even link
+// xplat::profile_frame, whose sceRazorCpuSync import is what the GPU-timing build leaves out (razor_vita.h).
+ProfileHooks xplat_profile_hooks() {
+    ProfileHooks hooks;
+#if defined(JSRF_ENABLE_RAZOR) && !defined(JSRF_RAZOR_GPU_TRACE)
+    hooks.start = &xplat::profile_initialize;
+    hooks.stop = &xplat::profile_shutdown;
+    hooks.frame = &xplat::profile_frame;
+#endif
+    return hooks;
+}
 
 // VitaSDK declares sceGxmInitialize's flag as an enum; Sony's gxm/init.h:44-46 (CPU_0 = 0, CPU_1 = 0x10000,
 // CPU_2 = 0x20000) agrees. Spec M17-D14 names this value, and gate D15.1 checks the call accepts it.
@@ -379,17 +391,14 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
 
     // 1. The Razor contract comes before sceGxmInitialize (M17-D2).
     if (options.razor) {
-        int (*start)() = options.profile_start;
-        void (*stop)() = options.profile_stop;
-        void (*frame)() = options.profile_frame;
-#if defined(JSRF_ENABLE_RAZOR)
-        if (!start) start = &xplat::profile_initialize;
-        if (!stop) stop = &xplat::profile_shutdown;
-        if (!frame) frame = &xplat::profile_frame;
-#endif
-        if (!device.razor.load(start, err)) return false;
-        device.profile_stop = stop;
-        device.profile_frame = frame;
+        ProfileHooks given;
+        given.start = options.profile_start;
+        given.stop = options.profile_stop;
+        given.frame = options.profile_frame;
+        const ProfileHooks hooks = choose_profile_hooks(given, kRazorCapture, xplat_profile_hooks());
+        if (!device.razor.load(hooks.start, err)) return false;
+        device.profile_stop = hooks.stop;
+        device.profile_frame = hooks.frame;
     }
 
     // 2. libgxm.
