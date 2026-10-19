@@ -782,17 +782,32 @@ typed after the port; indirect calls stay.
 - Create: `host_native/runtime/billboard_group.h` (the three bodies over a call policy),
   `host_native/runtime/billboard_group_install.{h,cpp}`, `tests/native/test_billboard_group.cpp`,
   `tests/native/test_billboard_group_install.cpp`. Modify: `host_native/boot.cpp` (install after the four, with its
-  line `native billboard group: 0x000C3A60 with <n> selected typed helpers`), `host_native/CMakeLists.txt`,
-  `tests/CMakeLists.txt`, README (the boot's lines).
+  line `native billboard group: 0x000C3A60, 0x000C2FE0, 0x000C29C0 with six selected typed helpers`),
+  `host_native/runtime/typed_game_row.h` (the bridge over a register view), `host_native/CMakeLists.txt`,
+  `tests/CMakeLists.txt`, `tests/native/test_typed_game_row.cpp`, README (the boot's lines), AGENTS.md (the native
+  hot-path rule).
 - Helpers: typed `matrix::push`, `pop`, `translate_by`, `rotate_y`, `transform_point`, `math::absolute`; the children's
   methods, the renderer's +0x128 and +0x9C and the model's +0x14 through `call_indirect_at_site` (T5.3), the target
   read before the return address is pushed, as the generated macro does; `0x000C29C0` called from `0x000C2FE0` through its slot, read at each call (the
   native body when this install owns it).
-- [ ] Step 1: failing tests with a fake policy: the three passes' filters (`+0x30 & 2`, `+0x4C == 2`, the depth test
+- [x] Step 1: failing tests with a fake policy: the three passes' filters (`+0x30 & 2`, `+0x4C == 2`, the depth test
   against `0x001CCA24`), the render-state calls' arguments and order, the per-child stack effects; the install's skips
   (a helper row not selected, a slot owned by another override, a write hook) and its RET checks (4, 0, 4).
-  [ ] Step 2: implement. [ ] Step 3: tests, `integration_native`, the Vita build. [ ] Step 4: commit.
+  [x] Step 2: implement. [x] Step 3: tests, `integration_native`, the Vita build. [x] Step 4: commit.
   [ ] Step 5 (device): the stage; heavy beside it.
+- Done as (ruling): the three bodies are installed each in its own slot, all three or none (a write observer, an
+  unselected helper or another owner of any of the three keeps every translation). `0x000C3A60` compares each child's
+  +0x30 target with `0x000C2FE0` and on a match calls that entry's slot, read at each call: what `call_indirect` runs
+  for it, without the lookup; a slot that still holds this install's body runs it inline. The registers live in
+  locals and reach the Cpu only around guest-visible calls and the returns, and the helpers' typed bridges run on the
+  locals (`run_unobserved_typed_game_row_on`; spec M18-D8, T6.2 amendment): the first two forms, on the Cpu's fields
+  and with the Cpu synced around every helper, were 9% and 18% slower than the translation on the PC. The private
+  comparison with the translation (30,000 random worlds, GCC and Clang) and the measurements are in the T6 profile
+  note's section 12: the group's own time is 25.8% below the translation's in the stage and 22.5% in heavy on the PC
+  (21.1 and 12.9 us a tick); the device estimate is about 0.75 ms a tick in the stage and 0.4 in heavy (ranges
+  0.6-0.9 and 0.3-0.5), G5 0.34 and 0.22. With push and pop A/B'd together at every call the debug build trips the
+  token watchdog in the title flyover, so they ran one row a run on `fast_route213.txt` and at every 16th call over
+  `dogenzaka_stage.txt`.
 
 #### Task T6.5: the task-tree traversals (native hot path; target window: the stage)
 

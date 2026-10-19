@@ -12,6 +12,7 @@
 #include <material_record_install.h>
 #include <attachment_install.h>
 #include <task_walk_install.h>
+#include <billboard_group_install.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
@@ -674,6 +675,23 @@ int boot(const Options& o) {
                 return fail(std::string(e.name) + ": original entry bytes differ (" + cert + ")");
             log::write(log::Level::Info, "%s: 0x%08X with %s", e.name, static_cast<unsigned>(e.address), e.helpers);
         }
+    }
+    bool billboard_group_on = false;
+    if (!native::install_billboard_group(billboard_group_on, err)) return fail(err + " (" + cert + ")");
+    if (billboard_group_on) {
+        // Read-only XBE/Ghidra (spec M18-D8, plan Task T6.2): 0x000C3A60 PUSH EBP; MOV EBP,ESP; CMP DWORD PTR
+        // [EBP+8],7; PUSH EDI; MOV EDI,ECX. 0x000C2FE0 PUSH ESI; MOV ESI,ECX; LEA ECX,[ESI+4]. 0x000C29C0 SUB ESP,10h;
+        // MOV EAX,[ESP+14h]; PUSH ESI; MOV ESI,ECX. The native bodies rebuild these frames and end with the originals'
+        // RET 4, RET and RET 4.
+        constexpr uint8_t group[] = {0x55, 0x8B, 0xEC, 0x83, 0x7D, 0x08, 0x07, 0x57, 0x8B, 0xF9};
+        constexpr uint8_t child[] = {0x56, 0x8B, 0xF1, 0x8D, 0x4E, 0x04};
+        constexpr uint8_t level[] = {0x83, 0xEC, 0x10, 0x8B, 0x44, 0x24, 0x14, 0x56, 0x8B, 0xF1};
+        if (std::memcmp(xmem::host<const uint8_t>(0xC3A60), group, sizeof group) != 0 ||
+            std::memcmp(xmem::host<const uint8_t>(0xC2FE0), child, sizeof child) != 0 ||
+            std::memcmp(xmem::host<const uint8_t>(0xC29C0), level, sizeof level) != 0)
+            return fail("native billboard group: original entry bytes differ (" + cert + ")");
+        log::write(log::Level::Info,
+                   "native billboard group: 0x000C3A60, 0x000C2FE0, 0x000C29C0 with six selected typed helpers");
     }
     // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
     // reads no C99 length modifier, and xplat rewrites them for it, libs/xplat/src/vita/printf_wrap.cpp.)
