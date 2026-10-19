@@ -578,3 +578,31 @@ TEST_CASE("M18-D4.11: wait_until_drained returns once every pushed frame is recy
     waiter.join();
     CHECK(drained);
 }
+
+TEST_CASE("M18-D4.11: recycled_through says whether every recording holding a frame up to n has come back") {
+    rhi::FrameQueue q(2, 4);
+    const auto numbered = [&q](uint64_t n) {
+        rhi::FrameList f = q.acquire_frame();
+        f.begin_frame(n);
+        f.present();
+        return f;
+    };
+    CHECK(q.recycled_through(100));   // nothing pushed
+    q.push(numbered(1));
+    q.push(numbered(2));
+    CHECK_FALSE(q.recycled_through(1));
+    rhi::FrameList first;
+    REQUIRE(q.pop_wait(first, 0));
+    q.note_parked();                    // still read by the GPU
+    CHECK_FALSE(q.recycled_through(1));
+    q.recycle_frame(std::move(first));
+    CHECK(q.recycled_through(1));
+    CHECK_FALSE(q.recycled_through(2));
+    // A dropped frame's passes move into the frame after it, which then holds the dropped frame's number too.
+    q.push(numbered(3));                // the queue holds 2 and 3: full
+    q.push(numbered(4));                // drops 2 into 3
+    CHECK_FALSE(q.recycled_through(2)); // 3 holds 2's passes now
+    rhi::FrameList taken;
+    while (q.pop_wait(taken, 0)) q.recycle_frame(std::move(taken));
+    CHECK(q.recycled_through(4));
+}

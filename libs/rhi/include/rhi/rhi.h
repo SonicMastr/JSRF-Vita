@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <set>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -227,6 +228,9 @@ public:
     Target pass_target(size_t pass) const { return passes_.at(pass).target; }
     const ClearOp& pass_clear(size_t pass) const { return passes_.at(pass).clear; }
     uint64_t frame_number() const { return frame_number_; }
+    // Spec M18-D4.11: the oldest frame whose draws this recording holds: its own number, or a dropped frame's whose
+    // passes it absorbed. The frame queue's recycled_through reads it.
+    uint64_t oldest_frame() const { return oldest_frame_; }
     // The arena's bytes, wherever they live (a heap vector or a lent block). Valid until the next append, allocate or
     // reset.
     ArenaView arena() const { return ArenaView(arena_.data(), arena_.size(), arena_.capacity(), arena_.max_size()); }
@@ -244,6 +248,7 @@ private:
     std::vector<Command> commands_;
     std::vector<Pass> passes_;
     uint64_t frame_number_ = 0;
+    uint64_t oldest_frame_ = 0;
     detail::FrameArena arena_;
     std::vector<TextureCreate> texture_creates_;
     std::vector<TextureUpdate> texture_updates_;
@@ -548,6 +553,10 @@ public:
     // own recording, not pushed yet, does not count. For the rare Lock of a vertex buffer that a pushed frame still
     // names in place; it polls every 200 us rather than adding a condition to every recycle.
     void wait_until_drained();
+    // Spec M18-D4.11: whether no recording pushed and not yet recycled holds a frame numbered `frame_number` or lower
+    // (FrameList::oldest_frame, which a dropped frame's number reaches through the frame that absorbed it). The front
+    // uses it to skip the wait above when the frames that named a buffer have all come back.
+    bool recycled_through(uint64_t frame_number) const;
     // How long the queue has held at least one frame the consumer has not popped (xplat_monotonic_ns), or 0 when it
     // holds none: for the GPU-limit signal of spec M18-D1, the part of a GPU wait during which a frame was waiting.
     uint64_t queued_for_ns() const;
@@ -571,6 +580,8 @@ private:
     std::vector<FrameList> spares_;   // reserved recordings that came back, ready to be acquired (see recycle_locked)
     std::vector<uint64_t> kept_;   // sorted
     std::deque<FrameList> frames_;
+    // The oldest frame number of every recording pushed and not yet recycled (recycled_through), under lock_.
+    std::multiset<uint64_t> outstanding_;
     uint64_t dropped_ = 0;
     StorageWaits storage_waits_;
     // The census's wait accounting (wait_stats), under lock_.

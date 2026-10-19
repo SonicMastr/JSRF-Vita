@@ -61,6 +61,9 @@ bool resident_vertices_enabled() { return g_resident_vertices; }
 void wait_for_frames_recycled() {
     if (g_services.frames) g_services.frames->wait_until_drained();
 }
+bool frames_recycled_through(uint64_t frame_number) {
+    return !g_services.frames || g_services.frames->recycled_through(frame_number);
+}
 bool discard_recording() { return g_discard_recording; }
 
 namespace {

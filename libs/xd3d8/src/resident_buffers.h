@@ -25,6 +25,7 @@ struct ResidentCounts {
     uint64_t bytes = 0;          // and their bytes
     uint64_t lock_waits = 0;     // writes that waited for the frames naming the buffer to be recycled
     uint64_t lock_wait_ns = 0;
+    uint64_t lock_skips = 0;     // writes whose earlier frames had all been recycled already: no wait
     uint64_t freezes = 0;        // writes that froze this frame's runs (a freeze packet)
 };
 
@@ -49,8 +50,10 @@ public:
         bool freeze = false;           // draws earlier in this frame named [span, span + span_bytes)
         const uint8_t* span = nullptr;
         uint32_t span_bytes = 0;
-        bool wait_for_earlier = false; // an earlier frame named it
-        bool named() const { return freeze || wait_for_earlier; }
+        // The latest front frame before this one that named it (kNever: none): it and every frame before it must have
+        // been recycled before the write.
+        uint64_t earlier_frame = kNever;
+        bool named() const { return freeze || earlier_frame != kNever; }
     };
     WritePlan before_write(uint32_t data, uint64_t frame, bool freed);
 
@@ -64,21 +67,24 @@ private:
     struct Entry {
         uint64_t last_lock = kNever;     // the frame of the last write; kNever: none seen
         uint64_t named_frame = kNever;   // the last frame whose draws named it in place
-        bool named_earlier = false;      // a frame before named_frame did too, and nothing has waited for it since
+        uint64_t earlier_frame = kNever; // the last frame before named_frame that named it
         const uint8_t* base = nullptr;   // the buffer's memory, host address
         uint32_t lo = 0, hi = 0;         // named_frame's runs, as offsets from base: [lo, hi)
     };
     std::unordered_map<uint32_t, Entry> entries_;
     bool enabled_ = false;
-    std::atomic<uint64_t> published_[5] = {};
+    std::atomic<uint64_t> published_[6] = {};
 };
 
-// `d3d resident: runs <n> (<MiB> MiB), lock waits <n> (<ms> ms), freezes <n>`, from the published counts (spec
+// `d3d resident: runs <n> (<MiB> MiB), lock waits <n> (<ms> ms), skipped <n>, freezes <n>`, from the published counts (spec
 // M18-D4.11), with the recorder's lines at every census window's edge.
 std::string format_resident_line(const Device& d);
 // The frame queue's wait until every pushed frame is recycled (rhi::FrameQueue::wait_until_drained); nothing without a
 // queue (tests). present.cpp, which holds the queue.
 void wait_for_frames_recycled();
+// Whether every recording holding a frame numbered `frame_number` or lower has been recycled
+// (rhi::FrameQueue::recycled_through); true without a queue.
+bool frames_recycled_through(uint64_t frame_number);
 // Whether draws may name vertex buffers in place (xd3d8::set_resident_vertices), read when the device is made.
 bool resident_vertices_enabled();
 

@@ -76,8 +76,11 @@ void FrameQueue::recycle_locked(FrameList&& frame) {
 }
 
 void FrameQueue::recycle_frame(FrameList&& frame) {
+    const uint64_t oldest = frame.oldest_frame();
     frame.reset();
     xplat_mutex_lock(lock_);
+    // A recording the producer recycles itself (tests) was never pushed, and is not in outstanding_.
+    if (const auto found = outstanding_.find(oldest); found != outstanding_.end()) outstanding_.erase(found);
     account_wait_locked();
     // The consumer gives back the recording it executed, or (with D5a's parking) one it parked earlier. A recording the
     // producer recycles itself (tests) was never popped, and changes neither count.
@@ -96,6 +99,13 @@ void FrameQueue::wait_until_drained() {
         if (drained) return;
         xplat_sleep_ns(200'000);
     }
+}
+
+bool FrameQueue::recycled_through(uint64_t frame_number) const {
+    xplat_mutex_lock(lock_);
+    const bool done = outstanding_.empty() || *outstanding_.begin() > frame_number;
+    xplat_mutex_unlock(lock_);
+    return done;
 }
 
 void FrameQueue::note_parked() {
@@ -218,6 +228,13 @@ size_t FrameQueue::push(FrameList&& frame) {
         FrameList dropped = std::move(*victim);
         const auto after = frames_.erase(victim);
         FrameList& next = after == frames_.end() ? frame : *after;
+        // Spec M18-D4.11: the victim leaves the outstanding set, and a queued receiver may now hold an older frame.
+        if (const auto found = outstanding_.find(dropped.oldest_frame()); found != outstanding_.end())
+            outstanding_.erase(found);
+        if (after != frames_.end()) {
+            if (const auto found = outstanding_.find(next.oldest_frame()); found != outstanding_.end())
+                outstanding_.erase(found);
+        }
         // With a reservation the receiving frame takes only what its storage already holds, so absorbing never
         // regrows it; without one, as many frames as are dropped in a row pile up in it.
         AbsorbLimits limits;
@@ -226,6 +243,7 @@ size_t FrameQueue::push(FrameList&& frame) {
             limits.draws = next.draws().capacity();
         }
         next.absorb_resources(std::move(dropped), limits);
+        if (after != frames_.end()) outstanding_.insert(next.oldest_frame());
         // Its resources now belong to next. Reuse the obsolete draw storage instead of fragmenting the host heap.
         dropped.reset();
         recycle_locked(std::move(dropped));
@@ -235,6 +253,7 @@ size_t FrameQueue::push(FrameList&& frame) {
     // Only a queue that was empty before this push starts a new stretch of queued time: a drop replaces a queued frame
     // with this one, and the queue was never empty in between.
     if (was_empty) nonempty_since_ns_ = xplat_monotonic_ns();
+    outstanding_.insert(frame.oldest_frame());
     frames_.push_back(std::move(frame));
     xplat_cond_signal(arrived_);
     xplat_mutex_unlock(lock_);

@@ -116,6 +116,7 @@ uint8_t* FrameArena::extend(size_t offset, size_t size, const void* source) {
 
 void FrameList::reset() {
     frame_number_ = 0;
+    oldest_frame_ = 0;
     commands_.clear();
     passes_.clear();
     arena_.clear();
@@ -128,6 +129,7 @@ void FrameList::reset() {
 
 void FrameList::begin_frame(uint64_t frame_number) {
     frame_number_ = frame_number;
+    oldest_frame_ = frame_number;
     commands_.push_back(Command::BeginFrame);
 }
 
@@ -321,6 +323,8 @@ std::vector<PassCost> pass_costs(const FrameList& frame) {
 }  // namespace
 
 AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits& limits) {
+    // Spec M18-D4.11: whatever moves here may name resident runs of the dropped frame, so this recording now holds it.
+    oldest_frame_ = std::min(oldest_frame_, dropped.oldest_frame_);
     // Plan ruling R4: a dropped frame's texture commands must still reach the backend. Spec M8-D3 adds its passes that
     // draw to target textures, with their clears and draws: a target drawn only in that frame would otherwise be
     // sampled later without ever being drawn. Its back-buffer passes are dropped. Everything moved keeps its order.

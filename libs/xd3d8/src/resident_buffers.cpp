@@ -22,8 +22,8 @@ void ResidentBuffers::note_named(uint32_t data, const uint8_t* base, const uint8
     Entry& e = entries_[data];
     const uint32_t lo = uint32_t(run - base), hi = lo + size;
     if (e.named_frame != frame) {
-        // A new frame names it: any frame before keeps naming it until it is recycled.
-        if (e.named_frame != kNever) e.named_earlier = true;
+        // A new frame names it: the frame before keeps naming it until it is recycled.
+        if (e.named_frame != kNever) e.earlier_frame = e.named_frame;
         e.named_frame = frame;
         e.base = base;
         e.lo = lo;
@@ -46,7 +46,7 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
             plan.span = e.base + e.lo;
             plan.span_bytes = e.hi - e.lo;
         }
-        plan.wait_for_earlier = e.named_earlier || (e.named_frame != kNever && e.named_frame < frame);
+        plan.earlier_frame = e.named_frame != kNever && e.named_frame < frame ? e.named_frame : e.earlier_frame;
     }
     if (freed) {
         // The memory goes back to the arena; a buffer made there later starts with no record.
@@ -56,13 +56,14 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
     Entry& e = entries_[data];
     e.last_lock = frame;
     e.named_frame = kNever;
-    e.named_earlier = false;
+    e.earlier_frame = kNever;
     return plan;
 }
 
 void ResidentBuffers::publish() {
-    const uint64_t fields[5] = {counts.runs, counts.bytes, counts.lock_waits, counts.lock_wait_ns, counts.freezes};
-    for (size_t i = 0; i < 5; ++i) published_[i].store(fields[i], std::memory_order_relaxed);
+    const uint64_t fields[6] = {counts.runs,         counts.bytes,   counts.lock_waits,
+                                counts.lock_wait_ns, counts.freezes, counts.lock_skips};
+    for (size_t i = 0; i < 6; ++i) published_[i].store(fields[i], std::memory_order_relaxed);
 }
 
 ResidentCounts ResidentBuffers::published() const {
@@ -72,6 +73,7 @@ ResidentCounts ResidentBuffers::published() const {
     c.lock_waits = published_[2].load(std::memory_order_relaxed);
     c.lock_wait_ns = published_[3].load(std::memory_order_relaxed);
     c.freezes = published_[4].load(std::memory_order_relaxed);
+    c.lock_skips = published_[5].load(std::memory_order_relaxed);
     return c;
 }
 
@@ -79,8 +81,10 @@ std::string format_resident_line(const Device& d) {
     const ResidentCounts c = d.resident_buffers.published();
     char line[192];
     std::snprintf(line, sizeof line,
-                  "d3d resident: runs %" PRIu64 " (%.1f MiB), lock waits %" PRIu64 " (%.1f ms), freezes %" PRIu64,
-                  c.runs, double(c.bytes) / (1024.0 * 1024.0), c.lock_waits, double(c.lock_wait_ns) / 1e6, c.freezes);
+                  "d3d resident: runs %" PRIu64 " (%.1f MiB), lock waits %" PRIu64 " (%.1f ms), skipped %" PRIu64
+                  ", freezes %" PRIu64,
+                  c.runs, double(c.bytes) / (1024.0 * 1024.0), c.lock_waits, double(c.lock_wait_ns) / 1e6, c.lock_skips,
+                  c.freezes);
     return line;
 }
 
@@ -97,9 +101,19 @@ void prepare_buffer_write(Device& d, uint32_t data, bool freed) {
         d.recorder.send(freeze);
         ++buffers.counts.freezes;
     }
-    if (plan.wait_for_earlier) {
-        // Every packet sent so far runs (the freeze among them), so every earlier frame has been pushed; then every
-        // pushed frame is recycled, which the frame queue does only once the GPU is done with it (M17-D5a).
+    if (plan.earlier_frame != ResidentBuffers::kNever) {
+        // Front frame f records into recording f + 1 (frame_builder.cpp). While the front is in frame F every recording
+        // up to F - 1 has been pushed (Swap F waited for Present F - 1, spec M18-D4.3; inline and deferred are no later),
+        // so when the earlier frame is F - 2 or older and the queue has recycled every recording up to its number, the
+        // GPU has finished it and everything before it: no wait.
+        const uint64_t frame = d.frames_presented;
+        if (plan.earlier_frame + 2 <= frame && frames_recycled_through(plan.earlier_frame + 1)) {
+            ++buffers.counts.lock_skips;
+            rhi::note_resident_write();
+            return;
+        }
+        // Otherwise every packet sent so far runs (the freeze among them), so every earlier frame has been pushed; then
+        // every pushed frame is recycled, which the frame queue does only once the GPU is done with it (M17-D5a).
         const uint64_t start = xplat_monotonic_ns();
         d.recorder.drain();
         wait_for_frames_recycled();

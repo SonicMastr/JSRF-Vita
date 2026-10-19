@@ -190,6 +190,24 @@ TEST_CASE("M18-D4.11: a Lock of a buffer an earlier frame drew in place waits un
     CHECK(detail::device().resident_buffers.counts.freezes == 0);
 }
 
+TEST_CASE("M18-D4.11: a Lock whose earlier frames have all been recycled does not wait") {
+    ResidentScope resident(true);
+    D3dFixture f;
+    Consumer consumer(f.frames);
+    create_jsrf_device();
+    D3DVertexBuffer* vb = bind_buffer(3, 0xFF0000FF);
+    for (int frame = 0; frame < 3; ++frame) {
+        D3DDevice_DrawVertices(5, 0, 3);
+        D3DDevice_Swap(0);   // frame 2 names it in place
+    }
+    D3DDevice_Swap(0);   // frames 3 and 4 do not draw it
+    D3DDevice_Swap(0);
+    f.frames.wait_until_drained();   // the render thread and the GPU are done with everything pushed
+    rewrite(vb, 3, 0xFFFFFFFF);      // frame 5: frame 2 is three frames back and recycled
+    CHECK(detail::device().resident_buffers.counts.lock_waits == 0);
+    CHECK(detail::device().resident_buffers.counts.lock_skips == 1);
+}
+
 TEST_CASE("M18-D4.11: releasing a buffer that a recording names waits too, and its memory starts with no record") {
     ResidentScope resident(true);
     D3dFixture f;
