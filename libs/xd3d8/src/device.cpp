@@ -31,7 +31,7 @@ std::atomic<bool> g_front_known{false};
 RecorderMode g_recorder_mode = RecorderMode::Inline;
 size_t g_recorder_ring_bytes = 0;
 RecorderThreadConfig g_recorder_thread;
-CaptureCopy g_capture_copy = CaptureCopy::Prefetch;
+CaptureCopy g_capture_copy = CaptureCopy::Plain;   // spec M18-D4.10: plain beat the NEON copy on the devkit
 std::atomic<uint64_t> g_foreign_entries{0};
 
 namespace {

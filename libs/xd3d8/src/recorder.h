@@ -228,7 +228,7 @@ private:
 
     BackRecorder& back_;
     RecorderMode mode_ = RecorderMode::Inline;
-    CaptureCopy copy_ = CaptureCopy::Prefetch;      // how staging copies the views (--d3d-copy)
+    CaptureCopy copy_ = CaptureCopy::Plain;         // how staging copies the views (--d3d-copy)
     std::unique_ptr<PacketRing> ring_;              // deferred
     std::unique_ptr<RecorderThread> thread_;        // thread: the ring is its channel's
     uint32_t since_check_point_ = 0;

@@ -158,9 +158,10 @@ struct Options {
     // default: 512 on the PS Vita, plan Task T4.6's sweep; 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;
     // --d3d-copy prefetch|plain (spec M18-D4.2): how the front copies a packet's views into the ring in `deferred` and
-    // `thread` mode: 64 bytes a step with a prefetch 256 bytes ahead of the source (NEON on the PS Vita; the default),
-    // or the C library's memcpy. The same bytes either way; desktops copy with memcpy for both.
-    D3dCopy d3d_copy = D3dCopy::Prefetch;
+    // `thread` mode: 64 bytes a step with a prefetch 256 bytes ahead of the source (NEON on the PS Vita), or the C
+    // library's memcpy, the default since the devkit measured the NEON copy 6% slower in heavy (spec M18-D4.10). The
+    // same bytes either way; desktops copy with memcpy for both.
+    D3dCopy d3d_copy = D3dCopy::Plain;
     // --thread-layout default|m18 (spec M18-D5, PS Vita only): where the threads run. `default` keeps every thread where
     // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue. The
     // parser makes `m18` the PS Vita's default (spec M18-D10, plan Task T3.8); a desktop keeps `default`.

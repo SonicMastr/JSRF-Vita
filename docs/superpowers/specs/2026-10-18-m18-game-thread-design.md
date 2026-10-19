@@ -1037,6 +1037,13 @@ back, and allocate in production order, NV2A compaction included. Not built.
 oversize packets' bytes) and the recorder's lines at every census window's edge (D10), so a window's counts are the
 difference of the lines around it.
 
+*Device result (2026-10-19, `fc` series: `thread`, m18, game CPU 1, ring 512 KiB, `--catch-up 1`, four interleaved
+pairs on fast_route213 of the T4 build `da626e79` against these changes at `df1071a5`, and two runs with `--d3d-copy
+plain`).* With the NEON copy the changes lost: heavy 10.93 -> 10.28 fps, the garage talk 49.95 -> 46.83 (every pair).
+With memcpy they gained: heavy 11.29, the talk 50.70 (both runs). The NEON copy with its PLD is slower than newlib's
+memcpy here, as M16 found for NEON copies into uncached memory; `plain` is the default since. The boost that T4.6 made
+the thread's own placement no longer calls the kernel (it changed nothing, about 11,000 times a heavy run).
+
 **D4.11 Resident vertex buffers (2026-10-19).**
 
 *Why.* D4.10 leaves the copy as eager capture's floor. A PC study (an instrumented jsrf-native outside the repository,
@@ -1558,7 +1565,7 @@ counters and the audio counters.
 | `--d3d-recorder inline\|thread\|deferred` | `deferred` needs `--deterministic` (exit code 2). On the Vita, `thread` needs `--thread-layout m18` (exit code 2, D4.5). On desktops `thread` runs with the back's idle spin off. | Vita: `thread` with a GPU-vertex renderer (gxm, or gles2 with `--gpu-vertices`) under `--thread-layout m18` (T4.6 passed). Elsewhere: `inline`. |
 | `--frame-digest-log <file>` | `--deterministic` only, both hosts (exit code 2 otherwise, or when the file's folder does not exist): a line per finished frame, a digest of the bytes `--record-frames` writes for the frame itself, taken before the FrameQueue so a dropped frame still has its line; the identity check of D4.9 (plan T2a.0) | off |
 | `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
-| `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `prefetch` |
+| `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `plain` (D4.10's device result) |
 | `--d3d-resident on\|off` | draws name quiet vertex buffers in place (D4.11); `on` needs `--renderer gxm` or `null`; exit code 2 otherwise | Vita with gxm: `on`. Elsewhere: `off` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |

@@ -60,6 +60,7 @@ private:
     PriorityBoost boost_;
     xplat_placement placement_;
     xplat_placement boosted_;
+    bool boost_changes_level_;   // the boosted placement differs from the thread's own
     FrameSink front_sink_;
     bool may_spin_;
     // Set once the thread exists; the boost's setter, which the thread itself may call, reads it.

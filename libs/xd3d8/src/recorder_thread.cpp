@@ -51,6 +51,9 @@ RecorderThread::RecorderThread(BackRecorder& back, size_t ring_bytes, const Reco
       boost_(&RecorderThread::set_level, this),
       placement_(config.placement),
       boosted_(config.boosted),
+      boost_changes_level_(config.boosted.vita_priority != config.placement.vita_priority ||
+                           config.boosted.vita_cpu_mask != config.placement.vita_cpu_mask ||
+                           config.boosted.desktop_level != config.placement.desktop_level),
       front_sink_(back.sink()),
       may_spin_(config.may_spin) {
     // From here the back's warnings and retired shaders go through the message ring, which the front empties at each
@@ -79,6 +82,9 @@ RecorderThread::~RecorderThread() {
 
 void RecorderThread::set_level(void* self, bool boosted) {
     auto* t = static_cast<RecorderThread*>(self);
+    // Under m18 on the Vita the boosted placement is the thread's own (plan Task T4.6): changing to it would be two
+    // priority syscalls that change nothing, about 11,000 of them in a heavy run of the devkit's front-cost series.
+    if (!t->boost_changes_level_) return;
     xplat_thread* thread = t->thread_.load(std::memory_order_acquire);
     if (thread) xplat_thread_set_priority_of(thread, boosted ? t->boosted_ : t->placement_);
 }
