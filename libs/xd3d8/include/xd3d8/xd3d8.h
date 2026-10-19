@@ -85,6 +85,10 @@ void set_recorder_mode(RecorderMode mode, size_t ring_bytes);
 // its exit path, on the render thread, where it only logs: the game thread may be inside a call, and the ring has one
 // producer and one consumer (spec M18-D4.3's teardown row). Before CreateDevice it does nothing.
 void stop_recorder();
+// Spec M18-D10: logs the recorder's lines now, on any thread, as stop_recorder off the front does: they read what the
+// front published at its last Swap and the counts each thread keeps itself. The hosts log them at every census window's
+// edges, so a window's recorder counts are the difference of the lines around it. Before CreateDevice it does nothing.
+void log_recorder_lines();
 // Spec M18-D4.1: xd3d8 entries made on a thread other than the one that called CreateDevice (BlockUntilVerticalBlank and
 // the raster status excepted), which must stay 0: front state has no lock. Any thread.
 uint64_t foreign_entries();

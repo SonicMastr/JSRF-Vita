@@ -31,8 +31,12 @@ void* PacketRing::begin_raw(uint16_t type, size_t body_bytes, size_t payload_byt
     // tail is a whole number of units, so a padding header always fits.
     const size_t offset = size_t(write_ & (capacity_ - 1));
     const size_t padding = offset + bytes > capacity_ ? capacity_ - offset : 0;
-    const uint64_t read = read_.load(std::memory_order_acquire);   // the consumer's frees, before their bytes are reused
-    if (write_ + padding + bytes - read > capacity_) return nullptr;
+    // The consumer's frees, before their bytes are reused: the producer's own copy first, and the shared line only when
+    // the copy says the packet does not fit (an acquire load, so the consumer's reads of the freed bytes come first).
+    if (write_ + padding + bytes - read_seen_ > capacity_) {
+        read_seen_ = read_.load(std::memory_order_acquire);
+        if (write_ + padding + bytes - read_seen_ > capacity_) return nullptr;
+    }
     if (padding != 0) {
         PacketHeader pad;
         pad.type = kPaddingPacket;
@@ -71,16 +75,17 @@ size_t PacketRing::free_bytes() const {
 
 const PacketHeader* PacketRing::peek() {
     if (has_peeked_) return reinterpret_cast<const PacketHeader*>(at(peeked_));
-    uint64_t read = read_.load(std::memory_order_relaxed);   // the consumer's own position
-    const uint64_t published = published_.load(std::memory_order_acquire);
-    while (read < published) {
-        const auto* header = reinterpret_cast<const PacketHeader*>(at(read));
+    // The producer's publication: the consumer's own copy first, and the shared line only when the copy has nothing
+    // left (an acquire load, so the packets' bytes are visible before they are read).
+    if (read_own_ >= published_seen_) published_seen_ = published_.load(std::memory_order_acquire);
+    while (read_own_ < published_seen_) {
+        const auto* header = reinterpret_cast<const PacketHeader*>(at(read_own_));
         if (header->type == kPaddingPacket) {
-            read += header->bytes;
-            read_.store(read, std::memory_order_release);
+            read_own_ += header->bytes;
+            read_.store(read_own_, std::memory_order_release);
             continue;
         }
-        peeked_ = read;
+        peeked_ = read_own_;
         has_peeked_ = true;
         return header;
     }
@@ -91,8 +96,9 @@ void PacketRing::release() {
     if (!has_peeked_) return;
     const auto* header = reinterpret_cast<const PacketHeader*>(at(peeked_));
     has_peeked_ = false;
+    read_own_ = peeked_ + header->bytes;
     consumed_.store(consumed_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
-    read_.store(peeked_ + header->bytes, std::memory_order_release);
+    read_.store(read_own_, std::memory_order_release);
 }
 
 }  // namespace xd3d8::detail

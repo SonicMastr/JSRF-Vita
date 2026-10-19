@@ -99,7 +99,9 @@ public:
         uint64_t room_waits = 0, room_ns = 0;
         uint64_t oversize = 0, oversize_ns = 0;
         uint64_t lag_waits = 0, lag_ns = 0;
+        uint64_t oversize_bytes = 0;   // the oversize packets' staged sizes, which the front produced itself
     };
+    static constexpr size_t kCountFields = 9;
     // The live counts: the front's thread only.
     const Counts& counts() const { return counts_; }
     // Copies the live counts where other threads read them (published_counts): at every Swap, and before the front
@@ -134,6 +136,7 @@ private:
             const uint64_t start = now_ns();
             drain();
             ++counts_.oversize;
+            counts_.oversize_bytes += bytes;
             counts_.oversize_ns += now_ns() - start;
             back_.run(packet);   // nothing is pending, so its direct views read what they would have staged
             return;
@@ -181,6 +184,7 @@ private:
             const uint64_t start = now_ns();
             wait_until_empty();
             ++counts_.oversize;
+            counts_.oversize_bytes += bytes;
             counts_.oversize_ns += now_ns() - start;
             // The thread is idle with nothing to run: the next publication orders this run before its next packet.
             back_.run(packet);
@@ -199,11 +203,13 @@ private:
             }
         }
         // Spec M18-D4.6's check points: every draw and Immediate packet and every Present (Swap), and the 32nd packet
-        // since the last; a packet between them is written and not yet published.
+        // since the last; a packet between them is written and not yet published. Only Present's is forced: the others
+        // wake a sleeping back once the channel's wake_bytes are unread (batched wakes, handshake.h), and every wait of
+        // the front posts it anyway.
         const bool check_point = type == PacketType::Draw || type == PacketType::Immediate ||
                                  type == PacketType::Present || ++since_check_point_ >= kCheckPointPackets;
         if (check_point) {
-            channel.check_point();
+            channel.check_point(type == PacketType::Present);
             since_check_point_ = 0;
         }
     }
@@ -227,14 +233,15 @@ private:
     uint64_t previous_present_end_ = 0;
     Counts counts_;
     // The last publish_counts's copy, field by field (Counts' order).
-    std::atomic<uint64_t> published_[8] = {};
+    std::atomic<uint64_t> published_[kCountFields] = {};
     bool planted_unstaged_snapshots_ = false;
 };
 
-// The `d3d recorder:` and `d3d recorder faults:` lines (spec M18-D10).
+// The `d3d recorder:`, `d3d recorder wakes:` and `d3d recorder faults:` lines (spec M18-D10).
 std::string format_recorder_line(const Device& d);
+std::string format_recorder_wakes_line(const Device& d);
 std::string format_recorder_faults_line(const Device& d);
-// Logs both (every 600 frames at Swap, and at exit through stop_recorder).
+// Logs the three (every 600 frames at Swap, at each census window's edges, and at exit through stop_recorder).
 void log_recorder_lines(const Device& d);
 
 }  // namespace xd3d8::detail

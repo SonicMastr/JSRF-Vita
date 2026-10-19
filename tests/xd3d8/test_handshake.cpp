@@ -100,8 +100,10 @@ struct Pair {
     Checker checker;
     std::thread back;
 
-    Pair(size_t ring_bytes, uint32_t timeout_us)
-        : config{timeout_us, 50}, channel(ring_bytes, front_sem.waker(), back_sem.waker(), config) {}
+    // `wake_bytes`: a check point that is not forced wakes a sleeping back only once that many bytes are unread
+    // (Handshake::Config; 0: every check point wakes it).
+    Pair(size_t ring_bytes, uint32_t timeout_us, uint64_t wake_bytes = 0)
+        : config{timeout_us, 50, wake_bytes}, channel(ring_bytes, front_sem.waker(), back_sem.waker(), config) {}
     void start(bool may_spin) {
         back = std::thread([this, may_spin] {
             channel.back_loop(
@@ -123,9 +125,12 @@ struct Pair {
 }  // namespace
 
 TEST_CASE("M18-D4.6: the stress test: random packets, check points, room, oversize and lag waits, no lost wake") {
+    // Every check point wakes a sleeping back (wake_bytes 0), or only a forced one (Present) and one that finds 8 KiB
+    // unread do (the recorder's batched wakes, spec M18-D4.6): either way nothing waits for a timeout.
+    for (const uint64_t wake_bytes : {uint64_t(0), uint64_t(8u << 10)})
     for (const bool may_spin : {false, true}) {
-        INFO("may spin " << may_spin);
-        Pair p(64u << 10, 2'000'000);   // 64 KiB: room waits are frequent; every sleep's limit is 2 s
+        INFO("may spin " << may_spin << ", wake bytes " << wake_bytes);
+        Pair p(64u << 10, 2'000'000, wake_bytes);   // 64 KiB: room waits are frequent; every sleep's limit is 2 s
         p.start(may_spin);
         std::mt19937 random(may_spin ? 7u : 13u);
         uint64_t number = 0;
@@ -168,9 +173,10 @@ TEST_CASE("M18-D4.6: the stress test: random packets, check points, room, oversi
                 }
             }
             ++number;
-            // Check points: every draw and Present, and the 32nd packet since the last; plain packets only commit.
+            // Check points: every draw and Present, and the 32nd packet since the last; plain packets only commit. Only
+            // Present's is forced, as the recorder's.
             if (type != kPlain || ++since_check_point >= 32) {
-                p.channel.check_point();
+                p.channel.check_point(type == kPresent);
                 since_check_point = 0;
             }
             if (type == kPresent) previous_present_end = ring.write_position();
@@ -190,7 +196,77 @@ TEST_CASE("M18-D4.6: the stress test: random packets, check points, room, oversi
         CHECK(longest_wait_ns < 2'000'000'000ull);
         CHECK(c.front_waits > 0);
         CHECK(c.check_points > 0);
+        CHECK(c.posts + c.held_posts <= c.check_points);   // a check point posts at most once, or holds its post
+        if (wake_bytes == 0) CHECK(c.held_posts == 0);
     }
+}
+
+TEST_CASE("M18-D4.6: batched wakes: a check point that is not forced lets a sleeping back sleep until enough is unread") {
+    Pair p(64u << 10, 2'000'000, 4096);   // wake the back at 4 KiB unread; every sleep's limit is 2 s
+    p.start(false);
+    for (int i = 0; i < 2000 && p.channel.handshake().counters().back_sleeps == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(p.channel.handshake().counters().back_sleeps > 0);
+    PacketRing& ring = p.channel.ring();
+    // 10 packets of 100 bytes: 1,440 bytes with their headers and bodies, under the 4 KiB.
+    for (uint64_t n = 0; n < 10; ++n) REQUIRE(push(ring, kDraw, n, 100));
+    p.channel.check_point(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(ring.consumed() == 0);   // published, but the post was held: the back still sleeps
+    CHECK(p.channel.handshake().counters().held_posts == 1);
+    CHECK(p.channel.handshake().counters().posts == 0);
+    // 30 more: now 5,760 bytes are unread, and the next check point that is not forced wakes the back.
+    for (uint64_t n = 10; n < 40; ++n) REQUIRE(push(ring, kDraw, n, 100));
+    const auto start = std::chrono::steady_clock::now();
+    p.channel.check_point(false);
+    while (ring.consumed() < 40 && std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        std::this_thread::yield();
+    CHECK(ring.consumed() == 40);   // woken by that post, well before its 2 s timeout
+    CHECK(p.channel.handshake().counters().posts == 1);
+    CHECK(p.channel.handshake().counters().timeout_wakes == 0);
+    p.finish();
+    CHECK(p.checker.next == 40);
+    CHECK(p.checker.wrong == 0);
+    CHECK(p.channel.handshake().counters().lost_wakes == 0);
+}
+
+TEST_CASE("M18-D4.6: batched wakes: a forced check point wakes a sleeping back whatever is unread") {
+    Pair p(64u << 10, 2'000'000, 1u << 20);   // a threshold no test packet reaches
+    p.start(false);
+    for (int i = 0; i < 2000 && p.channel.handshake().counters().back_sleeps == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(p.channel.handshake().counters().back_sleeps > 0);
+    PacketRing& ring = p.channel.ring();
+    REQUIRE(push(ring, kPresent, 0, 16));
+    const auto start = std::chrono::steady_clock::now();
+    p.channel.check_point(true);
+    while (ring.consumed() < 1 && std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        std::this_thread::yield();
+    CHECK(ring.consumed() == 1);
+    CHECK(p.channel.handshake().counters().posts == 1);
+    CHECK(p.channel.handshake().counters().held_posts == 0);
+    p.finish();
+    CHECK(p.checker.next == 1);
+}
+
+TEST_CASE("M18-D4.6: batched wakes: a back asleep with less than the threshold unread runs it after its timeout") {
+    // The recorder's sleeps are timed (1 ms): packets whose post was held run by the timeout at the latest, which is a
+    // timeout wake, never a lost one (the front read the back's flag set and chose not to post).
+    Pair p(64u << 10, 20'000, 1u << 20);   // 20 ms timeouts
+    p.start(false);
+    for (int i = 0; i < 2000 && p.channel.handshake().counters().back_sleeps == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(p.channel.handshake().counters().back_sleeps > 0);
+    PacketRing& ring = p.channel.ring();
+    REQUIRE(push(ring, kDraw, 0, 16));
+    p.channel.check_point(false);
+    for (int i = 0; i < 2000 && ring.consumed() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(ring.consumed() == 1);
+    CHECK(p.channel.handshake().counters().held_posts >= 1);
+    CHECK(p.channel.handshake().counters().timeout_wakes >= 1);
+    CHECK(p.channel.handshake().counters().lost_wakes == 0);
+    p.finish();
+    CHECK(p.checker.next == 1);
 }
 
 TEST_CASE("M18-D4.6: PLANTED: a front that reads the back's flag as clear makes the back count a lost wake") {

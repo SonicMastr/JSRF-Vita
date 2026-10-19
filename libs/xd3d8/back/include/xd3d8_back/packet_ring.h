@@ -13,6 +13,14 @@
 // release store of its position; the consumer's peek() is an acquire load of it, so a published packet's bytes are
 // visible to the consumer before it sees the packet. release() gives the bytes back with a release store of the
 // consumer's position, which the producer reads with an acquire load before it reuses them.
+//
+// Cache lines. In `thread` mode the producer and the consumer run on different cores, so what each writes lives on
+// cache lines of its own (kCacheLine), and each keeps a private copy of the other's position, which it reloads only
+// when the copy says there is no room (the producer) or no packet (the consumer). A stale copy only ever understates
+// the other side's progress, so it can make a begin or a peek look again, never reuse a byte too early or read one too
+// soon. Before, every begin loaded the consumer's position and every release stored it, on the line that also held the
+// producer's own fields: two cross-core line transfers a packet, and heavy sends about 5,200 packets a tick (spec
+// M18-D4.6 "Cache lines"; the front-cost audit's item 4).
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +29,19 @@
 #include <utility>
 
 namespace xd3d8::detail {
+
+// The cache line of both of the recorder's targets: the Cortex-A9's L1 and L2 lines, and x86's, are 64 bytes. Fields that
+// two threads write go on lines of their own (alignas(kCacheLine)), so neither thread's stores take the other's line.
+// std::hardware_destructive_interference_size says the same where it exists, but GCC warns wherever it is used
+// (-Winterference-size), because its value may differ between compiler options.
+constexpr size_t kCacheLine = 64;
+
+// MSVC warns (C4324, level 4) that a struct was padded because of an alignment specifier; here the padding is the
+// point. The warning is restored at the end of this header.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 
 struct PacketHeader {
     uint16_t type = 0;
@@ -97,17 +118,27 @@ private:
 
     const size_t capacity_;
     std::unique_ptr<uint8_t[]> storage_;
-    // The producer's own: where the next packet starts, and where the packet being written started.
-    uint64_t write_ = 0;
+    // The producer's own line: where the next packet starts, where the packet being written started, and the consumer's
+    // position as of the producer's last look (read_seen_ <= read_).
+    alignas(kCacheLine) uint64_t write_ = 0;
     uint64_t begun_ = 0;
     uint64_t produced_ = 0;
+    uint64_t read_seen_ = 0;
     bool open_ = false;
-    // The consumer's own: the packet peek returned.
+    // The consumer's own line: its position, the packet peek returned, and the producer's publication as of the
+    // consumer's last look (published_seen_ <= published_).
+    alignas(kCacheLine) uint64_t read_own_ = 0;
     uint64_t peeked_ = 0;
+    uint64_t published_seen_ = 0;
     bool has_peeked_ = false;
-    std::atomic<uint64_t> published_{0};   // the producer's release store (publish)
-    std::atomic<uint64_t> read_{0};        // the consumer's release store (release): bytes before it are free
-    std::atomic<uint64_t> consumed_{0};    // packets released
+    // What each side publishes, each on a line of its own.
+    alignas(kCacheLine) std::atomic<uint64_t> published_{0};   // the producer's release store (publish)
+    alignas(kCacheLine) std::atomic<uint64_t> read_{0};        // the consumer's release store: bytes before it are free
+    std::atomic<uint64_t> consumed_{0};                        // packets released (the consumer's, beside read_)
 };
 
 }  // namespace xd3d8::detail
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif

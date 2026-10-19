@@ -162,6 +162,10 @@ void stop_recorder() {
     detail::log_recorder_lines(*d);
 }
 
+void log_recorder_lines() {
+    if (const detail::Device* d = detail::current_device()) detail::log_recorder_lines(*d);
+}
+
 void XBOXAPI D3DDevice_SetVerticalBlankCallback(D3DVBLANKCALLBACK pCallback) {
     detail::check_front_entry();
     detail::device().vblank.set_callback(pCallback);

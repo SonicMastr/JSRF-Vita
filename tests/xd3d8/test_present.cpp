@@ -232,15 +232,18 @@ TEST_CASE("M18-D10: Swap reports each finished frame to frame_finished once, bef
     CHECK(g_finished_before_push);
 }
 
-// Spec M18-D10: the recorder's two lines, logged every 600 frames and at exit, in each mode. Every count has its place
-// whatever the mode; a count the mode does not have reads 0. In thread mode the recorder thread is in the census
-// registry as "d3d recorder" (spec M18-D10's census row).
+// Spec M18-D10: the recorder's three lines, logged every 600 frames, at census windows' edges and at exit, in each mode.
+// Every count has its place whatever the mode; a count the mode does not have reads 0. In thread mode the recorder
+// thread is in the census registry as "d3d recorder" (spec M18-D10's census row).
 TEST_CASE("M18-D10: the d3d recorder lines name the mode and every count, in each mode") {
     const std::regex recorder_line(
         R"(d3d recorder: (inline|deferred|thread), ring \d+ KiB, packets \d+ \(\d+\.\d\d MiB\), check points \d+, )"
         R"(waits: room \d+ \(\d+\.\d\d ms\), oversize \d+ \(\d+\.\d\d ms\), lag \d+ \(\d+\.\d\d ms\); )"
         R"(boosts \d+ \(\d+\.\d\d ms\), timeout wakes \d+, log drops \d+, back block peak \d+, scratch peak \d+, )"
         R"(vertex pool peak \d+/\d+)");
+    const std::regex wakes_line(
+        R"(d3d recorder wakes: frame \d+, check points \d+, posts \d+, held posts \d+, back sleeps \d+, )"
+        R"(front waits \d+ \(\d+\.\d\d ms\), timeout wakes \d+, oversize \d+ \(\d+\.\d\d MiB\))");
     const std::regex faults_line(
         R"(d3d recorder faults: lost wakes 0, foreign entries 0, back heap allocations after frame 600 0 )"
         R"(\(pool \d+, scratch 0, block 0\))");
@@ -266,6 +269,12 @@ TEST_CASE("M18-D10: the d3d recorder lines name the mode and every count, in eac
             CHECK(std::regex_match(line, recorder_line));
             CHECK(line.find(std::string("d3d recorder: ") + m.name + ",") == 0);
             CHECK((line.find("ring 0 KiB") != std::string::npos) == (m.mode == xd3d8::RecorderMode::Inline));
+            const std::string wakes = detail::format_recorder_wakes_line(d);
+            INFO(wakes);
+            CHECK(std::regex_match(wakes, wakes_line));
+            CHECK(wakes.find("frame 2,") != std::string::npos);   // the last Swap's frame
+            // The front's Present check points post a sleeping back; inline and deferred modes have no handshake.
+            CHECK((wakes.find("check points 0,") != std::string::npos) == (m.mode != xd3d8::RecorderMode::Thread));
             const std::string faults = detail::format_recorder_faults_line(d);
             INFO(faults);
             CHECK(std::regex_match(faults, faults_line));

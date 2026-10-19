@@ -88,6 +88,9 @@ void RunMeasurements::frame_presented(uint64_t frames, uint64_t now_ns) {
     const std::optional<uint32_t> tick = pacing::read_game_tick();
     if (!census_.empty()) {
         const std::vector<std::string> closed = census_.on_frame(frames, tick, [&] {
+            // Spec M18-D10: the recorder's lines at each window's edge (a window opens or closes on this frame), so a
+            // window's recorder counts are the difference of the lines around it.
+            xd3d8::log_recorder_lines();
             return take_census_sample(queue_, counters_, frames, tick, now_ns);
         });
         for (const std::string& line : closed) log::write(log::Level::Info, "%s", line.c_str());

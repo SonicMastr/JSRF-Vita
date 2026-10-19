@@ -137,14 +137,15 @@ uint64_t Recorder::boosted_ns() const {
 }
 
 void Recorder::publish_counts() {
-    const uint64_t fields[8] = {counts_.packets,   counts_.bytes,       counts_.room_waits, counts_.room_ns,
-                                counts_.oversize, counts_.oversize_ns, counts_.lag_waits,  counts_.lag_ns};
-    for (size_t i = 0; i < 8; ++i) published_[i].store(fields[i], std::memory_order_relaxed);
+    const uint64_t fields[kCountFields] = {counts_.packets,     counts_.bytes,     counts_.room_waits,
+                                           counts_.room_ns,     counts_.oversize,  counts_.oversize_ns,
+                                           counts_.lag_waits,   counts_.lag_ns,    counts_.oversize_bytes};
+    for (size_t i = 0; i < kCountFields; ++i) published_[i].store(fields[i], std::memory_order_relaxed);
 }
 
 Recorder::Counts Recorder::published_counts() const {
-    uint64_t f[8];
-    for (size_t i = 0; i < 8; ++i) f[i] = published_[i].load(std::memory_order_relaxed);
+    uint64_t f[kCountFields];
+    for (size_t i = 0; i < kCountFields; ++i) f[i] = published_[i].load(std::memory_order_relaxed);
     Counts c;
     c.packets = f[0];
     c.bytes = f[1];
@@ -154,6 +155,7 @@ Recorder::Counts Recorder::published_counts() const {
     c.oversize_ns = f[5];
     c.lag_waits = f[6];
     c.lag_ns = f[7];
+    c.oversize_bytes = f[8];
     return c;
 }
 
@@ -192,6 +194,23 @@ std::string format_recorder_line(const Device& d) {
     return line;
 }
 
+std::string format_recorder_wakes_line(const Device& d) {
+    const Recorder::Counts c = d.recorder.published_counts();
+    const Handshake::Counters h = d.recorder.handshake_counts();
+    char line[320];
+    // Spec M18-D10: how the front and the back woke each other (thread mode; zeros in the others) and what the front
+    // produced itself, as of the frame the last Swap published: check points that posted a sleeping back, ones that
+    // held the post (batched wakes, spec M18-D4.6), the back's sleeps, the front's waits, and the oversize packets'
+    // bytes. Census windows log these lines at their edges, so a window's counts are the difference.
+    std::snprintf(line, sizeof line,
+                  "d3d recorder wakes: frame %" PRIu64 ", check points %" PRIu64 ", posts %" PRIu64
+                  ", held posts %" PRIu64 ", back sleeps %" PRIu64 ", front waits %" PRIu64 " (%.2f ms)"
+                  ", timeout wakes %" PRIu64 ", oversize %" PRIu64 " (%.2f MiB)",
+                  published_draw_totals().frames, h.check_points, h.posts, h.held_posts, h.back_sleeps, h.front_waits,
+                  ms(h.front_wait_ns), h.timeout_wakes, c.oversize, double(c.oversize_bytes) / (1024.0 * 1024.0));
+    return line;
+}
+
 std::string format_recorder_faults_line(const Device& d) {
     char line[256];
     // The back's allocations that would reach newlib's heap after it produced frame 600, and each kind's count since
@@ -208,6 +227,7 @@ std::string format_recorder_faults_line(const Device& d) {
 
 void log_recorder_lines(const Device& d) {
     xkrnl::log(xkrnl::LogLevel::Info, "%s", format_recorder_line(d).c_str());
+    xkrnl::log(xkrnl::LogLevel::Info, "%s", format_recorder_wakes_line(d).c_str());
     xkrnl::log(xkrnl::LogLevel::Info, "%s", format_recorder_faults_line(d).c_str());
 }
 

@@ -17,11 +17,29 @@
 // missed the publication, so by the Dekker order the waker's read of the flag came after the sleeper set it. A post
 // that was made and is late is a timeout wake, which is counted but not held to zero (spec M18-D0 rule 5 holds lost
 // wakes to 0).
+//
+// Batched wakes (spec M18-D4.6). A post is a system call on the front's thread (a futex on Linux, a kernel semaphore on
+// the Vita), and the back, which outruns the front, sleeps between most draws: posting at every draw's check point cost
+// the front as much as its copies (the front-cost PC profile). So a check point that is not forced posts a sleeping back
+// only when at least Config::wake_bytes are unread (head less the back's progress); it holds the post otherwise and
+// counts it. A held post is not a skipped one: the front read the flag set, so the lost-wake record is not touched, and
+// the back runs the packets at the next check point that posts, the next forced one (Present, every wait of the front),
+// or its own timeout (a timeout wake). Forced check points and the front's waits post as before.
+//
+// Cache lines. The front and the back each write their fields on lines of their own (kCacheLine, packet_ring.h): what
+// the front writes at every check point, what it writes around its waits, what the back writes after every packet, and
+// what it writes around its sleeps.
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 #include "xd3d8_back/packet_ring.h"
+
+// MSVC's C4324 (a struct padded because of an alignment specifier): the padding is the point, as in packet_ring.h.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 
 namespace xd3d8::detail {
 
@@ -39,9 +57,14 @@ public:
     struct Config {
         uint32_t timeout_us = 1000;   // every sleep's limit (spec M18-D4.6: 1 ms; the stress test uses 2 s)
         uint32_t spin_us = 50;        // the back's idle spin before it sleeps, when it may spin
+        // Batched wakes: a check point that is not forced posts a sleeping back only when head - progress is at least
+        // this (bytes, in the ring channel); 0 makes every check point post a sleeping back.
+        uint64_t wake_bytes = 0;
     };
     struct Counters {
         uint64_t check_points = 0;    // the front's publications
+        uint64_t posts = 0;           // check points that found the back asleep and posted it
+        uint64_t held_posts = 0;      // check points that found it asleep with less than wake_bytes unread
         uint64_t front_waits = 0;     // the front's waits for the back's progress, and their time
         uint64_t front_wait_ns = 0;
         uint64_t back_sleeps = 0;     // the back's sleeps on its semaphore
@@ -56,8 +79,9 @@ public:
     Handshake& operator=(const Handshake&) = delete;
 
     // ---- The front ----
-    // A check point: publishes `head` (how far the back may run) and wakes the back if it sleeps.
-    void front_check_point(uint64_t head);
+    // A check point: publishes `head` (how far the back may run) and wakes the back if it sleeps: always when `force`,
+    // otherwise only once wake_bytes are unread (batched wakes, above).
+    void front_check_point(uint64_t head, bool force = true);
     // Waits until the back's progress reaches `progress`. It never spins: it posts the back unconditionally (a back
     // that sleeps between check points runs at once), then sleeps on its own semaphore.
     void front_wait_until(uint64_t progress);
@@ -85,21 +109,33 @@ public:
 
 private:
     static uint64_t now_ns();
+    // A count only its own thread writes: a load and a store, not an atomic read-modify-write (an ldrexd/strexd loop
+    // on ARMv7).
+    static void bump(std::atomic<uint64_t>& count, uint64_t by = 1) {
+        count.store(count.load(std::memory_order_relaxed) + by, std::memory_order_relaxed);
+    }
 
+    // Read-mostly: set when made, then only read (stop_ once, at teardown).
     Waker front_;
     Waker back_;
     Config config_;
     bool planted_flag_clear_ = false;
-    std::atomic<uint64_t> head_{0};              // the front's publication
-    std::atomic<uint64_t> progress_{0};          // the back's publication
-    std::atomic<bool> back_sleeping_{false};     // the back's flag
-    std::atomic<uint64_t> front_waiting_for_{0}; // the front's flag: the progress it sleeps for (0: not waiting)
-    std::atomic<uint64_t> front_skipped_head_{0};      // the front's record: the last head it published unposted
-    std::atomic<uint64_t> back_skipped_progress_{0};   // the back's record: the last progress it published unposted
     std::atomic<bool> stop_{false};
-    // The front's counts and the back's (each written by its own thread only).
-    std::atomic<uint64_t> check_points_{0}, front_waits_{0}, front_wait_ns_{0}, front_timeout_wakes_{0},
-        front_lost_wakes_{0};
+    // The front's line, written at every check point: its publication, the record of its last post skipped because the
+    // flag was clear (the last head it published unposted), and its counts.
+    alignas(kCacheLine) std::atomic<uint64_t> head_{0};
+    std::atomic<uint64_t> front_skipped_head_{0};
+    std::atomic<uint64_t> check_points_{0}, posts_{0}, held_posts_{0};
+    // The front's waits: its flag (the progress it sleeps for; 0: not waiting), which the back reads after every
+    // packet, and the waits' counts, written only around a wait.
+    alignas(kCacheLine) std::atomic<uint64_t> front_waiting_for_{0};
+    std::atomic<uint64_t> front_waits_{0}, front_wait_ns_{0}, front_timeout_wakes_{0}, front_lost_wakes_{0};
+    // The back's line, written after every packet: its publication, and the record of its last post skipped (the last
+    // progress it published unposted).
+    alignas(kCacheLine) std::atomic<uint64_t> progress_{0};
+    std::atomic<uint64_t> back_skipped_progress_{0};
+    // The back's sleep: its flag, which the front reads at every check point, and the sleeps' counts.
+    alignas(kCacheLine) std::atomic<bool> back_sleeping_{false};
     std::atomic<uint64_t> back_sleeps_{0}, back_timeout_wakes_{0}, back_lost_wakes_{0};
 };
 
@@ -117,10 +153,11 @@ public:
     const Handshake& handshake() const { return handshake_; }
 
     // ---- The front ----
-    // Makes every committed packet visible and wakes the back if it sleeps.
-    void check_point() {
+    // Makes every committed packet visible and wakes the back if it sleeps: always when `force`, otherwise once the
+    // configuration's wake_bytes are unread (batched wakes).
+    void check_point(bool force = true) {
         ring_.publish();
-        handshake_.front_check_point(ring_.write_position());
+        handshake_.front_check_point(ring_.write_position(), force);
     }
     // Waits until the back has released the ring up to byte `position` (a check point first, so it can).
     void wait_until_released(uint64_t position) {
@@ -161,3 +198,7 @@ private:
 };
 
 }  // namespace xd3d8::detail
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif

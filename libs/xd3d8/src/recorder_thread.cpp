@@ -1,5 +1,6 @@
 #include "recorder_thread.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -11,6 +12,14 @@ namespace {
 // pairs, both fixed at boot; a full one drops and counts.
 constexpr size_t kOnceSlots = 1024;
 constexpr size_t kRingSlots = 256;
+
+// Spec M18-D4.6 "Batched wakes": a draw's check point posts a sleeping recorder only once this much is unread: a
+// quarter of the ring, at most 64 KiB (64 KiB at the Vita's 256 KiB). A quarter is also what a room wait frees, so the
+// held packets never fill the ring by themselves: the front writes three quarters more before it waits. Heavy writes
+// about 6 MiB a frame, so this posts about 100 times a frame instead of at each of its 577 draws.
+size_t wake_bytes_for(size_t ring_bytes) {
+    return std::min(ring_bytes / 4, size_t(64) << 10);
+}
 
 xplat_semaphore* make_semaphore() {
     xplat_semaphore* s = xplat_semaphore_create(0);
@@ -37,7 +46,7 @@ RecorderThread::RecorderThread(BackRecorder& back, size_t ring_bytes, const Reco
       back_sem_(make_semaphore()),
       channel_(ring_bytes, Waker{&RecorderThread::post, &RecorderThread::wait, front_sem_},
                Waker{&RecorderThread::post, &RecorderThread::wait, back_sem_},
-               Handshake::Config{config.timeout_us, 50}),
+               Handshake::Config{config.timeout_us, 50, wake_bytes_for(ring_bytes)}),
       messages_(kOnceSlots, kRingSlots),
       boost_(&RecorderThread::set_level, this),
       placement_(config.placement),
