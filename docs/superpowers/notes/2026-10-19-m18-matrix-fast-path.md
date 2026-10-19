@@ -95,3 +95,36 @@ code runs on either host, so the difference lies between the hosts and the trans
 and of b4a5cbab are equal on the route when made back to back. The M18-D7 T5.1 record (on the bridge branch, spec
 M18-D7) tracks the same frame-5033 heap difference (two heap dwords the hybrid host's stack switch leaves and
 jsrf-native does not) under its open item on the save route, whose hash log also depends on when it runs.
+
+## Follow-ups: exactness gaps the fast path leaves as they were
+
+The review found these while checking the fast path. None is new here (each is in b4a5cbab's code) and none is fixed
+by this change. The PC cannot show whether a route reaches them: plain float arithmetic on SSE hardware follows SSE's
+rule but for swapped operands, and x86 loads any address, so the PC's hash logs match either way; only a device hash
+compare could. Each is a defect against M15-D13 or M13-D6 on the Vita, waiting for its own task.
+
+**Plain float arithmetic outside the NaN rule (M15-D13).** These compute with C++'s `+`, `-` and `*` on `float`, not
+`sse_add`, `sse_subtract` and `sse_multiply`. On SSE hardware that is SSE's own rule but where the compiler swaps a
+commutative operation's operands (which picks the other NaN when both are NaN). On the Vita, whose FPSCR has DN clear
+(M15-D13), an invalid operation of numbers gives the positive default NaN 0x7FC00000 where SSE gives 0xFFC00000, and
+two NaN operands give whichever the compiler put first:
+
+- `matrix::rotate_axis` (0x001BAC70): the nine coefficient sums and differences `s_ij + c`, `s_ij - sy`, ...;
+- `matrix::rotate_quaternion` (0x001BB7C0): every product, doubling (`twice`) and sum of the 3x3 part;
+- `matrix::look_at` (0x001BAF70): the differences `target - eye` and `current - eye`, the squares and their sums, and
+  the products with the reciprocal estimates;
+- `math::add`, `scale`, `cross`, `subtract` (and their in-place forms), `add_scaled_in_place`, `lerp`,
+  `horizontal_distance`, `horizontal_distance_squared` and `rotate_y`;
+- `math::distance` and `distance_squared`: the three subtractions before the (fast-path) sum of squares.
+
+The way to close them is this change's pattern: compute in plain arithmetic, test the stored values for NaN once, and
+compute again with the `sse_*` helpers on a NaN, as templates on the arithmetic type so that the poisoned tests cover
+them. Then give the tests their special values back: `test_matrix_fast_path.cpp`'s rotate_axis case draws only
+ordinary axes and angles, and `test_math_vector.cpp`'s distance reference copies the functions' plain `v.x - w.x`.
+
+**Scalar float loads of a caller's argument (M13-D6 alignment).** The original reads some arguments with MOVSS or
+MOVUPS, which take any address; the C++ reads them as `float`, which ARMv7 compiles to VLDR, and VLDR faults on an
+address that is not a multiple of 4. `multiply_right`'s matrix now goes through `row_any_alignment` (memcpy). Still
+typed: `multiply_left`'s `left` coefficients (0x001BADB0 reads them with MOVSS), the point and vector transforms' `in`,
+and the math functions' vector arguments except `lerp`'s, which already copies them (the M15 device note's packed
+vector at 0x075D6C2A). A caller passing such a pointer would fault on the Vita as it would under b4a5cbab.
