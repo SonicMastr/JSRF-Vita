@@ -137,6 +137,11 @@ At boot the production host logs its native hot paths after the decompiled funct
     native collision gather: 0x000163D0 with six retained helpers
     native material record: 0x0005C840 with four selected typed helpers
     native attachment: 0x00015520 with nineteen selected typed helpers
+    native task draw walk: 0x000110A0 with seven selected typed helpers
+    native task update walk: 0x00011070 with one selected typed helper
+    native task late update walk: 0x00011D00 with one selected typed helper and 0x00011B90 through its slot
+
+The three task walks (spec M18-D8, plan M18 T6.5: the draw phase's walk over a run list, and the update phase's two walks over the task tree) install each on its own, so each line appears when its own helper rows are selected.
 
 On the devkit this build boots to those lines in about 3.9 s and sets the clocks to 444/222/222/166 MHz. With a warm cache, warmed gameplay runs at about 34 fps and the intro and menus at full speed (59.92 fps); since the game runs one logic tick per presented frame, gameplay plays at about 57% speed. See [the full-speed facts](docs/superpowers/notes/2026-10-16-m16-full-speed-facts.md) and [the measured history](docs/optimizations.md).
 
@@ -698,8 +703,9 @@ The material-record traversal also uses its four selected native matrix helpers
 while retaining live resource queries and callbacks. It logs
 `native material record: 0x0005C840 with four selected typed helpers` when its
 original entry and helper ownership checks permit installation. The collision
-gather 0x000163D0 and the attachment simulation 0x00015520 follow the same rule
-(see the production build above for all four lines). Partial/none selection
+gather 0x000163D0, the attachment simulation 0x00015520 and M18's task walks
+(0x000110A0, 0x00011070, 0x00011D00) follow the same rule (see the production
+build above for every line). Partial/none selection
 retains the translation when these dependencies are unavailable.
 Public integration330 completes the180second JSRF run with90,083GPUdraws and
 zeroCPUvertexfallbacks. Raw CPU and matching SELF/ELF remain in

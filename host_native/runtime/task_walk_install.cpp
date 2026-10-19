@@ -1,0 +1,169 @@
+#include "task_walk_install.h"
+
+#include "overrides.h"
+#include "task_walk.h"
+#include "typed_game_row.h"
+
+#include <game/recomp/runtime.h>
+
+#include "matrix/matrix.h"
+#include "task/task.h"
+
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+
+namespace native {
+namespace {
+using game::recomp::Cpu;
+using game::recomp::DispatchEntry;
+using xkrnl::CallConv;
+
+// The decompiled rows the walks call, with the portable function and convention of each one's row in
+// game/overrides/{matrix,task}.inc. A body calls each through its typed bridge, so a helper whose selected row is
+// anything else (a different function or shape, a plain adapter, another owner) keeps that walk's translation.
+template <uint32_t Address>
+struct Helper;
+#define TASK_WALK_HELPER(address, function, convention)            \
+    template <>                                                    \
+    struct Helper<address> {                                       \
+        static constexpr auto entry = &function;                   \
+        static constexpr auto callconv = CallConv::convention;     \
+    };
+TASK_WALK_HELPER(0x001BA8A0, game::matrix::load_identity, Cdecl)
+TASK_WALK_HELPER(0x001BA9C0, game::matrix::push, Cdecl)
+TASK_WALK_HELPER(0x001BAA50, game::matrix::pop, Cdecl)
+TASK_WALK_HELPER(0x001BAAA0, game::matrix::translate_by, Fastcall)
+TASK_WALK_HELPER(0x000129D0, game::task::clear_sort_list, Fastcall)
+TASK_WALK_HELPER(0x000129F0, game::task::first_sorted, Fastcall)
+TASK_WALK_HELPER(0x00012A00, game::task::append_sorted, Thiscall)
+TASK_WALK_HELPER(0x000131A0, game::task::sort_descending, Fastcall)
+#undef TASK_WALK_HELPER
+
+template <uint32_t Address>
+bool helper_selected() {
+    using H = Helper<Address>;
+    return game_row_matches(Address, xkrnl::portable_adapter<H::entry, H::callconv>(),
+                            xkrnl::portable_call_shape<H::entry, H::callconv>());
+}
+template <uint32_t... Address>
+bool all_selected() {
+    return (helper_selected<Address>() && ...);
+}
+
+// The slots the bodies call through, written at installation before guest threads start: the two walks that recurse
+// call their own, and the late update walk calls the translated 0x00011B90's.
+game::recomp::Function* g_update_slot = nullptr;
+game::recomp::Function* g_late_update_slot = nullptr;
+game::recomp::Function* g_delete_children_slot = nullptr;
+
+template <uint32_t Target>
+game::recomp::Function* slot_of() {
+    if constexpr (Target == task_walk::kUpdateWalk) return g_update_slot;
+    else if constexpr (Target == task_walk::kLateUpdateWalk) return g_late_update_slot;
+    else {
+        static_assert(Target == task_walk::kDeleteChildren, "a walk calls only these three through their slots");
+        return g_delete_children_slot;
+    }
+}
+
+// The original's CALL: its return address on the guest stack, as the generated macros push it.
+JSRF_TASK_WALK_INLINE void push_return(Cpu& c, uint32_t ret) {
+    c.esp -= 4;
+    std::memcpy(xmem::host<uint8_t>(c.esp), &ret, sizeof ret);
+}
+
+struct Calls {
+    // A decompiled helper: its typed bridge, which leaves the guest stack and registers as the hybrid host's
+    // register-keeping entry does (spec M14-D10, M18-D7 T5.1).
+    template <uint32_t Target, uint32_t Return>
+    static void direct(Cpu& c) {
+        push_return(c, Return);
+        using H = Helper<Target>;
+        run_typed_game_row<H::entry, H::callconv>(c);
+    }
+    // A translated call of a function by its address: whatever its slot holds now (the native walk itself once it is
+    // installed there).
+    template <uint32_t Target, uint32_t Return>
+    static void slot(Cpu& c) {
+        push_return(c, Return);
+        (*slot_of<Target>())(c);
+    }
+    // CALL [cell]: the return address first, then the target, read after it (JSRF_RC_CALL_INDIRECT's order).
+    static void indirect(Cpu& c, uint32_t ret, uint32_t cell) {
+        push_return(c, ret);
+        game::recomp::call_indirect(c, game::recomp::load32(cell));
+    }
+};
+
+void native_draw_walk(Cpu& c) { task_walk::draw_walk<Calls>(c); }
+void native_update_walk(Cpu& c) { task_walk::update_walk<Calls>(c); }
+void native_late_update_walk(Cpu& c) { task_walk::late_update_walk<Calls>(c); }
+
+const DispatchEntry* find_entry(uint32_t address) {
+    size_t count = 0;
+    const DispatchEntry* entries = game::recomp::dispatch_entries(&count);
+    for (size_t i = 0; i < count; ++i)
+        if (entries[i].address == address) return &entries[i];
+    return nullptr;
+}
+
+// The dispatch entry of a function the walks replace or call by address, when the translation has it with a function,
+// a non-null slot and the original's RET n; otherwise null, with `error` naming it.
+const DispatchEntry* usable_entry(uint32_t address, uint32_t ret_bytes, std::string& error) {
+    const DispatchEntry* entry = find_entry(address);
+    if (!entry || !entry->function || !entry->slot || !*entry->slot || entry->ret_bytes != ret_bytes) {
+        char text[160];
+        std::snprintf(text, sizeof text,
+                      "native task walks require the translation of 0x%08X with a slot and RET %u", address, ret_bytes);
+        error = text;
+        return nullptr;
+    }
+    return entry;
+}
+
+// Puts `native` in the walk's slot unless another override owns it; `installed` when the body is there after the call.
+bool install_one(const DispatchEntry& entry, game::recomp::Function native, bool& installed, std::string& error) {
+    installed = false;
+    if (*entry.slot == native) {
+        installed = true;
+        return true;
+    }
+    if (*entry.slot != entry.function) return true;   // another override owns it
+    if (!override_with_function(entry.address, native)) {
+        error = "native task walks: no writable translated slot";
+        return false;
+    }
+    installed = true;
+    return true;
+}
+}  // namespace
+
+bool install_task_walks(TaskWalks& installed, std::string& error) {
+    installed = TaskWalks{};
+    error.clear();
+    if (game::recomp::g_write_hook) return true;
+    const bool draw = all_selected<0x001BA9C0, 0x001BAA50, 0x001BAAA0, 0x000129D0, 0x000129F0, 0x00012A00, 0x000131A0>();
+    const bool update = helper_selected<0x001BA8A0>();
+
+    // Every entry a selected walk needs, checked before any slot changes: 0x000110A0 pops 0x1C argument bytes (seven
+    // dwords), 0x00011070 and 0x00011D00 none (bare RET), 0x00011B90 four.
+    const DispatchEntry* draw_entry = nullptr;
+    const DispatchEntry* update_entry = nullptr;
+    const DispatchEntry* late_update_entry = nullptr;
+    const DispatchEntry* delete_children_entry = nullptr;
+    if (draw && !(draw_entry = usable_entry(task_walk::kDrawWalk, 0x1C, error))) return false;
+    if (update) {
+        if (!(update_entry = usable_entry(task_walk::kUpdateWalk, 0, error))) return false;
+        if (!(late_update_entry = usable_entry(task_walk::kLateUpdateWalk, 0, error))) return false;
+        if (!(delete_children_entry = usable_entry(task_walk::kDeleteChildren, 4, error))) return false;
+        g_update_slot = update_entry->slot;
+        g_late_update_slot = late_update_entry->slot;
+        g_delete_children_slot = delete_children_entry->slot;
+    }
+    if (draw && !install_one(*draw_entry, &native_draw_walk, installed.draw, error)) return false;
+    if (update && !install_one(*update_entry, &native_update_walk, installed.update, error)) return false;
+    if (update && !install_one(*late_update_entry, &native_late_update_walk, installed.late_update, error)) return false;
+    return true;
+}
+}  // namespace native

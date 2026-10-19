@@ -148,6 +148,7 @@ target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp native/te
 target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_collision_gather.cpp)
 target_sources(jsrf_tests PRIVATE native/test_attachment_install.cpp)
+target_sources(jsrf_tests PRIVATE native/test_task_walk.cpp native/test_task_walk_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
 target_sources(jsrf_tests PRIVATE rhi/test_frame_list.cpp rhi/test_frame_arena_block.cpp rhi/test_frame_queue.cpp rhi/test_arena_bounds.cpp rhi/test_null_backend.cpp
