@@ -248,6 +248,20 @@ void converted_indices(PrimConversion conversion, uint32_t count, std::vector<ui
     }
 }
 
+uint32_t converted_index_count(PrimConversion conversion, uint32_t count) {
+    // converted_indices's loops, counted: a loop closes with its first index again; a fan has a triangle per vertex
+    // past the second; quads (every 4 inputs) and quad strips (every 2, from 4) make two triangles each.
+    switch (conversion) {
+        case PrimConversion::Direct: return count;
+        case PrimConversion::LineLoopToStrip: return count < 2 ? 0 : count + 1;
+        case PrimConversion::FanToTriangles: return count < 3 ? 0 : 3 * (count - 2);
+        case PrimConversion::QuadListToTriangles: return count < 4 ? 0 : 6 * ((count - 4) / 4 + 1);
+        case PrimConversion::QuadStripToTriangles: return count < 4 ? 0 : 6 * ((count - 4) / 2 + 1);
+        case PrimConversion::Unsupported: break;
+    }
+    return 0;
+}
+
 void quad_list_indices(uint32_t vertex_count, std::vector<uint16_t>& out) {
     converted_indices(PrimConversion::QuadListToTriangles, vertex_count, out);
 }

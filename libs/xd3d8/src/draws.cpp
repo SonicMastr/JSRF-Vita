@@ -1,5 +1,5 @@
 // Draws (spec M3a §4.3, §5.4; spec M3b §4.3 "Vertex path"). Each entry point is validated, counted and logged once per
-// kind as in M3a, then recorded as an rhi draw (draw_recorder.cpp). The originals only fill the push buffer (notes §1:
+// kind as in M3a, then planned as an rhi draw (draw_plan.cpp). The originals only fill the push buffer (notes §1:
 // DrawVertices 0x00199300, DrawIndexedVertices 0x001993A0, DrawVerticesUP 0x00199060, DrawIndexedVerticesUP
 // 0x001991C0, Begin 0x001996A0, End 0x001996E0, SetVertexData2f 0x00199600, SetVertexData4f 0x00199640); none writes
 // a shadow or dirty bit (notes §2.2).
@@ -10,7 +10,7 @@
 #include <cstring>
 
 #include "device.h"
-#include "draw_recorder.h"
+#include "draw_plan.h"
 #include "guest_ptr.h"
 #include "xd3d8/xd3d8.h"
 
@@ -83,7 +83,7 @@ void XBOXAPI D3DDevice_DrawVertices(DWORD PrimitiveType, UINT StartVertex, UINT 
     r.source = stream_zero(d);
     r.first_vertex = StartVertex;
     r.vertex_count = VertexCount;
-    detail::record_draw(d, r);
+    detail::plan_draw(d, r);
 }
 
 void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData) {
@@ -103,7 +103,7 @@ void XBOXAPI D3DDevice_DrawIndexedVertices(DWORD PrimitiveType, UINT VertexCount
     r.first_vertex = d.state.base_vertex;
     r.indices = pIndexData.get();
     r.index_count = VertexCount;
-    detail::record_draw(d, r);
+    detail::plan_draw(d, r);
 }
 
 void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const BYTE> pVertexStreamZeroData,
@@ -118,7 +118,7 @@ void XBOXAPI D3DDevice_DrawVerticesUP(DWORD PrimitiveType, UINT VertexCount, Gue
     r.source = detail::VertexSource{pVertexStreamZeroData.get(), VertexCount * VertexStreamZeroStride,
                                     VertexStreamZeroStride};
     r.vertex_count = VertexCount;
-    detail::record_draw(detail::device(), r);
+    detail::plan_draw(detail::device(), r);
 }
 
 void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCount, GuestPtr<const uint16_t> pIndexData,
@@ -136,7 +136,7 @@ void XBOXAPI D3DDevice_DrawIndexedVerticesUP(DWORD PrimitiveType, UINT VertexCou
                                     VertexStreamZeroStride};
     r.indices = indices;
     r.index_count = VertexCount;
-    detail::record_draw(detail::device(), r);
+    detail::plan_draw(detail::device(), r);
 }
 
 void XBOXAPI D3DDevice_Begin(DWORD PrimitiveType) {
@@ -178,7 +178,7 @@ void XBOXAPI D3DDevice_End() {
     // The "d3d: first Begin/End" line keeps M3a's count of SetVertexData calls.
     if (valid_primitive(d.immediate.primitive, "D3DDevice_End")) {
         count(detail::kDrawBeginEnd, d.immediate.primitive, d.immediate.data_calls);
-        if (!detail::discard_recording()) detail::record_immediate(d);
+        if (!detail::discard_recording()) detail::plan_immediate(d);
     }
     d.immediate = detail::ImmediateDraw{};
 }

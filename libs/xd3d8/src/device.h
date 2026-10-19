@@ -27,7 +27,7 @@ struct DrawCounters {
     uint64_t by_kind[kDrawKinds] = {};
     uint64_t vertices = 0;
     // Spec M18-D0's scene signature: the guest bytes the recorded draws read, (hi - lo + 1) x stride of each draw's
-    // vertex range plus 2 bytes an index (draw_recorder.cpp), whatever the renderer then does with them.
+    // vertex range plus 2 bytes an index (draw_plan.cpp), whatever the renderer then does with them.
     uint64_t run_bytes = 0;
 };
 // ImmediateVertex, one vertex of Begin/End: xd3d8_back/packets.h (End's packet carries them).
@@ -70,7 +70,8 @@ struct Device {
     DrawStats stats;                      // executed and skipped draws since the last `d3d: draws` line (M3b-D9)
     ImmediateDraw immediate;
     TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
-    DrawStateCache draw_cache;            // the previous draw's snapshot values and their inputs (draw_snapshot.h)
+    FrontSnapshot snapshot;               // the previous draw's snapshot, its generation and decisions (draw_snapshot.h)
+    uint64_t snapshot_sent = 0;           // the generation of the last snapshot packet the back was sent
     VblankSource vblank;
 };
 

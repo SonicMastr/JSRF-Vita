@@ -68,30 +68,35 @@ struct PortableLanes {
 // texture. Nothing else outside the guarded bytes reaches the cached values.
 uint32_t snapshot_host_inputs(bool pixel_shader_set, const bool (&stage_has_texture)[4]);
 
-// One draw's cached values and the inputs they were computed from. Each value is computed on first use after the
-// inputs change (draw_state.cpp), never before: the functions that compute them warn once about values they cannot
-// map, and a draw that never needs a value must not warn about it.
-class DrawStateCache {
+// The front's snapshot of the draw state (spec M18-D4.1): the guarded bytes and host inputs the previous draw saw, a
+// generation that counts their changes, and the two decisions computed from them, the pipeline (with its unmapped
+// flag) and the pixel key. Each is computed on first use after the inputs change (draw_state.cpp), never before: the
+// functions that compute them warn once about values they cannot map, and a draw that never needs a value must not warn
+// about it. The back keeps its own copy of each generation's bytes, sent once as a snapshot packet, and computes the
+// pixel half's uniforms and the samplers from it.
+class FrontSnapshot {
 public:
     // True when `guarded` (kSnapshotBytes bytes, the guest's 0x0019DEE0-0x0019E327) and `host` are byte for byte what
-    // the previous call saw. Otherwise the cache keeps them as its new inputs, forgets every value, and returns false.
+    // the previous call saw. Otherwise the snapshot keeps them as its new inputs, starts a new generation, forgets its
+    // decisions, and returns false.
     bool same_inputs(const uint8_t* guarded, uint32_t host);
+
+    // Counts the changes (1 after the first call); a snapshot packet carries it, and the back keys its values by it.
+    uint64_t generation() const { return generation_; }
+    uint32_t host_inputs() const { return host_; }
+    // The guarded bytes of this generation: equal to the live ones whenever a draw reads them.
+    const uint8_t* bytes() const { return guarded_; }
 
     // Set by draw_state.cpp's cached_* functions. `has_*` is false after same_inputs returned false.
     bool has_pipeline = false;
     bool pipeline_unmapped = false;
     rhi::PipelineState pipeline;
-    bool has_pixel = false;
+    bool has_pixel_key = false;
     rhi::ProgramKey pixel_key;          // pixel_key() applied to a default ProgramKey
-    rhi::PixelUniforms pixel_uniforms;
-    rhi::CombinerUniforms combiner;     // valid when pixel_key.combiners
-    uint8_t has_sampler = 0;            // bit n: samplers[n] is valid
-    rhi::Sampler samplers[4];
 
 private:
-    void forget_values();
-
     bool primed_ = false;               // false until the first call: there is no previous input to match
+    uint64_t generation_ = 0;
     uint32_t host_ = 0;
     uint8_t guarded_[kSnapshotBytes] = {};
 };

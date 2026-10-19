@@ -1,6 +1,7 @@
 #pragma once
-// One D3D draw becomes one self-contained rhi::DrawCall in the current frame (ruling R1; spec M3b §4.3 "Vertex path",
-// M3b-D5: the vertices and indices a draw reads are copied into the frame's arena).
+// One D3D draw, as the front decides it (spec M18-D4.1): every check and skip today's recording code made, the vertex
+// range, the snapshot's pipeline and pixel key, the frame's opening and the texture binds, then one packet that the back
+// produces the rhi::DrawCall from (xd3d8_back/back_recorder.h; ruling R1, spec M3b §4.3 "Vertex path", M3b-D5).
 #include <cstdint>
 
 #include "device.h"
@@ -23,10 +24,11 @@ struct DrawRequest {
     uint32_t index_count = 0;
 };
 
-// Records `request` as one draw, or skips it with a reason (counted in d.stats; its cause warned once).
-void record_draw(Device& d, const DrawRequest& request);
+// Plans `request` as one draw and hands it to the back, or skips it with a reason (counted in d.stats, its cause warned
+// once). False when nothing is recorded: a skip, or a draw that draws nothing.
+bool plan_draw(Device& d, const DrawRequest& request);
 
-// Records the vertices collected between Begin and End (d.immediate).
-void record_immediate(Device& d);
+// The same for the vertices collected between Begin and End (d.immediate).
+bool plan_immediate(Device& d);
 
 }  // namespace xd3d8::detail

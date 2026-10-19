@@ -23,19 +23,16 @@ rhi::CombinerUniforms combiner_uniforms(const Device& d);
 rhi::PixelUniforms pixel_uniforms(const Device& d);
 rhi::Sampler sampler(const Device& d, int stage);
 
-// ---- The cached snapshot (draw_snapshot.h; M16 plan, survey item 8) ----
-// One draw's view of d.draw_cache: begin_draw_snapshot compares the guarded shadow bytes and the host inputs with the
-// previous draw's and forgets the cached values when anything differs; each cached_* function then returns the value
-// its uncached namesake above would compute now, computing it on first use. Call begin_draw_snapshot once per draw,
-// before any cached_* call, and change no shadow or host input in between.
-DrawStateCache& begin_draw_snapshot(Device& d);
+// ---- The front's snapshot (draw_snapshot.h; M16 plan, survey item 8; spec M18-D4.1) ----
+// One draw's view of d.snapshot: begin_draw_snapshot compares the guarded shadow bytes and the host inputs with the
+// previous draw's and forgets the decisions when anything differs; each cached_* function then returns the value its
+// uncached namesake above would compute now, computing it on first use. Call begin_draw_snapshot once per draw, before
+// any cached_* call, and change no shadow or host input in between.
+FrontSnapshot& begin_draw_snapshot(Device& d);
 // pipeline_state(d, &unmapped).
-const rhi::PipelineState& cached_pipeline_state(const Device& d, DrawStateCache& cache, bool& unmapped);
-// The pixel half of a new call (call.program is still a default ProgramKey): pixel_key, pixel_uniforms and, for the
-// combiners, combiner_uniforms.
-void cached_pixel_half(const Device& d, DrawStateCache& cache, rhi::DrawCall& call);
-// sampler(d, stage).
-const rhi::Sampler& cached_sampler(const Device& d, DrawStateCache& cache, int stage);
+const rhi::PipelineState& cached_pipeline_state(const Device& d, FrontSnapshot& snapshot, bool& unmapped);
+// pixel_key(d, key) of a default key: the pixel half's key, which tells the back which stages read a texture.
+const rhi::ProgramKey& cached_pixel_key(const Device& d, FrontSnapshot& snapshot);
 
 // The rhi viewport of a fixed-function draw (xd3d8_back/draw_state.h) for the viewport the device stored.
 rhi::Viewport viewport(const Device& d);

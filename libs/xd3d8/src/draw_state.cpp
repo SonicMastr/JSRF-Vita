@@ -60,40 +60,27 @@ float depth_scale(const Device& d) {
     return depth_scale_for(d.depth_target ? format_code(d.depth_target->Format) : 0);
 }
 
-DrawStateCache& begin_draw_snapshot(Device& d) {
-    d.draw_cache.same_inputs(shadows().bytes(kSnapshotBegin, DWORD(kSnapshotBytes)), device_host_inputs(d));
-    return d.draw_cache;
+FrontSnapshot& begin_draw_snapshot(Device& d) {
+    d.snapshot.same_inputs(shadows().bytes(kSnapshotBegin, DWORD(kSnapshotBytes)), device_host_inputs(d));
+    return d.snapshot;
 }
 
-const rhi::PipelineState& cached_pipeline_state(const Device& d, DrawStateCache& cache, bool& unmapped) {
-    if (!cache.has_pipeline) {
-        cache.pipeline = pipeline_state(d, &cache.pipeline_unmapped);
-        cache.has_pipeline = true;
+const rhi::PipelineState& cached_pipeline_state(const Device& d, FrontSnapshot& snapshot, bool& unmapped) {
+    if (!snapshot.has_pipeline) {
+        snapshot.pipeline = pipeline_state(d, &snapshot.pipeline_unmapped);
+        snapshot.has_pipeline = true;
     }
-    unmapped = cache.pipeline_unmapped;
-    return cache.pipeline;
+    unmapped = snapshot.pipeline_unmapped;
+    return snapshot.pipeline;
 }
 
-void cached_pixel_half(const Device& d, DrawStateCache& cache, rhi::DrawCall& call) {
-    if (!cache.has_pixel) {
-        cache.pixel_key = rhi::ProgramKey{};
-        pixel_key(d, cache.pixel_key);
-        cache.pixel_uniforms = pixel_uniforms(d);
-        if (cache.pixel_key.combiners) cache.combiner = combiner_uniforms(d);   // spec M5-D1
-        cache.has_pixel = true;
+const rhi::ProgramKey& cached_pixel_key(const Device& d, FrontSnapshot& snapshot) {
+    if (!snapshot.has_pixel_key) {
+        snapshot.pixel_key = rhi::ProgramKey{};
+        pixel_key(d, snapshot.pixel_key);
+        snapshot.has_pixel_key = true;
     }
-    call.program = cache.pixel_key;
-    call.pixel_uniforms = cache.pixel_uniforms;
-    if (cache.pixel_key.combiners) call.combiner = cache.combiner;
-}
-
-const rhi::Sampler& cached_sampler(const Device& d, DrawStateCache& cache, int stage) {
-    const uint8_t bit = uint8_t(1u << stage);
-    if ((cache.has_sampler & bit) == 0) {
-        cache.samplers[stage] = sampler(d, stage);
-        cache.has_sampler |= bit;
-    }
-    return cache.samplers[stage];
+    return snapshot.pixel_key;
 }
 
 rhi::Viewport viewport(const Device& d) {

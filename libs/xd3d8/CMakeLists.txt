@@ -21,7 +21,7 @@ add_library(xd3d8 STATIC
   src/frame_builder.cpp
   src/texture_cache.cpp
   src/draw_stats.cpp
-  src/draw_recorder.cpp
+  src/draw_plan.cpp
   src/vertex_program.cpp
   src/kernel_log.cpp
   src/recorder.cpp

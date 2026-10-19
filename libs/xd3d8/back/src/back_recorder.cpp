@@ -132,6 +132,10 @@ void BackRecorder::execute(const PacketHeader& header) {
         case PacketType::Viewport: run_body<ViewportPacket>(*this, header); return;
         case PacketType::VertexConstants: run_body<VertexConstantsPacket>(*this, header); return;
         case PacketType::DeviceParams: run_body<DeviceParamsPacket>(*this, header); return;
+        case PacketType::Snapshot: run_body<SnapshotPacket>(*this, header); return;
+        case PacketType::Draw: run_body<DrawPacket>(*this, header); return;
+        case PacketType::Immediate: run_body<ImmediatePacket>(*this, header); return;
+        case PacketType::ViewportConstants: run_body<ViewportConstantsPacket>(*this, header); return;
         default: break;
     }
     log_.warn_once("BackRecorder::execute", header.type, "a packet type the back does not run; ignored");

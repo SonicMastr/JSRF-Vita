@@ -58,19 +58,15 @@ uint32_t snapshot_host_inputs(bool pixel_shader_set, const bool (&stage_has_text
     return host;
 }
 
-bool DrawStateCache::same_inputs(const uint8_t* guarded, uint32_t host) {
+bool FrontSnapshot::same_inputs(const uint8_t* guarded, uint32_t host) {
     if (primed_ && host == host_ && snapshot_bytes_equal(guarded, guarded_)) return true;
     std::memcpy(guarded_, guarded, kSnapshotBytes);
     host_ = host;
     primed_ = true;
-    forget_values();
-    return false;
-}
-
-void DrawStateCache::forget_values() {
+    ++generation_;
     has_pipeline = false;
-    has_pixel = false;
-    has_sampler = 0;
+    has_pixel_key = false;
+    return false;
 }
 
 }  // namespace xd3d8::detail

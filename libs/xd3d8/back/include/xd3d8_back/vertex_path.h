@@ -69,6 +69,9 @@ PrimConversion convert_primitive(DWORD d3dpt, rhi::Prim& prim);
 // inputs; non-indexed callers must bound their vertex count to 65536. Source indices are rebased by `base`.
 void converted_indices(PrimConversion conversion, uint32_t count, std::vector<uint16_t>& out,
                        const uint16_t* source = nullptr, uint16_t base = 0);
+// How many indices converted_indices makes for `count` inputs, without making them: the front decides an empty draw from
+// it (spec M18-D4.1) and the back makes the indices. Direct: `count`.
+uint32_t converted_index_count(PrimConversion conversion, uint32_t count);
 // Quad (a, b, c, d) -> triangles (a, b, c), (a, c, d), keeping the quad's winding; a trailing partial quad is dropped.
 void quad_list_indices(uint32_t vertex_count, std::vector<uint16_t>& out);
 // Fan -> (0, i, i + 1) for i = 1 .. n - 2.

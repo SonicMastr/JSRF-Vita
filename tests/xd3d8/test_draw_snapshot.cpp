@@ -27,7 +27,7 @@ TEST_CASE("the guarded range is D3D_g_DeferredTextureState through D3D_g_RenderS
 }
 
 TEST_CASE("the draw-state cache matches only the inputs it saw last") {
-    DrawStateCache cache;
+    FrontSnapshot cache;
     std::vector<uint8_t> bytes = pattern();
     CHECK_FALSE(cache.same_inputs(bytes.data(), 0));   // nothing seen yet
     CHECK(cache.same_inputs(bytes.data(), 0));
@@ -36,7 +36,7 @@ TEST_CASE("the draw-state cache matches only the inputs it saw last") {
 }
 
 TEST_CASE("a change to any one guarded byte misses the draw-state cache") {
-    DrawStateCache cache;
+    FrontSnapshot cache;
     std::vector<uint8_t> bytes = pattern();
     REQUIRE_FALSE(cache.same_inputs(bytes.data(), 0));
     size_t missed = 0, rematched = 0;
@@ -52,7 +52,7 @@ TEST_CASE("a change to any one guarded byte misses the draw-state cache") {
 }
 
 TEST_CASE("a change to any host input misses the draw-state cache") {
-    DrawStateCache cache;
+    FrontSnapshot cache;
     const std::vector<uint8_t> bytes = pattern();
     REQUIRE_FALSE(cache.same_inputs(bytes.data(), 0));
     for (uint32_t bit = 0; bit < 5; ++bit) {
@@ -73,22 +73,25 @@ TEST_CASE("the pixel key's host inputs: a pixel shader, then each stage's textur
     CHECK(snapshot_host_inputs(true, all) == 0x1Fu);
 }
 
-TEST_CASE("a miss forgets every cached value and a hit keeps them") {
-    DrawStateCache cache;
+TEST_CASE("a miss forgets every cached decision and starts a generation, and a hit keeps them") {
+    FrontSnapshot cache;
     std::vector<uint8_t> bytes = pattern();
+    CHECK(cache.generation() == 0);
     REQUIRE_FALSE(cache.same_inputs(bytes.data(), 0));
+    CHECK(cache.generation() == 1);
     cache.has_pipeline = true;
-    cache.has_pixel = true;
-    cache.has_sampler = 0xF;
+    cache.has_pixel_key = true;
     REQUIRE(cache.same_inputs(bytes.data(), 0));
+    CHECK(cache.generation() == 1);
     CHECK(cache.has_pipeline);
-    CHECK(cache.has_pixel);
-    CHECK(cache.has_sampler == 0xF);
+    CHECK(cache.has_pixel_key);
     bytes[kSnapshotBytes - 1] ^= 1;   // the high byte of D3D_g_RenderState[145]
-    CHECK_FALSE(cache.same_inputs(bytes.data(), 0));
+    CHECK_FALSE(cache.same_inputs(bytes.data(), 3));
+    CHECK(cache.generation() == 2);
+    CHECK(cache.host_inputs() == 3u);
+    CHECK(std::memcmp(cache.bytes(), bytes.data(), kSnapshotBytes) == 0);   // the generation's bytes, for the back
     CHECK_FALSE(cache.has_pipeline);
-    CHECK_FALSE(cache.has_pixel);
-    CHECK(cache.has_sampler == 0);
+    CHECK_FALSE(cache.has_pixel_key);
 }
 
 // Spec M18-D4a item 2: the compare the front makes at every draw. On ARMv7 it is the 64-byte block compare over NEON

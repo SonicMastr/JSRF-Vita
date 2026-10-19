@@ -10,11 +10,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "xd3d8_back/back_log.h"
 #include "xd3d8_back/back_state.h"
+#include "xd3d8_back/indexed_vertices.h"
 #include "xd3d8_back/packet_ring.h"
 #include "xd3d8_back/packets.h"
+#include "xd3d8_back/render_state_ids.h"
+#include "xd3d8_back/shadow_view.h"
 
 namespace xd3d8::detail {
 
@@ -53,6 +57,18 @@ public:
     void run(TextureUploadPacket& p);   // the level's buffer moves into the frame
     void run(TextureDestroyPacket& p);
 
+    // ---- Draws (draw_production.cpp) ----
+    // A new snapshot of the shadows: the back keeps its own copy, and forgets the values it computed from the last one.
+    void run(SnapshotPacket& p);
+    // One draw, produced as today's record_draw produced it after the front's decisions: its pixel half, the vertex
+    // half (the viewport registers and the program's vertices, pre-transformed XYZRHW vertices, or the raw vertices of
+    // a fixed-function draw), the indices, the binds and the record, unless it ends in the feedback skip.
+    void run(DrawPacket& p);
+    // End: today's record_immediate after the front's decisions.
+    void run(ImmediatePacket& p);
+    // A vertex-program draw the front refused after the viewport registers: they are written as today's code did.
+    void run(ViewportConstantsPacket& p);
+
     // ---- The device state production reads ----
     void run(TransformPacket& p);
     void run(MaterialPacket& p);
@@ -72,10 +88,52 @@ public:
     // Today's finish_frame: ends the pass, presents and gives the frame back instead of handing it over (tests).
     rhi::FrameList finish();
 
+    // What the back computed from its snapshots, counted (tests): snapshots received, pixel halves (pixel and combiner
+    // uniforms) and samplers computed. Each is computed once per snapshot generation, on its first use.
+    struct Counts {
+        uint64_t snapshots = 0;
+        uint64_t pixel_halves = 0;
+        uint64_t samplers = 0;
+    };
+    const Counts& counts() const { return counts_; }
+
 private:
+    // The values a run of draws shares, computed from the snapshot on first use and forgotten with it: the pixel half's
+    // uniforms and the samplers (today's DrawStateCache values; the pipeline and the pixel key are the front's).
+    struct SnapshotValues {
+        bool has_pixel = false;
+        rhi::PixelUniforms pixel_uniforms;
+        rhi::CombinerUniforms combiner;     // valid when the pixel key selects the combiners
+        uint8_t has_sampler = 0;            // bit n: samplers[n] is valid
+        rhi::Sampler samplers[4];
+    };
+    // The indices a draw records (draw_production.cpp).
+    struct DrawIndices;
+
+    ShadowView shadows() const { return ShadowView(snapshot_); }
+    // The pipeline and pixel half every kind of draw shares (today's begin_call).
+    rhi::DrawCall begin_call(const rhi::PipelineState& pipeline, const rhi::ProgramKey& pixel_key);
+    const rhi::Sampler& sampler_for(int stage);
+    // Pre-transformed vertices: clip space computed on the CPU, a full-surface viewport, depth 0..1 (rulings R5, R7).
+    void use_clip_vertices(const ClipTarget& target, rhi::DrawCall& call);
+    // The rest of the call (indices, primitive, textures), then the record, unless the binds end in the feedback skip.
+    void submit(const DrawIndices& indices, rhi::Prim prim, uint32_t count, const DrawBinds& binds,
+                bool pass_without_depth, rhi::DrawCall& call);
+
     FrameSink sink_;
     BackLog log_;
     BackState state_;
+    // The last snapshot's bytes, its generation and host inputs (SnapshotPacket), and the values computed from them.
+    uint8_t snapshot_[kSnapshotBytes] = {};
+    uint64_t snapshot_generation_ = 0;
+    uint32_t host_inputs_ = 0;
+    SnapshotValues values_;
+    Counts counts_;
+    // Scratch, kept from draw to draw so production allocates only when a draw is larger than any before it: the
+    // compaction of an indexed NV2A draw, the pre-transformed vertices, a converted primitive's indices.
+    IndexedVertices compact_;
+    std::vector<ClipVertex> clip_;
+    std::vector<uint16_t> converted_;
     rhi::FrameList recording_;          // the frame between OpenFrame and Present
     bool open_ = false;
     // The previous frame's recurring draw bytes and draw count (not its one-time texture uploads), for the next
