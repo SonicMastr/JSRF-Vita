@@ -189,6 +189,8 @@ TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and 
     CHECK(std::memcmp(detail::frame().arena().data() + c.vertices.offset, &vertices[6], 4 * sizeof(ColorVertex)) == 0);
     CHECK(indices_of(c) == std::vector<uint16_t>{0, 3, 1});
     CHECK(c.count == 3);
+    // The recorder gives the largest index it wrote with the draw, which validate compares instead of reading them back.
+    CHECK(detail::frame().largest_index(0) == 3);
 }
 
 TEST_CASE("indexed recording owns the full input across chunk boundaries and incomplete triangles") {

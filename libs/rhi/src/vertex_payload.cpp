@@ -125,7 +125,12 @@ VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shad
     const xshader::VertexGlsl* lowering, uint64_t constant_generation)
     : shader_(std::move(shader)), lowering_(lowering), owned_rows_(std::move(constants)),
       rows_(owned_rows_.data()), row_count_(owned_rows_.size()),
-      width_(width), height_(height), depth_scale_(depth_scale), constant_generation_(constant_generation) {}
+      width_(width), height_(height), depth_scale_(depth_scale), constant_generation_(constant_generation) {
+    note_rows();
+}
+void VertexDrawData::note_rows() {
+    rows_bounded_ = rows_bounded(constants());
+}
 VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader, const std::array<float, 4>* rows,
     size_t row_count, float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,
     uint64_t constant_generation)
@@ -198,12 +203,13 @@ const xshader::VertexGlsl& VertexDrawData::decide_lowering(bool bounded) const {
 const xshader::VertexGlsl& VertexDrawData::resolve_lowering(const uint8_t* vertices, size_t vertex_count,
                                                             const VertexLayout& layout) const {
     if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
-    // Cheapest first: the constants are already owned and few; the vertex bytes are scanned only if they pass.
-    return decide_lowering(rows_bounded(constants()) && VertexBoundsScan(layout).bounded(vertices, vertex_count));
+    // Cheapest first: the constants' verdict was taken when the draw was made; the vertex bytes are scanned only if
+    // it passed.
+    return decide_lowering(rows_bounded_ && VertexBoundsScan(layout).bounded(vertices, vertex_count));
 }
 const xshader::VertexGlsl& VertexDrawData::resolve_lowering_proved(bool vertices_bounded) const {
     if (const auto* decided = lowering_.load(std::memory_order_acquire)) return *decided;
-    // The caller's verdict covers the vertex bytes; the constants are this draw's own and are checked here.
-    return decide_lowering(vertices_bounded && rows_bounded(constants()));
+    // The caller's verdict covers the vertex bytes; the constants' was taken when the draw was made (note_rows).
+    return decide_lowering(vertices_bounded && rows_bounded_);
 }
 } // namespace rhi

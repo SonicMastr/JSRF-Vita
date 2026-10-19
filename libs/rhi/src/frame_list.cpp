@@ -125,6 +125,7 @@ void FrameList::reset() {
     texture_destroys_.clear();
     clears_.clear();
     draws_.clear();
+    largest_index_.clear();
 }
 
 void FrameList::begin_frame(uint64_t frame_number) {
@@ -234,6 +235,7 @@ ArenaRange FrameList::allocate(size_t size) {
 void FrameList::reserve(size_t arena_bytes, size_t draw_count) {
     arena_.reserve(arena_bytes);
     draws_.reserve(draw_count);
+    largest_index_.reserve(draw_count);
     commands_.reserve(draw_count + 8);   // a frame's commands are mostly its draws
 }
 
@@ -280,7 +282,12 @@ void FrameList::clear(const ClearOp& op) {
 }
 
 void FrameList::draw(const DrawCall& call) {
+    draw(call, kLargestIndexUnknown);
+}
+
+void FrameList::draw(const DrawCall& call, uint32_t largest_index) {
     draws_.push_back(call);
+    largest_index_.push_back(largest_index);
     commands_.push_back(Command::Draw);
 }
 
@@ -366,6 +373,7 @@ AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits
     std::vector<Pass> passes;
     std::vector<ClearOp> clears;
     std::vector<DrawCall> draws;
+    std::vector<uint32_t> largest;   // the moved draws' largest indices, beside `draws`
     size_t pass = 0, clear = 0, draw = 0, update = 0;
     bool moving_pass = false;   // inside a pass on a target texture that is moved
     for (const Command c : dropped.commands_) {
@@ -410,6 +418,7 @@ AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits
                     if (call.indices.size != 0)
                         call.indices = append(dropped.arena_.data() + call.indices.offset, call.indices.size);
                     draws.push_back(call);
+                    largest.push_back(dropped.largest_index_[draw]);
                     moved.push_back(c);
                 }
                 ++draw;
@@ -433,6 +442,7 @@ AbsorbResult FrameList::absorb_resources(FrameList&& dropped, const AbsorbLimits
     passes_.insert(passes_.begin(), passes.begin(), passes.end());
     clears_.insert(clears_.begin(), clears.begin(), clears.end());
     draws_.insert(draws_.begin(), draws.begin(), draws.end());
+    largest_index_.insert(largest_index_.begin(), largest.begin(), largest.end());
     const bool begins_frame = !commands_.empty() && commands_.front() == Command::BeginFrame;
     commands_.insert(commands_.begin() + (begins_frame ? 1 : 0), moved.begin(), moved.end());
     return result;

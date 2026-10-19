@@ -8,6 +8,7 @@
 #include "xd3d8_back/back_recorder.h"
 #include "xd3d8_back/draw_state.h"
 #include "xd3d8_back/fixed_function.h"
+#include "xd3d8_back/index_range.h"
 #include "xd3d8_back/vertex_path.h"
 #include "xd3d8_back/vertex_program.h"
 
@@ -31,21 +32,38 @@ namespace {
 // rebase or temporary buffer. Keep source_count: primitive consumption can trim the draw without trimming its input.
 // Other direct indexed draws rebase in chunks; converted topology already owns its rebased indices.
 template <typename Indices>
-rhi::ArenaRange write_indices(const Indices& indices, rhi::FrameList& f) {
-    if (indices.source && indices.base == 0)
+// Also gives the largest index value written, for rhi::FrameList::draw: validate compares it with the draw's vertex
+// count instead of reading the indices back from the arena (uncached on the Vita). The copies take it with the NEON
+// index scan over memory this thread just read (the ring's staged indices, or its own converted list); the rebasing
+// loop takes it as it goes.
+rhi::ArenaRange write_indices(const Indices& indices, rhi::FrameList& f, uint32_t& largest) {
+    uint16_t smallest = 0, high = 0;
+    if (indices.source && indices.base == 0) {
+        if (indices.source_count != 0) index_range(indices.source, indices.source_count, smallest, high);
+        largest = high;
         return f.append(indices.source, size_t(indices.source_count) * sizeof(uint16_t));
-    if (!indices.source)
-        return f.append(indices.converted->data(), indices.converted->size() * sizeof(uint16_t));
+    }
+    if (!indices.source) {
+        const uint32_t count = uint32_t(indices.converted->size());
+        if (count != 0) index_range(indices.converted->data(), count, smallest, high);
+        largest = high;
+        return f.append(indices.converted->data(), size_t(count) * sizeof(uint16_t));
+    }
     const rhi::ArenaRange range = f.allocate(size_t(indices.source_count) * sizeof(uint16_t));
     uint8_t* out = f.arena_bytes(range);
     constexpr uint32_t kChunk = 512;
     uint16_t rebased[kChunk];
+    uint16_t most = 0;
     for (uint32_t first = 0; first < indices.source_count; first += kChunk) {
         const uint32_t n = std::min(kChunk, indices.source_count - first);
         const uint16_t* in = indices.source + first;
-        for (uint32_t k = 0; k < n; ++k) rebased[k] = uint16_t(in[k] - indices.base);
+        for (uint32_t k = 0; k < n; ++k) {
+            rebased[k] = uint16_t(in[k] - indices.base);
+            most = rebased[k] > most ? rebased[k] : most;
+        }
         std::memcpy(out + size_t(first) * sizeof(uint16_t), rebased, n * sizeof(uint16_t));
     }
+    largest = most;
     return range;
 }
 
@@ -157,7 +175,8 @@ void BackRecorder::use_clip_vertices(const ClipTarget& target, rhi::DrawCall& ca
 void BackRecorder::submit(const DrawIndices& indices, rhi::Prim prim, uint32_t count, const DrawBinds& binds,
                           bool pass_without_depth, rhi::DrawCall& call) {
     rhi::FrameList& f = recording_;
-    if (indices.size() != 0) call.indices = write_indices(indices, f);
+    uint32_t largest = rhi::FrameList::kLargestIndexUnknown;   // a draw without indices has none to check
+    if (indices.size() != 0) call.indices = write_indices(indices, f, largest);
     call.prim = prim;
     call.first = 0;
     call.count = count;
@@ -178,7 +197,7 @@ void BackRecorder::submit(const DrawIndices& indices, rhi::Prim prim, uint32_t c
         call.pipeline.depth_write = false;
         call.pipeline.stencil.enable = false;
     }
-    f.draw(call);
+    f.draw(call, largest);
 }
 
 void BackRecorder::run(DrawPacket& p) {

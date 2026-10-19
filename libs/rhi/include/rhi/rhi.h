@@ -211,6 +211,14 @@ public:
     void destroy_texture(TextureId id);
     void clear(const ClearOp& op);                                     // inside a pass
     void draw(const DrawCall& call);                                   // inside a pass
+    // The same, with the largest index value among the draw's indices, which its producer knows as it writes them (the
+    // recorder rebases or copies every index): validate then compares that one value with the draw's vertex count instead
+    // of reading every index back from the arena, uncached memory on the Vita (the Razor capture of heavy: the index
+    // scan was 6.5% of all samples). kLargestIndexUnknown, or the one-argument draw, leaves validate to scan.
+    static constexpr uint32_t kLargestIndexUnknown = UINT32_MAX;
+    void draw(const DrawCall& call, uint32_t largest_index);
+    // Draw `i`'s largest index as its producer gave it, or kLargestIndexUnknown.
+    uint32_t largest_index(size_t i) const { return largest_index_[i]; }
     // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,
     // move to the front of this frame (right after its BeginFrame), in their order; so do its passes on target
     // textures, with their clears, draws and the draws' bytes (spec M8-D3). Its other commands are discarded.
@@ -255,6 +263,7 @@ private:
     std::vector<TextureId> texture_destroys_;
     std::vector<ClearOp> clears_;
     std::vector<DrawCall> draws_;
+    std::vector<uint32_t> largest_index_;   // beside draws_, one per draw (draw)
 };
 
 // The rules every backend relies on, checked within one frame. Returns "" for a valid frame, otherwise the first

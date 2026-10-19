@@ -51,13 +51,15 @@ std::string check_layout(const VertexLayout& layout) {
 // check_draw calls it only after its own checks have kept the index range inside the arena, made it whole 16-bit
 // values and kept first + count inside it: indices_fit_vertices reads exactly those count * 2 bytes and no more
 // (index_bounds.h, M16 index validation).
-bool indices_inside_vertices(const FrameList& frame, const DrawCall& d) {
+bool indices_inside_vertices(const FrameList& frame, const DrawCall& d, uint32_t largest_index) {
     const uint32_t vertex_count = d.vertices.size / d.layout.stride;
+    // The producer's largest index covers every index it wrote, those the draw reads among them.
+    if (largest_index != FrameList::kLargestIndexUnknown) return largest_index < vertex_count;
     const uint8_t* first_index = frame.arena().data() + d.indices.offset + size_t(d.first) * 2;
     return detail::indices_fit_vertices(first_index, d.count, vertex_count);
 }
 
-std::string check_draw(const FrameList& frame, const DrawCall& d) {
+std::string check_draw(const FrameList& frame, const DrawCall& d, uint32_t largest_index) {
     const std::string layout_error = check_layout(d.layout);
     if (!layout_error.empty()) return layout_error;
     if (d.program.vertex == VertexMode::Nv2a) {
@@ -84,7 +86,7 @@ std::string check_draw(const FrameList& frame, const DrawCall& d) {
         if (!inside_arena(frame, d.indices)) return "Draw indices outside the arena";
         if (d.indices.size % 2 != 0) return "Draw indices are not whole 16-bit values";
         if (end > d.indices.size / 2) return "Draw reads past its indices";
-        if (!indices_inside_vertices(frame, d)) return "Draw index past its vertices";
+        if (!indices_inside_vertices(frame, d, largest_index)) return "Draw index past its vertices";
     } else if (end > d.vertices.size / d.layout.stride) {
         return "Draw reads past its vertices";
     }
@@ -156,7 +158,8 @@ std::string validate(const FrameList& frame) {
                 break;
             case Command::Draw: {
                 if (!in_pass) return "Draw outside a pass";
-                const std::string error = check_draw(frame, frame.draws()[draws++]);
+                const std::string error = check_draw(frame, frame.draws()[draws], frame.largest_index(draws));
+                ++draws;
                 if (!error.empty()) return error;
                 break;
             }

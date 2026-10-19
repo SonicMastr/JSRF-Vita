@@ -24,6 +24,7 @@ struct PooledVertexDrawData {
         // The same rows create_owned copies: the program's static bindings, in their order.
         const std::vector<uint8_t>& slots = data.shader().lowered().constants;
         for (size_t i = 0; i < row_count; ++i) std::memcpy(rows[i].data(), constants[slots[i]], sizeof(float) * 4);
+        data.note_rows();   // with the rows in place, on the maker's thread
     }
 };
 

@@ -1103,6 +1103,20 @@ paths are done).* The GLES2 backend gets the same two levers through vitaGL's ow
 *Expected.* Heavy's front loses its run copy (about 17 ms of the ~19 ms of D4.10 item 1) and the back its ring-to-arena
 copy (about 11 ms); the render thread its per-draw scans of uncached runs. The device A-B decides it (pass rule 3).
 
+**D4.12 The render thread's per-draw checks move to the recorder (2026-10-19).** The Razor CPU capture of heavy on the
+D4.11 build put `rhi::validate` at 6.5% of all samples and `VertexDrawData::resolve_lowering_proved` at 4.6%, both on
+the render thread (busy 81.6%); Dogenzaka's had them at 3.3% and 0.9%. Each reads uncached memory once more per draw:
+`validate` every index back from the frame arena, `resolve_lowering_proved` every bound constant row. Both now take a
+value the recorder thread computed while it already held the bytes:
+1. `FrameList::draw(call, largest_index)`: the recorder gives the largest index it wrote (the NEON index scan over its
+   staged or converted indices, or the rebasing loop's maximum), and `validate` compares that one value with the
+   draw's vertex count. A producer that gives none (`kLargestIndexUnknown`, the one-argument `draw`: a replay, a
+   test) is scanned as before, and an absorbed draw keeps its value. `validate` thereby trusts the recorder's count,
+   which it computes from the very bytes it writes.
+2. `VertexDrawData` checks its bound constants against the bounded program's magnitude bound once, when it is made
+   (the constructor for owned rows, the pool slot after it copies its rows: the recorder's thread), and
+   `resolve_lowering` / `resolve_lowering_proved` read that verdict. The decision is unchanged.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision

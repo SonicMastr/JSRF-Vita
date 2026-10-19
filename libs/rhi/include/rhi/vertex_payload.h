@@ -167,6 +167,11 @@ private:
                    uint64_t constant_generation);
     // Stores and returns the decision of a deferred draw: the bounded program when `bounded`, otherwise the strict one.
     const xshader::VertexGlsl& decide_lowering(bool bounded) const;
+    // Records whether every bound constant row passes the bounded program's magnitude bound, once the rows are in place
+    // (the constructor for owned rows, the pool slot after it copies its rows): the maker's thread (xd3d8's recorder)
+    // checks them, so the consumer (the render thread, the Vita's busier one) only reads rows_bounded_. The rows never
+    // change after the draw is made.
+    void note_rows();
     // attributes_bounded is ignored when `deferred`.
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],
@@ -180,6 +185,7 @@ private:
     std::vector<std::array<float, 4>> owned_rows_;
     const std::array<float, 4>* rows_ = nullptr;
     size_t row_count_ = 0;
+    bool rows_bounded_ = false;   // note_rows
     float width_, height_, depth_scale_;
     uint64_t constant_generation_;
 };

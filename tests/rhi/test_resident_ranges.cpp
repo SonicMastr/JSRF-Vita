@@ -143,3 +143,37 @@ TEST_CASE("M18-D4.11: repoint_resident gives the resident runs inside a span a c
     CHECK(f.draws()[2].vertices.resident == memory.data() + 2048);   // outside the span: still resident
     CHECK(rhi::validate(f) == "");
 }
+
+TEST_CASE("validate compares a draw's largest index, as its producer gave it, instead of reading its indices back") {
+    // The producer (xd3d8's recorder) knows the largest index it wrote. validate takes it on trust and reads none of
+    // the indices; without it, validate scans them as before. A dropped frame's draws keep theirs when they move.
+    const auto frame_with = [](uint32_t largest, uint16_t written) {
+        rhi::FrameList f;
+        f.begin_frame(1);
+        f.begin_pass(rhi::Target{11, 0}, {});
+        rhi::DrawCall d = rhi_test::color_draw(f, rhi_test::full_screen_triangle(1, 0, 0, 1));   // 3 vertices
+        const uint16_t indices[3] = {0, 1, written};
+        d.indices = f.append(indices, sizeof indices);
+        d.count = 3;
+        if (largest == rhi::FrameList::kLargestIndexUnknown) f.draw(d);
+        else f.draw(d, largest);
+        f.end_pass();
+        f.present();
+        return f;
+    };
+    // Unknown: the scan finds index 7 past the 3 vertices.
+    CHECK(rhi::validate(frame_with(rhi::FrameList::kLargestIndexUnknown, 7)) == "Draw index past its vertices");
+    CHECK(rhi::validate(frame_with(rhi::FrameList::kLargestIndexUnknown, 2)) == "");
+    // Known: the given value decides, whatever the bytes hold.
+    CHECK(rhi::validate(frame_with(2, 2)) == "");
+    CHECK(rhi::validate(frame_with(3, 2)) == "Draw index past its vertices");
+    CHECK(rhi::validate(frame_with(2, 7)) == "");   // the producer's word is taken: no bytes are read
+    const rhi::FrameList one = frame_with(2, 2);
+    CHECK(one.largest_index(0) == 2);
+    rhi::FrameList next;
+    next.begin_frame(2);
+    next.present();
+    next.absorb_resources(frame_with(2, 2));
+    REQUIRE(next.draws().size() == 1);
+    CHECK(next.largest_index(0) == 2);
+}

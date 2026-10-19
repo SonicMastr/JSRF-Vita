@@ -200,3 +200,31 @@ TEST_CASE("M18-D4a: a slot holds the control block, the object and its rows, for
     CHECK(rhi::VertexDrawDataPool::slot_bytes(true) >= 192 * 16);
     CHECK(rhi::VertexDrawDataPool::slot_bytes(true) % 16 == 0);
 }
+
+TEST_CASE("M18: the constants' bound is decided when the draw is made; the consumer's decision reads it") {
+    // A bounded program: resolve_lowering_proved(true) picks the bounded lowering exactly when every bound constant
+    // passes xshader's magnitude bound, as before; the rows are checked once, by the maker, for a heap and a pooled draw.
+    rhi::VertexDrawDataPool pool({4, 4});
+    const auto shader = program(false, true);
+    REQUIRE(shader->bounded_lowering());
+    for (const bool huge : {false, true}) {
+        INFO("constant out of bound: " << huge);
+        rhi::VertexConstantRegisters constants = registers();
+        if (huge) {
+            const float big[4] = {std::numeric_limits<float>::max(), 0, 0, 0};   // slot 59 is c[-37], the bound row
+            REQUIRE(constants.write(59, big, 1));
+        }
+        std::string reason;
+        const auto heap = rhi::VertexDrawData::create_deferred(shader, constants, 640, 480, 16777215, reason, 7);
+        REQUIRE(bool(heap));
+        const auto from_pool = pooled(pool, shader, constants);
+        for (const auto& draw : {heap, from_pool}) {
+            REQUIRE(draw->lowering_pending());
+            const xshader::VertexGlsl& chosen = draw->resolve_lowering_proved(true);
+            CHECK(&chosen == (huge ? &shader->lowered() : shader->bounded_lowering()));
+        }
+        // An unbounded vertex verdict keeps the strict lowering whatever the constants.
+        const auto again = pooled(pool, shader, constants);
+        CHECK(&again->resolve_lowering_proved(false) == &shader->lowered());
+    }
+}
