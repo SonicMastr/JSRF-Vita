@@ -149,8 +149,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 60 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 61)
+        # 61 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 62)
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside

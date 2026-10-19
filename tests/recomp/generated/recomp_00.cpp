@@ -2529,4 +2529,215 @@ void f_00013970(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00013A00(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013A00:
+        // 00013A00: mov eax, dword ptr [esp + 8]
+        {
+            eax = mem.load32(uint32_t(esp + 0x00000008u));
+        }
+        // 00013A04: mov edx, dword ptr [esp + 4]
+        {
+            edx = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00013A08: movss xmm0, dword ptr [edx]
+        {
+            c.xmm[0].lane[0] = mem.load32(edx); c.xmm[0].lane[1] = 0; c.xmm[0].lane[2] = 0; c.xmm[0].lane[3] = 0;
+        }
+        // 00013A0C: movss xmm1, dword ptr [edx + 4]
+        {
+            c.xmm[1].lane[0] = mem.load32(uint32_t(edx + 0x00000004u)); c.xmm[1].lane[1] = 0; c.xmm[1].lane[2] = 0; c.xmm[1].lane[3] = 0;
+        }
+        // 00013A11: movss xmm2, dword ptr [edx + 8]
+        {
+            c.xmm[2].lane[0] = mem.load32(uint32_t(edx + 0x00000008u)); c.xmm[2].lane[1] = 0; c.xmm[2].lane[2] = 0; c.xmm[2].lane[3] = 0;
+        }
+        // 00013A16: shufps xmm0, xmm0, 0
+        {
+            const uint32_t l1 = c.xmm[0].lane[0];
+            const uint32_t l2 = c.xmm[0].lane[1];
+            const uint32_t l3 = c.xmm[0].lane[2];
+            const uint32_t l4 = c.xmm[0].lane[3];
+            const uint32_t l5 = c.xmm[0].lane[0];
+            const uint32_t l6 = c.xmm[0].lane[1];
+            const uint32_t l7 = c.xmm[0].lane[2];
+            const uint32_t l8 = c.xmm[0].lane[3];
+            c.xmm[0].lane[0] = l1;
+            c.xmm[0].lane[1] = l1;
+            c.xmm[0].lane[2] = l5;
+            c.xmm[0].lane[3] = l5;
+        }
+        // 00013A1A: shufps xmm1, xmm1, 0
+        {
+            const uint32_t l9 = c.xmm[1].lane[0];
+            const uint32_t l10 = c.xmm[1].lane[1];
+            const uint32_t l11 = c.xmm[1].lane[2];
+            const uint32_t l12 = c.xmm[1].lane[3];
+            const uint32_t l13 = c.xmm[1].lane[0];
+            const uint32_t l14 = c.xmm[1].lane[1];
+            const uint32_t l15 = c.xmm[1].lane[2];
+            const uint32_t l16 = c.xmm[1].lane[3];
+            c.xmm[1].lane[0] = l9;
+            c.xmm[1].lane[1] = l9;
+            c.xmm[1].lane[2] = l13;
+            c.xmm[1].lane[3] = l13;
+        }
+        // 00013A1E: shufps xmm2, xmm2, 0
+        {
+            const uint32_t l17 = c.xmm[2].lane[0];
+            const uint32_t l18 = c.xmm[2].lane[1];
+            const uint32_t l19 = c.xmm[2].lane[2];
+            const uint32_t l20 = c.xmm[2].lane[3];
+            const uint32_t l21 = c.xmm[2].lane[0];
+            const uint32_t l22 = c.xmm[2].lane[1];
+            const uint32_t l23 = c.xmm[2].lane[2];
+            const uint32_t l24 = c.xmm[2].lane[3];
+            c.xmm[2].lane[0] = l17;
+            c.xmm[2].lane[1] = l17;
+            c.xmm[2].lane[2] = l21;
+            c.xmm[2].lane[3] = l21;
+        }
+        // 00013A22: mulps xmm0, xmmword ptr [eax]
+        {
+            const uint32_t l25 = c.xmm[0].lane[0];
+            const uint32_t l26 = c.xmm[0].lane[1];
+            const uint32_t l27 = c.xmm[0].lane[2];
+            const uint32_t l28 = c.xmm[0].lane[3];
+            const uint32_t ma29 = eax;
+            const uint32_t l30 = mem.load32(ma29 + 0u);
+            const uint32_t l31 = mem.load32(ma29 + 4u);
+            const uint32_t l32 = mem.load32(ma29 + 8u);
+            const uint32_t l33 = mem.load32(ma29 + 12u);
+            c.xmm[0].lane[0] = bits_of(game::sse_multiply(as_f32(l25), as_f32(l30)));
+            c.xmm[0].lane[1] = bits_of(game::sse_multiply(as_f32(l26), as_f32(l31)));
+            c.xmm[0].lane[2] = bits_of(game::sse_multiply(as_f32(l27), as_f32(l32)));
+            c.xmm[0].lane[3] = bits_of(game::sse_multiply(as_f32(l28), as_f32(l33)));
+        }
+        // 00013A25: mulps xmm1, xmmword ptr [eax + 0x10]
+        {
+            const uint32_t l34 = c.xmm[1].lane[0];
+            const uint32_t l35 = c.xmm[1].lane[1];
+            const uint32_t l36 = c.xmm[1].lane[2];
+            const uint32_t l37 = c.xmm[1].lane[3];
+            const uint32_t ma38 = uint32_t(eax + 0x00000010u);
+            const uint32_t l39 = mem.load32(ma38 + 0u);
+            const uint32_t l40 = mem.load32(ma38 + 4u);
+            const uint32_t l41 = mem.load32(ma38 + 8u);
+            const uint32_t l42 = mem.load32(ma38 + 12u);
+            c.xmm[1].lane[0] = bits_of(game::sse_multiply(as_f32(l34), as_f32(l39)));
+            c.xmm[1].lane[1] = bits_of(game::sse_multiply(as_f32(l35), as_f32(l40)));
+            c.xmm[1].lane[2] = bits_of(game::sse_multiply(as_f32(l36), as_f32(l41)));
+            c.xmm[1].lane[3] = bits_of(game::sse_multiply(as_f32(l37), as_f32(l42)));
+        }
+        // 00013A29: mulps xmm2, xmmword ptr [eax + 0x20]
+        {
+            const uint32_t l43 = c.xmm[2].lane[0];
+            const uint32_t l44 = c.xmm[2].lane[1];
+            const uint32_t l45 = c.xmm[2].lane[2];
+            const uint32_t l46 = c.xmm[2].lane[3];
+            const uint32_t ma47 = uint32_t(eax + 0x00000020u);
+            const uint32_t l48 = mem.load32(ma47 + 0u);
+            const uint32_t l49 = mem.load32(ma47 + 4u);
+            const uint32_t l50 = mem.load32(ma47 + 8u);
+            const uint32_t l51 = mem.load32(ma47 + 12u);
+            c.xmm[2].lane[0] = bits_of(game::sse_multiply(as_f32(l43), as_f32(l48)));
+            c.xmm[2].lane[1] = bits_of(game::sse_multiply(as_f32(l44), as_f32(l49)));
+            c.xmm[2].lane[2] = bits_of(game::sse_multiply(as_f32(l45), as_f32(l50)));
+            c.xmm[2].lane[3] = bits_of(game::sse_multiply(as_f32(l46), as_f32(l51)));
+        }
+        // 00013A2D: addps xmm0, xmm1
+        {
+            const uint32_t l52 = c.xmm[0].lane[0];
+            const uint32_t l53 = c.xmm[0].lane[1];
+            const uint32_t l54 = c.xmm[0].lane[2];
+            const uint32_t l55 = c.xmm[0].lane[3];
+            const uint32_t l56 = c.xmm[1].lane[0];
+            const uint32_t l57 = c.xmm[1].lane[1];
+            const uint32_t l58 = c.xmm[1].lane[2];
+            const uint32_t l59 = c.xmm[1].lane[3];
+            c.xmm[0].lane[0] = bits_of(game::sse_add(as_f32(l52), as_f32(l56)));
+            c.xmm[0].lane[1] = bits_of(game::sse_add(as_f32(l53), as_f32(l57)));
+            c.xmm[0].lane[2] = bits_of(game::sse_add(as_f32(l54), as_f32(l58)));
+            c.xmm[0].lane[3] = bits_of(game::sse_add(as_f32(l55), as_f32(l59)));
+        }
+        // 00013A30: addps xmm0, xmm2
+        {
+            const uint32_t l60 = c.xmm[0].lane[0];
+            const uint32_t l61 = c.xmm[0].lane[1];
+            const uint32_t l62 = c.xmm[0].lane[2];
+            const uint32_t l63 = c.xmm[0].lane[3];
+            const uint32_t l64 = c.xmm[2].lane[0];
+            const uint32_t l65 = c.xmm[2].lane[1];
+            const uint32_t l66 = c.xmm[2].lane[2];
+            const uint32_t l67 = c.xmm[2].lane[3];
+            c.xmm[0].lane[0] = bits_of(game::sse_add(as_f32(l60), as_f32(l64)));
+            c.xmm[0].lane[1] = bits_of(game::sse_add(as_f32(l61), as_f32(l65)));
+            c.xmm[0].lane[2] = bits_of(game::sse_add(as_f32(l62), as_f32(l66)));
+            c.xmm[0].lane[3] = bits_of(game::sse_add(as_f32(l63), as_f32(l67)));
+        }
+        // 00013A33: movaps xmm1, xmm0
+        {
+            c.xmm[1] = c.xmm[0];
+        }
+        // 00013A36: movaps xmm2, xmm0
+        {
+            c.xmm[2] = c.xmm[0];
+        }
+        // 00013A39: shufps xmm1, xmm1, 0x55
+        {
+            const uint32_t l68 = c.xmm[1].lane[0];
+            const uint32_t l69 = c.xmm[1].lane[1];
+            const uint32_t l70 = c.xmm[1].lane[2];
+            const uint32_t l71 = c.xmm[1].lane[3];
+            const uint32_t l72 = c.xmm[1].lane[0];
+            const uint32_t l73 = c.xmm[1].lane[1];
+            const uint32_t l74 = c.xmm[1].lane[2];
+            const uint32_t l75 = c.xmm[1].lane[3];
+            c.xmm[1].lane[0] = l69;
+            c.xmm[1].lane[1] = l69;
+            c.xmm[1].lane[2] = l73;
+            c.xmm[1].lane[3] = l73;
+        }
+        // 00013A3D: shufps xmm2, xmm2, 0xaa
+        {
+            const uint32_t l76 = c.xmm[2].lane[0];
+            const uint32_t l77 = c.xmm[2].lane[1];
+            const uint32_t l78 = c.xmm[2].lane[2];
+            const uint32_t l79 = c.xmm[2].lane[3];
+            const uint32_t l80 = c.xmm[2].lane[0];
+            const uint32_t l81 = c.xmm[2].lane[1];
+            const uint32_t l82 = c.xmm[2].lane[2];
+            const uint32_t l83 = c.xmm[2].lane[3];
+            c.xmm[2].lane[0] = l78;
+            c.xmm[2].lane[1] = l78;
+            c.xmm[2].lane[2] = l82;
+            c.xmm[2].lane[3] = l82;
+        }
+        // 00013A41: mov ecx, dword ptr [esp + 0xc]
+        {
+            ecx = mem.load32(uint32_t(esp + 0x0000000Cu));
+        }
+        // 00013A45: movss dword ptr [ecx], xmm0
+        {
+            mem.store32(ecx, c.xmm[0].lane[0]);
+        }
+        // 00013A49: movss dword ptr [ecx + 4], xmm1
+        {
+            mem.store32(uint32_t(ecx + 0x00000004u), c.xmm[1].lane[0]);
+        }
+        // 00013A4E: movss dword ptr [ecx + 8], xmm2
+        {
+            mem.store32(uint32_t(ecx + 0x00000008u), c.xmm[2].lane[0]);
+        }
+        // 00013A53: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

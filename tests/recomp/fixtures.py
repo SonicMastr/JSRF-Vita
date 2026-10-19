@@ -272,4 +272,19 @@ FIXTURES = [
     {"name": "registers_routine", "address": 0x00013970,
      "code": "6840380100 E8E6FFFFFF 83C404 C3",
      "asm": ["push 0x13840", "call 0x13960", "add esp, 4", "ret"]},
+    # cdecl void(float* v, float* m, float* out): out's x, y, z = (v.x * m.row0 + v.y * m.row1) + v.z * m.row2, each
+    # scalar broadcast with SHUFPS and multiplied with MULPS from 16-byte-aligned rows, lanes 1 and 2 stored through
+    # SHUFPS, as MMATRIX's vector transform (0x001BAC00) does. With NaNs in both operands, SSE keeps the first one's:
+    # a host compiler's order for the helpers' a * b and a + b must not change that (2026-10-18,
+    # notes/2026-10-18-recomp-table-coverage.md).
+    {"name": "transform_rows", "address": 0x00013A00,
+     "code": "8B442408 8B542404 F30F1002 F30F104A04 F30F105208 0FC6C000 0FC6C900 0FC6D200 0F5900 0F594810"
+             " 0F595020 0F58C1 0F58C2 0F28C8 0F28D0 0FC6C955 0FC6D2AA 8B4C240C F30F1101 F30F114904 F30F115108 C3",
+     "asm": ["mov eax, dword ptr [esp + 8]", "mov edx, dword ptr [esp + 4]", "movss xmm0, dword ptr [edx]",
+             "movss xmm1, dword ptr [edx + 4]", "movss xmm2, dword ptr [edx + 8]", "shufps xmm0, xmm0, 0",
+             "shufps xmm1, xmm1, 0", "shufps xmm2, xmm2, 0", "mulps xmm0, xmmword ptr [eax]",
+             "mulps xmm1, xmmword ptr [eax + 0x10]", "mulps xmm2, xmmword ptr [eax + 0x20]", "addps xmm0, xmm1",
+             "addps xmm0, xmm2", "movaps xmm1, xmm0", "movaps xmm2, xmm0", "shufps xmm1, xmm1, 0x55",
+             "shufps xmm2, xmm2, 0xaa", "mov ecx, dword ptr [esp + 0xc]", "movss dword ptr [ecx], xmm0",
+             "movss dword ptr [ecx + 4], xmm1", "movss dword ptr [ecx + 8], xmm2", "ret"]},
 ]

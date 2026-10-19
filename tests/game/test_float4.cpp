@@ -101,6 +101,19 @@ TEST_CASE("portable SSE results preserve operand NaNs and use x86 indefinite for
     CHECK(bits(game::sse_sqrt(-1.0f)) == 0xFFC00000);
 }
 
+// The translation's SSE helpers give `a op b` SSE's NaN priority on every host. A host compiler may emit the hardware
+// operation with the operands swapped (the x86 hybrid's translation of 0x001BAC00 did, so dogenzaka_stage.txt's frame
+// 11,459 differed from the original and from jsrf-native's x64 run), so the hardware result alone does not decide:
+// given the swapped operation's result, the helper still returns the first operand's NaN.
+TEST_CASE("the SSE result helper keeps the first operand's NaN even when the hardware swapped the operands") {
+    const float first = from_bits(0x7FC00000);    // a positive quiet NaN
+    const float second = from_bits(0xFFC00000);   // FP indefinite
+    const float swapped = second;                  // what MULSS second, first returns
+    CHECK(bits(game::detail::host_sse_result(swapped, first, second)) == 0x7FC00000);
+    CHECK(bits(game::detail::host_sse_result(from_bits(0xFFC00001), 1.0f, from_bits(0xFFC00001))) == 0xFFC00001);
+    CHECK(bits(game::detail::host_sse_result(2.5f, 1.0f, 1.5f)) == bits(2.5f));
+}
+
 TEST_CASE("Float4 invalid arithmetic agrees with the scalar SSE result bits") {
     // Force real arithmetic: Clang folds constant invalid expressions to its own positive NaN.
     volatile float input_a[4] = {INFINITY, -INFINITY, 0.0f, 1.0f};

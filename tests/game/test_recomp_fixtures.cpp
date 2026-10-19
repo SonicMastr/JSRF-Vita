@@ -360,6 +360,38 @@ TEST_CASE("recomp: SSE dot product preserves denormals and invalid-operation NaN
         gen::f_00011700(call.c);
         CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0xFFC00000);
     }
+    // MULSS xmm0, [ecx] and ADDSS xmm0, xmm1 with NaNs in both operands: SSE returns the first's (Intel SDM vol. 1,
+    // 4.8.3.7), whichever order a host compiler gives the helpers' `a * b` and `a + b`. On the PC the helpers had kept
+    // the raw hardware result, and dogenzaka_stage.txt's frame 11,459 showed x64 and x86 builds of the same translation
+    // (0x001BAC00's MULPS and ADDPS) choosing different NaNs (notes/2026-10-18-recomp-table-coverage.md).
+    SUBCASE("NaN in both operands") {
+        call.memory.at<uint32_t>(kData) = 0x7FC00000;          // a.x: positive quiet NaN
+        call.memory.at<uint32_t>(kData + 4) = 0xFFC00001;      // a.y: negative, with a payload
+        call.memory.at<uint32_t>(kData + 0x10) = 0xFFC00000;   // b.x: FP indefinite
+        call.memory.at<float>(kData + 0x14) = 1.0f;
+        gen::f_00011700(call.c);
+        CHECK(call.memory.at<uint32_t>(kData + 0x20) == 0x7FC00000);   // a.x * b.x is a.x's, and the sum keeps it
+    }
+}
+
+TEST_CASE("recomp: MULPS and ADDPS keep SSE's NaN priority however the host compiles them (transform_rows)") {
+    // out's x, y, z = (v.x * row0 + v.y * row1) + v.z * row2. The first part is the game's case at
+    // dogenzaka_stage.txt's frame 11,459 (0x001BAC00): a vector of positive NaNs through a matrix of FP indefinite
+    // gives the vector's NaN in every lane. In the second, x * row0 is row0's positive NaN, z * row2 row2's negative
+    // one, and the last ADDPS keeps its first operand's.
+    const xmem::GuestAddr v = kData, m = kData + 0x40, out = kData + 0x80;
+    for (int part = 0; part < 2; ++part) {
+        Call call({v, m, out});
+        for (int lane = 0; lane < 4; ++lane) {
+            call.memory.at<uint32_t>(m + 4 * lane) = part == 0 ? 0xFFC00000u : 0x7FC00000u;
+            call.memory.at<uint32_t>(m + 0x10 + 4 * lane) = part == 0 ? 0xFFC00000u : as_bits(1.0f);
+            call.memory.at<uint32_t>(m + 0x20 + 4 * lane) = 0xFFC00000u;
+        }
+        for (int i = 0; i < 3; ++i) call.memory.at<uint32_t>(v + 4 * i) = part == 0 ? 0x7FC00000u : as_bits(1.0f);
+        gen::f_00013A00(call.c);
+        INFO("part ", part);
+        for (int i = 0; i < 3; ++i) CHECK(call.memory.at<uint32_t>(out + 4 * i) == 0x7FC00000u);
+    }
 }
 
 TEST_CASE("recomp: a jump table becomes a switch over the function's labels") {

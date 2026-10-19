@@ -138,6 +138,50 @@ TEST_CASE("matrix: transform_vector groups (x*row0 + y*row1) + z*row2 and ignore
     CHECK(out.x == k1e8);
 }
 
+namespace {
+float from_bits(uint32_t bits) {
+    float f;
+    std::memcpy(&f, &bits, sizeof f);
+    return f;
+}
+uint32_t bits_of(float f) {
+    uint32_t bits;
+    std::memcpy(&bits, &f, sizeof bits);
+    return bits;
+}
+}  // namespace
+
+// 0x001BAC00 computes MULPS splat(x), row0 (y and z likewise), ADDPS x*row0, y*row1 and ADDPS xy, z*row2. When both
+// operands of one of them are NaN, SSE returns the first one's (Intel SDM vol. 1, 4.8.3.7). dogenzaka_stage.txt meets
+// that at frame 11,459, a NaN vector of one sign through a NaN matrix of the other; MSVC had compiled the products as
+// MULPS row, splat(x) and the last sum as ADDPS z*row2, xy, which gave the other NaN
+// (notes/2026-10-18-recomp-table-coverage.md, "The stage route").
+TEST_CASE("matrix: transform_vector keeps SSE's NaN priority, the first operand's NaN before the second's") {
+    MatrixFixture f;
+    const float positive_nan = from_bits(0x7FC00000u);   // the vector's
+    const float negative_nan = from_bits(0xFFC00000u);   // the matrix's: FP indefinite
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) f.current().m[r][c] = negative_nan;
+    const mx::Vector3 nan_in = {positive_nan, positive_nan, positive_nan};
+    mx::Vector3 out = {};
+    mx::transform_vector(&out, &nan_in);
+    // x * row0 is x's NaN, and each sum keeps its first operand's.
+    CHECK(bits_of(out.x) == 0x7FC00000u);
+    CHECK(bits_of(out.y) == 0x7FC00000u);
+    CHECK(bits_of(out.z) == 0x7FC00000u);
+
+    // A finite vector: x * row0 is row0's NaN (positive), z * row2 is row2's (negative), and xy + z * row2 keeps xy's.
+    f.current() = mx::Matrix{{{positive_nan, positive_nan, positive_nan, 0},
+                              {1, 1, 1, 0},
+                              {negative_nan, negative_nan, negative_nan, 0},
+                              {0, 0, 0, 0}}};
+    const mx::Vector3 ones = {1, 1, 1};
+    mx::transform_vector(&out, &ones);
+    CHECK(bits_of(out.x) == 0x7FC00000u);
+    CHECK(bits_of(out.y) == 0x7FC00000u);
+    CHECK(bits_of(out.z) == 0x7FC00000u);
+}
+
 TEST_CASE("matrix: transform_points writes four floats per point at the batch's strides") {
     MatrixFixture f;
     f.current() = test_matrix();

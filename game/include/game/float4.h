@@ -11,7 +11,9 @@
 //   scalar  everything else, or when JSRF_FLOAT4_SCALAR is defined. Float4Scalar is always available: it is the
 //           reference the other backends are tested against (tests/game/test_float4.cpp).
 //
-// M15-D13 adds SSE NaN priority and invalid-result bits to ordinary arithmetic on scalar and NEON backends.
+// M15-D13 adds SSE NaN priority and invalid-result bits to ordinary arithmetic on scalar and NEON backends. The SSE
+// backend needs the priority too: a compiler may swap the operands of a commutative ADDPS or MULPS, which changes
+// which NaN comes out when both are NaN (2026-10-18, notes/2026-10-18-recomp-table-coverage.md, "The stage route").
 // Estimate NaN payloads remain outside M9-D6 g's base contract unless a captured profile supplies their bits.
 //
 // A captured SSE profile (M15-D12) makes non-SSE estimates reproduce the reference PC exactly. Without it,
@@ -140,9 +142,9 @@ class Float4 {
         return _mm_cvtss_f32(_mm_shuffle_ps(v_, v_, _MM_SHUFFLE(Lane, Lane, Lane, Lane)));
     }
 
-    friend Float4 operator+(const Float4& a, const Float4& b) { return Float4(_mm_add_ps(a.v_, b.v_)); }
-    friend Float4 operator-(const Float4& a, const Float4& b) { return Float4(_mm_sub_ps(a.v_, b.v_)); }
-    friend Float4 operator*(const Float4& a, const Float4& b) { return Float4(_mm_mul_ps(a.v_, b.v_)); }
+    friend Float4 operator+(const Float4& a, const Float4& b) { return arithmetic_result(_mm_add_ps(a.v_, b.v_), a, b); }
+    friend Float4 operator-(const Float4& a, const Float4& b) { return arithmetic_result(_mm_sub_ps(a.v_, b.v_), a, b); }
+    friend Float4 operator*(const Float4& a, const Float4& b) { return arithmetic_result(_mm_mul_ps(a.v_, b.v_), a, b); }
 
     template <int I0, int I1, int I2, int I3>
     Float4 shuffle() const {
@@ -155,6 +157,21 @@ class Float4 {
     Float4 rsqrt_estimate() const { return Float4(_mm_rsqrt_ps(v_)); }
 
   private:
+    // The hardware's lanes, with each NaN lane chosen again by SSE's rule for `a op b` (the destination's NaN, then the
+    // source's, then FP indefinite: detail::sse_arithmetic_result). The instruction gives that only when it was emitted
+    // as `op a, b`; MSVC emitted matrix::transform_vector's splat(x) * row as MULPS row, splat(x). CMPUNORDPS and
+    // MOVMSKPS find the NaN lanes (a quiet compare, and arithmetic never returns a signalling NaN), so a vector with no
+    // NaN costs one test.
+    static Float4 arithmetic_result(__m128 value, const Float4& a, const Float4& b) {
+        if (_mm_movemask_ps(_mm_cmpunord_ps(value, value)) == 0) return Float4(value);
+        float result[4], first[4], second[4];
+        _mm_storeu_ps(result, value);
+        a.store(first);
+        b.store(second);
+        for (unsigned lane = 0; lane < 4; ++lane)
+            result[lane] = detail::sse_arithmetic_result(result[lane], first[lane], second[lane]);
+        return load(result);
+    }
     explicit Float4(__m128 v) : v_(v) {}
     __m128 v_;
 };

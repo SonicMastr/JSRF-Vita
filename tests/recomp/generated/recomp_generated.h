@@ -136,6 +136,8 @@ void f_00013960(Cpu& c);
 extern Function f_00013960_slot;
 void f_00013970(Cpu& c);
 extern Function f_00013970_slot;
+void f_00013A00(Cpu& c);
+extern Function f_00013A00_slot;
 
 void register_translation();
 
