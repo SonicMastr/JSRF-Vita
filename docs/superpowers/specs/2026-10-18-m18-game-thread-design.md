@@ -730,7 +730,15 @@ boot (`--d3d-ring`, D10).
 | Room | a packet that does not fit (D4.2) | the back has freed a quarter of the ring, or the packet |
 | Oversize | a packet larger than half the ring | the ring is empty |
 | The one-frame lag | `D3DDevice_Swap` of frame N+1 | the back has run frame N's present packet |
-| Teardown | `xd3d8::stop_recorder` (each host's exit path), `destroy_device` | the ring is empty and the recorder has stopped |
+| Teardown | `destroy_device` (the tests), and `xd3d8::stop_recorder` called on the front | the ring is empty and the recorder has stopped |
+
+- **The exit path does not drain.** Each host calls `xd3d8::stop_recorder` on its exit path, on the render thread,
+  after the render loop has seen the run's end, while the game thread may still be inside a D3D call. Off the front it
+  only logs the recorder's lines (D10): the ring has one producer and one consumer, and in `deferred` mode the front is
+  also the consumer, so the render thread may run no packet. The process then ends with whatever the back has not run.
+  So in `deferred` mode the last frame's packets never run, and a deferred run's frame digest log ends one frame
+  earlier than an `inline` run's (in `thread` mode, wherever the back is at exit). The identity harness compares the
+  shorter log with the longer one's first lines, as it already must for runs that end at different frames (D4.9).
 
 - Nothing guest-side needs a fence: a Lock, a protect, a free, a file read, or `CopyRects` writing a surface
   (`targets.cpp:74`) cannot change a byte the back reads, because the back reads only copies.
@@ -925,7 +933,10 @@ The recorder writes nothing the game can read.
   `--hash-log`, both plain and with `--skip-draw-every 2` and `--skip-draw-every 3`, with CPU vertex programs and with
   GPU vertex recording (`--renderer null`, and `--renderer null --gxm-identities`). `--record-frames` over a few frames
   names the field when a digest differs.
-  - The frame digest logs and hash logs must be byte-identical across `inline`, `deferred` and `thread`, and to base.
+  - The frame digest logs and hash logs must be byte-identical across `inline`, `deferred` and `thread`, and to base,
+    over the frames both runs of a pair finished: a run ends when the render thread sees the deadline, and a deferred
+    or threaded run's last frames may not have been produced by then (D4.3, "The exit path does not drain"), so the
+    shorter log must equal the first lines of the longer.
   - `integration_native` also runs in `thread`.
 - **Normal mode.** D10's counters.
 
