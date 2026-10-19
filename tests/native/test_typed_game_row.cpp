@@ -176,6 +176,9 @@ void compare_shape(uint8_t* memory, uint32_t address, const Shape& shape = {}) {
     CHECK(unobserved.memory == generic.memory);
     CHECK(typed.sink == generic.sink);
     // With an observer the typed bridge makes the generic bridge's writes, in its order, each seen before it lands.
+    // run_typed_game_row then runs run_game_row itself, so this half checks only that dispatch; the checks above, with
+    // no observer, are the ones that run the compile-time body (Direct<F, C>). No jsrf-native code installs an
+    // observer today: only the hybrid host's --ab recompiled does, and jsrf.exe does not link these bridges.
     const Outcome generic_observed = run_shape<F, C>(memory, address, shape, Run::Generic, true);
     const Outcome typed_observed = run_shape<F, C>(memory, address, shape, Run::Typed, true);
     CHECK(std::memcmp(&typed_observed.cpu, &generic.cpu, sizeof generic.cpu) == 0);

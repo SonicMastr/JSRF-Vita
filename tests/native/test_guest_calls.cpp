@@ -292,6 +292,23 @@ TEST_CASE("a game override's compile-time bridge runs from its slot and leaves w
     CHECK_FALSE(native::game_row_matches(kAddArgs, entry, shape));
 }
 
+TEST_CASE("an override list's row takes its adapter, call shape and compile-time bridge from one function") {
+    // game_overrides.cpp's JSRF_ROW names the function and convention once, through make_game_override, so a row's
+    // slot cannot run a bridge for another function or convention than the adapter and shape game_row_matches knows.
+    const native::GameOverride r =
+        native::make_game_override<&portable_scale, CallConv::Thiscall>(kAddArgs, "portable_scale", "5589E5");
+    constexpr xkrnl::CallShape shape = portable_call_shape<&portable_scale, CallConv::Thiscall>();
+    CHECK(r.address == kAddArgs);
+    CHECK(std::string(r.name) == "portable_scale");
+    CHECK(std::string(r.bytes) == "5589E5");
+    CHECK(r.entry == portable_adapter<&portable_scale, CallConv::Thiscall>());
+    CHECK(r.shape.stack_bytes == shape.stack_bytes);
+    CHECK(r.shape.callee_pops == shape.callee_pops);
+    CHECK(r.shape.result_in_eax == shape.result_in_eax);
+    CHECK(r.shape.result_in_edx == shape.result_in_edx);
+    CHECK(r.bridge == &native::run_typed_game_row<&portable_scale, CallConv::Thiscall>);
+}
+
 TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
     const std::vector<native::GameOverride>& rows = native::game_overrides();
     CHECK(rows.size() == 328);   // every area's list (game/overrides/), the hybrid host's real rows

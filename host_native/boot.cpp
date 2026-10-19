@@ -349,6 +349,10 @@ bool override_game_functions(const std::string& replacements, size_t& count, std
             err = row + " " + err;
             return false;
         }
+        if (!r.bridge) {
+            err = row + ": no compile-time bridge";   // make_game_override (game_overrides.h) always gives one
+            return false;
+        }
         if (!native::override_with_game_row(r.address, r.entry, r.shape, r.bridge)) {
             err = row + ": no translated function there";
             return false;
