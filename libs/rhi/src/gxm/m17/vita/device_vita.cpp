@@ -381,12 +381,15 @@ bool create_device(Device& device, const DeviceOptions& options, std::string& er
     if (options.razor) {
         int (*start)() = options.profile_start;
         void (*stop)() = options.profile_stop;
+        void (*frame)() = options.profile_frame;
 #if defined(JSRF_ENABLE_RAZOR)
         if (!start) start = &xplat::profile_initialize;
         if (!stop) stop = &xplat::profile_shutdown;
+        if (!frame) frame = &xplat::profile_frame;
 #endif
         if (!device.razor.load(start, err)) return false;
         device.profile_stop = stop;
+        device.profile_frame = frame;
     }
 
     // 2. libgxm.

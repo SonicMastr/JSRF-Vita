@@ -38,6 +38,9 @@ struct DeviceOptions {
     // default to xplat's; a build without it never calls them.
     int (*profile_start)() = nullptr;
     void (*profile_stop)() = nullptr;
+    // Razor's CPU frame boundary (xplat::profile_frame, sceRazorCpuSync), run once a displayed frame under Razor before
+    // the heartbeat: a Razor CPU capture stops only at that call (M18 T6.0). Defaults to xplat's like the two above.
+    void (*profile_frame)() = nullptr;
     // One line per call: the "gxm memory:" lines. Default: stderr.
     std::function<void(const std::string&)> log;
 };

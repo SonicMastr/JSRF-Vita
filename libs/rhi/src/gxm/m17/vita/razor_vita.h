@@ -3,7 +3,9 @@
 // initializes vitaGL, so the renderer owns it:
 //  - before sceGxmInitialize, load SCE_SYSMODULE_RAZOR_HUD and SCE_SYSMODULE_RAZOR_CAPTURE (a module already loaded is
 //    kept and stays loaded) and start libperf (xplat::profile_initialize, passed in as `start_profile`);
-//  - sceGxmPadHeartbeat after the frame's last scene and before sceGxmDisplayQueueAddEntry (display_vita.cpp);
+//  - sceGxmPadHeartbeat after the frame's last scene and before sceGxmDisplayQueueAddEntry (display_vita.cpp), with
+//    the CPU frame boundary sceRazorCpuSync (xplat::profile_frame) just before it, once a displayed frame: a Razor CPU
+//    capture stops only there (M18 T6.0);
 //  - unload the modules this process loaded only after sceGxmTerminate, and on an init failure too.
 // Sources: spec M17-D2 (SDK tools guide, Razor sections ST:183, :300-303 and :364) and the SDK's gxm/context.h, which
 // documents sceGxmPadHeartbeat as called "after the last scene of your frame, before adding a display queue entry".

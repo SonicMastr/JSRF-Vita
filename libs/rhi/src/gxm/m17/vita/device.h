@@ -136,6 +136,7 @@ struct Device {
     void* context_host_memory = nullptr;       // SceGxmContextParams::hostMem, freed after the context
     RazorModules razor;                        // the Razor contract (M17-D2); razor.active() = under Razor
     void (*profile_stop)() = nullptr;          // libperf's stop, run after sceGxmTerminate (null: none was started)
+    void (*profile_frame)() = nullptr;         // Razor's CPU frame boundary, once a displayed frame (null: none)
     Budget budget;                             // the pool table this device was built from (budget.h)
     // The arena's first kArenaPrefixBytes hold constant data; the TextureArena starts after them.
     uint8_t* texture_arena_base() const;
