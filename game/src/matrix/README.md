@@ -15,9 +15,9 @@ The hybrid host binds each function to its original's convention, and gives each
 
 ### The fast path (spec M18-D8)
 
-The functions that compute rows (`translate`, `translate_by`, `translate_back_by`, `translate_x`/`_y`/`_z`, the
-scales, `transform_point`, `transform_vector`, `transform_points`, `rotate_x`/`_y`/`_z` and so `rotate_xyz`, the 3x3
-step of `rotate_axis` and `rotate_quaternion`, `multiply_left` and `multiply_right`) compute with `Float4Unchecked`:
+The functions that compute rows (`translate`, `translate_by`, `translate_back_by`, `translate_x`/`_y`/`_z`,
+`transform_point`, `transform_vector`, `transform_points`, `rotate_x`/`_y`/`_z` and so `rotate_xyz`, the 3x3 step of
+`rotate_axis` and `rotate_quaternion`, `multiply_left` and `multiply_right`) compute with `Float4Unchecked`:
 the hardware's IEEE arithmetic with no NaN rule after each operation. They test the lanes they store for NaN once,
 and only a NaN computes the same expression again with `Float4`, whose SSE rule (M15-D13) then decides the NaN's bits.
 Addition, subtraction and multiplication return NaN whenever an operand is NaN, so a result that is not NaN had no NaN
@@ -25,6 +25,10 @@ on its way and equals the per-operation result bit for bit; `game/include/game/f
 conditions (the recomputation reads the same inputs: nothing is stored in between, and a product row's coefficients
 are read after the rows before it are stored, as the original reads them). Each expression is a template on the vector
 type, written once for both paths.
+
+The scales (`scale`, `scale_by`, `scale_uniform`, `scale_x`/`_y`/`_z`) stay on `Float4`: each lane is one MULPS, so
+the per-operation path already tests each lane once and the fast path has no test to save. The PC timed it slower on
+both backends, and nothing timed it on ARM.
 
 On the Vita's VFP this removes the register transfer, compare and branch that followed every multiply and add (24 in a
 point transform; now 3 or 4 a stored row) and keeps the rows in floating-point registers. GCC's ARMv7 SLP vectorizer is

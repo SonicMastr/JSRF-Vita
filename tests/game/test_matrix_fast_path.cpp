@@ -248,7 +248,7 @@ TEST_CASE("matrix fast path: translate_back_by and transform_vector store the pe
     });
 }
 
-TEST_CASE("matrix fast path: translate_x/_y/_z and the scales store the per-operation result") {
+TEST_CASE("matrix fast path: translate_x/_y/_z, and the scales on Float4, store the per-operation result") {
     using R = Reference<game::Float4>;
     using S = Reference<game::Float4Scalar>;
     for_each_case(0x3003, [](Values& values, int i) {

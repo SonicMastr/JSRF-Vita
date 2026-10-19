@@ -1098,8 +1098,8 @@ Contributors and AI agents should read [AGENTS.md](AGENTS.md) first. It has the 
 
 ## Vita matrix fast path
 
-The decompiled matrix library (translations, scales, point, vector and batch transforms, the rotations, the 3x3 and
-matrix products) and the math library's sums of squares and normalizations compute with `Float4Unchecked`, the
+The decompiled matrix library (translations, point, vector and batch transforms, the rotations, the 3x3 and matrix
+products; the scales, one multiply a lane, stay as they were) and the math library's sums of squares and normalizations compute with `Float4Unchecked`, the
 hardware's IEEE arithmetic, and test what they store for NaN once; only a NaN result computes the expression again
 with SSE's NaN rule after each operation (spec M18-D8, `game/include/game/float4.h`). Every result is bit-identical to
 the per-operation path: rounding, signed zeros, infinities, denormals and each NaN's bits. On the Vita's VFP it removes

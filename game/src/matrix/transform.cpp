@@ -50,13 +50,11 @@ void store3(float* out, const V& v) {
     out[2] = v.template lane<2>();
 }
 
-// Row r of m multiplied by s: one MULPS, so one test instead of one in each lane's operation.
+// Row r of m multiplied by s. One MULPS a lane, so the scales stay on Float4: the fast path would trade each lane's one
+// NaN test for one test of the row and save nothing, and the PC timed it slower on both backends (SSE 2.74 -> 3.37 ns
+// a call, scalar 7.58 -> 8.57 ns), with no ARM timing to say otherwise (spec M18-D8's amendment).
 void scale_row(Matrix& m, int r, float s) {
-    const Float4Unchecked fast = Float4Unchecked::splat(s) * row<Float4Unchecked>(m, r);
-    if (!fast.has_nan())
-        set_row(m, r, fast);
-    else
-        set_row(m, r, Float4::splat(s) * row(m, r));
+    set_row(m, r, Float4::splat(s) * row(m, r));
 }
 
 // Row 3 moved s along row Axis (a template, so translate_x, _y and _z each compile to their own code).
@@ -108,8 +106,7 @@ void translate_z(float s) {
     translate_along<2>(s);
 }
 
-// 0x001BB230 (cdecl, x, y and z) and 0x001BB270 (fastcall, the vector in ECX): rows 0, 1 and 2 scaled by x, y, z. Each
-// row reads only itself, so each is computed, tested and stored in turn.
+// 0x001BB230 (cdecl, x, y and z) and 0x001BB270 (fastcall, the vector in ECX): rows 0, 1 and 2 scaled by x, y, z.
 void scale(float x, float y, float z) {
     Matrix& m = current();
     scale_row(m, 0, x);
