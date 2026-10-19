@@ -101,7 +101,8 @@ Nothing is missing on the XBE. With discovery's claim turned off the guard fails
 
 The translation grew from 8,942 entries (1,300 found) to 8,979 (1,308 found, 29 table rows, one demoted start); seven
 functions keep a dynamic x87 stack, as before. `TRANSLATION_FORMAT` was 5 here (2: table jumps, 3: claimed and demoted
-starts, 4: the guard, 5: call tables, function pointers and registered routines; 6 since M18 T5.2's x87 stores): a
+starts, 4: the guard, 5: call tables, function pointers and registered routines; 6 since M18 T5.2's x87 stores; 7
+since T5.3's indirect calls, which read the operand before the push and check the indirect-call table at the site): a
 `JSRF_RECOMP_DIR` build takes only a translation that passed the whole guard.
 
 ## The whole-binary audit

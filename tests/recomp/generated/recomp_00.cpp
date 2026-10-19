@@ -2776,4 +2776,28 @@ void f_00013B00(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00013C00(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const Memory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013C00:
+        // 00013C00: mov dword ptr [esp - 4], 0x13840
+        {
+            mem.store32(uint32_t(esp + 0xFFFFFFFCu), 0x00013840u);
+        }
+        // 00013C08: call dword ptr [esp - 4]
+        {
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            JSRF_RC_CALL_INDIRECT(mem.load32(uint32_t(esp + 0xFFFFFFFCu)), 0x00013C0Cu);
+            eax = c.eax; ecx = c.ecx; edx = c.edx; ebx = c.ebx; esp = c.esp; ebp = c.ebp; esi = c.esi; edi = c.edi;
+        }
+        // 00013C0C: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

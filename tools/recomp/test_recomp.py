@@ -91,6 +91,19 @@ class CommittedTranslation(unittest.TestCase):
         self.assertIn("{0x00011000u, f_00011000, 3u, &f_00011000_slot, 0u, 9u},", dispatch)
         self.assertIn("{0x00011200u, f_00011200, 3u, &f_00011200_slot, 8u, 25u},", dispatch)
 
+    def test_a_native_indirect_call_reads_its_target_first_and_finds_it_at_the_call_site(self):
+        # Spec M18-D7 (Task T5.3). CALL reads its operand before it pushes the return address, which can overwrite the
+        # dword the operand names (call_below_stack). The target's bucket of the indirect-call table is checked at the
+        # site (game/recomp/runtime.h call_indirect_at_site), so each site makes its own call of the target's slot.
+        header = (GENERATED / "recomp_generated.h").read_text(encoding="utf-8")
+        self.assertIn("#define JSRF_RC_CALL_INDIRECT(target, ret) do { const uint32_t jsrf_rc_target = (target); "
+                      "c.esp -= 4; mem.store32(c.esp, ret); call_indirect_at_site(c, jsrf_rc_target); } while (0)",
+                      header)
+        self.assertIn("#define JSRF_RC_TAIL_INDIRECT(target) call_indirect_at_site(c, target)", header)
+        # The hybrid host's are unchanged: a real x86 call of whatever is at the address, which reads the operand first.
+        self.assertIn("#define JSRF_RC_CALL_INDIRECT(target, ret) ::game::recomp::call_guest(c, target, ret)", header)
+        self.assertIn("#define JSRF_RC_TAIL_INDIRECT(target) ::game::recomp::tail_guest(c, target)", header)
+
     def test_every_function_reaches_guest_memory_through_its_own_memory_value(self):
         # Spec M16-D9: a native build holds the guest base in a local, so a guest store cannot make the compiler
         # reload it; the hybrid host and the tests keep the tracked accessors, which A/B's write log needs.
@@ -153,8 +166,8 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 62 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 63)
+        # 63 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 64)
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside
@@ -263,6 +276,11 @@ class Translation(unittest.TestCase):
 
     def test_a_call_to_a_translated_function_names_it_and_pushes_the_original_return_address(self):
         self.assertIn("JSRF_RC_CALL(0x00011000u, f_00011000, 0x0001130Du);", body(self.bodies, 0x00011300))
+
+    def test_an_indirect_call_passes_its_operand_and_return_address_to_the_macro(self):
+        # The operand is read through the local ESP, which the push leaves alone, and the macro evaluates it first.
+        self.assertIn("JSRF_RC_CALL_INDIRECT(mem.load32(uint32_t(esp + 0xFFFFFFFCu)), 0x00013C0Cu);",
+                      body(self.bodies, 0x00013C00))
 
     # --- jump tables (docs/superpowers/notes/2026-10-18-recomp-table-coverage.md) ---
 

@@ -36,7 +36,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 6
+TRANSLATION_FORMAT = 7
 
 HEADER = """{banner}
 #pragma once
@@ -79,13 +79,15 @@ using Memory = ::game::recomp::TrackedMemory;
 #else
 // A native build (spec M13-D7): the return address goes on the guest stack as the original pushes it, and the callee
 // is a C++ function, reached through its slot so that an override the host installed runs in its place (spec
-// M14-D11); an external target or an indirect one goes through the runtime.
+// M14-D11); an external target goes through the runtime. An indirect target is read before the return address is
+// pushed, as CALL reads its operand (the push may overwrite the dword it names), and its slot is found through the
+// indirect-call table at the call site (game/recomp/runtime.h call_indirect_at_site, spec M18-D7).
 #define JSRF_RC_CALL(target, fn, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); fn##_slot(c); }} while (0)
 #define JSRF_RC_CALL_EXTERNAL(target, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); call_external(c, target); }} while (0)
-#define JSRF_RC_CALL_INDIRECT(target, ret) do {{ c.esp -= 4; mem.store32(c.esp, ret); call_indirect(c, target); }} while (0)
+#define JSRF_RC_CALL_INDIRECT(target, ret) do {{ const uint32_t jsrf_rc_target = (target); c.esp -= 4; mem.store32(c.esp, ret); call_indirect_at_site(c, jsrf_rc_target); }} while (0)
 #define JSRF_RC_TAIL(target, fn) fn##_slot(c)
 #define JSRF_RC_TAIL_EXTERNAL(target) call_external(c, target)
-#define JSRF_RC_TAIL_INDIRECT(target) call_indirect(c, target)
+#define JSRF_RC_TAIL_INDIRECT(target) call_indirect_at_site(c, target)
 #endif
 
 }}  // namespace game::recomp::{space}
