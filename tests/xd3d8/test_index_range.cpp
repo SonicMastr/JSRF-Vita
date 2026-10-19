@@ -1,0 +1,62 @@
+// The front's index scan (spec M18-D4.1; xd3d8_back/index_range.h): the block logic over portable lanes on any host,
+// and index_range itself (NEON blocks with PLD on ARMv7, a plain loop elsewhere), against std::minmax_element. The C++17
+// standard library and doctest only, so the portable check builds it for every target.
+#include <doctest/doctest.h>
+
+#include <xd3d8_back/index_range.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+using xd3d8::detail::index_range;
+using xd3d8::detail::index_range_blocks;
+using xd3d8::detail::PortableIndexLanes;
+
+TEST_CASE("M18-D4.1: the index scan finds the smallest and largest index of every length and start") {
+    std::mt19937 random(2026);
+    std::vector<uint16_t> indices(400);
+    for (int round = 0; round < 4; ++round) {
+        // Round 0: the whole 16-bit range; then narrower ranges, so the extremes sit in lanes, in the tail and at the
+        // first index in turn.
+        const uint32_t span = round == 0 ? 65536u : round == 1 ? 1000u : round == 2 ? 3u : 1u;
+        for (uint16_t& index : indices) index = uint16_t(random() % span + (round == 3 ? 40000 : 0));
+        for (uint32_t first = 0; first < 9; ++first) {
+            for (uint32_t n = 1; n + first <= 300; ++n) {
+                CAPTURE(round);
+                CAPTURE(first);
+                CAPTURE(n);
+                const auto extremes = std::minmax_element(indices.begin() + first, indices.begin() + first + n);
+                const uint16_t low = *extremes.first, high = *extremes.second;
+                uint16_t lo = 1, hi = 1;
+                index_range_blocks<PortableIndexLanes>(indices.data() + first, n, lo, hi);
+                CHECK(lo == low);
+                CHECK(hi == high);
+                lo = hi = 1;
+                index_range(indices.data() + first, n, lo, hi);
+                CHECK(lo == low);
+                CHECK(hi == high);
+            }
+        }
+    }
+}
+
+TEST_CASE("M18-D4.1: the index scan sees an extreme in each lane, each block and the tail") {
+    // 37 indices: two whole 16-index blocks and a tail of 5. The smallest and the largest move through every place.
+    for (uint32_t at_low = 0; at_low < 37; ++at_low) {
+        for (uint32_t at_high = 0; at_high < 37; at_high += 3) {
+            if (at_high == at_low) continue;
+            std::vector<uint16_t> indices(37, 500);
+            indices[at_low] = 7;
+            indices[at_high] = 65535;
+            uint16_t lo = 0, hi = 0;
+            index_range_blocks<PortableIndexLanes>(indices.data(), 37, lo, hi);
+            CHECK(lo == 7);
+            CHECK(hi == 65535);
+            index_range(indices.data(), 37, lo, hi);
+            CHECK(lo == 7);
+            CHECK(hi == 65535);
+        }
+    }
+}

@@ -5,6 +5,7 @@
 // the draw from the packet (draw_production.cpp).
 #include "draw_plan.h"
 
+#include <xd3d8_back/index_range.h>
 #include <xkrnl/log.h>
 
 #include "draw_state.h"
@@ -83,15 +84,6 @@ bool prepare(Device& d, DWORD primitive, DrawSetup& s) {
         return false;
     }
     return true;
-}
-
-// The smallest and largest of `n` indices (n > 0), with a plain pointer loop.
-void index_range(const uint16_t* indices, uint32_t n, uint16_t& lo, uint16_t& hi) {
-    lo = hi = indices[0];
-    for (uint32_t k = 1; k < n; ++k) {
-        if (indices[k] < lo) lo = indices[k];
-        if (indices[k] > hi) hi = indices[k];
-    }
 }
 
 // The vertex or index count the call draws, from `n` inputs. For converted topology the generated pattern is the whole
