@@ -1265,6 +1265,15 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
       shifted), fix it at its source, then recheck the 5033 residue and add `save_game.txt` to `integration_native`,
       which does not run it today. Until then the save route is compared only between the two hosts' runs made back to
       back, as here.
+    - Resolved by T5.2's review (commits "Start guest code host code calls with fixed registers on both hosts" and
+      "Write 0 over a host call's saved EAX and EDX on both hosts", M14-D10 amended): the input was host addresses.
+      The hybrid host's call_guest switch started the routine with its own ESI (the host argument array, a host stack
+      address that differs between runs) and other host registers, which the CRI glue's SetThreadPriority (0x00147CC0)
+      pushed or left in a guest entry's save area, and 0x00067B60 copied that stale stack into the heap; the save
+      area's EAX and EDX held what the last host function left, which differs between the hosts (M4b-R6). Both hosts
+      now start such a routine with EAX its address and the other registers 0, and write 0 over the save area's EAX and
+      EDX. On the merged tree (branch `claude/wt-m18-hotpaths`, 2026-10-19) jsrf-native matches the hybrid host's
+      `--recompiled all` run of `save_game.txt` on all 5,995 frames, and `integration_native` now runs the route.
   - **Merging with the recorder (D4).** The two branches share AGENTS.md, README.md, this spec,
     `host_native/CMakeLists.txt` and `host_native/boot.cpp`, in different hunks; the recorder touches neither the
     stack switch, `xkrnl/adapter.h`, `overrides.*` nor `typed_game_row.h`. After the merge, `integration_native` runs
