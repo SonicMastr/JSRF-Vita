@@ -419,20 +419,47 @@ typed after the port; indirect calls stay.
 
 #### Task T6.5: the task-tree traversals (native hot path; target window: the stage)
 
-`0x000110A0` (372 B, the draw walk: push, the task's +0xC method, pop, recursion; small helpers `0x000129D0`,
-`0x00012A00`, `0x000131A0`, `0x000129F0`), `0x00011070` (47 B, the update walk: `load_identity`, the task's +0x4
-method, recursion) and `0x00011D00` (157 B). The stage walks 1,359 tasks a tick in the draw (`0x000110A0` alone is
-1.76 ms of translated time there) and 746 in each update walk.
+Corrected 2026-10-19 (the T6 review; `notes/2026-10-19-m18-task-walks.md` section 1 has the whole reading):
+
+- `0x000110A0` (372 B, thiscall, RET 0x1C), the draw walk, walks a run list (+0x34) and does not recurse. Per task
+  that passes three flag tests: push, the +0xC draw method, pop; with argument bits 0x1110 it also keys each drawn task
+  (+0x14 from the float at +0x10: x87 compare against 0.0f), appends it to the manager's sort list (`0x000129D0`
+  empties it, `0x00012A00` appends) and, after the walk, sorts it (`0x000131A0`) and draws it again in key order from
+  its head (`0x000129F0`, next at +0x40): the sorted second pass. Tasks with argument [6]'s flags get a second draw
+  moved by `translate_by` of their +0x18. 17 calls a tick in every window; the stage visits 12,416 tasks a tick and
+  draws 1,359 (`0x000110A0` alone is 1.76 ms of translated time there).
+- `0x00011070` (47 B, the update walk) and `0x00011D00` (157 B, the late update walk) are the two that recurse (once a
+  tick each, 746 tasks in the stage): `load_identity` and the +0x4, or +0x8, method per live task; `0x00011D00` also
+  deletes killed tasks and their children (`0x00011B90`, which calls the deleting destructor, and the destructor at
+  vtable +0), reading the next sibling first. `0x00011B90` is a translated helper, called through its slot.
 
 Share: 4.77 stage, 0.97 heavy, 0.29 gameplay, 0.38 free roam; removed (estimate) 2.35, 0.50, 0.15, 0.19; G5 0.48 in
-the stage.
+the stage. Re-estimated after the port (below): 0.06-0.14 ms in the stage, 0.01-0.03 in heavy.
 
-- Create: `host_native/runtime/task_walk.h`, `task_walk_install.{h,cpp}`, `tests/native/test_task_walk.cpp`,
-  `tests/native/test_task_walk_install.cpp`. Modify as T6.2. The small helpers: decompile them first if
-  `tools/decomp_frontier.py` closes them (they are listed closable), so the walk binds them as typed rows.
-- [ ] Step 1: failing tests over a hand-built task tree (children, siblings, the flags the walk tests, recursion depth,
-  matrix-stack balance); install skips and RET checks. [ ] Step 2: implement. [ ] Step 3: tests, `integration_native`,
-  the Vita build. [ ] Step 4: commit. [ ] Step 5 (device): the stage; heavy beside it.
+- Created: `game/src/task/sort_list.cpp` (the four small helpers, decompiled first: `tools/decomp_frontier.py` closes
+  them), `tests/game/test_task_sort_list.cpp`, `host_native/runtime/task_walk.h`, `task_walk_install.{h,cpp}`,
+  `tests/native/test_task_walk.cpp`, `tests/native/test_task_walk_install.cpp`,
+  `docs/superpowers/notes/2026-10-19-m18-task-walks.md`. Modified: `game/overrides/task.inc` (four rows),
+  `game/src/task/task.h` and README, `game/hybrid/src/footprints_support.{h,cpp}` (`sort_node_appended`), the counts
+  (328 -> 332), `host_native/boot.cpp` (three install lines), `host_native/CMakeLists.txt`, `game/CMakeLists.txt`,
+  `tests/CMakeLists.txt`, README (the boot's lines).
+- [x] Step 1: failing tests: the sort list's rows (clear from the global manager, append in the original's order, the
+  sort, the head; footprints); the bodies over hand-built lists and trees with a fake policy (the three tests, the skip
+  and moved draws, the keys of 1.0, 2.0, -1.0, NaN, -0.0 and a denormal with FNSTSW's word in EAX, the sorted second
+  pass, `translate_by(+0x18)`, a draw that relinks the run list, depth-first update order, killed tasks skipped, both
+  deletion paths of `0x00011D00` with the saved next sibling, recursion through the slots, every register and saved
+  dword at the return); install skips (rows not selected, another owner, a write observer), RET checks (0x1C, 0, 0, 4
+  at `0x00011B90`) and the installed bodies against the generic bridges. [x] Step 2: implement (each walk installs on
+  its own). [x] Step 3: tests on both presets; every-call A/B of the four rows on four routes (`sort_descending` on
+  the stage hits an A/B harness fault, note section 3, and the stage's scrubbed hash compare covers it);
+  `integration_native`, `fast_route213.txt` and `save_game.txt` against the hybrid host; `integration_recomp`,
+  `integration_diff`; the portable check; Linux GCC and Clang; the Vita build. [x] Step 4: commit.
+- Measured on the PC (note section 4): the native draw walk spends 2.7-5.6% less own time a call than its translation,
+  the update walk 0.4-4.2% less, the late update walk the same in the stage and 3.8-9.5% more elsewhere (about 1 us a
+  tick): 9 us a tick less in the stage. The draw walk's time is its run list's memory latency, which no exact port
+  shortens.
+- [ ] Step 5 (device): the stage; heavy beside it. Expected (estimate) 0.06-0.14 ms a tick in the stage, below pass
+  rule 3's E (0.64 ms there): A-B it in one arm with T6.2, and keep or revert both by that arm.
 
 #### Waiting candidates
 
