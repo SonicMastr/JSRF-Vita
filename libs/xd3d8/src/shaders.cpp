@@ -71,6 +71,11 @@ xkrnl::HostTable<VertexShaderState> g_vertex_states;
 // GPU-only270: retain the lowerer's exact rejection for draw-time diagnostics.
 // Like g_vertex_states, this is host state with the shader handle's lifetime.
 std::map<DWORD, std::string> g_gpu_vertex_program_failures;
+// The handle vertex_shader last found, and its state (null: none). A run of draws keeps one shader, and the lookup is a
+// std::set search and a HostTable search at every vertex-program draw (the front-cost audit's item 6: about 0.2 ms a
+// heavy frame on the Vita). delete_vertex_shader forgets it, so it never names a deleted shader's state.
+DWORD g_found_vertex_handle = 0;
+VertexShaderState* g_found_vertex_state = nullptr;
 
 // A zeroed pool record of the fixed-size type T (nullptr when the pool is full).
 template <typename T>
@@ -87,6 +92,10 @@ DWORD vertex_record_address(DWORD handle) {
 
 // Frees a vertex shader's record and takes its host state out of the table; the caller retires or destroys it.
 std::unique_ptr<VertexShaderState> delete_vertex_shader(DWORD handle) {
+    if (g_found_vertex_handle == handle) {
+        g_found_vertex_handle = 0;
+        g_found_vertex_state = nullptr;
+    }
     const DWORD record = vertex_record_address(handle);
     std::unique_ptr<VertexShaderState> state = g_vertex_states.remove(record);
     g_gpu_vertex_program_failures.erase(handle);
@@ -162,11 +171,15 @@ void mirror_constant_into_render_state(const PixelShaderRecord& shader, DWORD re
 
 VertexShaderState* vertex_shader(DWORD handle) {
     if ((handle & kVertexShaderTag) == 0) return nullptr;
+    if (handle == g_found_vertex_handle && g_found_vertex_state) return g_found_vertex_state;
     if (!g_vertex_handles.count(handle)) {
         xkrnl::warn_once("vertex_shader", handle, "a vertex-shader handle xd3d8 did not issue; treated as none");
         return nullptr;
     }
-    return g_vertex_states.find(vertex_record_address(handle));
+    VertexShaderState* state = g_vertex_states.find(vertex_record_address(handle));
+    g_found_vertex_handle = handle;
+    g_found_vertex_state = state;
+    return state;
 }
 
 const char* gpu_vertex_program_failure(DWORD handle) {

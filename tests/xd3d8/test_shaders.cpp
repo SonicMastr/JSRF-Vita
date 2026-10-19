@@ -75,9 +75,38 @@ TEST_CASE("a deleted vertex-shader handle is forgotten") {
     create_jsrf_device();
     DWORD handle = 0;
     REQUIRE(D3DDevice_CreateVertexShader(g_as<DWORD>(kDeclaration), g_as<DWORD>(kProgram), g(&handle), 0) == kS_OK);
+    REQUIRE(detail::vertex_shader(handle));   // found once: the lookup now remembers it (shaders.cpp)
     D3DDevice_DeleteVertexShader(handle);
     CHECK(detail::vertex_shader(handle) == nullptr);
     CHECK(count_log_lines_starting_with("vertex_shader") == 1);   // warn_once: not a handle xd3d8 holds any more
+}
+
+TEST_CASE("the remembered vertex shader follows the handle asked for, and a new shader at a freed record") {
+    D3dFixture f;
+    create_jsrf_device();
+    DWORD a = 0, b = 0;
+    REQUIRE(D3DDevice_CreateVertexShader(g_as<DWORD>(kDeclaration), g_as<DWORD>(kProgram), g(&a), 0) == kS_OK);
+    REQUIRE(D3DDevice_CreateVertexShader(g_as<DWORD>(kDeclarationWithConstant), g_as<DWORD>(kProgram), g(&b), 0) ==
+            kS_OK);
+    const detail::VertexShaderState* state_a = detail::vertex_shader(a);
+    const detail::VertexShaderState* state_b = detail::vertex_shader(b);
+    REQUIRE(state_a);
+    REQUIRE(state_b);
+    CHECK(state_a != state_b);
+    CHECK(detail::vertex_shader(a) == state_a);   // after b's lookup
+    CHECK(detail::vertex_shader(a) == state_a);   // remembered
+    CHECK(detail::vertex_shader(b) == state_b);
+    CHECK(state_a->handle == a);
+    CHECK(state_b->handle == b);
+    // A shader deleted while remembered, and a new one made (the pool may give it the freed record, and so the same
+    // handle): the lookup finds the new state, never the deleted one.
+    D3DDevice_DeleteVertexShader(b);
+    DWORD c = 0;
+    REQUIRE(D3DDevice_CreateVertexShader(g_as<DWORD>(kDeclaration), g_as<DWORD>(kProgram), g(&c), 0) == kS_OK);
+    const detail::VertexShaderState* state_c = detail::vertex_shader(c);
+    REQUIRE(state_c);
+    CHECK(state_c->handle == c);
+    CHECK(state_c->declaration.size() == 3);   // c's declaration, not b's 7 dwords
 }
 
 TEST_CASE("constant data inside a declaration does not end it early") {
