@@ -96,7 +96,8 @@ void call_indirect(Cpu& c, uint32_t target);
 //
 // Each translated call site checks the bucket its target hashes to (its home) inline and calls from there
 // (call_indirect_at_site). That call is the site's own indirect branch, which the Cortex-A9 predicts from the site's
-// last target; through call_indirect every site shared one branch, predicted from whichever site called last. Over the
+// last target; through call_indirect every site shared one branch, predicted from whichever site called last. (What
+// that is worth, and what the extra text costs, is not measured: the device's whole-tick A-B decides, spec M18-D7.) Over the
 // game's table (8,979 entries in 32,768 buckets), weighted by the indirect calls of the M18 T6 profile's four windows,
 // 86-93% of calls find their target in its home bucket; the rest, and a target in no entry (a kernel import, a host
 // routine), go through call_indirect.

@@ -1320,7 +1320,8 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     built (an XDK replacement, a decompiled row, a native hot path; `set_override` at any time) is what runs, with
     nothing to invalidate. Each translated indirect call and jump checks its target's home bucket inline
     (`call_indirect_at_site`, forced inline) and calls the slot's function from the site, so each site is its own
-    indirect branch for the Cortex-A9 to predict. A target outside its home bucket, or in no entry (a kernel import, a
+    indirect branch for the Cortex-A9 to predict (the reason for the inline site; what it is worth is not measured,
+    below). A target outside its home bucket, or in no entry (a kernel import, a
     host routine), goes through `call_indirect`, which searches the rest of the table and then calls `call_external`.
     `find_function` uses the table; `set_override` and `original_ret_bytes` keep the page index. The table is static:
     256 KiB of bss on 32-bit targets, 512 KiB on 64-bit ones. Of the game's 8,979 entries 88.8% lie in their home
@@ -1353,6 +1354,11 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     and 2.8-3.0 (5.4-6.0), one target 4.4-5.7 and 2.4-3.2 (1.5-2.2).
     Per tick that is about 0.10 ms in heavy (10,942 calls at about 9.6 ns saved) and 0.10 ms in the stage (8,845 at
     10.8), estimates from the per-call costs: the PC's whole tick is too noisy on this shared machine to show 1%.
+    What the bench measures is the lookup and one call: both of its timed paths are a single call site in one loop.
+    It cannot show the per-site branch prediction the inline site is for (each of 5,285 sites predicted from its own
+    last target, rather than one shared branch from whichever site called last), nor the cost of spreading the calls
+    over that many branches in the Cortex-A9's branch target buffer, and a Zen 4 predictor says little about the
+    A9's in any case. Neither is measured; only the device can.
   - **On the Vita** (stage B, GCC 15.2; `f_000C3A60`'s call of its children's +0x30 method): a site's hit is 13
     instructions with four loads (the literal 0x9E3779B9, MUL, LSR, the bucket's address, compare, its slot pointer,
     compare, the slot's function, BLX), against `bl call_indirect` and a hit there of about 46 instructions with eleven
@@ -1362,12 +1368,27 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     slot and its function.
     `libgame_recomp.a`'s text grows from 6,135,222 to 6,390,050 bytes (+4.2%: 43 bytes a site), the ELF's text from
     11,351,588 to 11,606,040 (+2.2%), its bss by the table's 256 KiB. Warning-free.
-  - **Expected on the device (estimate, not measured):** a call at 0.3-0.5 of its T6 price saves 50-70% of
-    `call_indirect`'s time: heavy 1.2-1.7 ms a tick (of 93.8), the stage 0.8-1.1 (of 64.0), garage talk 0.25-0.34
-    (of 20.8), free roam 0.32-0.45 (of 25.4), less what the 254 KB of text costs the instruction cache (not
-    estimated). The ratio is lower than the PC's because the A9's cost is mostly the loads, whose lines the new path
-    halves but does not remove. The target window is the stage, with heavy beside it (pass rule 3); talk and free
-    roam are at or below G3 and are reported only.
+  - **Expected on the device (an upper bound from instruction and load counts, not a prediction):** if a call cost
+    0.3-0.5 of its T6 price, it would save 50-70% of `call_indirect`'s time: heavy 1.2-1.7 ms a tick (of 93.8), the
+    stage 0.8-1.1 (of 64.0), garage talk 0.25-0.34 (of 20.8), free roam 0.32-0.45 (of 25.4). Four things argue for
+    caution:
+    1. M16 already cut this function's cost on the device without a game gain. Its CPU-keyed dispatch cache
+       (`notes/2026-10-13-m16-indirect-dispatch-cache.md`, run CPU121) took `call_indirect` from 2.475% of the device's
+       CPU samples to 1.149%, and the logged frame rate stayed where it was: 5.63 fps against CPU119's 5.61. Those were
+       unpaired windows with different draw counts, so they neither show nor exclude a gain, but they show that a
+       smaller `call_indirect` line is not a faster tick.
+    2. The per-site prediction the inline site is for is not measured (above), and neither is the branch target
+       buffer's pressure from 5,285 sites.
+    3. The 254 KB of extra text (43 bytes a site; 469 of the sites are table-jump defaults that essentially never
+       run, and each site loads 0x9E3779B9 from a literal pool, `m18-dispatch.out/vita/f_000C3A60.dis.txt`) costs the
+       instruction cache an amount not estimated.
+    4. Once the hit is inlined, its time is charged to the translated callers: a later profile's `call_indirect` line
+       falls whether or not the tick gets faster.
+    So the device decision rests only on the whole-tick A-B (pass rule 3): the stage's game-thread ms a tick, with
+    heavy beside it, against 77060b1a's SELF, never on the profile's `call_indirect` line. Talk and free roam are at
+    or below G3 and are reported only. If the A-B shows the text costs more than the lookups save, the first
+    remedies are an out-of-line call for the table-jump defaults (a new macro, `TRANSLATION_FORMAT` 8), a multiplier
+    the compiler builds with MOVW/MOVT instead of a literal, and a 2^14-bucket table (55% full, 128 KiB of bss).
   - **T6's native ports** call through guest pointers with `call_indirect_at_site` (T6.2's methods, T6.5's task
     methods): the same inline check and a call site of their own, the target read before the return address is pushed.
   - **Verification** (77060b1a + T5.3):
