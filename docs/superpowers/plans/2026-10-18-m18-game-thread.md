@@ -291,7 +291,9 @@ capture of a gxm build times out (the note, section 9). T6's profile checks need
   (default `xplat::profile_frame`, which calls `sceRazorCpuSync`, in a `JSRF_VITA_RAZOR` build), so the declaration
   stays in xplat and the shim's SDK subset is unchanged; the shim test passes a fake that records where in the call
   list it ran (after the frame's last `sceGxmEndScene`, before `sceGxmPadHeartbeat`, once each frame) and checks that a
-  device not under Razor never calls it.
+  device not under Razor never calls it. Review fix: only a CPU-capture build defaults the three hooks to xplat's; a
+  GPU-timing build (`JSRF_VITA_RAZOR_GPU_TRACE`) makes no libperf call and no `sceRazorCpuSync`, as the README's
+  GPU-timing rule and the GLES2 path require (`choose_profile_hooks` in razor_vita.h, with its own shim test).
 
 #### Task T6.1: the collision-tree transform (decompile; target window: the stage)
 
@@ -337,7 +339,10 @@ one cell).
 - [x] **Step 2:** implement bottom-up: `0x00017CC0`, `0x00017A50`, `0x00017BC0`, then `0x0001B3A0`, `0x0001D7B0`
   (recursion as a C++ call), `0x0001D940`; run `tools/decomp_frontier.py` between them. Rows, footprints, counts.
 - [x] **Step 3:** tests on both presets; `--ab` over the six rows on both routes; `integration_diff`;
-  `integration_native`; the portable check; the Vita build.
+  `integration_native`; the portable check; the Vita build. Review ruling: `move_tree_at`'s A/B compares only its
+  stub (the walk under it stays replaced, and nested calls are not compared), so the walk is A/B'd as `move_tree` with
+  `-collision::move_tree_at` in a `--replacements` file (457,261 comparisons over the stage route; the note, section
+  11).
 - [x] **Step 4:** commit (one commit per function or per pair, bottom-up). The unit tests found that MSVC x86 folds
   `math::min_float` and `math::max_float` into MINSS and MAXSS with their operands reordered, which take the other
   operand on a tie of signed zeros; both now choose through the bits (a commit of its own before T6.1's).
