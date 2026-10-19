@@ -12,11 +12,6 @@ target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/colli
 set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>")
 target_sources(native_runtime PRIVATE runtime/attachment_install.cpp)
-# The native attachment simulation (its body is inlined into attachment_install.cpp) was qualified and measured on the
-# Vita compiled at -Os with -fno-strict-aliasing (private run 369, docs/superpowers/notes/
-# 2026-10-15-m16-attachment-simulation.md), so it keeps those flags. GCC and Clang only.
-set_source_files_properties(runtime/attachment_install.cpp PROPERTIES
-  COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-strict-aliasing>")
 # The bridges between translated code and host functions: the compile-time game-row bridges (runtime/typed_game_row.h,
 # spec M18-D7 T5.1), one for each decompiled row, instantiated in game_overrides.cpp and in the two hot paths that
 # bind helpers at compile time, and the generic ones and run_adapter in overrides.cpp. GCC's and Clang's vectorizers
@@ -25,13 +20,22 @@ set_source_files_properties(runtime/attachment_install.cpp PROPERTIES
 # to a core register, stalls the core until the NEON pipeline catches up, and on x86-64 a load of two dwords at once
 # cannot be forwarded from the two stores that wrote them. The bridges only move dwords, so they compute the same
 # without them; the hot paths' own bodies compile to the same instructions either way (GCC 15.2 for the Vita, -O3).
-# GCC and Clang only. attachment_install.cpp keeps its -Os, where GCC vectorizes none of it.
+# GCC and Clang only.
+# Every source that instantiates a bridge template takes the flags, attachment_install.cpp (which binds its helpers
+# through run_unobserved_typed_game_row) included: an instantiation the compiler keeps out of line is one COMDAT copy
+# that the linker picks from any of them, so a source without the flags could supply every source's copy.
 set(JSRF_BRIDGE_OPTIONS
   "$<$<CXX_COMPILER_ID:GNU>:-fno-tree-vectorize>"
   "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fno-vectorize>"
   "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fno-slp-vectorize>")
 set_source_files_properties(runtime/game_overrides.cpp runtime/overrides.cpp runtime/model_walker_install.cpp
   runtime/material_record_install.cpp PROPERTIES COMPILE_OPTIONS "${JSRF_BRIDGE_OPTIONS}")
+# The native attachment simulation (its body is inlined into attachment_install.cpp) was qualified and measured on the
+# Vita compiled at -Os with -fno-strict-aliasing (private run 369, docs/superpowers/notes/
+# 2026-10-15-m16-attachment-simulation.md), so it keeps those flags, with the bridges' (above): at -Os GCC 15.2
+# vectorizes none of it, and the Vita object's code is the same with or without them. GCC and Clang only.
+set_source_files_properties(runtime/attachment_install.cpp PROPERTIES
+  COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-strict-aliasing>;${JSRF_BRIDGE_OPTIONS}")
 target_include_directories(native_runtime PUBLIC runtime)
 # The decompiled functions' overrides (runtime/game_overrides.cpp, spec M14-D11) name the core's functions, whose
 # headers are private to it (game/src), from the override lists the hybrid host shares (game/overrides/).

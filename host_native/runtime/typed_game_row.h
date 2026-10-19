@@ -24,6 +24,15 @@
 
 #include "overrides.h"
 
+// Direct<F, C>::run is inlined into each bridge that calls it, so its code is compiled with the options of the source
+// that instantiates the bridge (host_native/CMakeLists.txt, JSRF_BRIDGE_OPTIONS), never taken from another source's
+// out-of-line copy: attachment_install.cpp, for one, is compiled at -Os.
+#if defined(_MSC_VER)
+#define JSRF_BRIDGE_INLINE __forceinline
+#else
+#define JSRF_BRIDGE_INLINE inline __attribute__((always_inline))
+#endif
+
 namespace native {
 namespace typed_game_row_detail {
 
@@ -89,7 +98,7 @@ struct Direct<F, C> {
         return F(argument<I>(ecx, edx, words)...);
     }
 
-    static void run(game::recomp::Cpu& cpu) {
+    JSRF_BRIDGE_INLINE static void run(game::recomp::Cpu& cpu) {
         const uint32_t entry_sp = cpu.esp;
         const uint32_t eax = cpu.eax, ecx = cpu.ecx, edx = cpu.edx;
         const uintptr_t base = xmem::base();
