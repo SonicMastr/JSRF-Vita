@@ -145,7 +145,7 @@ target_sources(jsrf_tests PRIVATE xkrnl/test_adapter.cpp xkrnl/test_low_pool.cpp
   xkrnl/test_memory.cpp xkrnl/test_namespace.cpp xkrnl/test_files.cpp xkrnl/test_directory.cpp xkrnl/test_raw_disk.cpp
   xkrnl/test_time.cpp xkrnl/test_timer_dpc.cpp xkrnl/test_settings_hal.cpp xkrnl/test_rtl.cpp xkrnl/test_sha1.cpp xkrnl/test_xe_section.cpp xkrnl/test_av.cpp
   xkrnl/test_public_log.cpp xkrnl/test_io_apc.cpp xkrnl/test_arena.cpp xkrnl/test_virtual_clock.cpp xkrnl/test_run_token.cpp xkrnl/test_stack_ranges.cpp xkrnl/test_state_storage.cpp xkrnl/test_stack_switch.cpp
-  xkrnl/test_guest_block.cpp)
+  xkrnl/test_guest_block.cpp xkrnl/test_thread_layout.cpp)
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/xkrnl/src)
 # The libraries' guest-memory fixture (spec M14 plan Task 2).
 target_include_directories(jsrf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
@@ -265,7 +265,8 @@ target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_comm
   host_common/test_phase_timers.cpp xd3d8/test_discard.cpp xkrnl/test_latency.cpp host_common/test_audio_stats.cpp
   host_common/test_scene_signature.cpp xd3d8/test_draw_totals.cpp host_common/test_frame_digest.cpp
   xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packet_ring.cpp xd3d8/test_packets.cpp
-  xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp xd3d8/test_recorder_modes.cpp xd3d8/test_row_classes.cpp)
+  xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp xd3d8/test_recorder_modes.cpp xd3d8/test_row_classes.cpp
+  host_common/test_thread_layout.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 

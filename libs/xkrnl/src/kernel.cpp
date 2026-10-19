@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "io_file.h"
+#include "host_threads.h"
 #include "kernel_state.h"
 #include "stack_blocks.h"
 #include "state_storage.h"
@@ -260,7 +261,9 @@ bool Kernel::start_entry_thread(EntryPoint entry, uint32_t stack_size, std::stri
     }
     k.exit.guest_thread_starting();
     t->stack_bytes = std::max(stack_size, detail::kMinStack);
-    xplat_thread* host_thread = xplat_thread_create(&detail::entry_thread_main, t, detail::host_stack_bytes(*t), "xbe entry");
+    // Spec M18-D5: a guest thread like the others (it creates the game thread and then waits).
+    xplat_thread* host_thread = detail::create_host_thread(&detail::entry_thread_main, t, detail::host_stack_bytes(*t),
+                                                           "xbe entry", HostThreadRole::Guest, 0);
     if (!host_thread) {
         k.exit.guest_thread_start_failed();
         if (k.token) {

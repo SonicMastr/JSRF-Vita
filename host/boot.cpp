@@ -377,6 +377,9 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
                                         reinterpret_cast<const uint8_t*>(uintptr_t(xd3d8::kD3DTablesBase)),
                                         g_frame_lockstep ? &on_frame_presented : nullptr});
     if (!set_up_measurements(o, err)) return fail(err);   // spec M18-D1, D10: --d3d-discard, --frame-digest-log
+    // Spec M18-D5: the kernel's threads by role, before start_services creates the timer/DPC and tick threads and the
+    // entry thread starts the guest (no policy, and so no change, with --thread-layout default).
+    install_thread_layout(o.thread_layout, o.game_cpu, kGameThreadStartRoutine);
     for (const xkrnl::XdkReplacement& r : xd3d8::replacements()) {
         if (!registry.add_xdk(r.name, r.function, r.conv, err)) return fail("registry: " + err);
     }

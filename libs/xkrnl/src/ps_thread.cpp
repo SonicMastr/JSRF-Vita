@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "host_threads.h"
 #include "kernel_state.h"
 #include "stack_blocks.h"
 #include "xkrnl/functions.h"
@@ -17,15 +18,6 @@
 namespace xkrnl {
 namespace detail {
 namespace {
-
-// Xbox base-priority increments (XDK THREAD_PRIORITY_*: IDLE -15, LOWEST -2, BELOW_NORMAL -1, NORMAL 0,
-// ABOVE_NORMAL 1, HIGHEST 2, TIME_CRITICAL 15) mapped onto the host's four levels.
-xplat_priority host_priority(LONG increment) {
-    if (increment >= 15) return XPLAT_PRIORITY_TIME_CRITICAL;
-    if (increment >= 2) return XPLAT_PRIORITY_HIGH;
-    if (increment <= -2) return XPLAT_PRIORITY_LOW;
-    return XPLAT_PRIORITY_NORMAL;
-}
 
 // CreateSuspended (spec M2 §4.3 "Suspend and resume"): wait here until NtResumeThread brings the suspend count to 0.
 // Then apply a priority that was set before the thread started; the host can only change the calling thread's
@@ -45,7 +37,8 @@ void pass_start_gate(ThreadContext& t) {
     const LONG increment = t.base_priority;   // copied under the lock: another thread may change it afterwards
     t.priority_pending = false;
     k.dispatcher.unlock();
-    if (apply) xplat_thread_set_priority(host_priority(increment));
+    // Spec M18-D5: by the thread's role, through the host's placement policy when there is one (host_threads.h).
+    if (apply) set_own_host_priority(role_of_start(t.start_routine), increment);
 }
 
 // Runs the thread's routine: SystemRoutine(StartRoutine, StartContext), or StartRoutine(StartContext), through
@@ -196,7 +189,10 @@ NTSTATUS XBOXAPI PsCreateSystemThreadEx(xmem::GuestPtr<HANDLE> ThreadHandle, ULO
     // server (0x0013B2A0) (M18 facts §7).
     char name[32];
     std::snprintf(name, sizeof name, "xbox thread 0x%08X", unsigned(StartRoutine));
-    xplat_thread* host_thread = xplat_thread_create(&detail::guest_thread_main, t, detail::host_stack_bytes(*t), name);
+    // Spec M18-D5: placed by its role (the game thread by its start routine) at its starting increment, when the host
+    // gave a placement policy; otherwise as before, at the creator's priority on every CPU.
+    xplat_thread* host_thread = detail::create_host_thread(&detail::guest_thread_main, t, detail::host_stack_bytes(*t),
+                                                           name, detail::role_of_start(StartRoutine), t->base_priority);
     if (!host_thread) {
         detail::log(LogLevel::Error, "thread %u could not be started (host thread creation failed)", id);
         k.exit.guest_thread_start_failed();
@@ -333,7 +329,7 @@ LONG XBOXAPI KeSetBasePriorityThread(PVOID Thread, LONG Increment) {
         return o;
     });
     if (outcome.applies_to_caller) {
-        xplat_thread_set_priority(detail::host_priority(Increment));
+        detail::set_own_host_priority(detail::role_of_start(caller->start_routine), Increment);
     } else if (outcome.other_running_thread) {
         detail::warn_once("KeSetBasePriorityThread", uint32_t(Increment),
                           "cannot change another running thread's host priority; the value is only stored");

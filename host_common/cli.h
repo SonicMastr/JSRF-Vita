@@ -8,6 +8,7 @@
 
 #include "lockstep/poke.h"
 #include "measure_windows.h"
+#include "thread_layout.h"
 
 // M17-D22: --renderer gxm exists only where libgxm does. The PS Vita build defines JSRF_RHI_GXM_AVAILABLE for
 // host_common (host_common/CMakeLists.txt); on a desktop build the option is a bad command line. Written as a macro,
@@ -149,6 +150,11 @@ struct Options {
     // --d3d-ring <KiB>: the packet ring's size, a power of two from 64 to 16384; 0 when not given (the platform's
     // default: 256 on the PS Vita, 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;
+    // --thread-layout default|m18 (spec M18-D5, PS Vita only): where the threads run. `default` keeps every thread where
+    // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue.
+    ThreadLayout thread_layout = ThreadLayout::Default;
+    // --game-cpu 0|1 (PS Vita, with --thread-layout m18): the game thread's CPU; the render thread takes the other.
+    int game_cpu = 0;
     // --frame-digest-log <file>: one digest line per finished frame (host_common/frame_digest.h, spec M18-D10), the
     // identity check of the Direct3D recorder. Deterministic runs only, both hosts; the file's folder must exist.
     std::filesystem::path frame_digest_log;

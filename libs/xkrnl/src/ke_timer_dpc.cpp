@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "host_threads.h"
 #include "kernel_state.h"
 #include "time_util.h"
 #include "xkrnl/functions.h"
@@ -64,7 +65,9 @@ void TimerQueue::start() {
     stop_ = false;
     xplat_mutex_unlock(lock_);
     // Native DPCs can enter translated guest functions, so they need the same host stack floor (M15-D5).
-    thread_ = xplat_thread_create(&TimerQueue::run, this, k_.config.host_thread_stack_bytes, "xbox timers and DPCs");
+    // Spec M18-D5: placed as the DPC role when the host gave a placement policy (pinned to CPU2 on the Vita).
+    thread_ = create_host_thread(&TimerQueue::run, this, k_.config.host_thread_stack_bytes, "xbox timers and DPCs",
+                                 HostThreadRole::Dpc, 0);
     if (!thread_) {
         // Without it no timer expires and no DPC runs, and the guest would hang with nothing in the log.
         std::fprintf(stderr, "xkrnl: cannot create the timer/DPC thread\n");
@@ -227,10 +230,12 @@ int TimerQueue::run(void* arg) {
     init_tls_like_xapi(*self, q->k_.config.tls);
     bind_current_thread(*self);
     // Spec M3a-R4: the vblank DPC (and so every CRI vsync thread's wake-up) is delivered by this thread. The guest
-    // threads run at host priorities up to HIGH (host_priority() in ps_thread.cpp: CRI's idle-counter thread
+    // threads run at host priorities up to HIGH (host_priority() in thread_layout.cpp: CRI's idle-counter thread
     // 0x0013B180 is HIGHEST), and a DPC that waits behind a busy thread arrives late, which shows up as an uneven
     // 59.94 Hz. This thread mostly sleeps, so running it at the top of the guests' range costs nothing.
-    if (xplat_thread_set_priority(XPLAT_PRIORITY_HIGH)) {
+    // With a placement policy the DPC role's own placement (spec M18-D5: 112 on the Vita, the same level, now pinned).
+    if (has_placement_policy() ? set_own_host_priority(HostThreadRole::Dpc, 0) != 0
+                               : xplat_thread_set_priority(XPLAT_PRIORITY_HIGH) != 0) {
         log(LogLevel::Info, "timer/DPC thread: host priority HIGH");
     } else {
         log(LogLevel::Warn, "timer/DPC thread: could not raise the host priority (DPCs may run late under load)");

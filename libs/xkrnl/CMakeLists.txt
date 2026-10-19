@@ -33,6 +33,7 @@ add_library(xkrnl STATIC
   src/stack_ranges.cpp
   src/state_storage.cpp
   src/thread_context.cpp
+  src/thread_layout.cpp
   src/virtual_clock.cpp
   src/xc_sha1.cpp
   src/xe_section.cpp)
