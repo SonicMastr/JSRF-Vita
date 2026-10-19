@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1121,6 +1122,104 @@ TEST_CASE("recomp: a call through a function pointer runs what the code stored t
     gen::f_00013940(call.c);
     CHECK(call.memory.dword(0x00020300) == 0x00013850u);
     CHECK(call.c.eax == 2u);   // method_b, stored over method_a
+}
+
+// Indirect calls through the indirect-call table (game/recomp/runtime.h, spec M18-D7, Task T5.3).
+namespace {
+// Records the targets an indirect call found no entry for (Hooks::call_external), for one test: each returns as a
+// cdecl function would, popping its return address, with 0xEEEEEEEE in EAX.
+struct ExternalCalls {
+    static inline std::vector<uint32_t> targets;
+    const rc::Hooks* saved = rc::current_hooks();   // put back when the test ends, however it ends
+    rc::Hooks hooks{};
+    ExternalCalls() {
+        targets.clear();
+        hooks.call_external = [](rc::Cpu& c, uint32_t target) {
+            targets.push_back(target);
+            c.eax = 0xEEEEEEEEu;
+            c.esp += 4;
+        };
+        rc::set_hooks(&hooks);
+    }
+    ~ExternalCalls() { rc::set_hooks(saved); }
+};
+
+// Installs an override for one test and removes it when the test ends, also when a failed REQUIRE ends it early, so a
+// later test that reaches the entry runs its translation.
+struct ScopedOverride {
+    uint32_t address;
+    bool installed;
+    ScopedOverride(uint32_t at, rc::Function override) : address(at), installed(rc::set_override(at, override)) {}
+    ~ScopedOverride() {
+        if (installed) rc::set_override(address, nullptr);
+    }
+    ScopedOverride(const ScopedOverride&) = delete;
+    ScopedOverride& operator=(const ScopedOverride&) = delete;
+};
+
+// Stands in for method_a (int(): 1) as an override: 7, popping the return address.
+void returns_seven(rc::Cpu& c) {
+    c.eax = 7;
+    c.esp += 4;
+}
+
+// call_register's call of the row of `state` in its table {method_b, method_a}: EAX after it.
+uint32_t call_state(uint32_t state) {
+    Call call({});
+    put_rows(call, 0x00020250, {0x00013850, 0x00013840});
+    call.memory.at<uint32_t>(kData + 0x10) = state;
+    call.c.ecx = kData;
+    gen::f_00013920(call.c);
+    return call.c.eax;
+}
+}  // namespace
+
+TEST_CASE("recomp: an indirect call reads its operand before it pushes the return address over it") {
+    // call_below_stack stores method_a's address in the dword below ESP and calls through it: CALL reads method_a
+    // there, then pushes its return address (0x00013C0C) into that dword.
+    gen::register_translation();
+    ExternalCalls external;
+    Call call({});
+    gen::f_00013C00(call.c);
+    CHECK(external.targets.empty());
+    CHECK(call.c.eax == 1u);   // method_a
+    CHECK(call.memory.dword(kStackTop - 8) == 0x00013C0Cu);
+    CHECK(call.popped(0) == 0);
+}
+
+TEST_CASE("recomp: an indirect call runs what its target's slot holds when it runs, at every site") {
+    // The indirect-call table keeps where each entry's Function is, not the Function: an override installed after the
+    // table was built runs at each site that calls it, and the translation again once it is removed (spec M14-D11).
+    gen::register_translation();
+    CHECK(call_state(1) == 1u);   // method_a's translation
+    std::optional<ScopedOverride> seven(std::in_place, 0x00013840, &returns_seven);
+    REQUIRE(seven->installed);
+    CHECK(call_state(1) == 7u);
+    CHECK(call_state(0) == 2u);   // the site's other target, method_b, keeps its translation
+    CHECK(call_state(1) == 7u);
+    {
+        Call call({0});   // call_table's row 0, method_a, through another site
+        put_rows(call, 0x00020240, {0x00013840, 0x00013850});
+        gen::f_00013900(call.c);
+        CHECK(call.c.eax == 7u);
+    }
+    seven.reset();   // the translation again
+    CHECK(call_state(1) == 1u);
+}
+
+TEST_CASE("recomp: an indirect call of an address with no entry leaves through call_external") {
+    gen::register_translation();
+    ExternalCalls external;
+    for (uint32_t state = 0; state < 2; ++state) {
+        Call call({});
+        put_rows(call, 0x00020250, {0x00013841, 0x00000000});   // inside method_a, and address 0
+        call.memory.at<uint32_t>(kData + 0x10) = state;
+        call.c.ecx = kData;
+        gen::f_00013920(call.c);
+        CHECK(call.c.eax == 0xEEEEEEEEu);
+        CHECK(call.popped(0) == 0);
+    }
+    CHECK(external.targets == std::vector<uint32_t>{0x00013841u, 0x00000000u});
 }
 
 TEST_CASE("recomp: a routine handed to a registrar is a translated entry the registrar's caller can call") {

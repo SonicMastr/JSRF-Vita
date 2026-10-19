@@ -1488,6 +1488,136 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
   The cost is text: the Vita's `libgame_recomp.a` grows from 5.36 to 6.14 MB (+14.6%; the ELF's text +7.5%), the
   inline tests and each site's call to the rule, laid out after the function's return; the device A-B decides
   whether the item is kept (pass rule 3).
+- **Indirect-call dispatch (Task T5.3), built.** `game::recomp::call_indirect` took 2.38 ms of heavy's tick, 1.63 of
+  the stage's, 0.49 of garage talk's and 0.64 of free roam's (the T6 profile: 10,942, 8,845, 2,198 and 2,646 calls a
+  tick at 0.217, 0.184, 0.225 and 0.241 µs; 96 cycles at 444 MHz in heavy): past G3 in heavy and the stage.
+  - **Sites and targets.** The translation has 5,285 indirect calls (CALL through a register or memory; 3,484 of them
+    through `[ecx + n]` or `[edx + n]`, the vtable shape) and 678 indirect jumps (469 table jumps' rows the translation
+    did not see, 209 jumps through a register or memory). The T6 counting build (b4a5cbab) counted every call by
+    target and return address; its counts hold for this base, since the first wave changed no indirect call site
+    (none of its decompiled functions holds one, and T5.1 and T5.2 change no CALL).
+
+    | Window | Sites seen | Targets | Calls at one-target sites | At sites of 9+ targets | Each site's commonest target |
+    |---|---:|---:|---:|---:|---:|
+    | heavy | 509 | 300 | 86.0% | 8.0% | 91.6% |
+    | Dogenzaka stage | 614 | 379 | 62.9% | 34.2% | 83.5% |
+    | garage talk | 313 | 222 | 83.7% | 7.3% | 92.0% |
+    | garage free roam | 490 | 282 | 84.0% | 7.1% | 92.1% |
+
+    The stage's many-target calls are the task-tree walks (return addresses 0x0001108A, 0x00011D6A, 0x0001118E,
+    0x000110FC: up to 54 targets each, the commonest 54-65% of a site's calls).
+  - **A table, not a per-site cache or devirtualization.** A one-entry cache per site would miss on most of the stage's
+    task-tree calls, and every thread that calls through the site writes it, so it must be one atomic word (a pointer
+    to the entry, then two dependent loads); M16's per-CPU cache trial (`notes/2026-10-13-m16-indirect-dispatch-cache.md`)
+    regressed on streaming targets. Devirtualizing a site needs its target set, which the translator cannot prove for a
+    vtable call (`tables.py` bounds table rows, not what an object's vtable holds). A whole table built once has no
+    writes after `set_dispatch`, nothing to fill or invalidate, and serves a site of many targets as well as one of one.
+  - **The indirect-call table** (`game/recomp/runtime.h`, `game/src/recomp/runtime.cpp`). `set_dispatch` builds it next
+    to the page index: 2^15 buckets over every dispatch entry, each address's home the top 15 bits of the address times
+    0x9E3779B9 (Knuth's multiplicative hash), linear probing, entries placed in address order; a table of more entries
+    than half the buckets stops. A bucket holds the entry's address and a pointer to its slot (to its function when it
+    has none), never a `Function`: every call reads the slot when it runs, so an override installed after the table was
+    built (an XDK replacement, a decompiled row, a native hot path; `set_override` at any time) is what runs, with
+    nothing to invalidate. Each translated indirect call and jump checks its target's home bucket inline
+    (`call_indirect_at_site`, forced inline) and calls the slot's function from the site, so each site is its own
+    indirect branch for the Cortex-A9 to predict (the reason for the inline site; what it is worth is not measured,
+    below). A target outside its home bucket, or in no entry (a kernel import, a
+    host routine), goes through `call_indirect`, which searches the rest of the table and then calls `call_external`.
+    `find_function` uses the table; `set_override` and `original_ret_bytes` keep the page index. The table is static:
+    256 KiB of bss on 32-bit targets, 512 KiB on 64-bit ones. Of the game's 8,979 entries 88.8% lie in their home
+    bucket (the longest search is 9 buckets); of the windows' calls (the counts above), 88.3% in heavy, 93.1% in the
+    stage, 86.0% in talk and 85.9% in free roam find their target there.
+  - **Exactness.** Every call runs what it ran before: the slot of the entry the dispatch table holds for the target,
+    else `call_external`. `JSRF_RC_CALL_INDIRECT` now reads its operand before it pushes the return address, as CALL
+    does; format 6 pushed first, so a call through the dword below ESP called its own return address (fixture
+    `call_below_stack`). No game site reads its operand from the four bytes below ESP, so the game's translated shards
+    are byte-identical to format 6's and only `recomp_generated.h` changes: `TRANSLATION_FORMAT` 7. The hybrid host's
+    macros are unchanged (`call_guest`, a real x86 call), so `--recompiled all` and `--ab recompiled` run there as
+    before; a tracked native build (`JSRF_RECOMP_TRACK_WRITES`) uses the native macros, as the fixtures' tracked test
+    build does.
+  - **Measured on the PC** (`tools/dispatch_bench` over the real table: MSVC 14.51 /O2, x64, one pinned core of the
+    Ryzen 9 7950X with other work on the machine; three rounds each):
+
+    | ns a call | Page index and one shared call (before) | Indirect-call table at the site | Ratio |
+    |---|---:|---:|---:|
+    | Lookup alone | 12.4-12.8 | 2.7-3.4 | 3.7-4.7 |
+    | Random function starts | 16.2-17.5 | 2.7-2.8 | 5.7-6.2 |
+    | One target, repeated | 6.1-6.9 | 1.8 | 3.3-3.8 |
+    | Heavy's targets, drawn by their counts | 11.6-12.4 | 2.1-2.7 | 4.6-6.0 |
+    | The stage's | 12.8-13.3 | 2.2-2.3 | 5.5-6.0 |
+    | Talk's | 11.2-11.6 | 2.1-2.6 | 4.5-5.3 |
+    | Free roam's | 11.4-12.1 | 2.2-2.4 | 4.8-5.6 |
+
+    Under WSL on the same machine (the portable check's builds, RelWithDebInfo `-O2`, pinned with `taskset`): GCC
+    13.3, heavy's mix 15.7-16.6 ns before and 4.0-4.2 after (3.7-4.1), the stage's 16.5-18.0 and 3.6-3.8 (4.5-4.8),
+    one target 5.3-6.2 and 2.3-3.0 (2.0-2.6); Clang 18.1, heavy's 15.0-15.3 and 3.8 (3.9-4.0), the stage's 16.1-17.0
+    and 2.8-3.0 (5.4-6.0), one target 4.4-5.7 and 2.4-3.2 (1.5-2.2).
+    Per tick that is about 0.10 ms in heavy (10,942 calls at about 9.6 ns saved) and 0.10 ms in the stage (8,845 at
+    10.8), estimates from the per-call costs: the PC's whole tick is too noisy on this shared machine to show 1%.
+    What the bench measures is the lookup and one call: both of its timed paths are a single call site in one loop.
+    It cannot show the per-site branch prediction the inline site is for (each of 5,285 sites predicted from its own
+    last target, rather than one shared branch from whichever site called last), nor the cost of spreading the calls
+    over that many branches in the Cortex-A9's branch target buffer, and a Zen 4 predictor says little about the
+    A9's in any case. Neither is measured; only the device can.
+  - **On the Vita** (stage B, GCC 15.2; `f_000C3A60`'s call of its children's +0x30 method): a site's hit is 13
+    instructions with four loads (the literal 0x9E3779B9, MUL, LSR, the bucket's address, compare, its slot pointer,
+    compare, the slot's function, BLX), against `bl call_indirect` and a hit there of about 46 instructions with eleven
+    loads over five or six cache lines (the index's count and bounds, the shift, the page's two first entries, a scan of
+    the page's entries, which GCC 15.2 at -O3 vectorizes with NEON when a page holds more than eight, the slot, its
+    function, and one shared `bx`), four or five of them dependent; the new hit's dependent chain is the bucket, the
+    slot and its function.
+    `libgame_recomp.a`'s text grows from 6,135,222 to 6,390,050 bytes (+4.2%: 43 bytes a site), the ELF's text from
+    11,351,588 to 11,606,040 (+2.2%), its bss by the table's 256 KiB. Warning-free.
+  - **Expected on the device (an upper bound from instruction and load counts, not a prediction):** if a call cost
+    0.3-0.5 of its T6 price, it would save 50-70% of `call_indirect`'s time: heavy 1.2-1.7 ms a tick (of 93.8), the
+    stage 0.8-1.1 (of 64.0), garage talk 0.25-0.34 (of 20.8), free roam 0.32-0.45 (of 25.4). Four things argue for
+    caution:
+    1. M16 already cut this function's cost on the device without a game gain. Its CPU-keyed dispatch cache
+       (`notes/2026-10-13-m16-indirect-dispatch-cache.md`, run CPU121) took `call_indirect` from 2.475% of the device's
+       CPU samples to 1.149%, and the logged frame rate stayed where it was: 5.63 fps against CPU119's 5.61. Those were
+       unpaired windows with different draw counts, so they neither show nor exclude a gain, but they show that a
+       smaller `call_indirect` line is not a faster tick.
+    2. The per-site prediction the inline site is for is not measured (above), and neither is the branch target
+       buffer's pressure from 5,285 sites.
+    3. The 254 KB of extra text (43 bytes a site; 469 of the sites are table-jump defaults that essentially never
+       run, and each site loads 0x9E3779B9 from a literal pool, `m18-dispatch.out/vita/f_000C3A60.dis.txt`) costs the
+       instruction cache an amount not estimated.
+    4. Once the hit is inlined, its time is charged to the translated callers: a later profile's `call_indirect` line
+       falls whether or not the tick gets faster.
+    So the device decision rests only on the whole-tick A-B (pass rule 3): the stage's game-thread ms a tick, with
+    heavy beside it, against 77060b1a's SELF, never on the profile's `call_indirect` line. Talk and free roam are at
+    or below G3 and are reported only. If the A-B shows the text costs more than the lookups save, the first
+    remedies are an out-of-line call for the table-jump defaults (a new macro, `TRANSLATION_FORMAT` 8), a multiplier
+    the compiler builds with MOVW/MOVT instead of a literal, and a 2^14-bucket table (55% full, 128 KiB of bss).
+  - **T6's native ports** call through guest pointers with `call_indirect_at_site` (T6.2's methods, T6.5's task
+    methods): the same inline check and a call site of their own, the target read before the return address is pushed.
+  - **Verification** (77060b1a + T5.3):
+
+    | Check | Result |
+    |---|---|
+    | Unit tests, win-x86-debug (MSVC 14.51) | 2,486 of 2,486 with the XBE (an earlier run on the loaded machine failed `xplat virtual memory: concurrent reservations below 2 GB`, a race for address space, which passes alone and on both reruns); `jsrf_recomp_direct_tests` 65 of 65 |
+    | Unit tests, win-x64-debug | 2,340 of 2,340 (an earlier run on the loaded machine failed the vblank source's timing test, 22 callbacks in half a second against at least 25, which passes alone and on the rerun); `jsrf_recomp_direct_tests` 65 of 65 |
+    | Translator tests (`tools/recomp/test_recomp.py`) | 56 of 56 |
+    | Linux GCC 13.3 and Clang 18.1 (Debug, the win-x64-debug translation) | 2,283 of 2,283 each (Clang's first run failed `wait_for_next_field`'s timing on the loaded machine, 294 µs against 217; it passes on the rerun) |
+    | Warnings | none: both presets, both Linux builds, the portable check, the armv7-qemu step, the Vita build |
+    | `integration_native` | passed (3,444 s on the loaded machine): new_game with no decompiled function and with every one, garage_free_roam (86.7 draws a frame in t3600-4400) and dogenzaka_stage (216.9 in t24300-25300), jsrf-native equal to the hybrid host's `--recompiled all` run on every frame |
+    | fast_route213 (120 virtual s) | jsrf-native (Windows, Linux GCC, Linux Clang) equal to the hybrid host's `--recompiled all` run on all 7,193 frames, and both equal to the first wave's hybrid run |
+    | dogenzaka_stage on Linux | jsrf-native (Linux GCC and Clang, 425 virtual s) equal to the hybrid host's `--recompiled all` run on all 25,475 frames |
+    | save_game (100 virtual s) | jsrf-native equal to the hybrid host's run made at the same time on all 5,995 frames; both differ from the first wave's run (07:42) from frame 4,700 (tick 4,966) in the game object and the heap: the save route's open time dependence (T5.1's open item), not this change |
+    | `integration_recomp`, `integration_diff` (hybrid unchanged; no coverage of T5.3) | passed (997 s and 1,221 s) |
+    | `--recompiled all --stack-scrub` against `--replacements none --stack-scrub` (hybrid unchanged; no coverage of T5.3) | fast_route213: all 7,193 frames equal. dogenzaka_stage: the game object and the heap equal on all 25,475 frames, the game globals to frame 7,339, then M13-D6's MXCSR word `0x00265150` (T1's finding, `notes/2026-10-18-recomp-table-coverage.md` item 3) |
+    | `--ab recompiled` (every 64th call, scrubbed; hybrid unchanged, no coverage of T5.3) | fast_route213: 342,185 comparisons of 736 functions, no difference, its hash log equal to the pristine run's. dogenzaka_stage: stops at `f_0015F6B0` call 2,368 on MXCSR (0x1FB2 against 0x1FA0, the same deviation); with 0x0015F600-0x0015F800 left out, 934,698 comparisons of 872 functions, then `f_0015F3F0` call 83,328 (frame 13,698) on the same flags, its hash log equal to the `--recompiled all` run's to there; with 0x0015F000-0x0015F800 left out, 2,635,585 comparisons of 930 functions to the route's end, no difference, its hash log equal to the `--recompiled all` run's on all 25,475 frames (both stops: `notes/2026-10-18-recomp-table-coverage.md` item 3) |
+    | Portable check | GCC, Clang, GCC with FMA, the scalar `Float4`, the ARMv7 compile, and the armv7-qemu step (Docker, `qemu-arm -cpu cortex-a9`): all pass |
+    | Vita stage B (Release, FVL on, Razor off) | built; the SELF's SHA-256 `6df3e340179d9f5df0d378cc04f34db8a38190063d3d1b4c90546b47eb0936e6`, its ELF's `9361640cdceeae964e2f7e238949c49d96e7a20453e1db7c620937c46b99a607`, frozen outside the repository for the device A-B against 77060b1a's (`7da23e790a87add299e44bd667a98dbe2f1d79d606678b97929050a13cf6c9d9`) |
+
+    The hybrid host's runs (`integration_recomp`, `integration_diff`, `--recompiled all`, `--ab recompiled`) show only
+    that the hybrid host is unchanged: its `JSRF_RC_CALL_INDIRECT` and `JSRF_RC_TAIL_INDIRECT` are still `call_guest`
+    and `tail_guest`, so they run none of T5.3's code and are no coverage of it. T5.3 is covered by the unit and
+    fixture tests (the fixtures also under qemu's Cortex-A9 in the armv7-qemu step), by `integration_native` and by
+    the native route runs on Windows and Linux. The ARMv7 code GCC 15.2 makes of it (the forced-inline sites, the
+    literal-pool loads, the Thumb MULS and LSRS of the hash) has run only in the fixtures, never on a game route, so
+    the device A-B also compares the frozen SELF's deterministic hash log with 77060b1a's SELF's on fast_route213 (or
+    dogenzaka_stage) before the change is kept.
 
 ### M18-D8: native hot paths, chosen by the profile (Task T6)
 

@@ -83,9 +83,9 @@ if(JSRF_BUILD_HOST)
   add_subdirectory(hybrid)
 endif()
 
-# A host-only microbenchmark of the recompiled code's dispatch lookup over the real table (tools/dispatch_bench), built
-# only on request (`--target dispatch_bench`): it is not a test, and reads a translation a build with -Xbe wrote. It is
-# defined here so that it is optimized as `game` is (above), which a timing needs.
+# A host-only microbenchmark of the recompiled code's indirect-call lookup and call over the real table
+# (tools/dispatch_bench), built only on request (`--target dispatch_bench`): it is not a test, and reads a translation a
+# build with -Xbe wrote. It is defined here so that it is optimized as `game` is (above), which a timing needs.
 if(NOT CMAKE_CROSSCOMPILING)
   add_executable(dispatch_bench EXCLUDE_FROM_ALL ../tools/dispatch_bench/dispatch_bench.cpp)
   target_link_libraries(dispatch_bench PRIVATE game)

@@ -51,12 +51,16 @@ struct Hooks {
     uint64_t (*timestamp)() = nullptr;
 };
 void set_hooks(const Hooks* hooks);
+// The hooks set_hooks last set (null before then), so a caller that sets its own for a while can put them back.
+const Hooks* current_hooks();
 
 // The translation's entry points, sorted by address, and the SHA-1 (40 hex digits) of the XBE it was made from, which a
 // host checks against the XBE it loads. The generated code registers them once at start, before any translated code
-// runs; a later call (a test's table) replaces the table and its index together, and must not race a lookup. It builds
-// a page index over the table, so the lookups below are one index load and a short scan; a table that is not sorted by
-// address, each address once, stops the run (game::unreachable) and leaves the table registered before it.
+// runs; a later call (a test's table) replaces the table, its index and the indirect-call table together, and must not
+// race a lookup or a call. It builds a page index over the table, so set_override and original_ret_bytes are one index
+// load and a short scan, and the indirect-call table below. A table that is not sorted by address, each address once,
+// or that has more entries than half the indirect-call table's buckets, stops the run (game::unreachable) and leaves
+// the table registered before it.
 void set_dispatch(const DispatchEntry* entries, size_t count, const char* xbe_sha1);
 const DispatchEntry* dispatch_entries(size_t* count);
 const char* translation_xbe_sha1();
@@ -64,7 +68,7 @@ const char* translation_xbe_sha1();
 // span, at most 64 KiB.
 size_t dispatch_index_bytes();
 // The function an indirect call of `address` runs: its slot's (the translation, or the override the host installed),
-// or null when nothing is translated there.
+// or null when nothing is translated there. Found through the indirect-call table, as a call finds it.
 Function find_function(uint32_t address);
 // Makes calls of the entry at `address` run `override` in place of its translation, in a native build (spec
 // M14-D11); null puts the translation back. False when the translation has no entry, or no slot, there.
@@ -75,8 +79,70 @@ uint32_t original_ret_bytes(uint32_t address);
 void call_guest(Cpu& c, uint32_t target, uint32_t ret);
 void tail_guest(Cpu& c, uint32_t target);
 void call_external(Cpu& c, uint32_t target);
-// An indirect call or jump in a native build: the dispatch table's function, else call_external.
+// An indirect call or jump in a native build: the dispatch table's function, else call_external. It searches the
+// indirect-call table from the target's home bucket on; translated code checks the home bucket at its own call site
+// first (call_indirect_at_site, below) and calls this only when the target is not there.
 void call_indirect(Cpu& c, uint32_t target);
+
+// --- The indirect-call table (spec M18-D7, Task T5.3) -----------------------------------------------------------
+// How a native build finds what an indirect call runs: CALL reg/[mem] (a vtable method, a callback), a jump through a
+// register, and a table jump's row the translation did not see (tools/recomp/emit.py). set_dispatch builds it next to
+// the page index: an open-addressing hash table over every dispatch entry's address, searched by linear probing.
+//
+// A bucket holds the entry's address and where its Function is kept (the entry's slot, which set_override writes, or
+// its function when it has no slot), never the Function itself: a call reads the slot when it runs, so an override
+// installed after the table was built (an XDK replacement, a decompiled row, a native hot path) is what runs (spec
+// M14-D11), and nothing has to be told when a slot changes.
+//
+// Each translated call site checks the bucket its target hashes to (its home) inline and calls from there
+// (call_indirect_at_site). That call is the site's own indirect branch, which the Cortex-A9 predicts from the site's
+// last target; through call_indirect every site shared one branch, predicted from whichever site called last. (What
+// that is worth, and what the extra text costs, is not measured: the device's whole-tick A-B decides, spec M18-D7.) Over the
+// game's table (8,979 entries in 32,768 buckets), weighted by the indirect calls of the M18 T6 profile's four windows,
+// 86-93% of calls find their target in its home bucket; the rest, and a target in no entry (a kernel import, a host
+// routine), go through call_indirect.
+struct IndirectBucket {
+    uint32_t address = 0;                 // the entry's guest address
+    const Function* function = nullptr;   // where the entry's Function is kept; null in an empty bucket
+};
+// 2^15 buckets: room for up to half as many entries (set_dispatch stops on a larger table), so a search always meets
+// an empty bucket. The game's table has 8,979 entries.
+constexpr unsigned kIndirectTableBits = 15;
+constexpr uint32_t kIndirectTableBuckets = 1u << kIndirectTableBits;
+// Written only by set_dispatch; all empty until a table is registered, so a call before then reaches call_external.
+extern IndirectBucket g_indirect_table[kIndirectTableBuckets];
+
+// The bucket where the search for `address` starts: Knuth's multiplicative hashing, the top 15 bits of the 32-bit
+// product of the address and 2^32 / golden ratio (0x9E3779B9), which spreads the entries' addresses (most are 16-byte
+// aligned, so their low bits say little) evenly over the buckets.
+inline uint32_t indirect_home(uint32_t address) {
+    return uint32_t(address * 0x9E3779B9u) >> (32 - kIndirectTableBits);
+}
+
+// Forced inline: the point is a call instruction at each site (GCC at -Os, the Vita's translation, would otherwise
+// call one copy of it).
+#if defined(__GNUC__)
+#define JSRF_RC_CALL_SITE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define JSRF_RC_CALL_SITE __forceinline
+#else
+#define JSRF_RC_CALL_SITE inline
+#endif
+
+// An indirect call or jump of a native build's translation (the JSRF_RC_*_INDIRECT macros of recomp_generated.h),
+// and of native code that calls through a guest function pointer: the target's home bucket, then its slot. The hit is
+// the `if` arm, which GCC at -Os lays on the straight path. An empty bucket holds address 0 and no Function, so the
+// null test keeps a call of address 0 from matching one: it reaches call_external, as any address with no entry.
+JSRF_RC_CALL_SITE void call_indirect_at_site(Cpu& c, uint32_t target) {
+    const IndirectBucket& home = g_indirect_table[indirect_home(target)];
+    if (home.address == target && home.function != nullptr) {
+        (*home.function)(c);
+        return;
+    }
+    call_indirect(c, target);
+}
+#undef JSRF_RC_CALL_SITE
+
 uint64_t read_timestamp();
 // How many times the translations have read the time stamp counter: a comparison with the original, which reads the
 // processor's, cannot include a call that did (spec M13-D12).

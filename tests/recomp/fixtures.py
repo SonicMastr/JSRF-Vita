@@ -294,4 +294,10 @@ FIXTURES = [
      "code": "8B442404 DD00 D95008 DD5810 DFE0 C3",
      "asm": ["mov eax, dword ptr [esp + 4]", "fld qword ptr [eax]", "fst dword ptr [eax + 8]",
              "fstp qword ptr [eax + 0x10]", "fnstsw ax", "ret"]},
+    # int(): stores method_a's address in the dword below ESP and calls through it. CALL reads its operand before it
+    # pushes the return address over that dword, so method_a runs and returns 1; a native translation that pushed
+    # first called its own return address instead (spec M18-D7, Task T5.3).
+    {"name": "call_below_stack", "address": 0x00013C00,
+     "code": "C74424FC40380100 FF5424FC C3",
+     "asm": ["mov dword ptr [esp - 4], 0x13840", "call dword ptr [esp - 4]", "ret"]},
 ]
