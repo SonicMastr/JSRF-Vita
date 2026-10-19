@@ -648,6 +648,27 @@ foundations have differential/hash checks; no isolated Vita FPS gain is
 attributed to them here. [Portable core](superpowers/specs/2026-10-06-m9-portable-game-code-design.md),
 [native math](superpowers/specs/2026-10-06-m10-math-library-design.md).
 
+**The matrix fast path (spec M18-D8) — implemented; not yet measured on the
+device.** The T6 profile puts the matrix library at about 7.1 ms a tick of the
+heavy window's game thread and 5.4 ms of the stage's, much of it M15-D13's NaN
+rule after every scalar `Float4` operation. The functions that compute rows, and
+the math library's sums of squares and normalizations, now compute with
+`Float4Unchecked`, test what they store for NaN once and recompute with the rule
+only on a NaN; results are bit-identical: unit tests over special values on x86,
+x64 and an emulated Cortex-A9 (qemu-arm, scalar VFP and NEON); 60.7 million
+every-call A/B comparisons over the five routes with no difference (on the stage
+the thirteen most-called rows were sampled, 1 in 16 or 64); hash logs equal to
+the build before on every route; jsrf-native equal to the hybrid on every route,
+also built with the scalar `Float4` (the Vita's backend) on Linux. Ordinary-path instructions on ARM (arm-vita-eabi-g++ -O3, traced):
+point transforms about 230 to 65-77, `translate_back_by` 218 to 77,
+`transform_vector` 142 to 56, the rotations 231 to 100, the 3x3 step 495 to 142,
+`transform_points` 99 to 90 a point; VFP-to-core transfers 24 to 3-8. GCC's SLP
+vectorizer is off for `transform.cpp` and `rotate.cpp` on ARM, where it stored
+rows through the stack. Estimated, not measured: 2.5-4.1 ms a tick of heavy's
+game thread, 0.6-1.1 of garage talk's, 1.0-1.6 of free roam's and 1.9-3.2 of
+the stage's (the profile's self time of each function times its instruction
+reduction, and times 0.6 for the low end). [Matrix README](../game/src/matrix/README.md).
+
 ### Native NV2A CPU kernels — conditional
 
 The reference vertex interpreter decodes operands and executes NV2A

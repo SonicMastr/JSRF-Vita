@@ -1096,13 +1096,16 @@ At the title, START opens the menu (New Game / Load Game / VS Mode) and START or
 
 Contributors and AI agents should read [AGENTS.md](AGENTS.md) first. It has the project rules, Ghidra workflow and toolchain details.
 
-## Vita matrix batch optimization
+## Vita matrix fast path
 
-The scalar matrix batch transform now avoids repeated NaN-payload handling for
-finite results, while retaining the original rounding, exceptional result bits
-and overlapping-memory order. It uses the same code qualified on the Vita and
-measured in two actual JSRF runs. With the preceding collision-store change,
-observed gameplay-update CPU time falls from 11.24 to 9.89–9.98 ms; this is a
-local CPU measurement, not a whole-game FPS result. See the
-[matrix implementation and tests](game/src/matrix/README.md) and the
+The decompiled matrix library (translations, scales, point, vector and batch transforms, the rotations, the 3x3 and
+matrix products) and the math library's sums of squares and normalizations compute with `Float4Unchecked`, the
+hardware's IEEE arithmetic, and test what they store for NaN once; only a NaN result computes the expression again
+with SSE's NaN rule after each operation (spec M18-D8, `game/include/game/float4.h`). Every result is bit-identical to
+the per-operation path: rounding, signed zeros, infinities, denormals and each NaN's bits. On the Vita's VFP it removes
+the register transfer, compare and branch that followed every multiply and add: a point transform's ordinary path goes
+from about 230 instructions with 24 VFP-to-core transfers to 63-77 with 3 or 4 (arm-vita-eabi-g++ -O3). The batch
+transform was the first function done this way (M16: with the preceding collision-store change, observed
+gameplay-update CPU time fell from 11.24 to 9.89-9.98 ms, a local CPU measurement, not a whole-game FPS result). See
+the [matrix implementation and tests](game/src/matrix/README.md) and the
 [optimization guide](docs/optimizations.md) for qualification and limits.
