@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "xd3d8_back/back_log.h"
+#include "xd3d8_back/back_memory.h"
 #include "xd3d8_back/back_messages.h"
 #include "xd3d8_back/back_state.h"
 #include "xd3d8_back/indexed_vertices.h"
@@ -35,7 +36,8 @@ struct FrameSink {
 
 class BackRecorder {
 public:
-    BackRecorder(const FrameSink& sink, const BackLog& log) : sink_(sink), log_(log) {}
+    // Reserves the back's scratch at its peak on the PC's routes, x 1.5 (spec M18-D4.7; kScratch* below).
+    BackRecorder(const FrameSink& sink, const BackLog& log);
     BackRecorder(const BackRecorder&) = delete;
     BackRecorder& operator=(const BackRecorder&) = delete;
 
@@ -113,10 +115,15 @@ public:
     // The most bytes the back's scratch has held (its vectors' capacity, which never shrinks), as of the last Present:
     // the `d3d recorder:` line's scratch peak. Any thread.
     size_t scratch_peak() const { return scratch_peak_.load(std::memory_order_relaxed); }
-    // Spec M18-D0 rule 5: the vertex pool's heap fallbacks since the back produced frame 600 (0 before it). The baseline
-    // is taken when the back runs frame 600's Present, so a back that lags the front (deferred mode runs frame N during
-    // Swap N+1; thread mode up to a frame behind) counts only its own frames after 600. Any thread.
+    // Spec M18-D0 rule 5, D4.6: the back's allocations that would reach newlib's heap on the draw path, by kind since
+    // the first frame, and their sum since the back produced frame 600 (0 before it). The baseline is taken when the
+    // back runs frame 600's Present, so a back that lags the front (deferred mode runs frame N during Swap N+1; thread
+    // mode up to a frame behind) counts only its own frames after 600. Any thread.
+    BackAllocations allocations() const;
+    // The vertex pool's part of the frame-600 sum.
     uint64_t pool_fallbacks_after_frame_600() const;
+    // The most of the back's private block in use (the d3d recorder line's `back block peak`). Any thread.
+    size_t block_peak() const { return memory_.block().used(); }
 
 private:
     // The values a run of draws shares, computed from the snapshot on first use and forgotten with it: the pixel half's
@@ -141,10 +148,23 @@ private:
     void submit(const DrawIndices& indices, rhi::Prim prim, uint32_t count, const DrawBinds& binds,
                 bool pass_without_depth, rhi::DrawCall& call);
 
+    // Spec M18-D4.6, D4.7: the scratch's reservation. The six routes of spec M18-D0 rule 4 on the PC, deterministic, CPU
+    // and GPU vertex recording, peaked at 306 pre-transformed vertices, 681 converted indices and 8,510 bytes of
+    // compaction scratch; reserving 1.5 times that (rounded up) keeps the draw path free of allocations from the first
+    // frame. A larger draw still grows it, and is counted.
+    static constexpr uint32_t kScratchClipVertices = 512;
+    static constexpr uint32_t kScratchConvertedIndices = 1024;
+    static constexpr uint32_t kScratchCompactVertices = 2048;
+    static constexpr uint32_t kScratchCompactIndices = 2048;
+    // Counts a scratch growth when the draw just produced left the scratch larger than before (spec M18-D4.6).
+    void note_scratch();
+    size_t scratch_bytes() const;
+
     FrameSink sink_;
     BackLog log_;
     BackMessages* messages_ = nullptr;
-    BackState state_;
+    BackMemory memory_;                 // before state_: the light map's nodes come from its block
+    BackState state_{memory_.resource()};
     // The last snapshot's bytes, its generation and host inputs (SnapshotPacket), and the values computed from them.
     uint8_t snapshot_[kSnapshotBytes] = {};
     uint64_t snapshot_generation_ = 0;
@@ -152,9 +172,14 @@ private:
     SnapshotValues values_;
     Counts counts_;
     std::atomic<size_t> scratch_peak_{0};
-    // The pool's heap fallbacks when the back produced frame 600, published with past_600_ (a release store) for the
-    // faults line, which another thread may format.
+    // The scratch's size after the last draw, and its growths (the faults line's `scratch`).
+    size_t scratch_bytes_seen_ = 0;
+    std::atomic<uint64_t> scratch_growths_{0};
+    // Each kind's count when the back produced frame 600, published with past_600_ (a release store) for the faults
+    // line, which another thread may format.
     std::atomic<uint64_t> pool_fallbacks_at_600_{0};
+    std::atomic<uint64_t> scratch_growths_at_600_{0};
+    std::atomic<uint64_t> block_misses_at_600_{0};
     std::atomic<bool> past_600_{false};
     // Scratch, kept from draw to draw so production allocates only when a draw is larger than any before it: the
     // compaction of an indexed NV2A draw, the pre-transformed vertices, a converted primitive's indices.

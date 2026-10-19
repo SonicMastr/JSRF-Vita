@@ -38,6 +38,12 @@ inline constexpr uint32_t kRecordingDraws = 1024;
 // Vita (rhi::VertexDrawDataPool::slot_bytes: a slot holds the control block, the object and its rows), 4,096,000 bytes
 // in all. It replaces the heap's own peak of live draws, about 2.6 MB (810 full and 212 small at once on
 // rokkaku_stage.txt), so the 40 MiB heap's margin above shrinks by about 1.5 MB.
+// Spec M18-D4.7, the D3D recorder: its back's scratch, reserved when the device is made in every mode (512 clip vertices
+// of 112 bytes, 1,024 converted indices, a 2,048-entry compaction: 75,776 bytes; BackRecorder::kScratch*) and its
+// private block (4 KiB, BackMemory::kBlockBytes); and in `thread` mode the packet ring (256 KiB until T4's sweep sets
+// --d3d-ring's default), the message ring and once-set (256 messages of 176 bytes and 1,024 pairs of 8: 53,248 bytes)
+// and the recorder thread's 256 KiB stack (xd3d8 recorder_thread.cpp). About 0.65 MiB in all, out of the margin above;
+// M17-D15.2's --gxm-headroom-bytes check holds it on the device.
 void log_free_memory(const char* phase);
 // One log line with newlib's heap state: bytes obtained from the system, in use, free (and the largest single free
 // block, which mallinfo does not report, is bounded by the free total). Fragmentation shows as a large free total

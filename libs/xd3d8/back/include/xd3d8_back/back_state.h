@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory_resource>
 
 #include "xd3d8_back/d3d_layouts.h"
 
@@ -20,9 +21,13 @@ struct LightSlot {
 };
 
 struct BackState {
+    // The light map's nodes come from `memory`: the back's private block in BackRecorder (spec M18-D4.6), the heap in a
+    // test's own BackState.
+    explicit BackState(std::pmr::memory_resource* memory = std::pmr::get_default_resource()) : lights(memory) {}
+
     std::array<D3DMATRIX, 10> transforms{};      // D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9
     D3DMATERIAL8 material{};
-    std::map<DWORD, LightSlot> lights;           // by index; fixed_function.cpp walks them in index order
+    std::pmr::map<DWORD, LightSlot> lights;      // by index; fixed_function.cpp walks them in index order
     D3DVIEWPORT8 viewport{};                     // as SetViewport stores it: clipped to the render target
     DWORD multisample_type = kMultisampleNone;   // the device's D3DPRESENT_PARAMETERS::MultiSampleType
     rhi::VertexConstantRegisters vs_constants;   // c[-96..95] at Register+96; values and validity mutate together

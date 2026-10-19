@@ -8,6 +8,13 @@
 
 namespace xd3d8::detail {
 
+BackRecorder::BackRecorder(const FrameSink& sink, const BackLog& log) : sink_(sink), log_(log) {
+    clip_.reserve(kScratchClipVertices);
+    converted_.reserve(kScratchConvertedIndices);
+    compact_.reserve(kScratchCompactVertices, kScratchCompactIndices);
+    scratch_bytes_seen_ = scratch_bytes();   // the reservation is not a growth
+}
+
 void BackRecorder::run(OpenFramePacket& p) {
     recording_ = sink_.acquire ? sink_.acquire(sink_.ctx) : rhi::FrameList{};
     recording_.reset();
@@ -61,10 +68,11 @@ void BackRecorder::run(PresentPacket& p) {
     // all been produced by its Present.
     if (p.frame_number == 600) {
         pool_fallbacks_at_600_.store(vertex_draw_pool().stats().heap_fallbacks, std::memory_order_relaxed);
+        scratch_growths_at_600_.store(scratch_growths_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        block_misses_at_600_.store(memory_.block().misses(), std::memory_order_relaxed);
         past_600_.store(true, std::memory_order_release);
     }
-    const size_t scratch =
-        clip_.capacity() * sizeof(ClipVertex) + converted_.capacity() * sizeof(uint16_t) + compact_.bytes();
+    const size_t scratch = scratch_bytes();
     if (scratch > scratch_peak_.load(std::memory_order_relaxed)) scratch_peak_.store(scratch, std::memory_order_relaxed);
     rhi::FrameList frame = finish();
     // Spec M18-D10: the digest is taken before the queue, which may drop the frame.
@@ -75,6 +83,31 @@ void BackRecorder::run(PresentPacket& p) {
 uint64_t BackRecorder::pool_fallbacks_after_frame_600() const {
     if (!past_600_.load(std::memory_order_acquire)) return 0;
     return vertex_draw_pool().stats().heap_fallbacks - pool_fallbacks_at_600_.load(std::memory_order_relaxed);
+}
+
+BackAllocations BackRecorder::allocations() const {
+    BackAllocations a;
+    a.pool_fallbacks = vertex_draw_pool().stats().heap_fallbacks;
+    a.scratch_growths = scratch_growths_.load(std::memory_order_relaxed);
+    a.block_misses = memory_.block().misses();
+    if (past_600_.load(std::memory_order_acquire)) {
+        a.after_frame_600 = (a.pool_fallbacks - pool_fallbacks_at_600_.load(std::memory_order_relaxed)) +
+                            (a.scratch_growths - scratch_growths_at_600_.load(std::memory_order_relaxed)) +
+                            (a.block_misses - block_misses_at_600_.load(std::memory_order_relaxed));
+    }
+    return a;
+}
+
+size_t BackRecorder::scratch_bytes() const {
+    return clip_.capacity() * sizeof(ClipVertex) + converted_.capacity() * sizeof(uint16_t) + compact_.bytes();
+}
+
+void BackRecorder::note_scratch() {
+    // The scratch keeps its capacity, so a draw that needed more than any before it shows as a larger total.
+    const size_t bytes = scratch_bytes();
+    if (bytes <= scratch_bytes_seen_) return;
+    scratch_bytes_seen_ = bytes;
+    scratch_growths_.fetch_add(1, std::memory_order_relaxed);
 }
 
 void BackRecorder::run(TextureCreatePacket& p) {

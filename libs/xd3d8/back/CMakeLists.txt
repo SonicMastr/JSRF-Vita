@@ -13,6 +13,7 @@ add_library(xd3d8_back STATIC
   src/packet_ring.cpp
   src/handshake.cpp
   src/priority_boost.cpp
+  src/back_memory.cpp
   src/back_recorder.cpp
   src/draw_production.cpp
   src/back_messages.cpp)

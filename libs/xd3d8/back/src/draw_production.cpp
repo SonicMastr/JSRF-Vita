@@ -216,8 +216,10 @@ void BackRecorder::run(DrawPacket& p) {
         // it decided; the viewport registers first, as today's code wrote them.
         write_viewport_constants(state_, p.target.zscale, log_);
         if (!produce_program_vertices(state_, *p.program, first, p.stride, recorded_vertices, p.target, p.gpu,
-                                      recording_, call, log_, compacted))
+                                      recording_, call, log_, compacted)) {
+            note_scratch();
             return;
+        }
     } else if (p.fvf.xyzrhw) {
         uint32_t sets[4];
         stage_tex_sets(shadows(), sets);
@@ -234,6 +236,7 @@ void BackRecorder::run(DrawPacket& p) {
         call.viewport = viewport(state_.viewport);
     }
     submit(indices, p.prim, p.count, p.binds, p.pass_without_depth, call);
+    note_scratch();
 }
 
 void BackRecorder::run(ImmediatePacket& p) {
@@ -264,6 +267,7 @@ void BackRecorder::run(ImmediatePacket& p) {
     rhi::DrawCall call = begin_call(p.pipeline, p.pixel_key);
     use_clip_vertices(p.target, call);
     submit(indices, p.prim, p.count, p.binds, p.pass_without_depth, call);
+    note_scratch();
 }
 
 }  // namespace xd3d8::detail

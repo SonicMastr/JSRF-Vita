@@ -887,8 +887,13 @@ pinned) waiting on it.
   headroom check:
   - the packet ring (256 KiB at the Vita's start, at most 1 MiB in T4's sweep);
   - the back's once-set and message ring;
-  - the back-private block, sized from the T2 build's peak use on the PC (the `d3d recorder` line logs it) × 1.5;
-  - the back's scratch, and the `VertexDrawData` pool (D4a item 1: 4,096,000 bytes, reserved at CreateDevice);
+  - the back-private block, sized from the T2 build's peak use on the PC (the `d3d recorder` line logs it) × 1.5. As
+    built (T4.3): at most 1,672 bytes on the six routes (Windows x64, `thread` mode), so 4 KiB, which also leaves
+    libstdc++'s pool resource its bookkeeping;
+  - the back's scratch, reserved when the device is made at the six routes' peaks × 1.5 (T4.3 measured 306
+    pre-transformed vertices, 681 converted indices and 8,510 bytes of compaction scratch; reserved: 512, 1,024 and a
+    2,048-entry compaction, 75,776 bytes), so steady play allocates nothing, and the `VertexDrawData` pool (D4a item 1:
+    4,096,000 bytes, reserved at CreateDevice);
   - the recorder's stack: 256 KiB, the host stack the same xd3d8 code runs on today (`host_native/vita/budget.h:10`).
     Its use is measured on the PC with `xplat_stack_committed_bytes` (M15-D5).
 - The recorder runs no guest code, so it needs no guest stack, KPCR or TLS. None of the gaps for host-owned guest

@@ -21,6 +21,12 @@ public:
     const std::vector<uint16_t>& indices() const { return indices_; }        // the indices, renumbered to that order
     uint32_t count() const { return uint32_t(source_indices_.size()); }
     uint32_t stride() const { return stride_; }
+    // Reserves room for draws of up to `vertices` vertices and `indices` indices, so compacting them never allocates.
+    void reserve(uint32_t vertices, uint32_t indices) {
+        remap_.reserve(vertices);
+        source_indices_.reserve(vertices);
+        indices_.reserve(indices);
+    }
     // The bytes its scratch holds (the vectors' capacity).
     size_t bytes() const {
         return remap_.capacity() * sizeof(uint32_t) + (source_indices_.capacity() + indices_.capacity()) * sizeof(uint16_t);

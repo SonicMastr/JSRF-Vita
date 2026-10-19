@@ -181,24 +181,26 @@ std::string format_recorder_line(const Device& d) {
                   "d3d recorder: %s, ring %zu KiB, packets %" PRIu64 " (%.2f MiB), check points %" PRIu64
                   ", waits: room %" PRIu64 " (%.2f ms), oversize %" PRIu64 " (%.2f ms), lag %" PRIu64
                   " (%.2f ms); boosts %" PRIu64 " (%.2f ms), timeout wakes %" PRIu64 ", log drops %" PRIu64
-                  ", back block peak 0, scratch peak %zu, vertex pool peak %zu/%zu",
+                  ", back block peak %zu, scratch peak %zu, vertex pool peak %zu/%zu",
                   mode_name(d.recorder.mode()), d.recorder.ring_bytes() / 1024, c.packets,
                   double(c.bytes) / (1024.0 * 1024.0), h.check_points, c.room_waits, ms(c.room_ns), c.oversize,
                   ms(c.oversize_ns), c.lag_waits, ms(c.lag_ns), d.recorder.boosts(), ms(d.recorder.boosted_ns()),
-                  h.timeout_wakes, d.recorder.log_drops(),
+                  h.timeout_wakes, d.recorder.log_drops(), d.back_recorder.block_peak(),
                   d.back_recorder.scratch_peak(), pool.peak[0], pool.peak[1]);
     return line;
 }
 
 std::string format_recorder_faults_line(const Device& d) {
     char line[256];
-    // The vertex pool's fallbacks are the back's one counted heap allocation until plan Task T4.3 counts the scratch's
-    // growths and the block's misses. Lost wakes: the handshake's (thread mode; 0 in the others).
-    const uint64_t pool = d.recorder.pool_fallbacks_after_frame_600();
+    // The back's allocations that would reach newlib's heap after it produced frame 600, and each kind's count since
+    // the first frame (spec M18-D4.6). Lost wakes: the handshake's (thread mode; 0 in the others).
+    const BackAllocations a = d.back_recorder.allocations();
     std::snprintf(line, sizeof line,
                   "d3d recorder faults: lost wakes %" PRIu64 ", foreign entries %" PRIu64
-                  ", back heap allocations after frame 600 %" PRIu64 " (pool %" PRIu64 ", scratch 0, block 0)",
-                  d.recorder.handshake_counts().lost_wakes, foreign_entries(), pool, pool);
+                  ", back heap allocations after frame 600 %" PRIu64 " (pool %" PRIu64 ", scratch %" PRIu64
+                  ", block %" PRIu64 ")",
+                  d.recorder.handshake_counts().lost_wakes, foreign_entries(), a.after_frame_600, a.pool_fallbacks,
+                  a.scratch_growths, a.block_misses);
     return line;
 }
 
