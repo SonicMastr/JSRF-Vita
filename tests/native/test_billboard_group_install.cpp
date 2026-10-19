@@ -305,7 +305,7 @@ TEST_CASE("native billboard group install: installing twice, clearing and reinst
     t.select();
     CHECK(t.expect_install() == owned);
     REQUIRE(native::override_with_function(kDrawChild, &custom));   // a later owner of one of them
-    t.expect_skip();
+    t.expect_skip();   // reported as a skip; the bodies installed before stay in the other two slots (the header)
     native::clear_overrides();
     CHECK(t.owns_none());
 }

@@ -524,7 +524,7 @@ TEST_CASE("billboard level: the sphere test may move the depth the level reads")
     }
 }
 
-TEST_CASE("billboard level: denormal depths set DE when read from memory, and an underflowing store UE") {
+TEST_CASE("billboard level: denormal depths set DE when read from memory, and their exact store sets no UE") {
     Scene s;
     const uint32_t ch = Scene::add_child(4, 0, 0, 0, 0);
     const uint32_t m = Scene::add_model(4, 0, 0, as_float(0x80000003u), 0);   // a negative denormal z
