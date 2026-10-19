@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1129,6 +1130,7 @@ namespace {
 // cdecl function would, popping its return address, with 0xEEEEEEEE in EAX.
 struct ExternalCalls {
     static inline std::vector<uint32_t> targets;
+    const rc::Hooks* saved = rc::current_hooks();   // put back when the test ends, however it ends
     rc::Hooks hooks{};
     ExternalCalls() {
         targets.clear();
@@ -1139,7 +1141,20 @@ struct ExternalCalls {
         };
         rc::set_hooks(&hooks);
     }
-    ~ExternalCalls() { rc::set_hooks(nullptr); }
+    ~ExternalCalls() { rc::set_hooks(saved); }
+};
+
+// Installs an override for one test and removes it when the test ends, also when a failed REQUIRE ends it early, so a
+// later test that reaches the entry runs its translation.
+struct ScopedOverride {
+    uint32_t address;
+    bool installed;
+    ScopedOverride(uint32_t at, rc::Function override) : address(at), installed(rc::set_override(at, override)) {}
+    ~ScopedOverride() {
+        if (installed) rc::set_override(address, nullptr);
+    }
+    ScopedOverride(const ScopedOverride&) = delete;
+    ScopedOverride& operator=(const ScopedOverride&) = delete;
 };
 
 // Stands in for method_a (int(): 1) as an override: 7, popping the return address.
@@ -1177,7 +1192,8 @@ TEST_CASE("recomp: an indirect call runs what its target's slot holds when it ru
     // table was built runs at each site that calls it, and the translation again once it is removed (spec M14-D11).
     gen::register_translation();
     CHECK(call_state(1) == 1u);   // method_a's translation
-    REQUIRE(rc::set_override(0x00013840, &returns_seven));
+    std::optional<ScopedOverride> seven(std::in_place, 0x00013840, &returns_seven);
+    REQUIRE(seven->installed);
     CHECK(call_state(1) == 7u);
     CHECK(call_state(0) == 2u);   // the site's other target, method_b, keeps its translation
     CHECK(call_state(1) == 7u);
@@ -1187,7 +1203,7 @@ TEST_CASE("recomp: an indirect call runs what its target's slot holds when it ru
         gen::f_00013900(call.c);
         CHECK(call.c.eax == 7u);
     }
-    REQUIRE(rc::set_override(0x00013840, nullptr));
+    seven.reset();   // the translation again
     CHECK(call_state(1) == 1u);
 }
 

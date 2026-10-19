@@ -30,6 +30,10 @@ void set_hooks(const Hooks* hooks) {
     g_hooks = hooks;
 }
 
+const Hooks* current_hooks() {
+    return g_hooks;
+}
+
 namespace {
 
 // The page index over the dispatch table (M16 survey item 5: call_indirect was 2.4% of the Vita's CPU samples, 82% of

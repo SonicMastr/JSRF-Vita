@@ -51,6 +51,8 @@ struct Hooks {
     uint64_t (*timestamp)() = nullptr;
 };
 void set_hooks(const Hooks* hooks);
+// The hooks set_hooks last set (null before then), so a caller that sets its own for a while can put them back.
+const Hooks* current_hooks();
 
 // The translation's entry points, sorted by address, and the SHA-1 (40 hex digits) of the XBE it was made from, which a
 // host checks against the XBE it loads. The generated code registers them once at start, before any translated code

@@ -25,13 +25,14 @@ void first_function(rc::Cpu& c) { c.eax = kRanFirst; }
 void second_function(rc::Cpu& c) { c.eax = kRanSecond; }
 void override_function(rc::Cpu& c) { c.eax = kRanOverride; }
 
-// Puts back the table that was registered before the test (the fixtures' translation, or none), a kernel table whose
-// fatal service throws, so a test can see set_dispatch stop (game::unreachable, spec M11-D4), and a call_external that
-// leaves kRanExternal in EAX and the target in EBX.
+// Puts back the table and the hooks that were registered before the test (the fixtures' translation, or none). Sets a
+// kernel table whose fatal service throws, so a test can see set_dispatch stop (game::unreachable, spec M11-D4), and a
+// call_external that leaves kRanExternal in EAX and the target in EBX.
 struct DispatchScope {
     size_t saved_count = 0;
     const rc::DispatchEntry* saved = rc::dispatch_entries(&saved_count);
     const char* saved_sha1 = rc::translation_xbe_sha1();   // the registrant's string, which outlives the test
+    const rc::Hooks* saved_hooks = rc::current_hooks();
     game::kernel::Services services{};
     rc::Hooks hooks{};
 
@@ -45,7 +46,7 @@ struct DispatchScope {
         rc::set_hooks(&hooks);
     }
     ~DispatchScope() {
-        rc::set_hooks(nullptr);
+        rc::set_hooks(saved_hooks);
         game::kernel::set_services(nullptr);
         rc::set_dispatch(saved, saved_count, saved_sha1);
     }
