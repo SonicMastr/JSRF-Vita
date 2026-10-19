@@ -1,4 +1,4 @@
-translated 62 functions; 3 with a dynamic x87 stack; 0 not translated
+translated 63 functions; 3 with a dynamic x87 stack; 0 not translated
 
 dynamic-x87 0x00012300: 0x00012300 fadd reads below the stack (depth 0)
 dynamic-x87 0x00012380: 0x00012389 call with 2 values on the stack

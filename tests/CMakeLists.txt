@@ -3,7 +3,7 @@
 set(JSRF_GAME_TESTS
   game/test_rng.cpp game/test_float4.cpp game/test_convert.cpp game/test_x87.cpp
   game/test_matrix_stack.cpp game/test_matrix_transform.cpp game/test_matrix_rotate.cpp game/test_matrix_derived.cpp
-  game/test_matrix_batch.cpp
+  game/test_matrix_batch.cpp game/test_matrix_fast_path.cpp
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
   game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
@@ -17,8 +17,9 @@ set(JSRF_GAME_TESTS
   game/test_text_codes.cpp game/test_text_layout.cpp game/test_text_measure.cpp game/test_text_light.cpp
   game/test_text_checkpoints.cpp game/test_common_dword_setters.cpp
   game/test_task_find.cpp game/test_text_in_game.cpp
-  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp
+  game/test_task_tree.cpp game/test_task_manager.cpp game/test_collision_world.cpp game/test_collision_tree.cpp
   game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp
+  game/test_gamma_ramp.cpp game/test_colour_pack.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp game/test_recomp_dispatch.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
@@ -266,7 +267,8 @@ if(JSRF_BUILD_HOST)
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
     game_hybrid/test_footprints_text.cpp game_hybrid/test_footprints_support.cpp
-    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp)
+    game_hybrid/test_footprints_text_tasks.cpp game_hybrid/test_recomp_hooks.cpp
+    game_hybrid/test_x87_store_hardware.cpp)
   target_link_libraries(jsrf_tests PRIVATE game_hybrid)
   # The footprint templates (spec M12-D6) live in the hybrid's private footprints.h.
   target_include_directories(jsrf_tests PRIVATE ${CMAKE_SOURCE_DIR}/game/hybrid/src)

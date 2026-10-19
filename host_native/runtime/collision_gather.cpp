@@ -58,11 +58,12 @@ COLLISION_INLINE void write_word(uint32_t address, uint32_t value) {
 }
 
 // An x87 FLD of a float operand: a denormal sets DE, even when the comparison that follows rejects the box. This is
-// game::recomp::x87_f32's body (game/recomp/ops.h), written out on purpose: x87_f32 is only `inline`, and at -Os GCC
+// game::recomp::x87_f32's rule (game/recomp/ops.h), written out on purpose: when x87_f32 was only `inline`, GCC at -Os
 // for ARM called it out of line twice per axis, twelve calls per overlap() with the operands widened to double and
 // compared in VFP double precision. Written here, the compiler compares the two floats directly (a float widened to
 // double compares exactly as the float does) and overlap() makes no call, as in the private run-342 body (M16
-// native-collision note, "Stage A versus prod417"). Keep it equal to x87_f32: tests/native/test_collision_gather.cpp
+// native-collision note, "Stage A versus prod417"); x87_f32 is now forced inline, but its rare operands still call
+// out of line (spec M18 T5.2). Keep it equal to x87_f32: tests/native/test_collision_gather.cpp
 // checks DE and every exceptional coordinate against the translation. It leaves out x87_f32's quieting of a
 // signalling NaN on purpose: this value is only compared, and a signalling and a quiet NaN compare alike (unordered);
 // the coordinate that is stored (the FLD/FSTP below) goes through x87_f32 itself.

@@ -8,13 +8,15 @@
 #include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
+#include "math/vector_fast_path.h"
 
 namespace game::math {
 namespace {
 
-// (x*x + y*y) + z*z, as the original sums its squares.
+// (x*x + y*y) + z*z, as the original sums its squares, on the fast path of spec M18-D8 (math/vector_fast_path.h) in
+// plain float. The normalizations' products, (v.x * r, v.y * r, v.z * r), take it as fast_path::scaled<float>.
 float squared_length(float x, float y, float z) {
-    return sse_add(sse_add(sse_multiply(x, x), sse_multiply(y, y)), sse_multiply(z, z));
+    return fast_path::squared_length<float>(x, y, z);
 }
 
 // Stores `value` in the result dword and returns it, as the original does (MOVSS [0x00264BB4]; FLD [0x00264BB4]).
@@ -46,11 +48,12 @@ void cross(Vector3* out, const Vector3* a, const Vector3* b) {
 }
 
 // v times the estimate of 1/|v| (RSQRTSS, spec M10-D1).
+// The estimate is computed once, from the exact squared length, so both of fast_path::scaled's paths multiply by the
+// same r.
 void normalize(Vector3* out, const Vector3* v) {
     const float r = rsqrt_estimate(squared_length(v->x, v->y, v->z));
-    // 0x0014C442-0x0014C44A are MULSS. A zero vector reaches 0 * infinity;
-    // ARM's raw multiply gives positive NaN instead of SSE indefinite (M15-D13).
-    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
+    // 0x0014C442-0x0014C44A are MULSS.
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
 }
 
@@ -60,7 +63,7 @@ float normalize_and_length(Vector3* out, const Vector3* v) {
     const float len = sse_sqrt(squared);
     const float r = rsqrt_estimate(squared);
     global<float>(kResult) = len;
-    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
     return len;
 }
@@ -85,7 +88,7 @@ float distance_squared(const Vector3* a, const Vector3* b) {
 // v times (the estimate of 1/|v|) * length: the estimate is scaled first (0x0014C5F8), then each component.
 void normalize_to(Vector3* out, const Vector3* v, float length) {
     const float r = sse_multiply(rsqrt_estimate(squared_length(v->x, v->y, v->z)), length);
-    const Vector3 n = {sse_multiply(v->x, r), sse_multiply(v->y, r), sse_multiply(v->z, r)};
+    const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
 }
 

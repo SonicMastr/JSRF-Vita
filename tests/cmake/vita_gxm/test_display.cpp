@@ -11,6 +11,9 @@ namespace {
 
 int fake_profile_start() { return 0; }
 void fake_profile_stop() {}
+// The Razor CPU frame boundary (xplat::profile_frame, sceRazorCpuSync): where in the shim's call list each one ran.
+std::vector<size_t> g_frame_syncs;
+void fake_profile_frame() { g_frame_syncs.push_back(shim_calls().size()); }
 
 // The two present programs as Task 30's program cache makes them: registered, then patched by the device's shader
 // patcher (the present vertex program reads position float4 at 0 and uv float2 at 16 of a 32-byte vertex).
@@ -152,6 +155,8 @@ GXM_TEST("sceGxmPadHeartbeat comes after the last scene and before sceGxmDisplay
     razor.options.razor = true;
     razor.options.profile_start = &fake_profile_start;
     razor.options.profile_stop = &fake_profile_stop;
+    razor.options.profile_frame = &fake_profile_frame;
+    g_frame_syncs.clear();
     razor.create_ok();
     require(vita::start_display(razor.device, razor.err), razor.err);
     PresentPrograms programs;
@@ -164,6 +169,11 @@ GXM_TEST("sceGxmPadHeartbeat comes after the last scene and before sceGxmDisplay
                               adds = find_all("sceGxmDisplayQueueAddEntry");
     require(beats.size() == 2 && ends.size() == 2 && adds.size() == 2, "one of each per frame");
     for (size_t i = 0; i < 2; ++i) require(ends[i] < beats[i] && beats[i] < adds[i], "end scene, heartbeat, queue entry");
+    // M18 T6.0: Razor's CPU capture stops only at sceRazorCpuSync, so each displayed frame makes one, after its last
+    // scene and before the heartbeat (the run-d relink's order, notes/2026-10-18-m18-t6-profile.md section 9). The
+    // fake records the number of shim calls made before it, so a sync at index k ran after call k-1 and before call k.
+    require(g_frame_syncs.size() == 2, "one CPU frame sync per displayed frame");
+    for (size_t i = 0; i < 2; ++i) require(ends[i] < g_frame_syncs[i] && g_frame_syncs[i] <= beats[i], "end scene, CPU sync, heartbeat");
     // The heartbeat names the surface being displayed and its sync object (gxm/context.h).
     const vita::DisplayBuffer& first = razor.device.display[1];
     require(shim_calls()[beats[0]].args[1] == pointer_bits(first.sync), "the displayed buffer's sync object");
@@ -172,10 +182,18 @@ GXM_TEST("sceGxmPadHeartbeat comes after the last scene and before sceGxmDisplay
     require_clean();
 }
 
-GXM_TEST("without Razor there is no heartbeat") {
-    DisplayFixture fixture;
-    require(fixture.present(), fixture.err);
+GXM_TEST("without Razor there is no heartbeat and no CPU frame sync") {
+    g_frame_syncs.clear();
+    DeviceFixture plain;
+    plain.options.profile_frame = &fake_profile_frame;   // given, but the process is not under Razor
+    plain.create_ok();
+    require(vita::start_display(plain.device, plain.err), plain.err);
+    PresentPrograms programs;
+    programs.make(plain.device);
+    require(vita::present(plain.device, programs.programs(), plain.stats, plain.err), plain.err);
     require(shim_count("sceGxmPadHeartbeat") == 0 && shim_count("sceGxmDisplayQueueAddEntry") == 1, "queue entry only");
+    require(g_frame_syncs.empty(), "no sceRazorCpuSync outside Razor");
+    programs.release();
 }
 
 GXM_TEST("the display buffers are zeroed once: presenting writes none of their bytes") {

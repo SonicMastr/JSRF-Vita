@@ -162,6 +162,23 @@ TEST_CASE("matrix: multiply_right is current * m, affine the same way") {
     check_row(f.current(), 3, 11, 12, 13, 6);                   // m.row0 + 2*m.row3
 }
 
+// 0x001BAE90 reads `right` with MOVUPS, so a caller's matrix may lie at any address. On ARMv7 a float load (VLDR) of
+// an address that is not a multiple of 4 faults whatever SCTLR.A says; this one is 2 past a multiple of 4. The PC reads
+// it either way, so the test fails only where the alignment matters: the portable check's armv7-qemu pass, whose
+// qemu-arm enforces VLDR's alignment as the Cortex-A9 does.
+TEST_CASE("matrix: multiply_right reads its matrix at any alignment, as MOVUPS does") {
+    MatrixFixture f;
+    f.current() = mx::Matrix{{{1, 0, 0, 9}, {0, 2, 1, 9}, {1, 1, 1, 9}, {1, 0, 0, 2}}};
+    const xmem::GuestAddr unaligned = MatrixFixture::kSpare + 2;
+    const mx::Matrix m = test_matrix();
+    f.write(unaligned, &m, sizeof m);
+    mx::multiply_right(xmem::host<mx::Matrix>(unaligned));
+    check_row(f.current(), 0, 1, 2, 3, 4);
+    check_row(f.current(), 1, 14, 14, 1, -8);
+    check_row(f.current(), 2, 7, 12, 4, 0);
+    check_row(f.current(), 3, 11, 12, 13, 6);
+}
+
 TEST_CASE("matrix: rotate_axis about a general axis uses every coefficient with its sign") {
     MatrixFixture f;
     f.set_angle(kAngle, 0.5f, 0.75f);

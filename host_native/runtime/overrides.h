@@ -26,6 +26,11 @@ bool override_with_adapter(uint32_t address, xkrnl::NativeEntry entry);
 // The same for a decompiled game function (spec M14-D11), whose call leaves the guest stack and the registers as the
 // hybrid host's register-keeping entry for it does (run_game_row): `shape` is what that entry copies and keeps.
 bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape);
+// The same with the row's compile-time bridge in the slot (run_typed_game_row<F, C>, typed_game_row.h, for the F and C
+// whose adapter and shape `entry` and `shape` are), which leaves what run_game_row leaves at a fraction of its cost
+// (spec M18-D7 T5.1). game_row_matches knows the row by `entry` and `shape`, as for the generic bridge.
+bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape,
+                            game::recomp::Function bridge);
 // Whole native Cpu functions already implement the guest return/register contract.
 // Track their slots for clear_overrides without inserting a second adapter bridge.
 bool override_with_function(uint32_t address, game::recomp::Function entry);

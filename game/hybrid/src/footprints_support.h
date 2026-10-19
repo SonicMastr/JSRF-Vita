@@ -41,6 +41,25 @@ void radix_pass_sorted(const FootprintCall& call, Footprint& out);
 // 0x000162A0 (ECX: the world; stack: the entry): the world, the entry, and the dword its first list's last_link
 // points at.
 void collision_entry_added(const FootprintCall& call, Footprint& out);
+// 0x0001B3A0 (stack: the point set): the set's box and buffer index (+0x00-+0x1B) and the buffer the flipped index
+// selects (count x 12 bytes). Nothing for a null set.
+void collision_point_set_moved(const FootprintCall& call, Footprint& out);
+// 0x0001D7B0 (stack: the first node) and 0x0001D940 (stack: the tree, whose first dword is the root): the matrix stack's
+// slots from the one after the current matrix to the deepest the walk pushes, the current cell, and for each node's
+// point set its box and index and both its buffers (a set two nodes share is moved twice), as one region each while
+// they fit and else in runs cut at the widest gaps (the sets lie in more than one heap). A tree deeper than 256 levels
+// or of more than 0x10000 nodes, or one that loops, overflows the footprint, which stops an A/B run.
+void collision_tree_moved(const FootprintCall& call, Footprint& out);
+void collision_tree_at_moved(const FootprintCall& call, Footprint& out);
+
+// --- Drawing (game/src/draw/) ---
+
+// 0x00151DD0 (stack: the object, contrast, brightness, channels): the table or tables the channels argument names
+// (1 red at +0x004, 2 green at +0x104, 3 blue at +0x204, 256 bytes each; 4 all three, 0x300 bytes), nothing else.
+void gamma_tables_written(const FootprintCall& call, Footprint& out);
+// 0x00150D90 (stack: self, index, selector, out): the bytes the selector writes at `out`: 4 for 1, 2, 4, 8 and 0x10,
+// 0x14 for 0x20, 0x44 for 0x100, nothing for another.
+void material_colour_written(const FootprintCall& call, Footprint& out);
 
 // --- Digits (game/src/digits/) ---
 

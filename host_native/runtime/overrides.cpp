@@ -23,6 +23,8 @@ struct Override {
     uint32_t address = 0;
     bool game_row = false;      // a decompiled function: run_game_row with `shape`
     xkrnl::CallShape shape{};
+    // What the slot runs: the bridge at this record's index, or a game row's compile-time bridge.
+    game::recomp::Function installed = nullptr;
 };
 std::array<Override, kMaxOverrides> g_overrides{};
 std::mutex g_lock;
@@ -40,9 +42,13 @@ template <size_t N>
 void store_stack_words(uint32_t address, const uint32_t (&words)[N]) {
     // M14-D10's private save area is contiguous and unaligned guest memory.
     // No guest callback runs until it is complete. With no M13-D11 observer,
-    // one memcpy avoids a base lookup/hook call for every saved register.
+    // each word is one move from the base read once (not a memcpy of a local
+    // array, which GCC built in vector registers and stored lane by lane), in
+    // xmem::host's integer arithmetic, which a base of 0 keeps well defined.
     if (!game::recomp::g_write_hook) {
-        std::memcpy(xmem::host<uint8_t>(address), words, sizeof words);
+        const uintptr_t base = xmem::base();
+        for (size_t i = 0; i < N; ++i)
+            std::memcpy(reinterpret_cast<void*>(base + uint32_t(address + i * 4)), &words[i], 4);
         return;
     }
     // The original keeper/switch writes downward. Retain hook-before-write
@@ -82,16 +88,18 @@ constexpr std::array<game::recomp::Function, sizeof...(I)> make_bridges(std::ind
 constexpr std::array<game::recomp::Function, kMaxOverrides> kBridges =
     make_bridges(std::make_index_sequence<kMaxOverrides>{});
 
-// Points the next bridge at `o` and the translation's slot at that bridge.
-bool install(uint32_t address, const Override& o) {
+// Points the next bridge at `o` and the translation's slot at that bridge, or at `specialized` when one is given: a
+// game row's compile-time bridge, which needs no record to run but keeps one for game_row_matches.
+bool install(uint32_t address, Override o, game::recomp::Function specialized = nullptr) {
     std::lock_guard<std::mutex> guard(g_lock);
     if (g_used == kMaxOverrides) {
         std::fprintf(stderr, "native: more than %llu overrides (override at 0x%08X)\n",
                      static_cast<unsigned long long>(kMaxOverrides), unsigned(address));
         std::abort();
     }
+    o.installed = specialized ? specialized : kBridges[g_used];
     g_overrides[g_used] = o;
-    if (!game::recomp::set_override(address, kBridges[g_used])) return false;
+    if (!game::recomp::set_override(address, o.installed)) return false;
     ++g_used;
     g_overridden.push_back(address);
     return true;
@@ -104,11 +112,12 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     // xkrnl_guest_entry_common), so the two hosts' runs hash alike (spec M14-D10): the game reads stack it never wrote
     // (MSVC's `push ecx` reserves a local; 0x0006EA90 copies a part-filled stack buffer into the heap), and what it
     // reads there is what host calls left. Below the return address at ESP the switch pushes the target, zeroed on
-    // the way out, and its save area: EBP, ESI, EDI, EAX, ECX, EDX. Guest code a host function calls (an APC, a DPC as
-    // the virtual clock moves) runs below the save area.
+    // the way out, and its save area: EBP, ESI, EDI, EAX, ECX, EDX, with 0 written over EAX and EDX before the call
+    // (they often hold what the last host function left, which differs between the hosts, below). Guest code a host
+    // function calls (an APC, a DPC as the virtual clock moves) runs below the save area.
     const uint32_t ret_slot = c.esp;
     const uint32_t ret = game::recomp::load32(ret_slot);
-    const uint32_t saved[] = {c.edx, c.ecx, c.eax, c.edi, c.esi, c.ebp, 0};
+    const uint32_t saved[] = {0, c.ecx, 0, c.edi, c.esi, c.ebp, 0};
     store_stack_words(ret_slot - sizeof saved, saved);
     xkrnl::GuestFrame frame;
     frame.eax = c.eax;
@@ -121,8 +130,10 @@ void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
     // would have left ESP), over the last argument, and with ECX pointing at it. EAX and EDX differ on purpose: the
     // hybrid switch leaves the host function's own (whatever its compiler left there for a void or 32-bit result,
     // spec M4b-R6), which no other host can reproduce, so here EDX comes back as it was unless the result is 64 bits,
-    // and EAX unless the result is in it. No caller reads them (MSVC treats them as clobbered by a call), and the
-    // cross-host compare shows no game code copying them to memory.
+    // and EAX unless the result is in it. No caller reads them (MSVC treats them as clobbered by a call), but the next
+    // host call's save area did keep them on the guest stack, where save_game.txt's save copied one into the heap at
+    // frame 5033 (0x00067B60 copies a 720-byte stack struct, unwritten fields included): so both hosts write 0 over the
+    // save area's EAX and EDX (above). A game function that pushes such a register itself would still differ.
     const uint32_t popped = frame.esp - ret_slot - 4;
     game::recomp::store32(ret_slot + popped, ret);
     c.eax = frame.eax;
@@ -142,7 +153,7 @@ void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shap
     //   - copies of the stack arguments, the last one zeroed when the callee pops them (the switch moved the keeper's
     //     return address there, and the keeper zeroes it);
     //   - the keeper's CALL's return address, zeroed;
-    //   - the switch's target slot, zeroed, and its save area: EBP, ESI, EDI, EAX, ECX, EDX.
+    //   - the switch's target slot, zeroed, and its save area: EBP, ESI, EDI, EAX (0), ECX, EDX (0).
     // Guest code the function calls (XAPI's SetLastError) runs below that. The keeper then gives back ECX, EDX unless
     // the result is 64 bits, and EAX unless the result is there, and returns as the original's RET n would.
     const uint32_t e = c.esp;
@@ -158,7 +169,7 @@ void run_game_row(Cpu& c, xkrnl::NativeEntry entry, const xkrnl::CallShape& shap
     }
     copy_stack_arguments(p - args, e + 4, args);
     const uint32_t keeper_return = p - args - 4;
-    const uint32_t saved[] = {edx, ecx, eax, c.edi, c.esi, c.ebp, 0, 0};
+    const uint32_t saved[] = {0, ecx, 0, c.edi, c.esi, c.ebp, 0, 0};
     store_stack_words(keeper_return - 28, saved);
     xkrnl::GuestFrame frame;
     frame.eax = eax;
@@ -192,6 +203,17 @@ bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xk
     return install(address, o);
 }
 
+bool override_with_game_row(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::CallShape& shape,
+                            game::recomp::Function bridge) {
+    if (!bridge) return false;
+    Override o;
+    o.entry = entry;
+    o.address = address;
+    o.game_row = true;
+    o.shape = shape;
+    return install(address, o, bridge);
+}
+
 bool override_with_trap(uint32_t address, const char* name) {
     Override o;
     o.trap_name = name;
@@ -212,7 +234,7 @@ bool game_row_matches(uint32_t address, xkrnl::NativeEntry entry, const xkrnl::C
     const auto current = game::recomp::find_function(address);
     for (size_t i = 0; i < g_used; ++i) {
         const Override& row = g_overrides[i];
-        if (row.address != address || current != kBridges[i]) continue;
+        if (row.address != address || current != row.installed) continue;
         return row.game_row && row.entry == entry && row.shape.stack_bytes == shape.stack_bytes &&
                row.shape.callee_pops == shape.callee_pops && row.shape.result_in_eax == shape.result_in_eax &&
                row.shape.result_in_edx == shape.result_in_edx;

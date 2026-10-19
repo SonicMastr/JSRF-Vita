@@ -158,7 +158,10 @@ def emit(e, insn):
             e.line(f"{st(reg_index(op))} = {st(0)};")
         else:
             addr = e.address(insn, op)
-            store = {4: f"x87_store_f32(c, {addr}, {st(0)});", 8: f"x87_store_f64(c, {addr}, {st(0)});",
+            # The conversion (with its UE, game/recomp/ops.h x87_fst_f32) is the helper's; the write is the function's
+            # own Memory, so a native build stores from DirectMemory's base (spec M16-D9, M18 T5.2).
+            store = {4: f"mem.store_f32({addr}, x87_fst_f32(c, {st(0)}));",
+                     8: f"mem.store_f64({addr}, x87_fst_f64(c, {st(0)}));",
                      10: f"store_f80({addr}, {st(0)});"}[op.size]
             e.line(store)
         if m == "fstp":

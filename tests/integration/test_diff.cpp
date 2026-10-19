@@ -58,6 +58,9 @@ const std::set<std::string> kNotReached = {
     "math::lerp_scalar", "math::lerp_color", "math::clamp_int", "math::clamp_uint", "math::scale_to_int",
     "math::hypotenuse", "math::make_ray", "math::inside_yz", "math::inside_zx", "math::inside_xy",
     "math::planes_facing",
+    // The gamma ramp (0x00151DD0, plan M18 T6.4) was clamp_float's only caller in the garage; its C++ calls it
+    // directly.
+    "math::clamp_float",
     // XAPILIB's heap (game/src/xapi/README.md). Only RtlReAllocateHeap (0x0014A12E) calls extra_stuff, and no script
     // reaches that. RtlSizeHeap's only caller (_msize) and the return of a range record's (the range and decommit
     // helpers) are replaced rows, whose C++ calls these directly: their A/B entries are never reached.
@@ -103,8 +106,10 @@ const std::set<std::string> kNotReached = {
     "text::current_checkpoint_position", "text::checkpoint_cursor", "text::all_checkpoints_taken",
     "text::checkpoint_key_a", "text::update_light", "text::print_spots_left", "text::print_text", "text::print",
     "text::update_checkpoints", "text::animate_checkpoints", "text::destroy_light",
-    // The volume transform (game/src/draw/README.md): the graffiti queries' only, not reached in the garage.
-    "draw::transform_volume",
+    // The volume transform (game/src/draw/README.md): the graffiti queries' only, not reached in the garage. The
+    // colour packers' callers in the garage are 0x00150D90's C++ (plan M18 T6.3); their other callers (0x00152E90,
+    // 0x00154560, 0x00155150) are not reached.
+    "draw::transform_volume", "draw::pack_rgb", "draw::pack_argb",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.

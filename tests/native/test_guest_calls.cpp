@@ -7,6 +7,7 @@
 #include <guest_calls.h>
 #include <overrides.h>
 #include <recomp_generated.h>
+#include <typed_game_row.h>
 #include <xkrnl/adapter.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
@@ -111,7 +112,8 @@ TEST_CASE("translated code reaches a host function by address through its adapte
 
 TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack switch does (spec M14-D10)") {
     // libs/xkrnl/src/x86/stack_switch.cpp, xkrnl_guest_entry_common: below the return address the target (zeroed on
-    // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX; nested guest calls below that; the return address
+    // the way out) and the save area EBP, ESI, EDI, EAX, ECX, EDX, with 0 written over EAX and EDX (what the last host
+    // function left in them differs between the hosts, spec M4b-R6); nested guest calls below that; the return address
     // moved up by the bytes the callee popped, and ECX pointing at it. Translated code that reads stack it never wrote
     // then reads the same bytes on both hosts.
     FixtureTranslation f;
@@ -136,9 +138,9 @@ TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack
     CHECK(game::recomp::load32(ret_slot - 8) == 0x0B0B0B0B);
     CHECK(game::recomp::load32(ret_slot - 12) == 0x05050505);
     CHECK(game::recomp::load32(ret_slot - 16) == 0x0D0D0D0D);
-    CHECK(game::recomp::load32(ret_slot - 20) == 0x0A0A0A0A);
+    CHECK(game::recomp::load32(ret_slot - 20) == 0);   // EAX's slot
     CHECK(game::recomp::load32(ret_slot - 24) == 0x0C0C0C0C);
-    CHECK(game::recomp::load32(ret_slot - 28) == 0x0E0E0E0E);
+    CHECK(game::recomp::load32(ret_slot - 28) == 0);   // EDX's slot
     CHECK(g_inner_esp == ret_slot - 28);
     CHECK(game::recomp::load32(ret_slot + 8) == 0x00012345);   // RET 8 moved it over the last argument
     CHECK(game::recomp::load32(ret_slot + 4) == 5);
@@ -147,6 +149,53 @@ TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack
     CHECK(cpu.ebp == 0x0B0B0B0B);
     CHECK(cpu.esi == 0x05050505);
     CHECK(cpu.edi == 0x0D0D0D0D);
+}
+
+namespace {
+// The registers a guest routine starts with (a whole native Cpu function in place of add_args' translation): cdecl
+// uint32_t(uint32_t x), returning x.
+struct EntryRegisters {
+    uint32_t eax, ecx, edx, ebx, esi, edi, ebp;
+};
+EntryRegisters g_entry{};
+void records_entry_registers(game::recomp::Cpu& c) {
+    g_entry = EntryRegisters{c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp};
+    c.ebx = c.esi = c.edi = c.ebp = 0x5A5A5A5A;   // a callee that broke the convention: the caller's come back anyway
+    c.eax = game::recomp::load32(c.esp + 4);
+    c.esp += 4;   // RET
+}
+}  // namespace
+
+TEST_CASE("host code calls guest code with EAX the routine's address and the others 0, as the hybrid host (M14-D10)") {
+    // libs/xkrnl/src/x86/stack_switch.cpp, xkrnl_call_on_guest_stack: the hybrid host calls through EAX and clears the
+    // other registers, so neither host's own values (there the switch's state, frame and argument array, host
+    // addresses that differ between builds and runs) reach the guest stack through the routine's pushes or a guest
+    // entry's save area. The caller's EBX, ESI, EDI and EBP come back when the routine returns.
+    FixtureTranslation f;
+    REQUIRE(native::override_with_function(kAddArgs, &records_entry_registers));
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    cpu.eax = 0x0A0A0A0A;
+    cpu.ecx = 0x0C0C0C0C;
+    cpu.edx = 0x0E0E0E0E;
+    cpu.ebx = 0x0B0B0B0B;
+    cpu.esi = 0x05050505;
+    cpu.edi = 0x0D0D0D0D;
+    cpu.ebp = 0x0F0F0F0F;
+    const uint32_t args[1] = {9};
+    CHECK(call_routine(kAddArgs, args, 1) == 9);
+    CHECK(g_entry.eax == kAddArgs);
+    CHECK(g_entry.ecx == 0);
+    CHECK(g_entry.edx == 0);
+    CHECK(g_entry.ebx == 0);
+    CHECK(g_entry.esi == 0);
+    CHECK(g_entry.edi == 0);
+    CHECK(g_entry.ebp == 0);
+    CHECK(cpu.esp == esp);
+    CHECK(cpu.ebx == 0x0B0B0B0B);
+    CHECK(cpu.esi == 0x05050505);
+    CHECK(cpu.edi == 0x0D0D0D0D);
+    CHECK(cpu.ebp == 0x0F0F0F0F);
 }
 
 namespace {
@@ -219,16 +268,13 @@ uint32_t portable_scale(uint32_t* self, uint32_t a, uint32_t b) {
     *self = a * b;
     return a + b;
 }
-}  // namespace
 
-TEST_CASE("a game override leaves the guest stack and registers as the hybrid host's entry for it does (M14-D10)") {
+// A call of kAddArgs, overridden by portable_scale, from translated code: what it must leave.
+void check_game_override_call(FixtureTranslation& f) {
     // host/patch/register_keeper.cpp keeps ECX and EDX (and EAX when the result is not there) below the return address,
     // copies the stack arguments below them and CALLs the row through the stack switch, which leaves its own residue
     // below that call's return address (xkrnl_guest_entry_common); the keeper zeroes that return address where the
     // switch left it, drops the copies, puts the registers back and returns as the original's RET 8 would.
-    FixtureTranslation f;
-    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
-                                           portable_call_shape<&portable_scale, CallConv::Thiscall>()));
     auto& self = f.block.object<uint32_t>(0);
     game::recomp::Cpu& cpu = native::thread_cpu();
     const uint32_t esp = cpu.esp;
@@ -255,7 +301,8 @@ TEST_CASE("a game override leaves the guest stack and registers as the hybrid ho
         0, 7,                         // e-12, e-16: the argument copies; the last one where the switch put the return
         0,                            // e-20: the keeper's CALL's return address, zeroed
         0,                            // e-24: the switch's target slot, zeroed
-        0x0B0B0B0B, 0x05050505, 0x0D0D0D0D, 0x0A0A0A0A, this_address, 0x0E0E0E0E,   // e-28...e-48: the switch's save area
+        0x0B0B0B0B, 0x05050505, 0x0D0D0D0D, 0, this_address, 0,   // e-28...e-48: the switch's save area, EAX and
+                                                                // EDX written over with 0
     };
     for (uint32_t i = 0; i < 12; ++i) {
         INFO("e - ", 4 * (i + 1));
@@ -266,13 +313,58 @@ TEST_CASE("a game override leaves the guest stack and registers as the hybrid ho
     CHECK(game::recomp::load32(e + 4) == 7);
     CHECK(game::recomp::load32(e + 8) == 3);
 }
+}  // namespace
+
+TEST_CASE("a game override leaves the guest stack and registers as the hybrid host's entry for it does (M14-D10)") {
+    FixtureTranslation f;
+    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_scale, CallConv::Thiscall>(),
+                                           portable_call_shape<&portable_scale, CallConv::Thiscall>()));
+    check_game_override_call(f);
+}
+
+TEST_CASE("a game override's compile-time bridge runs from its slot and leaves what the generic bridge leaves") {
+    // boot.cpp installs every selected row with its compile-time bridge (typed_game_row.h, game_overrides.cpp): the
+    // slot runs it directly, and game_row_matches still knows the row by its adapter and shape (M16-D16's checks).
+    FixtureTranslation f;
+    const auto entry = portable_adapter<&portable_scale, CallConv::Thiscall>();
+    const auto shape = portable_call_shape<&portable_scale, CallConv::Thiscall>();
+    const game::recomp::Function bridge = &native::run_typed_game_row<&portable_scale, CallConv::Thiscall>;
+    REQUIRE(native::override_with_game_row(kAddArgs, entry, shape, bridge));
+    CHECK(game::recomp::find_function(kAddArgs) == bridge);
+    CHECK(native::game_row_matches(kAddArgs, entry, shape));
+    xkrnl::CallShape other = shape;
+    other.callee_pops = false;
+    CHECK_FALSE(native::game_row_matches(kAddArgs, entry, other));
+    check_game_override_call(f);
+    native::clear_overrides();
+    CHECK(game::recomp::find_function(kAddArgs) != bridge);   // the translation again
+    CHECK_FALSE(native::game_row_matches(kAddArgs, entry, shape));
+}
+
+TEST_CASE("an override list's row takes its adapter, call shape and compile-time bridge from one function") {
+    // game_overrides.cpp's JSRF_ROW names the function and convention once, through make_game_override, so a row's
+    // slot cannot run a bridge for another function or convention than the adapter and shape game_row_matches knows.
+    const native::GameOverride r =
+        native::make_game_override<&portable_scale, CallConv::Thiscall>(kAddArgs, "portable_scale", "5589E5");
+    constexpr xkrnl::CallShape shape = portable_call_shape<&portable_scale, CallConv::Thiscall>();
+    CHECK(r.address == kAddArgs);
+    CHECK(std::string(r.name) == "portable_scale");
+    CHECK(std::string(r.bytes) == "5589E5");
+    CHECK(r.entry == portable_adapter<&portable_scale, CallConv::Thiscall>());
+    CHECK(r.shape.stack_bytes == shape.stack_bytes);
+    CHECK(r.shape.callee_pops == shape.callee_pops);
+    CHECK(r.shape.result_in_eax == shape.result_in_eax);
+    CHECK(r.shape.result_in_edx == shape.result_in_edx);
+    CHECK(r.bridge == &native::run_typed_game_row<&portable_scale, CallConv::Thiscall>);
+}
 
 TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
     const std::vector<native::GameOverride>& rows = native::game_overrides();
-    CHECK(rows.size() == 318);   // every area's list (game/overrides/), the hybrid host's real rows
+    CHECK(rows.size() == 328);   // every area's list (game/overrides/), the hybrid host's real rows
     for (const native::GameOverride& r : rows) {
         INFO(r.name);
         CHECK(r.entry != nullptr);
+        CHECK(r.bridge != nullptr);   // its compile-time bridge (typed_game_row.h), which boot.cpp installs
         CHECK(std::strlen(r.bytes) >= 10);   // at least the 5 bytes a JMP covers
     }
     CHECK(std::string(rows.front().name) == "rng_seed");
