@@ -85,12 +85,13 @@ DWORD vertex_record_address(DWORD handle) {
     return handle & ~kVertexShaderTag;
 }
 
-// Frees a vertex shader's record and drops its host state.
-void delete_vertex_shader(DWORD handle) {
+// Frees a vertex shader's record and takes its host state out of the table; the caller retires or destroys it.
+std::unique_ptr<VertexShaderState> delete_vertex_shader(DWORD handle) {
     const DWORD record = vertex_record_address(handle);
-    g_vertex_states.remove(record);
+    std::unique_ptr<VertexShaderState> state = g_vertex_states.remove(record);
     g_gpu_vertex_program_failures.erase(handle);
     detail::pool_free(guest_ptr<VertexShaderRecord>(record));
+    return state;
 }
 
 // The XVS program length in dwords: the header, then its instructions of 4 dwords each. The instruction count is
@@ -183,6 +184,7 @@ PixelShaderRecord* pixel_shader(DWORD handle) {
 }
 
 void forget_shaders() {
+    // Teardown, after the recorder has run every packet (destroy_device): the states are destroyed here.
     for (DWORD handle : g_vertex_handles) delete_vertex_shader(handle);
     for (DWORD handle : g_pixel_handles) pool_free(guest_ptr<PixelShaderRecord>(handle));
     g_vertex_handles.clear();
@@ -262,7 +264,11 @@ HRESULT XBOXAPI D3DDevice_CreateVertexShader(GuestPtr<const DWORD> declaration, 
 void XBOXAPI D3DDevice_DeleteVertexShader(DWORD Handle) {
     if (detail::vertex_shader(Handle)) {
         detail::g_vertex_handles.erase(Handle);
-        detail::delete_vertex_shader(Handle);
+        // Spec M18-D4.4: a packet the back has not run yet may name the shader's state, so the state is retired
+        // through the recorder, after every such packet, instead of destroyed now.
+        detail::RetirePacket retire;
+        retire.state = detail::delete_vertex_shader(Handle);
+        detail::device().recorder.send(std::move(retire));
     }
 }
 

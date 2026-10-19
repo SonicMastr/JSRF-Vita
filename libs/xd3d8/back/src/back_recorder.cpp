@@ -103,6 +103,11 @@ void BackRecorder::run(DeviceParamsPacket& p) {
     state_.multisample_type = p.multisample_type;
 }
 
+void BackRecorder::run(RetirePacket& p) {
+    if (messages_) messages_->post_retire(std::move(p.state));
+    else p.state.reset();
+}
+
 namespace {
 
 // Runs the body of `header` as a P on `back`, then destroys it.
@@ -136,6 +141,7 @@ void BackRecorder::execute(const PacketHeader& header) {
         case PacketType::Draw: run_body<DrawPacket>(*this, header); return;
         case PacketType::Immediate: run_body<ImmediatePacket>(*this, header); return;
         case PacketType::ViewportConstants: run_body<ViewportConstantsPacket>(*this, header); return;
+        case PacketType::Retire: run_body<RetirePacket>(*this, header); return;
         default: break;
     }
     log_.warn_once("BackRecorder::execute", header.type, "a packet type the back does not run; ignored");

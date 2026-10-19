@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "xd3d8_back/back_log.h"
+#include "xd3d8_back/back_messages.h"
 #include "xd3d8_back/back_state.h"
 #include "xd3d8_back/indexed_vertices.h"
 #include "xd3d8_back/packet_ring.h"
@@ -68,6 +69,11 @@ public:
     void run(ImmediatePacket& p);
     // A vertex-program draw the front refused after the viewport registers: they are written as today's code did.
     void run(ViewportConstantsPacket& p);
+    // A vertex shader DeleteVertexShader removed (spec M18-D4.4): every packet that named it ran before this one, so it
+    // is freed now when the back runs on the front's thread, or posted back to the front to free (set_messages).
+    void run(RetirePacket& p);
+    // `thread` mode: the back's messages to the front, through which retired shaders go back (null: freed at once).
+    void set_messages(BackMessages* messages) { messages_ = messages; }
 
     // ---- The device state production reads ----
     void run(TransformPacket& p);
@@ -122,6 +128,7 @@ private:
 
     FrameSink sink_;
     BackLog log_;
+    BackMessages* messages_ = nullptr;
     BackState state_;
     // The last snapshot's bytes, its generation and host inputs (SnapshotPacket), and the values computed from them.
     uint8_t snapshot_[kSnapshotBytes] = {};

@@ -443,7 +443,8 @@ up to date directly.
 
 **Files:**
 - Create: `libs/xd3d8/back/include/xd3d8_back/back_messages.h`, `libs/xd3d8/back/src/back_messages.cpp` (the once-set and the message ring)
-- Modify: `libs/xd3d8/src/shaders.cpp` (`DeleteVertexShader` moves the state out of `g_vertex_states` into a retire packet), `libs/xd3d8/back/src/back_recorder.cpp` (a retire packet: free at once on the front's thread, or post it back), `libs/xd3d8/src/recorder.cpp` (the front empties the ring at each Swap and each wait: `warn_once`, `xkrnl::log`, frees)
+- Modify: `libs/xd3d8/src/shaders.cpp` (`DeleteVertexShader` moves the state out of `g_vertex_states` into a retire packet), `libs/xd3d8/back/src/back_recorder.cpp` (a retire packet: free at once on the front's thread, or post it back through `BackRecorder::set_messages`), `libs/xd3d8/src/recorder.cpp` (the front empties the ring at each Swap and each wait: `warn_once`, `xkrnl::log`, frees)
+- Ruling (T2.6): the back posts only from its own thread, so the recorder owns a `BackMessages`, sets it on the back and empties it at each Swap and wait from T4.1 on. In `inline` and `deferred` mode the back runs on the front's thread: it logs through `xkrnl` directly and frees a retired state when its packet runs (`set_messages` unset), so T2.6 adds the class, its tests and the retire path, and no drain point yet.
 - Test: `tests/xd3d8/test_back_messages.cpp` (new), `tests/xd3d8/test_shaders.cpp`
 
 **Interfaces:**

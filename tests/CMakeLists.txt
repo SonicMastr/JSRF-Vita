@@ -264,7 +264,7 @@ target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_comm
   host_common/test_phase_timers.cpp xd3d8/test_discard.cpp xkrnl/test_latency.cpp host_common/test_audio_stats.cpp
   host_common/test_scene_signature.cpp xd3d8/test_draw_totals.cpp host_common/test_frame_digest.cpp
   xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packet_ring.cpp xd3d8/test_packets.cpp
-  xd3d8/test_draw_plan.cpp)
+  xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
 
