@@ -177,6 +177,48 @@ int XBOXAPI host_calls_guest_regs(int) {
     return 0;
 }
 
+// The registers guest code starts with when host code calls it (spec M14-D10): EAX the routine's own address, ECX and
+// EDX as call_guest_regs passes them (0 for call_guest), and EBX, ESI, EDI and EBP 0. A routine that pushes a
+// callee-saved register, or calls a host function whose guest-entry save area keeps EBP, ESI, EDI, EAX, ECX and EDX,
+// leaves them on the guest stack, where the game may read them back as stale stack (save_game.txt's frame 5033 copied
+// such a word into the heap); the native host starts the routine with the same values.
+struct EntryRegisters {
+    uint32_t eax = 0xFFFFFFFF, ecx = 0xFFFFFFFF, edx = 0xFFFFFFFF, ebx = 0xFFFFFFFF, esi = 0xFFFFFFFF,
+             edi = 0xFFFFFFFF, ebp = 0xFFFFFFFF;
+};
+EntryRegisters g_entry;   // written by guest_records_entry_registers
+EntryRegisters g_by_call_guest, g_by_call_guest_regs;
+uint32_t g_recorder_result = 0, g_recorder_regs_result = 0;
+
+// stdcall uint32_t(uint32_t x): records the registers it starts with and returns x (RET 4). Naked, so no prologue runs
+// first; the parameter has no name because a naked function reads it through ESP.
+__declspec(naked) uint32_t XBOXAPI guest_records_entry_registers(uint32_t) {
+    __asm {
+        mov g_entry.eax, eax
+        mov g_entry.ecx, ecx
+        mov g_entry.edx, edx
+        mov g_entry.ebx, ebx
+        mov g_entry.esi, esi
+        mov g_entry.edi, edi
+        mov g_entry.ebp, ebp
+        mov eax, [esp+4]
+        ret 4
+    }
+}
+
+int XBOXAPI host_calls_recorder(int x) {
+    const uint32_t args[1] = {uint32_t(x)};
+    g_recorder_result = call_guest(reinterpret_cast<const void*>(&guest_records_entry_registers), args, 1);
+    g_by_call_guest = g_entry;
+    GuestRegs in;
+    in.ecx = 0x0C0C0C0C;
+    in.edx = 0x0E0E0E0E;
+    g_recorder_regs_result =
+        call_guest_regs(reinterpret_cast<const void*>(&guest_records_entry_registers), args, 1, in).eax;
+    g_by_call_guest_regs = g_entry;
+    return x;
+}
+
 // The stubs, made on the main thread before the guest threads start.
 struct Stubs {
     int(XBOXAPI* sum3)(int, int, int);
@@ -189,6 +231,7 @@ struct Stubs {
     int(XBOXAPI* calls_stub)(int);
     int(XBOXAPI* regs)(int);
     int(XBOXAPI* sse_flags)(int);
+    int(XBOXAPI* recorder)(int);
 };
 Stubs g_stubs{};
 
@@ -197,7 +240,7 @@ void make_stubs() {
     g_stubs = {stub_for(&host_sum3),  stub_for(&host_cdecl5),           stub_for(&host_fast3),
                stub_for(&host_u64),   stub_for(&host_throws_and_catches), stub_for(&host_outer),
                stub_for(&PsTerminateSystemThread), stub_for(&host_calls_stub), stub_for(&host_calls_guest_regs),
-               stub_for(&host_raises_sse_flags)};
+               stub_for(&host_raises_sse_flags), stub_for(&host_calls_recorder)};
     g_sum_stub = g_stubs.sum3;
 }
 
@@ -248,6 +291,7 @@ struct Results {
     bool registers_survive = false;
     bool regs_guest_side = false;
     bool mxcsr_kept = false;
+    int recorder = 0;
     uintptr_t block = 0;   // the stack block's offset in the arena
 };
 Results g_results;
@@ -298,6 +342,7 @@ void XBOXAPI root(PVOID) {
     _mm_setcsr(mxcsr);
     g_stubs.sse_flags(0);
     r.mxcsr_kept = _mm_getcsr() == mxcsr;
+    r.recorder = g_stubs.recorder(9);
 }
 
 // ---- With no guest code range, call_guest runs a function where it is called: the thread routine stays on the host
@@ -413,6 +458,28 @@ TEST_CASE("stack switch: call_guest_regs passes ECX/EDX and returns EAX, EDX and
     CHECK(g_regs.half == 3.5);
     CHECK(g_regs.u64_eax == 0x44332211u);
     CHECK(g_regs.u64_edx == 0x88776655u);
+}
+
+TEST_CASE("stack switch: guest code host code calls starts with fixed registers, no host address (spec M14-D10)") {
+    g_by_call_guest = EntryRegisters{};
+    g_by_call_guest_regs = EntryRegisters{};
+    const Results r = run_root();
+    CHECK(r.recorder == 9);
+    CHECK(g_recorder_result == 9u);
+    CHECK(g_recorder_regs_result == 9u);
+    const uint32_t routine = uint32_t(reinterpret_cast<uintptr_t>(&guest_records_entry_registers));
+    for (const EntryRegisters* seen : {&g_by_call_guest, &g_by_call_guest_regs}) {
+        const bool regs = seen == &g_by_call_guest_regs;
+        CAPTURE(regs);
+        CHECK(seen->eax == routine);
+        CHECK(seen->ecx == (regs ? 0x0C0C0C0Cu : 0u));
+        CHECK(seen->edx == (regs ? 0x0E0E0E0Eu : 0u));
+        CHECK(seen->ebx == 0u);
+        CHECK(seen->esi == 0u);
+        CHECK(seen->edi == 0u);
+        CHECK(seen->ebp == 0u);
+    }
+    CHECK(r.registers_survive);   // and the guest code that made the host call gets its own back
 }
 
 TEST_CASE("stack switch: call_guest runs a function outside the guest code range where it is called") {

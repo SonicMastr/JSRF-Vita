@@ -151,6 +151,53 @@ TEST_CASE("a host call leaves the guest stack and ECX as the hybrid host's stack
 }
 
 namespace {
+// The registers a guest routine starts with (a whole native Cpu function in place of add_args' translation): cdecl
+// uint32_t(uint32_t x), returning x.
+struct EntryRegisters {
+    uint32_t eax, ecx, edx, ebx, esi, edi, ebp;
+};
+EntryRegisters g_entry{};
+void records_entry_registers(game::recomp::Cpu& c) {
+    g_entry = EntryRegisters{c.eax, c.ecx, c.edx, c.ebx, c.esi, c.edi, c.ebp};
+    c.ebx = c.esi = c.edi = c.ebp = 0x5A5A5A5A;   // a callee that broke the convention: the caller's come back anyway
+    c.eax = game::recomp::load32(c.esp + 4);
+    c.esp += 4;   // RET
+}
+}  // namespace
+
+TEST_CASE("host code calls guest code with EAX the routine's address and the others 0, as the hybrid host (M14-D10)") {
+    // libs/xkrnl/src/x86/stack_switch.cpp, xkrnl_call_on_guest_stack: the hybrid host calls through EAX and clears the
+    // other registers, so neither host's own values (there the switch's state, frame and argument array, host
+    // addresses that differ between builds and runs) reach the guest stack through the routine's pushes or a guest
+    // entry's save area. The caller's EBX, ESI, EDI and EBP come back when the routine returns.
+    FixtureTranslation f;
+    REQUIRE(native::override_with_function(kAddArgs, &records_entry_registers));
+    game::recomp::Cpu& cpu = native::thread_cpu();
+    const uint32_t esp = cpu.esp;
+    cpu.eax = 0x0A0A0A0A;
+    cpu.ecx = 0x0C0C0C0C;
+    cpu.edx = 0x0E0E0E0E;
+    cpu.ebx = 0x0B0B0B0B;
+    cpu.esi = 0x05050505;
+    cpu.edi = 0x0D0D0D0D;
+    cpu.ebp = 0x0F0F0F0F;
+    const uint32_t args[1] = {9};
+    CHECK(call_routine(kAddArgs, args, 1) == 9);
+    CHECK(g_entry.eax == kAddArgs);
+    CHECK(g_entry.ecx == 0);
+    CHECK(g_entry.edx == 0);
+    CHECK(g_entry.ebx == 0);
+    CHECK(g_entry.esi == 0);
+    CHECK(g_entry.edi == 0);
+    CHECK(g_entry.ebp == 0);
+    CHECK(cpu.esp == esp);
+    CHECK(cpu.ebx == 0x0B0B0B0B);
+    CHECK(cpu.esi == 0x05050505);
+    CHECK(cpu.edi == 0x0D0D0D0D);
+    CHECK(cpu.ebp == 0x0F0F0F0F);
+}
+
+namespace {
 uint32_t XCDECL host_multiply(uint32_t a, uint32_t b) {
     return a * b;
 }

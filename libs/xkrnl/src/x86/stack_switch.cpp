@@ -151,12 +151,18 @@ extern "C" __declspec(naked) void xkrnl_guest_entry_common() {
 }
 
 // call_guest's switch: runs fn(args...) with ESP at `guest_sp` (below the guest frames in use), and records the host
-// ESP in host_sp first, so a guest->host entry made by fn continues below this function's frame. EBP is callee-saved
-// in every convention the guest uses, so it carries the host frame across the call, and ESP is reset from it
-// afterwards: that makes the routine right for stdcall and cdecl callees alike.
+// ESP in host_sp first, so a guest->host entry made by fn continues below this function's frame. ESP is reset from the
+// host frame afterwards: that makes the routine right for stdcall and cdecl callees alike.
 // The CALL leaves this build's own return address on the guest stack, below the arguments, where the game may read it
 // later as stale stack; the routine writes xkrnl::kGuestCallReturnAddress over it when fn returns, the value the
 // native host pushes there, so runs on the two hosts leave the same bytes (spec M14-D10).
+// fn starts with fixed registers, the native host's too (host_native/runtime/guest_calls.cpp, spec M14-D10): EAX is
+// fn's own address, which the CALL goes through, and ECX, EDX, EBX, ESI, EDI and EBP are 0. Here they held the
+// switch's state, the host frame, the argument array and host_sp, host addresses that differ between builds and between
+// runs; fn's pushes, and a guest->host entry's save area (EBP, ESI, EDI, EAX, ECX, EDX), left them on the guest stack,
+// and save_game.txt's save copied one such stale word into the heap at frame 5033. So the host frame waits at host_sp
+// (the first dword a nested entry leaves alone: its frame ends 12 bytes below) and the state is read back from the
+// thread's TLS slot, as xkrnl_guest_entry_common reads it.
 // Naked: the parameters are read through EBP, so they have no names (an unused name would warn).
 static_assert(xkrnl::kGuestCallReturnAddress == 0xFFFEFFF0u, "xkrnl_call_on_guest_stack writes this value");
 extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_guest_stack(xkrnl::detail::StackSwitchState* /*s*/,
@@ -186,8 +192,19 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_guest_stack(xkrnl::d
         push dword ptr [esi+ecx*4]
         jmp push_args
     call_fn:
-        call dword ptr [ebp+12]
-        mov ecx, [ebp+20]                ; count; EBX (the state) survived the callee
+        mov [eax], ebp                   ; EAX is host_sp: the host frame waits there
+        mov eax, [ebp+12]                ; fn
+        xor edx, edx                     ; ECX is 0 already, the argument loop's end
+        xor ebx, ebx
+        xor esi, esi
+        xor edi, edi
+        xor ebp, ebp
+        call eax
+        mov ecx, g_xkrnl_switch_tls_offset
+        mov ebx, fs:[ecx]                ; the state, from the thread's TLS slot
+        mov ecx, [ebx]                   ; host_sp, as nested entries put it back
+        mov ebp, [ecx]                   ; the host frame
+        mov ecx, [ebp+20]                ; count
         shl ecx, 2
         mov esi, [ebx+4]                 ; guest_sp, as nested entries put it back
         sub esi, ecx
@@ -232,7 +249,8 @@ extern "C" __declspec(naked) uint32_t __cdecl xkrnl_call_on_current_stack(const 
 // ECX and EDX are loaded last, just before the call, because the argument loop uses ECX. After the call EAX, EDX
 // and (when float_return) ST0 are stored back through `regs`, reloaded from the frame because ESI and EDI may
 // already hold other things. The guest-stack path then writes xkrnl::kGuestCallReturnAddress over the return address
-// its CALL left, as xkrnl_call_on_guest_stack does (spec M14-D10).
+// its CALL left, and starts fn with EAX its own address and EBX, ESI, EDI and EBP 0, as xkrnl_call_on_guest_stack
+// does (spec M14-D10).
 static_assert(offsetof(xkrnl::GuestRegs, eax) == 0 && offsetof(xkrnl::GuestRegs, ecx) == 4 &&
                   offsetof(xkrnl::GuestRegs, edx) == 8 && offsetof(xkrnl::GuestRegs, float_return) == 12 &&
                   offsetof(xkrnl::GuestRegs, st0) == 16,
@@ -267,10 +285,20 @@ extern "C" __declspec(naked) void __cdecl xkrnl_call_regs_on_guest_stack(xkrnl::
         push dword ptr [esi+ecx*4]
         jmp push_args
     call_fn:
+        mov [eax], ebp                   ; EAX is host_sp: the host frame waits there
         mov eax, [ebp+24]                ; regs
         mov ecx, [eax+4]
         mov edx, [eax+8]
-        call dword ptr [ebp+12]
+        mov eax, [ebp+12]                ; fn
+        xor ebx, ebx
+        xor esi, esi
+        xor edi, edi
+        xor ebp, ebp
+        call eax
+        mov ecx, g_xkrnl_switch_tls_offset   ; EAX, EDX and ST0 hold the result; ECX is free
+        mov ebx, fs:[ecx]                ; the state, from the thread's TLS slot
+        mov ecx, [ebx]                   ; host_sp, as nested entries put it back
+        mov ebp, [ecx]                   ; the host frame
         mov esi, [ebp+24]
         mov [esi], eax
         mov [esi+8], edx

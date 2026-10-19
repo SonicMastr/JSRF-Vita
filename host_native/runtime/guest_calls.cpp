@@ -183,9 +183,21 @@ uint32_t call_guest(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) {
     }
     c.esp -= 4;
     game::recomp::store32(c.esp, kHostReturnAddress);
+    // The routine starts with the registers the hybrid host's switch gives it (libs/xkrnl/src/x86/stack_switch.cpp,
+    // xkrnl_call_on_guest_stack; spec M14-D10): EAX its own address and the others 0, not the translated caller's
+    // values, which the routine's pushes and a guest entry's save area would leave on the guest stack where the
+    // hybrid host leaves 0s. The caller's EBX, ESI, EDI and EBP come back afterwards, as on the hybrid host, where the
+    // host function between keeps the guest's.
+    const uint32_t ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
+    c.eax = fn;
+    c.ecx = c.edx = c.ebx = c.esi = c.edi = c.ebp = 0;
     game::recomp::call_indirect(c, fn);
     // A stdcall callee popped its arguments and a cdecl one left them; either way the caller's ESP comes back.
     c.esp = esp;
+    c.ebx = ebx;
+    c.esi = esi;
+    c.edi = edi;
+    c.ebp = ebp;
     return c.eax;
 }
 
