@@ -33,9 +33,12 @@ bool set_up_measurements(const Options& o, std::string& err) {
                                      : o.d3d_recorder == D3dRecorder::Thread ? xd3d8::RecorderMode::Thread
                                                                              : xd3d8::RecorderMode::Inline;
     xd3d8::set_recorder_mode(mode, size_t(ring_kib) * 1024);
+    // Spec M18-D4.2: the front's copy of the views in deferred and thread mode.
+    xd3d8::set_capture_copy(o.d3d_copy == D3dCopy::Plain ? xd3d8::CaptureCopy::Plain : xd3d8::CaptureCopy::Prefetch);
+    const char* const copy_name = o.d3d_copy == D3dCopy::Plain ? "plain" : "prefetch";
     if (mode == xd3d8::RecorderMode::Deferred)
-        log::write(log::Level::Info, "d3d recorder: deferred, ring %u KiB: frame N's packets run during Swap N+1 "
-                                     "(--d3d-recorder deferred, spec M18-D4.5)", ring_kib);
+        log::write(log::Level::Info, "d3d recorder: deferred, ring %u KiB, copy %s: frame N's packets run during Swap "
+                                     "N+1 (--d3d-recorder deferred, spec M18-D4.5)", ring_kib, copy_name);
     if (mode == xd3d8::RecorderMode::Thread) {
         // Spec M18-D4.5, D4.6, D5: the recorder at the layout's lowest priority, 128 while boosted, spinning before it
         // sleeps only under --thread-layout m18, where nothing else runs at its priority.
@@ -44,9 +47,9 @@ bool set_up_measurements(const Options& o, std::string& err) {
         thread.boosted = recorder_boosted_placement(o.thread_layout);
         thread.may_spin = o.thread_layout == ThreadLayout::M18;
         xd3d8::set_recorder_thread(thread);
-        log::write(log::Level::Info, "d3d recorder: thread, ring %u KiB, priority %d (%d boosted)%s "
+        log::write(log::Level::Info, "d3d recorder: thread, ring %u KiB, copy %s, priority %d (%d boosted)%s "
                                      "(--d3d-recorder thread, spec M18-D4.5)",
-                   ring_kib, thread.placement.vita_priority, thread.boosted.vita_priority,
+                   ring_kib, copy_name, thread.placement.vita_priority, thread.boosted.vita_priority,
                    thread.may_spin ? ", idle spin 50 us" : "");
     }
     xd3d8::set_discard_recording(o.d3d_discard);

@@ -11,6 +11,7 @@ add_library(xd3d8_back STATIC
   src/draw_state.cpp
   src/vertex_program.cpp
   src/packet_ring.cpp
+  src/capture_copy.cpp
   src/handshake.cpp
   src/priority_boost.cpp
   src/back_memory.cpp

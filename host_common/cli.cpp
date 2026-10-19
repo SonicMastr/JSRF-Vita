@@ -177,7 +177,7 @@ const char* const kUsage =
     "            [--thread-census <first>-<last>|t<first>-<last>[,...] (PS Vita only)] [--game-phase-timers (normal mode)]\n"
     "            [--d3d-discard (timing runs only)] [--scene-windows <first>-<last>|t<first>-<last>[,...]]\n"
     "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred|thread (deferred needs --deterministic)]\n"
-    "            [--d3d-ring <KiB> (a power of two from 64 to 16384)]\n"
+    "            [--d3d-ring <KiB> (a power of two from 64 to 16384)] [--d3d-copy prefetch|plain]\n"
     "            [--thread-layout default|m18 (PS Vita only; m18 by default) [--game-cpu 0|1 (with m18; 1 by default)]]\n"
     "       jsrf --check-layout\n";
 
@@ -456,6 +456,19 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 return std::nullopt;
             }
             o.d3d_ring_kib = kib;
+            continue;
+        }
+        if (a == "--d3d-copy") {
+            // Spec M18-D4.2: the front's copy of a packet's views, prefetching or memcpy (the device's comparison).
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "prefetch") {
+                o.d3d_copy = D3dCopy::Prefetch;
+            } else if (value == "plain") {
+                o.d3d_copy = D3dCopy::Plain;
+            } else {
+                err = "--d3d-copy needs prefetch or plain";
+                return std::nullopt;
+            }
             continue;
         }
         if (a == "--gpu-vertices") { o.gpu_vertices = true; continue; }

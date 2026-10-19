@@ -239,6 +239,31 @@ TEST_CASE("M18-D10: --d3d-ring takes a power of two from 64 to 16384 KiB") {
     }
 }
 
+TEST_CASE("M18-D4.2: --d3d-copy takes prefetch or plain, prefetch by default, also from jsrf.cfg") {
+    std::string err;
+    for (const bool vita : {false, true}) {
+        auto o = parse({"jsrf", "--xbe", "d.xbe"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_copy == host::D3dCopy::Prefetch);
+        o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-copy", "plain"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_copy == host::D3dCopy::Plain);
+        o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-copy", "prefetch"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_copy == host::D3dCopy::Prefetch);
+        for (const char* bad : {"memcpy", "", "PLAIN"}) {
+            CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-copy", bad}, vita, err));
+            CHECK(err == "--d3d-copy needs prefetch or plain");
+        }
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-copy"}, vita, err));
+        CHECK(err == "--d3d-copy needs prefetch or plain");
+    }
+    const ConfigFile cfg("--xbe d.xbe\n--d3d-copy plain\n");
+    const auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->d3d_copy == host::D3dCopy::Plain);
+}
+
 TEST_CASE("M18-D5: --thread-layout takes default or m18 on the PS Vita and is refused on a PC build") {
     std::string err;
     auto o = parse({"jsrf", "--xbe", "d.xbe", "--thread-layout", "m18"}, true, err);

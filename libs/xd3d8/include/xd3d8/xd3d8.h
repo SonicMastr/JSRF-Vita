@@ -5,6 +5,7 @@
 #include <rhi/rhi.h>
 #include <xkrnl/callconv.h>
 #include <xkrnl/xdk_replacement.h>
+#include <xd3d8_back/capture_copy.h>
 #include <xmem/guest.h>
 #include <xplat/xplat.h>
 
@@ -71,6 +72,10 @@ struct RecorderThreadConfig {
 };
 // Set before CreateDevice, which starts the thread in Thread mode.
 void set_recorder_thread(const RecorderThreadConfig& config);
+// Spec M18-D4.2 (--d3d-copy): how the front copies a packet's views into the ring in Deferred and Thread mode
+// (xd3d8_back/capture_copy.h): CaptureCopy::Prefetch, the default, or CaptureCopy::Plain (memcpy). Set before
+// CreateDevice, which applies it.
+void set_capture_copy(CaptureCopy copy);
 // Spec M18-D4.1: what each replacement row does, checked by driving every row (tests/xd3d8/test_row_classes.cpp).
 //   FrontOnly:      front state only; no path through the call sends a packet.
 //   FrontAndPacket: front state, and on some path one or more packets for the back.

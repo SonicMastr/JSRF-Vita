@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "xd3d8_back/capture_copy.h"
 #include "xd3d8_back/d3d_layouts.h"
 #include "xd3d8_back/packet_ring.h"
 #include "xd3d8_back/render_state_ids.h"
@@ -275,10 +276,11 @@ size_t staged_bytes(const P& packet) {
     return PacketRing::packet_bytes(sizeof(P), payload);
 }
 
-// Writes `packet` into the ring with its views staged: their bytes copied into its payload and the views pointed
-// there. False when it does not fit now (nothing is written). A packet that owns something is moved in.
+// Writes `packet` into the ring with its views staged: their bytes copied into its payload the way `copy` says
+// (capture_copy.h, --d3d-copy) and the views pointed there. False when it does not fit now (nothing is written). A packet
+// that owns something is moved in.
 template <typename P>
-bool stage_packet(PacketRing& ring, P&& packet) {
+bool stage_packet(PacketRing& ring, P&& packet, CaptureCopy copy = CaptureCopy::Prefetch) {
     using Body = std::decay_t<P>;
     size_t payload_bytes = 0;
     for_each_view(packet, [&payload_bytes](View& v) {
@@ -287,8 +289,8 @@ bool stage_packet(PacketRing& ring, P&& packet) {
     uint8_t* payload = nullptr;
     Body* body = ring.begin<Body>(uint16_t(Body::kType), payload_bytes, payload, std::forward<P>(packet));
     if (!body) return false;
-    for_each_view(*body, [&payload](View& v) {
-        if (v.size != 0) std::memcpy(payload, v.bytes, v.size);
+    for_each_view(*body, [&payload, copy](View& v) {
+        capture_copy(copy, payload, v.bytes, v.size);
         v.bytes = payload;
         payload += (size_t(v.size) + PacketRing::kPacketUnit - 1) / PacketRing::kPacketUnit * PacketRing::kPacketUnit;
     });

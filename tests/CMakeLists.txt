@@ -62,7 +62,7 @@ set(JSRF_PORTABLE_TESTS
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp
   xshader/test_glsl_vertex.cpp
   rhi/test_index_bounds.cpp
-  xd3d8/test_packet_ring.cpp xd3d8/test_handshake.cpp xd3d8/test_priority_boost.cpp)
+  xd3d8/test_packet_ring.cpp xd3d8/test_handshake.cpp xd3d8/test_priority_boost.cpp xd3d8/test_capture_copy.cpp)
 list(APPEND JSRF_PORTABLE_TESTS xshader/test_native_vertex.cpp xshader/generated_native.cpp)
 if(TARGET native_vertex_fixture_generator)
   add_test(NAME native_vertex_generation COMMAND ${CMAKE_COMMAND}

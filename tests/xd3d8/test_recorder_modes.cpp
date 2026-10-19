@@ -247,6 +247,18 @@ TEST_CASE("M18-D4.5: thread mode gives the same frame lists as inline mode, the 
     }
 }
 
+TEST_CASE("M18-D4.2: both capture copies (--d3d-copy prefetch and plain) give inline mode's frame lists") {
+    const auto inline_frames = frames_of(RecorderMode::Inline, 0, run_every_packet_type);
+    REQUIRE(inline_frames.size() == 4);
+    for (const CaptureCopy copy : {CaptureCopy::Plain, CaptureCopy::Prefetch}) {
+        INFO(int(copy));
+        set_capture_copy(copy);
+        CHECK(frames_of(RecorderMode::Deferred, 64u << 10, run_every_packet_type) == inline_frames);
+        CHECK(frames_of(RecorderMode::Thread, 64u << 10, run_every_packet_type) == inline_frames);
+    }
+    set_capture_copy(CaptureCopy::Prefetch);   // the default, for the tests after this one
+}
+
 TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and stop_recorder runs the rest") {
     ModeScope scope(RecorderMode::Deferred, 1u << 20);
     D3dFixture f;

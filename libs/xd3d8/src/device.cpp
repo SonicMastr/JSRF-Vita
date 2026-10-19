@@ -31,6 +31,7 @@ std::atomic<bool> g_front_known{false};
 RecorderMode g_recorder_mode = RecorderMode::Inline;
 size_t g_recorder_ring_bytes = 0;
 RecorderThreadConfig g_recorder_thread;
+CaptureCopy g_capture_copy = CaptureCopy::Prefetch;
 std::atomic<uint64_t> g_foreign_entries{0};
 
 namespace {
@@ -112,6 +113,10 @@ void set_recorder_thread(const RecorderThreadConfig& config) {
     detail::g_recorder_thread = config;
 }
 
+void set_capture_copy(CaptureCopy copy) {
+    detail::g_capture_copy = copy;
+}
+
 uint64_t foreign_entries() {
     return detail::g_foreign_entries.load(std::memory_order_relaxed);
 }
@@ -129,6 +134,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
     Device& d = detail::device_storage();   // not device(): it does not exist yet
     // Spec M18-D4.5: the recorder's mode, before the first packet; spec M18-D4.1: this is the front's thread.
     d.recorder.set_mode(detail::g_recorder_mode, detail::g_recorder_ring_bytes, detail::g_recorder_thread);
+    d.recorder.set_capture_copy(detail::g_capture_copy);
     uintptr_t low = 0, high = 0;
     if (xplat_thread_host_stack_range(&low, &high)) {
         detail::g_front_stack_low = low;

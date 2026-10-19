@@ -43,6 +43,9 @@ public:
     // `thread` starts the recorder thread with `thread_config`'s placement.
     void set_mode(RecorderMode mode, size_t ring_bytes, const RecorderThreadConfig& thread_config = {});
     RecorderMode mode() const { return mode_; }
+    // How staging copies the views (--d3d-copy; xd3d8_back/capture_copy.h). Any time on the front's thread.
+    void set_capture_copy(CaptureCopy copy) { copy_ = copy; }
+    CaptureCopy capture_copy_kind() const { return copy_; }
 
     // Hands one packet to the back. It is taken by reference: inline mode runs it where it is, and staging copies it
     // into the ring once (moving what it owns).
@@ -142,7 +145,7 @@ private:
             return;
         }
         // stage_packet moves the packet into the ring only when it fits, so a failed attempt leaves it whole.
-        if (stage_packet(*ring_, std::forward<P>(packet))) {
+        if (stage_packet(*ring_, std::forward<P>(packet), copy_)) {
             ring_->publish();
             return;
         }
@@ -154,10 +157,10 @@ private:
         ++counts_.room_waits;
         counts_.room_ns += now_ns() - start;
         for (;;) {
-            if (stage_packet(*ring_, std::forward<P>(packet))) break;
+            if (stage_packet(*ring_, std::forward<P>(packet), copy_)) break;
             if (!run_one()) {
                 // The ring is empty, and a packet within half of it fits an empty ring, padding included.
-                if (!stage_packet(*ring_, std::forward<P>(packet))) staging_failed();
+                if (!stage_packet(*ring_, std::forward<P>(packet), copy_)) staging_failed();
                 break;
             }
         }
@@ -190,16 +193,16 @@ private:
             back_.run(packet);
             return;
         }
-        if (!stage_packet(ring, std::forward<P>(packet))) {
+        if (!stage_packet(ring, std::forward<P>(packet), copy_)) {
             // Room (spec M18-D4.2): a quarter of the ring, or the packet's bytes if more.
             const uint64_t start = now_ns();
             wait_for_room(std::max(ring.capacity() / 4, bytes));
             ++counts_.room_waits;
             counts_.room_ns += now_ns() - start;
-            if (!stage_packet(ring, std::forward<P>(packet))) {
+            if (!stage_packet(ring, std::forward<P>(packet), copy_)) {
                 // The free bytes were split by the ring's end: once it is empty, a packet within half of it fits.
                 wait_until_empty();
-                if (!stage_packet(ring, std::forward<P>(packet))) staging_failed();
+                if (!stage_packet(ring, std::forward<P>(packet), copy_)) staging_failed();
             }
         }
         // Spec M18-D4.6's check points: every draw and Immediate packet and every Present (Swap), and the 32nd packet
@@ -225,6 +228,7 @@ private:
 
     BackRecorder& back_;
     RecorderMode mode_ = RecorderMode::Inline;
+    CaptureCopy copy_ = CaptureCopy::Prefetch;      // how staging copies the views (--d3d-copy)
     std::unique_ptr<PacketRing> ring_;              // deferred
     std::unique_ptr<RecorderThread> thread_;        // thread: the ring is its channel's
     uint32_t since_check_point_ = 0;

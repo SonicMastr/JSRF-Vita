@@ -43,6 +43,8 @@ struct RenderStall {
 
 // --d3d-recorder's three modes (xd3d8::RecorderMode, spec M18-D4.5).
 enum class D3dRecorder { Inline, Deferred, Thread };
+// --d3d-copy's two copies (xd3d8::CaptureCopy, spec M18-D4.2).
+enum class D3dCopy { Prefetch, Plain };
 
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
@@ -154,6 +156,10 @@ struct Options {
     // --d3d-ring <KiB>: the packet ring's size, a power of two from 64 to 16384; 0 when not given (the platform's
     // default: 256 on the PS Vita, 16384 elsewhere).
     uint32_t d3d_ring_kib = 0;
+    // --d3d-copy prefetch|plain (spec M18-D4.2): how the front copies a packet's views into the ring in `deferred` and
+    // `thread` mode: 64 bytes a step with a prefetch 256 bytes ahead of the source (NEON on the PS Vita; the default),
+    // or the C library's memcpy. The same bytes either way; desktops copy with memcpy for both.
+    D3dCopy d3d_copy = D3dCopy::Prefetch;
     // --thread-layout default|m18 (spec M18-D5, PS Vita only): where the threads run. `default` keeps every thread where
     // it was before M18; `m18` pins the game, render and timer/DPC threads and puts the rest in the common queue. The
     // parser makes `m18` the PS Vita's default (spec M18-D10, plan Task T3.8); a desktop keeps `default`.

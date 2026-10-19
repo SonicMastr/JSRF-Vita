@@ -27,6 +27,7 @@ add_subdirectory(game)
 find_package(Threads REQUIRED)
 add_library(xd3d8_sync STATIC
   libs/xd3d8/back/src/packet_ring.cpp
+  libs/xd3d8/back/src/capture_copy.cpp
   libs/xd3d8/back/src/handshake.cpp
   libs/xd3d8/back/src/priority_boost.cpp)
 target_include_directories(xd3d8_sync PUBLIC libs/xd3d8/back/include)
