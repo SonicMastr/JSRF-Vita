@@ -286,6 +286,39 @@ TEST_CASE("M18-D4.4: in deferred mode a deleted vertex shader's state lives unti
     }
 }
 
+TEST_CASE("M18-D4.6: the faults line counts heap allocations from the frame 600 the back produced, whatever its lag") {
+    // Spec M18-D0 rule 5 holds the back's heap allocations after frame 600 to 0. The back is a frame behind the front in
+    // deferred mode (and up to one in thread mode), so a baseline taken at the front's Swap 600 would count the
+    // fallbacks of the back's frames 599 and 600 as later ones. The back takes it when it produces frame 600.
+    ModeScope scope(RecorderMode::Deferred, 8u << 20);
+    D3dFixture f;
+    D3DPRESENT_PARAMETERS p = jsrf_present_parameters();
+    p.FullScreen_PresentationInterval = kPresentIntervalImmediate;   // no vblank wait: 600 frames at once
+    xmem::GuestAddr device = 0;
+    REQUIRE(Direct3D_CreateDevice(0, 1, 0, 0x40, g(&p), g(&device)) == kS_OK);
+    set_gpu_vertex_recording(true);
+    const DWORD shader = create_vs144_like_shader();
+    const ShaderVertex sv[3] = {{{0, 0, 0}, {0, 0, 1}, {0, 0}}, {{1, 0, 0}, {0, 0, 1}, {1, 0}},
+                                {{0, 1, 0}, {0, 0, 1}, {0, 1}}};
+    // More NV2A draws than either of the vertex pool's classes holds (320 and 1,216 slots), so a frame of them makes
+    // the back fall back to the heap.
+    auto heavy_frame = [&] {
+        D3DDevice_SetVertexShader(shader);
+        for (int i = 0; i < 1300; ++i) D3DDevice_DrawVerticesUP(4, 3, g_as<BYTE>(sv), sizeof(ShaderVertex));
+        D3DDevice_Swap(0);
+    };
+    for (int frame = 1; frame < 600; ++frame) D3DDevice_Swap(0);
+    const detail::Recorder& recorder = detail::device().recorder;
+    const uint64_t before = detail::vertex_draw_pool().stats().heap_fallbacks;
+    heavy_frame();        // frame 600; at its Swap the back produces frame 599
+    D3DDevice_Swap(0);    // frame 601; the back produces frame 600, its fallbacks among them
+    REQUIRE(detail::vertex_draw_pool().stats().heap_fallbacks > before);   // the premise
+    CHECK(recorder.pool_fallbacks_after_frame_600() == 0);
+    heavy_frame();        // frame 602, which the back produces at Swap 603
+    D3DDevice_Swap(0);
+    CHECK(recorder.pool_fallbacks_after_frame_600() > 0);
+}
+
 TEST_CASE("M18-D4.3: stop_recorder off the front's thread only logs: it runs no packet the front still produces") {
     // Both hosts call stop_recorder on the render thread at exit, while the game thread may still be producing (and, in
     // deferred mode, consuming) packets: a second consumer of the single-consumer ring would race. The front is found

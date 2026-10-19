@@ -106,6 +106,10 @@ public:
     // The most bytes the back's scratch has held (its vectors' capacity, which never shrinks), as of the last Present:
     // the `d3d recorder:` line's scratch peak. Any thread.
     size_t scratch_peak() const { return scratch_peak_.load(std::memory_order_relaxed); }
+    // Spec M18-D0 rule 5: the vertex pool's heap fallbacks since the back produced frame 600 (0 before it). The baseline
+    // is taken when the back runs frame 600's Present, so a back that lags the front (deferred mode runs frame N during
+    // Swap N+1; thread mode up to a frame behind) counts only its own frames after 600. Any thread.
+    uint64_t pool_fallbacks_after_frame_600() const;
 
 private:
     // The values a run of draws shares, computed from the snapshot on first use and forgotten with it: the pixel half's
@@ -141,6 +145,10 @@ private:
     SnapshotValues values_;
     Counts counts_;
     std::atomic<size_t> scratch_peak_{0};
+    // The pool's heap fallbacks when the back produced frame 600, published with past_600_ (a release store) for the
+    // faults line, which another thread may format.
+    std::atomic<uint64_t> pool_fallbacks_at_600_{0};
+    std::atomic<bool> past_600_{false};
     // Scratch, kept from draw to draw so production allocates only when a draw is larger than any before it: the
     // compaction of an indexed NV2A draw, the pre-transformed vertices, a converted primitive's indices.
     IndexedVertices compact_;

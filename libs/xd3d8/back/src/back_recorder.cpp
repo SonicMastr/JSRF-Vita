@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "xd3d8_back/vertex_program.h"
+
 namespace xd3d8::detail {
 
 void BackRecorder::run(OpenFramePacket& p) {
@@ -54,7 +56,13 @@ rhi::FrameList BackRecorder::finish() {
     return std::move(recording_);
 }
 
-void BackRecorder::run(PresentPacket&) {
+void BackRecorder::run(PresentPacket& p) {
+    // Spec M18-D0 rule 5: what this frame and those before it took from the heap is the baseline; frame 600's draws have
+    // all been produced by its Present.
+    if (p.frame_number == 600) {
+        pool_fallbacks_at_600_.store(vertex_draw_pool().stats().heap_fallbacks, std::memory_order_relaxed);
+        past_600_.store(true, std::memory_order_release);
+    }
     const size_t scratch =
         clip_.capacity() * sizeof(ClipVertex) + converted_.capacity() * sizeof(uint16_t) + compact_.bytes();
     if (scratch > scratch_peak_.load(std::memory_order_relaxed)) scratch_peak_.store(scratch, std::memory_order_relaxed);
@@ -62,6 +70,11 @@ void BackRecorder::run(PresentPacket&) {
     // Spec M18-D10: the digest is taken before the queue, which may drop the frame.
     if (sink_.finished) sink_.finished(sink_.ctx, frame);
     if (sink_.push) sink_.push(sink_.ctx, std::move(frame));
+}
+
+uint64_t BackRecorder::pool_fallbacks_after_frame_600() const {
+    if (!past_600_.load(std::memory_order_acquire)) return 0;
+    return vertex_draw_pool().stats().heap_fallbacks - pool_fallbacks_at_600_.load(std::memory_order_relaxed);
 }
 
 void BackRecorder::run(TextureCreatePacket& p) {

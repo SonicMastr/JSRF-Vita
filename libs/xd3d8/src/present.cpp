@@ -118,7 +118,6 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     detail::Device& d = detail::device();
     detail::end_frame();    // a Swap with nothing recorded still presents a frame
     ++d.frames_presented;   // the number ensure_frame() gave this frame's BeginFrame
-    d.recorder.frame_presented(d.frames_presented);
     // Spec M18-D0: the scene signature's totals, once a frame.
     uint64_t draws = 0;
     for (const uint64_t n : d.draws.by_kind) draws += n;

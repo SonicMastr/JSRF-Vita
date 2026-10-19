@@ -852,7 +852,9 @@ pinned) waiting on it.
   (`std::pmr::unsynchronized_pool_resource`).
 - **newlib's heap.** An allocation on the draw path that falls back to newlib's heap would take a lock every thread
   shares, so each kind is counted from the first frame: a pool miss, a scratch growth, a back-block miss. After frame
-  600 their sum must be 0 (D0 rule 5). A recording that outgrows its reservation (`rhi::FrameReservation`) grows as
+  600 their sum must be 0 (D0 rule 5). "After frame 600" is after the back produced frame 600: the back takes the
+  baseline when it runs frame 600's Present packet, so its lag behind the front (a frame in `deferred` mode, up to one
+  in `thread` mode) never moves its frames 599 and 600 past the baseline. A recording that outgrows its reservation (`rhi::FrameReservation`) grows as
   today, and the `rhi arena:` line counts it.
 - **The FrameQueue's lock** is a leaf (AGENTS); the back holds it only inside `acquire_frame` and `push`, boosted. At
   128 the recorder is still below every individual-queue thread, so the DPC thread (112, CPU2) can preempt it while it

@@ -59,17 +59,6 @@ void Recorder::after_present() {
     previous_present_end_ = ring_->produced();
 }
 
-void Recorder::frame_presented(uint64_t frames) {
-    if (frames != 600) return;
-    pool_fallbacks_at_600_.store(vertex_draw_pool().stats().heap_fallbacks, std::memory_order_relaxed);
-    reached_frame_600_.store(true, std::memory_order_release);
-}
-
-uint64_t Recorder::pool_fallbacks_after_frame_600() const {
-    if (!reached_frame_600_.load(std::memory_order_acquire)) return 0;
-    return vertex_draw_pool().stats().heap_fallbacks - pool_fallbacks_at_600_.load(std::memory_order_relaxed);
-}
-
 namespace {
 
 const char* mode_name(RecorderMode mode) {

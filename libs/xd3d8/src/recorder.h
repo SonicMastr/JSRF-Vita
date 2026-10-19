@@ -57,10 +57,8 @@ public:
     // PLANTED, tests only: deferred mode keeps snapshot packets' views on the live shadows (stage_packet_unstaged).
     void plant_unstaged_snapshots(bool on) { planted_unstaged_snapshots_ = on; }
 
-    // At every Swap, after the frame count moved: the pool's fallbacks at frame 600, from which the faults line counts.
-    void frame_presented(uint64_t frames);
-    // The vertex pool's heap fallbacks after frame 600 (0 before it). Any thread.
-    uint64_t pool_fallbacks_after_frame_600() const;
+    // The vertex pool's heap fallbacks after the back produced frame 600 (0 before it; BackRecorder). Any thread.
+    uint64_t pool_fallbacks_after_frame_600() const { return back_.pool_fallbacks_after_frame_600(); }
 
     // Swap N's one-frame lag (spec M18-D4.3): before Present N is sent, waits until the back has run Present N-1, the
     // last packet of the previous frame. Then notes where Present N will be in the ring. Nothing in `inline` mode.
@@ -148,8 +146,6 @@ private:
     uint64_t previous_present_end_ = 0;
     Counts counts_;
     bool planted_unstaged_snapshots_ = false;
-    std::atomic<bool> reached_frame_600_{false};
-    std::atomic<uint64_t> pool_fallbacks_at_600_{0};
 };
 
 // The `d3d recorder:` and `d3d recorder faults:` lines (spec M18-D10), in their T2 form: the thread's counts read 0.
