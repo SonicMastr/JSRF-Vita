@@ -3,6 +3,7 @@
 // (M10-D3).
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "game/convert.h"
 #include "game/global.h"
@@ -42,14 +43,34 @@ int32_t max_int(int32_t a, int32_t b) {
     return a > b ? a : b;
 }
 
+namespace {
+
+// `a` when `take_a`, else `b`, chosen through the bits. FCMOV picks on the comparison's flags, so on a tie of signed
+// zeros (+0 and -0 compare equal) the original keeps the operand its flag names. MSVC x86 folds the plain ternaries
+// below into MINSS and MAXSS with their operands reordered, even under /fp:strict, and those take the other operand on
+// that tie: min_float(+0, -0) came out -0 (M18 T6.1's unit tests, tests/game/test_math_scalar.cpp). A selection of
+// bits is not a float select, so no compiler turns it into one.
+float select_float(bool take_a, float a, float b) {
+    uint32_t a_bits, b_bits;
+    std::memcpy(&a_bits, &a, 4);
+    std::memcpy(&b_bits, &b, 4);
+    const uint32_t mask = 0u - uint32_t(take_a);
+    const uint32_t bits = (a_bits & mask) | (b_bits & ~mask);
+    float result;
+    std::memcpy(&result, &bits, 4);
+    return result;
+}
+
+}  // namespace
+
 // FLD a; FLD b; FCOM ST(1); FNSTSW; TEST AH,1 (C0: b < a, or unordered); then FCMOVNE (0x0014C850) takes a when C0 is
 // set, and FCMOVE (0x0014C870) takes a when it is clear. So the first is the larger, or a when either is NaN; the
-// second the smaller, or b when either is NaN.
+// second the smaller, or b when either is NaN. On a tie the first takes b and the second a.
 float max_float(float a, float b) {
-    return !(b >= a) ? a : b;
+    return select_float(!(b >= a), a, b);
 }
 float min_float(float a, float b) {
-    return b >= a ? a : b;
+    return select_float(b >= a, a, b);
 }
 
 // FLD b; FSUB a; FMUL t; FADD a: (b - a) * t + a at the x87's 53-bit precision, returned unrounded (spec M10-D6).

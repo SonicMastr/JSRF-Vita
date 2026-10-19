@@ -46,6 +46,11 @@ TEST_CASE("math: max and min, with the x87's outcome when an operand is NaN") {
     CHECK(m::min_float(2, 1) == 1);
     CHECK(m::min_float(kNaN, 1) == 1);           // unordered: the second operand
     CHECK(std::isnan(m::min_float(1, kNaN)));
+    // A tie of signed zeros: FCMOVNE leaves b (the larger takes the second operand on a tie), FCMOVE takes a.
+    CHECK(bits_of(m::max_float(0.0f, -0.0f)) == 0x80000000u);
+    CHECK(bits_of(m::max_float(-0.0f, 0.0f)) == 0u);
+    CHECK(bits_of(m::min_float(0.0f, -0.0f)) == 0u);
+    CHECK(bits_of(m::min_float(-0.0f, 0.0f)) == 0x80000000u);
 }
 
 TEST_CASE("math: lerp_scalar is computed and returned at the x87's 53 bits, not rounded to float") {
