@@ -3,10 +3,12 @@
 #include <xkrnl/functions.h>
 
 #include <atomic>
+#include <regex>
 #include <string>
 #include <vector>
 
 #include "d3d_fixture.h"
+#include "recorder.h"
 
 using namespace xd3d8;
 
@@ -228,4 +230,51 @@ TEST_CASE("M18-D10: Swap reports each finished frame to frame_finished once, bef
     D3DDevice_Swap(0);   // none once cleared
     CHECK(g_finished == std::vector<uint64_t>{1, 2, 3});
     CHECK(g_finished_before_push);
+}
+
+// Spec M18-D10: the recorder's two lines, logged every 600 frames and at exit, in each mode. Every count has its place
+// whatever the mode; a count the mode does not have reads 0. In thread mode the recorder thread is in the census
+// registry as "d3d recorder" (spec M18-D10's census row).
+TEST_CASE("M18-D10: the d3d recorder lines name the mode and every count, in each mode") {
+    const std::regex recorder_line(
+        R"(d3d recorder: (inline|deferred|thread), ring \d+ KiB, packets \d+ \(\d+\.\d\d MiB\), check points \d+, )"
+        R"(waits: room \d+ \(\d+\.\d\d ms\), oversize \d+ \(\d+\.\d\d ms\), lag \d+ \(\d+\.\d\d ms\); )"
+        R"(boosts \d+ \(\d+\.\d\d ms\), timeout wakes \d+, log drops \d+, back block peak \d+, scratch peak \d+, )"
+        R"(vertex pool peak \d+/\d+)");
+    const std::regex faults_line(
+        R"(d3d recorder faults: lost wakes 0, foreign entries 0, back heap allocations after frame 600 0 )"
+        R"(\(pool \d+, scratch 0, block 0\))");
+    const struct {
+        xd3d8::RecorderMode mode;
+        const char* name;
+    } modes[] = {{xd3d8::RecorderMode::Inline, "inline"},
+                 {xd3d8::RecorderMode::Deferred, "deferred"},
+                 {xd3d8::RecorderMode::Thread, "thread"}};
+    for (const auto& m : modes) {
+        INFO(m.name);
+        xd3d8::set_recorder_mode(m.mode, 1u << 20);
+        {
+            D3dFixture f;
+            create_jsrf_device();
+            D3DDevice_Clear(0, nullptr, 0x1, 0, 1.0f, 0);
+            D3DDevice_Swap(0);
+            D3DDevice_Swap(0);
+            xd3d8::stop_recorder();
+            const detail::Device& d = detail::device();
+            const std::string line = detail::format_recorder_line(d);
+            INFO(line);
+            CHECK(std::regex_match(line, recorder_line));
+            CHECK(line.find(std::string("d3d recorder: ") + m.name + ",") == 0);
+            CHECK((line.find("ring 0 KiB") != std::string::npos) == (m.mode == xd3d8::RecorderMode::Inline));
+            const std::string faults = detail::format_recorder_faults_line(d);
+            INFO(faults);
+            CHECK(std::regex_match(faults, faults_line));
+            bool registered = false;
+            std::vector<xplat_thread_record> records(xplat_thread_registry(nullptr, 0));
+            records.resize(xplat_thread_registry(records.data(), records.size()));
+            for (const xplat_thread_record& r : records) registered = registered || std::string(r.name) == "d3d recorder";
+            CHECK(registered == (m.mode == xd3d8::RecorderMode::Thread));
+        }
+        xd3d8::set_recorder_mode(xd3d8::RecorderMode::Inline, 0);
+    }
 }
