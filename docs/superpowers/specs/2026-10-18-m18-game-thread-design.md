@@ -1155,30 +1155,120 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
   - **T5.1, built.** The T6 profile (`notes/2026-10-18-m18-t6-profile.md` §3) put row crossings past G3 in every
     window: 30,163 a tick in heavy and 32,544 in the stage at 0.36-0.42 µs, 11.9 and 11.7 ms, plus a `sceClibMemcpy`
     of the argument bytes each. Every override-list row's slot now runs its compile-time bridge,
-    `native::run_typed_game_row<F, C>` (`host_native/runtime/typed_game_row.h`, the `JSRF_ROW` expansion in
-    `game_overrides.cpp`): the M14-D10 residue as one block of fixed-size moves from the base read once, the
-    arguments read with xkrnl's layout and conversions, the function called directly, and `run_game_row` itself when
-    a write observer is installed. `run_adapter` stores its save area word by word. The bridge files compile with the
-    vectorizers off (`JSRF_BRIDGE_OPTIONS`): GCC 15.2 at -O3 moved a bridge's argument pair through a NEON register
-    and back to a core register, and built `run_adapter`'s save area with `vtbl` and lane stores.
-  - **Measured on the PC** (`tools/bridge_bench`, GCC 13.3 -O3, Ryzen 9 7950X, one pinned core of a loaded machine;
-    a crossing's cost over the function called directly, the mean of eleven hot rows): the generic bridge 21.3-21.7
-    ns, the compile-time bridge 7.0 ns (0.33 of it; 11-22 ns saved per crossing by row); an XDK crossing through
-    `run_adapter` 25.6-27.2 ns before, 13.0-14.3 ns after (0.52). On the Vita's compiler the `max_float` bridge is 45
-    instructions with no vector instruction and no library call. Text: `game_overrides.o` grows from 40,054 to
-    109,130 bytes (+69 KB for 318 bridges); bss +8 KB (one pointer in each of the 2,048 override records).
+    `native::run_typed_game_row<F, C>` (`host_native/runtime/typed_game_row.h`), which `make_game_override<F, C>`
+    (`game_overrides.h`) pairs with the row's adapter and call shape from the one function and convention of the
+    `JSRF_ROW` expansion in `game_overrides.cpp`: the M14-D10 residue as one block of fixed-size moves from the base
+    read once (in integer arithmetic, as `xmem::host`), the arguments read with xkrnl's layout and conversions, the
+    function called directly, and `run_game_row` itself when a write observer is installed. `run_adapter` stores its
+    save area word by word. Every source that instantiates a bridge compiles with the vectorizers off
+    (`JSRF_BRIDGE_OPTIONS`, `attachment_install.cpp` included, whose Vita object is the same with or without them),
+    and the bridge body is always inlined, so no source's out-of-line copy stands in for another's: GCC 15.2 at -O3
+    moved a bridge's argument pair through a NEON register and back to a core register, and built `run_adapter`'s
+    save area with `vtbl` and lane stores.
+  - **Measured on the PC** (`tools/bridge_bench`: a crossing's cost over the function called directly, the mean of
+    eleven hot rows, on one pinned core of a Ryzen 9 7950X loaded by other work, load average 23-64):
+
+    | Compiler, -O3 | Generic bridge | Compile-time bridge | Ratio | XDK crossing (`run_adapter`) |
+    |---|---:|---:|---:|---:|
+    | GCC 13.3, against main's generic bridge (first runs) | 21.3-21.7 ns | 6.7-7.0 ns | 0.31-0.33 | 25.6-27.2 ns on main, 12.7-14.3 ns here |
+    | GCC 13.3, against this branch's generic bridge (review rerun) | 17.8 ns | 7.6 ns | 0.43 | 14.3 ns |
+    | Clang 18, against this branch's generic bridge | 11.7-13.7 ns | 5.4-6.5 ns | 0.46-0.47 | 10.1 ns |
+
+    - "This branch's generic bridge" is `run_game_row` with the word-by-word save area, already cheaper than main's;
+      the saving per crossing over main is the first row's, 11-22 ns by row.
+    - On the Vita's compiler the `max_float` bridge is 64 instructions in all, 54 on the path with no observer
+      (the call of `max_float` included), with no vector instruction and no library call.
+    - Text: `game_overrides.o` grows from 40,054 to 109,130 bytes (+69 KB for 318 bridges). Each of the 2,048
+      override records gains one pointer: +8 KB of bss on the Vita and other 32-bit targets, +16 KB on x64 (a record
+      grows from 32 to 40 bytes there).
   - **Expected on the device (estimate, not measured):** a row crossing at 0.33-0.50 of its T6 price saves 0.20-0.28
     µs, and an XDK crossing about half of `run_adapter`'s time: heavy 6.6-8.6 ms a tick (of 93.8), Dogenzaka stage
     6.1-8.1 ms (of 64.0), garage talk 1.1-1.5 ms (of 20.8), free roam 1.5-1.9 ms (of 25.4), before the removed
-    `sceClibMemcpy` calls, which the T6 profile counts in the shared code. The device run decides it (pass rule 3).
-  - **Exactness.** `tests/native/test_typed_game_row.cpp` compares the bridges for every parameter and result kind at
-    four alignments, with and without an observer (its writes and their order included). `integration_native` (new
-    game with no row and with every row, garage free roam, the Dogenzaka stage), a hash compare of
-    `fast_route213.txt` (3,597 frames) and the Linux GCC and Clang builds on `new_game.txt` (3,597 frames) match the
-    hybrid host. `save_game.txt` matches the previous jsrf-native frame for frame (5,995 frames); both diverge from
-    the hybrid host at frame 5033 (tick 5299), in two heap dwords at 0x05CABF84 and 0x05CABF88 that the hybrid host
-    holds as 0x0408F690 and 0x040DFDE8 and jsrf-native as 0, during the save's file calls: a difference that predates
-    T5.1.
+    `sceClibMemcpy` calls, which the T6 profile counts in the shared code. The PC ratio comes from a benchmark that
+    calls one row at a time, so the generic bridge's shared indirect call is perfectly predicted there; on the A9 the
+    old costs also came from NEON lane stores and the cross-module `sceClibMemcpy`, and the 318 distinct bridges (about
+    217 bytes each) replace one shared hot `run_game_row`, whose i-cache and branch-target cost is not estimated. The
+    device run decides it (pass rule 3).
+  - **T5.1 and T6's estimates overlap.** T6's port table (`notes/2026-10-18-m18-t6-profile.md` §7) prices every
+    removed crossing at the pre-T5.1 0.396, 0.360 and 0.419 µs, and lets a native port remove half its crossings' cost
+    "by typed bridges". After T5.1 every slot already runs a typed bridge, so the two estimates count the same
+    crossings and must not be added. Re-priced with T6's own maps (a crossing at k = 0.50 or 0.33 of T6's price; a
+    decompile removes its crossings at that price and adds one a call of its entry; a native port removes none of
+    their cost; recomp helpers and half the translated time as before), "removed", ms a tick, T6 / k = 0.50 / k = 0.33:
+
+    | Port | Form | Heavy | Stage | Talk | Free roam |
+    |---|---|---:|---:|---:|---:|
+    | T6.1 collision-tree transform | decompile | 5.01 / 2.81 / 2.07 | 4.64 / 2.60 / 1.90 | 0.06 / 0.04 / 0.03 | 0.01 / 0.01 / 0.01 |
+    | T6.2 billboard group | native | 1.17 / 0.71 / 0.71 | 1.79 / 1.05 / 1.05 | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 |
+    | T6.3 colour packers and 0x00150D90 | decompile | 1.53 / 1.01 / 0.84 | 0.47 / 0.29 / 0.23 | 0.12 / 0.08 / 0.07 | 0.24 / 0.15 / 0.12 |
+    | T6.4 gamma ramp 0x00151DD0 | decompile | 0.75 / 0.44 / 0.34 | 0.67 / 0.40 / 0.30 | 0.79 / 0.47 / 0.36 | 0.79 / 0.47 / 0.36 |
+    | T6.5 task-tree traversals | native | 0.50 / 0.37 / 0.37 | 2.35 / 1.60 / 1.60 | 0.15 / 0.11 / 0.11 | 0.19 / 0.14 / 0.14 |
+    | T6.6 keyframe update | native | 0.27 / 0.20 / 0.20 | 0.30 / 0.22 / 0.22 | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 |
+    | T6.7 mesh draw glue | native | 0.42 / 0.42 / 0.42 | 0.14 / 0.14 / 0.14 | 0.05 / 0.05 / 0.05 | 0.06 / 0.06 / 0.06 |
+    | Sum | | 9.65 / 5.97 / 4.95 | 10.37 / 6.30 / 5.45 | 1.18 / 0.75 / 0.62 | 1.29 / 0.83 / 0.69 |
+
+    - The overlap was 3.7-4.7 ms in heavy and 4.1-4.9 ms in the stage. T5.1 and the re-priced T6 together are
+      12.6-13.6 ms in heavy, 12.4-13.6 in the stage, 1.9-2.1 in talk and 2.3-2.6 in free roam (each k with its own
+      T5.1 figure: k = 0.50 with the low one), still estimates.
+    - Re-priced, T6.1 still leads in heavy and the stage (2.1-2.8 and 1.9-2.6 ms); next come T6.5 and T6.2 in the
+      stage and T6.3 in heavy, and T6.4 is still the one port that counts in talk and free roam. Ports are ranked on
+      these figures, not T6's.
+    - Profiling after T5.1: every slot's crossing is a `run_typed_game_row<F, C>` sample (the body is inlined into
+      it). T6's scratch classifier (`vita_map.py`) put such samples in "typed crossing (native paths)" and priced a
+      crossing from "crossing" alone, so a before/after comparison by bucket must count `run_typed_game_row` and the
+      remaining `run_game_row` samples as one crossing bucket.
+  - **Exactness.** Which builds ran what (the six routes of pass rule 4, each against the hybrid host's
+    `--recompiled all` run of the same route from the same warm snapshot, frame for frame):
+
+    | Build | The bridges' optimization | Unit tests | Routes |
+    |---|---|---|---|
+    | Windows win-x64-debug (MSVC 14.51) | none (`native_runtime` at /Od /Ob0) | 2,289 of 2,289 | all six identical |
+    | Windows win-x86-debug (MSVC 14.51) | none | 2,429 of 2,429 | the hybrid host's reference runs |
+    | Linux GCC 13.3, Release | -O3 -DNDEBUG: the bridges, runtime, game core and translation | 2,232 of 2,232 | all six identical |
+    | Linux Clang 18, Release | -O3 -DNDEBUG, as GCC | 2,232 of 2,232 | all six identical |
+    | PS Vita stage B (GCC 15.2), Release | the runtime at -O3, the translation at -Os | not run (built warning-free) | not run: the null-renderer hash compare on the devkit is the integrator's |
+
+    - "All six identical": `fast_route213.txt` (3,597 frames), `new_game.txt` (3,597), attract (`none.txt`, 5,995),
+      `garage_free_roam.txt` (9,591), `dogenzaka_stage.txt` (25,475) and `save_game.txt` (5,995), every frame line of
+      jsrf-native's hash log the same as the hybrid host's, for the save route against a hybrid run made the same hour
+      (see the open item below).
+    - The Vita ELF: 318 `run_typed_game_row` and 12 `run_unobserved_typed_game_row` instances, no
+      `Direct<F, C>::run` left out of line, and no NEON instruction in any of the 2,380 bridge functions (those, the
+      2,048 generic `bridge<I>`, `run_adapter`, `run_game_row`); the one `memcpy` is in `run_game_row`'s
+      variable-size argument copy, which only an observer reaches now.
+    - `tests/native/test_typed_game_row.cpp` compares the bridges for every parameter and result kind at four
+      alignments; its observed half checks only the dispatch to `run_game_row` (no jsrf-native code installs an
+      observer). `test_guest_calls.cpp` checks that `make_game_override` takes the adapter, shape and bridge from one
+      function and convention, and runs a row from its slot through its bridge.
+    - `integration_native` (new game with no row and with every row, garage free roam, the Dogenzaka stage) passes on
+      the final debug builds (1,647 s).
+    - Not run: `integration_recomp` and `integration_diff`; no translated code, decompiled code or hybrid-host file
+      changed (jsrf.exe does not link `native_runtime`).
+    - The Linux GCC Release build was made with `-Wno-error=` for GCC 13.3's -O3 object-size diagnostics: it reports
+      four false `-Wstringop-overflow`, `-Wstringop-overread` and `-Warray-bounds` warnings inside libstdc++'s
+      `std::copy` and `std::equal`, in `apps/gxm_smoke/raster_offset_checks.cpp`, `camera_plane_checks.cpp` and
+      `tests/rhi/test_gxm_key_table.cpp`, none of which T5.1 touches; nothing else warns, and Clang 18 Release warns
+      nowhere. The repository's presets build Debug on Linux, where none of them appears.
+  - **Open, its own task (not T5.1): the save route depends on when it runs.** The same jsrf.exe and jsrf-native
+    builds (main's jsrf-native among them), from copies of the same warm snapshot, give one hash log for
+    `save_game.txt` when run between 02:07 and 02:13 on 2026-10-19 and another from 03:37 on: the two first differ at
+    frame 4700 (tick 4966), in `game_object` and the heap, on both hosts alike. Within each period the runs agree
+    (three hybrid runs from 03:42 to 03:52 are identical). Some host state other than the input reaches guest memory
+    in the save screens, which spec M4b-D4 forbids: file times, volume sizes and the system time are already fixed in
+    deterministic mode (`io_file.cpp` `file_time`, `io_namespace.cpp`, `ke_time.cpp`), so it is something else.
+    - In the earlier period jsrf-native also differed from the hybrid host at frame 5033 (tick 5299), as the save
+      opens `U:\99271B32E8BB\SaveMeta.xbx` (NtCreateFile, 0xC000003A): heap dwords 0x05CABF84 and 0x05CABF88 held
+      0x0408F690 and 0x040DFDE8 on the hybrid host and 0 on jsrf-native, a pair that reads like the ESI and EBP of the
+      hybrid stack switch's save area. In the later period the two hosts agree on all 5,995 frames (below), so that
+      residue difference follows the same unknown input and is chased with it.
+    - The task: find the input (dump both periods' frame 4700 with `--dump-frame`, or a run with its host time
+      shifted), fix it at its source, then recheck the 5033 residue and add `save_game.txt` to `integration_native`,
+      which does not run it today. Until then the save route is compared only between the two hosts' runs made back to
+      back, as here.
+  - **Merging with the recorder (D4).** The two branches share AGENTS.md, README.md, this spec,
+    `host_native/CMakeLists.txt` and `host_native/boot.cpp`, in different hunks; the recorder touches neither the
+    stack switch, `xkrnl/adapter.h`, `overrides.*` nor `typed_game_row.h`. After the merge, `integration_native` runs
+    once more on the combined tree, since the recorder changes when XDK calls run in thread mode.
 - **Barriers.** A per-function `dmb` count over the Vita ELF [facts §8]. A barrier on a per-call path is removed only
   with a written argument that the ordering stays the same.
 
