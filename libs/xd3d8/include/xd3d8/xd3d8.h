@@ -113,6 +113,17 @@ struct FrontOwner {
 };
 FrontOwner take_front();
 void restore_front(const FrontOwner& owner);
+// The calling thread as a front owner, without making it the front (spec M19-D4: the overlapped draw thread names
+// itself once, and the thread that posts its jobs hands it the front before each and takes it back after the join).
+FrontOwner this_thread_as_front();
+// Spec M19-D4: called by an entry from a thread other than the front's, when set (null by default: the entry is only
+// counted). The hook returns true when it made the calling thread the front (the overlapped draw thread's join); the
+// entry then runs as the front's and counts in joined_entries. False: counted in foreign_entries, as without a hook.
+// Set before guest threads start.
+using ForeignEntryHook = bool (*)();
+void set_foreign_entry_hook(ForeignEntryHook hook);
+// Entries the hook made the front's.
+uint64_t joined_entries();
 // Spec M18-D1 (--d3d-discard, a measurement mode refused with --deterministic, --probe-frames and --record-frames): with
 // it on, xd3d8 records no draw and no texture. Every draw entry returns right after its counters (DrawCounters, the
 // "d3d: first ..." lines), End records nothing, and CreateTexture creates no rhi texture, so nothing is ever uploaded;

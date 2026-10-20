@@ -33,6 +33,8 @@ size_t g_recorder_ring_bytes = 0;
 RecorderThreadConfig g_recorder_thread;
 CaptureCopy g_capture_copy = CaptureCopy::Plain;   // spec M18-D4.10: plain beat the NEON copy on the devkit
 std::atomic<uint64_t> g_foreign_entries{0};
+std::atomic<uint64_t> g_joined_entries{0};
+ForeignEntryHook g_foreign_entry_hook = nullptr;
 
 namespace {
 
@@ -75,6 +77,21 @@ FrontOwner take_front() {
     return previous;
 }
 
+FrontOwner this_thread_as_front() {
+    FrontOwner self;
+    self.known = xplat_thread_host_stack_range(&self.stack_low, &self.stack_high) != 0;
+    self.thread_id = xplat_thread_current_id();
+    return self;
+}
+
+void set_foreign_entry_hook(ForeignEntryHook hook) {
+    detail::g_foreign_entry_hook = hook;
+}
+
+uint64_t joined_entries() {
+    return detail::g_joined_entries.load(std::memory_order_relaxed);
+}
+
 void restore_front(const FrontOwner& owner) {
     detail::g_front_stack_low = owner.stack_low;
     detail::g_front_stack_high = owner.stack_high;
@@ -85,6 +102,10 @@ void restore_front(const FrontOwner& owner) {
 namespace detail {
 
 void note_foreign_entry() {
+    if (g_foreign_entry_hook && g_foreign_entry_hook()) {
+        g_joined_entries.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     if (g_foreign_entries.fetch_add(1, std::memory_order_relaxed) == 0)
         xkrnl::warn_once("xd3d8 entry check", 0,
                          "a D3D call from a thread other than the one that created the device (spec M18-D4.1); counted");

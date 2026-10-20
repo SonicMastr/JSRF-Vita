@@ -486,6 +486,49 @@ TEST_CASE("M19-D2: a thread the front is handed to enters without a foreign entr
     CHECK(foreign_entries() == before + 1);
 }
 
+namespace {
+int g_hook_calls = 0;
+bool g_hook_hands_front = false;
+bool foreign_hook() {
+    ++g_hook_calls;
+    if (g_hook_hands_front) take_front();   // the overlapped draw's join gives the caller the front
+    return g_hook_hands_front;
+}
+}  // namespace
+
+TEST_CASE("M19-D4: a foreign entry calls the hook; one it hands the front to is joined, one it declines is foreign") {
+    D3dFixture f;
+    create_jsrf_device();
+    uintptr_t low = 0, high = 0;
+    if (!xplat_thread_host_stack_range(&low, &high)) {
+        MESSAGE("this platform cannot tell a thread's host stack: no entry check");
+        return;
+    }
+    const FrontOwner creator = this_thread_as_front();
+    CHECK(creator.known);
+    CHECK(creator.stack_low == low);
+    CHECK(creator.stack_high == high);
+    const uint64_t foreign_before = foreign_entries();
+    const uint64_t joined_before = joined_entries();
+    set_foreign_entry_hook(&foreign_hook);
+    g_hook_calls = 0;
+    std::thread worker([] {
+        g_hook_hands_front = false;
+        D3DDevice_SetShaderConstantMode(0);   // declined: foreign
+        g_hook_hands_front = true;
+        D3DDevice_SetShaderConstantMode(0);   // handed the front: joined
+        D3DDevice_SetShaderConstantMode(0);   // the front now: no hook
+    });
+    worker.join();
+    set_foreign_entry_hook(nullptr);
+    restore_front(creator);
+    CHECK(g_hook_calls == 2);
+    CHECK(foreign_entries() == foreign_before + 1);
+    CHECK(joined_entries() == joined_before + 1);
+    D3DDevice_SetShaderConstantMode(0);   // the creator is the front again
+    CHECK(foreign_entries() == foreign_before + 1);
+}
+
 TEST_CASE("M18-D4.6: in thread mode the recorder is boosted around the FrameQueue's calls and the front's waits") {
     ModeScope scope(RecorderMode::Thread, 1u << 20);
     D3dFixture f;
