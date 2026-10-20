@@ -308,3 +308,30 @@ TEST_CASE("M18-D4.11: a Lock through a header whose Data lies inside a named buf
     // Past its end: another buffer's memory, no plan.
     CHECK_FALSE(buffers.before_write(data + 0x400, 20, false).named());
 }
+
+TEST_CASE("M18-D4.11: a named span that grows catches writes in its grown part, and starts again after a free") {
+    // note_named keeps the span in the buffer's record and updates the span map only when it grows (the map's search
+    // ran at every draw); a span that grows later must still reach the map.
+    xd3d8::detail::ResidentBuffers buffers;
+    buffers.set_enabled(true);
+    std::vector<uint8_t> memory(0x400);
+    const uint32_t data = 0x00300000;   // readable() never asked: the span is the runs' extent
+    REQUIRE(buffers.may_name(data, 10));
+    buffers.note_named(data, memory.data(), memory.data(), 0x40, 10);
+    // Outside [0, 0x40): another buffer's bytes. (A write makes a record for its own Data, so this probe uses an
+    // address the test does not write through again.)
+    CHECK_FALSE(buffers.before_write(data + 0x200, 10, false).named());
+    buffers.note_named(data, memory.data(), memory.data(), 0x40, 10);    // the same run again: no growth
+    buffers.note_named(data, memory.data(), memory.data() + 0x40, 0xC0, 10);   // grows to [0, 0x100)
+    auto plan = buffers.before_write(data + 0xC0, 10, false);
+    CHECK(plan.freeze);
+    CHECK(plan.span == memory.data());
+    CHECK(plan.span_bytes == 0x100u);
+
+    // Freed: the record and the span go; named again later, the span starts from the new runs.
+    buffers.before_write(data, 11, true);
+    REQUIRE(buffers.may_name(data, 20));
+    buffers.note_named(data, memory.data(), memory.data(), 0x20, 20);
+    CHECK_FALSE(buffers.before_write(data + 0x40, 20, false).named());
+    CHECK(buffers.before_write(data + 0x10, 20, false).freeze);
+}

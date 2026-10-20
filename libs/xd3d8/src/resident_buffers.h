@@ -91,6 +91,7 @@ private:
         uint32_t lo = 0, hi = 0;         // named_frame's runs, as offsets from base: [lo, hi)
         uint32_t readable = 0;           // readable()'s kept answer
         bool readable_known = false;
+        uint32_t span = 0;               // what named_spans_ holds for this buffer (0: no row yet)
     };
     // The record of `data`, made if needed. The last one found is kept: a run of draws uses one buffer, and the map's
     // search at every draw was 3% of heavy's game thread on the PC. Map nodes stay put, so the pointer is valid until

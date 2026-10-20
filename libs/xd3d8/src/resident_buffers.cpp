@@ -21,9 +21,12 @@ bool ResidentBuffers::may_name(uint32_t data, uint64_t frame) {
 void ResidentBuffers::note_named(uint32_t data, const uint8_t* base, const uint8_t* run, uint32_t size, uint64_t frame) {
     Entry& e = entry(data);
     // The span a write through another header can land in (before_write): the bytes draws may read, at least this run.
+    // The map row changes only when the span grows: its search at every draw cost the game thread a tree walk.
     const uint32_t span = std::max<uint32_t>(e.readable_known ? e.readable : 0, uint32_t(run - base) + size);
-    uint32_t& kept = named_spans_[data];
-    kept = std::max(kept, span);
+    if (span > e.span) {
+        named_spans_[data] = span;
+        e.span = span;
+    }
     const uint32_t lo = uint32_t(run - base), hi = lo + size;
     if (e.named_frame != frame) {
         // A new frame names it: the frame before keeps naming it until it is recycled.
