@@ -326,6 +326,11 @@ std::string describe_draw(const rhi::FrameList& frame, size_t pass, size_t index
                             std::to_string(int(st.pass))
                       : std::string(", stencil off");
     text += std::string(", cull ") + cull_name(p.cull);
+    // What decides whether the draw's fragment work can be seen (spec M18-D4.14): the colour mask (bit 0 R .. 3 A) and
+    // the alpha test (its CompareFunc value; Always is off).
+    text += ", colour mask " + std::to_string(int(p.color_write_mask)) + ", alpha test " +
+            (draw.program.alpha_test == rhi::CompareFunc::Always ? std::string("off")
+                                                                 : std::to_string(int(draw.program.alpha_test)));
     return text;
 }
 
