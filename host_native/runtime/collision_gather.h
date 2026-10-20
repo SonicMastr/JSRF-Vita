@@ -18,6 +18,10 @@
 #include <game/recomp/runtime.h>
 
 #include <cstdint>
+#include <cstring>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace native::collision_gather {
 
@@ -28,6 +32,36 @@ namespace native::collision_gather {
 // count). One test in place of six shifts: it was 58% of the measured qualification samples (note, run 281).
 inline constexpr bool has_reserved_selector(uint32_t flags) {
     return (flags & (flags >> 1) & 0x05550000u) != 0;
+}
+
+// Whether any of `count` packed triangles at `triangles` (8 bytes each: the indices word, then the flags word) has a
+// reserved selector: has_reserved_selector over every one. The qualification check scans every triangle of every mesh
+// on every call (nothing may be cached: the game can rewrite them), and the Razor capture of the Dogenzaka stage put 60%
+// of the gather's samples in that one-at-a-time loop, waiting on memory. On ARM it reads four triangles a step with
+// NEON (two 16-byte loads, any alignment; VUZP keeps the odd words, the flags) with a prefetch 256 bytes ahead, which
+// also warms the triangles for the body that reads them next; the answer is the same either way.
+inline bool any_reserved_selector(const uint8_t* triangles, uint32_t count) {
+    uint32_t t = 0;
+#if defined(__ARM_NEON)
+    const uint32x4_t low_bits = vdupq_n_u32(0x05550000u);
+    uint32x4_t hits = vdupq_n_u32(0);
+    for (; t + 4 <= count; t += 4) {
+        const uint8_t* at = triangles + size_t(t) * 8;
+        __builtin_prefetch(at + 256);
+        const uint32x4_t first = vreinterpretq_u32_u8(vld1q_u8(at));
+        const uint32x4_t second = vreinterpretq_u32_u8(vld1q_u8(at + 16));
+        const uint32x4_t flags = vuzpq_u32(first, second).val[1];   // words 1, 3, 5, 7: the four flags words
+        hits = vorrq_u32(hits, vandq_u32(vandq_u32(flags, vshrq_n_u32(flags, 1)), low_bits));
+    }
+    const uint32x2_t folded = vorr_u32(vget_low_u32(hits), vget_high_u32(hits));
+    if ((vget_lane_u32(folded, 0) | vget_lane_u32(folded, 1)) != 0) return true;
+#endif
+    for (; t < count; ++t) {
+        uint32_t flags;
+        std::memcpy(&flags, triangles + size_t(t) * 8 + 4, sizeof flags);
+        if (has_reserved_selector(flags)) return true;
+    }
+    return false;
 }
 
 // What the body calls outside itself.

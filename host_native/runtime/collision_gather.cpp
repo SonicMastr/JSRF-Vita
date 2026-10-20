@@ -155,9 +155,7 @@ bool qualified(const Cpu& c, uint32_t guest_bytes) {
                     !contains(load32(leaf + 0x58), uint64_t(vertex_count) * 16, guest_bytes))
                     return false;
                 total_triangles += count;
-                for (uint32_t t = 0; t < count; ++t) {
-                    if (has_reserved_selector(load32(packed + t * 8 + 4))) return false;
-                }
+                if (count && any_reserved_selector(game::recomp::host(packed), count)) return false;
             }
         }
     }

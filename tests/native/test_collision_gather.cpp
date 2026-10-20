@@ -54,6 +54,37 @@ TEST_CASE("collision gather: the reserved-selector test is exactly 'some selecto
     CHECK(legal == 729);   // 3^6: every selector 0, 1 or 2
 }
 
+TEST_CASE("collision gather: the triangle scan finds a reserved selector exactly where the one-by-one test does") {
+    // any_reserved_selector reads a packed triangle array (8 bytes a triangle: indices, then flags) four at a time on
+    // ARM. It must answer as has_reserved_selector over every triangle, for every count (the tail of fewer than four
+    // included), with the reserved one at any position, and for unaligned arrays.
+    uint32_t state = 0x13579BDFu;
+    const auto next = [&state] {
+        state = state * 1664525u + 1013904223u;
+        return state;
+    };
+    for (uint32_t count = 0; count <= 37; ++count) {
+        for (int trial = 0; trial < 40; ++trial) {
+            std::vector<uint8_t> bytes(count * 8 + 4);
+            const size_t offset = size_t(trial % 4);   // 0..3 bytes of misalignment
+            bool expected = false;
+            for (uint32_t t = 0; t < count; ++t) {
+                // Mostly legal flags (each selector 0..2), sometimes one reserved selector.
+                uint32_t flags = next() & 0xF000FFFFu;
+                for (unsigned field = 0; field < 6; ++field) flags |= (next() % 3) << (16 + 2 * field);
+                if (next() % 50 == 0) flags |= 3u << (16 + 2 * (next() % 6));
+                const uint32_t indices = next();
+                std::memcpy(bytes.data() + offset + t * 8, &indices, 4);
+                std::memcpy(bytes.data() + offset + t * 8 + 4, &flags, 4);
+                expected = expected || cg::has_reserved_selector(flags);
+            }
+            if (cg::any_reserved_selector(bytes.data() + offset, count) != expected) {
+                FAIL("count ", count, " trial ", trial);
+            }
+        }
+    }
+}
+
 // --- The body, on a hand-built scene -------------------------------------------------------------------------------
 
 namespace {
