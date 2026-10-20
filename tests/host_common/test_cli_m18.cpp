@@ -460,3 +460,17 @@ TEST_CASE("M18-D4.11: --d3d-resident takes on or off; on by default with gxm on 
     REQUIRE_MESSAGE(o, err);
     CHECK_FALSE(o->d3d_resident);
 }
+
+TEST_CASE("M18-D4.13: --gxm-resident-mirror=off and --gxm-gpu-live come from jsrf.cfg as the Vita reads them") {
+    // The device run of 2026-10-19 put "--gxm-resident-mirror=off" in jsrf.cfg and the option file's reader took it for
+    // an option with a separate value ("needs a value"): every lever must be in the reader's on/off list.
+    std::string err;
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--gxm-resident-mirror=off\n--gxm-gpu-live 1\n");
+    auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK_FALSE(o->gxm_resident_mirror);
+    CHECK(o->gxm_gpu_live == 1);
+    const ConfigFile bare("--xbe d.xbe\n--renderer gxm\n--gxm-resident-mirror\n");
+    CHECK_FALSE(parse({"jsrf", "--options", bare.path.string()}, true, err));
+    CHECK(err.find("--gxm-resident-mirror needs =on or =off") != std::string::npos);
+}
