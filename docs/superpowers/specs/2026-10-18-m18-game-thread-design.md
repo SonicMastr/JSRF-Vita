@@ -1427,7 +1427,9 @@ translation's profiles (920 KB) from a Dogenzaka-stage run, and both `-fprofile-
 mismatch. They were not timed: the user stopped A/B series on 2026-10-20 for a profile-optimize loop (the hottest
 game-thread functions from Razor captures, fixed and re-captured). LTO on the decompiled game code, the native runtime,
 the D3D front and back and the final link (the translation left out) moved the title flyover's game thread from 40.79
-to 40.39 ms a frame in one capture each, inside the captures' ±1 ms: not adopted.
+to 40.39 ms a frame in one capture each, inside the captures' ±1 ms: not adopted. The profile's use arms, captured
+on the title (docs/superpowers/notes/2026-10-20-m18-profile-loop.md): `-Os` 9% slower (the profile grew the code
+10-13%), `-O2` out of memory before the title; GCC made no hot/cold split for this target in either. Rejected.
 
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 

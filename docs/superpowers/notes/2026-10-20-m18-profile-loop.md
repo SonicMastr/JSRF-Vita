@@ -28,7 +28,12 @@ The title flyover's game thread: 42.97 ms a frame (p12, main at b1821429), 39.92
 | model walker, material record | 0.52, 0.53 | 0.46, 0.47 | The free `load32`/`store32` reloaded the guest base and the write hook after each store. Both now use one `DirectMemory` and take the `Cpu` restrict. |
 
 Probed in the same round, not adopted: LTO (40.79 → 40.39 ms, inside the noise); clang 18 for the translation (+0.4%,
-spec M18-D6).
+spec M18-D6); the translation built with the Dogenzaka-stage training profile (spec M18-D6's use arm). At `-Os` the
+profile grew every translation unit 10-13% and the title's game thread went from 40.84 (p17) to 44.51 ms (p18), 9%
+slower: on this core the larger code costs more instruction fetch than the profile's layout saves. arm-vita GCC splits
+no function into hot and cold parts, even at `-O2` with the profile (no `.cold` symbol in either build), and the `-O2`
+arm (p19) did not fit: the run logged `audio: no device (Couldn't create audio thread)` and dumped core before the
+title.
 
 ## Where the title's game thread goes (p15, 40.8 ms)
 
