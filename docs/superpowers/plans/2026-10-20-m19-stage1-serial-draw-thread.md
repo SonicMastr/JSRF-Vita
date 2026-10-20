@@ -60,3 +60,14 @@ output.
 
 Every task: test first, both presets warning-free, commit. Then the portable check (no portable library changes
 expected), `integration_native`, and the push to main.
+
+## Results (2026-10-20)
+
+- **PC.** Deterministic fast_route213 with `--draw-thread serial` wrote the hash log `off` wrote, over 3,597 frames and
+  7,199 jobs. `integration_draw_thread` (new_game.txt against the hybrid host's `--recompiled all`) passes.
+- **Devkit** (Razor profiling SELF of fd6a8cb7, fast_route213, title window 1171-1441):
+  - the title runs with the draw on the worker;
+  - the census gives stage 3 its numbers: the game thread (the update now) 12.70 ms a frame, the draw worker (DRAW and
+    Present) 28.77 ms a frame, frames of 49.6 ms (a profiling build, as without the worker).
+- **For stage 3.** The worker was created in the common queue (priority 160, any CPU; 1,019 CPU changes in the window).
+  Overlapped, it needs a pinned CPU and the game thread's priority (spec M18-D5's layout), like the game thread.
