@@ -308,6 +308,15 @@ bool stack_switch_supported();
 // first call. 0 when the kernel gives no stack blocks (Config::guest_stack_blocks off, no run token) or the calling
 // thread is not the kernel's.
 uint32_t guest_stack_start();
+// Spec M19-D2: jsrf-native's serial draw thread runs the game thread's draw job on a host worker while the game
+// thread waits in host code (never inside the kernel). For the job the worker becomes that Xbox thread: the same
+// thread context, so the same fake KPCR, KTHREAD, TLS area and run-token slot, and nothing is allocated (the worker
+// impersonates before its first kernel call, so the kernel never adopts it). One host thread at a time may run guest
+// code or call the kernel as a given Xbox thread; the caller guarantees it.
+using ThreadIdentity = const void*;
+ThreadIdentity current_thread_identity();   // the calling thread's Xbox thread, or nullptr (it adopts nothing)
+void impersonate(ThreadIdentity identity);  // the calling host thread becomes that Xbox thread
+void end_impersonation();                   // and stops being it: it is no Xbox thread afterwards
 // The guest address of the calling thread's fake KPCR, which translated code reads fs: from (Cpu::fs_base, and
 // Cpu::tib_base: its first 0x1C bytes are the NT_TIB); 0 when the calling thread is not the kernel's.
 xmem::GuestAddr current_kpcr();

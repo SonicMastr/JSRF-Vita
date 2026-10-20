@@ -357,6 +357,19 @@ bool stack_switch_supported() {
     return detail::stack_switch_supported();
 }
 
+ThreadIdentity current_thread_identity() {
+    return detail::current_thread_or_null();
+}
+
+void impersonate(ThreadIdentity identity) {
+    // The context is the kernel's; the identity is only its address, handed back by the thread that owns it.
+    detail::bind_current_thread(*static_cast<detail::ThreadContext*>(const_cast<void*>(identity)));
+}
+
+void end_impersonation() {
+    detail::unbind_current_thread();
+}
+
 uint32_t guest_stack_start() {
     if (!detail::state_or_null()) return 0;
     // A host thread the kernel did not start is adopted here, like any that waits or enters a critical section.
