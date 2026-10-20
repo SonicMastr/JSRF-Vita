@@ -35,10 +35,22 @@ inline double x87_sqrt(double a) { return host_x87_result(std::sqrt(a), a, a); }
 
 // --- Division (DIV, IDIV) ----------------------------------------------------------------------------------------
 // x86 raises #DE on a zero divisor or a quotient that does not fit; the game's code never does, so either stops.
+//
+// The game's divisions almost all begin with XOR EDX,EDX (DIV) or CDQ (IDIV), so the dividend fits in 32 bits (236 of the
+// translation's 240 DIV and IDIV sites have one in the eight instructions before them). For those
+// a 32-bit division leaves the same quotient and remainder, and on ARMv7 it is far cheaper: the Cortex-A9 has no divide
+// instruction, and GCC calls __aeabi_uidivmod for 32 bits but the much longer __aeabi_uldivmod (__udivmoddi4) for 64
+// (the Razor capture of the Dogenzaka stage, M18: __udivmoddi4 and __udivsi3 were 1.3% of the game's samples).
 
 inline void div32(uint32_t& eax, uint32_t& edx, uint32_t divisor, uint32_t at) {
-    const uint64_t dividend = (uint64_t(edx) << 32) | eax;
     if (divisor == 0) stop(at, "DIV by zero");
+    if (edx == 0) {   // a 32-bit dividend: its quotient always fits
+        const uint32_t dividend = eax;
+        eax = dividend / divisor;
+        edx = dividend % divisor;
+        return;
+    }
+    const uint64_t dividend = (uint64_t(edx) << 32) | eax;
     const uint64_t q = dividend / divisor;
     if (q > 0xFFFFFFFFu) stop(at, "DIV quotient overflow");
     eax = uint32_t(q);
@@ -46,9 +58,18 @@ inline void div32(uint32_t& eax, uint32_t& edx, uint32_t divisor, uint32_t at) {
 }
 
 inline void idiv32(uint32_t& eax, uint32_t& edx, uint32_t divisor, uint32_t at) {
-    const int64_t dividend = int64_t((uint64_t(edx) << 32) | eax);
     const int32_t d = int32_t(divisor);
     if (d == 0) stop(at, "IDIV by zero");
+    if (edx == ((eax & 0x80000000u) ? 0xFFFFFFFFu : 0u)) {   // CDQ's sign extension: a 32-bit dividend
+        const int32_t dividend = int32_t(eax);
+        // INT32_MIN / -1 is 2^31, which x86's quotient cannot hold (the 64-bit path's overflow below).
+        if (dividend == INT32_MIN && d == -1) stop(at, "IDIV quotient overflow");
+        // C++ truncates toward zero and gives the remainder the dividend's sign, as IDIV does.
+        eax = uint32_t(dividend / d);
+        edx = uint32_t(dividend % d);
+        return;
+    }
+    const int64_t dividend = int64_t((uint64_t(edx) << 32) | eax);
     if (dividend == INT64_MIN && d == -1) stop(at, "IDIV quotient overflow");
     const int64_t q = dividend / d;
     if (q > INT32_MAX || q < INT32_MIN) stop(at, "IDIV quotient overflow");
