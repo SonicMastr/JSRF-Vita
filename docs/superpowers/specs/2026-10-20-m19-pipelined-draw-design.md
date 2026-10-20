@@ -1,0 +1,147 @@
+# M19: the pipelined draw (the user's ruling of 2026-10-20)
+
+## Why
+
+On the PS Vita the game thread is the title flyover's limit: about 40.8 ms a frame in Razor profiling builds
+(`docs/superpowers/notes/2026-10-20-m18-profile-loop.md`). The update phase takes about 13 ms of it and the draw phase
+about 30 ms (`--game-phase-timers`). The exact levers of M18 are close to exhausted.
+
+MH3, a Wii game recompiled for the Vita (facts note §8; its `docs/optimizations/threading/pipelined-draw.md`), runs the
+draw of frame N on a second core while the game thread runs the logic of frame N+1. On its devkit that took 36.2 to
+42.9 logical fps.
+
+The user chose that route on 2026-10-20, knowing what it costs:
+
+- **Live play can differ from the original.** The draw writes state the next update reads: facts note §4 lists twelve
+  feedback paths, five of which fire every tick. With the draw a frame behind, the next update can see a value a step
+  older or newer.
+- **Deterministic mode is exempt.** It stays serial and exact (AGENTS, lockstep rules), and every hash and A/B check
+  keeps its meaning.
+
+Expected result on the title: the update (about 13 ms) leaves the critical path, and the draw (about 30 ms) sets the
+frame rate, about 24 to 33 fps. Reaching 60 also needs the draw phase itself about twice as fast; that is beyond this
+milestone.
+
+## The frame, as the handoff sees it
+
+The facts note §1 describes the frame, checked again by disassembly on 2026-10-20. The turn function `0x00013A80` runs
+PRE, UPD (`0x000123E0`), MID, then calls DRAW (`0x00013930`) at `0x00013D79` with ECX = game, the only argument.
+
+**DRAW:**
+- It is a thiscall with no stack argument and ends in a bare `RET`.
+- Nothing after the call reads EAX (`0x00013D7E` compares `[esi+0x18]` with EBX).
+- It reads QPC at its start (`0x0001393C`) and end (`0x00013A46`), and passes the difference to `0x0006E910`, the
+  frame-time statistics.
+
+**After DRAW, without the debug overlay (`game+0x18 == 0`):**
+- The turn jumps to `0x00013F1C`.
+- Unless `game+0x74` is set, it calls the device wrapper's slot `0xB8` (`0x0014D090`), which:
+  - calls `0x00154C30` and `0x00154AE0` on the wrapper;
+  - zeroes `0x00264C1C`;
+  - calls `D3DDevice_Swap`.
+- It then increments `game+0x87E0` and `+0x87E4`.
+
+**With the debug overlay (`game+0x18 != 0`):** POST makes wrapper calls before Present: slots `0xA8`, `0xB0`, `0x148`,
+`0x144`, six `+0x20` calls and `0x00011C90`.
+
+**Pacing mode 1 (`game+0x94 != 0`, `0x00013B2C`):** the turn skips UPD's draw half entirely. It waits until the vblank
+counter `0x00265174` (read by `0x0015FA10`) differs from `game+0x87D0`, then presents through the same slot `0xB8`.
+
+## M19-D1 Options
+
+`--draw-thread off|serial|overlap`, on `jsrf-native` only: the PS Vita's host. `jsrf.exe` runs the original x86 code on
+per-thread fake KPCRs and refuses the option, exit code 2. Default `off` until stage 3 passes on the devkit; then
+`overlap` becomes the PS Vita's default.
+
+| Mode | Where | Behaviour |
+|---|---|---|
+| `off` | everywhere | The draw runs on the game thread, as today. |
+| `serial` | normal and deterministic runs | The draw thread runs each draw job while the game thread waits. Output must equal `off`'s: hash logs and `--frame-digest-log` match. |
+| `overlap` | normal runs only | The game thread hands the job over and goes on. With `--deterministic`, `--ab` or `--record-frames` it is a bad command line, exit code 2. |
+
+## M19-D2 The draw job and its thread
+
+- **The job.** A draw job is DRAW's call followed by every device-wrapper Present (`0x0014D090`) the game thread makes
+  before its next DRAW. Both are overridden:
+  - DRAW's override posts the job, with ECX, and waits for it (`serial`) or returns at once (`overlap`).
+  - The Present wrapper's override, while a job is open, appends "present" to it and returns as the original's
+    `RET 4` would, EAX = 0; the caller ignores EAX (`0x00013F30` jumps to `0x00013F5C`).
+  - Pacing mode 1's Present (no DRAW before it) runs on the game thread after joining any open job.
+- **The thread.** The draw thread is a guest thread of its own. The kernel creates it like any `PsCreateSystemThreadEx`
+  thread, with a host routine as its start (spec M14-D5, D6). So it has its own KTHREAD, TIB, KPCR view and TLS area,
+  and kernel objects it owns (critical sections the draw enters: the heap's, for the trail records' `malloc`) name it,
+  not the game thread.
+  - At each handoff the game thread's TLS area (`0x14` bytes, the XBE's TLS directory) is copied to the draw thread's,
+    so guest code reading TLS sees the values it saw inline.
+  - On the PS Vita it is pinned to its own CPU (spec M18-D5's layout), priority 96 like the game thread, and spins
+    briefly for its next job before parking. MH3 measured wakes of 0.1-1.9 ms.
+- **Its stack.**
+  - `serial` runs the job on the game thread's guest stack, at the ESP DRAW's call left. The game thread is blocked in
+    the override, so the job writes the same stack bytes the inline call wrote, and stack residue, which the game reads
+    (AGENTS, decompiling rules), stays identical.
+  - `overlap` runs it on the draw thread's own guest stack.
+- **Deterministic `serial`.** The draw thread is a guest thread under the run token (spec M4b-D5): the game thread
+  waits on a kernel event, which passes the token, and the draw thread signals it at the job's end.
+
+## M19-D3 Stage 1: serial
+
+Stage 1 delivers the options, the overrides, the thread, the TLS copy and the stack placement, with tests:
+
+- the override pair's call shapes (pops, EAX);
+- the job order: DRAW, then each Present, then the next DRAW;
+- pacing mode 1's join.
+
+**Pass rule.** Deterministic fast_route213 and `dogenzaka_stage` runs with `--draw-thread serial` write hash logs equal
+to `off`'s, from the same warm snapshot (integration test `integration_draw_thread`, on `jsrf-native`).
+Every difference is a thread-identity assumption to fix before stage 2; MH3's lesson is that each one shows up here with
+unchanged output.
+
+**Instrumentation.** The draw thread counts its `fs:` reads by offset class (`Cpu::fs_base` and `tib_base`, as
+`symbols/fs_accesses.csv` classes them) and its kernel calls by import. The `draw thread:` log line names both, so
+stage 2 knows every thread-dependent path the dynamic draw takes. The static call tree from DRAW holds only 57
+functions and 125 virtual call sites, and touches `fs:` nowhere.
+
+## M19-D4 Stage 2: separating the flows
+
+Stage 2 is a conflict trace on the PC (`jsrf-native`, x64, `JSRF_RECOMP_TRACK_WRITES`). With `--draw-thread serial`
+and `--draw-conflicts <file>`:
+
+- every guest page the draw job of frame N reads or writes is marked;
+- every write the next update makes to a marked page is logged with its writer (the translated function and site, or
+  the override row);
+- the trace runs over fast_route213's title window and `dogenzaka_stage`.
+
+Each conflict gets one of these treatments; this table lists those known before the trace (facts note §4):
+
+| Conflict | Treatment |
+|---|---|
+| WAW scratch: the matrix stack and its cell (`0x00264C04`, `0x00264C10`), `0x00231D40..0x002322E0`, `0x00264BB4`, `0x00264BD8` | Per thread. The functions that address them are decompiled matrix and math rows, which reach them through `game::global<T>`. On the draw thread `global` maps these addresses to a private guest block. A translated function that addresses one is decompiled or overridden first. |
+| D3D shadow writes from the update (`0x00150970` ORs `0x2000` into `0x0019DED8` and writes `0x0019E22C..0x0019E238`; `SetRenderState_FogColor`; `SetGammaRamp` in MID) | Queued: while a job is open, a state-only D3D call from the game thread goes into the job's queue and runs on the draw thread after the job. It keeps its order relative to the draws, because it came after draw N and before draw N+1. `0x00150970` gets a native override that queues its writes the same way. |
+| D3D calls from the update whose result the game uses (`CreateVertexBuffer`, `D3DVertexBuffer_Lock`, `D3DResource_Release`) | Join: the game thread waits for the open job, then calls. They are rare (loads, creation). |
+| Frees of memory the draw may read (task deletion in the late update `0x00011D00`, the trail rings' `0x000147A0`) | Deferred: while a job is open, `game::crt::free` on the game thread queues the block, and the queue is freed after the next join. MH3's `DeferFree`. |
+| Destructors that change an object the draw may hold (the late update's deleting destructors, vtable `+0` with argument 1) | Join first: the native late-update walk joins the open job before its first deletion of a tick. |
+| Feedback paths (facts note §4 #1-#12: RNG2, particle gating, trails, the look-at matrix, LOD choice, render-library state) | Accepted, one tick apart, unless the trace shows a lifetime hazard (a free or a reallocation), which gets the free deferral. |
+
+**Pass rule.** A `--draw-thread serial --draw-conflicts` run reports every conflict in the table's classes as treated.
+The deterministic `serial` runs still match `off`.
+
+## M19-D5 Stage 3: overlap
+
+- The game thread joins the open job at the next DRAW handoff (one frame ahead at most), at the joins of D4, and at exit.
+- `draw thread:` log line: jobs; joins by reason (count and ms); the draw thread's busy and spin ms; deferred frees;
+  queued D3D calls.
+- Window lines add the game thread's waits for the draw.
+
+**Pass rule** (devkit, the title window, Razor profiling and timing builds):
+
+- the game thread's ms a frame falls by at least the update phase's share less the joins;
+- the title's fps rises;
+- fast_route213 and `dogenzaka_stage` run to their end with no crash, no `TRAP`, and probes that match `off`'s by eye
+  (no torn geometry, missing objects or flicker beyond the accepted one-tick feedback);
+- a 30-minute free-roam soak runs without a fault.
+
+## Not in this milestone
+
+- Making the draw phase itself faster than 16.7 ms.
+- Splitting the draw across more than one thread.
+- Any change to deterministic mode's exactness.
