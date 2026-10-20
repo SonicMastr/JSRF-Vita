@@ -56,6 +56,7 @@ xplat_placement kernel_policy(xkrnl::HostThreadRole role, int32_t increment) {
         case xkrnl::HostThreadRole::Guest: return placement_of(ThreadRole::Guest, layout, game_cpu, increment);
         case xkrnl::HostThreadRole::Dpc: return placement_of(ThreadRole::Dpc, layout, game_cpu, increment);
         case xkrnl::HostThreadRole::Tick: return placement_of(ThreadRole::Tick, layout, game_cpu, increment);
+        case xkrnl::HostThreadRole::Draw: return placement_of(ThreadRole::Draw, layout, game_cpu, increment);
     }
     return placement_of(ThreadRole::Guest, layout, game_cpu, increment);
 }
@@ -67,7 +68,8 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
     if (layout == ThreadLayout::Default) {
         switch (role) {
             case ThreadRole::Game:
-            case ThreadRole::Guest: return make(sdl_vita_priority(level), 0, level);
+            case ThreadRole::Guest:
+            case ThreadRole::Draw: return make(sdl_vita_priority(level), 0, level);
             case ThreadRole::Render: return make(160, 0, XPLAT_PRIORITY_NORMAL);
             case ThreadRole::Dpc: return make(112, 0, XPLAT_PRIORITY_HIGH);
             case ThreadRole::Tick: return make(160, 0, XPLAT_PRIORITY_NORMAL);
@@ -86,6 +88,9 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
         }
         case ThreadRole::Render: return make(96, cpu_mask(render_cpu(game_cpu)), XPLAT_PRIORITY_NORMAL);
         case ThreadRole::Dpc: return make(112, cpu_mask(2), XPLAT_PRIORITY_HIGH);
+        // Spec M19-D2: CPU0 and CPU1 hold the game and render threads; on CPU2 the timer/DPC thread (112) must still
+        // preempt the draw (the vblank callback and the mix clock run there), so the draw thread takes 120.
+        case ThreadRole::Draw: return make(120, cpu_mask(2), XPLAT_PRIORITY_NORMAL);
         case ThreadRole::Guest: {
             // The common queue: TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191, the recorder's).
             const int priority = level == XPLAT_PRIORITY_TIME_CRITICAL ? 129

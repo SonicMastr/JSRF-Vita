@@ -99,6 +99,17 @@ TEST_CASE("M18-D5: with a policy the game thread is placed as the game, other gu
     CHECK(g_query == -15);
 }
 
+TEST_CASE("M19-D2: with a policy the thread whose start set_draw_start_routine names is placed as the draw thread") {
+    PolicyScope scope(0);
+    const PKSTART_ROUTINE draw = test_support::routine<&game_routine>();
+    set_draw_start_routine(uint32_t(draw));
+    KernelFixture f;
+    run_and_wait(draw);
+    set_draw_start_routine(0);
+    CHECK(called(HostThreadRole::Draw, 0));
+    CHECK_FALSE(called(HostThreadRole::Guest, 0));
+}
+
 TEST_CASE("M18-D5: with a policy the timer/DPC and tick threads are placed by their roles") {
     PolicyScope scope(0);
     KernelFixture f;

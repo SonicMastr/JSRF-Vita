@@ -9,12 +9,17 @@ namespace {
 // Read by every thread that creates or re-prioritises a host thread; set before the guest starts.
 std::atomic<PlacementPolicy> g_policy{nullptr};
 std::atomic<uint32_t> g_game_start_routine{0};
+std::atomic<uint32_t> g_draw_start_routine{0};
 
 }  // namespace
 
 void set_placement_policy(PlacementPolicy policy, uint32_t game_start_routine) {
     g_game_start_routine.store(game_start_routine, std::memory_order_relaxed);
     g_policy.store(policy, std::memory_order_release);
+}
+
+void set_draw_start_routine(uint32_t start_routine) {
+    g_draw_start_routine.store(start_routine, std::memory_order_relaxed);
 }
 
 namespace detail {
@@ -34,7 +39,10 @@ bool has_placement_policy() {
 
 HostThreadRole role_of_start(PKSTART_ROUTINE start_routine) {
     const uint32_t game = g_game_start_routine.load(std::memory_order_relaxed);
-    return game != 0 && uint32_t(start_routine) == game ? HostThreadRole::Game : HostThreadRole::Guest;
+    const uint32_t draw = g_draw_start_routine.load(std::memory_order_relaxed);
+    if (game != 0 && uint32_t(start_routine) == game) return HostThreadRole::Game;
+    if (draw != 0 && uint32_t(start_routine) == draw) return HostThreadRole::Draw;
+    return HostThreadRole::Guest;
 }
 
 xplat_thread* create_host_thread(xplat_thread_fn fn, void* arg, size_t stack_bytes, const char* name,

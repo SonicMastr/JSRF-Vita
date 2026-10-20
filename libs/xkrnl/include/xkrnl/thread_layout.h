@@ -16,6 +16,7 @@ enum class HostThreadRole {
     Guest,   // every other guest thread, the XBE entry thread among them
     Dpc,     // the timer/DPC thread (vblank callback, xdsound's mix clock)
     Tick,    // the 1 kHz KeTickCount thread
+    Draw,    // jsrf-native's overlapped draw thread (spec M19-D2): the start routine set_draw_start_routine names
 };
 
 // The placement of a thread of `role` at the Xbox base-priority increment `increment` (XDK THREAD_PRIORITY_*: IDLE -15,
@@ -25,5 +26,8 @@ using PlacementPolicy = xplat_placement (*)(HostThreadRole role, int32_t increme
 // routine (PsCreateSystemThreadEx's StartRoutine) of the thread that runs the game's main loop: 0x00147FB4 for JSRF
 // (M18 profile §5), the host's knowledge, as host_common/pacing/draw_tick.h's addresses are. Null: no policy.
 void set_placement_policy(PlacementPolicy policy, uint32_t game_start_routine);
+// Spec M19-D2: the start routine (a host routine's id, xkrnl::host_routine) of the thread that runs the overlapped draw,
+// placed as HostThreadRole::Draw. 0, the default: none. Set before that thread is created.
+void set_draw_start_routine(uint32_t start_routine);
 
 }  // namespace xkrnl

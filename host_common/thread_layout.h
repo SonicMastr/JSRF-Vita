@@ -15,14 +15,15 @@ enum class ThreadLayout { Default, M18 };
 // thread creates it and then waits), the host's knowledge of the game, as host_common/pacing/draw_tick.h's addresses
 // are.
 constexpr uint32_t kGameThreadStartRoutine = 0x00147FB4;
-enum class ThreadRole { Game, Render, Dpc, Guest, Tick, Audio, Recorder };
+enum class ThreadRole { Game, Render, Dpc, Guest, Tick, Audio, Recorder, Draw };
 
 // The placement of a thread of `role` under `layout`, at the Xbox base-priority increment `increment` (the game and
 // guest threads; the others ignore it). `game_cpu` (0 or 1) is the game thread's CPU, `--game-cpu`; the render thread
 // takes the other. Spec M18-D5's table, row for row:
 //   M18:     game 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL, 120 at LOW, on CPU game_cpu; render 96 on the
 //            other of CPU0 and CPU1 (created at 160 and raised, render_start_placement); timer/DPC 112 on CPU2; other
-//            guest threads 129, 140, 160, 180 on every CPU; tick 160; SDL audio 159; recorder 191 (not boosted).
+//            guest threads 129, 140, 160, 180 on every CPU; tick 160; SDL audio 159; recorder 191 (not boosted);
+//            the overlapped draw thread (spec M19-D2) 120 on CPU2, below the timer/DPC thread, which preempts it.
 //   Default: what each thread had before M18: the guests' four levels as xplat maps them (191, 160, 112, 64) on every
 //            CPU, the DPC thread at 112 unpinned, the render (process main) thread at 160, the tick thread at 160,
 //            SDL's audio thread left where SDL puts it (priority 0, "leave it"), the recorder at 191 (128 boosted).

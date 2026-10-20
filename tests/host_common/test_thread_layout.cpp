@@ -43,6 +43,9 @@ TEST_CASE("M18-D5: the m18 layout places every role as the spec's table says") {
         check(ThreadRole::Game, ThreadLayout::M18, g, -15, {120, game, XPLAT_PRIORITY_LOW});
         check(ThreadRole::Render, ThreadLayout::M18, g, 0, {96, render, XPLAT_PRIORITY_NORMAL});
         check(ThreadRole::Dpc, ThreadLayout::M18, g, 0, {112, kCpu2, XPLAT_PRIORITY_HIGH});
+        // Spec M19-D2: the overlapped draw thread on CPU2, below the timer/DPC thread so the vblank and the mix clock
+        // still preempt it.
+        check(ThreadRole::Draw, ThreadLayout::M18, g, 0, {120, kCpu2, XPLAT_PRIORITY_NORMAL});
         // Every other guest thread, in the common queue: 129, 140, 160, 180 (LOW was 191).
         check(ThreadRole::Guest, ThreadLayout::M18, g, 15, {129, 0, XPLAT_PRIORITY_TIME_CRITICAL});
         check(ThreadRole::Guest, ThreadLayout::M18, g, 2, {140, 0, XPLAT_PRIORITY_HIGH});
@@ -79,7 +82,7 @@ TEST_CASE("M18-D5: --recorder-cpu pins the recorder to one CPU at its own priori
 TEST_CASE("M18-D5: the default layout keeps every thread where it was before M18") {
     for (const int g : {0, 1}) {
         // The guests (the game thread among them) at xplat's four levels, as SDL's Vita values, on every CPU.
-        for (const ThreadRole role : {ThreadRole::Game, ThreadRole::Guest}) {
+        for (const ThreadRole role : {ThreadRole::Game, ThreadRole::Guest, ThreadRole::Draw}) {
             check(role, ThreadLayout::Default, g, 15, {64, 0, XPLAT_PRIORITY_TIME_CRITICAL});
             check(role, ThreadLayout::Default, g, 2, {112, 0, XPLAT_PRIORITY_HIGH});
             check(role, ThreadLayout::Default, g, 0, {160, 0, XPLAT_PRIORITY_NORMAL});
@@ -115,6 +118,10 @@ TEST_CASE("M18-D5: the default layout gives xkrnl no policy; m18 gives it the ta
     CHECK(xkrnl::detail::has_placement_policy());
     CHECK(xkrnl::detail::role_of_start(0x00147FB4) == xkrnl::HostThreadRole::Game);
     CHECK(xkrnl::detail::role_of_start(0x0013B2A0) == xkrnl::HostThreadRole::Guest);   // CRI's ADX server
+    xkrnl::set_draw_start_routine(0xFFFF0007);   // a host routine's id, as the draw thread's start is
+    CHECK(xkrnl::detail::role_of_start(0xFFFF0007) == xkrnl::HostThreadRole::Draw);
+    xkrnl::set_draw_start_routine(0);
+    CHECK(xkrnl::detail::role_of_start(0xFFFF0007) == xkrnl::HostThreadRole::Guest);
     host::install_thread_layout(ThreadLayout::Default, 0, 0x00147FB4);
     CHECK_FALSE(xkrnl::detail::has_placement_policy());
 }
