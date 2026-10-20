@@ -143,7 +143,8 @@ BlendKey effective_blend(const PipelineState& pipeline);
 
 // Spec M18-D4.14: whether `draw`'s fragment program can change nothing, so the draw may run with the fragment program
 // disabled (sceGxmSetFrontFragmentProgramEnable): no colour reaches the target (a zero colour mask, or blending ZERO/ONE
-// with ADD) and the program cannot discard (a stage program with no alpha test; never register combiners). Depth and
+// with ADD) and the program cannot discard (a stage program with no alpha test, or one whose alpha test passes for every
+// fragment, spec M18-D4.15 rhi::alpha_test_certified; never register combiners). Depth and
 // stencil are then the ISP's alone, exactly as with the program (notes 2026-10-10-m16-gxm-raster.md: disabling it loses
 // only discard and depth replacement, which such a program does not do). The garage's stencil shadow volumes are such
 // draws: Razor counted 4.9M shaded pixels a frame there, at 14 to 16 per screen pixel.

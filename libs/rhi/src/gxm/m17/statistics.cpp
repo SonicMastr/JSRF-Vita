@@ -14,6 +14,8 @@ std::vector<std::string> BackendStats::statistic_lines() const {
                     to_string(vertex_programs_patched) + ", fragment programs " + to_string(fragment_programs_patched));
     lines.push_back("GXM uniforms: reused " + to_string(uniforms_reused) + " of " + to_string(uniforms_total));
     lines.push_back("GXM opaque alpha: " + to_string(opaque_alpha_draws) + " draws without fragment discard");
+    lines.push_back("GXM fragment-free draws: " + to_string(fragment_free_draws) + " without a fragment program, " +
+                    to_string(alpha_certified_draws) + " of them alpha-certified");
     lines.push_back("GXM frame arenas: runs drawn in place " + to_string(arena_runs_in_place) + ", runs copied " +
                     to_string(arena_runs_copied) + ", resident runs " + to_string(resident_runs));
     for (const TimeScope& scope : time_scopes) {

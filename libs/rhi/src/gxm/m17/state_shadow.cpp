@@ -2,6 +2,7 @@
 
 #include "gxm/raster_state.h"
 
+#include <rhi/diffuse_alpha.h>
 #include <rhi/vertex_payload.h>
 
 namespace rhi::gxm::m17 {
@@ -137,15 +138,13 @@ BlendKey effective_blend(const PipelineState& pipeline) {
 }
 
 bool fragment_work_unobservable(const rhi::DrawCall& draw) {
-    const PipelineState& p = draw.pipeline;
-    // No colour reaches the target: nothing is written, or ZERO * source + ONE * destination with ADD keeps every
-    // written channel as it was (PipelineState blends colour and alpha alike).
-    const bool colour_kept = p.color_write_mask == 0 || (p.blend_enable && p.src == BlendFactor::Zero &&
-                                                         p.dst == BlendFactor::One && p.blend_op == BlendOp::Add);
-    // And nothing is discarded: the stage programs discard only for the alpha test; register combiners may kill in
-    // their texture modes, so they are never taken. No program the renderer runs writes depth.
-    const bool never_discards = !draw.program.combiners && draw.program.alpha_test == CompareFunc::Always;
-    return colour_kept && never_discards;
+    // No colour reaches the target (rhi::colour_kept: nothing is written, or blend ZERO/ONE ADD), and nothing is
+    // discarded: the stage programs discard only for the alpha test, which is off or passes for every fragment (spec
+    // M18-D4.15, rhi::alpha_test_certified); register combiners may kill in their texture modes, so they are never
+    // taken. No program the renderer runs writes depth.
+    const bool never_discards = !draw.program.combiners && (draw.program.alpha_test == CompareFunc::Always ||
+                                                            rhi::alpha_test_certified(draw));
+    return rhi::colour_kept(draw.pipeline) && never_discards;
 }
 
 void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,

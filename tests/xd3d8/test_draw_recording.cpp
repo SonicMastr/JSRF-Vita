@@ -193,6 +193,39 @@ TEST_CASE("an indexed fixed-function draw copies only the vertices it reads and 
     CHECK(detail::frame().largest_index(0) == 3);
 }
 
+// Spec M18-D4.15: the title's stencil shadow volume (frame 1300 draws 482-513): FVF 0x042, blend ZERO/ONE, alpha
+// test GREATER 0, stage 0 SELECTARG1 DIFFUSE for colour and alpha. The back proves the diffuse alpha from the bytes it
+// records: 255 at every vertex certifies the alpha test, and one vertex at 254 refuses it.
+TEST_CASE("M18-D4.15: a shadow volume whose D3DCOLOR alpha is 255 at every vertex carries the producer's proof") {
+    for (const uint32_t last_alpha : {0xFFu, 0xFEu}) {
+        CAPTURE(last_alpha);
+        D3dFixture f;
+        create_jsrf_device();
+        ColorVertex vertices[4];
+        for (uint32_t k = 0; k < 4; ++k) vertices[k] = {float(k), 1.0f, 2.0f, 0xFF000000u};
+        vertices[3].diffuse = last_alpha << 24;
+        bind_stream(vertices);
+        D3DDevice_SetVertexShader(0x042);
+        f.set_render_state(59, 1);       // ALPHABLENDENABLE
+        f.set_render_state(62, 0);       // SRCBLEND ZERO
+        f.set_render_state(63, 1);       // DESTBLEND ONE
+        f.set_render_state(60, 1);       // ALPHATESTENABLE
+        f.set_render_state(58, 0x204);   // ALPHAFUNC GREATER
+        f.set_render_state(61, 0);       // ALPHAREF 0
+        f.set_stage_state(0, 12, 2);     // COLOROP SELECTARG1
+        f.set_stage_state(0, 14, 0);     // COLORARG1 DIFFUSE
+        f.set_stage_state(0, 16, 2);     // ALPHAOP SELECTARG1
+        f.set_stage_state(0, 18, 0);     // ALPHAARG1 DIFFUSE
+        D3DDevice_DrawVertices(6, 0, 4);   // a triangle strip (D3DPT_TRIANGLESTRIP 6)
+        const rhi::DrawCall& c = only_draw();
+        REQUIRE(c.program.vertex == rhi::VertexMode::FixedFunction);
+        REQUIRE(c.program.alpha_test == rhi::CompareFunc::Greater);
+        REQUIRE(c.program.stages[0].alpha_op == rhi::StageOp::SelectArg1);
+        REQUIRE(c.program.stages[0].alpha_arg1 == rhi::StageArg::Diffuse);
+        CHECK(c.diffuse_alpha_one == (last_alpha == 0xFF));
+    }
+}
+
 TEST_CASE("indexed recording owns the full input across chunk boundaries and incomplete triangles") {
     D3dFixture f;
     create_jsrf_device();

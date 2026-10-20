@@ -785,6 +785,10 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     // NV2A draws use the full target and the window-to-clip tail does the rest (M17-D4); the others their own viewport,
     // whose origin compat truncates as GLES2 does (state_shadow.h draw_viewport).
     set_raster_fields(wanted, call, draw_viewport(call, config_.compat), depth_attachment);
+    if (!wanted.fragment_enabled) {   // spec M18-D4.14, D4.15
+        ++stats_.fragment_free_draws;
+        if (call.program.alpha_test != CompareFunc::Always) ++stats_.alpha_certified_draws;
+    }
 
     // ---- one sceGxmDraw per piece ----
     const uint32_t joint_id = joint_program_id(programs.vertex->id, programs.fragment->id);

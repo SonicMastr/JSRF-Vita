@@ -8,6 +8,7 @@
 #include <system_error>
 #include <unordered_map>
 
+#include <rhi/diffuse_alpha.h>
 #include <rhi/vertex_payload.h>
 #include <xshader/native_vertex.h>
 
@@ -692,6 +693,9 @@ bool read_frame(Codec& c, rhi::FrameList& frame) {
             case rhi::Command::Draw: {
                 rhi::DrawCall draw;
                 code(c, draw, table);
+                // Spec M18-D4.15: the producer's proof of the diffuse alpha is not in the file; it is made again from
+                // the recorded vertices, which are the bytes the producer read.
+                if (c.ok() && frame.holds(draw.vertices)) rhi::prove_diffuse_alpha(draw, frame.bytes(draw.vertices));
                 if (c.ok()) frame.draw(draw);
                 break;
             }

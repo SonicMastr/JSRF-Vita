@@ -43,6 +43,9 @@ public:
     const xshader::VertexGlsl* bounded_lowering() const { return has_bounded_ ? &bounded_ : nullptr; }
     const xshader::PreparedProgram& prepared() const { return prepared_; }
     xshader::NativeVertexKernel native_kernel() const { return native_kernel_; }
+    // Whether an instruction writes oD0.w. A program that never does leaves the NV2A's default diffuse alpha, 1, at
+    // every vertex (xshader VertexOut, glsl_vertex.cpp kEntryInitialization: nv_d0 starts (0, 0, 0, 1)); spec M18-D4.15.
+    bool writes_diffuse_alpha() const { return writes_diffuse_alpha_; }
     // Explicit reference diagnostic only. GPU execution never calls this
     // interval proof, including while creating a shader snapshot.
     bool binding_bounds_sufficient() const;
@@ -62,6 +65,7 @@ private:
     xshader::NativeVertexKernel native_kernel_ = nullptr;
     std::vector<uint32_t> microcode_;
     std::vector<uint8_t> used_inputs_; // all referenced v registers, including undeclared zero inputs
+    bool writes_diffuse_alpha_ = true;
 };
 
 // The constant rows a draw binds, in its program's binding order (VertexDrawData::constants): a view over storage the

@@ -3,6 +3,7 @@
 #include "gxm/m17/state_shadow.h"
 #include "../xshader/microcode_builder.h"
 
+#include <rhi/diffuse_alpha.h>
 #include <rhi/vertex_payload.h>
 
 #include <string>
@@ -233,6 +234,46 @@ TEST_CASE("gxm state shadow: a draw that can change no colour and discard nothin
     rhi::DrawCall partial = volume;     // ZERO/ONE on the written channels leaves them; unwritten ones are not touched
     partial.pipeline.color_write_mask = 0x7;
     CHECK_FALSE(enabled(partial));
+}
+
+TEST_CASE("gxm state shadow: a volume whose alpha test passes for every fragment runs no fragment program") {
+    // Spec M18-D4.15: the volumes test alpha GREATER 0 on a diffuse alpha of 255 at every vertex (frame 1300 draws
+    // 482-513), so their test discards nothing and the ISP alone runs them, as D4.14's rule does without a test.
+    const auto enabled = [](const rhi::DrawCall& call) {
+        m17::BoundState state = sample_state();
+        m17::set_raster_fields(state, call, call.viewport);
+        return state.fragment_enabled;
+    };
+    rhi::DrawCall volume;
+    volume.pipeline.blend_enable = true;
+    volume.pipeline.src = rhi::BlendFactor::Zero;
+    volume.pipeline.dst = rhi::BlendFactor::One;
+    volume.pipeline.blend_op = rhi::BlendOp::Add;
+    volume.program.vertex = rhi::VertexMode::FixedFunction;
+    volume.program.stages[0] = {rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current,
+                                rhi::StageOp::SelectArg1, rhi::StageArg::Diffuse, rhi::StageArg::Current};
+    volume.program.alpha_test = rhi::CompareFunc::Greater;
+    volume.layout.stride = 16;
+    volume.layout.count = 2;
+    volume.layout.attributes[0] = {rhi::AttribSlot::Position, rhi::AttribType::Float3, 0};
+    volume.layout.attributes[1] = {rhi::AttribSlot::Diffuse, rhi::AttribType::UByte4Norm, 12};
+    std::vector<uint8_t> bytes(3 * 16, 0);
+    for (size_t v = 0; v < 3; ++v) bytes[v * 16 + 15] = 255;
+    volume.vertices.size = uint32_t(bytes.size());
+
+    CHECK(enabled(volume));   // unproved: the test may discard
+    REQUIRE(rhi::prove_diffuse_alpha(volume, bytes.data()));
+    CHECK_FALSE(enabled(volume));
+
+    rhi::DrawCall drawn = volume;   // the same proof, but the colour changes: the program runs
+    drawn.pipeline.src = rhi::BlendFactor::One;
+    CHECK(enabled(drawn));
+    rhi::DrawCall referenced = volume;   // GREATER 255 never passes alpha 255
+    referenced.pixel_uniforms.alpha_ref = 1.0f;
+    CHECK(enabled(referenced));
+    rhi::DrawCall textured = volume;     // the alpha comes from a texture
+    textured.program.stages[0].alpha_arg1 = rhi::StageArg::Texture;
+    CHECK(enabled(textured));
 }
 
 TEST_CASE("gxm state shadow: depth, stencil and cull come from the pipeline") {

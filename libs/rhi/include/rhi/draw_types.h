@@ -242,6 +242,10 @@ struct DrawCall {
     // Applied after shader execution, once; other draws keep unit scales.
     float vertex_texture_scale[4][2] = {{1,1},{1,1},{1,1},{1,1}};
     Prim prim = Prim::TriangleList;
+    // Spec M18-D4.15: the producer read every vertex of `vertices` and found its diffuse alpha 1.0
+    // (rhi::prove_diffuse_alpha, rhi/diffuse_alpha.h). Only ever set by that function; false proves nothing.
+    // It sits in the padding after `prim`, so a DrawCall keeps its size.
+    bool diffuse_alpha_one = false;
     uint32_t first = 0;           // first vertex (non-indexed) or first index (indexed)
     uint32_t count = 0;           // vertices or indices
 };

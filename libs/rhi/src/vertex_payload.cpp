@@ -106,6 +106,10 @@ VertexProgramSnapshot::VertexProgramSnapshot(xshader::Program program, xshader::
     std::string metadata_reason;
     if (xshader::build_cg_vertex(program_, limits, source, metadata_reason))
         used_inputs_ = std::move(source.inputs);
+    // Spec M18-D4.15: write masks use the NV2A order, x = 8 .. w = 1 (xshader.h Instruction).
+    writes_diffuse_alpha_ = false;
+    for (const xshader::Instruction& instruction : program_.code)
+        if (instruction.output == xshader::Output::D0 && (instruction.output_mask & 1) != 0) writes_diffuse_alpha_ = true;
 }
 bool VertexProgramSnapshot::binding_bounds_sufficient() const {
     xshader::VertexInputRanges inputs{};

@@ -1160,15 +1160,47 @@ combiners); the ISP runs its depth and stencil alone. The output is unchanged; k
 4.91M shaded pixels in both). The shadow volumes keep the alpha test on (`Greater`; `--replay-describe` now prints the
 colour mask and alpha test), so their programs may discard and still run. The rule stays (exact, and free); making it
 reach the volumes needs a certificate that every vertex alpha passes the test against its reference, worth building
-only once a measurement shows the volumes' share of the garage's fragment time.
+only once a measurement shows the volumes' share of the garage's fragment time. (Built on 2026-10-20 as D4.15.)
 
 *The volumes' share (2026-10-20, a measurement-only build of 4fd1e2cc that skips every stencil volume draw, never
 committed, against w6, GPU live metrics on fast_route213):* the garage's GPU active time 10.45 against 14.67 ms a frame
 (fragment jobs 28.69 against 45.61 ms summed over the cores; 2.76M shaded pixels), so the volumes are about 29% of its
 GPU time. But the garage's rate moved only from 57.88 to 58.46 fps: 90 of its 91 frames are display-bound with or
 without them (submit to fragment 9.8 against 14.9 ms, under the 16.7 ms frame), and the shortfall is one long frame
-in the window, not GPU throughput. The certificate is not built: it would not make the garage faster. Gameplay's
+in the window, not GPU throughput. The certificate was not built then: it would not make the garage faster. The user asked for it on 2026-10-20 to free the GPU time (D4.15). Gameplay's
 volumes cost the same share (active 9.86 against 12.14 ms) and it is at 59.94 fps either way.
+
+**D4.15 The shadow volumes' alpha test is certified, so D4.14 reaches them (2026-10-20).** D4.14 left the volumes
+their fragment program because their alpha test (GREATER) may discard. A replay of the title's frame 1300 and the
+garage's frame 1581 (`--replay-describe`, plus a diagnostic of each draw's alpha path that was not committed) shows why
+it never does: every volume draw (36 a title frame, 6 in the garage) blends ZERO/ONE ADD, binds no texture, selects
+DIFFUSE for its alpha (stage 0 SELECTARG1, stage 1 off or passing CURRENT through), and tests GREATER against ALPHAREF 0,
+and its diffuse alpha is 1.0 at every vertex. The 32 + 2 fixed-function volumes (FVF 0x042, unlit) carry D3DCOLOR
+alpha 255 in every vertex of their runs; the 4 + 4 NV2A volumes run a 21-instruction program that never writes
+oD0.w, so its alpha is the NV2A default, 1 (xshader `VertexOut`; the GPU lowering starts `nv_d0` at (0, 0, 0, 1) in
+`glsl_vertex.cpp` and clamps it to [0, 1] at the end). Interpolating one value between vertices gives that value, the
+GPU keeps COLOR0 as unsigned bytes (SDK graphics guide 5.5), and both stage-program forms pass alpha 255 for GREATER
+with a reference byte up to 254 (`alpha_test.glsl` rounds the reference; `native_cg_alpha_test` keeps
+`alpha >= threshold`, the smallest alpha that rounds above the reference), and for GREATER_EQUAL. So no fragment is
+discarded, and the draw's depth and stencil results are the ISP's alone, as for a D4.14 draw.
+
+`rhi/diffuse_alpha.h` holds the rule, renderer-agnostic: `colour_kept`, `stage_alpha_one_when_diffuse_one` (each active
+stage's alpha leaves CURRENT, selects DIFFUSE or CURRENT, or modulates two such arguments; register combiners and any
+texture alpha are refused), `alpha_test_passes_one` (GREATER up to reference byte 254, GREATER_EQUAL; nothing else), and
+`alpha_test_certified`, which also needs the diffuse alpha proved 1.0 at every vertex. The proof comes from the draw's
+state where it can: `VertexProgramSnapshot::writes_diffuse_alpha` (decided once per program, from its instructions'
+output masks), or a lit fixed-function draw's material alpha of at least 1 (`fixed_vertex_cg.cpp`:
+`saturate(material_diffuse.a)`). An unlit fixed-function draw's alpha is in its vertex bytes, which the producer
+reads: `prove_diffuse_alpha` sets `DrawCall::diffuse_alpha_one` when every whole vertex of the run has D3DCOLOR alpha
+byte 255, and it scans only a draw the rule could use (`wants_diffuse_alpha_proof`: colour kept, alpha from DIFFUSE, a
+test that passes on 1.0), which keeps the scan to the volumes. `xd3d8`'s back runs it where it records the
+fixed-function run, on bytes that are in its cache (the resident guest block or the packet's view); the renderer
+would read the arena copy uncached (84 KB a title frame, about a millisecond on the Vita's render thread). The field
+sits in `DrawCall`'s padding after `prim`, so a draw keeps its size. A recording does not store it: the reader
+proves it again from the recorded vertices (`frame_record.cpp`), so the format stays version 1. The GXM rule
+(`fragment_work_unobservable`) takes a certified test as it takes no test, and the renderer counts both in
+`GXM fragment-free draws: <n> without a fragment program, <m> of them alpha-certified`. The output is unchanged, as
+for D4.14; kept by pass rule 3 on the device, with probe images of the volumes compared against the build before.
 
 ### M18-D4a: remove recording work before moving it (Task T2a)
 

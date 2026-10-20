@@ -254,32 +254,37 @@ TEST_CASE("backend statistics: lines equal the M17-D22 strings exactly") {
     stats.uniforms_reused = 900;
     stats.uniforms_total = 1000;
     stats.opaque_alpha_draws = 321;
+    stats.fragment_free_draws = 44;
+    stats.alpha_certified_draws = 36;
     stats.arena_runs_in_place = 11;
     stats.arena_runs_copied = 22;
     stats.resident_runs = 33;
     const std::vector<std::string> lines = stats.statistic_lines();
-    REQUIRE(lines.size() == 7);
+    REQUIRE(lines.size() == 8);
     CHECK(lines[0] == "GXM bank: misses 7 (strict fallback 3, magenta 4)");
     CHECK(lines[1] == "GXM slots: overflows 1, split draws 2, peak bytes 1048576");
     CHECK(lines[2] == "GXM targets: scenes-per-frame overflows 5");
     CHECK(lines[3] == "GXM patcher: failures 0, vertex programs 12, fragment programs 34");
     CHECK(lines[4] == "GXM uniforms: reused 900 of 1000");
     CHECK(lines[5] == "GXM opaque alpha: 321 draws without fragment discard");
+    // Spec M18-D4.14, D4.15: the draws that ran without a fragment program, and the alpha-certified ones among them.
+    CHECK(lines[6] == "GXM fragment-free draws: 44 without a fragment program, 36 of them alpha-certified");
     // Spec M17-D5a: the vertex and index runs drawn where the frame arenas hold them, and those copied into the slots.
     // Spec M18-D4.11: and the resident vertex runs drawn where they lie in the guest block.
-    CHECK(lines[6] == "GXM frame arenas: runs drawn in place 11, runs copied 22, resident runs 33");
+    CHECK(lines[7] == "GXM frame arenas: runs drawn in place 11, runs copied 22, resident runs 33");
 }
 
 TEST_CASE("backend statistics: a fresh run reports zeros") {
     const std::vector<std::string> lines = BackendStats{}.statistic_lines();
-    REQUIRE(lines.size() == 7);
+    REQUIRE(lines.size() == 8);
     CHECK(lines[0] == "GXM bank: misses 0 (strict fallback 0, magenta 0)");
     CHECK(lines[1] == "GXM slots: overflows 0, split draws 0, peak bytes 0");
     CHECK(lines[2] == "GXM targets: scenes-per-frame overflows 0");
     CHECK(lines[3] == "GXM patcher: failures 0, vertex programs 0, fragment programs 0");
     CHECK(lines[4] == "GXM uniforms: reused 0 of 0");
     CHECK(lines[5] == "GXM opaque alpha: 0 draws without fragment discard");
-    CHECK(lines[6] == "GXM frame arenas: runs drawn in place 0, runs copied 0, resident runs 0");
+    CHECK(lines[6] == "GXM fragment-free draws: 0 without a fragment program, 0 of them alpha-certified");
+    CHECK(lines[7] == "GXM frame arenas: runs drawn in place 0, runs copied 0, resident runs 0");
 }
 
 TEST_CASE("backend statistics: the time scopes summed over frame windows, one line per window and scope") {
@@ -301,10 +306,10 @@ TEST_CASE("backend statistics: the time scopes summed over frame windows, one li
     CHECK(lines[5] == "GXM time window 9-9 keys and plans: 0 us over 0 frames");
 }
 
-TEST_CASE("backend statistics: time scopes follow the seven lines") {
+TEST_CASE("backend statistics: time scopes follow the eight lines") {
     BackendStats stats;
     stats.time_scopes.push_back({"execute", 1500, 3});
     const std::vector<std::string> lines = stats.statistic_lines();
-    REQUIRE(lines.size() == 8);
-    CHECK(lines[7] == "GXM time execute: 1500 us over 3");
+    REQUIRE(lines.size() == 9);
+    CHECK(lines[8] == "GXM time execute: 1500 us over 3");
 }

@@ -11,6 +11,7 @@ add_library(rhi_commands STATIC
   src/vertex_draw_pool.cpp
   src/vertex_bounds.cpp
   src/vertex_reuse.cpp
+  src/diffuse_alpha.cpp
   src/native_vertices.cpp
   src/program_uniforms.cpp
   src/gles2/combiner_source.cpp

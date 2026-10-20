@@ -479,6 +479,7 @@ GXM_TEST("report_statistics writes the lines of M17-D22 once, and every 600th fr
     require(lines_with("GXM patcher: failures 0, vertex programs ").size() == 1, "the patcher line");
     require(lines_with("GXM uniforms: reused ").size() == 1, "the uniforms line");
     require(lines_with("GXM opaque alpha: ").size() == 1, "the opaque-alpha line");
+    require(lines_with("GXM fragment-free draws: ").size() == 1, "the fragment-free line");
     require(lines_with("GXM frame arenas: runs drawn in place 0, runs copied ").size() == 1, "the frame arenas line");
     require(!lines_with("GXM time execute: ").empty(), "and the time scopes");
 

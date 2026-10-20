@@ -5,6 +5,8 @@
 #include <cstring>
 #include <vector>
 
+#include <rhi/diffuse_alpha.h>
+
 #include "xd3d8_back/back_recorder.h"
 #include "xd3d8_back/draw_state.h"
 #include "xd3d8_back/fixed_function.h"
@@ -257,6 +259,10 @@ void BackRecorder::run(DrawPacket& p) {
         call.layout.stride = uint16_t(p.stride);   // D3D steps by the stream's stride, even past the FVF's own size
         fixed_function_program(shadows(), state_, p.vertex_shader, call.program, call.vertex_uniforms, log_);
         call.viewport = viewport(state_.viewport);
+        // Spec M18-D4.15: the stencil shadow volumes' alpha test passes everywhere when their D3DCOLOR alpha is 255 at
+        // every vertex. The bytes are read here, where they are cached (the resident guest block or the packet's
+        // view); the renderer would read the arena copy uncached. Only draws the rule could use are scanned.
+        rhi::prove_diffuse_alpha(call, first);
     }
     submit(indices, p.prim, p.count, p.binds, p.pass_without_depth, call);
     note_scratch();
