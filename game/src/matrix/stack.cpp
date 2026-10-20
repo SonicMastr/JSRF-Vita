@@ -20,7 +20,7 @@ constexpr Matrix kIdentity = {{{1.0f, 0.0f, 0.0f, 0.0f},
 
 // The cell that holds the current matrix's address: *(0x00264C04).
 GuestPtr<Matrix>& current_cell() {
-    return *global<GuestPtr<GuestPtr<Matrix>>>(kCurrentCellPointer);
+    return *stack_global<GuestPtr<GuestPtr<Matrix>>>(kCurrentCellPointer);
 }
 
 // The tag 0x001BB750 writes and the results 0x001BB780 returns (COM's S_OK, E_FAIL and E_UNEXPECTED).
@@ -104,10 +104,10 @@ void transpose() {
 
 // Fills the 12 bytes at 0x00264BF8 and returns their address, which a caller later hands to restore_stack.
 SavedStack* save_stack() {
-    SavedStack& saved = global<SavedStack>(kSavedStack);
-    saved.current_cell = global<xmem::GuestAddr>(kCurrentCellPointer);
+    SavedStack& saved = stack_global<SavedStack>(kSavedStack);
+    saved.current_cell = stack_global<xmem::GuestAddr>(kCurrentCellPointer);
     saved.tag = kSavedTag;
-    saved.scratch = global<xmem::GuestAddr>(kScratchMatrix);
+    saved.scratch = stack_global<xmem::GuestAddr>(kScratchMatrix);
     return &saved;
 }
 
@@ -115,8 +115,8 @@ SavedStack* save_stack() {
 uint32_t restore_stack(const SavedStack* saved) {
     if ((saved->tag >> 16) != 0) return kUnexpected;
     if (((saved->tag >> 8) & 0xFF) != 2) return kFail;
-    global<xmem::GuestAddr>(kCurrentCellPointer) = saved->current_cell;
-    global<xmem::GuestAddr>(kScratchMatrix) = saved->scratch;
+    stack_global<xmem::GuestAddr>(kCurrentCellPointer) = saved->current_cell;
+    stack_global<xmem::GuestAddr>(kScratchMatrix) = saved->scratch;
     return kOk;
 }
 
@@ -130,10 +130,10 @@ uint32_t create_stack(uint32_t depth) {
     if (block == 0) return kOutOfMemory;
     const xmem::GuestAddr first = block + 2 * sizeof(Matrix);
     for (uint32_t i = 0; i < matrices; ++i) *xmem::host<Matrix>(first + i * sizeof(Matrix)) = kIdentity;
-    global<xmem::GuestAddr>(kStackBlock) = block;
-    global<xmem::GuestAddr>(kCurrentCell) = first;
-    global<xmem::GuestAddr>(kScratchMatrix) = block;
-    global<xmem::GuestAddr>(kCurrentCellPointer) = kCurrentCell;
+    stack_global<xmem::GuestAddr>(kStackBlock) = block;
+    stack_global<xmem::GuestAddr>(kCurrentCell) = first;
+    stack_global<xmem::GuestAddr>(kScratchMatrix) = block;
+    stack_global<xmem::GuestAddr>(kCurrentCellPointer) = kCurrentCell;
     return kOk;
 }
 
@@ -141,14 +141,26 @@ uint32_t create_stack(uint32_t depth) {
 // current-cell pointer are cleared (the current cell is not). EAX is VirtualFree's result, or the 0 just read.
 uint32_t destroy_stack() {
     uint32_t result = 0;
-    const xmem::GuestAddr block = global<xmem::GuestAddr>(kStackBlock);
+    const xmem::GuestAddr block = stack_global<xmem::GuestAddr>(kStackBlock);
     if (block != 0) {
         result = xapi::virtual_free(block, 0, xapi::kMemRelease);
-        global<xmem::GuestAddr>(kStackBlock) = 0;
+        stack_global<xmem::GuestAddr>(kStackBlock) = 0;
     }
-    global<xmem::GuestAddr>(kScratchMatrix) = 0;
-    global<xmem::GuestAddr>(kCurrentCellPointer) = 0;
+    stack_global<xmem::GuestAddr>(kScratchMatrix) = 0;
+    stack_global<xmem::GuestAddr>(kCurrentCellPointer) = 0;
     return result;
+}
+
+void init_thread_stack(xmem::GuestAddr globals, xmem::GuestAddr block, uint32_t depth) {
+    const uint32_t matrices = (depth + 1) & ~1u;   // create_stack's rounding
+    const xmem::GuestAddr first = block + 2 * sizeof(Matrix);
+    for (uint32_t i = 0; i < matrices; ++i) *xmem::host<Matrix>(first + i * sizeof(Matrix)) = kIdentity;
+    const auto at = [globals](xmem::GuestAddr original) { return globals + (original - kStackGlobalsBegin); };
+    *xmem::host<SavedStack>(at(kSavedStack)) = SavedStack{};
+    *xmem::host<xmem::GuestAddr>(at(kStackBlock)) = block;
+    *xmem::host<xmem::GuestAddr>(at(kCurrentCell)) = first;
+    *xmem::host<xmem::GuestAddr>(at(kScratchMatrix)) = block;
+    *xmem::host<xmem::GuestAddr>(at(kCurrentCellPointer)) = at(kCurrentCell);
 }
 
 }  // namespace game::matrix

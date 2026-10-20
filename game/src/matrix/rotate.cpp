@@ -42,7 +42,7 @@ void turn(int32_t angle) {
 }
 
 Matrix& scratch_matrix() {
-    return *xmem::host<Matrix>(global<xmem::GuestAddr>(kScratchMatrix));
+    return *xmem::host<Matrix>(stack_global<xmem::GuestAddr>(kScratchMatrix));
 }
 
 }  // namespace

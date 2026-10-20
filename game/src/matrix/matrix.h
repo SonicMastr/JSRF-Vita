@@ -18,6 +18,7 @@
 // Conventions (spec M9-D3): most functions take their pointers in ECX and EDX (__fastcall) or floats on the stack
 // (__cdecl); each declaration says which. The portable functions have none; game/hybrid binds them.
 #include <xmem/guest.h>
+#include <xmem/thread_tag.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -50,11 +51,38 @@ constexpr xmem::GuestAddr kCurrentCell = 0x00264C10;
 constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;
 constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
 
+// Spec M19-D4: the stack's globals, 0x00264BF8..0x00264C13 (the saved-stack record, the current-cell pointer, the
+// scratch matrix, the block and the current cell), exist once per thread while the overlapped draw thread runs. That
+// thread (xmem::thread_tag() == xmem::kDrawThreadTag) reaches a copy of them at g_draw_thread_stack_globals, laid out by
+// init_thread_stack over a block of its own; every other thread reaches the originals. Every function that references
+// these addresses is a decompiled row of this library (the 40 MMATRIX functions; the translation's references checked
+// 2026-10-20), so routing their accesses through stack_global covers them all.
+constexpr xmem::GuestAddr kStackGlobalsBegin = kSavedStack;   // 0x00264BF8
+constexpr xmem::GuestAddr kStackGlobalsEnd = 0x00264C14;
+constexpr uint32_t kStackGlobalsBytes = kStackGlobalsEnd - kStackGlobalsBegin;
+// The game's depth: 0x0005F350 creates the stack with PUSH 0x10 (0x0005F373).
+constexpr uint32_t kGameStackDepth = 16;
+inline xmem::GuestAddr g_draw_thread_stack_globals = 0;
+inline xmem::GuestAddr stack_global_address(xmem::GuestAddr original) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) return original;
+    return g_draw_thread_stack_globals + (original - kStackGlobalsBegin);
+}
+template <typename T>
+T& stack_global(xmem::GuestAddr original) {
+    return *xmem::host<T>(stack_global_address(original));
+}
+
 // The current matrix: *(*0x00264C04). Defined here so it inlines: decompiled code reaches the current matrix through it
 // at nearly every matrix call (M16 plan, survey item 8).
 inline Matrix& current() {
-    return **game::global<xmem::GuestPtr<xmem::GuestPtr<Matrix>>>(kCurrentCellPointer);
+    return **stack_global<xmem::GuestPtr<xmem::GuestPtr<Matrix>>>(kCurrentCellPointer);
 }
+
+// Spec M19-D4: lays out a thread's copy of the stack globals at `globals` (kStackGlobalsBytes of guest memory) over
+// `block` ((depth rounded up to even) + 2 matrices of guest memory, 16-byte aligned), as create_stack lays out the
+// originals: the scratch matrix first, a spare one, then the stack's matrices, all identity, the current cell at the
+// first of them, the current-cell pointer at the copy's own cell, and a zeroed saved-stack record.
+void init_thread_stack(xmem::GuestAddr globals, xmem::GuestAddr block, uint32_t depth);
 
 // --- The stack (Task 7) ---
 void load_identity();                              // 0x001BA8A0, cdecl: current = identity

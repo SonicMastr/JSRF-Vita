@@ -60,6 +60,7 @@ endfunction()
 # Every configuration builds and runs them: in jsrf_tests below, and alone in the portable-only build.
 set(JSRF_PORTABLE_TESTS
   xmem/test_guest.cpp
+  xmem/test_thread_tag.cpp
   ${JSRF_GAME_TESTS}
   xgraphics/test_swizzle.cpp xgraphics/test_pixels.cpp
   xshader/test_decode.cpp xshader/test_interpreter.cpp xshader/test_batch.cpp xshader/test_combiner.cpp

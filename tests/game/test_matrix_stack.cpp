@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "kernel_fake.h"
@@ -193,4 +194,55 @@ TEST_CASE("matrix: destroy_stack releases the block and clears its globals, but 
     CHECK(mx::destroy_stack() == 0u);
     CHECK(f.kernel.calls.empty());
     CHECK(f.at<uint32_t>(mx::kScratchMatrix) == 0u);
+}
+
+TEST_CASE("M19-D4: init_thread_stack lays out a thread's copy of the stack globals as create_stack lays out the game's") {
+    MatrixFixture f;
+    constexpr xmem::GuestAddr kGlobals = 0x00266000, kBlock = 0x00266100;
+    mx::init_thread_stack(kGlobals, kBlock, 15);   // rounded up to 16 matrices, as create_stack rounds
+    const auto at = [](xmem::GuestAddr original) { return kGlobals + (original - mx::kStackGlobalsBegin); };
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCellPointer)) == at(mx::kCurrentCell));   // its own cell, not 0x00264C10
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCell)) == kBlock + 0x80);   // the first stack matrix, after scratch and spare
+    CHECK(f.at<uint32_t>(at(mx::kScratchMatrix)) == kBlock);
+    CHECK(f.at<uint32_t>(at(mx::kStackBlock)) == kBlock);
+    CHECK(f.at<uint32_t>(at(mx::kSavedStack)) == 0);
+    for (uint32_t i = 0; i < 16; ++i) CHECK(same_bits(f.matrix_at(kBlock + 0x80 + i * 0x40), kIdentity));
+}
+
+TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's cell and matrices are untouched") {
+    MatrixFixture f;
+    constexpr xmem::GuestAddr kGlobals = 0x00266000, kBlock = 0x00266100;
+    mx::init_thread_stack(kGlobals, kBlock, mx::kGameStackDepth);
+    mx::g_draw_thread_stack_globals = kGlobals;
+    f.current() = numbered_matrix();
+    const mx::Matrix game_matrix = f.current();
+    const uint32_t game_cell = f.at<uint32_t>(MatrixFixture::kCell);
+
+    mx::Matrix* draw_first = nullptr;
+    mx::Matrix* draw_pushed = nullptr;
+    mx::Matrix* draw_popped = nullptr;
+    mx::Matrix draw_loaded{};
+    std::thread draw([&] {
+        xmem::set_thread_tag(xmem::kDrawThreadTag);
+        draw_first = mx::current_matrix();
+        mx::push();
+        draw_pushed = mx::current_matrix();
+        const mx::Matrix source = numbered_matrix();
+        mx::load(&source);
+        draw_loaded = *mx::current_matrix();
+        mx::pop();
+        draw_popped = mx::current_matrix();
+    });
+    draw.join();
+    mx::g_draw_thread_stack_globals = 0;
+
+    CHECK(draw_first == &f.matrix_at(kBlock + 0x80));
+    CHECK(draw_pushed == &f.matrix_at(kBlock + 0xC0));
+    CHECK(same_bits(draw_loaded, numbered_matrix()));
+    CHECK(draw_popped == draw_first);
+    CHECK(same_bits(*draw_first, kIdentity));   // push copied it; load wrote the pushed slot only
+    // The game thread's stack: the same cell, the same current matrix, its bits unchanged.
+    CHECK(f.at<uint32_t>(MatrixFixture::kCell) == game_cell);
+    CHECK(mx::current_matrix() == &f.matrix_at(MatrixFixture::kFirst));
+    CHECK(same_bits(f.current(), game_matrix));
 }
