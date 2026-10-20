@@ -67,7 +67,8 @@ GXM_TEST("the fixtures' heavy stream runs from a frame arena: every run drawn in
     require(recordings.fence_waits() == 1, "the recording waited for its arena fence once");
     rig.renderer->report_statistics();
     require(statistic(rig, "GXM frame arenas: ") ==
-                "GXM frame arenas: runs drawn in place " + std::to_string(gxm_smoke::kArenaStreamingDraws) + ", runs copied 0",
+                "GXM frame arenas: runs drawn in place " + std::to_string(gxm_smoke::kArenaStreamingDraws) +
+                    ", runs copied 0, resident runs 0",   // spec M18-D4.11 added the resident count
             "every run in place: " + statistic(rig, "GXM frame arenas: "));
     require(statistic(rig, "GXM slots: ").rfind("GXM slots: overflows 0,", 0) == 0, "the slots held only uniforms");
     require_clean();
@@ -84,7 +85,8 @@ GXM_TEST("the fixtures' frame-slot stream runs from the heap: its runs are copie
     require(rig.renderer->arena_fence() == 0, "nothing of a heap frame is read after execute()");
     rig.renderer->report_statistics();
     require(statistic(rig, "GXM frame arenas: ") ==
-                "GXM frame arenas: runs drawn in place 0, runs copied " + std::to_string(gxm_smoke::kSlotStreamingDraws),
+                "GXM frame arenas: runs drawn in place 0, runs copied " + std::to_string(gxm_smoke::kSlotStreamingDraws) +
+                    ", resident runs 0",
             "every run copied: " + statistic(rig, "GXM frame arenas: "));
     require(statistic(rig, "GXM slots: ").rfind("GXM slots: overflows 1,", 0) == 0,
             "the frame continued into a second slot: " + statistic(rig, "GXM slots: "));
