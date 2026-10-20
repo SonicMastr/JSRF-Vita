@@ -1407,6 +1407,14 @@ costs more instruction fetch than it saves. Rejected; `JSRF_RECOMP_HOT_O2` stays
 collision gather's NEON qualification scan (c8e804ce; w8a against w7): heavy 23.73, 23.71 and 24.05 against 23.59,
 23.68 and 23.52, kept.
 
+*Clang (2026-10-20, measurement only, never built by the repository):* the same commit's translation (63acf26a, the hot
+list placed) compiled by clang 18 at `-O2` (Thumb-2, NEON, hard float, `-fshort-enums` to match arm-vita-eabi-gcc's
+one-byte enums, `-munaligned-access`, no frame pointer, `-ffp-contract=off`; no NEON or fused float arithmetic in its
+objects) and linked with the GCC-built rest, against GCC `-Os` (w10l against w10c, interleaved): heavy 23.86, 23.99 and
+24.07 fps against 23.79, 23.79 and 23.93; the Dogenzaka stage 31.27 against 31.41 ms a frame, its game thread 30.76
+against 30.85. About 0.4%, inside the noise: the compiler alone is not MH3's gain, which came with ThinLTO and a
+profile. Not adopted; a profile (this section's `use` arm) is the remaining compiler lever.
+
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
 Each item is built only past G3: its calls a tick (run e), times its per-call cost measured once on the device with
