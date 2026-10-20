@@ -108,18 +108,21 @@ void Mixer::render_voice(Voice& v, uint64_t first, uint32_t count, float* out) {
         loop_end = std::min(double(total), frames_of_bytes(s, s.loop_start + s.loop_length));
     }
     const bool loops = s.looping && loop_end > loop_start;
+    // The voice's cursor at output frame f, which plays at clock time t = f * kClockHz / kMixRate, is
+    // base + (t - position_time) * rate / kClockHz + lead (a stream's lead, M6-D3); that is origin + f * step. One
+    // multiply-add a frame instead of two divisions: the Cortex-A9's VDIV.F64 takes about 29 cycles and does not
+    // pipeline, and the mix clock's DPC shares CPU2 with the overlapped draw thread (spec M19). The cursor agrees with
+    // the two-division form to its last bits.
+    const double step = double(s.rate) / double(kMixRate);
+    const double origin = base - double(s.position_time) * double(s.rate) / double(kClockHz) + lead;
     // A one-shot whose whole tick lies past its end (the game reads its status lazily, so the voice can stay
     // "playing" here long after) costs nothing.
-    const double last_t = double(first + count) * double(kClockHz) / double(kMixRate);
-    const double last_pos = base + (last_t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
+    const double last_pos = origin + double(first + count) * step;
     if (!loops && last_pos < base) return;
-    const double first_t = double(first) * double(kClockHz) / double(kMixRate);
-    const double first_pos = base + (first_t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
+    const double first_pos = origin + double(first) * step;
     if (!loops && first_pos >= double(total)) return;
     for (uint32_t j = 0; j < count; ++j) {
-        // The clock time of output frame first + j, and the voice's cursor then, plus a stream's lead (M6-D3).
-        const double t = double(first + j) * double(kClockHz) / double(kMixRate);
-        double pos = base + (t - double(s.position_time)) * double(s.rate) / double(kClockHz) + lead;
+        double pos = origin + double(first + j) * step;
         if (pos < base) continue;   // before the voice's current segment began
         if (loops && pos >= loop_end) pos = loop_start + std::fmod(pos - loop_start, loop_end - loop_start);
         if (pos >= double(total)) continue;   // a one-shot past its end

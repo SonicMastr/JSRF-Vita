@@ -95,6 +95,22 @@ TEST_CASE("resampling is linear: a 24000 Hz voice advances half a frame per outp
     CHECK(out[4] == doctest::Approx(721 * kS16));
 }
 
+TEST_CASE("a 22050 Hz voice moved at an odd time reads frame (t - time) * 22050 / 10^7 + lead at every output frame") {
+    // The cursor of output frame j is position + (j * 10^7 / 48000 - position_time) * rate / 10^7 + lead; the mixer
+    // computes it as one multiply-add a frame (origin + j * rate / 48000), which agrees with this to the last bits.
+    RampVoice v(30000, 1, 22050);
+    v.state.position = 37 * 2;
+    v.state.position_time = 1'234'567;
+    const uint64_t first = 6000;
+    const std::vector<float> out = render_one(v.state, first, 480);
+    for (uint32_t j = 0; j < 480; j += 53) {
+        const double t = double(first + j) * 1e7 / 48000.0;
+        const double pos = 37.0 + (t - 1'234'567.0) * 22050.0 / 1e7 + 22050.0 * 0.03;
+        CAPTURE(j);
+        CHECK(out[2 * j] == doctest::Approx(pos * kS16).epsilon(1e-6));   // the ramp's value at a cursor is the cursor
+    }
+}
+
 TEST_CASE("a one-shot is silent past its end, and a looping voice wraps at its loop region") {
     SUBCASE("one-shot") {
         RampVoice v(2000, 1, 48000);
