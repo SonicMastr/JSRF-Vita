@@ -319,3 +319,50 @@ TEST_CASE("M18-D4.6: a front wait returns once the back has run up to its positi
     p.finish();
     CHECK(p.checker.next == 100);
 }
+
+namespace {
+// The front's sleep for the test below: counts posts, and its wait parks until the test lets it go, as a front that is
+// not scheduled would (the PS Vita, --draw-thread overlap: the draw thread shares CPU2 with the timer/DPC thread).
+struct ParkedFront {
+    std::mutex m;
+    std::condition_variable cv;
+    bool entered = false, released = false;
+    uint64_t posts = 0;
+    static void post_fn(void* ctx) {
+        auto* self = static_cast<ParkedFront*>(ctx);
+        std::lock_guard<std::mutex> lock(self->m);
+        ++self->posts;
+    }
+    static bool wait_fn(void* ctx, uint32_t) {
+        auto* self = static_cast<ParkedFront*>(ctx);
+        std::unique_lock<std::mutex> lock(self->m);
+        self->entered = true;
+        self->cv.notify_all();
+        self->cv.wait(lock, [self] { return self->released; });
+        return self->posts > 0;
+    }
+};
+}  // namespace
+
+TEST_CASE("M19: the back posts a waiting front once per wait, however many packets it publishes before the front runs") {
+    // The p21 device run stopped on SCE_KERNEL_ERROR_SEMA_OVF: the back posted after every packet while the front had
+    // not yet woken to clear its flag, past the Vita semaphore's 255.
+    ParkedFront front;
+    Semaphore back;
+    xd3d8::detail::Handshake h(Waker{&ParkedFront::post_fn, &ParkedFront::wait_fn, &front}, back.waker(),
+                               xd3d8::detail::Handshake::Config{1000, 0, 0});
+    std::thread waiter([&] { h.front_wait_until(100); });
+    {
+        std::unique_lock<std::mutex> lock(front.m);
+        front.cv.wait(lock, [&] { return front.entered; });
+    }
+    for (uint64_t progress = 100; progress < 300; ++progress) h.back_published(progress);
+    {
+        std::lock_guard<std::mutex> lock(front.m);
+        CHECK(front.posts == 1);
+        front.released = true;
+    }
+    front.cv.notify_all();
+    waiter.join();
+    CHECK(h.progress() == 299);
+}

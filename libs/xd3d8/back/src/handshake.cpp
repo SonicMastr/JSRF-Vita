@@ -104,10 +104,15 @@ void Handshake::back_published(uint64_t progress) {
     // Publish, then the fence, then read the front's flag (handshake.h).
     progress_.store(progress, std::memory_order_release);
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    const uint64_t waiting_for = front_waiting_for_.load(std::memory_order_relaxed);
+    uint64_t waiting_for = front_waiting_for_.load(std::memory_order_relaxed);
     if (waiting_for == 0) {
         back_skipped_progress_.store(progress, std::memory_order_release);   // the skipped post's record
-    } else if (progress >= waiting_for) {
+    } else if (progress >= waiting_for &&
+               front_waiting_for_.compare_exchange_strong(waiting_for, 0, std::memory_order_relaxed)) {
+        // One post per wait: the back claims the wait by clearing its flag, so the packets it publishes before the
+        // front runs post nothing more. Posting after every packet overflowed the PS Vita's semaphore (its maximum is
+        // 255) when the front was not scheduled for a while (spec M19, the p21 device run). A wait that timed out just
+        // before the claim leaves this post for the next wait, which returns at once and checks again.
         front_.post(front_.ctx);
     }
 }

@@ -9,7 +9,9 @@
 //   - The sleeper sets its flag, issues the same fence, re-reads what the waker publishes, and sleeps only if it still
 //     says there is nothing.
 // Under that order, either the waker sees the flag or the sleeper sees the news. Every sleep is timed and rechecks its
-// condition when it wakes.
+// condition when it wakes. The back claims a front wait it satisfies by clearing the front's flag (a compare-exchange)
+// and posts once for it, so the front's semaphore never holds more than a post or two however long the front waits to
+// be scheduled (the PS Vita's semaphores stop the process past 255).
 //
 // Lost wakes. A waker that read the sleeper's flag clear, and so did not post, records the value it had just
 // published. A sleeper woken by its timeout reads that record before it clears its own flag, and counts a lost wake
