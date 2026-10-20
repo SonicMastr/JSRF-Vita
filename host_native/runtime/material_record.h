@@ -7,6 +7,15 @@ namespace native::material_record {
 // already pushed. tail uses the caller's existing return, never another CALL.
 template<class Calls> void draw(game::recomp::Cpu& c) {
     using namespace game::recomp;
+    // One DirectMemory, as billboard_group.h and task_walk.h use: the base read once, and no write-hook test at each
+    // store. The free load32/store32 reread both globals after every guest store (GCC cannot prove a guest store
+    // leaves them alone); on the device that reload preceded nearly every access (the p12 heavy Razor capture,
+    // 2026-10-20). Precondition: no write observer, which the installer requires (g_write_hook null). These names
+    // hide the free functions in this body only.
+    const DirectMemory mem;
+    [[maybe_unused]] const auto load8 = [&mem](uint32_t a) { return mem.load8(a); };
+    [[maybe_unused]] const auto load32 = [&mem](uint32_t a) { return mem.load32(a); };
+    [[maybe_unused]] const auto store32 = [&mem](uint32_t a, uint32_t v) { mem.store32(a, v); };
     auto push=[&](uint32_t value){c.esp-=4;store32(c.esp,value);};
     auto pop=[&](){const uint32_t value=load32(c.esp);c.esp+=4;return value;};
     c.esp-=0x20;
