@@ -166,7 +166,7 @@ const char* const kUsage =
     "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
     "             [--gxm-quantize-lod-bias=on|off] [--gxm-half-chains=on|off] [--gxm-drop-depth-store=on|off]\n"
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]\n"
-    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>]]\n"
+    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>] [--gxm-resident-mirror=on|off]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
@@ -556,7 +556,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             bool* const lever = name == "--gxm-quantize-lod-bias" ? &o.gxm_quantize_lod_bias :
                                 name == "--gxm-half-chains"       ? &o.gxm_half_chains :
                                 name == "--gxm-drop-depth-store"  ? &o.gxm_drop_depth_store :
-                                name == "--gxm-alpha-one-targets" ? &o.gxm_alpha_one_targets : nullptr;
+                                name == "--gxm-alpha-one-targets" ? &o.gxm_alpha_one_targets :
+                                name == "--gxm-resident-mirror"   ? &o.gxm_resident_mirror : nullptr;
             if (lever) {
                 if (!parse_on_off(a, name, *lever)) {
                     err = std::string(name) + " needs =on or =off";

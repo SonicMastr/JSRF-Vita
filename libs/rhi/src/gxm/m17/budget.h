@@ -89,6 +89,8 @@ struct BudgetOptions {
     // render-target driver blocks (1 MiB each, S1). Each slot ends in the 16-byte overfetch guard, inside its size.
     uint32_t frame_slot_bytes = 2u << 20;
     uint32_t bank_bytes = 0;   // the shader bank file's size; 0 = no bank pool
+    // Spec M18-D4.13: the resident mirror's CDRAM pool (resident_mirror.h); 0 = none.
+    uint32_t resident_mirror_bytes = 0;
     bool probe = false;        // --probe-frames: the probe buffer exists
     std::vector<SizeCensus> extra_sizes;   // beyond 640x480 and 960x544
     // The host's frame arenas (spec M17-D5a), one entry per memblock: its whole size, arena and guard. Pools

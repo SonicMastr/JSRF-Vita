@@ -34,9 +34,10 @@ set(m17_core_sources
   libs/rhi/src/gxm/m17/uniform_plan.cpp libs/rhi/src/gxm/m17/miss_policy.cpp libs/rhi/src/gxm/m17/statistics.cpp
   libs/rhi/src/gxm/m17/texture_arena.cpp libs/rhi/src/gxm/m17/vertex_inputs.cpp libs/rhi/src/gxm/m17/fixed_vertex_cg.cpp
   libs/rhi/src/gxm/m17/pass_plan.cpp libs/rhi/src/gxm/m17/budget.cpp libs/rhi/src/gxm/m17/present_plan.cpp
-  libs/rhi/src/gxm/m17/static_data.cpp libs/rhi/src/gxm/m17/gpu_limit.cpp
+  libs/rhi/src/gxm/m17/static_data.cpp libs/rhi/src/gxm/m17/gpu_limit.cpp libs/rhi/src/gxm/m17/gpu_live.cpp
+  libs/rhi/src/gxm/m17/resident_mirror.cpp
   # the Vita core under test
-  libs/rhi/src/gxm/m17/vita/gpu_waits_vita.cpp
+  libs/rhi/src/gxm/m17/vita/gpu_waits_vita.cpp libs/rhi/src/gxm/m17/vita/gpu_live_vita.cpp
   libs/rhi/src/gxm/m17/vita/device_vita.cpp libs/rhi/src/gxm/m17/vita/display_vita.cpp
   libs/rhi/src/gxm/m17/vita/razor_vita.cpp libs/rhi/src/gxm/m17/vita/target_sizes.cpp
   libs/rhi/src/gxm/m17/vita/render_targets_vita.cpp libs/rhi/src/gxm/m17/vita/scene_vita.cpp

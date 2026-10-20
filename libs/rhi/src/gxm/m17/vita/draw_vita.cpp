@@ -62,6 +62,8 @@ namespace {
 
 // The slot memory a block of bytes is copied at: the GPU reads vertex streams and uniform buffers from here (M17-D5).
 constexpr size_t kRunAlignment = 64;
+// Spec M18-D4.13: the most bytes the resident mirror copies in one frame (resident_mirror.h).
+constexpr size_t kMirrorFrameBudget = size_t(4) << 20;
 // The most prepared control words remembered; cleared between frames when exceeded (ids keep growing, so the shadow just
 // rebinds).
 constexpr size_t kMaxPreparedTextures = 4096;
@@ -233,6 +235,12 @@ bool DrawEmitter::initialize(std::string& err) {
             return false;
         }
     }
+
+    // Spec M18-D4.13: the resident mirror over the device's CDRAM pool, at most 4 MiB of copies a frame (heavy names
+    // about 5 MiB of runs a frame, so a reset spreads its recopy over two frames rather than one).
+    if (device_.resident_mirror.base)
+        mirror_.attach(static_cast<uint8_t*>(device_.resident_mirror.base), device_.resident_mirror.bytes,
+                       rhi::copy_run, kMirrorFrameBudget);
 
     std::array<Region, SlotRing::kSlots> regions;
     for (size_t i = 0; i < SlotRing::kSlots; ++i) {
@@ -483,6 +491,21 @@ bool DrawEmitter::place_vertices(const FrameList& frame, const DrawCall& call, s
         // decided from the same vertices as below, the scan kept while the bytes cannot change.
         if (lowering_pending(frame, call))
             call.vertex_data->resolve_lowering_proved(resident_bounded(call, run, call.vertices.size / call.layout.stride));
+        // Spec M18-D4.13: the GPU reads the guest block (cached main memory) slowly, so the run is drawn from its copy in
+        // the CDRAM mirror; without room for a copy yet, in place as before. The pool may be reused once the GPU has
+        // passed the last frame that read it (its vertex notification: vertex jobs are what read vertices).
+        if (mirror_.attached()) {
+            const bool retired =
+                !mirror_.ever_used() || !serial_pending(*device_.serials.vertex_word, mirror_.last_use_serial());
+            if (const uint8_t* copy = mirror_.place(run, bytes, resident_epoch(), retired)) {
+                out.data = const_cast<uint8_t*>(copy);   // mapped READ, like the guest block
+                out.slot = SIZE_MAX;
+                out.offset = 0;
+                ++runs_in_place_;
+                ++stats_.resident_runs;
+                return true;
+            }
+        }
         out.data = const_cast<uint8_t*>(run);   // the GPU only reads it (mapped READ)
         out.slot = SIZE_MAX;
         out.offset = 0;

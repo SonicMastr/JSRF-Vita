@@ -159,3 +159,22 @@ TEST_CASE("M18 (Vita build): --gxm-gpu-live takes a Razor metrics group 0-3, nee
     CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-gpu-live", "1"}, err));
     CHECK(err == "--gxm-gpu-live requires --renderer gxm");
 }
+
+TEST_CASE("M18-D4.13 (Vita build): --gxm-resident-mirror=on|off, on by default, reaches GpuOptions") {
+    std::string err;
+    auto options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_resident_mirror);
+    rhi::GpuOptions gpu;
+    host::apply_gxm_options(*options, gpu);
+    CHECK(gpu.gxm_resident_mirror);
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-resident-mirror=off"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->gxm_resident_mirror);
+    host::apply_gxm_options(*options, gpu);
+    CHECK_FALSE(gpu.gxm_resident_mirror);
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-resident-mirror"}, err));
+    CHECK(err == "--gxm-resident-mirror needs =on or =off");
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-resident-mirror=on"}, err));
+    CHECK(err == "--gxm-resident-mirror requires --renderer gxm");
+}

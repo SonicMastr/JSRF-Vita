@@ -283,6 +283,8 @@ bool create_static_pools(Build& build) {
 
     if (build.device.budget.find("target-pool") && !allocate(build, "target-pool", device.target_pool)) return false;
     if (build.device.budget.find("bank") && !allocate(build, "bank", device.bank)) return false;
+    if (build.device.budget.find("resident-mirror") && !allocate(build, "resident-mirror", device.resident_mirror))
+        return false;
     if (build.device.budget.find("probe") && !allocate(build, "probe", device.probe)) return false;
 
     for (uint32_t i = 0; i < kFrameSlots; ++i)
@@ -478,6 +480,7 @@ void destroy_device(Device& device) {
                      &device.fragment_usse_ring, &device.patcher_buffer,     &device.patcher_vertex_usse,
                      &device.patcher_fragment_usse, &device.texture_arena,   &device.sequential_indices,
                      &device.target_pool,     &device.probe,                 &device.bank,
+                     &device.resident_mirror,
                      &device.back_color,      &device.back_depth.memory};
     for (Span* span : spans) release(*span);
     for (DisplayBuffer& buffer : device.display) release(buffer.memory);

@@ -130,6 +130,8 @@ bool make_budget(const BudgetOptions& options, const DriverSizeFn& driver_size, 
     if (options.target_pool_bytes != 0)
         add(budget, "target-pool", PoolMemory::Cdram, PoolMapping::ReadWrite, options.target_pool_bytes);
     if (options.bank_bytes != 0) add(budget, "bank", PoolMemory::Cdram, PoolMapping::Read, options.bank_bytes);
+    if (options.resident_mirror_bytes != 0)
+        add(budget, "resident-mirror", PoolMemory::Cdram, PoolMapping::Read, options.resident_mirror_bytes);
     if (options.probe) add(budget, "probe", PoolMemory::Cdram, PoolMapping::ReadWrite, kProbeBytes);
     for (uint32_t i = 0; i < kFrameSlotCount; ++i)
         add(budget, "frame-slot-" + std::to_string(i), PoolMemory::Contiguous, PoolMapping::Read, options.frame_slot_bytes);

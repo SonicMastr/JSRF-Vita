@@ -41,6 +41,7 @@
 
 #include "gxm/m17/geometry_plan.h"
 #include "gxm/m17/program_keys.h"
+#include "gxm/m17/resident_mirror.h"
 #include "gxm/m17/slot_ring.h"
 #include "gxm/m17/state_shadow.h"
 #include "gxm/m17/texture_arena.h"
@@ -142,6 +143,11 @@ public:
     // The vertex and index runs of the current (or last) frame drawn where its arena holds them (spec M17-D5a): the GPU
     // reads them after execute() returns, until the frame's last scene's vertex notification.
     uint64_t runs_in_place() const { return runs_in_place_; }
+    // Spec M18-D4.13: after the frame's scenes are submitted, the newest serial, which the frame's resident-mirror
+    // copies are read until (resident_mirror.h). Call once per execute.
+    void frame_submitted(uint32_t serial) { mirror_.frame_submitted(serial); }
+    const ResidentMirror::Stats& mirror_stats() const { return mirror_.stats(); }
+    bool mirror_attached() const { return mirror_.attached(); }
 
     StateShadow& shadow() { return shadow_; }
     UniformPlanner& uniforms() { return uniforms_; }
@@ -188,6 +194,8 @@ private:
 
     bool frame_open_ = false;
     uint64_t runs_in_place_ = 0;   // this frame's (begin_frame resets it)
+    // Spec M18-D4.13: copies of resident runs in the device's resident-mirror pool; unattached without one.
+    ResidentMirror mirror_;
     // resident_bounded's verdicts, by run address, vertex count and layout; cleared when the epoch moves.
     std::unordered_map<uint64_t, bool> resident_scans_;
     uint64_t resident_scans_epoch_ = 0;

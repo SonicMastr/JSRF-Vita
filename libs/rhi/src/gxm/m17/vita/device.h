@@ -114,6 +114,7 @@ struct Device {
     Span target_pool;                            // colour and depth surfaces of RHI targets (M8-D3), scratch depth
     Span probe;                                  // --probe-frames only
     Span bank;                                   // the shader bank's GXPs, resident until unregistered (M17-D10)
+    Span resident_mirror;                        // spec M18-D4.13: copies of resident vertex runs (resident_mirror.h)
     std::vector<MappedArena> frame_arenas;       // the host's, mapped READ (M17-D5a); empty on a desktop
     // The guest block, mapped READ (spec M18-D4.11): resident vertex runs are drawn where they lie. Its arena_bytes
     // keeps a 64-byte tail no run may reach, the overfetch margin (the SGX reads up to 3 bytes past an attribute,

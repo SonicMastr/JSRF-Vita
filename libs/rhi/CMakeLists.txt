@@ -51,6 +51,8 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/vertex_inputs.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/gpu_limit.cpp)
 # Razor GPU live metrics per window (gpu_live.h): the entries' parsing and sums, portable.
 target_sources(rhi_gxm PRIVATE src/gxm/m17/gpu_live.cpp)
+# The resident mirror (spec M18-D4.13): quiet guest vertex runs copied once into GPU-friendly memory, portable.
+target_sources(rhi_gxm PRIVATE src/gxm/m17/resident_mirror.cpp)
 if(VITA)
   # The render thread's timed GPU waits (spec M18-D1).
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/gpu_waits_vita.cpp)

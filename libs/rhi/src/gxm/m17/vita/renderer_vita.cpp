@@ -195,6 +195,10 @@ public:
         device_options.display_queue_depth = options_.gxm_display_queue;
         device_options.frame_arenas = options_.frame_arenas;   // the recordings' blocks, drawn in place (M17-D5a)
         device_options.resident_memory = options_.resident_memory;   // the guest block, read in place (M18-D4.11)
+        // Spec M18-D4.13: the resident runs' copies, in CDRAM (the GPU reads the cached guest block slowly). 24 MiB of
+        // the 32 MiB of CDRAM the renderer leaves free; heavy names about 5 MiB of runs a frame.
+        if (options_.gxm_resident_mirror && options_.resident_memory.data)
+            device_options.budget.resident_mirror_bytes = 24u << 20;
         device_options.log = [this](const std::string& line) { log(line); };
         if (!create_device(device_, device_options, err)) return false;
         device_created_ = true;
@@ -318,6 +322,8 @@ public:
         }
         const Clock::time_point frame_start = Clock::now();
         const bool ok = run_frame(frame, err);
+        // The frame's resident-mirror copies are read until its newest scene passes (resident_mirror.h).
+        emitter_->frame_submitted(device_.serials.submitted);
         // Whatever the GPU still reads of this frame's arena after it returns (arena_fence).
         arena_read_after_execute_ = emitter_->runs_in_place() != 0;
         add_time(kScopeExecute, frame_start);
@@ -566,6 +572,17 @@ private:
 
     void report() const {
         for (const std::string& line : stats_.statistic_lines()) log(line);
+        if (emitter_ && emitter_->mirror_attached()) {
+            // Spec M18-D4.13's counters since the run started.
+            const ResidentMirror::Stats& m = emitter_->mirror_stats();
+            char line[200];
+            std::snprintf(line, sizeof line,
+                          "GXM resident mirror: runs from copies %llu, copies %llu (%.1f MiB), drawn in place %llu, "
+                          "pool resets %llu", (unsigned long long)m.hits + (unsigned long long)m.copies,
+                          (unsigned long long)m.copies, double(m.copied_bytes) / 1048576.0,
+                          (unsigned long long)m.refusals, (unsigned long long)m.resets);
+            log(line);
+        }
     }
 
     // "gxm patcher (boot|exit): buffer <a>/<size>, vertex usse <a>/<size>, fragment usse <a>/<size>, host <a>" (spec M17-D3).

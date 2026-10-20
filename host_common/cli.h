@@ -108,6 +108,8 @@ struct Options {
     // --gxm-gpu-live <0-3>: Razor GPU live metrics group (gxm/m17/gpu_live.h) reported over the --gxm-scope-windows
     // windows; a Razor GPU-timing build with LIVE = 1 in host0:hud_settings.ini. -1: off.
     int gxm_gpu_live = -1;
+    // --gxm-resident-mirror=on|off (spec M18-D4.13): resident vertex runs drawn from copies in a CDRAM pool. On.
+    bool gxm_resident_mirror = true;
     // --gxm-headroom-bytes <n>: the Vita native host holds an ordinary cached block of n bytes after its guest block,
     // whatever renderer draws (M17-D3). The only --gxm-* option that does not need --renderer gxm.
     uint64_t gxm_headroom_bytes = 0;

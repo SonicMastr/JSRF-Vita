@@ -1117,6 +1117,27 @@ value the recorder thread computed while it already held the bytes:
    (the constructor for owned rows, the pool slot after it copies its rows: the recorder's thread), and
    `resolve_lowering` / `resolve_lowering_proved` read that verdict. The decision is unchanged.
 
+**D4.13 The resident mirror (2026-10-19).** Razor GPU live metrics (`--gxm-gpu-live`, group 1, on the GPU-timing
+build of 1ff23cc2, fast_route213) with `--d3d-resident on` against `off`, per frame:
+
+| Window | GPU active on / off | vertex jobs on / off (summed over the cores) | USSE vertex busy on / off |
+|---|---|---|---|
+| heavy 1171-1441 | 33.8 / 22.1 ms | 95.2 / 38.7 ms | 13.9% / 34.3% |
+| garage 1531-1621 | 16.1 / 15.3 ms | 23.8 / 12.1 ms | 23.1% / 45.5% |
+| gameplay 1681-2941 | 13.7 / 13.7 ms | 15.4 / 8.6 ms | 19.7% / 35.3% |
+
+The GPU fetches vertices from the guest block (ordinary cached main memory, mapped READ by D4.11) about 2.5 times more
+slowly than from the uncached frame arenas, and fragment jobs slow down beside it; but `off` copies every run every
+frame on the CPU (heavy's frames took 72 ms). A resident run cannot change while it is named, so the gxm renderer
+copies each run once into a 24 MiB CDRAM pool (`resident-mirror`, of the 32 MiB the renderer leaves free) and draws from
+the copy (`gxm/m17/resident_mirror.h`, in `DrawEmitter::place_vertices`):
+1. A copy is keyed by the run's address and length; a move of `rhi::resident_epoch()` (some named buffer was written,
+   D4.11) drops every copy.
+2. Copies are placed one after another. The pool starts over only when the GPU has passed the vertex notification of
+   the last frame that read it, and no draw of the frame being built has used it; until then a run needing a new copy
+   is drawn in place, as D4.11 did. At most 4 MiB is copied a frame (heavy names about 5 MiB of runs a frame).
+3. `--gxm-resident-mirror=off` restores D4.11's in-place draws. Kept by pass rule 3 on the device.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision
@@ -1777,6 +1798,7 @@ counters and the audio counters.
 | `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `plain` (D4.10's device result) |
 | `--d3d-resident on\|off` | draws name quiet vertex buffers in place (D4.11); `on` needs `--renderer gxm` or `null`; exit code 2 otherwise | Vita with gxm: `on`. Elsewhere: `off` |
 | `--gxm-gpu-live <0-3>` | Razor GPU live metrics (2026-10-19, the user's rule that every device build gets a CPU and a GPU profile): a GPU-timing build with `LIVE = 1` in host0:hud_settings.ini collects `sceRazorGpuLiveSetBuffer`'s results once a frame and reports each `--gxm-scope-windows` window's GPU frame time, active time, vertex and fragment job time, scenes and the group's counters (`gxm/m17/gpu_live.h`) | off |
+| `--gxm-resident-mirror=on\|off` | resident vertex runs drawn from copies in a CDRAM pool (D4.13) | `on` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |

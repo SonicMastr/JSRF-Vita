@@ -408,6 +408,9 @@ struct GpuOptions {
     // The Razor GPU live metrics group the gxm renderer collects and reports over gxm_scope_windows (--gxm-gpu-live,
     // gxm/m17/gpu_live.h): 0 parameter-buffer usage, 1-3 overview 1-3. -1: off.
     int gxm_gpu_live = -1;
+    // Spec M18-D4.13 (--gxm-resident-mirror): the gxm renderer draws resident vertex runs from copies in a 24 MiB CDRAM
+    // pool instead of the guest block, which the GPU reads slowly. Only with resident_memory.
+    bool gxm_resident_mirror = true;
     // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
     // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
     std::function<uint64_t()> frame_queued_for_ns;
