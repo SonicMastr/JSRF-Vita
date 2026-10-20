@@ -28,9 +28,18 @@ xmem::GuestAddr malloc(uint32_t size) {
     return nh_malloc(size, global<uint32_t>(kNewMode));
 }
 
+namespace {
+FreeFilter g_free_filter = nullptr;
+}  // namespace
+
+void set_free_filter(FreeFilter filter) {
+    g_free_filter = filter;
+}
+
 // 0x0017C965: HeapFree(GetProcessHeap(), 0, pointer).
 void free(xmem::GuestAddr pointer) {
     if (pointer == 0) return;
+    if (g_free_filter && g_free_filter(pointer)) return;   // spec M19-D4: kept for the host to free later
     if (global<uint32_t>(kActiveHeap) == 3)
         unreachable("_free: the small-block heap (__active_heap 0x0027E060 is 0, heap survey §8)");
     xapi::heap_free(xapi::process_heap(), 0, pointer);

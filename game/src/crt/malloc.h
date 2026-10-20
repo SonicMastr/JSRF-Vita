@@ -22,6 +22,12 @@ xmem::GuestAddr nh_malloc(uint32_t size, uint32_t new_handler_mode);
 xmem::GuestAddr malloc(uint32_t size);
 // _free, 0x0017C965 (cdecl: pointer): a null pointer is ignored.
 void free(xmem::GuestAddr pointer);
+// Spec M19-D4 (MH3's DeferFree): while the overlapped draw thread may still read blocks the update frees (task
+// deletions, trail records), the host keeps them allocated until the draw is done. A filter that returns true keeps
+// `pointer`: free returns without freeing it, and the host frees it later through free, with the filter unset or saying
+// false. Null (the default): every free frees, as the original does. Set by the host before guest code runs.
+using FreeFilter = bool (*)(xmem::GuestAddr pointer);
+void set_free_filter(FreeFilter filter);
 // _realloc, 0x0017E64C (cdecl: pointer, size): malloc for a null pointer, free (and 0) for a size of 0.
 xmem::GuestAddr realloc(xmem::GuestAddr pointer, uint32_t size);
 // _msize, 0x0017E807 (cdecl: pointer).

@@ -100,3 +100,28 @@ TEST_CASE("crt: the small-block heap and the new handler stop the program (spec 
     CHECK(stop_message([&] { crt::nh_malloc(0x100000, 1); }).find("__nh_malloc: the new handler") !=
           std::string::npos);
 }
+
+namespace {
+std::vector<xmem::GuestAddr> g_kept;
+bool keep_every_block(xmem::GuestAddr pointer) {
+    g_kept.push_back(pointer);
+    return true;
+}
+}  // namespace
+
+TEST_CASE("M19-D4: with a free filter set, free hands the block to it and leaves it allocated; unset, free frees") {
+    HeapFixture f;
+    make_process_heap(f);
+    const xmem::GuestAddr p = crt::malloc(20);
+    REQUIRE(p == kFirst + 0x10);
+    g_kept.clear();
+    crt::set_free_filter(&keep_every_block);
+    crt::free(p);
+    crt::free(0);   // a null pointer is still ignored before the filter
+    crt::set_free_filter(nullptr);
+    CHECK(g_kept == std::vector<xmem::GuestAddr>{p});
+    CHECK(crt::msize(p) == 32u);                   // still allocated
+    CHECK(f.entry(kFirst).flags != x::kEntryLastEntry);
+    crt::free(p);                                  // the host frees it later, with no filter in the way
+    CHECK(f.entry(kFirst).flags == x::kEntryLastEntry);   // freed and merged back
+}

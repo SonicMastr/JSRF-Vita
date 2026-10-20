@@ -6,6 +6,7 @@ add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.c
 target_sources(native_runtime PRIVATE runtime/model_walker_install.cpp)
 target_sources(native_runtime PRIVATE runtime/draw_thread.cpp)   # spec M19: the serial draw thread
 target_sources(native_runtime PRIVATE runtime/scratch_lock.cpp)  # spec M19-D4: the transform scratch's lock
+target_sources(native_runtime PRIVATE runtime/deferred_free.cpp) # spec M19-D4: the update's frees kept during a job
 target_sources(native_runtime PRIVATE runtime/material_record_install.cpp)
 target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/collision_gather_install.cpp)
 # M16's native collision gather was qualified and measured on the Vita compiled at -Os (private runs 283 and 342,
