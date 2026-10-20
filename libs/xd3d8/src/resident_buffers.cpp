@@ -47,16 +47,16 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
     WritePlan plan;
     if (!enabled_) return plan;   // nothing is named in place, so nothing needs a plan or a record
     // A header over part of a named buffer writes that buffer: the named span holding `data`, if not its start.
-    if (!entries_.count(data)) {
+    if (!entries_.contains(data)) {
         const auto after = named_spans_.upper_bound(data);
         if (after != named_spans_.begin()) {
             const auto span = std::prev(after);
             if (data - span->first < span->second) data = span->first;
         }
     }
-    const auto found = entries_.find(data);
-    if (found != entries_.end()) {
-        const Entry& e = found->second;
+    const Entry* found = entries_.find(data);
+    if (found) {
+        const Entry& e = *found;
         if (e.named_frame == frame) {
             plan.freeze = true;
             plan.span = e.base + e.lo;
@@ -66,9 +66,9 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
     }
     if (freed) {
         // The memory goes back to the arena; a buffer made there later starts with no record.
-        if (found != entries_.end()) {
-            if (last_entry_ == &found->second) last_entry_ = nullptr;
-            entries_.erase(found);
+        if (found) {
+            if (last_entry_ == found) last_entry_ = nullptr;
+            entries_.erase(data);
         }
         named_spans_.erase(data);
         return plan;

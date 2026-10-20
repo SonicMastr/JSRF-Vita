@@ -108,13 +108,13 @@ TextureEntry& TextureCache::add(const D3DBaseTexture* texture, const Conversion&
     e.height = 1u << format_log2_height(texture->Format);
     e.levels = std::max<uint32_t>(1, format_levels(texture->Format));
     sink.create(e.id, rhi::TextureDesc{conversion.format, e.width, e.height, e.levels});
-    return entries_.emplace(texture, e).first->second;
+    return *entries_.emplace(texture, e).first;
 }
 
 void TextureCache::create(const D3DBaseTexture* texture, TextureSink& sink) {
     Conversion conversion;
     // Silent: a texture xd3d8 cannot convert warns at its first bind, the only time it matters.
-    if (entries_.count(texture) != 0 || refusal_for(*texture, conversion) != Refusal::None) return;
+    if (entries_.contains(texture) || refusal_for(*texture, conversion) != Refusal::None) return;
     add(texture, conversion, sink);
 }
 
@@ -123,17 +123,17 @@ rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, TextureSink& sink) {
     // Spec M8-D3: the NV2A samples whatever is in the texture's memory; when a render target was drawn there, that is
     // the target texture (the character select's portrait is level 0 of the texture it samples).
     if (const RenderTargets::Entry* target = device().render_targets.color_for(*texture)) return target->id;
-    auto it = entries_.find(texture);
-    if (it != entries_.end() && it->second.format != texture->Format) {
+    TextureEntry* found = entries_.find(texture);
+    if (found && found->format != texture->Format) {
         // The header now describes another texture (rebuilt in place): its old rhi texture goes, a new one comes.
-        sink.destroy(it->second.id);
-        entries_.erase(it);
-        it = entries_.end();
+        sink.destroy(found->id);
+        entries_.erase(texture);
+        found = nullptr;
     }
     Conversion conversion;
     if (!convertible(*texture, conversion)) return magenta(sink);
     // A texture D3DDevice_CreateTexture made has its entry already; one made any other way is created here.
-    TextureEntry& e = it != entries_.end() ? it->second : add(texture, conversion, sink);
+    TextureEntry& e = found ? *found : add(texture, conversion, sink);
     if (e.dirty) {
         upload_levels(*texture, conversion, e, sink);
         e.dirty = false;
@@ -142,20 +142,18 @@ rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, TextureSink& sink) {
 }
 
 void TextureCache::mark_dirty(const void* header) {
-    const auto it = entries_.find(header);
-    if (it != entries_.end()) it->second.dirty = true;
+    if (TextureEntry* e = entries_.find(header)) e->dirty = true;
 }
 
 void TextureCache::forget(const void* header, TextureSink& sink) {
-    const auto it = entries_.find(header);
-    if (it == entries_.end()) return;
-    sink.destroy(it->second.id);
-    entries_.erase(it);
+    const TextureEntry* e = entries_.find(header);
+    if (!e) return;
+    sink.destroy(e->id);
+    entries_.erase(header);
 }
 
 const TextureEntry* TextureCache::find(const void* header) const {
-    const auto it = entries_.find(header);
-    return it == entries_.end() ? nullptr : &it->second;
+    return entries_.find(header);
 }
 
 rhi::TextureId TextureCache::magenta(TextureSink& sink) {

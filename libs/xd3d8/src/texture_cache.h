@@ -9,7 +9,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <unordered_map>
+#include "address_map.h"
 #include <vector>
 
 #include "xd3d8/d3d_types.h"
@@ -81,7 +81,7 @@ private:
     TextureEntry& add(const D3DBaseTexture* texture, const Conversion& conversion, TextureSink& sink);
     rhi::TextureId magenta(TextureSink& sink);
 
-    std::unordered_map<const void*, TextureEntry> entries_;
+    AddressMap<const void*, TextureEntry> entries_;   // per bind: no division per lookup (address_map.h)
     rhi::TextureId next_id_ = 1;            // ids are never reused while the device lives
     rhi::TextureId magenta_id_ = 0;         // created at the first unconvertible bind
 };

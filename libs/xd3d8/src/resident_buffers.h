@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <map>
-#include <unordered_map>
+#include "address_map.h"
 
 namespace xd3d8::detail {
 
@@ -94,7 +94,7 @@ private:
         uint32_t span = 0;               // what named_spans_ holds for this buffer (0: no row yet)
     };
     // The record of `data`, made if needed. The last one found is kept: a run of draws uses one buffer, and the map's
-    // search at every draw was 3% of heavy's game thread on the PC. Map nodes stay put, so the pointer is valid until
+    // search at every draw was 3% of heavy's game thread on the PC. Map values stay put, so the pointer is valid until
     // its record is erased (before_write with `freed`, which forgets it).
     Entry& entry(uint32_t data) {
         if (last_entry_ && last_data_ == data) return *last_entry_;
@@ -102,7 +102,7 @@ private:
         last_entry_ = &entries_[data];
         return *last_entry_;
     }
-    std::unordered_map<uint32_t, Entry> entries_;
+    AddressMap<uint32_t, Entry> entries_;   // per draw: no division per lookup (address_map.h)
     // The buffers draws have named, by start, with their readable bytes: before_write finds the one a write lands in.
     std::map<uint32_t, uint32_t> named_spans_;
     uint32_t last_data_ = 0;
