@@ -57,6 +57,16 @@ COLLISION_INLINE void write_word(uint32_t address, uint32_t value) {
     std::memcpy(xmem::host<uint8_t>(address), &value, 4);
 }
 
+// A read hint for the guest bytes at `address`: PLD never faults, whatever the address, and nothing is read. Nothing on
+// a compiler without GCC's builtin.
+COLLISION_INLINE void prefetch_guest(uint32_t address) {
+#if defined(__GNUC__)
+    __builtin_prefetch(game::recomp::host(address));
+#else
+    (void)address;
+#endif
+}
+
 // An x87 FLD of a float operand: a denormal sets DE, even when the comparison that follows rejects the box. This is
 // game::recomp::x87_f32's rule (game/recomp/ops.h), written out on purpose: when x87_f32 was only `inline`, GCC at -Os
 // for ARM called it out of line twice per axis, twelve calls per overlap() with the operands widened to double and
@@ -145,6 +155,16 @@ bool qualified(const Cpu& c, uint32_t guest_bytes) {
                 return false;
             for (uint32_t l = 0; l < leaf_count; ++l) {
                 const uint32_t leaf = leaves + l * kLeafBytes;
+                // A leaf's fields (+0x58..+0x67) lie on lines the game wrote long before, and the first read of each
+                // leaf missed (the body's hottest instruction in the p12 heavy Razor capture, 2026-10-20). Hint leaf
+                // l + 2's two lines, and leaf l + 1's first triangles: its fields came in with the hint a step ago
+                // (the read stays inside the leaves checked above), and any_reserved_selector prefetches only ahead
+                // of its own reads.
+                if (l + 2 < leaf_count) {
+                    prefetch_guest(leaf + 2 * kLeafBytes + 0x58);
+                    prefetch_guest(leaf + 2 * kLeafBytes + 0x64);
+                }
+                if (l + 1 < leaf_count) prefetch_guest(load32(leaf + kLeafBytes + 0x60));
                 const uint32_t packed = load32(leaf + 0x60), count = load32(leaf + 0x64);
                 if (count > 1048576) return false;
                 if (count && (!contains(packed, uint64_t(count) * 8, guest_bytes) ||
