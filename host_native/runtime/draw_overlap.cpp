@@ -185,7 +185,7 @@ bool prepare_draw_thread() {
         return false;
     }
     game::matrix::init_thread_stack(base, base + kMatricesOffset, game::matrix::kGameStackDepth);
-    game::matrix::g_draw_thread_stack_globals = base;
+    game::matrix::g_copy_stack_globals = base;
     const xmem::GuestAddr start = xkrnl::host_routine(&draw_thread_main);
     xkrnl::set_draw_start_routine(start);
     const xkrnl::NTSTATUS status = xkrnl::PsCreateSystemThreadEx(
@@ -230,6 +230,9 @@ void tail_override(Cpu& c) {
     c.esp += 4;
     c.returns_float = 0;
     if (g.hooks.front_to_draw) g.hooks.front_to_draw();
+    // From here to the join the game thread works on the matrix stack's copy, which copy_thread_stack (in the test
+    // above) has just made the real stack's state; the draw keeps the real one (game/src/matrix/matrix.h).
+    xmem::set_thread_tag(xmem::kMatrixCopyTag);
     begin_deferring_frees();
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
@@ -353,6 +356,11 @@ bool join_draw_job(JoinReason reason) {
     const uint64_t start = xplat_monotonic_ns();
     wait_for(g.done);
     g.open.store(false, std::memory_order_relaxed);
+    // The game thread's matrix stack back to the real one, which it uses again from here.
+    if (!game::matrix::copy_thread_stack(g.block, g.addresses.matrix_globals, game::matrix::kGameStackDepth)) {
+        ++g.counts.matrix_copy_refusals;
+    }
+    xmem::set_thread_tag(0);
     if (g.hooks.front_to_game) g.hooks.front_to_game();
     make_kept_calls();
     g.counts.deferred_frees += flush_deferred_frees();
@@ -398,7 +406,8 @@ void stop_draw_overlap() {
     uninstall_deferred_free();
     game::task::set_run_list_hook(nullptr);
     xkrnl::set_draw_start_routine(0);
-    game::matrix::g_draw_thread_stack_globals = 0;
+    game::matrix::g_copy_stack_globals = 0;
+    xmem::set_thread_tag(0);
     for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited})
         if (s) xplat_semaphore_destroy(s);
     g.~Overlap();

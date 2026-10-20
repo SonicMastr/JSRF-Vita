@@ -8,9 +8,10 @@
 //   2. with pacing mode 1 (game+0x94 != 0: the loading waits), or when the draw thread or the matrix stack's copy
 //      cannot be had, it runs this tail itself, as the translation would;
 //   3. otherwise it captures game+0x74 (the update's "skip Present", which the tail must read but the next turn's PRE
-//      clears at 0x00013B1C), copies the matrix stack's state to the draw thread's (game::matrix::copy_thread_stack),
-//      and posts the tail with the registers and the frame's four dwords (the saved ESI, EBP and EBX, and the return
-//      address into 0x00013F80);
+//      clears at 0x00013B1C), copies the matrix stack to its own copy (game::matrix::copy_thread_stack), which it uses
+//      until the join (xmem::kMatrixCopyTag: the draw keeps the real stack, whose cell variable the render library
+//      caches), and posts the tail with the registers and the frame's four dwords (the saved ESI, EBP and EBX, and the
+//      return address into 0x00013F80);
 //   4. it does the turn's end itself (0x00013F5C..0x00013F79): game+0x87E0 and +0x87E4 incremented, so the next
 //      update reads them as after the inline tail (eight functions read +0x87E4); ESI, EBP and EBX popped from the
 //      frame; RET. The loop 0x00013F80 reads nothing the turn returns.
@@ -59,7 +60,10 @@ struct OverlapCounts {
     uint64_t jobs = 0;           // tails the draw thread ran
     uint64_t inline_tails = 0;   // tails the game thread ran itself (pacing mode 1, or no draw thread)
     uint64_t deferred_frees = 0;
-    uint64_t deferred_calls = 0;   // state calls the game thread made while a job was open, made at the join
+    uint64_t deferred_calls = 0;
+    // Joins whose copy of the game thread's matrix stack back to the real one was refused (its stack was swapped for
+    // another by restore_stack meanwhile; the real stack then stays as the draw left it). Expected 0.
+    uint64_t matrix_copy_refusals = 0;   // state calls the game thread made while a job was open, made at the join
     uint64_t joins[size_t(JoinReason::Count)] = {};       // joins that waited for an open job, by reason
     uint64_t waited_ns[size_t(JoinReason::Count)] = {};   // and the time they waited
 };

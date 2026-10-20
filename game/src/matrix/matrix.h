@@ -52,20 +52,23 @@ constexpr xmem::GuestAddr kAngleTable = 0x00264BA4;
 constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
 
 // Spec M19-D4: the stack's globals, 0x00264BF8..0x00264C13 (the saved-stack record, the current-cell pointer, the
-// scratch matrix, the block and the current cell), exist once per thread while the overlapped draw thread runs. That
-// thread (xmem::thread_tag() == xmem::kDrawThreadTag) reaches a copy of them at g_draw_thread_stack_globals, laid out
-// by init_thread_stack over a block of its own; every other thread reaches the originals. Every function that
-// references these addresses is a decompiled row of this library (the 40 MMATRIX functions; the translation's
-// references checked 2026-10-20), so routing their accesses through stack_global covers them all.
+// scratch matrix, the block and the current cell), exist twice while an overlapped draw job is open. The draw thread
+// keeps the real ones, because the render library caches the address of the real cell variable (0x00154D94 stores a
+// saved record's current_cell, 0x00264C10, in the device wrapper at +0x64, and reads the current matrix through it).
+// The game thread, while a job is open (xmem::thread_tag() == xmem::kMatrixCopyTag), reaches a copy at
+// g_copy_stack_globals, laid out by init_thread_stack over a block of its own; the overlap copies the real stack to it
+// at each post and back at each join (copy_thread_stack). Every function that references these addresses is a
+// decompiled row of this library (the 40 MMATRIX functions; the translation's references checked 2026-10-20), so
+// routing their accesses through stack_global covers them all.
 constexpr xmem::GuestAddr kStackGlobalsBegin = kSavedStack;   // 0x00264BF8
 constexpr xmem::GuestAddr kStackGlobalsEnd = 0x00264C14;
 constexpr uint32_t kStackGlobalsBytes = kStackGlobalsEnd - kStackGlobalsBegin;
 // The game's depth: 0x0005F350 creates the stack with PUSH 0x10 (0x0005F373).
 constexpr uint32_t kGameStackDepth = 16;
-inline xmem::GuestAddr g_draw_thread_stack_globals = 0;
+inline xmem::GuestAddr g_copy_stack_globals = 0;
 inline xmem::GuestAddr stack_global_address(xmem::GuestAddr original) {
-    if (xmem::thread_tag() != xmem::kDrawThreadTag) return original;
-    return g_draw_thread_stack_globals + (original - kStackGlobalsBegin);
+    if (xmem::thread_tag() != xmem::kMatrixCopyTag) return original;
+    return g_copy_stack_globals + (original - kStackGlobalsBegin);
 }
 template <typename T>
 T& stack_global(xmem::GuestAddr original) {

@@ -13,6 +13,9 @@ namespace xmem {
 
 // The tag of the overlapped draw thread. 0: any other thread.
 constexpr uint32_t kDrawThreadTag = 1;
+// The game thread's tag while an overlapped draw job is open: it then reaches the matrix stack's copy
+// (game/src/matrix/matrix.h), and the draw thread the real one.
+constexpr uint32_t kMatrixCopyTag = 2;
 
 #if defined(__vita__) && defined(__arm__) && defined(__GNUC__)
 inline uint32_t thread_tag() {

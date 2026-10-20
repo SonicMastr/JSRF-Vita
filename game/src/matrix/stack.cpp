@@ -102,12 +102,49 @@ void transpose() {
     std::swap(m.m[2][3], m.m[3][2]);
 }
 
+namespace {
+
+// Spec M19-D4: the render library keeps a saved record's address and restores it later (0x00154DC0 saves; 0x00154D70
+// and 0x00159F80 restore, and 0x00154D94 caches the record's current_cell in the device wrapper), possibly on the
+// other thread. So a record saved on the copy's thread holds the real stack's addresses (its cell variable 0x00264C10
+// and the matrices of the real block) in place of the copy's own, and restoring there maps them back: each thread
+// restores onto its own stack, whichever saved the record, and the wrapper only ever caches the real cell variable.
+// Addresses outside both stacks (a stack of some other block swapped in) are kept as they are. On any other thread both
+// maps are identity.
+constexpr uint32_t kBlockBytes = (((kGameStackDepth + 1) & ~1u) + 2) * sizeof(Matrix);   // create_stack's block
+
+bool on_copy_thread() {
+    return g_copy_stack_globals != 0 && xmem::thread_tag() == xmem::kMatrixCopyTag;
+}
+
+// The copy's address `own` as the real stack's equivalent.
+xmem::GuestAddr to_game_stack(xmem::GuestAddr own) {
+    if (!on_copy_thread()) return own;
+    if (own == stack_global_address(kCurrentCell)) return kCurrentCell;
+    const xmem::GuestAddr copy_block = stack_global<xmem::GuestAddr>(kStackBlock);
+    const xmem::GuestAddr real_block = global<xmem::GuestAddr>(kStackBlock);
+    if (own >= copy_block && own - copy_block < kBlockBytes) return real_block + (own - copy_block);
+    return own;
+}
+
+// The real stack's address `saved` as the copy's equivalent.
+xmem::GuestAddr to_own_stack(xmem::GuestAddr saved) {
+    if (!on_copy_thread()) return saved;
+    if (saved == kCurrentCell) return stack_global_address(kCurrentCell);
+    const xmem::GuestAddr copy_block = stack_global<xmem::GuestAddr>(kStackBlock);
+    const xmem::GuestAddr real_block = global<xmem::GuestAddr>(kStackBlock);
+    if (saved >= real_block && saved - real_block < kBlockBytes) return copy_block + (saved - real_block);
+    return saved;
+}
+
+}  // namespace
+
 // Fills the 12 bytes at 0x00264BF8 and returns their address, which a caller later hands to restore_stack.
 SavedStack* save_stack() {
     SavedStack& saved = stack_global<SavedStack>(kSavedStack);
-    saved.current_cell = stack_global<xmem::GuestAddr>(kCurrentCellPointer);
+    saved.current_cell = to_game_stack(stack_global<xmem::GuestAddr>(kCurrentCellPointer));
     saved.tag = kSavedTag;
-    saved.scratch = stack_global<xmem::GuestAddr>(kScratchMatrix);
+    saved.scratch = to_game_stack(stack_global<xmem::GuestAddr>(kScratchMatrix));
     return &saved;
 }
 
@@ -115,8 +152,8 @@ SavedStack* save_stack() {
 uint32_t restore_stack(const SavedStack* saved) {
     if ((saved->tag >> 16) != 0) return kUnexpected;
     if (((saved->tag >> 8) & 0xFF) != 2) return kFail;
-    stack_global<xmem::GuestAddr>(kCurrentCellPointer) = saved->current_cell;
-    stack_global<xmem::GuestAddr>(kScratchMatrix) = saved->scratch;
+    stack_global<xmem::GuestAddr>(kCurrentCellPointer) = to_own_stack(saved->current_cell);
+    stack_global<xmem::GuestAddr>(kScratchMatrix) = to_own_stack(saved->scratch);
     return kOk;
 }
 

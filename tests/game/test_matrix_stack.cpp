@@ -209,11 +209,11 @@ TEST_CASE("M19-D4: init_thread_stack lays out a thread's copy of the stack globa
     for (uint32_t i = 0; i < 16; ++i) CHECK(same_bits(f.matrix_at(kBlock + 0x80 + i * 0x40), kIdentity));
 }
 
-TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's cell and matrices are untouched") {
+TEST_CASE("M19-D4: the copy's thread has a matrix stack of its own; the real cell and matrices are untouched") {
     MatrixFixture f;
     constexpr xmem::GuestAddr kGlobals = 0x00266000, kBlock = 0x00266100;
     mx::init_thread_stack(kGlobals, kBlock, mx::kGameStackDepth);
-    mx::g_draw_thread_stack_globals = kGlobals;
+    mx::g_copy_stack_globals = kGlobals;
     f.current() = numbered_matrix();
     const mx::Matrix game_matrix = f.current();
     const uint32_t game_cell = f.at<uint32_t>(MatrixFixture::kCell);
@@ -223,7 +223,7 @@ TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's 
     mx::Matrix* draw_popped = nullptr;
     mx::Matrix draw_loaded{};
     std::thread draw([&] {
-        xmem::set_thread_tag(xmem::kDrawThreadTag);
+        xmem::set_thread_tag(xmem::kMatrixCopyTag);
         draw_first = mx::current_matrix();
         mx::push();
         draw_pushed = mx::current_matrix();
@@ -234,7 +234,7 @@ TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's 
         draw_popped = mx::current_matrix();
     });
     draw.join();
-    mx::g_draw_thread_stack_globals = 0;
+    mx::g_copy_stack_globals = 0;
 
     CHECK(draw_first == &f.matrix_at(kBlock + 0x80));
     CHECK(draw_pushed == &f.matrix_at(kBlock + 0xC0));
@@ -247,7 +247,7 @@ TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's 
     CHECK(same_bits(f.current(), game_matrix));
 }
 
-TEST_CASE("M19-D4: copy_thread_stack gives the draw thread the game thread's depth, cells and scratch matrix") {
+TEST_CASE("M19-D4: copy_thread_stack gives the copy the real stack's depth, cells and scratch matrix") {
     MatrixFixture f;
     f.at<uint32_t>(mx::kStackBlock) = MatrixFixture::kBlock;
     constexpr xmem::GuestAddr kGlobals = 0x0026E000, kDrawBlock = 0x0026E100;   // in the fixture's spare room
@@ -269,15 +269,15 @@ TEST_CASE("M19-D4: copy_thread_stack gives the draw thread the game thread's dep
     CHECK(same_bits(f.matrix_at(kDrawBlock + 0xC0), second));
     CHECK(same_bits(f.matrix_at(kDrawBlock), scratch));
     // The draw thread pops to its copy of the game's first cell; the game thread's stack stays one deep.
-    mx::g_draw_thread_stack_globals = kGlobals;
+    mx::g_copy_stack_globals = kGlobals;
     mx::Matrix* popped = nullptr;
     std::thread draw([&] {
-        xmem::set_thread_tag(xmem::kDrawThreadTag);
+        xmem::set_thread_tag(xmem::kMatrixCopyTag);
         mx::pop();
         popped = mx::current_matrix();
     });
     draw.join();
-    mx::g_draw_thread_stack_globals = 0;
+    mx::g_copy_stack_globals = 0;
     CHECK(popped == &f.matrix_at(kDrawBlock + 0x80));
     CHECK(f.at<uint32_t>(MatrixFixture::kCell) == MatrixFixture::kFirst + 0x40);
 }
@@ -298,4 +298,45 @@ TEST_CASE("M19-D4: copy_thread_stack refuses a swapped stack and one deeper than
     f.at<uint32_t>(mx::kCurrentCellPointer) = 0x0026E800;
     CHECK_FALSE(mx::copy_thread_stack(mx::kStackGlobalsBegin, kGlobals, 1));
     CHECK(f.at<uint32_t>(at(mx::kCurrentCell)) == kDrawBlock + 0x80);
+}
+
+TEST_CASE("M19-D4: a saved stack names the real stack's addresses, so each thread restores onto its own stack") {
+    // The render library's state blocks (0x00154DC0 saves, 0x00154D70 and 0x00159F80 restore) keep the record's address
+    // and restore it later, possibly on the other thread. The draw thread's records hold the game stack's addresses,
+    // and the draw thread maps them back to its own; a record naming some other stack is used as it is.
+    MatrixFixture f;
+    f.at<uint32_t>(mx::kStackBlock) = MatrixFixture::kBlock;
+    constexpr xmem::GuestAddr kGlobals = 0x0026E000, kDrawBlock = 0x0026E100;
+    mx::init_thread_stack(kGlobals, kDrawBlock, mx::kGameStackDepth);
+    const auto at = [](xmem::GuestAddr original) { return kGlobals + (original - mx::kStackGlobalsBegin); };
+    mx::g_copy_stack_globals = kGlobals;
+    mx::SavedStack* game_saved = mx::save_stack();   // the game thread's record: its own (original) addresses
+    CHECK(game_saved->current_cell == MatrixFixture::kCell);
+    CHECK(game_saved->scratch == MatrixFixture::kBlock);
+    mx::SavedStack draw_saved{};
+    uint32_t restored = 1, foreign = 1;
+    xmem::GuestAddr cell_after = 0, scratch_after = 0, cell_after_foreign = 0;
+    std::thread draw([&] {
+        xmem::set_thread_tag(xmem::kMatrixCopyTag);
+        draw_saved = *mx::save_stack();
+        restored = mx::restore_stack(game_saved);
+        cell_after = f.at<uint32_t>(at(mx::kCurrentCellPointer));
+        scratch_after = f.at<uint32_t>(at(mx::kScratchMatrix));
+        const mx::SavedStack other = {0x00000200, 0x00264C20, 0x00265800};   // another stack: used as it is
+        foreign = mx::restore_stack(&other);
+        cell_after_foreign = f.at<uint32_t>(at(mx::kCurrentCellPointer));
+    });
+    draw.join();
+    mx::g_copy_stack_globals = 0;
+    // Saved on the draw thread: the game stack's equivalents of its own cell variable and scratch matrix.
+    CHECK(draw_saved.current_cell == MatrixFixture::kCell);
+    CHECK(draw_saved.scratch == MatrixFixture::kBlock);
+    // Restored on the draw thread: its own cell variable and scratch matrix, not the game thread's.
+    CHECK(restored == 0u);
+    CHECK(cell_after == at(mx::kCurrentCell));
+    CHECK(scratch_after == kDrawBlock);
+    CHECK(foreign == 0u);
+    CHECK(cell_after_foreign == 0x00264C20u);
+    // The game thread's globals are untouched.
+    CHECK(f.dword(mx::kCurrentCellPointer) == MatrixFixture::kCell);
 }

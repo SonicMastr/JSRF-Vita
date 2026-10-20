@@ -75,3 +75,20 @@ Every task: test first, both presets warning-free, deterministic `serial` still 
      stack, TLS copy and front handoff (the game thread writes the front's owner before the post and after the join;
      the draw thread never writes it, so the entry check never reads a half-written range);
    - `overlap`: the steps of the D2 amendment, then the devkit captures of stage 3.
+
+## First device run (p21, commit 30f2a415, 2026-10-20)
+
+- `--draw-thread off`, the title (fast_route213 frames 1171-1441, Razor profiling SELF): 23.6 fps, update 15.1 ms and
+  draw 34.4 ms a frame.
+- `--draw-thread overlap` stopped the process at frame 1264 (a 532 ms render execute just before): the D3D recorder
+  thread's `sceKernelSignalSema` returned `SCE_KERNEL_ERROR_SEMA_OVF`. The handshake's back posted a waiting front after
+  every packet until the front ran; with the front not scheduled for a while, the posts passed the Vita semaphore's 255
+  (SDL creates it with that maximum). Fixed: the back claims the wait (a compare-exchange of the front's flag) and posts
+  once per wait (`tests/xd3d8/test_handshake.cpp` reproduces it: 200 posts before the fix).
+- The pictures were wrong too, and the PC showed it once probed with a real renderer: the title from the wrong camera,
+  its logo and menu missing, even with every job joined at once (no overlap at all). The draw thread had the matrix
+  stack's copy while the render library reads the real stack through a cached pointer to its cell variable. Fixed by
+  giving the copy to the game thread instead (spec M19-D4's table, amended): the PC probes of frames 1200 and 1380 now
+  match `off`'s.
+- Lesson: an `overlap` change is checked with PC probes against `off` before a device run; the null renderer shows no
+  picture.
