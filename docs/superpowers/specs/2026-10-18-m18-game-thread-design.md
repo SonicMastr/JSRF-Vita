@@ -1202,6 +1202,27 @@ proves it again from the recorded vertices (`frame_record.cpp`), so the format s
 `GXM fragment-free draws: <n> without a fragment program, <m> of them alpha-certified`. The output is unchanged, as
 for D4.14; kept by pass rule 3 on the device, with probe images of the volumes compared against the build before.
 
+**D4.16 The culling test (2026-10-20).** The SDK's GPU checklist warns that the GPU culls a triangle only after it has
+shaded its vertices, so a draw wholly off the screen costs its vertex shading and the render thread's work for
+nothing. The census measures it (`FrameCensusCulling`, the report's `culling` objects): a triangle draw whose every
+vertex lies outside one plane of the clip volume (x > w, x < -w, y > w, y < -w, z < 0, z > w; a triangle whose
+vertices share one half-space lies in it whole, whatever the signs of w) draws no pixel. Positions are a
+pre-transformed draw's own, a fixed-function draw's (x, y, z, 1) times WORLD x VIEW x PROJECTION, and an NV2A draw's
+from the CPU path (`lower_native_vertex_draw`); every vertex of the run is checked, a superset of those drawn. On
+fast_route213 (deterministic, `--renderer null`), all 445,344 triangle draws had positions (none unknown):
+
+| Window | Draws a frame | Wholly outside | Vertices shaded | By the outside draws |
+|---|---|---|---|---|
+| intro 121-1111 | 5 | 0.2 | 513 | 55 (10.8%) |
+| heavy 1171-1441 | 573 | 73.5 | 166,485 | 13,924 (8.4%) |
+| garage 1531-1621 | 79 | 24.9 | 35,307 | 7,847 (22.2%) |
+| gameplay 1681-2941 | 72 | 12.0 | 33,805 | 2,668 (7.9%) |
+
+The GPU's share is small where the GPU is not the limit (the title is bound by its CPU threads). The render thread's
+share is larger: 73 of 573 heavy draws is 13% of its per-draw work. A renderer can skip such a draw only from a bound
+it can afford per draw, which an NV2A draw's positions are not (they need its program), so culling is not built
+until the census shows which programs' positions are an affine transform of v0 that a cached bounding box can carry.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision

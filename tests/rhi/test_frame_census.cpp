@@ -807,3 +807,65 @@ TEST_CASE("RHI census counts the vertices the SGX's reuse FIFO shades, as drawn 
     std::ostringstream report; census.write_json(report);
     CHECK(report.str().find("\"shading\":{\"indexed_list\":{\"draws\":1") != std::string::npos);
 }
+
+// Spec M18-D4.16: the census's culling test. A draw whose every vertex lies outside one plane of the clip volume
+// (x > w, x < -w, y > w, y < -w, z < 0, z > w) draws no pixel, but the GPU shades its vertices before it culls the
+// triangles (the SDK's GPU checklist: culling after shading). The census counts such draws and the vertices they shade.
+TEST_CASE("RHI census counts the draws wholly outside one clip plane and the vertices they shade") {
+    using namespace rhi;
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.begin_pass({}, {});
+    // Fixed function with an identity WORLD x VIEW x PROJECTION: clip = (x, y, z, 1).
+    const auto fixed_draw = [&frame](std::vector<std::array<float, 3>> positions) {
+        DrawCall draw;
+        draw.program.vertex = VertexMode::FixedFunction;
+        for (int i = 0; i < 4; ++i) draw.vertex_uniforms.world_view_proj[i * 5] = 1.0f;
+        draw.layout.stride = 12; draw.layout.count = 1;
+        draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float3, 0};
+        draw.vertices = frame.append(positions.data(), positions.size() * 12);
+        draw.prim = Prim::TriangleList; draw.first = 0; draw.count = uint32_t(positions.size());
+        frame.draw(draw);
+    };
+    fixed_draw({{0, 0, 0.5f}, {0.5f, 0, 0.5f}, {0, 0.5f, 0.5f}});             // inside
+    fixed_draw({{2, 0, 0.5f}, {3, 0, 0.5f}, {2, 0.5f, 0.5f}});             // x > w at every vertex
+    fixed_draw({{-2, 0, 0.5f}, {2, 0, 0.5f}, {0, 3, 0.5f}});               // crosses the screen: drawn
+    fixed_draw({{0, 0, -1}, {0.5f, 0, -1}, {0, 0.5f, -2}, {0, 0, -1}, {1, 1, -1}, {1, 0, -3}});   // behind the near plane
+    // An NV2A draw whose program moves v0 to oPos: window x 1000 on a 640-wide target, right of the screen.
+    namespace xt = xshader_test;
+    xt::Fields position;
+    position.mac = xt::kMacMov;
+    position.a_mux = xt::kMuxInput;
+    position.out_mask = 15;
+    position.out_address = xt::output_address(0);
+    position.final = 1;
+    const std::vector<uint32_t> words = xt::program({xt::encode(position)});
+    std::string reason;
+    auto shader = VertexProgramSnapshot::create_microcode(words.data(), words.size(), {}, reason);
+    REQUIRE_MESSAGE(bool(shader), reason);
+    float constants[192][4] = {};
+    DrawCall nv2a;
+    nv2a.program.vertex = VertexMode::Nv2a;
+    nv2a.vertex_data = VertexDrawData::create(shader, constants, 640, 480, 1.0f, reason);
+    REQUIRE_MESSAGE(bool(nv2a.vertex_data), reason);
+    nv2a.layout.stride = 16; nv2a.layout.count = 1;
+    nv2a.layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+    const float window[3][4] = {{1000, 100, 0.5f, 1}, {1100, 100, 0.5f, 1}, {1000, 200, 0.5f, 1}};
+    nv2a.vertices = frame.append(window, sizeof window);
+    nv2a.prim = Prim::TriangleList; nv2a.first = 0; nv2a.count = 3;
+    frame.draw(nv2a);
+    frame.end_pass(); frame.present();
+
+    FrameCensus census;
+    std::string err;
+    REQUIRE(census.observe(frame, err));
+    const FrameCensusCulling& culling = census.stats().culling;
+    CHECK(culling.draws == 5);
+    CHECK(culling.unknown == 0);
+    CHECK(culling.outside == 3);
+    CHECK(culling.shaded == 3 + 3 + 3 + 6 + 3);
+    CHECK(culling.outside_shaded == 3 + 6 + 3);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"culling\":{\"draws\":5,\"outside\":3,\"unknown\":0,\"shaded\":18,\"outside_shaded\":12}") !=
+          std::string::npos);
+}

@@ -92,6 +92,16 @@ struct FrameCensusShading {
 enum class FrameCensusShadingKind : size_t { IndexedList, IndexedStrip, PlainList, PlainStrip, Other, Count };
 using FrameCensusShadingKinds = std::array<FrameCensusShading, size_t(FrameCensusShadingKind::Count)>;
 
+// Spec M18-D4.16: the culling test. The triangle draws, those every vertex of which lies outside one plane of the clip
+// volume (x > w, x < -w, y > w, y < -w, z < 0 or z > w), which draw no pixel, and the vertices the reuse FIFO shades for
+// each (FrameCensusShading's "as drawn"): the GPU shades a draw's vertices before it culls its triangles. `unknown`
+// draws have no positions the census can compute (an NV2A program the CPU path refuses, a layout without a float
+// position) and count in neither.
+struct FrameCensusCulling {
+    uint64_t draws = 0, outside = 0, unknown = 0;
+    uint64_t shaded = 0, outside_shaded = 0;
+};
+
 struct FrameCensusWindowStats {
     uint64_t first = 0, last = 0;       // the window as given
     uint64_t frames = 0, draws = 0;
@@ -104,6 +114,7 @@ struct FrameCensusWindowStats {
     uint64_t full_peak_slot_bytes = 0, full_peak_slot_bytes_with_reuse = 0;
     FrameCensusUniformReuse reuse;
     FrameCensusShadingKinds shading{};
+    FrameCensusCulling culling;
 };
 struct FrameCensusSceneStats {
     uint64_t total_passes = 0;
@@ -145,6 +156,7 @@ struct FrameCensusStats {
     FrameCensusTextureArena texture_arena;
     FrameCensusPatchedFamilies patched;
     FrameCensusShadingKinds shading{};
+    FrameCensusCulling culling;
 };
 class FrameCensus {
 public:

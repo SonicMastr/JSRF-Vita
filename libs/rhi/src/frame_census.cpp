@@ -420,8 +420,10 @@ void json_shading(std::ostream& out, const FrameCensusShadingKinds& kinds) {
     out << '}';
 }
 
-// One draw's shading (rhi/vertex_reuse.h): as it comes and reordered. False for indices outside the frame's arena.
-bool add_shading(const FrameList& frame, const DrawCall& draw, FrameCensusShadingKinds& kinds) {
+// One draw's shading (rhi/vertex_reuse.h): as it comes and reordered, and in `drawn` the vertices shaded as it comes
+// (0 for a draw that is not triangles). False for indices outside the frame's arena.
+bool add_shading(const FrameList& frame, const DrawCall& draw, FrameCensusShadingKinds& kinds, uint64_t& drawn) {
+    drawn = 0;
     const bool indexed = draw.indices.size != 0;
     const bool list = draw.prim == Prim::TriangleList, strip = draw.prim == Prim::TriangleStrip;
     FrameCensusShadingKind kind = FrameCensusShadingKind::Other;
@@ -437,19 +439,88 @@ bool add_shading(const FrameList& frame, const DrawCall& draw, FrameCensusShadin
         s.triangles += triangles;
         s.shaded += draw.count;
         s.shaded_reordered += draw.count;
+        drawn = draw.count;
         return true;
     }
     // The draw's indices from `first` on, within its index range (in the arena, or resident: FrameList::bytes).
     if ((uint64_t(draw.first) + draw.count) * 2 > draw.indices.size) return false;
     std::vector<uint16_t> indices(draw.count);
     std::memcpy(indices.data(), frame.bytes(draw.indices) + size_t(draw.first) * 2, size_t(draw.count) * 2);
-    s.shaded += shaded_vertices(indices.data(), indices.size());
+    drawn = shaded_vertices(indices.data(), indices.size());
+    s.shaded += drawn;
     std::vector<uint16_t> reordered = list ? indices : strip_to_list(indices.data(), indices.size());
     s.triangles += list ? triangles : reordered.size() / 3;
     optimize_for_reuse(reordered.data(), reordered.size());
     s.shaded_reordered += shaded_vertices(reordered.data(), reordered.size());
     return true;
 }
+// Spec M18-D4.16: the planes of the clip volume a clip-space position (x, y, z, w) lies outside, one bit each. A NaN
+// lies outside none (every comparison is false), so it never makes a draw count as culled.
+uint32_t outside_planes(const float clip[4]) {
+    const float x = clip[0], y = clip[1], z = clip[2], w = clip[3];
+    return uint32_t(x > w) | uint32_t(x < -w) << 1 | uint32_t(y > w) << 2 | uint32_t(y < -w) << 3 |
+           uint32_t(z < 0.0f) << 4 | uint32_t(z > w) << 5;
+}
+
+// Whether every vertex of `draw`'s run lies outside one plane of the clip volume. `known` is false when the census
+// cannot compute the positions. Every vertex of the run is checked, a superset of those the draw reads, so a draw
+// counted outside draws no pixel (a triangle whose vertices all lie in one half-space lies in it whole, whatever the
+// signs of w). Positions: a pre-transformed draw's own (clip space), a fixed-function draw's (x, y, z, 1) times
+// WORLD x VIEW x PROJECTION (row vectors, D3D's order; fixed.vert.glsl), an NV2A draw's from the CPU path
+// (lower_native_vertex_draw, which ends in the same clip space).
+bool outside_clip_volume(const FrameList& frame, const DrawCall& draw, NativeVertexFallback& lowered, bool& known) {
+    known = false;
+    const FrameList* source = &frame;
+    const DrawCall* positioned = &draw;
+    if (draw.program.vertex == VertexMode::Nv2a) {
+        std::string reason;
+        if (!draw.vertex_data || !lower_native_vertex_draw(frame, draw, lowered, reason)) return false;
+        source = &lowered.storage;
+        positioned = &lowered.draw;
+    }
+    const VertexLayout& layout = positioned->layout;
+    const VertexAttribute* position = nullptr;
+    for (uint8_t a = 0; a < layout.count && a < 8; ++a)
+        if (layout.attributes[a].slot == AttribSlot::Position) position = &layout.attributes[a];
+    if (!position || (position->type != AttribType::Float3 && position->type != AttribType::Float4) || !layout.stride ||
+        !source->holds(positioned->vertices))
+        return false;
+    const size_t components = position->type == AttribType::Float4 ? 4 : 3;
+    if (size_t(position->offset) + components * 4 > layout.stride) return false;
+    const size_t count = positioned->vertices.size / layout.stride;
+    if (count == 0) return false;
+    const uint8_t* run = source->bytes(positioned->vertices);
+    const bool fixed = positioned->program.vertex == VertexMode::FixedFunction;
+    const float* m = positioned->vertex_uniforms.world_view_proj;
+    uint32_t outside = 0x3F;
+    for (size_t v = 0; v < count && outside != 0; ++v) {
+        float p[4] = {0, 0, 0, 1};
+        std::memcpy(p, run + v * layout.stride + position->offset, components * 4);
+        float clip[4];
+        if (fixed) {
+            for (int c = 0; c < 4; ++c) clip[c] = p[0] * m[c] + p[1] * m[4 + c] + p[2] * m[8 + c] + m[12 + c];
+        } else {
+            std::memcpy(clip, p, sizeof clip);
+        }
+        outside &= outside_planes(clip);
+    }
+    known = true;
+    return outside != 0;
+}
+
+void add_culling(FrameCensusCulling& into, const FrameCensusCulling& from) {
+    into.draws += from.draws;
+    into.outside += from.outside;
+    into.unknown += from.unknown;
+    into.shaded += from.shaded;
+    into.outside_shaded += from.outside_shaded;
+}
+
+void json_culling(std::ostream& out, const FrameCensusCulling& c) {
+    out << "{\"draws\":" << c.draws << ",\"outside\":" << c.outside << ",\"unknown\":" << c.unknown
+        << ",\"shaded\":" << c.shaded << ",\"outside_shaded\":" << c.outside_shaded << '}';
+}
+
 void add_shading_kinds(FrameCensusShadingKinds& into, const FrameCensusShadingKinds& from) {
     for (size_t k = 0; k < into.size(); ++k) {
         into[k].draws += from[k].draws;
@@ -614,9 +685,26 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     bool have_last_nv2a = false;
     bool first_draw_of_frame = true;
     FrameCensusShadingKinds frame_shading{};
+    FrameCensusCulling frame_culling;
+    NativeVertexFallback lowered;   // reused by every NV2A draw of the frame
     for (const auto& draw : frame.draws()) {
-        if (!add_shading(frame, draw, frame_shading)) {
+        uint64_t drawn = 0;
+        if (!add_shading(frame, draw, frame_shading, drawn)) {
             err = "RHI census: a draw's indices run past its index range"; state.complete = false; return false;
+        }
+        if (draw.prim == Prim::TriangleList || draw.prim == Prim::TriangleStrip) {
+            bool known = false;
+            const bool outside = outside_clip_volume(frame, draw, lowered, known);
+            if (!known) {
+                ++frame_culling.unknown;
+            } else {
+                ++frame_culling.draws;
+                frame_culling.shaded += drawn;
+                if (outside) {
+                    ++frame_culling.outside;
+                    frame_culling.outside_shaded += drawn;
+                }
+            }
         }
         const auto mode = size_t(draw.program.vertex);
         if (mode >= stats.mode_draws.size()) {
@@ -798,6 +886,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     stats.peak_slot_bytes = std::max(stats.peak_slot_bytes, frame_slot.slot_bytes);
     add_mix(stats.overall_mix, frame_mix);
     add_shading_kinds(stats.shading, frame_shading);
+    add_culling(stats.culling, frame_culling);
     for (auto& window : state.windows) {
         if (frame.frame_number() < window.first || frame.frame_number() > window.last) continue;
         ++window.frames; window.draws += frame.draws().size();
@@ -809,6 +898,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         window.full_peak_slot_bytes_with_reuse = std::max(window.full_peak_slot_bytes_with_reuse, full_slot_with_reuse);
         add_reuse(window.reuse, frame_reuse);
         add_shading_kinds(window.shading, frame_shading);
+        add_culling(window.culling, frame_culling);
     }
     if (stats.vertex_pair_model_complete) {
         state.generic_pairs.finish(std::move(generic_frame_pairs));
@@ -929,10 +1019,12 @@ void FrameCensus::write_json(std::ostream& out) const {
             << ",\"full_peak_slot_bytes_with_reuse\":" << window.full_peak_slot_bytes_with_reuse << ",\"reuse\":";
         json_reuse(out, window.reuse);
         out << ",\"shading\":"; json_shading(out, window.shading);
+        out << ",\"culling\":"; json_culling(out, window.culling);
         out << '}';
     }
     out << ']';
     out << ",\"shading\":"; json_shading(out, n.shading);
+    out << ",\"culling\":"; json_culling(out, n.culling);
     out << ",\"vertex_programs\":[";
     bool first = true;
     for (const auto& entry : s.shaders) {
