@@ -91,14 +91,37 @@ TEST_CASE("GXM GPU live: a window sums its frames' jobs and GPU frames, per fram
     REQUIRE(lines.size() == 4);
     CHECK(lines[0] ==
           "GXM GPU window 10-11: 2 frames, GPU frames 2 of 17.00 ms, active 2.55 ms a frame; vertex jobs 0.75, fragment "
-          "jobs 2.00, firmware 0.05 ms a frame (summed over the cores); scenes 1.50 a frame; partial renders 0, "
-          "vertex pauses 0, parameter buffer peak 0 bytes; overflows 1, malformed 0");
+          "jobs 2.00 (the last scene's 2.00), firmware 0.05 ms a frame (summed over the cores); scenes 1.50 a frame; "
+          "partial renders 0, vertex pauses 0, parameter buffer peak 0 bytes; overflows 1, malformed 0");
     // Group 1: each percentage weighted by its job's duration: vertex (50 * 1000 + 0 * 500) / 1500; fragment USSE
     // (80 * 3000 + 20 * 1000) / 4000 = 65, dependent (10 * 3000) / 4000 = 7.5, non-dependent (30 * 3000) / 4000 = 22.5.
     CHECK(lines[1] ==
           "GXM GPU window 10-11 group 1: USSE vertex 33.3%, USSE fragment 65.0%, dependent texture reads 7.5%, "
           "non-dependent texture reads 22.5%");
     CHECK(lines[2].rfind("GXM GPU window 50-60: 0 frames", 0) == 0);
+}
+
+TEST_CASE("GXM GPU live: the last scene's fragment time is each GPU frame's highest scene, the present") {
+    GpuLiveWindows windows({{1, 2}}, 1);
+    // Frame 1: GPU frame 4, the game scene (0) 6 ms of fragment jobs on two cores, the present (1) 0.5 ms.
+    std::vector<uint8_t> a;
+    job_percent(a, 2, 0, 4, 0, 4000, {50.0f, 0.0f, 0.0f});
+    job_percent(a, 2, 0, 4, 1000, 3000, {50.0f, 0.0f, 0.0f});
+    job_percent(a, 2, 1, 4, 5000, 5500, {10.0f, 0.0f, 0.0f});
+    frame(a, 4, 16000, 5500);
+    windows.add(1, a.data(), a.size(), 4, 0);
+    // Frame 2: GPU frame 5, a game scene of 3 ms, a scene of 1 ms (a render target's, say), the present 0.25 ms.
+    std::vector<uint8_t> b;
+    job_percent(b, 2, 0, 5, 0, 3000, {50.0f, 0.0f, 0.0f});
+    job_percent(b, 2, 1, 5, 3000, 4000, {50.0f, 0.0f, 0.0f});
+    job_percent(b, 2, 2, 5, 4000, 4250, {10.0f, 0.0f, 0.0f});
+    frame(b, 5, 16000, 4250);
+    windows.add(2, b.data(), b.size(), 4, 0);
+    const std::vector<std::string> lines = windows.lines();
+    REQUIRE(lines.size() == 2);
+    // Fragment jobs (6 + 0.5 + 4 + 0.25) / 2 = 5.375; the last scenes' (0.5 + 0.25) / 2 = 0.375; 2.5 scenes a frame.
+    CHECK(lines[0].find("fragment jobs 5.38 (the last scene's 0.38)") != std::string::npos);
+    CHECK(lines[0].find("scenes 2.50 a frame") != std::string::npos);
 }
 
 TEST_CASE("GXM GPU live: groups 2 and 3 sum their counters, group 0 keeps the parameter buffer's peak") {

@@ -91,6 +91,7 @@ void GpuLiveWindows::add(uint64_t frame, const uint8_t* data, size_t bytes, uint
                 }
                 if (stage == Stage::fragment) {
                     w.fragment_us += us;
+                    w.scene_fragment_us[{gpu_frame, uint32_t(scene)}] += us;
                     ++w.fragment_jobs;
                     if (group == 1)
                         for (int i = 0; i < 3; ++i) w.fragment_weighted[i] += double(read<float>(e + 32 + 4 * i)) * double(us);
@@ -141,16 +142,22 @@ std::string GpuLiveWindows::group_line(const Window& w) const {
 std::vector<std::string> GpuLiveWindows::lines() const {
     std::vector<std::string> out;
     for (const Window& w : windows_) {
-        uint64_t scenes = 0;
-        for (const auto& s : w.scenes) scenes += s.second;
+        uint64_t scenes = 0, last_scene_us = 0;
+        for (const auto& s : w.scenes) {
+            scenes += s.second;
+            const auto found = w.scene_fragment_us.find({s.first, s.second - 1});
+            if (found != w.scene_fragment_us.end()) last_scene_us += found->second;
+        }
         out.push_back(format(
             "GXM GPU window %llu-%llu: %llu frames, GPU frames %llu of %.2f ms, active %.2f ms a frame; vertex jobs "
-            "%.2f, fragment jobs %.2f, firmware %.2f ms a frame (summed over the cores); scenes %.2f a frame; partial "
-            "renders %llu, vertex pauses %llu, parameter buffer peak %llu bytes; overflows %llu, malformed %llu",
+            "%.2f, fragment jobs %.2f (the last scene's %.2f), firmware %.2f ms a frame (summed over the cores); scenes "
+            "%.2f a frame; partial renders %llu, vertex pauses %llu, parameter buffer peak %llu bytes; overflows %llu, "
+            "malformed %llu",
             (unsigned long long)w.first, (unsigned long long)w.last, (unsigned long long)w.frames,
             (unsigned long long)w.gpu_frames, per(w.frame_us, w.gpu_frames) / 1000.0,
             per(w.active_us, w.gpu_frames) / 1000.0, per(w.vertex_us, w.frames) / 1000.0,
-            per(w.fragment_us, w.frames) / 1000.0, per(w.firmware_us, w.frames) / 1000.0,
+            per(w.fragment_us, w.frames) / 1000.0, per(last_scene_us, w.frames) / 1000.0,
+            per(w.firmware_us, w.frames) / 1000.0,
             per(scenes, w.scenes.size()), (unsigned long long)w.partial_renders,
             (unsigned long long)w.vertex_pauses, (unsigned long long)w.peak_bytes, (unsigned long long)w.overflows,
             (unsigned long long)w.malformed));

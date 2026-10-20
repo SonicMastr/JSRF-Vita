@@ -62,6 +62,8 @@ private:
         uint64_t vertex_sum[4] = {}, fragment_sum[4] = {};
         // Each GPU frame's scene count: one more than the largest scene index its jobs name.
         std::map<uint32_t, uint32_t> scenes;
+        // Each (GPU frame, scene)'s fragment job time, for the last scene's share: the present (spec M17-D13).
+        std::map<std::pair<uint32_t, uint32_t>, uint64_t> scene_fragment_us;
     };
     std::string group_line(const Window& w) const;
     std::vector<Window> windows_;
