@@ -65,7 +65,13 @@ struct Cpu {
 // `JSRF_RC_HOT void f_...`. On an ELF target that is a .text.hot.* section, which GNU ld's default script places ahead of
 // the rest of .text (`*(.text.hot .text.hot.*)`), so the hot translated code lies together instead of across the whole
 // translation's text; elsewhere it is nothing. Placement only: the function compiles as every other one does.
-#if defined(__GNUC__) && defined(__ELF__)
+// JSRF_RC_HOT_O2 (CMake JSRF_RECOMP_HOT_O2, a measured arm, off by default) also compiles them at -O2 where the rest
+// stays at the Vita's -Os: -O2 over the whole translation lost 5.4% to -Os (game/CMakeLists.txt), the hot code alone may
+// not. GCC's optimize attribute changes only the optimization level of those functions, never their arithmetic (no
+// fast-math is ever enabled).
+#if defined(__GNUC__) && !defined(__clang__) && defined(__ELF__) && defined(JSRF_RC_HOT_O2)
+#define JSRF_RC_HOT __attribute__((section(".text.hot.jsrf_recomp"), optimize("O2")))
+#elif defined(__GNUC__) && defined(__ELF__)
 #define JSRF_RC_HOT __attribute__((section(".text.hot.jsrf_recomp")))
 #else
 #define JSRF_RC_HOT

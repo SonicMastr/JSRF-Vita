@@ -119,6 +119,7 @@ set(JSRF_RECOMP_SHARDS 32)
 # PC-sample captures) that recomp.py writes as JSRF_RC_HOT, placed first in .text. It comes from runs of the user's
 # game, so it stays outside the repository (AGENTS rule 3), like a profile.
 set(JSRF_RECOMP_HOT_LIST "" CACHE FILEPATH "hot translated functions to place first (spec M18-D6), outside the repository")
+option(JSRF_RECOMP_HOT_O2 "compile the hot-listed translated functions at -O2 (spec M18-D6, a measured arm)" OFF)
 set(recomp_hot_arguments "")
 if(JSRF_RECOMP_HOT_LIST)
   get_filename_component(hot_list "${JSRF_RECOMP_HOT_LIST}" ABSOLUTE)
@@ -176,6 +177,9 @@ if(recomp_sources)
   target_include_directories(game_recomp PRIVATE "${recomp_dir}")
   target_link_libraries(game_recomp PUBLIC game)
   target_compile_options(game_recomp PRIVATE ${JSRF_GAME_FP_OPTIONS})
+  if(JSRF_RECOMP_HOT_O2)
+    target_compile_definitions(game_recomp PRIVATE JSRF_RC_HOT_O2=1)
+  endif()
   # Spec M13-D10: the generated code is optimized in every configuration, as the rest of this directory is (above),
   # and compiles without warnings: it is mechanical, reads registers it just wrote, and leaves labels no jump uses.
   jsrf_generated_code(game_recomp)
