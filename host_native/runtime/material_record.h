@@ -5,7 +5,9 @@ namespace native::material_record {
 // native execution without a Cpu-observing hook. All other calls stay dynamic.
 // Calls pushes returns for direct/dynamic calls; indirect_entry receives one
 // already pushed. tail uses the caller's existing return, never another CALL.
-template<class Calls> void draw(game::recomp::Cpu& c) {
+// `c` is restrict, as the translation's and task_walk.h's are: the Cpu is host memory, which no guest store reaches,
+// so GCC need not reload its fields after each guest store (the calls still see and change it through `c`).
+template<class Calls> void draw(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     using namespace game::recomp;
     // One DirectMemory, as billboard_group.h and task_walk.h use: the base read once, and no write-hook test at each
     // store. The free load32/store32 reread both globals after every guest store (GCC cannot prove a guest store

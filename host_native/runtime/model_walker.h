@@ -13,7 +13,9 @@ namespace native::model_walker {
 // shadow GPRs, this implementation updates Cpu between call boundaries.
 // direct<target,ret> pushes the original guest return; indirect_entry receives
 // an already pushed return. No pose/cache lifetime assumption is made.
-template<class Calls> void walk(game::recomp::Cpu& c) {
+// `c` is restrict, as the translation's and task_walk.h's are: the Cpu is host memory, which no guest store reaches,
+// so GCC need not reload its fields after each guest store (the calls still see and change it through `c`).
+template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     using namespace game::recomp;
     // One DirectMemory, as billboard_group.h and task_walk.h use: the base read once, and no write-hook test at each
     // store. The free load32/store32 reread both globals after every guest store (GCC cannot prove a guest store
