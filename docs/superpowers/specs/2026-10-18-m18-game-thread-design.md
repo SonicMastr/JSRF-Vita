@@ -1413,7 +1413,10 @@ one-byte enums, `-munaligned-access`, no frame pointer, `-ffp-contract=off`; no 
 objects) and linked with the GCC-built rest, against GCC `-Os` (w10l against w10c, interleaved): heavy 23.86, 23.99 and
 24.07 fps against 23.79, 23.79 and 23.93; the Dogenzaka stage 31.27 against 31.41 ms a frame, its game thread 30.76
 against 30.85. About 0.4%, inside the noise: the compiler alone is not MH3's gain, which came with ThinLTO and a
-profile. Not adopted; a profile (this section's `use` arm) is the remaining compiler lever.
+profile. Not adopted; a profile (this section's `use` arm) is the remaining compiler lever. The clang build was exact:
+deterministic fast_route213 runs of both SELFs on the devkit, from the same warm snapshot, wrote identical hash logs
+(10,791 frames; only the header's build identity differs). A device-to-device hash compare of two builds of one commit
+is how a compiler arm (clang, a profile) is checked for pass rule 4.
 
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
