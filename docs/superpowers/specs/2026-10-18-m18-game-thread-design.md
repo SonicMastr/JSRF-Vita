@@ -1373,6 +1373,14 @@ against the PC's (pass rule 4).
 
 G5 plans PGO at 0 until S16 and the first arm show a gain.
 
+*Amendment (2026-10-19): function ordering first, from Razor samples.* The Razor capture of the Dogenzaka stage (w3,
+eae7c7b0) put 22.6% of the translation's samples on the first eight bytes of functions (a fifth of all samples are the
+translation's), the 742 functions it ran (1.07 MiB) spread over 5.4 MiB of text: instruction fetch at calls, which the
+fallback above addresses without a profile build. So it comes first, and needs no libgcov: `tools/recomp/hot_list.py`
+ranks the translated functions of Razor PC-sample captures, `recomp.py --hot-list` (`JSRF_RECOMP_HOT_LIST`) writes the
+listed ones as `JSRF_RC_HOT` (`.text.hot.jsrf_recomp`, which GNU ld places ahead of `.text`), and `TRANSLATION_FORMAT`
+is 8. The list stays outside the repository. Kept by pass rule 3 against the same commit's translation without it.
+
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
 Each item is built only past G3: its calls a tick (run e), times its per-call cost measured once on the device with

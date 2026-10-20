@@ -277,6 +277,24 @@ in progress. See [operation contracts and evidence](docs/superpowers/notes/2026-
 
 For a devkit with host0 serving, the Vita GLES2 build can optionally read shader seeds by setting `JSRF_VITA_SHADER_SEED_DIR="host0:jsrf-shader-seeds/2cf"` when running `scripts/vita_build.sh` (or passing the same CMake option). The default is empty/disabled, and nonempty values require a Vita build. Roots are at most 128 characters and use nonempty letters/digits/underscore/hyphen components; dots, empty components, quotes and backslashes are rejected. The normal ux0 cache is tried first. Only a bounded read failure can try the exact computed seed filename; readable corrupt records, identity/SDK validation failures and import errors retain the existing source fallback. Seed records still pass full current driver/source/bindings/profile and binary validation. Seeds remain read-only, without promotion to ux0, scanning or a larger memory budget. This option does not verify an arbitrary vitaGL archive or change compiler settings. Keep private shader records outside the repository.
 
+#### Placing the hot translated code first (spec M18-D6)
+
+The translation's text is about 9.8 MB, and the functions a run spends its time in are scattered through it: in the
+Razor capture of the Dogenzaka stage 22.6% of the translation's samples fell on the first instructions of functions, the
+1.07 MiB of code it ran spread over 5.4 MiB. A hot list puts those functions together at the start of `.text`:
+
+```bash
+python tools/recomp/hot_list.py --share 0.99 --out <outside-the-repo>/hot.txt <capture>/CPU-pc-sample-*/report.json ...
+```
+
+`hot_list.py` sums each translated function's samples over the Razor PC-sample captures given (their `report.json`,
+written by `scripts/razor_cpu_capture.ps1`) and keeps the hottest until they hold the `--share` of the translated
+samples, one hex address a line. Give it to the translator with `--hot-list <file>`, or to a build that translates the
+XBE with `-DJSRF_RECOMP_HOT_LIST=<file>`: each listed function is written as `JSRF_RC_HOT`, a `.text.hot.*` section on an
+ELF target (`game/include/game/recomp/cpu.h`), which GNU ld's default script places ahead of the rest of `.text`; the
+manifest says `hot: <n> functions placed first (<m> listed)`. It changes placement only, never code. The list comes
+from runs of your game: CMake refuses one inside the repository, and it is never committed.
+
 #### Preparing the Vita's shader cache offline
 
 On the device, vitaGL compiles a GLES2 program pair the first time the game draws with it, on the render thread, and some pairs are very expensive there: on an empty cache the production build spent 300 seconds on the generic combiner pair at renderer start, stalled the renderer 35 seconds on a gameplay NV2A pair (which tripped the game's own fatal path), and on the next run compiled another NV2A pair for 200 seconds until the 64 MiB newlib heap ran out. The cache in `ux0:data/jsrf/shaders/` only helps after a compile succeeded on the device. `tools/shaderseed/` prepares the cache's records on the PC instead, so the build finds each pair it needs (`shader cache: hit ...`) and compiles nothing during play. Every folder below holds data derived from the game's shaders: keep them all outside the repository. The formats and the evidence for each step are in [the offline shader seed note](docs/superpowers/notes/2026-10-16-m16-offline-shader-seed.md).

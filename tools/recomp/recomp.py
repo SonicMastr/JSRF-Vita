@@ -4,6 +4,7 @@ C++ over the runtime in game/include/game/recomp/.
 
 usage: recomp.py --xbe <default.xbe> [--symbols <dir>] --out <dir> [--shards N] [--only <hex>,...] [--overrides <file>]
                  [--origins game,crt,xdk]   which functions.csv origins to translate (default: all three)
+                 [--hot-list <file>]        functions to place first (spec M18-D6: hex addresses, `#` comments)
        recomp.py --fixtures <fixtures.py> --out <dir>
 
 Writes into <out> (never into the repository: the output is a translation of the game's code, AGENTS rule 3):
@@ -36,7 +37,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 7
+TRANSLATION_FORMAT = 8
 
 HEADER = """{banner}
 #pragma once
@@ -347,10 +348,16 @@ def program_dir(program):
     return program.symbols_dir
 
 
-def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space=XBE_NAMESPACE, source=""):
+def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space=XBE_NAMESPACE, source="", hot=frozenset()):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     names = sorted(bodies)
+    # Spec M18-D6's function ordering: a function a profile found hot is written as JSRF_RC_HOT (game/recomp/cpu.h: a
+    # .text.hot.* section on an ELF target, which the default linker script places ahead of the rest of .text), so the
+    # hot code lies together. The Razor capture of the Dogenzaka stage put 22.6% of the translation's samples on the
+    # first instructions of functions, the code it ran (1.07 MiB) spread over 5.4 MiB of text.
+    placed = {a for a in hot if a in bodies}
+    bodies = {a: ("JSRF_RC_HOT " + b if a in placed and b.startswith("void ") else b) for a, b in bodies.items()}
     decls = "\n".join(f"void f_{a:08X}(Cpu& c);\nextern Function f_{a:08X}_slot;" for a in names)
     (out_dir / "recomp_generated.h").write_text(HEADER.format(banner=banner, format=TRANSLATION_FORMAT, space=space,
                                                                     declarations=decls), encoding="utf-8", newline="\n")
@@ -369,6 +376,8 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
     dynamic = sorted(a for a, f in translation.flows.items() if not f.x87_static and a in bodies)
     lines = [f"translated {len(bodies)} functions; {len(dynamic)} with a dynamic x87 stack; "
              f"{len(translation.failures)} not translated", ""]
+    if hot:
+        lines += [f"hot: {len(placed)} functions placed first ({len(hot)} listed)", ""]
     lines += [f"dynamic-x87 0x{a:08X}: {translation.flows[a].x87_reason}" for a in dynamic]
     lines += [f"failed 0x{a:08X}: {why}" for a, why in sorted(translation.failures.items())]
     lines += [f"found 0x{a:08X} size {f.size} origin {f.origin} {f.evidence}" for a, f in sorted(translation.found.items())]
@@ -385,7 +394,7 @@ def write_outputs(out_dir, translation, bodies, shards, banner=XBE_BANNER, space
 
 def main(argv):
     args = list(argv)
-    xbe = symbols = out = only = fixtures = overrides_file = None
+    xbe = symbols = out = only = fixtures = overrides_file = hot_file = None
     shards = 32
     origins = {"game", "crt", "xdk"}
     try:
@@ -407,6 +416,8 @@ def main(argv):
                 overrides_file = args.pop(0)
             elif flag == "--origins":
                 origins = set(args.pop(0).split(","))
+            elif flag == "--hot-list":
+                hot_file = args.pop(0)
             else:
                 raise ValueError(flag)
         if out is None or (xbe is None and fixtures is None):
@@ -429,6 +440,11 @@ def main(argv):
         functions |= secondary_entries(program)
         if only:
             functions &= only
+    hot = frozenset()
+    if hot_file:
+        # One hex address per line (or several, whitespace-separated); `#` starts a comment.
+        text = " ".join(line.split("#", 1)[0] for line in Path(hot_file).read_text(encoding="utf-8").splitlines())
+        hot = frozenset(int(x, 16) for x in text.split())
     overrides = set()
     if overrides_file:
         overrides = {int(x, 16) for x in Path(overrides_file).read_text(encoding="utf-8").split()}
@@ -443,7 +459,7 @@ def main(argv):
         report = write_outputs(out, t, bodies, shards, FIXTURE_BANNER, FIXTURE_NAMESPACE)
     else:
         # The host refuses a translation of another XBE than the one it loads (spec M13-D11).
-        report = write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest())
+        report = write_outputs(out, t, bodies, shards, source=hashlib.sha1(Path(xbe).read_bytes()).hexdigest(), hot=hot)
     print(f"recomp: {len(bodies)} functions translated ({len(t.found)} found outside Ghidra's), {len(t.failures)} not, "
           f"{sum(1 for f in t.flows.values() if not f.x87_static)} with a dynamic x87 stack")
     for line in report.lines:

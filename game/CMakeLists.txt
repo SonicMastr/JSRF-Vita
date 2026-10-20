@@ -115,6 +115,22 @@ endfunction()
 set(JSRF_XBE "$ENV{JSRF_XBE}" CACHE FILEPATH "the user's default.xbe, for the tests and the recompiler (spec M13)")
 set(JSRF_RECOMP_DIR "" CACHE PATH "an existing translation of the XBE to build instead of translating JSRF_XBE")
 set(JSRF_RECOMP_SHARDS 32)
+# Spec M18-D6's function ordering: a file of hot function addresses (tools/recomp/hot_list.py writes one from Razor
+# PC-sample captures) that recomp.py writes as JSRF_RC_HOT, placed first in .text. It comes from runs of the user's
+# game, so it stays outside the repository (AGENTS rule 3), like a profile.
+set(JSRF_RECOMP_HOT_LIST "" CACHE FILEPATH "hot translated functions to place first (spec M18-D6), outside the repository")
+set(recomp_hot_arguments "")
+if(JSRF_RECOMP_HOT_LIST)
+  get_filename_component(hot_list "${JSRF_RECOMP_HOT_LIST}" ABSOLUTE)
+  file(RELATIVE_PATH hot_inside "${CMAKE_SOURCE_DIR}" "${hot_list}")
+  if(NOT hot_inside MATCHES "^\\.\\./" AND NOT IS_ABSOLUTE "${hot_inside}")
+    message(FATAL_ERROR "JSRF_RECOMP_HOT_LIST ${hot_list} lies inside the repository; keep it outside (AGENTS rule 3)")
+  endif()
+  if(NOT EXISTS "${hot_list}")
+    message(FATAL_ERROR "JSRF_RECOMP_HOT_LIST ${hot_list} does not exist")
+  endif()
+  set(recomp_hot_arguments --hot-list "${hot_list}")
+endif()
 option(JSRF_RECOMP_TRACK_WRITES
   "build a native translation over TrackedMemory, for a qualification build that installs game::recomp::g_write_hook" OFF)
 set(recomp_sources "")
@@ -148,8 +164,8 @@ elseif(JSRF_XBE AND EXISTS "${JSRF_XBE}")
   add_custom_command(OUTPUT ${recomp_outputs}
     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/recomp/recomp.py" --xbe "${JSRF_XBE}"
             --symbols "${CMAKE_SOURCE_DIR}/symbols" --out "${recomp_dir}" --shards ${JSRF_RECOMP_SHARDS}
-            --origins game,crt,xdk
-    DEPENDS ${recomp_tool} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
+            --origins game,crt,xdk ${recomp_hot_arguments}
+    DEPENDS ${recomp_tool} ${JSRF_RECOMP_HOT_LIST} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
             "${CMAKE_SOURCE_DIR}/symbols/discovered_functions.csv" "${CMAKE_SOURCE_DIR}/symbols/calls.csv"
             "${JSRF_XBE}"
     COMMENT "Translating the XBE's game code to C++ (tools/recomp, spec M13)"

@@ -61,6 +61,15 @@ struct Cpu {
 #else
 #define JSRF_RC_RESTRICT
 #endif
+// Spec M18-D6's function ordering: tools/recomp/recomp.py --hot-list writes a function a profile found hot as
+// `JSRF_RC_HOT void f_...`. On an ELF target that is a .text.hot.* section, which GNU ld's default script places ahead of
+// the rest of .text (`*(.text.hot .text.hot.*)`), so the hot translated code lies together instead of across the whole
+// translation's text; elsewhere it is nothing. Placement only: the function compiles as every other one does.
+#if defined(__GNUC__) && defined(__ELF__)
+#define JSRF_RC_HOT __attribute__((section(".text.hot.jsrf_recomp")))
+#else
+#define JSRF_RC_HOT
+#endif
 
 static_assert(offsetof(Cpu, eax) == 0x00 && offsetof(Cpu, esp) == 0x10 && offsetof(Cpu, edi) == 0x1C,
               "the general registers, in x86 encoding order, at the offsets the entry stubs use");

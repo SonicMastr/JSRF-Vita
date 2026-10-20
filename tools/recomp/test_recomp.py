@@ -133,6 +133,21 @@ class CommittedTranslation(unittest.TestCase):
         self.assertIn("namespace game::recomp::fixtures {", text)
 
 
+class HotList(unittest.TestCase):
+    def test_the_hottest_translated_functions_up_to_the_share_asked_for_by_samples_across_captures(self):
+        # tools/recomp/hot_list.py: Razor reports (report.json's "functions": name, samples) of one or more captures,
+        # summed per translated function; the list keeps the hottest until they hold `share` of the translated samples.
+        import hot_list
+        a = {"functions": [{"name": "game::recomp::generated::f_00011000(game::recomp::Cpu&)", "samples": 60},
+                           {"name": "game::recomp::generated::f_00022000(game::recomp::Cpu&)", "samples": 30},
+                           {"name": "rhi::validate(rhi::FrameList const&)", "samples": 500}]}
+        b = {"functions": [{"name": "game::recomp::generated::f_00022000(game::recomp::Cpu&)", "samples": 40},
+                           {"name": "game::recomp::generated::f_00033000(game::recomp::Cpu&)", "samples": 10}]}
+        self.assertEqual(hot_list.hottest([a, b], 0.99), [(0x00022000, 70), (0x00011000, 60), (0x00033000, 10)])
+        self.assertEqual(hot_list.hottest([a, b], 0.5), [(0x00022000, 70)])
+        self.assertEqual(hot_list.hottest([a, b], 0.8), [(0x00022000, 70), (0x00011000, 60)])
+
+
 class FixtureLoading(unittest.TestCase):
     def test_bytes_that_decode_to_other_instructions_are_refused(self):
         with FixtureFile([{"name": "wrong", "address": 0x11000, "code": "8B442404 C3",
@@ -181,6 +196,21 @@ class Translation(unittest.TestCase):
             recomp.write_outputs(out, self.t, self.bodies, 1)
             manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
             self.assertIn("demoted 0x00013701: inside the instruction at 0x00013700 of 0x00013700", manifest)
+
+    def test_a_hot_function_is_marked_for_the_linker_to_place_first(self):
+        # Spec M18-D6's function ordering: a function a profile found hot is written as JSRF_RC_HOT (a .text.hot.*
+        # section on an ELF target, which the default linker script places ahead of the rest of .text), so the hot
+        # code lies together instead of across the whole translation. The others are written as before, and a listed
+        # address that is not a translated function is ignored.
+        with tempfile.TemporaryDirectory() as out:
+            recomp.write_outputs(out, self.t, self.bodies, 1, hot={0x00011100, 0x7FFFFFF0})
+            shard = (Path(out) / "recomp_00.cpp").read_text(encoding="utf-8")
+            manifest = (Path(out) / "recomp_manifest.txt").read_text(encoding="utf-8")
+        self.assertIn("JSRF_RC_HOT void f_00011100(Cpu& JSRF_RC_RESTRICT c) {", shard)
+        self.assertEqual(shard.count("JSRF_RC_HOT void "), 1)
+        self.assertIn("void f_00013700(Cpu& JSRF_RC_RESTRICT c) {", shard)
+        self.assertNotIn("JSRF_RC_HOT void f_00013700", shard)
+        self.assertIn("hot: 1 functions placed first (2 listed)", manifest)
 
     def test_each_entry_gives_the_bytes_of_code_decoded_from_it_with_no_gap(self):
         self.assertEqual(self.t.code_bytes_of(0x00013700), 6)    # MOV, RET
