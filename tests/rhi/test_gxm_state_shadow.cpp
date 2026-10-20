@@ -187,10 +187,52 @@ TEST_CASE("gxm state shadow: a zero colour mask keeps the program and selects ZE
     call.pipeline.color_write_mask = 0;
     m17::set_raster_fields(state, call, call.viewport);
     const m17::Delta delta = draw(shadow, state);
-    CHECK(delta.changed == (Field::FragmentProgram | Field::VertexDefault));
+    // This draw's program cannot discard (stages, no alpha test), so it also runs no fragment program (spec M18-D4.14).
+    CHECK(delta.changed == (Field::FragmentProgram | Field::VertexDefault | Field::FragmentEnable));
     CHECK(delta.to.fragment_program == 21);
-    CHECK(delta.to.fragment_enabled);   // the fragment program still runs
-    CHECK(shadow.state().fragment_enabled);
+    CHECK_FALSE(delta.to.fragment_enabled);
+    CHECK_FALSE(shadow.state().fragment_enabled);
+}
+
+TEST_CASE("gxm state shadow: a draw that can change no colour and discard nothing runs no fragment program") {
+    // Spec M18-D4.14: the garage's stencil shadow volumes blend ZERO/ONE ADD with no texture and no alpha test. Their
+    // fragment program can change neither the target nor (it never discards) the depth and stencil results, so the
+    // ISP alone runs the draw. A program that may discard (an alpha test, or register combiners, whose texture modes
+    // can kill) keeps running, as does any blend that changes the colour.
+    const auto enabled = [](const rhi::DrawCall& call) {
+        m17::BoundState state = sample_state();
+        m17::set_raster_fields(state, call, call.viewport);
+        return state.fragment_enabled;
+    };
+    rhi::DrawCall volume;
+    volume.pipeline.blend_enable = true;
+    volume.pipeline.src = rhi::BlendFactor::Zero;
+    volume.pipeline.dst = rhi::BlendFactor::One;
+    volume.pipeline.blend_op = rhi::BlendOp::Add;
+    CHECK_FALSE(enabled(volume));
+
+    rhi::DrawCall masked;   // no colour write at all, blending off
+    masked.pipeline.color_write_mask = 0;
+    CHECK_FALSE(enabled(masked));
+
+    rhi::DrawCall tested = volume;
+    tested.program.alpha_test = rhi::CompareFunc::Greater;
+    CHECK(enabled(tested));
+    rhi::DrawCall combined = volume;
+    combined.program.combiners = true;
+    CHECK(enabled(combined));
+    rhi::DrawCall subtracted = volume;   // SUBTRACT gives 0 - dst: the colour changes
+    subtracted.pipeline.blend_op = rhi::BlendOp::Subtract;
+    CHECK(enabled(subtracted));
+    rhi::DrawCall blended = volume;
+    blended.pipeline.src = rhi::BlendFactor::SrcAlpha;
+    blended.pipeline.dst = rhi::BlendFactor::OneMinusSrcAlpha;
+    CHECK(enabled(blended));
+    rhi::DrawCall opaque;               // blending off, every channel written
+    CHECK(enabled(opaque));
+    rhi::DrawCall partial = volume;     // ZERO/ONE on the written channels leaves them; unwritten ones are not touched
+    partial.pipeline.color_write_mask = 0x7;
+    CHECK_FALSE(enabled(partial));
 }
 
 TEST_CASE("gxm state shadow: depth, stencil and cull come from the pipeline") {

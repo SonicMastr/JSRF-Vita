@@ -136,6 +136,18 @@ BlendKey effective_blend(const PipelineState& pipeline) {
     return key;
 }
 
+bool fragment_work_unobservable(const rhi::DrawCall& draw) {
+    const PipelineState& p = draw.pipeline;
+    // No colour reaches the target: nothing is written, or ZERO * source + ONE * destination with ADD keeps every
+    // written channel as it was (PipelineState blends colour and alpha alike).
+    const bool colour_kept = p.color_write_mask == 0 || (p.blend_enable && p.src == BlendFactor::Zero &&
+                                                         p.dst == BlendFactor::One && p.blend_op == BlendOp::Add);
+    // And nothing is discarded: the stage programs discard only for the alpha test; register combiners may kill in
+    // their texture modes, so they are never taken. No program the renderer runs writes depth.
+    const bool never_discards = !draw.program.combiners && draw.program.alpha_test == CompareFunc::Always;
+    return colour_kept && never_discards;
+}
+
 void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
                        bool depth_attachment) {
     const RasterState raster = raster_state(draw.pipeline, depth_attachment);
@@ -153,7 +165,8 @@ void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi:
     case CulledWinding::CounterClockwise: wanted.cull = CullMode::CounterClockwise; break;
     }
     wanted.polygon = polygon_mode_for(draw.prim);
-    wanted.fragment_enabled = raster.fragment_enable;
+    // Spec M18-D4.14: a draw whose fragment work changes nothing runs on the ISP alone (depth, stencil, no USSE).
+    wanted.fragment_enabled = raster.fragment_enable && !fragment_work_unobservable(draw);
     wanted.viewport = viewport;
 }
 

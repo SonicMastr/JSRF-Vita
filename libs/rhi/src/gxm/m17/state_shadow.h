@@ -141,6 +141,14 @@ PolygonMode polygon_mode_for(rhi::Prim prim);
 // writes all four channels and blends ZERO/ONE with ADD, which leaves the target unchanged (M17-D4).
 BlendKey effective_blend(const PipelineState& pipeline);
 
+// Spec M18-D4.14: whether `draw`'s fragment program can change nothing, so the draw may run with the fragment program
+// disabled (sceGxmSetFrontFragmentProgramEnable): no colour reaches the target (a zero colour mask, or blending ZERO/ONE
+// with ADD) and the program cannot discard (a stage program with no alpha test; never register combiners). Depth and
+// stencil are then the ISP's alone, exactly as with the program (notes 2026-10-10-m16-gxm-raster.md: disabling it loses
+// only discard and depth replacement, which such a program does not do). The garage's stencil shadow volumes are such
+// draws: Razor counted 4.9M shaded pixels a frame there, at 14 to 16 per screen pixel.
+bool fragment_work_unobservable(const rhi::DrawCall& draw);
+
 // The raster fields of `wanted` for a draw: blend, depth, stencil, cull, polygon mode, fragment enable and viewport. The
 // caller fills programs, streams, buffers and textures. `depth_attachment` is raster_state()'s (a pass without a depth
 // surface ignores the depth and stencil state). `viewport` is the draw's: NV2A draws pass the full target instead.

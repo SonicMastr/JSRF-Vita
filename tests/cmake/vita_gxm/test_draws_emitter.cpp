@@ -446,8 +446,11 @@ GXM_TEST("raster state is emitted when it changes, the viewport follows the draw
         fr.draw(first);                                   // identical: no state call at all
         fr.draw(nv2a_draw(fr, snapshot, 1));              // NV2A: the full target
         DrawCall masked = fixed_draw(fr);
-        masked.pipeline.color_write_mask = 0;             // the zero-mask trap: the program stays enabled
+        masked.pipeline.color_write_mask = 0;             // no discard: the ISP alone runs it (spec M18-D4.14)
         fr.draw(masked);
+        DrawCall tested = masked;                         // the zero-mask trap: an alpha test keeps the program
+        tested.program.alpha_test = CompareFunc::Greater;
+        fr.draw(tested);
     });
     start_rig(rig, frame);
     const size_t start = shim_calls().size();
@@ -472,9 +475,13 @@ GXM_TEST("raster state is emitted when it changes, the viewport follows the draw
     const GxmCall stencil = calls_named("sceGxmSetFrontStencilFunc", start)[0];
     require(stencil.args[1] == SCE_GXM_STENCIL_FUNC_EQUAL, "stencil compare");
     require(calls_named("sceGxmSetFrontStencilRef", start)[0].args[1] == 5, "stencil reference");
-    // The fragment program is enabled once; the zero-mask draw never disables it (it is patched ZERO/ONE instead).
+    // The fragment program is enabled, then disabled for the zero-mask draw that cannot discard (spec M18-D4.14), and
+    // enabled again for the alpha-tested one, which M17's zero-mask trap keeps (patched ZERO/ONE).
     const std::vector<GxmCall> enables = calls_named("sceGxmSetFrontFragmentProgramEnable", start);
-    require(enables.size() == 1 && enables[0].args[1] == SCE_GXM_FRAGMENT_PROGRAM_ENABLED, "enabled once");
+    require(enables.size() == 3 && enables[0].args[1] == SCE_GXM_FRAGMENT_PROGRAM_ENABLED &&
+                enables[1].args[1] == SCE_GXM_FRAGMENT_PROGRAM_DISABLED &&
+                enables[2].args[1] == SCE_GXM_FRAGMENT_PROGRAM_ENABLED,
+            "enabled, disabled for the masked draw, enabled for the alpha-tested one");
 
     // A new scene resets the viewport but not the rest.
     const FrameList next = make_frame([&](FrameList& fr) { fr.draw(fixed_draw(fr)); });

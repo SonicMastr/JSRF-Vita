@@ -1138,6 +1138,17 @@ the copy (`gxm/m17/resident_mirror.h`, in `DrawEmitter::place_vertices`):
    is drawn in place, as D4.11 did. At most 4 MiB is copied a frame (heavy names about 5 MiB of runs a frame).
 3. `--gxm-resident-mirror=off` restores D4.11's in-place draws. Kept by pass rule 3 on the device.
 
+**D4.14 Draws whose fragment work changes nothing run without a fragment program (2026-10-19).** Razor GPU live
+metrics (group 2) put the garage at 10.6M pixels a frame before hidden-surface removal and 4.9M shaded (gameplay 9.4M
+and 4.4M), 14 to 16 per pixel of the 640x480 back buffer, with the GPU active 16.1 of 17.0 ms: fragment-bound. Its one
+pass (`--replay-describe` of a recording of frame 1581) draws stencil shadow volumes twice each (draws 52-55 and 95-96:
+no texture, no alpha test, depth test without write, stencil increment and decrement, blend ZERO/ONE ADD), then a
+full-screen quad under the stencil. M17 kept every zero-mask draw's program, because a zero colour mask disables it and
+would lose a discard (`notes/2026-10-10-m16-gxm-raster.md`). A program that cannot discard loses nothing, so
+`fragment_work_unobservable` (`gxm/m17/state_shadow.h`) disables the fragment program of a draw that keeps every colour
+(a zero mask, or blend ZERO/ONE with ADD) and cannot discard (a stage program with no alpha test; never register
+combiners); the ISP runs its depth and stencil alone. The output is unchanged; kept by pass rule 3 on the device.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision
