@@ -63,11 +63,16 @@ uint64_t Handshake::back_wait_for(uint64_t seen, bool may_spin) {
     uint64_t head = head_.load(std::memory_order_acquire);
     if (head > seen || stopped()) return head;
     if (may_spin && config_.spin_us != 0) {
+        // The clock is read once every kLoadsPerClockRead loads (vertex_workers.cpp's rule): on the Vita now_ns() is
+        // newlib's clock_gettime, a gettimeofday system call of about 8 us, so a read per load made the 50 us spin
+        // mostly system calls (the Razor capture of heavy, M18: 4,450 a second, 35 ms a second of the recorder thread).
+        constexpr uint32_t kLoadsPerClockRead = 64;
         const uint64_t until = now_ns() + uint64_t(config_.spin_us) * 1000;
-        do {
+        for (uint32_t loads = 1;; ++loads) {
             head = head_.load(std::memory_order_acquire);
             if (head > seen || stopped()) return head;
-        } while (now_ns() < until);
+            if (loads % kLoadsPerClockRead == 0 && now_ns() >= until) break;
+        }
     }
     for (;;) {
         // Set the flag, the fence, then re-read: the store must not pass the load (handshake.h).
