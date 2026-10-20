@@ -12,7 +12,9 @@
 // that read it (`pool_retired`, the caller's serial check against last_use_serial()) and no draw of the frame being
 // built has used it yet (the frame's draws are not submitted, so the GPU has not read them; overwriting would change
 // what they draw). Until then a run that needs a new copy is refused (nullptr) and the caller draws it in place, as
-// D4.11 did. A run larger than the pool is always refused.
+// D4.11 did. A run larger than the pool is always refused. A full pool also starts over at a frame's first run (even a
+// run it holds), no sooner than kResetFrames after the last start-over: a frame always begins with hits, so without it
+// a full pool would keep its first copies until a write moved the epoch.
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -47,6 +49,9 @@ public:
     const Stats& stats() const { return stats_; }
 
     static constexpr size_t kGuardBytes = 64;   // the device's overfetch margin (device_vita.cpp, M17-D5)
+    // The fewest frames between two start-overs of a full pool at a frame's first run (place()): a working set larger
+    // than the pool is then copied about once a second at most.
+    static constexpr uint32_t kResetFrames = 60;
     static constexpr size_t kAlignment = 64;    // as the emitter places runs in its slots (draw_vita.cpp kRunAlignment)
 
 private:
@@ -67,6 +72,8 @@ private:
     bool full_ = false;             // a copy did not fit: start over once the GPU has passed
     bool used_this_frame_ = false;
     bool ever_used_ = false;
+    uint32_t frames_ = 0;              // frame_submitted calls
+    uint32_t last_reset_frame_ = 0;
     uint32_t last_use_serial_ = 0;
     std::unordered_map<uint64_t, Entry> entries_;   // by run address and length (FNV-1a), checked on lookup
     Stats stats_;

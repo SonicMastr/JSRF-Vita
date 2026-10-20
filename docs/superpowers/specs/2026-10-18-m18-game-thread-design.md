@@ -1057,7 +1057,8 @@ names its bytes in guest memory instead of carrying a copy, and the GPU reads th
 
 *The rule.* A draw's vertex run is **resident** when all of these hold; otherwise it is copied as before:
 1. the renderer reads resident memory (`xd3d8::set_resident_vertices`, `--d3d-resident on|off`): gxm with the guest
-   block mapped for the GPU, the null backend and the desktop backends, which read the run during `execute()`;
+   block mapped for the GPU, and the null backend (`--d3d-resident on` with another renderer is exit code 2; the GLES2
+   and SDL GPU backends refuse a resident frame, `rhi::refuse_resident_vertices`, until the GLES2 parity task below);
 2. the draw reads stream 0's vertex buffer (not a `*UP` draw, not Begin/End);
 3. that buffer has gone two whole frames without a Lock since its last one (a buffer the game rewrites each frame is
    never resident).
@@ -1068,11 +1069,16 @@ holds no copy. Index data stays copied: its writes are not seen (the index buffe
 
 *What a Lock waits for.* `D3DVertexBuffer_Lock` (and the release of a vertex buffer, whose memory the game frees next)
 on a buffer whose bytes a recording may still read:
-1. **Earlier frames.** The front waits until the back has run the Present of the last frame that named the buffer
-   (the handshake's lag record) and the frame queue has recycled every recording holding that frame (each recording
-   keeps the first front frame it holds; a dropped frame's passes carry theirs into the receiver). A recycled recording
-   is one the GPU has finished (M17-D5a). It does not deadlock: those frames' packets, Present included, are in the
-   ring already, and the back and the render thread never wait for the game thread.
+1. **Earlier frames.** When the last frame that named the buffer is two or more frames back and the frame queue has
+   recycled every recording up to it (`FrameQueue::recycled_through`), nothing waits (`skipped` in the counters). Otherwise
+   the front drains the ring (the back runs every packet sent, the freeze among them) and waits until the queue has
+   recycled every pushed recording (`FrameQueue::wait_until_drained`): stronger than waiting for that frame alone, and
+   as rare (the D4.11 study: Locks of named buffers come at loads). A recycled recording is one the GPU has finished
+   (M17-D5a). It does not deadlock: those frames' packets, Present included, are in the ring already, and the back and
+   the render thread never wait for the game thread. xd3d8 ignores the Lock's flags: the original's Lock (0x001997C0)
+   skips its waits for D3DLOCK_READONLY and NOOVERWRITE (0x10, 0xA0), but a resident buffer's Lock always freezes, waits
+   and restarts its two quiet frames, which is conservative and exact. A Lock through a header whose Data lies inside a
+   named buffer (not at its start) is that buffer's Lock (`ResidentBuffers::before_write`'s span lookup).
 2. **The current frame.** Draws earlier in this frame named the buffer and nothing has read them yet. The front copies
    the span they named into an immutable block (as D4.2 converts texture levels) before the Lock returns, and sends a
    freeze packet; the back repoints the current recording's resident ranges in that span to the block.
@@ -1084,10 +1090,12 @@ The buffer is then copied until it again goes two frames without a Lock.
   range. `--record-frames` and the frame digest write a resident range's bytes as an arena range (D4.9's identity
   holds between runs with the same `--d3d-resident`).
 - gxm: the guest block is mapped READ at device start (`sceGxmMapMemory`, 4 KiB-aligned; `USER_RW` memory is coherent
-  with the GPU, which snoops the CPU caches, SDK Graphics guide §3), and a resident run is read in place. The bounds
-  scan and the lowering proof of a resident run are kept by (address, size, layout, the buffer's lock count), so a
-  buffer that stays resident is scanned once.
-- Counters: resident and copied run bytes, the Lock waits (count, ms) and the freezes, in the recorder's lines.
+  with the GPU, which snoops the CPU caches, SDK Graphics guide §3), and a resident run is read in place (or from its
+  copy, D4.13). The bounds scan and the lowering proof of a resident run are kept by (address, vertex count, layout)
+  and all dropped when `rhi::resident_epoch()` moves (any named buffer was written), so a buffer that stays resident is
+  scanned once.
+- Counters: `d3d resident: runs <n> (<MiB>), lock waits <n> (<ms>), skipped <n>, freezes <n>` in the recorder's lines
+  (resident runs and their bytes; copied runs are the gxm `runs copied` line's).
 
 *GLES2 parity (after M18; the user's ruling of 2026-10-18: no vitaGL change and no GLES2 run until M18 and the hot
 paths are done).* The GLES2 backend gets the same two levers through vitaGL's own API (VitaSDK `vitaGL.h`), changing only
@@ -1380,6 +1388,8 @@ fallback above addresses without a profile build. So it comes first, and needs n
 ranks the translated functions of Razor PC-sample captures, `recomp.py --hot-list` (`JSRF_RECOMP_HOT_LIST`) writes the
 listed ones as `JSRF_RC_HOT` (`.text.hot.jsrf_recomp`, which GNU ld places ahead of `.text`), and `TRANSLATION_FORMAT`
 is 8. The list stays outside the repository. Kept by pass rule 3 against the same commit's translation without it.
+`JSRF_RECOMP_HOT_O2` (CMake, off by default; `scripts/vita_build.sh` passes it) is the second arm: the listed functions
+also compile at `-O2` (GCC's `optimize` attribute, the level only), where the whole translation at `-O2` lost 5.4%.
 
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
@@ -1821,6 +1831,7 @@ counters and the audio counters.
 | `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
 | `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `plain` (D4.10's device result) |
 | `--d3d-resident on\|off` | draws name quiet vertex buffers in place (D4.11); `on` needs `--renderer gxm` or `null`; exit code 2 otherwise | Vita with gxm: `on`. Elsewhere: `off` |
+| `--recorder-cpu any\|0-3` | PS Vita, with `--d3d-recorder thread`: pin the recorder thread to one CPU (the user installed CapUnlocker so that CPU 3 is usable; `xplat_cpu_usable` probes it), or let it float (`any`); exit code 2 otherwise | `any` |
 | `--gxm-gpu-live <0-3>` | Razor GPU live metrics (2026-10-19, the user's rule that every device build gets a CPU and a GPU profile): a GPU-timing build with `LIVE = 1` in host0:hud_settings.ini collects `sceRazorGpuLiveSetBuffer`'s results once a frame and reports each `--gxm-scope-windows` window's GPU frame time, active time, vertex and fragment job time, scenes and the group's counters (`gxm/m17/gpu_live.h`) | off |
 | `--gxm-resident-mirror=on\|off` | resident vertex runs drawn from copies in a CDRAM pool (D4.13) | `on` |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |

@@ -267,3 +267,44 @@ TEST_CASE("M18-D4.11: in thread mode a frozen draw keeps the bytes from before t
     }
     CHECK(frames_with_draws == 3);
 }
+
+TEST_CASE("M18-D4.11: disabled, a Lock plans nothing and keeps no record") {
+    // The whole-branch review: before_write recorded every locked Data, resident or not, and nothing erased a record
+    // of a header the game built itself. Disabled (--d3d-resident off), a write needs nothing and leaves nothing.
+    xd3d8::detail::ResidentBuffers buffers;
+    for (uint32_t data = 0x00100000; data < 0x00100000 + 64 * 0x100; data += 0x100) {
+        const auto plan = buffers.before_write(data, 7, false);
+        CHECK_FALSE(plan.named());
+    }
+    CHECK(buffers.record_count() == 0u);
+    CHECK_FALSE(buffers.may_name(0x00100000, 100));
+}
+
+TEST_CASE("M18-D4.11: a Lock through a header whose Data lies inside a named buffer freezes and waits for that buffer") {
+    // The whole-branch review: a Lock was matched to a named buffer by its exact Data only. A header the game built
+    // over part of a D3D-created buffer (Data = base + offset) must stop the draws that name the buffer as well.
+    xd3d8::detail::ResidentBuffers buffers;
+    buffers.set_enabled(true);
+    std::vector<uint8_t> memory(0x400);
+    const uint32_t data = 0x00200000;
+    CHECK(buffers.readable(data, [](uint32_t) { return 0x400u; }) == 0x400u);
+    REQUIRE(buffers.may_name(data, 10));
+    buffers.note_named(data, memory.data(), memory.data() + 0x40, 0x80, 10);
+
+    // In the same frame: the draws are frozen on the named span.
+    auto plan = buffers.before_write(data + 0x100, 10, false);
+    CHECK(plan.freeze);
+    CHECK(plan.span == memory.data() + 0x40);
+    CHECK(plan.span_bytes == 0x80u);
+    // The write counts as the buffer's Lock: it is copied until quiet again.
+    CHECK_FALSE(buffers.may_name(data, 11));
+
+    // Named again later; a write inside it from a later frame waits for that frame.
+    REQUIRE(buffers.may_name(data, 13));
+    buffers.note_named(data, memory.data(), memory.data(), 0x40, 13);
+    plan = buffers.before_write(data + 0x3FC, 14, false);
+    CHECK_FALSE(plan.freeze);
+    CHECK(plan.earlier_frame == 13u);
+    // Past its end: another buffer's memory, no plan.
+    CHECK_FALSE(buffers.before_write(data + 0x400, 20, false).named());
+}

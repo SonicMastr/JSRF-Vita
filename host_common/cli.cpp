@@ -180,6 +180,7 @@ const char* const kUsage =
     "            [--frame-digest-log <file> (needs --deterministic)] [--d3d-recorder inline|deferred|thread (deferred needs --deterministic)]\n"
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)] [--d3d-copy prefetch|plain]\n"
     "            [--thread-layout default|m18 (PS Vita only; m18 by default) [--game-cpu 0|1 (with m18; 1 by default)]]\n"
+    "            [--d3d-resident on|off (--renderer gxm or null)] [--recorder-cpu any|0-3 (PS Vita, --d3d-recorder thread)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -950,6 +951,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!first_gxm_option.empty() && o.renderer != Renderer::Gxm) {
         err = first_gxm_option + " requires --renderer gxm";
+        return std::nullopt;
+    }
+    if (o.gxm_gpu_live >= 0 && o.gxm_scope_windows.empty()) {
+        // The metrics are reported only over the scope windows: without one Razor would collect them for nothing.
+        err = "--gxm-gpu-live needs --gxm-scope-windows";
         return std::nullopt;
     }
     if (cache_opaque_scan_given && o.renderer != Renderer::Gles2 && o.renderer != Renderer::Gxm) {

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <map>
 #include <unordered_map>
 
 namespace xd3d8::detail {
@@ -69,7 +70,11 @@ public:
         uint64_t earlier_frame = kNever;
         bool named() const { return freeze || earlier_frame != kNever; }
     };
+    // A `data` that is not a buffer's start but lies inside a named one (a header over part of it) is that buffer's
+    // write. Disabled, nothing is planned or recorded.
     WritePlan before_write(uint32_t data, uint64_t frame, bool freed);
+    // The buffers with a record (tests).
+    size_t record_count() const { return entries_.size(); }
 
     ResidentCounts counts;
     // Copies `counts` where other threads read them (published): at every Swap. The front's thread only.
@@ -97,6 +102,8 @@ private:
         return *last_entry_;
     }
     std::unordered_map<uint32_t, Entry> entries_;
+    // The buffers draws have named, by start, with their readable bytes: before_write finds the one a write lands in.
+    std::map<uint32_t, uint32_t> named_spans_;
     uint32_t last_data_ = 0;
     Entry* last_entry_ = nullptr;
     bool enabled_ = false;

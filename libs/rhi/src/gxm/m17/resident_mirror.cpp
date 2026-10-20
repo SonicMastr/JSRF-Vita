@@ -37,6 +37,14 @@ const uint8_t* ResidentMirror::place(const uint8_t* run, size_t bytes, uint64_t 
         epoch_ = epoch;
         epoch_set_ = true;
     }
+    // A full pool starts over at the frame's first run once the GPU has passed it, at most once in kResetFrames.
+    if (full_ && !used_this_frame_ && pool_retired && frames_ - last_reset_frame_ >= kResetFrames) {
+        entries_.clear();
+        top_ = 0;
+        full_ = stale_ = false;
+        last_reset_frame_ = frames_;
+        ++stats_.resets;
+    }
     const uint64_t key = key_of(run, bytes);
     const auto found = entries_.find(key);
     if (found != entries_.end() && found->second.run == run && found->second.bytes == bytes) {
@@ -58,6 +66,7 @@ const uint8_t* ResidentMirror::place(const uint8_t* run, size_t bytes, uint64_t 
         entries_.clear();
         top_ = 0;
         stale_ = full_ = false;
+        last_reset_frame_ = frames_;
         ++stats_.resets;
     }
     if (aligned(bytes) > usable_ - top_) {
@@ -78,6 +87,7 @@ const uint8_t* ResidentMirror::place(const uint8_t* run, size_t bytes, uint64_t 
 
 void ResidentMirror::frame_submitted(uint32_t serial) {
     copied_this_frame_ = 0;
+    ++frames_;
     if (!used_this_frame_) return;
     last_use_serial_ = serial;
     ever_used_ = true;

@@ -121,6 +121,7 @@ set(JSRF_RECOMP_SHARDS 32)
 set(JSRF_RECOMP_HOT_LIST "" CACHE FILEPATH "hot translated functions to place first (spec M18-D6), outside the repository")
 option(JSRF_RECOMP_HOT_O2 "compile the hot-listed translated functions at -O2 (spec M18-D6, a measured arm)" OFF)
 set(recomp_hot_arguments "")
+set(recomp_hot_depends "")
 if(JSRF_RECOMP_HOT_LIST)
   get_filename_component(hot_list "${JSRF_RECOMP_HOT_LIST}" ABSOLUTE)
   file(RELATIVE_PATH hot_inside "${CMAKE_SOURCE_DIR}" "${hot_list}")
@@ -131,6 +132,7 @@ if(JSRF_RECOMP_HOT_LIST)
     message(FATAL_ERROR "JSRF_RECOMP_HOT_LIST ${hot_list} does not exist")
   endif()
   set(recomp_hot_arguments --hot-list "${hot_list}")
+  set(recomp_hot_depends "${hot_list}")
 endif()
 option(JSRF_RECOMP_TRACK_WRITES
   "build a native translation over TrackedMemory, for a qualification build that installs game::recomp::g_write_hook" OFF)
@@ -166,7 +168,7 @@ elseif(JSRF_XBE AND EXISTS "${JSRF_XBE}")
     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/recomp/recomp.py" --xbe "${JSRF_XBE}"
             --symbols "${CMAKE_SOURCE_DIR}/symbols" --out "${recomp_dir}" --shards ${JSRF_RECOMP_SHARDS}
             --origins game,crt,xdk ${recomp_hot_arguments}
-    DEPENDS ${recomp_tool} ${JSRF_RECOMP_HOT_LIST} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
+    DEPENDS ${recomp_tool} ${recomp_hot_depends} "${CMAKE_SOURCE_DIR}/symbols/functions.csv"
             "${CMAKE_SOURCE_DIR}/symbols/discovered_functions.csv" "${CMAKE_SOURCE_DIR}/symbols/calls.csv"
             "${JSRF_XBE}"
     COMMENT "Translating the XBE's game code to C++ (tools/recomp, spec M13)"

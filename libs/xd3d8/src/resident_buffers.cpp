@@ -4,6 +4,7 @@
 #include <xplat/xplat.h>
 
 #include <algorithm>
+#include <iterator>
 #include <cinttypes>
 #include <cstdio>
 
@@ -19,6 +20,10 @@ bool ResidentBuffers::may_name(uint32_t data, uint64_t frame) {
 
 void ResidentBuffers::note_named(uint32_t data, const uint8_t* base, const uint8_t* run, uint32_t size, uint64_t frame) {
     Entry& e = entry(data);
+    // The span a write through another header can land in (before_write): the bytes draws may read, at least this run.
+    const uint32_t span = std::max<uint32_t>(e.readable_known ? e.readable : 0, uint32_t(run - base) + size);
+    uint32_t& kept = named_spans_[data];
+    kept = std::max(kept, span);
     const uint32_t lo = uint32_t(run - base), hi = lo + size;
     if (e.named_frame != frame) {
         // A new frame names it: the frame before keeps naming it until it is recycled.
@@ -37,6 +42,15 @@ void ResidentBuffers::note_named(uint32_t data, const uint8_t* base, const uint8
 
 ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t frame, bool freed) {
     WritePlan plan;
+    if (!enabled_) return plan;   // nothing is named in place, so nothing needs a plan or a record
+    // A header over part of a named buffer writes that buffer: the named span holding `data`, if not its start.
+    if (!entries_.count(data)) {
+        const auto after = named_spans_.upper_bound(data);
+        if (after != named_spans_.begin()) {
+            const auto span = std::prev(after);
+            if (data - span->first < span->second) data = span->first;
+        }
+    }
     const auto found = entries_.find(data);
     if (found != entries_.end()) {
         const Entry& e = found->second;
@@ -53,6 +67,7 @@ ResidentBuffers::WritePlan ResidentBuffers::before_write(uint32_t data, uint64_t
             if (last_entry_ == &found->second) last_entry_ = nullptr;
             entries_.erase(found);
         }
+        named_spans_.erase(data);
         return plan;
     }
     Entry& e = entry(data);

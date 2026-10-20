@@ -145,7 +145,7 @@ TEST_CASE("M18 (Vita build): --gxm-gpu-live takes a Razor metrics group 0-3, nee
     CHECK(options->gxm_gpu_live == -1);   // off by default
     for (const int group : {0, 1, 2, 3}) {
         options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-gpu-live",
-                                 std::to_string(group).c_str()}, err);
+                                 std::to_string(group).c_str(), "--gxm-scope-windows", "1171-1441"}, err);
         REQUIRE_MESSAGE(bool(options), err);
         CHECK(options->gxm_gpu_live == group);
         rhi::GpuOptions gpu;
@@ -158,6 +158,9 @@ TEST_CASE("M18 (Vita build): --gxm-gpu-live takes a Razor metrics group 0-3, nee
     }
     CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-gpu-live", "1"}, err));
     CHECK(err == "--gxm-gpu-live requires --renderer gxm");
+    // Reported only over --gxm-scope-windows: without a window it would collect for nothing.
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-gpu-live", "1"}, err));
+    CHECK(err == "--gxm-gpu-live needs --gxm-scope-windows");
 }
 
 TEST_CASE("M18-D4.13 (Vita build): --gxm-resident-mirror=on|off, on by default, reaches GpuOptions") {

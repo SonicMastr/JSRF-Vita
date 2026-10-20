@@ -91,7 +91,7 @@ struct Calls {
                 child(c);
             return;
         }
-        game::recomp::call_indirect(c, target);
+        game::recomp::call_indirect_at_site(c, target);
     }
 };
 

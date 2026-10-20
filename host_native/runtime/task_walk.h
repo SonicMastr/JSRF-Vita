@@ -44,9 +44,9 @@
 //                                     task::sort_descending 0x000131A0);
 //   Calls::slot<Target, Return>(c)    pushes Return and runs whatever Target's slot holds now (0x00011070,
 //                                     0x00011D00, 0x00011B90);
-//   Calls::indirect(c, Return, Cell)  pushes Return, then reads the target from the dword at guest address Cell and
-//                                     calls it (the generated macro pushes before it evaluates the target, so a cell
-//                                     that aliases the return slot reads the return address, as on x86).
+//   Calls::indirect(c, Return, Cell)  reads the target from the dword at guest address Cell, pushes Return and calls
+//                                     it: x86 CALL reads its operand before the push, as the generated macro does
+//                                     since M18 T5.3 (a cell that aliases the return slot reads its old dword).
 #include <game/recomp/cpu.h>
 #include <game/recomp/ops.h>
 

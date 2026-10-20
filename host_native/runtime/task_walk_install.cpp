@@ -89,10 +89,12 @@ struct Calls {
         push_return(c, Return);
         (*slot_of<Target>())(c);
     }
-    // CALL [cell]: the return address first, then the target, read after it (JSRF_RC_CALL_INDIRECT's order).
+    // CALL [cell]: x86 reads the operand, then pushes the return address (JSRF_RC_CALL_INDIRECT's order since M18
+    // T5.3, fixture call_below_stack), and the call goes through call_indirect_at_site as the translation's do.
     static void indirect(Cpu& c, uint32_t ret, uint32_t cell) {
+        const uint32_t target = game::recomp::load32(cell);
         push_return(c, ret);
-        game::recomp::call_indirect(c, game::recomp::load32(cell));
+        game::recomp::call_indirect_at_site(c, target);
     }
 };
 

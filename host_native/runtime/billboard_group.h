@@ -20,8 +20,8 @@
 //              set and level 1 up to 15.0 (0x001C4BA4), 2 below 300.0 (0x001CA438), 3 from there.
 //
 // The bodies follow the original instruction by instruction in the original's registers: the guest stack frames and
-// their stale bytes, every return address pushed before a call (an indirect call's before its target is read, as the
-// translation's call macro does), every guest load and store in the original's order, the x87 values as the
+// their stale bytes, every return address pushed before a call (an indirect call's target read before the push, as x86
+// CALL and the translation's call macro do), every guest load and store in the original's order, the x87 values as the
 // translation keeps them (doubles, FST through x87_fst_f32, a memory operand through x87_f32, FNSTSW's word through
 // x87_status_word with the stack empty after FCOMP) and EAX's low word after each FNSTSW. Local TEST, CMP and FCOM
 // flags are never published to the Cpu (the translation publishes none here either). The x87 comparisons map their PF
@@ -120,11 +120,12 @@ struct Machine {
         Calls::template call<Target>(c);
         load(c);
     }
-    // CALL [vtable + offset], returning to Return: the return address pushed before the target is read.
+    // CALL [vtable + offset], returning to Return: the target read before the return address is pushed (x86 CALL).
     JSRF_BILLBOARD_INLINE void call_method(game::recomp::Cpu& c, uint32_t vtable, uint32_t offset, uint32_t ret) {
+        const uint32_t target = mem.load32(vtable + offset);
         push(ret);
         store(c);
-        Calls::indirect(c, mem.load32(vtable + offset));
+        Calls::indirect(c, target);
         load(c);
     }
     // RET n.

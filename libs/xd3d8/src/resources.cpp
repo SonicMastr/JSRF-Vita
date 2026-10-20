@@ -337,7 +337,8 @@ HRESULT XBOXAPI D3DVertexBuffer_Lock(GuestPtr<D3DVertexBuffer> pVB, UINT OffsetT
     detail::check_front_entry();
     // Spec M18-D4.11: the game writes the buffer next, so the frames that name it in place first stop reading it (the
     // XDK's Lock waits for the GPU the same way, BlockOnResource).
-    detail::prepare_buffer_write(detail::device(), pVB->Data, false);
+    // Before CreateDevice nothing can name the buffer (a Lock of a header the game built early only returns its Data).
+    if (detail::Device* d = detail::current_device()) detail::prepare_buffer_write(*d, pVB->Data, false);
     *ppbData = pVB->Data + OffsetToLock;   // a guest address; (Data | 0x80000000) + offset in the original
     return kS_OK;
 }

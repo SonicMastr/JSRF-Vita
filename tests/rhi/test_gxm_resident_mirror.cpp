@@ -111,3 +111,36 @@ TEST_CASE("Resident mirror: copies stop at the frame's budget, and the rest are 
     CHECK(mirror.place(b.data(), b.size(), 1, true) != nullptr);   // the next frame's budget
     CHECK(mirror.stats().copies == 2);
 }
+
+TEST_CASE("Resident mirror: a full pool starts over at a frame's first run, at most once in kResetFrames") {
+    // The whole-branch review: once full, every frame began with hits on old copies, so the pool never started over
+    // (that needs no use yet in the frame) until a write moved the epoch, and new runs stayed in place for the level.
+    // Now the first run of a frame may start it over when the GPU has passed it, no sooner than kResetFrames after
+    // the last time, so a working set larger than the pool is copied once a second at most, not every frame.
+    std::vector<uint8_t> pool(1024);
+    ResidentMirror mirror;
+    mirror.attach(pool.data(), pool.size());
+    const std::vector<uint8_t> a = bytes_of(600, 1), b = bytes_of(600, 2);
+    REQUIRE(mirror.place(a.data(), a.size(), 1, true) != nullptr);
+    CHECK(mirror.place(b.data(), b.size(), 1, true) == nullptr);   // full; a was used this frame
+    mirror.frame_submitted(1);
+    uint32_t frames = 1;
+    // Frames that start with a hit on a and then miss b: no start-over until kResetFrames have passed.
+    while (frames < ResidentMirror::kResetFrames) {
+        CHECK(mirror.place(a.data(), a.size(), 1, true) != nullptr);
+        CHECK(mirror.place(b.data(), b.size(), 1, true) == nullptr);
+        mirror.frame_submitted(++frames);
+    }
+    CHECK(mirror.stats().resets == 0);
+    // Now the frame's first run starts the pool over: a is copied again, then b fits after it? No: 1024 holds one of
+    // them, so b is still drawn in place, and the pool keeps the runs the frame uses first.
+    const uint8_t* again = mirror.place(a.data(), a.size(), 1, true);
+    REQUIRE(again != nullptr);
+    CHECK(std::memcmp(again, a.data(), a.size()) == 0);
+    CHECK(mirror.stats().resets == 1);
+    // Not while the GPU may still read the pool.
+    mirror.frame_submitted(++frames);
+    for (uint32_t i = 0; i < ResidentMirror::kResetFrames; ++i) mirror.frame_submitted(++frames);
+    CHECK(mirror.place(b.data(), b.size(), 1, false) == nullptr);
+    CHECK(mirror.stats().resets == 1);
+}
