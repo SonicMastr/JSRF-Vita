@@ -172,7 +172,7 @@ const char* const kUsage =
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
-    "            [--draw-thread off|serial (jsrf-native only; spec M19: the draw phase on a worker, serialized)]\n"
+    "            [--draw-thread off|serial|overlap (jsrf-native only; spec M19: the turn's draw on its own thread)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -456,12 +456,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         if (a == "--draw-thread") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
-            if (value == "off" || value == "serial") {
-                o.draw_thread = value == "serial" ? DrawThread::Serial : DrawThread::Off;
+            if (value == "off" || value == "serial" || value == "overlap") {
+                o.draw_thread = value == "serial"    ? DrawThread::Serial
+                              : value == "overlap"   ? DrawThread::Overlap
+                                                     : DrawThread::Off;
                 continue;
             }
-            err = value == "overlap" ? "--draw-thread overlap is not built yet (spec M19 stage 3)"
-                                     : "--draw-thread needs off, serial or overlap";
+            err = "--draw-thread needs off, serial or overlap";
             return std::nullopt;
         }
         if (a == "--d3d-resident") {
@@ -876,6 +877,12 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (o.d3d_discard && (o.deterministic || !o.probe_frames.empty() || o.record_frames)) {
         err = "--d3d-discard is for timing runs only; it cannot be combined with --deterministic, --probe-frames or "
               "--record-frames";
+        return std::nullopt;
+    }
+    // Spec M19-D1: the overlapped draw reads state the next update is writing, so its output is no function of the
+    // input. --ab and --record-frames need --deterministic, so this refuses them too.
+    if (o.draw_thread == DrawThread::Overlap && o.deterministic) {
+        err = "--draw-thread overlap needs normal mode (it cannot be combined with --deterministic)";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {

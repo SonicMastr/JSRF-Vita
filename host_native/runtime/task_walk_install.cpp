@@ -51,18 +51,26 @@ bool all_selected() {
     return (helper_selected<Address>() && ...);
 }
 
-// The slots the bodies call through, written at installation before guest threads start: the two walks that recurse
-// call their own, and the late update walk calls the translated 0x00011B90's.
+// The slots the bodies call through, written at installation before guest threads start: the walks that recurse call
+// their own, and the late walks call the translated 0x00011B90's.
+constexpr size_t kLateWalkCount = sizeof task_walk::kLateWalks / sizeof task_walk::kLateWalks[0];
 game::recomp::Function* g_update_slot = nullptr;
-game::recomp::Function* g_late_update_slot = nullptr;
+game::recomp::Function* g_late_slots[kLateWalkCount] = {};
 game::recomp::Function* g_delete_children_slot = nullptr;
+TaskDeleteHook g_delete_hook = nullptr;
+
+constexpr size_t late_walk_index(uint32_t address) {
+    for (size_t i = 0; i < kLateWalkCount; ++i)
+        if (task_walk::kLateWalks[i] == address) return i;
+    return kLateWalkCount;
+}
 
 template <uint32_t Target>
 game::recomp::Function* slot_of() {
     if constexpr (Target == task_walk::kUpdateWalk) return g_update_slot;
-    else if constexpr (Target == task_walk::kLateUpdateWalk) return g_late_update_slot;
+    else if constexpr (late_walk_index(Target) < kLateWalkCount) return g_late_slots[late_walk_index(Target)];
     else {
-        static_assert(Target == task_walk::kDeleteChildren, "a walk calls only these three through their slots");
+        static_assert(Target == task_walk::kDeleteChildren, "a walk calls only these through their slots");
         return g_delete_children_slot;
     }
 }
@@ -96,11 +104,21 @@ struct Calls {
         push_return(c, ret);
         game::recomp::call_indirect_at_site(c, target);
     }
+    // Spec M19-D4: the join before a late walk deletes a task, when the draw thread may be running.
+    static void deleting(Cpu&) {
+        if (g_delete_hook) g_delete_hook();
+    }
 };
 
 void native_draw_walk(Cpu& c) { task_walk::draw_walk<Calls>(c); }
 void native_update_walk(Cpu& c) { task_walk::update_walk<Calls>(c); }
-void native_late_update_walk(Cpu& c) { task_walk::late_update_walk<Calls>(c); }
+template <size_t I>
+void native_late_walk(Cpu& c) {
+    task_walk::late_update_walk<Calls, task_walk::kLateWalks[I], task_walk::kLateMethods[I]>(c);
+}
+constexpr game::recomp::Function kNativeLateWalks[] = {&native_late_walk<0>, &native_late_walk<1>, &native_late_walk<2>,
+                                                       &native_late_walk<3>, &native_late_walk<4>};
+static_assert(sizeof kNativeLateWalks / sizeof kNativeLateWalks[0] == kLateWalkCount, "one body per late walk");
 
 const DispatchEntry* find_entry(uint32_t address) {
     size_t count = 0;
@@ -161,13 +179,28 @@ bool install_task_walks(TaskWalks& installed, std::string& error) {
         if (!(late_update_entry = usable_entry(task_walk::kLateUpdateWalk, 0, error))) return false;
         if (!(delete_children_entry = usable_entry(task_walk::kDeleteChildren, 4, error))) return false;
         g_update_slot = update_entry->slot;
-        g_late_update_slot = late_update_entry->slot;
+        g_late_slots[0] = late_update_entry->slot;
         g_delete_children_slot = delete_children_entry->slot;
     }
     if (draw && !install_one(*draw_entry, &native_draw_walk, installed.draw, error)) return false;
     if (update && !install_one(*update_entry, &native_update_walk, installed.update, error)) return false;
-    if (update && !install_one(*late_update_entry, &native_late_update_walk, installed.late_update, error))
-        return false;
+    if (update && !install_one(*late_update_entry, kNativeLateWalks[0], installed.late_update, error)) return false;
+    // The four other late walks (spec M19-D4): each where the translation has it as 0x00011D00 is (a slot, bare RET),
+    // and skipped otherwise, without an error.
+    if (update) {
+        for (size_t i = 1; i < kLateWalkCount; ++i) {
+            const DispatchEntry* entry = find_entry(task_walk::kLateWalks[i]);
+            if (!entry || !entry->function || !entry->slot || !*entry->slot || entry->ret_bytes != 0) continue;
+            g_late_slots[i] = entry->slot;
+            bool one = false;
+            if (!install_one(*entry, kNativeLateWalks[i], one, error)) return false;
+            if (one) ++installed.late_update_others;
+        }
+    }
     return true;
+}
+
+void set_task_delete_hook(TaskDeleteHook hook) {
+    g_delete_hook = hook;
 }
 }  // namespace native

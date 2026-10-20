@@ -71,10 +71,13 @@ per-thread fake KPCRs and refuses the option, exit code 2. Default `off` until s
   thread, with a host routine as its start (spec M14-D5, D6). So it has its own KTHREAD, TIB, KPCR view and TLS area,
   and kernel objects it owns (critical sections the draw enters: the heap's, for the trail records' `malloc`) name it,
   not the game thread.
-  - At each handoff the game thread's TLS area (`0x14` bytes, the XBE's TLS directory) is copied to the draw thread's,
-    so guest code reading TLS sees the values it saw inline.
-  - On the PS Vita it is pinned to its own CPU (spec M18-D5's layout), priority 96 like the game thread, and spins
-    briefly for its next job before parking. MH3 measured wakes of 0.1-1.9 ms.
+  - No TLS copy (amended 2026-10-20): no game code reads TLS. `symbols/fs_accesses.csv` lists 24 KPCR reads, all in
+    XAPI (`GetLastError`, `SetLastError` and the thread startups); the game's own `fs:` accesses are `fs:[0]`, the
+    SEH list, which each thread has of its own. The draw thread keeps its own last error and TLS area.
+  - On the PS Vita it is pinned to CPU2 at priority 120 (amended 2026-10-20; `HostThreadRole::Draw`, chosen by its
+    start routine). CPU0 and CPU1 hold the game and render threads, and the timer/DPC thread on CPU2 (112) must
+    still preempt it for the vblank callback and the mix clock. It waits on a semaphore for its next job; MH3's brief
+    spin before parking (wakes of 0.1-1.9 ms) is left for the devkit captures to justify.
 - **Its stack.**
   - `serial` runs the job on the game thread's guest stack, at the ESP DRAW's call left. The game thread is blocked in
     the override, so the job writes the same stack bytes the inline call wrote, and stack residue, which the game reads
@@ -82,6 +85,35 @@ per-thread fake KPCRs and refuses the option, exit code 2. Default `off` until s
   - `overlap` runs it on the draw thread's own guest stack.
 - **Deterministic `serial`.** The draw thread is a guest thread under the run token (spec M4b-D5): the game thread
   waits on a kernel event, which passes the token, and the draw thread signals it at the job's end.
+
+### M19-D2 amendment (2026-10-20, stage 2): the job is the turn's tail
+
+A job of DRAW alone overlaps nothing: right after it the turn makes the device wrapper's calls (`+0xA8`, `+0xB0`,
+`+0x144`, `+0x148`, `+0xB4`, `+0xB8`) and the font's `+0x20`, and MID before it makes the wrapper's `+0x1C8` calls,
+SetGammaRamp and FogColor. Each would join at once. So the job is the turn's whole tail, everything after UPD:
+
+- **Split points.** The recompiler's split list (`tools/recomp/recomp.py`, `SPLIT_ENTRIES`) makes three addresses inside
+  `0x00013A80` entries of their own: `0x00013B24` (the tail: MID, DRAW, POST, Present, pacing mode 1), `0x00013F1C`
+  (the Present decision: `CMP [ESI+0x74],EBX; POP EDI; JNE; CALL [wrapper+0xB8]`) and `0x00013F5C` (the end:
+  `game+0x87E0`, `+0x87E4` incremented, `POP ESI; POP EBP; POP EBX; RET`). Code that falls or jumps into an entry
+  tail-calls it through its slot (spec M13-D7), so the split translation runs the same instructions in the same order;
+  only the slots let an override in. State at `0x00013B24`: EBX = 0, EBP = 1, ESI = game, the caller's EDI, and the
+  frame's four dwords (ESI, EBP, EBX saved; the return address into `0x00013F80`). Nothing jumps from the tail back
+  into the head (disassembly, 2026-10-20). The loop at `0x00013F80` reads nothing `0x00013A80` returns.
+- **`serial`** runs the tail on the worker, which impersonates the game thread on its stack, while the game thread
+  waits: hash logs equal `off`'s.
+- **`overlap`** at `0x00013B24` on the game thread:
+  1. joins the open job (the previous tail), then flushes the deferred frees;
+  2. with pacing mode 1 (`game+0x94 != 0`), runs this tail at once on the game thread and returns (loads only);
+  3. otherwise captures `game+0x74` (UPD's value, which the tail's Present decision must read), copies the matrix
+     stack's state and the frame's four dwords to the draw thread, and posts the tail with the registers;
+  4. does the end itself: increments `game+0x87E0` and `+0x87E4` (so the next UPD reads them as it would after the
+     inline tail: eight functions read `+0x87E4`), pops ESI, EBP and EBX from the frame and returns.
+
+  On the draw thread the tail runs on its own guest stack. `0x00013F1C`'s override takes the captured `game+0x74`
+  instead of guest memory (the next PRE clears it at `0x00013B1C` before the tail would read it), and `0x00013F5C`'s
+  skips the increments the game thread made and only pops.
+- The stage-1 DRAW and Present overrides are no longer needed.
 
 ## M19-D3 Stage 1: serial
 
@@ -123,7 +155,14 @@ Two of the WAW rows below need code before stage 3:
 - **`0x00231D40..0x002322E0`**, the output of `matrix::transform_points 0x001BABA0`, is an immediate in 17 functions on
   both sides (`0x00014370`, `0x00015D90`, `0x00016040`, `0x0003A920`-`0x0003B790`, `0x000A6DC0`, `0x000BFF60`,
   `0x000CFCE0`, `0x000D27F0`, `0x000E45D0`, `0x000EB870`, `0x000EDC30`).
-- **`0x00264BB4`**, the math library's x87 round-trip global, is stored and reloaded inside 17 translated functions.
+- **`0x00264BB4`**, the math library's result dword, is stored by 17 functions. 16 are decompiled rows that store it
+  and return the value directly; the 17th, `0x00186A90`, stored it and loaded it back, and is decompiled the same way
+  (stage 2 task 2). No function reads it back now, so the two threads' stores to it cannot change a result.
+- The transform scratch is addressed by 19 functions (12 translated, 7 decompiled; scan of the translation,
+  2026-10-20). Each writes it and reads it back inside one call, so in `overlap`, off the draw thread, each joins the
+  open job before it runs (`host_native/runtime/scratch_lock.h`). There is no lock: every join is the game thread
+  waiting for the draw, which never waits for the game thread, so no join can deadlock. `0x000A6DC0` keeps the
+  scratch's address in its object (`+0x89C`) and may read the other thread's points later; that read is accepted.
 
 The draw side's users of each (the trace names them) are decompiled or overridden to use a per-thread copy; the update
 side keeps the original addresses.
@@ -131,10 +170,10 @@ side keeps the original addresses.
 | Conflict | Treatment |
 |---|---|
 | WAW scratch: the matrix stack and its cell (`0x00264C04`, `0x00264C10`), `0x00231D40..0x002322E0`, `0x00264BB4`, `0x00264BD8` | Per thread. The functions that address them are decompiled matrix and math rows, which reach them through `game::global<T>`. On the draw thread `global` maps these addresses to a private guest block. A translated function that addresses one is decompiled or overridden first. |
-| D3D shadow writes from the update (`0x00150970` ORs `0x2000` into `0x0019DED8` and writes `0x0019E22C..0x0019E238`; `SetRenderState_FogColor`; `SetGammaRamp` in MID) | Queued: while a job is open, a state-only D3D call from the game thread goes into the job's queue and runs on the draw thread after the job. It keeps its order relative to the draws, because it came after draw N and before draw N+1. `0x00150970` gets a native override that queues its writes the same way. |
-| D3D calls from the update whose result the game uses (`CreateVertexBuffer`, `D3DVertexBuffer_Lock`, `D3DResource_Release`) | Join: the game thread waits for the open job, then calls. They are rare (loads, creation). |
+| D3D shadow writes from the update (`0x00150970` ORs `0x2000` into `0x0019DED8` and writes `0x0019E22C..0x0019E238`; `SetRenderState_FogColor`; `SetGammaRamp` in MID) | MID's run inside the job since the D2 amendment. Any D3D entry the game thread still makes while a job is open joins first: xd3d8's foreign-entry hook (`set_foreign_entry_hook`) waits for the job and the entry runs as the front's, counted in `joined_entries`. A call the joins' accounting shows to be frequent gets a queue later. |
+| D3D calls from the update whose result the game uses (`CreateVertexBuffer`, `D3DVertexBuffer_Lock`, `D3DResource_Release`) | Join, through the same hook. They are rare (loads, creation). |
 | Frees of memory the draw may read (task deletion in the late update `0x00011D00`, the trail rings' `0x000147A0`) | Deferred: while a job is open, `game::crt::free` on the game thread queues the block, and the queue is freed after the next join. MH3's `DeferFree`. |
-| Destructors that change an object the draw may hold (the late update's deleting destructors, vtable `+0` with argument 1) | Join first: the native late-update walk joins the open job before its first deletion of a tick. |
+| Destructors that change an object the draw may hold (the late update's deleting destructors, vtable `+0` with argument 1) | Join first: the native late walks call their delete hook (`set_task_delete_hook`) before each killed task's deletion. All five late walks are native for this (`0x00011D00`, and `0x00011DA0`, `0x00011E40`, `0x00011EE0`, `0x00011F80`, the same body with the late method at `+0x14`, `+0x20`, `+0x2C`, `+0x38`; the tick `0x000123E0` calls one of them). |
 | Feedback paths (facts note §4 #1-#12: RNG2, particle gating, trails, the look-at matrix, LOD choice, render-library state) | Accepted, one tick apart, unless the trace shows a lifetime hazard (a free or a reallocation), which gets the free deferral. |
 
 **Pass rule.** A `--draw-thread serial --draw-conflicts` run reports every conflict in the table's classes as treated.

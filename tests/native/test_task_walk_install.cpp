@@ -304,6 +304,7 @@ struct ReferenceCalls {
         store32(c.esp, ret);
         game::recomp::call_indirect(c, load32(cell));
     }
+    static void deleting(Cpu&) {}
 };
 
 // Guest memory for a walk: the matrix stack, the task manager and its pointer, 0.0f at 0x001C43D0, and tasks (0x100
@@ -430,4 +431,27 @@ TEST_CASE("native task walks: the installed update walk visits the tree depth fi
     const std::vector<uint32_t> order = {task(0), task(1), task(8), task(9), task(2), task(10), task(3), task(5)};
     REQUIRE(g_calls.size() == order.size());
     for (size_t i = 0; i < order.size(); ++i) CHECK(g_calls[i] == Call{4, order[i], 0});
+}
+
+TEST_CASE("M19-D4: the installed late walk calls the delete hook once before each killed task's deletion") {
+    Translation t;
+    t.select();
+    const native::TaskWalks installed = t.install();
+    CHECK(same(installed, true, true, true));
+    CHECK(installed.late_update_others == 0);   // the fixture translation has no 0x00011DA0..0x00011F80
+    static int hooked = 0;
+    hooked = 0;
+    native::set_task_delete_hook([] { ++hooked; });
+    Scene scene;
+    const uintptr_t previous = xmem::base();
+    xmem::set_base(reinterpret_cast<uintptr_t>(scene.bytes.data()));
+    g_calls.clear();
+    g_kill = {task(2)};
+    t.slots[kLate](scene.cpu);
+    g_kill.clear();
+    xmem::set_base(previous);
+    native::set_task_delete_hook(nullptr);
+    // Task 4 was killed before the walk and task 2 kills itself in its late method: two joins.
+    CHECK(hooked == 2);
+    CHECK(std::count_if(g_calls.begin(), g_calls.end(), [](const Call& k) { return k.what == 0; }) >= 2);
 }

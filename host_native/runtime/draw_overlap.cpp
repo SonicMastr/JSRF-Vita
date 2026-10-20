@@ -1,0 +1,408 @@
+#include "draw_overlap.h"
+
+#include <game/recomp/runtime.h>
+#include <xkrnl/functions.h>
+#include <xkrnl/kernel.h>
+#include <xkrnl/thread_layout.h>
+#include <xmem/thread_tag.h>
+#include <xplat/xplat.h>
+
+#include <array>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include <utility>
+#include <vector>
+
+#include "deferred_free.h"
+#include "guest_calls.h"
+#include "matrix/matrix.h"
+#include "overrides.h"
+#include "task/task.h"
+
+namespace native {
+namespace {
+
+using game::recomp::Cpu;
+using game::recomp::DispatchEntry;
+using game::recomp::Function;
+using game::recomp::load32;
+using game::recomp::store32;
+
+// The game object's fields the turn's tail and end use (spec M19, "The frame"; facts note 2026-10-18 §1).
+constexpr uint32_t kSkipPresent = 0x74;   // set by the update for a tick that presents nothing
+constexpr uint32_t kPacingMode = 0x94;    // non-zero: pacing mode 1, the turn waits for the vblank instead of drawing
+constexpr uint32_t kTicks = 0x87E0;       // incremented at the turn's end (0x00013F5C)
+constexpr uint32_t kFrames = 0x87E4;      // incremented at the turn's end (0x00013F69)
+
+// The frame at 0x00013B24: the turn's three PUSHes (EBX, EBP, ESI at 0x00013A80..0x00013A82) and its return address.
+constexpr uint32_t kFrameBytes = 16;
+// The draw thread's guest stack: as deep as the game thread's tail needs (the draw's deepest call chain is well under
+// it: stage 1 ran the tail on the game thread's stack, whose block is this size too).
+constexpr uint32_t kDrawStackBytes = 0x40000;
+// The draw thread's guest block: the matrix stack's globals at +0, its thread handle at +0x80, its matrices at +0x100
+// (init_thread_stack: two scratch matrices and kGameStackDepth rounded up, 0x480 bytes).
+constexpr uint32_t kBlockBytes = 0x1000;
+constexpr uint32_t kHandleOffset = 0x80;
+constexpr uint32_t kMatricesOffset = 0x100;
+// The kept calls' replay stack: the block's top, above the matrices (0x100 + 0x480); a stdcall of a few dwords needs
+// only its arguments and return address here.
+constexpr uint32_t kReplayStackTop = kBlockBytes;
+
+// The kept calls' wrappers, one per wrapped address (a slot holds a plain function pointer).
+constexpr size_t kMaxDeferred = 8;
+constexpr uint32_t kMaxArguments = 4;
+struct KeptCall {
+    size_t index;
+    uint32_t arguments[kMaxArguments];
+};
+
+constexpr uint64_t kWaitStepNs = 1000000000ull;
+void wait_for(xplat_semaphore* s) {
+    while (!xplat_semaphore_wait_timeout_ns(s, kWaitStepNs)) {
+    }
+}
+
+struct Job {
+    Cpu cpu;                      // the game thread's registers at 0x00013B24
+    uint8_t frame[kFrameBytes];   // the frame's four dwords
+    uint32_t skip_present = 0;    // game+0x74 when the job was posted
+};
+
+struct Overlap {
+    OverlapAddresses addresses;
+    OverlapHooks hooks;
+    Function tail = nullptr;               // what the tail's slot held: its translation
+    Function present_decision = nullptr;   // and the Present decision's
+    Function end = nullptr;                // and the end's
+    Function* end_slot = nullptr;          // read at each call, as the translation's tail call reads it
+    xkrnl::ThreadIdentity game = nullptr;  // the thread that posts the jobs: the first that reaches the tail
+    xmem::GuestAddr block = 0;             // the draw thread's guest block, once made
+    bool unavailable = false;              // making it failed: every tail runs inline
+    xplat_semaphore* posted = nullptr;
+    xplat_semaphore* done = nullptr;
+    xplat_semaphore* started = nullptr;
+    xplat_semaphore* exited = nullptr;
+    bool stopping = false;
+    std::atomic<bool> open{false};
+    Job job;
+    Function deferred[kMaxDeferred] = {};
+    uint32_t deferred_arguments[kMaxDeferred] = {};
+    size_t deferred_used = 0;
+    std::vector<KeptCall> kept;   // the game thread's only
+    // The draw thread's own: its stack's top and fs: bases (thread_cpu() on its first use).
+    uint32_t draw_stack_top = 0;
+    uint32_t draw_fs_base = 0;
+    uint32_t draw_tib_base = 0;
+    OverlapCounts counts;
+};
+Overlap g;
+
+void push(Cpu& c, uint32_t value) {
+    c.esp -= 4;
+    store32(c.esp, value);
+}
+uint32_t pop(Cpu& c) {
+    const uint32_t value = load32(c.esp);
+    c.esp += 4;
+    return value;
+}
+
+// The draw thread's job: the tail, on the thread's own guest stack with the frame copied to its top, so the turn's
+// POPs and RET (in the end's override) leave ESP at the top again.
+void run_job(Cpu& mine) {
+    mine = g.job.cpu;
+    mine.fs_base = g.draw_fs_base;
+    mine.tib_base = g.draw_tib_base;
+    mine.esp = g.draw_stack_top - kFrameBytes;
+    std::memcpy(xmem::host<uint8_t>(mine.esp), g.job.frame, kFrameBytes);
+    g.tail(mine);
+}
+
+uint32_t draw_thread_main(const uint32_t*, uint32_t) {
+    xmem::set_thread_tag(xmem::kDrawThreadTag);
+    Cpu& mine = thread_cpu();   // first use: the floating-point environment, this thread's guest stack and KPCR
+    g.draw_stack_top = mine.esp;
+    g.draw_fs_base = mine.fs_base;
+    g.draw_tib_base = mine.tib_base;
+    if (g.hooks.draw_thread_started) g.hooks.draw_thread_started();
+    xplat_semaphore_post(g.started);
+    for (;;) {
+        wait_for(g.posted);
+        if (g.stopping) break;
+        run_job(mine);
+        xplat_semaphore_post(g.done);
+    }
+    xplat_semaphore_post(g.exited);
+    return 0;
+}
+
+// A wrapped state call (install_deferred_calls).
+template <size_t I>
+void deferred_wrapper(Cpu& c) {
+    if (!g.open.load(std::memory_order_relaxed) || xmem::thread_tag() == xmem::kDrawThreadTag ||
+        xkrnl::current_thread_identity() != g.game) {
+        g.deferred[I](c);
+        return;
+    }
+    KeptCall kept{I, {}};
+    const uint32_t count = g.deferred_arguments[I];
+    for (uint32_t k = 0; k < count; ++k) kept.arguments[k] = load32(c.esp + 4 + 4 * k);
+    g.kept.push_back(kept);
+    c.esp += 4 + 4 * count;   // RET 4n: the return address and the arguments
+}
+template <size_t... I>
+constexpr std::array<Function, sizeof...(I)> make_deferred_wrappers(std::index_sequence<I...>) {
+    return {&deferred_wrapper<I>...};
+}
+constexpr auto kDeferredWrappers = make_deferred_wrappers(std::make_index_sequence<kMaxDeferred>{});
+
+// At the join, on the game thread: each kept call, in order, with its arguments on the replay stack.
+void make_kept_calls() {
+    if (g.kept.empty()) return;
+    Cpu r = thread_cpu();
+    for (const KeptCall& kept : g.kept) {
+        r.esp = g.block + kReplayStackTop;
+        for (uint32_t k = g.deferred_arguments[kept.index]; k-- > 0;) push(r, kept.arguments[k]);
+        push(r, kHostReturnAddress);
+        g.deferred[kept.index](r);
+    }
+    g.counts.deferred_calls += g.kept.size();
+    g.kept.clear();
+}
+
+// The draw thread and its guest block, made at the first post (on the game thread, a guest thread of the kernel).
+bool prepare_draw_thread() {
+    if (g.block) return true;
+    if (g.unavailable) return false;
+    g.unavailable = true;   // until everything below succeeds
+    xmem::GuestAddr base = 0;
+    uint32_t size = kBlockBytes;
+    // MEM_RESERVE | MEM_COMMIT (0x2000 | 0x1000), PAGE_READWRITE (4): the XDK's values (xkrnl's mm_constants.h).
+    if (xkrnl::allocate_virtual_memory(base, 0, size, 0x3000, 0x04) < 0 || base == 0) {
+        std::fprintf(stderr, "native draw overlap: no guest memory for the draw thread; every tail runs inline\n");
+        return false;
+    }
+    game::matrix::init_thread_stack(base, base + kMatricesOffset, game::matrix::kGameStackDepth);
+    game::matrix::g_draw_thread_stack_globals = base;
+    const xmem::GuestAddr start = xkrnl::host_routine(&draw_thread_main);
+    xkrnl::set_draw_start_routine(start);
+    const xkrnl::NTSTATUS status = xkrnl::PsCreateSystemThreadEx(
+        xmem::GuestPtr<xkrnl::HANDLE>::at(base + kHandleOffset), 0, kDrawStackBytes, load32(g.addresses.tls_size),
+        nullptr, start, 0, xkrnl::FALSE, xkrnl::FALSE, 0);
+    if (status < 0) {
+        std::fprintf(stderr, "native draw overlap: the draw thread was not created (0x%08X); every tail runs inline\n",
+                     unsigned(status));
+        return false;
+    }
+    wait_for(g.started);
+    g.block = base;
+    g.unavailable = false;
+    return true;
+}
+
+// 0x00013B24 (see draw_overlap.h).
+void tail_override(Cpu& c) {
+    if (!g.game) g.game = xkrnl::current_thread_identity();
+    join_draw_job(JoinReason::Turn);
+    const uint32_t game = c.esi;
+    if (load32(game + kPacingMode) != 0 || !prepare_draw_thread() ||
+        !game::matrix::copy_thread_stack(g.addresses.matrix_globals, g.block, game::matrix::kGameStackDepth)) {
+        ++g.counts.inline_tails;
+        g.tail(c);
+        return;
+    }
+    g.job.cpu = c;
+    std::memcpy(g.job.frame, xmem::host<const uint8_t>(c.esp), kFrameBytes);
+    g.job.skip_present = load32(game + kSkipPresent);
+    // 0x00013F5C..0x00013F79: MOV ECX,[ESI+0x87E0]; MOV EAX,[ESI+0x87E4]; INC ECX; INC EAX; the two stores; POP ESI;
+    // POP EBP; POP EBX; RET.
+    const uint32_t ticks = load32(game + kTicks) + 1;
+    const uint32_t frames = load32(game + kFrames) + 1;
+    store32(game + kTicks, ticks);
+    store32(game + kFrames, frames);
+    c.ecx = ticks;
+    c.eax = frames;
+    c.esi = pop(c);
+    c.ebp = pop(c);
+    c.ebx = pop(c);
+    c.esp += 4;
+    c.returns_float = 0;
+    if (g.hooks.front_to_draw) g.hooks.front_to_draw();
+    begin_deferring_frees();
+    g.open.store(true, std::memory_order_relaxed);
+    ++g.counts.jobs;
+    xplat_semaphore_post(g.posted);
+}
+
+// 0x00013F1C (see draw_overlap.h).
+void present_decision_override(Cpu& c) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) {
+        g.present_decision(c);
+        return;
+    }
+    // CMP [ESI+0x74],EBX against the value the update left, captured at the post; POP EDI; JNE 0x00013F5C.
+    const bool skip = g.job.skip_present != c.ebx;
+    c.edi = pop(c);
+    if (!skip) {
+        // MOV EAX,[0x00251D6C]; MOV ECX,[EAX]; PUSH EAX; CALL [ECX+0xB8] (the wrapper's Present, RET 4).
+        c.eax = load32(g.addresses.wrapper_pointer);
+        c.ecx = load32(c.eax);
+        push(c, c.eax);
+        const uint32_t target = load32(c.ecx + 0xB8);
+        push(c, g.addresses.present_decision + 0x14);
+        game::recomp::call_indirect_at_site(c, target);
+    }
+    (*g.end_slot)(c);   // JMP 0x00013F5C, through its slot as the translation's tail call
+}
+
+// 0x00013F5C (see draw_overlap.h).
+void end_override(Cpu& c) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) {
+        g.end(c);
+        return;
+    }
+    // The game thread made the increments when it posted the job: only POP ESI; POP EBP; POP EBX; RET remain.
+    c.esi = pop(c);
+    c.ebp = pop(c);
+    c.ebx = pop(c);
+    c.esp += 4;
+    c.returns_float = 0;
+}
+
+const DispatchEntry* find_entry(uint32_t address) {
+    size_t count = 0;
+    const DispatchEntry* entries = game::recomp::dispatch_entries(&count);
+    for (size_t i = 0; i < count; ++i)
+        if (entries[i].address == address) return &entries[i];
+    return nullptr;
+}
+
+// The tail and the Present decision end in tail calls into the next split entry, so the translator gives them no RET
+// of their own (kRetUnknown); the end pops nothing but the return address (a bare RET). Either way the entry pops no
+// argument bytes, which is what the overrides assume.
+const DispatchEntry* usable_entry(uint32_t address, bool tail_calls, std::string& error) {
+    const DispatchEntry* entry = find_entry(address);
+    const bool pops_nothing =
+        entry && (entry->ret_bytes == 0 || (tail_calls && entry->ret_bytes == game::recomp::kRetUnknown));
+    if (!entry || !entry->slot || !*entry->slot || !pops_nothing) {
+        char text[200];
+        std::snprintf(text, sizeof text, "native draw overlap requires the translation of 0x%08X with a slot and %s",
+                      unsigned(address), tail_calls ? "a bare RET or none of its own" : "a bare RET");
+        error = text;
+        return nullptr;
+    }
+    return entry;
+}
+
+}  // namespace
+
+const char* describe(JoinReason reason) {
+    switch (reason) {
+        case JoinReason::Turn: return "turn";
+        case JoinReason::Delete: return "delete";
+        case JoinReason::Direct3D: return "d3d";
+        case JoinReason::Scratch: return "scratch";
+        case JoinReason::RunList: return "run list";
+        case JoinReason::Exit: return "exit";
+        case JoinReason::Count: break;
+    }
+    return "?";
+}
+
+bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks& hooks, std::string& error) {
+    error.clear();
+    // Every entry is checked before any slot changes.
+    const DispatchEntry* tail = usable_entry(addresses.tail, true, error);
+    if (!tail) return false;
+    const DispatchEntry* decision = usable_entry(addresses.present_decision, true, error);
+    if (!decision) return false;
+    const DispatchEntry* end = usable_entry(addresses.end, false, error);
+    if (!end) return false;
+    g.addresses = addresses;
+    g.hooks = hooks;
+    g.tail = *tail->slot;
+    g.present_decision = *decision->slot;
+    g.end = *end->slot;
+    g.end_slot = end->slot;
+    g.posted = xplat_semaphore_create(0);
+    g.done = xplat_semaphore_create(0);
+    g.started = xplat_semaphore_create(0);
+    g.exited = xplat_semaphore_create(0);
+    if (!g.posted || !g.done || !g.started || !g.exited) {
+        error = "native draw overlap: no semaphores";
+        return false;
+    }
+    if (!override_with_function(addresses.tail, &tail_override) ||
+        !override_with_function(addresses.present_decision, &present_decision_override) ||
+        !override_with_function(addresses.end, &end_override)) {
+        error = "native draw overlap: no writable translated slot";
+        return false;
+    }
+    install_deferred_free();
+    // The draw walks the run lists, so the update joins it before changing one (game::task's schedule and unschedule):
+    // a task linked while the draw walks the list may not have the fields its draw reads yet.
+    game::task::set_run_list_hook([] { join_draw_job(JoinReason::RunList); });
+    return true;
+}
+
+bool join_draw_job(JoinReason reason) {
+    if (!g.game || xkrnl::current_thread_identity() != g.game) return false;
+    if (!g.open.load(std::memory_order_relaxed)) return true;
+    const uint64_t start = xplat_monotonic_ns();
+    wait_for(g.done);
+    g.open.store(false, std::memory_order_relaxed);
+    if (g.hooks.front_to_game) g.hooks.front_to_game();
+    make_kept_calls();
+    g.counts.deferred_frees += flush_deferred_frees();
+    ++g.counts.joins[size_t(reason)];
+    g.counts.waited_ns[size_t(reason)] += xplat_monotonic_ns() - start;
+    return true;
+}
+
+bool install_deferred_calls(const DeferredCall* calls, size_t count, std::string& error) {
+    error.clear();
+    for (size_t k = 0; k < count; ++k) {
+        const DispatchEntry* entry = find_entry(calls[k].address);
+        if (!entry || !entry->slot || !*entry->slot || calls[k].argument_dwords > kMaxArguments ||
+            g.deferred_used == kMaxDeferred) {
+            char text[160];
+            std::snprintf(text, sizeof text, "native draw overlap cannot keep the calls of 0x%08X",
+                          unsigned(calls[k].address));
+            error = text;
+            return false;
+        }
+        const size_t i = g.deferred_used++;
+        g.deferred[i] = *entry->slot;   // the XDK replacement's bridge
+        g.deferred_arguments[i] = calls[k].argument_dwords;
+        if (!override_with_function(calls[k].address, kDeferredWrappers[i])) {
+            error = "native draw overlap: no writable translated slot";
+            return false;
+        }
+    }
+    return true;
+}
+
+OverlapCounts overlap_counts() {
+    return g.counts;
+}
+
+void stop_draw_overlap() {
+    join_draw_job(JoinReason::Exit);
+    if (g.block) {
+        g.stopping = true;
+        xplat_semaphore_post(g.posted);
+        wait_for(g.exited);
+    }
+    uninstall_deferred_free();
+    game::task::set_run_list_hook(nullptr);
+    xkrnl::set_draw_start_routine(0);
+    game::matrix::g_draw_thread_stack_globals = 0;
+    for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited})
+        if (s) xplat_semaphore_destroy(s);
+    g.~Overlap();
+    new (&g) Overlap();
+}
+
+}  // namespace native

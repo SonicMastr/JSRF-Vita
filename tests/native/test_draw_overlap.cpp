@@ -1,0 +1,265 @@
+// Spec M19-D2's amendment (host_native/runtime/draw_overlap.h): --draw-thread overlap over the recompiler's fixture
+// translation, whose slots hold host probes standing in for the turn's tail, its Present decision and end, and the
+// wrapper's Present. The test's own thread is the game thread; the draw thread is a real guest thread of the kernel.
+#include <doctest/doctest.h>
+#include <draw_overlap.h>
+#include <game/recomp/runtime.h>
+#include <guest_calls.h>
+#include <recomp_generated.h>
+#include <xmem/thread_tag.h>
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "matrix/matrix.h"
+#include "native_fixture.h"
+
+namespace {
+
+using game::recomp::Cpu;
+using game::recomp::load32;
+using game::recomp::store32;
+
+// Fixture slots, each with a bare RET in the fixture translation.
+constexpr uint32_t kTail = 0x00011000, kDecision = 0x00011100, kEnd = 0x00011300, kPresent = 0x00011400;
+constexpr uint32_t kStateCall = 0x00011500;   // stands in for a state-only D3D call, stdcall void(DWORD)
+
+game::recomp::Function slot_of(uint32_t address) {
+    size_t count = 0;
+    const game::recomp::DispatchEntry* entries = game::recomp::dispatch_entries(&count);
+    for (size_t i = 0; i < count; ++i)
+        if (entries[i].address == address) return *entries[i].slot;
+    return nullptr;
+}
+
+void push(Cpu& c, uint32_t v) {
+    c.esp -= 4;
+    store32(c.esp, v);
+}
+uint32_t pop(Cpu& c) {
+    const uint32_t v = load32(c.esp);
+    c.esp += 4;
+    return v;
+}
+
+// What the probes saw.
+struct Seen {
+    uint32_t tail_tag = 99, tail_esp = 0, tail_esi = 0, tail_edi = 0;
+    uint8_t tail_frame[16] = {};
+    int presents = 0;
+    uint32_t present_argument = 0;
+    int ends_inline = 0;
+};
+Seen g_seen;
+int g_started = 0, g_to_draw = 0, g_to_game = 0;
+
+// The tail: records, PUSH EDI as 0x00013B32 does, then reaches the Present decision through its slot.
+void tail_probe(Cpu& c) {
+    g_seen.tail_tag = xmem::thread_tag();
+    g_seen.tail_esp = c.esp;
+    g_seen.tail_esi = c.esi;
+    g_seen.tail_edi = c.edi;
+    std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
+    push(c, c.edi);
+    slot_of(kDecision)(c);
+}
+// The translations of the decision and end, which run off the draw thread (the inline path).
+void decision_probe(Cpu& c) {
+    c.edi = pop(c);
+    slot_of(kEnd)(c);
+}
+void end_probe(Cpu& c) {
+    ++g_seen.ends_inline;
+    store32(c.esi + 0x87E0, load32(c.esi + 0x87E0) + 1);
+    store32(c.esi + 0x87E4, load32(c.esi + 0x87E4) + 1);
+    c.esi = pop(c);
+    c.ebp = pop(c);
+    c.ebx = pop(c);
+    c.esp += 4;
+}
+// A state-only call: stdcall, one argument, RET 4. Records the thread, the argument and whether a job was open.
+struct StateCall {
+    uint32_t tag;
+    uint32_t value;
+};
+std::vector<StateCall> g_state_calls;
+void state_probe(Cpu& c) {
+    g_state_calls.push_back({xmem::thread_tag(), load32(c.esp + 4)});
+    c.esp += 8;
+}
+
+// The wrapper's Present: stdcall, one argument (the wrapper), RET 4.
+void present_probe(Cpu& c) {
+    ++g_seen.presents;
+    g_seen.present_argument = load32(c.esp + 4);
+    c.esp += 8;
+}
+
+struct OverlapFixture : NativeFixture {
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    uint32_t game = 0, wrapper_pointer = 0, wrapper = 0, tls_size = 0, matrices = 0;
+
+    OverlapFixture() {
+        game::recomp::fixtures::register_translation();
+        native::thread_cpu();   // the test's thread becomes the kernel's (adopted): the game thread
+        game = xmem::guest(guest.bytes(0x8800));
+        wrapper_pointer = xmem::guest(guest.bytes(4));
+        wrapper = xmem::guest(guest.bytes(0x100));
+        tls_size = xmem::guest(guest.bytes(4));
+        matrices = xmem::guest(guest.bytes(0x600));
+        const uint32_t vtable = xmem::guest(guest.bytes(0x100));
+        store32(wrapper_pointer, wrapper);
+        store32(wrapper, vtable);
+        store32(vtable + 0xB8, kPresent);
+        game::matrix::init_thread_stack(matrices, matrices + 0x100, game::matrix::kGameStackDepth);
+        REQUIRE(native::override_with_function(kTail, &tail_probe));
+        REQUIRE(native::override_with_function(kDecision, &decision_probe));
+        REQUIRE(native::override_with_function(kEnd, &end_probe));
+        REQUIRE(native::override_with_function(kPresent, &present_probe));
+        REQUIRE(native::override_with_function(kStateCall, &state_probe));
+        g_state_calls.clear();
+        native::OverlapAddresses addresses;
+        addresses.tail = kTail;
+        addresses.present_decision = kDecision;
+        addresses.end = kEnd;
+        addresses.wrapper_pointer = wrapper_pointer;
+        addresses.tls_size = tls_size;
+        addresses.matrix_globals = matrices;
+        native::OverlapHooks hooks;
+        hooks.draw_thread_started = [] { ++g_started; };
+        hooks.front_to_draw = [] { ++g_to_draw; };
+        hooks.front_to_game = [] { ++g_to_game; };
+        g_seen = Seen{};
+        g_started = g_to_draw = g_to_game = 0;
+        std::string error;
+        REQUIRE(native::install_draw_overlap(addresses, hooks, error));
+        const native::DeferredCall deferred[] = {{kStateCall, 1}};
+        REQUIRE(native::install_deferred_calls(deferred, 1, error));
+    }
+    ~OverlapFixture() { native::stop_draw_overlap(); }
+
+    // The game thread at 0x00013B24: the turn's frame (saved ESI, EBP, EBX, the return address) at ESP, EBX 0, EBP 1,
+    // ESI the game object.
+    Cpu& at_tail() {
+        Cpu& c = native::thread_cpu();
+        push(c, 0x00013F9E);   // the return address into 0x00013F80
+        push(c, 0xB0B0B0B0);   // the caller's EBX
+        push(c, 0xEEEEEEEE);   // EBP
+        push(c, 0x5E5E5E5E);   // ESI
+        c.ebx = 0;
+        c.ebp = 1;
+        c.esi = game;
+        c.edi = 0x0D0D0D0D;
+        return c;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("M19-D2: the game thread posts the tail and ends the turn itself; the draw thread runs it with its frame") {
+    OverlapFixture f;
+    store32(f.game + 0x87E0, 5);
+    store32(f.game + 0x87E4, 9);
+    Cpu& c = f.at_tail();
+    const uint32_t frame = c.esp;
+    uint8_t frame_bytes[16];
+    std::memcpy(frame_bytes, xmem::host<const uint8_t>(frame), 16);
+    slot_of(kTail)(c);
+    // The turn's end on the game thread: the counters, the three POPs and the RET.
+    CHECK(c.esp == frame + 16);
+    CHECK(c.esi == 0x5E5E5E5E);
+    CHECK(c.ebp == 0xEEEEEEEE);
+    CHECK(c.ebx == 0xB0B0B0B0);
+    CHECK(c.edi == 0x0D0D0D0D);
+    CHECK(c.ecx == 6);
+    CHECK(c.eax == 10);
+    CHECK(load32(f.game + 0x87E0) == 6);
+    CHECK(load32(f.game + 0x87E4) == 10);
+    // The next turn's PRE clears +0x74 and its update may set it: the tail reads the value it was posted with (0).
+    store32(f.game + 0x74, 1);
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(g_seen.tail_tag == xmem::kDrawThreadTag);
+    CHECK(g_seen.tail_esi == f.game);
+    CHECK(g_seen.tail_edi == 0x0D0D0D0D);
+    CHECK(std::memcmp(g_seen.tail_frame, frame_bytes, 16) == 0);
+    CHECK(g_seen.tail_esp != frame);              // the draw thread's own stack
+    CHECK(g_seen.presents == 1);
+    CHECK(g_seen.present_argument == f.wrapper);
+    CHECK(g_seen.ends_inline == 0);               // the end's override only popped on the draw thread
+    CHECK(load32(f.game + 0x87E0) == 6);          // not incremented twice
+    CHECK(g_started == 1);
+    CHECK(g_to_draw == 1);
+    CHECK(g_to_game == 1);
+    const native::OverlapCounts counts = native::overlap_counts();
+    CHECK(counts.jobs == 1);
+    CHECK(counts.inline_tails == 0);
+    CHECK(counts.joins[size_t(native::JoinReason::Turn)] == 1);
+}
+
+TEST_CASE("M19-D2: a tail posted with +0x74 set presents nothing, whatever the next turn writes there") {
+    OverlapFixture f;
+    store32(f.game + 0x74, 1);
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    store32(f.game + 0x74, 0);   // the next turn's PRE (0x00013B1C)
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(g_seen.tail_tag == xmem::kDrawThreadTag);
+    CHECK(g_seen.presents == 0);
+}
+
+TEST_CASE("M19-D2: pacing mode 1 runs the tail on the game thread, through the translations of the decision and end") {
+    OverlapFixture f;
+    store32(f.game + 0x94, 1);
+    store32(f.game + 0x87E0, 5);
+    Cpu& c = f.at_tail();
+    const uint32_t frame = c.esp;
+    slot_of(kTail)(c);
+    CHECK(g_seen.tail_tag == 0);
+    CHECK(g_seen.tail_esp == frame);
+    CHECK(g_seen.ends_inline == 1);
+    CHECK(c.esp == frame + 16);
+    CHECK(c.esi == 0x5E5E5E5E);
+    CHECK(load32(f.game + 0x87E0) == 6);
+    CHECK(native::overlap_counts().inline_tails == 1);
+    CHECK(native::overlap_counts().jobs == 0);
+    CHECK(g_started == 0);   // no draw thread was needed
+}
+
+TEST_CASE("M19-D2: the draw overlap refuses an entry with no slot") {
+    NativeFixture f;
+    game::recomp::fixtures::register_translation();
+    const native::OverlapAddresses addresses;   // the game's: not in the fixture translation
+    std::string error;
+    CHECK_FALSE(native::install_draw_overlap(addresses, native::OverlapHooks{}, error));
+    CHECK(error == "native draw overlap requires the translation of 0x00013B24 with a slot and a bare RET or none of its "
+                   "own");
+}
+
+TEST_CASE("M19-D4: a state call on the game thread while a job is open is kept and made at the join, in order") {
+    OverlapFixture f;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);   // a job is open until the join
+    for (const uint32_t value : {0x11u, 0x22u}) {
+        const uint32_t esp = c.esp;
+        push(c, value);
+        push(c, 0x0004ABCD);   // the caller's return address
+        slot_of(kStateCall)(c);
+        CHECK(c.esp == esp);   // popped as RET 4 pops: return address and argument
+    }
+    CHECK(g_state_calls.empty());
+    native::join_draw_job(native::JoinReason::Turn);
+    REQUIRE(g_state_calls.size() == 2);
+    CHECK(g_state_calls[0].value == 0x11);
+    CHECK(g_state_calls[1].value == 0x22);
+    CHECK(g_state_calls[0].tag == 0);   // made on the game thread
+    CHECK(native::overlap_counts().deferred_calls == 2);
+    // With no job open it is made at once.
+    push(c, 0x33);
+    push(c, 0x0004ABCD);
+    slot_of(kStateCall)(c);
+    REQUIRE(g_state_calls.size() == 3);
+    CHECK(g_state_calls[2].value == 0x33);
+    CHECK(native::overlap_counts().deferred_calls == 2);
+}

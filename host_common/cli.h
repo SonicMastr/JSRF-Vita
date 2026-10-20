@@ -47,7 +47,7 @@ enum class D3dRecorder { Inline, Deferred, Thread };
 enum class D3dCopy { Prefetch, Plain };
 
 // Spec M19-D1: where the draw phase runs.
-enum class DrawThread : uint8_t { Off, Serial };
+enum class DrawThread : uint8_t { Off, Serial, Overlap };
 
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
@@ -181,10 +181,10 @@ struct Options {
     // priority; -1 (`any`, the default) for every application CPU. CPU3 is usable only where the kernel lets an
     // application use it, which set_up_measurements checks before the thread starts.
     int recorder_cpu = -1;
-    // --draw-thread off|serial (spec M19, the pipelined draw), jsrf-native only (jsrf.exe refuses it, host/main.cpp):
-    // serial runs each draw job (DRAW 0x00013930 and the device wrapper's Present 0x0014D090) on a worker that
-    // impersonates the game thread while the game thread waits, so every output is off's. overlap (stage 3) is refused
-    // until it is built.
+    // --draw-thread off|serial|overlap (spec M19, the pipelined draw), jsrf-native only (jsrf.exe refuses it,
+    // host/main.cpp). Each draw job is the frame turn's tail after the update (0x00013B24). serial runs it on a worker
+    // that impersonates the game thread while the game thread waits, so every output is off's; overlap runs it on a
+    // draw thread of its own while the game thread goes on to the next update (normal mode only).
     DrawThread draw_thread = DrawThread::Off;
     // --d3d-resident on|off (spec M18-D4.11): draws name a quiet stream-0 vertex buffer where it lies in the guest arena
     // instead of copying it. Only with a renderer that reads resident runs (gxm, null); the parser makes it on by

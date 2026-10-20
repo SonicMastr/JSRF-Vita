@@ -1,8 +1,8 @@
 #pragma once
-// Spec M19 (the pipelined draw), stage 1: the serial draw thread. A draw job is the game's draw phase, DRAW
-// (0x00013930), or the device wrapper's Present (0x0014D090), the two calls of the frame turn 0x00013A80 that stage 3
-// moves off the game thread. In serial mode a host worker runs each job while the game thread waits, so the job
-// plumbing is proven before anything overlaps:
+// Spec M19 (the pipelined draw): the serial draw thread. A draw job is the frame turn 0x00013A80's tail, everything after
+// the update (the split entry 0x00013B24, spec M19-D2's amendment: MID, DRAW, POST, Present and pacing mode 1), which
+// stage 3 moves off the game thread. In serial mode a host worker runs each job while the game thread waits, so the
+// job plumbing is proven before anything overlaps:
 //   - the worker impersonates the caller's Xbox thread (xkrnl::impersonate): the same thread context, KPCR, TLS and
 //     run-token slot, and nothing allocated, because it binds before its first kernel call;
 //   - it loads its own thread_cpu() with the caller's whole Cpu (registers, ESP on the caller's guest stack, fs: bases,
@@ -21,14 +21,11 @@ namespace native {
 
 enum class DrawThreadMode : uint8_t { Off, Serial };
 
-// The frame turn's two calls a job runs (spec M19, "The frame"; checked by disassembly 2026-10-20):
-//   DRAW, called at 0x00013D79 with ECX = game: thiscall with no stack argument, bare RET; nothing reads its EAX.
-//   The device wrapper's Present, slot 0xB8, called at 0x00013F2A and 0x00013F56: one stack argument (the wrapper),
-//   RET 4, EAX 0.
-constexpr uint32_t kDrawPhase = 0x00013930;
-constexpr uint32_t kDrawPhaseRetBytes = 0;
-constexpr uint32_t kWrapperPresent = 0x0014D090;
-constexpr uint32_t kWrapperPresentRetBytes = 4;
+// The turn's tail (spec M19-D2's amendment; checked by disassembly 2026-10-20): reached by falling through from the
+// CALL of the update at 0x00013B1F, it ends through the split entries 0x00013F1C and 0x00013F5C, whose bare RET is the
+// turn's. So its translation has no RET of its own (kRetUnknown) and pops no argument bytes. The loop 0x00013F80 that
+// calls the turn reads nothing the turn returns.
+constexpr uint32_t kTurnTail = 0x00013B24;
 
 // Run on the worker around each job, impersonating already (begin) and still (end).
 struct DrawJobHooks {
@@ -46,9 +43,9 @@ void run_on_draw_worker(game::recomp::Cpu& c, game::recomp::Function function);
 // Jobs run so far.
 uint64_t draw_jobs();
 
-// Serial mode: overrides DRAW and the wrapper's Present with run_on_draw_worker over their translations. `installed`
-// when both are; false with `error` when the translation lacks either with a slot and the original's RET n, or another
-// override owns one, or the worker is not started.
+// Serial mode: overrides the turn's tail with run_on_draw_worker over its translation. `installed` when it is; false
+// with `error` when the translation lacks it with a slot and no RET of its own or a bare one, or another override owns
+// it, or the worker is not started.
 bool install_draw_thread(DrawThreadMode mode, bool& installed, std::string& error);
 
 }  // namespace native

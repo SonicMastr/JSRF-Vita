@@ -476,7 +476,7 @@ TEST_CASE("M18-D4.13: --gxm-resident-mirror=off and --gxm-gpu-live come from jsr
     CHECK(err.find("--gxm-resident-mirror needs =on or =off") != std::string::npos);
 }
 
-TEST_CASE("M19-D1: --draw-thread takes off or serial; overlap is not built yet; anything else is refused") {
+TEST_CASE("M19-D1: --draw-thread takes off, serial or overlap (normal mode only); anything else is refused") {
     std::string err;
     auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
     REQUIRE(o);
@@ -491,8 +491,12 @@ TEST_CASE("M19-D1: --draw-thread takes off or serial; overlap is not built yet; 
     o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--draw-thread", "serial"}, false, err);
     REQUIRE(o);
     CHECK(o->draw_thread == host::DrawThread::Serial);
-    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap"}, true, err));
-    CHECK(err == "--draw-thread overlap is not built yet (spec M19 stage 3)");
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap"}, true, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Overlap);
+    // --ab and --record-frames need --deterministic, so this one refusal covers all three (spec M19-D1).
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--draw-thread", "overlap"}, true, err));
+    CHECK(err == "--draw-thread overlap needs normal mode (it cannot be combined with --deterministic)");
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "on"}, false, err));
     CHECK(err == "--draw-thread needs off, serial or overlap");
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread"}, false, err));

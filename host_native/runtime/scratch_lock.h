@@ -1,14 +1,15 @@
 #pragma once
 // Spec M19-D4, stage 2 task 2: the transform scratch 0x00231D40..0x002322E0 (the output of matrix::transform_points
-// 0x001BABA0) under one lock while the draw thread overlaps the next update.
+// 0x001BABA0) while the overlapped draw thread runs.
 //
 // The address is an immediate in 19 functions (scan of the translation, 2026-10-20): each passes it to transform_points
-// and reads the points back within the same call, on the draw side and on the update side. Translated code cannot be
-// given a per-thread copy of an immediate, so each of the 19 functions runs under one recursive lock instead: the
-// wrapper takes it, calls whatever the function's slot held (its translation or its decompiled bridge) and releases
-// it, so one thread's write-then-read of the scratch never interleaves with the other's. One reader outlives the call:
-// 0x000A6DC0 keeps the scratch's address in its object at +0x89C, and what it reads there later may be the other
-// thread's points. That is accepted (spec M19-D4: a read a step newer or torn, as MH3's are).
+// and reads the points back within the same call. Translated code cannot be given a per-thread copy of an immediate, so
+// the two threads must not run these functions at once. They do not, through one rule: on any thread but the draw
+// thread (xmem::thread_tag()), each of the 19 calls the hook first, which joins the open draw job; on the draw thread it
+// runs as it is. There is no lock, so nothing here can deadlock: the game thread waits for the draw, and the draw never
+// waits for the game thread. One reader outlives the call: 0x000A6DC0 keeps the scratch's address in its object at
+// +0x89C, and what it reads there later may be the other thread's points. That is accepted (spec M19-D4: a read a step
+// newer or torn, as MH3's are).
 //
 // Installed only for --draw-thread overlap: serial and off leave every slot as it is.
 #include <cstddef>
@@ -26,13 +27,14 @@ constexpr uint32_t kScratchUsers[] = {
 constexpr uint32_t kScratchBegin = 0x00231D40;
 constexpr uint32_t kScratchEnd = 0x002322E0;
 
-// Wraps the slot of each address in `addresses` with the lock, keeping what the slot held. False with `error` when the
-// translation has no slot there or the wrappers run out.
-bool install_scratch_lock(const uint32_t* addresses, size_t count, std::string& error);
-// Forgets the wrappers (tests, after clear_overrides has put the translations back).
-void clear_scratch_lock();
-// The calling thread's depth inside wrapped functions: 0 outside them. A join (stage 3) checks it, because a thread
-// that waited for the draw while holding the lock would deadlock with a draw that wants it.
-uint32_t scratch_lock_depth();
+// What a scratch user calls first on any thread but the draw thread.
+using ScratchHook = void (*)();
+
+// Wraps the slot of each address in `addresses`, keeping what the slot held (its translation or its decompiled bridge)
+// and calling `hook` before it off the draw thread. False with `error` when the translation has no slot there or the
+// wrappers run out.
+bool install_scratch_hook(const uint32_t* addresses, size_t count, ScratchHook hook, std::string& error);
+// Forgets the wrappers and the hook (tests, after clear_overrides has put the translations back).
+void clear_scratch_hook();
 
 }  // namespace native

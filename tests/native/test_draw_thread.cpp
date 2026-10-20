@@ -143,16 +143,16 @@ TEST_CASE("M19-D2: a guest callback inside a job runs on the worker's Cpu, the j
     CHECK(g_callback_esp_back);
 }
 
-TEST_CASE("M19-D2: the draw thread installs only over the two translations, each in its own slot with its RET n") {
+TEST_CASE("M19-D2: the draw thread installs only over the turn's tail, a translation in its own slot popping nothing") {
     DrawFixture f;
     bool installed = true;
     std::string error;
     CHECK(native::install_draw_thread(native::DrawThreadMode::Off, installed, error));
     CHECK_FALSE(installed);
-    // The fixture translation has neither DRAW nor the wrapper's Present.
+    // The fixture translation has no 0x00013B24 (the split entry of spec M19-D2's amendment).
     CHECK_FALSE(native::install_draw_thread(native::DrawThreadMode::Serial, installed, error));
     CHECK_FALSE(installed);
-    CHECK(error == "native draw thread requires the translation of 0x00013930 in its own slot with RET 0");
+    CHECK(error == "native draw thread requires the translation of 0x00013B24 in its own slot, popping no arguments");
 }
 
 TEST_CASE("M19-D2: the draw thread refuses to install without its worker") {

@@ -11,10 +11,13 @@
 #include <collision_gather_install.h>
 #include <material_record_install.h>
 #include <attachment_install.h>
+#include <task_walk.h>
 #include <task_walk_install.h>
 #include <billboard_group_install.h>
+#include <draw_overlap.h>
 #include <draw_thread.h>
 #include <overrides.h>
+#include <scratch_lock.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
 #include <rhi/gxm_renderer.h>
@@ -34,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <new>
@@ -90,7 +94,6 @@ constexpr uint32_t kExpectedTitleId = 0x5345000A;   // Jet Set Radio Future (NTS
 constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec §4
 std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, lives until process exit
 
-// Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 // Spec M19: the serial draw thread. A job's worker takes the D3D front for the job and gives it back (the front checks
 // the thread that enters it), through these hooks: the runtime itself depends on no D3D library.
 bool g_draw_thread_on = false;
@@ -98,6 +101,34 @@ xd3d8::FrontOwner g_front_before_job;
 void draw_job_begin() { g_front_before_job = xd3d8::take_front(); }
 void draw_job_end() { xd3d8::restore_front(g_front_before_job); }
 
+// Spec M19-D2's amendment: --draw-thread overlap (host_native/runtime/draw_overlap.h). Only the game thread writes the
+// front's owner: the draw thread's before each post, its own again after each join. The draw thread names itself once,
+// before the game thread's first post (which waits for it), so g_draw_front is written before the game thread reads it.
+bool g_overlap_on = false;
+xd3d8::FrontOwner g_draw_front;
+xd3d8::FrontOwner g_game_front;
+void overlap_draw_started() { g_draw_front = xd3d8::this_thread_as_front(); }
+void overlap_front_to_draw() {
+    g_game_front = xd3d8::take_front();   // the owner until now: the game thread itself
+    xd3d8::restore_front(g_draw_front);
+}
+void overlap_front_to_game() { xd3d8::restore_front(g_game_front); }
+// The joins the open job needs before the game thread goes on (spec M19-D4): a D3D entry (the front is the game
+// thread's after the join; another thread's entry stays a foreign one), a task deletion, a transform scratch user.
+// (The run lists' join, which the draw needs most, is the overlap's own: install_draw_overlap.)
+bool overlap_foreign_entry() { return native::join_draw_job(native::JoinReason::Direct3D); }
+void overlap_join_for_delete() { native::join_draw_job(native::JoinReason::Delete); }
+void overlap_join_for_scratch() { native::join_draw_job(native::JoinReason::Scratch); }
+// The draw thread's matrix stack is the decompiled matrix rows' (game::matrix::stack_global): a translated matrix
+// function would use the game thread's.
+bool matrix_rows_selected() {
+    for (const native::GameOverride& row : native::game_overrides())
+        if (std::strncmp(row.name, "matrix::", 8) == 0 && !native::game_row_matches(row.address, row.entry, row.shape))
+            return false;
+    return true;
+}
+
+// Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
 [[noreturn]] void end_process(unsigned code, const char* line) {
     if (code == 0) {
         const auto counts = game::x87::portable_counts();
@@ -108,6 +139,21 @@ void draw_job_end() { xd3d8::restore_front(g_front_before_job); }
         if (g_draw_thread_on)
             log::write(log::Level::Info, "draw thread: serial, %llu jobs",
                        static_cast<unsigned long long>(native::draw_jobs()));
+        if (g_overlap_on) {
+            const native::OverlapCounts c = native::overlap_counts();
+            const auto joins = [&c](native::JoinReason r) { return static_cast<unsigned long long>(c.joins[size_t(r)]); };
+            const auto ms = [&c](native::JoinReason r) { return double(c.waited_ns[size_t(r)]) / 1e6; };
+            using R = native::JoinReason;
+            log::write(log::Level::Info,
+                       "draw thread: overlap, %llu jobs, %llu inline; joins: turn %llu (%.1f ms), delete %llu (%.1f ms), "
+                       "run list %llu (%.1f ms), d3d %llu (%.1f ms), scratch %llu (%.1f ms); %llu deferred frees, "
+                       "%llu deferred calls",
+                       static_cast<unsigned long long>(c.jobs), static_cast<unsigned long long>(c.inline_tails),
+                       joins(R::Turn), ms(R::Turn), joins(R::Delete), ms(R::Delete), joins(R::RunList),
+                       ms(R::RunList), joins(R::Direct3D), ms(R::Direct3D), joins(R::Scratch), ms(R::Scratch),
+                       static_cast<unsigned long long>(c.deferred_frees),
+                       static_cast<unsigned long long>(c.deferred_calls));
+        }
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
         if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
@@ -686,6 +732,21 @@ int boot(const Options& o) {
                 return fail(std::string(e.name) + ": original entry bytes differ (" + cert + ")");
             log::write(log::Level::Info, "%s: 0x%08X with %s", e.name, static_cast<unsigned>(e.address), e.helpers);
         }
+        if (task_walks.late_update_others > 0) {
+            // The four other late walks (spec M19-D4, task_walk::kLateWalks): 0x00011D00's entry bytes, CALL
+            // [EAX+method] (FF 50 xx) at +0x67 and RET (C3) at +0x9C, read-only from the XBE.
+            for (size_t i = 1; i < 5; ++i) {
+                const uint32_t a = native::task_walk::kLateWalks[i];
+                const uint8_t call[] = {0xFF, 0x50, static_cast<uint8_t>(native::task_walk::kLateMethods[i])};
+                if (std::memcmp(xmem::host<const uint8_t>(a), entries[2].bytes, entries[2].size) != 0 ||
+                    std::memcmp(xmem::host<const uint8_t>(a + 0x67), call, sizeof call) != 0 ||
+                    *xmem::host<const uint8_t>(a + 0x9C) != 0xC3)
+                    return fail("native task late walks: original bytes differ (" + cert + ")");
+            }
+            log::write(log::Level::Info,
+                       "native task late walks: %d of 0x00011DA0, 0x00011E40, 0x00011EE0, 0x00011F80",
+                       task_walks.late_update_others);
+        }
     }
     bool billboard_group_on = false;
     if (!native::install_billboard_group(billboard_group_on, err)) return fail(err + " (" + cert + ")");
@@ -704,14 +765,39 @@ int boot(const Options& o) {
         log::write(log::Level::Info,
                    "native billboard group: 0x000C3A60, 0x000C2FE0, 0x000C29C0 with six selected typed helpers");
     }
+    if (o.draw_thread == DrawThread::Overlap) {
+        // Spec M19-D2's amendment: the turn's tail on a draw thread of its own. Last, as serial: the tail runs the
+        // translations with every other override in place. Its joins need the five native late walks and every matrix
+        // row.
+        if (!task_walks.late_update || task_walks.late_update_others != 4)
+            return fail("--draw-thread overlap needs the five native late walks, whose deletions join the draw (" +
+                        cert + ")");
+        if (!matrix_rows_selected())
+            return fail("--draw-thread overlap needs every matrix row: the draw thread's matrix stack is theirs (" +
+                        cert + ")");
+        const native::OverlapHooks hooks{&overlap_draw_started, &overlap_front_to_draw, &overlap_front_to_game};
+        if (!native::install_draw_overlap(native::OverlapAddresses{}, hooks, err)) return fail(err + " (" + cert + ")");
+        if (!native::install_scratch_hook(native::kScratchUsers, std::size(native::kScratchUsers),
+                                          &overlap_join_for_scratch, err))
+            return fail(err + " (" + cert + ")");
+        // SetRenderState_FogColor (0x0018EB80, stdcall, one dword): the update's fog setter 0x001504A0 calls it every
+        // frame (the D3D joins of the first PC runs), so it is kept and made at the join instead.
+        const native::DeferredCall deferred[] = {{0x0018EB80, 1}};
+        if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
+        native::set_task_delete_hook(&overlap_join_for_delete);
+        xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
+        g_overlap_on = true;
+        log::write(log::Level::Info, "draw thread: overlap over 0x00013B24 (the turn's tail), with 0x00013F1C and "
+                                     "0x00013F5C; the five late walks, the run lists, 19 scratch users and D3D entries join it");
+    }
     if (o.draw_thread == DrawThread::Serial) {
-        // Spec M19 stage 1: the draw phase and the wrapper's Present on a worker that impersonates the game thread
-        // while it waits. Last: the jobs run the translations with every other override already in place.
+        // Spec M19-D2 (and its amendment): the turn's tail on a worker that impersonates the game thread while it
+        // waits. Last: the jobs run the translation with every other override already in place.
         const native::DrawJobHooks hooks{&draw_job_begin, &draw_job_end};
         if (!native::start_draw_worker(kernel_config.host_thread_stack_bytes, hooks, err)) return fail(err);
         if (!native::install_draw_thread(native::DrawThreadMode::Serial, g_draw_thread_on, err))
             return fail(err + " (" + cert + ")");
-        log::write(log::Level::Info, "draw thread: serial over 0x00013930 (DRAW) and 0x0014D090 (the wrapper's Present)");
+        log::write(log::Level::Info, "draw thread: serial over 0x00013B24 (the turn's tail)");
     }
     // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
     // reads no C99 length modifier, and xplat rewrites them for it, libs/xplat/src/vita/printf_wrap.cpp.)

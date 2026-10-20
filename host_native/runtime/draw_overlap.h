@@ -1,0 +1,92 @@
+#pragma once
+// Spec M19-D2's amendment and M19-D5: --draw-thread overlap. The frame turn 0x00013A80's tail (the split entry
+// 0x00013B24: MID, DRAW, POST and Present) runs on a draw thread of its own while the game thread goes on to the next
+// turn's input and update.
+//
+// At 0x00013B24, on the game thread (the tail's override):
+//   1. it joins the open job, if any (the previous tail), and frees what the update freed meanwhile (deferred_free.h);
+//   2. with pacing mode 1 (game+0x94 != 0: the loading waits), or when the draw thread or the matrix stack's copy
+//      cannot be had, it runs this tail itself, as the translation would;
+//   3. otherwise it captures game+0x74 (the update's "skip Present", which the tail must read but the next turn's PRE
+//      clears at 0x00013B1C), copies the matrix stack's state to the draw thread's (game::matrix::copy_thread_stack),
+//      and posts the tail with the registers and the frame's four dwords (the saved ESI, EBP and EBX, and the return
+//      address into 0x00013F80);
+//   4. it does the turn's end itself (0x00013F5C..0x00013F79): game+0x87E0 and +0x87E4 incremented, so the next
+//      update reads them as after the inline tail (eight functions read +0x87E4); ESI, EBP and EBX popped from the
+//      frame; RET. The loop 0x00013F80 reads nothing the turn returns.
+// On the draw thread the tail runs on the thread's own guest stack, with the frame copied to its top. The Present
+// decision (0x00013F1C: CMP [ESI+0x74],EBX; POP EDI; JNE 0x00013F5C; MOV EAX,[0x00251D6C]; MOV ECX,[EAX]; PUSH EAX;
+// CALL [ECX+0xB8]; JMP 0x00013F5C) reads the captured value, and the end (0x00013F5C) only pops: the game thread made
+// the increments. Off the draw thread both run what their slots held.
+//
+// The draw thread is a guest thread of its own (PsCreateSystemThreadEx with a host routine as its start, created at
+// the first post), so it has its own KTHREAD, KPCR, TIB, last error and TLS area; no game code reads another thread's
+// TLS (symbols/fs_accesses.csv: only XAPI reads the KPCR). The kernel places it as HostThreadRole::Draw. Only the game
+// thread writes the D3D front's owner (the hooks below): to the draw thread before a post and back after the join, so
+// the entry check never reads a half-written owner while the draw runs.
+//
+// Joins come from the game thread only: at the next tail, before a run list changes, and through join_draw_job from
+// the boot's hooks (a task deletion, a scratch user, a D3D entry). The draw thread never waits for the game thread, so no join can deadlock.
+#include <game/recomp/cpu.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace native {
+
+// Where the overlap's three overrides go and what they read (the game's; the tests point them at fixture slots).
+struct OverlapAddresses {
+    uint32_t tail = 0x00013B24;              // the turn's tail (split entry)
+    uint32_t present_decision = 0x00013F1C;  // its Present decision (split entry); its CALL returns to +0x14
+    uint32_t end = 0x00013F5C;               // its end (split entry)
+    uint32_t wrapper_pointer = 0x00251D6C;   // the device wrapper's address; its vtable's +0xB8 is Present
+    uint32_t tls_size = 0x0027DCE0;          // the XBE's TLS size, as XAPI's CreateThread passes it (0x00147F53)
+    uint32_t matrix_globals = 0x00264BF8;    // the game thread's matrix stack globals (game::matrix::kStackGlobalsBegin)
+};
+
+// The D3D front's handoff, which the boot supplies (the runtime depends on no D3D library).
+struct OverlapHooks {
+    void (*draw_thread_started)() = nullptr;   // on the draw thread, once, before its first job
+    void (*front_to_draw)() = nullptr;         // on the game thread, before each post
+    void (*front_to_game)() = nullptr;         // on the game thread, after each join
+};
+
+enum class JoinReason : uint8_t { Turn, Delete, Direct3D, Scratch, RunList, Exit, Count };
+const char* describe(JoinReason reason);
+
+struct OverlapCounts {
+    uint64_t jobs = 0;           // tails the draw thread ran
+    uint64_t inline_tails = 0;   // tails the game thread ran itself (pacing mode 1, or no draw thread)
+    uint64_t deferred_frees = 0;
+    uint64_t deferred_calls = 0;   // state calls the game thread made while a job was open, made at the join
+    uint64_t joins[size_t(JoinReason::Count)] = {};       // joins that waited for an open job, by reason
+    uint64_t waited_ns[size_t(JoinReason::Count)] = {};   // and the time they waited
+};
+
+// Overrides the three entries, each keeping what its slot held, and installs the deferred frees (deferred_free.h) and
+// the run lists' join (game::task::set_run_list_hook: the draw walks them).
+// False, with `error`, when the translation lacks one with a slot and a bare RET.
+bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks& hooks, std::string& error);
+// Spec M19-D4: a state-only D3D call the update makes every frame (SetRenderState_FogColor from the game's fog setter
+// 0x001504A0) would join the draw each time. Instead, on the game thread while a job is open, the call's arguments are
+// kept and the call returns as its RET n would; at the join, once the front is the game thread's again, each kept call
+// is made in order. In serial order such a call falls after draw N and before draw N+1, and so it still does. Each
+// function is stdcall, returns nothing the caller reads, and takes `argument_dwords` dwords. The replay runs on a
+// scratch stack at the top of the draw thread's guest block, not the game thread's live stack.
+struct DeferredCall {
+    uint32_t address;
+    uint32_t argument_dwords;
+};
+bool install_deferred_calls(const DeferredCall* calls, size_t count, std::string& error);
+
+// On the game thread: waits for the open job, if any, gives the front back, makes the kept calls and frees what was
+// kept, and returns true
+// (the D3D front is the caller's then). On any other thread: nothing, and false.
+bool join_draw_job(JoinReason reason);
+OverlapCounts overlap_counts();
+// Joins, stops the draw thread and forgets the overlap (the tests, and the exit). The overrides stay until
+// clear_overrides.
+void stop_draw_overlap();
+
+}  // namespace native

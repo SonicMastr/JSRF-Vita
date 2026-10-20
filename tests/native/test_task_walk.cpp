@@ -59,10 +59,12 @@ std::vector<uint32_t> g_kill_in_method;          // tasks whose +8 method kills 
 uint32_t g_adopt_parent = 0, g_adopt_child = 0;  // the +4 method of g_adopt_parent makes g_adopt_child its first child
 uint32_t g_relink_task = 0, g_relink_next = 0;    // the draw method of g_relink_task makes g_relink_next its run_next
 std::vector<uint32_t> g_deleted;
+int g_deleting = 0;   // Calls::deleting, spec M19-D4's join point
 
 struct FakeCalls;
 void walk_update(Cpu& c);
 void walk_late_update(Cpu& c);
+void walk_late_update_14(Cpu& c);
 
 struct FakeCalls {
     template <uint32_t Target, uint32_t Return>
@@ -89,6 +91,7 @@ struct FakeCalls {
         g_events.push_back(event(Kind::Slot, Target, c));
         if constexpr (Target == native::task_walk::kUpdateWalk) walk_update(c);
         if constexpr (Target == native::task_walk::kLateUpdateWalk) walk_late_update(c);
+        if constexpr (Target == 0x00011DA0) walk_late_update_14(c);
         if constexpr (Target == native::task_walk::kDeleteChildren) c.esp += 8;   // RET 4
     }
     static void indirect(Cpu& c, uint32_t ret, uint32_t cell) {
@@ -107,7 +110,8 @@ struct FakeCalls {
             if (self == g_adopt_parent) store32(self + 0x28, g_adopt_child);
             c.esp += 4;
             break;
-        case 8:   // late update
+        case 8:      // late update (0x00011D00)
+        case 0x14:   // late update (0x00011DA0)
             for (uint32_t k : g_kill_in_method)
                 if (k == self) store32(self + 4, load32(self + 4) | 0x80000000u);
             c.esp += 4;
@@ -120,10 +124,12 @@ struct FakeCalls {
             break;
         }
     }
+    static void deleting(Cpu&) { ++g_deleting; }
 };
 void walk_draw(Cpu& c) { native::task_walk::draw_walk<FakeCalls>(c); }
 void walk_update(Cpu& c) { native::task_walk::update_walk<FakeCalls>(c); }
 void walk_late_update(Cpu& c) { native::task_walk::late_update_walk<FakeCalls>(c); }
+void walk_late_update_14(Cpu& c) { native::task_walk::late_update_walk<FakeCalls, 0x00011DA0, 0x14>(c); }
 
 struct Memory {
     std::vector<uint8_t> bytes = std::vector<uint8_t>(0x300000, 0xA5);
@@ -136,6 +142,7 @@ struct Memory {
         g_adopt_parent = g_adopt_child = 0;
         g_relink_task = g_relink_next = 0;
         g_deleted.clear();
+        g_deleting = 0;
         store32(kManagerPointer, kManager);
         store32(kZero, 0);
         store32(kEntryEsp, kCallerReturn);
@@ -512,6 +519,7 @@ TEST_CASE("task late update walk: deletes killed tasks, runs the rest and walks 
     CHECK(c.ecx == 0);
     // Each deleted task's next sibling was scribbled by its destructor: the walk used the copy it read first.
     CHECK(g_deleted == std::vector<uint32_t>{a1, a2, a, b, d});
+    CHECK(g_deleting == 3);   // before a's children, before b's (after its method killed it), before d
 
     const uint32_t frame = kEntryEsp - 0x14;
     REQUIRE(g_events.size() == 14);
@@ -574,4 +582,37 @@ TEST_CASE("task late update walk: a null list pushes ECX, EBP and EDI and pops t
     CHECK(load32(kEntryEsp - 8) == before.ebp);
     CHECK(load32(kEntryEsp - 0xC) == before.edi);
     CHECK(load32(kEntryEsp - 0x10) == 0xA5A5A5A5u);   // EBX and ESI are saved only for a list
+}
+
+TEST_CASE("task late walks: 0x00011DA0 is 0x00011D00 with the method at +0x14, its own recursion, addresses +0xA0") {
+    Memory m;
+    // a: killed, no child. b: killed by its own method. c: runs, child c1 (walked by 0x00011DA0's recursion).
+    const uint32_t a = Memory::add_task(1, 0x80000000u);
+    const uint32_t b = Memory::add_task(2, 0);
+    const uint32_t cc = Memory::add_task(3, 0);
+    const uint32_t c1 = Memory::add_task(9, 0);
+    for (uint32_t n : {2u, 3u, 9u}) store32(kVtables + n * 0x20 + 0x14, method(n, 0x14));
+    Memory::link(0x30, {a, b, cc});
+    store32(cc + 0x28, c1);
+    g_kill_in_method = {b};
+    Cpu c = Memory::entry(a);
+    const Cpu before = c;
+    walk_late_update_14(c);
+    check_saved(c, before, 0);
+    CHECK(g_deleted == std::vector<uint32_t>{a, b});
+    CHECK(g_deleting == 2);
+    // The return addresses of 0x00011DA0's calls (disassembly: CALL 0x00011B90 at 0x00011E15, CALL [EAX+0x14] at
+    // 0x00011E07, CALL 0x00011DA0 at 0x00011E28).
+    REQUIRE(g_events.size() == 10);
+    check_event(0, Kind::Indirect, method(1, 0), 0x00011DFC);      // a's destructor
+    check_event(1, Kind::Direct, 0x001BA8A0, 0x00011E03);          // b: load_identity
+    check_event(2, Kind::Indirect, method(2, 0x14), 0x00011E0A);   // b's late method, which kills it
+    check_event(3, Kind::Slot, native::task_walk::kDeleteChildren, 0x00011E1A);
+    check_event(4, Kind::Indirect, method(2, 0), 0x00011E22);      // b's destructor
+    check_event(5, Kind::Direct, 0x001BA8A0, 0x00011E03);          // c
+    check_event(6, Kind::Indirect, method(3, 0x14), 0x00011E0A);
+    check_event(7, Kind::Slot, 0x00011DA0, 0x00011E2D);            // c's children through its own slot
+    CHECK(g_events[7].ecx == c1);
+    check_event(8, Kind::Direct, 0x001BA8A0, 0x00011E03);          // c1
+    check_event(9, Kind::Indirect, method(9, 0x14), 0x00011E0A);
 }

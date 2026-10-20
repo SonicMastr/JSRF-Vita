@@ -43,10 +43,12 @@
 //                                     task::first_sorted 0x000129F0, task::append_sorted 0x00012A00,
 //                                     task::sort_descending 0x000131A0);
 //   Calls::slot<Target, Return>(c)    pushes Return and runs whatever Target's slot holds now (0x00011070,
-//                                     0x00011D00, 0x00011B90);
+//                                     the five late walks, 0x00011B90);
 //   Calls::indirect(c, Return, Cell)  reads the target from the dword at guest address Cell, pushes Return and calls
 //                                     it: x86 CALL reads its operand before the push, as the generated macro does
-//                                     since M18 T5.3 (a cell that aliases the return slot reads its old dword).
+//                                     since M18 T5.3 (a cell that aliases the return slot reads its old dword);
+//   Calls::deleting(c)                a late walk is about to delete a killed task (spec M19-D4): host work only,
+//                                     no guest-visible change.
 #include <game/recomp/cpu.h>
 #include <game/recomp/ops.h>
 
@@ -65,7 +67,19 @@ constexpr uint32_t kUpdateWalk = 0x00011070;
 constexpr uint32_t kLateUpdateWalk = 0x00011D00;
 constexpr uint32_t kDeleteChildren = 0x00011B90;   // a translation: it calls each task's deleting destructor
 
+// The five late walks (spec M19-D4). The tick 0x000123E0 calls one of them each tick (CALLs at 0x00012516..0x00012547,
+// chosen by the manager's +0x40..+0x4C). They are the same 157 bytes, instruction for instruction and length for
+// length, except the late method's vtable offset (FF 50 xx) and the walk each recurses into, itself; so each return
+// address is the walk's own address plus the 0x00011D00 walk's offset of it.
+constexpr uint32_t kLateWalks[] = {0x00011D00, 0x00011DA0, 0x00011E40, 0x00011EE0, 0x00011F80};
+constexpr uint32_t kLateMethods[] = {0x08, 0x14, 0x20, 0x2C, 0x38};
+
 namespace detail {
+// An address inside the 0x00011D00 walk, moved into the late walk at `self`.
+constexpr uint32_t in_late_walk(uint32_t self, uint32_t original) {
+    return self + (original - kLateUpdateWalk);
+}
+
 // PUSH and POP of a dword on the guest stack.
 JSRF_TASK_WALK_INLINE void push(game::recomp::Cpu& c, const game::recomp::DirectMemory& mem, uint32_t value) {
     c.esp -= 4;
@@ -337,8 +351,10 @@ void update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     c.esp += 4;
 }
 
-// 0x00011D00. ECX: the first task of a sibling list.
-template <class Calls>
+// 0x00011D00 (Self 0x00011D00, Method 8) and the four other late walks (kLateWalks, kLateMethods). ECX: the first task
+// of a sibling list. Calls::deleting(c) runs before the first deletion of each killed task (before 0x00011B90 or the
+// destructors): spec M19-D4's join, a host call that changes no guest state.
+template <class Calls, uint32_t Self = kLateUpdateWalk, uint32_t Method = 0x08>
 void late_update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     using namespace game::recomp;
     const DirectMemory mem;
@@ -365,6 +381,7 @@ void late_update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
             const bool killed = (c.esi & c.eax) != 0;
             mem.store32(c.esp + 0x10, c.ebx);
             if (killed) {
+                Calls::deleting(c);
                 // 11D24..11D29: MOV ESI,[EDI+0x28]; TEST ESI,ESI; JE 11D54: delete each child, its own children
                 // first (11D30..11D4E), each child's next sibling read before it is deleted.
                 c.esi = mem.load32(c.edi + 0x28);
@@ -376,13 +393,13 @@ void late_update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                             // 11D3A..11D3D: PUSH EAX; MOV ECX,EBP; CALL 0x00011B90 (delete the grandchildren).
                             push(c, mem, c.eax);
                             c.ecx = c.ebp;
-                            Calls::template slot<kDeleteChildren, 0x00011D42>(c);
+                            Calls::template slot<kDeleteChildren, detail::in_late_walk(Self, 0x00011D42)>(c);
                         }
                         // 11D42..11D48: MOV EAX,[ESI]; PUSH 1; MOV ECX,ESI; CALL [EAX]: the deleting destructor.
                         c.eax = mem.load32(c.esi);
                         push(c, mem, 1);
                         c.ecx = c.esi;
-                        Calls::indirect(c, 0x00011D4A, c.eax);
+                        Calls::indirect(c, detail::in_late_walk(Self, 0x00011D4A), c.eax);
                         // 11D4A..11D4E: TEST EBX,EBX; MOV ESI,EBX; JNE 11D30.
                         c.esi = c.ebx;
                     } while (c.esi != 0);
@@ -392,29 +409,31 @@ void late_update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                 c.edx = mem.load32(c.edi);
                 push(c, mem, 1);
                 c.ecx = c.edi;
-                Calls::indirect(c, 0x00011D5C, c.edx);
+                Calls::indirect(c, detail::in_late_walk(Self, 0x00011D5C), c.edx);
             } else {
-                Calls::template direct<0x001BA8A0, 0x00011D63>(c);   // 11D5E: matrix::load_identity
-                // 11D63..11D67: MOV EAX,[EDI]; MOV ECX,EDI; CALL [EAX+8]: the late update method.
+                // 11D5E: matrix::load_identity.
+                Calls::template direct<0x001BA8A0, detail::in_late_walk(Self, 0x00011D63)>(c);
+                // 11D63..11D67: MOV EAX,[EDI]; MOV ECX,EDI; CALL [EAX+Method]: the late update method.
                 c.eax = mem.load32(c.edi);
                 c.ecx = c.edi;
-                Calls::indirect(c, 0x00011D6A, c.eax + 8);
+                Calls::indirect(c, detail::in_late_walk(Self, 0x00011D6A), c.eax + Method);
                 // 11D6A..11D70: TEST [EDI+4],ESI; MOV ECX,[EDI+0x28]; JE 11D84. ESI is 0x80000000 unless the method
                 // changed it; both reads come after the method, which may have killed the task.
                 const bool killed_now = (mem.load32(c.edi + 4) & c.esi) != 0;
                 c.ecx = mem.load32(c.edi + 0x28);
                 if (killed_now) {
+                    Calls::deleting(c);
                     // 11D72..11D80: PUSH ECX; MOV ECX,EBP; CALL 0x00011B90 (delete the children, null included);
                     // MOV EDX,[EDI]; PUSH 1; MOV ECX,EDI; CALL [EDX] (delete the task).
                     push(c, mem, c.ecx);
                     c.ecx = c.ebp;
-                    Calls::template slot<kDeleteChildren, 0x00011D7A>(c);
+                    Calls::template slot<kDeleteChildren, detail::in_late_walk(Self, 0x00011D7A)>(c);
                     c.edx = mem.load32(c.edi);
                     push(c, mem, 1);
                     c.ecx = c.edi;
-                    Calls::indirect(c, 0x00011D82, c.edx);
+                    Calls::indirect(c, detail::in_late_walk(Self, 0x00011D82), c.edx);
                 } else if (c.ecx != 0) {
-                    Calls::template slot<kLateUpdateWalk, 0x00011D8D>(c);   // 11D88: the children, ECX the first
+                    Calls::template slot<Self, detail::in_late_walk(Self, 0x00011D8D)>(c);   // 11D88: the children, ECX the first
                 }
             }
             // 11D8D..11D91: TEST EBX,EBX; MOV EDI,EBX; JNE 11D11.

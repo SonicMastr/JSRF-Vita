@@ -7,6 +7,7 @@ struct TaskWalks {
     bool draw = false;          // 0x000110A0
     bool update = false;        // 0x00011070
     bool late_update = false;   // 0x00011D00
+    int late_update_others = 0; // of the four other late walks, 0x00011DA0, 0x00011E40, 0x00011EE0, 0x00011F80
 };
 
 // Installs the native task-tree walks, once at startup, after the game rows are selected and before guest threads
@@ -17,11 +18,18 @@ struct TaskWalks {
 //   selected game row (so --replacements none keeps every translation);
 // - a walk is skipped when another override already owns its entry;
 // - the two that recurse call themselves through their own slots, and the late update walk calls the translated
-//   0x00011B90 through its slot, each read at every call; the task methods go through call_indirect.
+//   0x00011B90 through its slot, each read at every call; the task methods go through call_indirect;
+// - with the late update walk, the four other late walks (task_walk::kLateWalks, the same body with another method)
+//   go in where the translation has them with a slot and a bare RET, and are skipped silently where it does not.
 // All three are skipped while a write observer is installed (the bodies write guest memory directly). Fails (false,
 // with `error`, before any slot changes) when a selected walk's translation lacks an entry, a slot or the original's
 // RET n: RET 0x1C at 0x000110A0, RET at 0x00011070 and 0x00011D00, RET 4 at 0x00011B90 (the update walks need all
 // three). A second call with a body installed reports it installed. The selected rows and the null write hook must
 // stay as they are until clear_overrides, which puts the translations back.
 bool install_task_walks(TaskWalks& installed, std::string& error);
+
+// Spec M19-D4: a host function the late walks call before they delete a killed task (the join with an overlapped draw
+// job). Null (the default) calls nothing. Set before guest threads start.
+using TaskDeleteHook = void (*)();
+void set_task_delete_hook(TaskDeleteHook hook);
 }  // namespace native

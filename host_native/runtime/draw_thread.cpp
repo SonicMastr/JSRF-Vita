@@ -39,8 +39,7 @@ struct Worker {
 };
 Worker g_worker;
 
-Function g_draw_translation = nullptr;
-Function g_present_translation = nullptr;
+Function g_tail_translation = nullptr;
 
 int worker_main(void*) {
     for (;;) {
@@ -64,8 +63,7 @@ int worker_main(void*) {
     }
 }
 
-void draw_job(Cpu& c) { run_on_draw_worker(c, g_draw_translation); }
-void present_job(Cpu& c) { run_on_draw_worker(c, g_present_translation); }
+void tail_job(Cpu& c) { run_on_draw_worker(c, g_tail_translation); }
 
 const DispatchEntry* find_entry(uint32_t address) {
     size_t count = 0;
@@ -77,14 +75,14 @@ const DispatchEntry* find_entry(uint32_t address) {
 
 // The entry at `address` when the translation has it with a function, a slot that still holds it (no other override)
 // and the original's RET n; otherwise null with `error` naming it.
-const DispatchEntry* usable_entry(uint32_t address, uint32_t ret_bytes, std::string& error) {
+const DispatchEntry* usable_entry(uint32_t address, std::string& error) {
     const DispatchEntry* entry = find_entry(address);
     if (!entry || !entry->function || !entry->slot || *entry->slot != entry->function ||
-        entry->ret_bytes != ret_bytes) {
-        char text[160];
+        (entry->ret_bytes != 0 && entry->ret_bytes != game::recomp::kRetUnknown)) {
+        char text[200];
         std::snprintf(text, sizeof text,
-                      "native draw thread requires the translation of 0x%08X in its own slot with RET %u",
-                      unsigned(address), unsigned(ret_bytes));
+                      "native draw thread requires the translation of 0x%08X in its own slot, popping no arguments",
+                      unsigned(address));
         error = text;
         return nullptr;
     }
@@ -143,14 +141,10 @@ bool install_draw_thread(DrawThreadMode mode, bool& installed, std::string& erro
         error = "native draw thread: the worker is not started";
         return false;
     }
-    // Both entries are checked before either slot changes.
-    const DispatchEntry* draw = usable_entry(kDrawPhase, kDrawPhaseRetBytes, error);
-    if (!draw) return false;
-    const DispatchEntry* present = usable_entry(kWrapperPresent, kWrapperPresentRetBytes, error);
-    if (!present) return false;
-    g_draw_translation = draw->function;
-    g_present_translation = present->function;
-    if (!override_with_function(kDrawPhase, &draw_job) || !override_with_function(kWrapperPresent, &present_job)) {
+    const DispatchEntry* tail = usable_entry(kTurnTail, error);
+    if (!tail) return false;
+    g_tail_translation = tail->function;
+    if (!override_with_function(kTurnTail, &tail_job)) {
         error = "native draw thread: no writable translated slot";
         return false;
     }

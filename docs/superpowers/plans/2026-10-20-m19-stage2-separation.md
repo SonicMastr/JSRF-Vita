@@ -51,3 +51,27 @@ Every task: test first, both presets warning-free, deterministic `serial` still 
    - Used by `overlap` only; `serial` keeps impersonation.
 7. **Stage 3 hand-off:** `--draw-thread overlap`, the joins' accounting line, and the devkit soak. Planned separately
    once tasks 1-6 pass.
+
+## Progress (2026-10-20)
+
+1. **The matrix stack per thread: done.** `xmem::thread_tag()` (TPIDRURW on the PS Vita, a `thread_local` elsewhere)
+   says whether the caller is the draw thread; `game::matrix::stack_global` maps the stack's globals to the draw
+   thread's copy, which `init_thread_stack` lays out and `copy_thread_stack` brings to the game thread's depth, cells and
+   scratch matrix at each post (it refuses a swapped stack: that tail then runs on the game thread).
+2. **The scratch areas: done.** `0x00186A90` decompiled (`math::reciprocal`), so no function reads `0x00264BB4` back;
+   the transform scratch's 19 users join the open job off the draw thread in `overlap` (`scratch_lock.h`; a lock could
+   deadlock against a join made while holding it).
+3. **The heap: done.** The process heap is serialized by its own critical section (heap survey); `game::crt::free`
+   takes a filter, and `deferred_free.h` keeps the update's frees during a job and frees them after the join.
+4. **Task deletion: done.** All five late walks are native (`0x00011D00` and the four with the late method at `+0x14`,
+   `+0x20`, `+0x2C`, `+0x38`), and each calls `set_task_delete_hook`'s hook before each killed task's deletion.
+5. **Update-side Direct3D: the join is done.** xd3d8's `set_foreign_entry_hook`: an entry from a thread that is not the
+   front's calls the hook, which joins, and runs as the front's (`joined_entries`). The queue waits for the joins'
+   accounting: the D2 amendment moves MID, and with it GammaRamp, FogColor and the wrapper's calls, into the job.
+6. **The job is the turn's tail** (spec M19-D2 amendment): the recompiler's `SPLIT_ENTRIES` (`0x00013B24`,
+   `0x00013F1C`, `0x00013F5C`; translation format 9). Next:
+   - `serial` moves from the DRAW and Present overrides to the tail (`0x00013B24`), still hash-identical to `off`;
+   - the real draw guest thread (`PsCreateSystemThreadEx` with a host routine; pinned, priority 96) with its matrix
+     stack, TLS copy and front handoff (the game thread writes the front's owner before the post and after the join;
+     the draw thread never writes it, so the entry check never reads a half-written range);
+   - `overlap`: the steps of the D2 amendment, then the devkit captures of stage 3.
