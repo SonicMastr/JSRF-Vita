@@ -1,0 +1,53 @@
+# M19 stage 2: separating the draw from the next update (plan)
+
+Spec: `docs/superpowers/specs/2026-10-20-m19-pipelined-draw-design.md` (M19-D4). Stage 1 is done: `--draw-thread serial`
+is hash-identical, and on the devkit the title's update is 12.7 ms and its draw 28.8 ms a frame.
+
+## Inputs
+
+The word-level trace of 2026-10-17 (`m18-coupling.md`, outside the repository; summarized in facts note §4) names the
+conflicts. Stage 2 treats them in order of harm: what corrupts shared scratch or reaches freed memory first; torn but
+harmless reads (poses, particles, trails a step newer) are accepted, as MH3 accepts them.
+
+A conflict tracer (host page protection on the PC, as MH3's development trace was) checks for anything the 2026-10-17
+trace missed. It comes after the known treatments, and is not needed to start them.
+
+## Tasks
+
+Every task: test first, both presets warning-free, deterministic `serial` still hash-identical, commit.
+
+1. **The matrix stack per thread** (WAW, used by both phases every tick).
+   - What is shared: the pointer `0x00264C04`, the top `0x00264C10` and the cells.
+   - Every referencing function is an MMATRIX row (`0x001BA8A0`-`0x001BB9C0`, decompiled in `game/src/matrix`); a scan
+     of the translation for the addresses confirms no translated function references them.
+   - The draw thread gets its own pointer, top and cells (a guest block of its own). The decompiled rows reach them
+     through one accessor that reads a thread's matrix context.
+2. **The two shared scratch areas.**
+   - `0x00231D40..0x002322E0` (`transform_points` output; an immediate in 17 functions) and `0x00264BB4` (the x87
+     round trip; 17 functions).
+   - For each function, the trace says whether the draw side calls it, and whether the scratch's use ends inside one call
+     (only the stored pointer at `0x000A6DC0`'s object `+0x89C` outlives one).
+   - Draw-side users whose use ends inside a call get a native wrapper that holds a scratch lock around the translation.
+     The rest are decompiled with a per-thread scratch.
+3. **The heap.**
+   - Confirm that `game::crt::malloc` and `free` and XAPI's heap enter their critical section, so the two threads
+     serialize on it.
+   - While a job is open, frees on the game thread are deferred (`game::crt::free` queues the block) and applied after
+     the next join (MH3's `DeferFree`). Test: a block freed during a job stays allocated until the join.
+4. **Task deletion.**
+   - The native late update walk (`task_walk.h`, `0x00011D00`) joins the open job before its first deleting destructor of
+     a tick.
+   - `0x00011B90` (deletes children) and any other deleting-destructor caller the trace lists join too.
+5. **Update-side Direct3D.**
+   - State-only calls on the game thread while a job is open (`SetRenderState_FogColor`, `SetGammaRamp`) are queued into
+     the job and run after it on the worker.
+   - `0x00150970`'s writes to `0x0019DED8` and `0x0019E22C..0x0019E238` are queued the same way, through a native
+     override of it.
+   - Calls whose result the game uses (`CreateVertexBuffer`, `D3DVertexBuffer_Lock`, `D3DResource_Release`) join first.
+6. **The real draw thread.**
+   - A guest thread of its own (`PsCreateSystemThreadEx` with a host routine): its own KTHREAD, KPCR and guest stack,
+     with the game thread's TLS area copied at each handoff.
+   - Pinned to its own CPU at the game thread's priority (the stage-1 census: the common queue is not enough).
+   - Used by `overlap` only; `serial` keeps impersonation.
+7. **Stage 3 hand-off:** `--draw-thread overlap`, the joins' accounting line, and the devkit soak. Planned separately
+   once tasks 1-6 pass.
