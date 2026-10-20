@@ -2,6 +2,11 @@
 #include <rhi/frame_census.h>
 #include <sstream>
 #include <rhi/vertex_payload.h>
+#include <rhi/vertex_reuse.h>
+#include <algorithm>
+#include <array>
+#include <random>
+#include <vector>
 #include "../xshader/microcode_builder.h"
 #include <cstring>
 #include <limits>
@@ -750,4 +755,55 @@ TEST_CASE("RHI census full model counts the fragment keys only --gxm-gles2-compa
     REQUIRE_MESSAGE(census.observe(frame, err), err);
     CHECK(census.stats().patched.fragment_keys == 1);
     CHECK(census.stats().patched.compat_added_fragment_keys == 1);
+}
+
+TEST_CASE("RHI census counts the vertices the SGX's reuse FIFO shades, as drawn and with the triangles reordered") {
+    using namespace rhi;
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.begin_pass({}, {});
+    DrawCall draw;
+    draw.layout.stride = 16; draw.layout.count = 1;
+    draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+    draw.vertices = frame.allocate(64 * 16);
+    // An indexed list whose triangles come in a poor order: a 4 x 5 grid of quads, its triangles shuffled.
+    std::vector<std::array<uint16_t, 3>> tris;
+    for (uint16_t y = 0; y < 5; ++y)
+        for (uint16_t x = 0; x < 4; ++x) {
+            const uint16_t a = uint16_t(y * 5 + x), b = uint16_t(a + 1), c = uint16_t(a + 5), d = uint16_t(c + 1);
+            tris.push_back({a, c, b});
+            tris.push_back({b, c, d});
+        }
+    std::mt19937 rng(3);
+    std::shuffle(tris.begin(), tris.end(), rng);
+    std::vector<uint16_t> list;
+    for (const auto& t : tris) list.insert(list.end(), t.begin(), t.end());
+    draw.indices = frame.append(list.data(), list.size() * 2);
+    draw.prim = Prim::TriangleList; draw.first = 0; draw.count = uint32_t(list.size());
+    frame.draw(draw);
+    // A non-indexed strip: every vertex shaded, nothing to reorder.
+    DrawCall strip = draw;
+    strip.indices = {};
+    strip.prim = Prim::TriangleStrip; strip.count = 6;
+    frame.draw(strip);
+    frame.end_pass(); frame.present();
+    FrameCensus census;
+    std::string err;
+    REQUIRE(census.observe(frame, err));
+    const auto& shading = census.stats().shading;
+    const FrameCensusShading& indexed = shading[size_t(FrameCensusShadingKind::IndexedList)];
+    CHECK(indexed.draws == 1);
+    CHECK(indexed.triangles == 40);
+    CHECK(indexed.shaded == shaded_vertices(list.data(), list.size()));
+    std::vector<uint16_t> reordered = list;
+    optimize_for_reuse(reordered.data(), reordered.size());
+    CHECK(indexed.shaded_reordered == shaded_vertices(reordered.data(), reordered.size()));
+    CHECK(indexed.shaded_reordered < indexed.shaded);
+    const FrameCensusShading& plain = shading[size_t(FrameCensusShadingKind::PlainStrip)];
+    CHECK(plain.draws == 1);
+    CHECK(plain.triangles == 4);
+    CHECK(plain.shaded == 6);
+    CHECK(plain.shaded_reordered == 6);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"shading\":{\"indexed_list\":{\"draws\":1") != std::string::npos);
 }

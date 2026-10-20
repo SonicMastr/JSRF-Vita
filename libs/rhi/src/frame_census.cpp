@@ -1,6 +1,7 @@
 #include <rhi/frame_census.h>
 #include <rhi/vertex_payload.h>
 #include <rhi/native_vertices.h>
+#include <rhi/vertex_reuse.h>
 #include "gxm/combiner_bank.h"
 #include "gxm/diagnostic_support.h"
 #include "gxm/fixed_vertices.h"
@@ -407,6 +408,58 @@ private:
     std::set<std::pair<size_t, uint64_t>> patched_fragment_, frame_fragment_;
 };
 
+void json_shading(std::ostream& out, const FrameCensusShadingKinds& kinds) {
+    static const char* const kNames[] = {"indexed_list", "indexed_strip", "plain_list", "plain_strip", "other"};
+    out << '{';
+    for (size_t k = 0; k < kinds.size(); ++k) {
+        const FrameCensusShading& s = kinds[k];
+        out << (k ? "," : "") << '"' << kNames[k] << "\":{\"draws\":" << s.draws << ",\"elements\":" << s.elements
+            << ",\"triangles\":" << s.triangles << ",\"shaded\":" << s.shaded
+            << ",\"shaded_reordered\":" << s.shaded_reordered << '}';
+    }
+    out << '}';
+}
+
+// One draw's shading (rhi/vertex_reuse.h): as it comes and reordered. False for indices outside the frame's arena.
+bool add_shading(const FrameList& frame, const DrawCall& draw, FrameCensusShadingKinds& kinds) {
+    const bool indexed = draw.indices.size != 0;
+    const bool list = draw.prim == Prim::TriangleList, strip = draw.prim == Prim::TriangleStrip;
+    FrameCensusShadingKind kind = FrameCensusShadingKind::Other;
+    if (list) kind = indexed ? FrameCensusShadingKind::IndexedList : FrameCensusShadingKind::PlainList;
+    if (strip) kind = indexed ? FrameCensusShadingKind::IndexedStrip : FrameCensusShadingKind::PlainStrip;
+    FrameCensusShading& s = kinds[size_t(kind)];
+    ++s.draws;
+    s.elements += draw.count;
+    if (!list && !strip) return true;
+    const uint64_t triangles = list ? draw.count / 3 : (draw.count >= 3 ? draw.count - 2 : 0);
+    if (!indexed) {
+        // Sequential indices never repeat: every vertex is shaded, in any order.
+        s.triangles += triangles;
+        s.shaded += draw.count;
+        s.shaded_reordered += draw.count;
+        return true;
+    }
+    // The draw's indices from `first` on, within its index range (in the arena, or resident: FrameList::bytes).
+    if ((uint64_t(draw.first) + draw.count) * 2 > draw.indices.size) return false;
+    std::vector<uint16_t> indices(draw.count);
+    std::memcpy(indices.data(), frame.bytes(draw.indices) + size_t(draw.first) * 2, size_t(draw.count) * 2);
+    s.shaded += shaded_vertices(indices.data(), indices.size());
+    std::vector<uint16_t> reordered = list ? indices : strip_to_list(indices.data(), indices.size());
+    s.triangles += list ? triangles : reordered.size() / 3;
+    optimize_for_reuse(reordered.data(), reordered.size());
+    s.shaded_reordered += shaded_vertices(reordered.data(), reordered.size());
+    return true;
+}
+void add_shading_kinds(FrameCensusShadingKinds& into, const FrameCensusShadingKinds& from) {
+    for (size_t k = 0; k < into.size(); ++k) {
+        into[k].draws += from[k].draws;
+        into[k].elements += from[k].elements;
+        into[k].triangles += from[k].triangles;
+        into[k].shaded += from[k].shaded;
+        into[k].shaded_reordered += from[k].shaded_reordered;
+    }
+}
+
 void json_reuse_kind(std::ostream& out, const FrameCensusReuseKind& kind) {
     out << "{\"blocks\":" << kind.blocks << ",\"hits\":" << kind.hits << ",\"bytes\":" << kind.bytes
         << ",\"hit_bytes\":" << kind.hit_bytes << '}';
@@ -560,7 +613,11 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     DrawState last_nv2a;             // the previous NV2A draw of this frame, for constant block reuse
     bool have_last_nv2a = false;
     bool first_draw_of_frame = true;
+    FrameCensusShadingKinds frame_shading{};
     for (const auto& draw : frame.draws()) {
+        if (!add_shading(frame, draw, frame_shading)) {
+            err = "RHI census: a draw's indices run past its index range"; state.complete = false; return false;
+        }
         const auto mode = size_t(draw.program.vertex);
         if (mode >= stats.mode_draws.size()) {
             err = "RHI census invalid vertex mode"; state.complete = false; return false;
@@ -740,6 +797,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     max_slot(stats.peak_frame_slot, frame_slot); sum_slot(stats.total_slot, frame_slot);
     stats.peak_slot_bytes = std::max(stats.peak_slot_bytes, frame_slot.slot_bytes);
     add_mix(stats.overall_mix, frame_mix);
+    add_shading_kinds(stats.shading, frame_shading);
     for (auto& window : state.windows) {
         if (frame.frame_number() < window.first || frame.frame_number() > window.last) continue;
         ++window.frames; window.draws += frame.draws().size();
@@ -750,6 +808,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         window.full_peak_slot_bytes = std::max(window.full_peak_slot_bytes, full_slot.slot_bytes);
         window.full_peak_slot_bytes_with_reuse = std::max(window.full_peak_slot_bytes_with_reuse, full_slot_with_reuse);
         add_reuse(window.reuse, frame_reuse);
+        add_shading_kinds(window.shading, frame_shading);
     }
     if (stats.vertex_pair_model_complete) {
         state.generic_pairs.finish(std::move(generic_frame_pairs));
@@ -869,9 +928,11 @@ void FrameCensus::write_json(std::ostream& out) const {
         out << ",\"full_peak_slot_bytes\":" << window.full_peak_slot_bytes
             << ",\"full_peak_slot_bytes_with_reuse\":" << window.full_peak_slot_bytes_with_reuse << ",\"reuse\":";
         json_reuse(out, window.reuse);
+        out << ",\"shading\":"; json_shading(out, window.shading);
         out << '}';
     }
     out << ']';
+    out << ",\"shading\":"; json_shading(out, n.shading);
     out << ",\"vertex_programs\":[";
     bool first = true;
     for (const auto& entry : s.shaders) {

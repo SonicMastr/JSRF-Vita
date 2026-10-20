@@ -82,6 +82,16 @@ struct FrameCensusPatchedFamilies {
     uint64_t patched_vertex = 0, patched_fragment = 0;
     uint64_t peak_frame_patched_vertex = 0, peak_frame_patched_fragment = 0;
 };
+// The vertices the SGX shades (rhi/vertex_reuse.h: its 12-index reuse FIFO), by draw kind (FrameCensusShadingKind),
+// as the draws come and with their triangles reordered for the FIFO (a strip converted to a list first; a draw with no
+// indices cannot be reordered, so its two counts are the same).
+struct FrameCensusShading {
+    uint64_t draws = 0, elements = 0, triangles = 0;
+    uint64_t shaded = 0, shaded_reordered = 0;
+};
+enum class FrameCensusShadingKind : size_t { IndexedList, IndexedStrip, PlainList, PlainStrip, Other, Count };
+using FrameCensusShadingKinds = std::array<FrameCensusShading, size_t(FrameCensusShadingKind::Count)>;
+
 struct FrameCensusWindowStats {
     uint64_t first = 0, last = 0;       // the window as given
     uint64_t frames = 0, draws = 0;
@@ -93,6 +103,7 @@ struct FrameCensusWindowStats {
     FrameCensusSlotBytes full_peak;
     uint64_t full_peak_slot_bytes = 0, full_peak_slot_bytes_with_reuse = 0;
     FrameCensusUniformReuse reuse;
+    FrameCensusShadingKinds shading{};
 };
 struct FrameCensusSceneStats {
     uint64_t total_passes = 0;
@@ -133,6 +144,7 @@ struct FrameCensusStats {
     FrameCensusFullSlot full_slot;
     FrameCensusTextureArena texture_arena;
     FrameCensusPatchedFamilies patched;
+    FrameCensusShadingKinds shading{};
 };
 class FrameCensus {
 public:
