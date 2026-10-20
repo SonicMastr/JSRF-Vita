@@ -107,3 +107,42 @@ TEST_CASE("convert: both agree with the x86 instructions on floats, including th
     }
 }
 #endif
+
+// round_to_int32 and truncate_to_int32 are computed without std::nearbyint and std::trunc, which are library routines on
+// the Cortex-A9; on every target they must give exactly what those give, then the same range check. Doubles, because
+// the translation's FISTP and the decompiled code pass doubles: ties and their neighbours, the edges of int32, 2^52 and
+// 2^53, and pseudo-random bit patterns.
+TEST_CASE("convert: round_to_int32 and truncate_to_int32 give std::nearbyint's and std::trunc's result on doubles") {
+    const auto reference_round = [](double v) {
+        const double r = std::nearbyint(v);
+        return r >= -2147483648.0 && r <= 2147483647.0 ? int32_t(r) : kIndefinite;
+    };
+    const auto reference_truncate = [](double v) {
+        const double r = std::trunc(v);
+        return r >= -2147483648.0 && r <= 2147483647.0 ? int32_t(r) : kIndefinite;
+    };
+    std::vector<double> values = {0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994,
+                                  2147483647.5, 2147483646.5, -2147483648.5, -2147483647.5, -2147483649.5,
+                                  2147483648.0, -2147483649.0, 2147483647.9999998, -2147483648.9999998,
+                                  4503599627370495.5, -4503599627370495.5, 4503599627370496.0, 4503599627370497.0,
+                                  9007199254740993.0, 1e300, -1e300, 5e-324, -5e-324, kNaN, kInf, -kInf};
+    for (double base : {0.5, 1.5, 1e6 + 0.5, 4503599627370495.0}) {
+        for (double v : {std::nextafter(base, 0.0), base, std::nextafter(base, 1e300)}) {
+            values.push_back(v);
+            values.push_back(-v);
+        }
+    }
+    uint64_t state = 0x0123456789ABCDEFull;   // a fixed 64-bit LCG over raw bit patterns, and over scaled small values
+    while (values.size() < 40000) {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        double d;
+        std::memcpy(&d, &state, 8);
+        values.push_back(d);
+        values.push_back(double(int64_t(state >> 20) - (int64_t(1) << 43)) / 1024.0);   // within int32's range and beyond
+    }
+    for (double v : values) {
+        INFO(v);
+        CHECK(round_to_int32(v) == reference_round(v));
+        CHECK(truncate_to_int32(v) == reference_truncate(v));
+    }
+}

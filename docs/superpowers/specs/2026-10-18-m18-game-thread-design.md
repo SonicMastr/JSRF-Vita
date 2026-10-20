@@ -1635,6 +1635,19 @@ S15's harness, must be at least 0.3 ms a tick in a goal window.
     the device A-B also compares the frozen SELF's deterministic hash log with 77060b1a's SELF's on fast_route213 (or
     dogenzaka_stage) before the change is kept.
 
+*Amendment (2026-10-19): two runtime library calls the Cortex-A9 pays for.* The Razor capture of the Dogenzaka stage
+(on `fc6s`, the D4.11 build) showed the ARM EABI's division routines (`__udivsi3`, `__udivmoddi4`, `__aeabi_uidivmod`:
+1.5% of the game's samples) and newlib's `rint` and `trunc` (0.5%). The A9 has no divide instruction and VFPv3 no
+round-to-integral one. Both are now computed without the call, with the same results:
+1. The translation's `div32` and `idiv32` (`game/recomp/ops.h`) divide in 32 bits when EDX is zero or EAX's sign, as
+   after XOR EDX,EDX or CDQ (236 of the translation's 240 DIV and IDIV sites); otherwise in 64 bits as before.
+   `tests/game/test_recomp_divide.cpp` checks both against the 64-bit arithmetic.
+2. `game::round_to_int32` (the translation's CVTSS2SI and the decompiled code's) rounds with the 2^52 addition instead
+   of `std::nearbyint`, and `truncate_to_int32` (CVTTSS2SI) with the cast inside its range check instead of `std::trunc`
+   (`game/convert.h`, M10-D3's seam; a compiler with excess precision keeps `std::nearbyint`).
+   `tests/game/test_convert.cpp` checks them against both functions on 40,000 doubles, and against the instructions on
+   x86.
+
 ### M18-D8: native hot paths, chosen by the profile (Task T6)
 
 Candidates come from T0b's per-thread ranking (G4), taken after D4. Once D4 moves xd3d8 off the game thread, the guest

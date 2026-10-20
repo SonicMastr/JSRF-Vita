@@ -24,19 +24,38 @@ inline bool fits_int64(double integral) {
     return integral >= -9223372036854775808.0 && integral < 9223372036854775808.0;
 }
 
+// std::nearbyint and std::trunc are library routines on the Cortex-A9 (VFPv3 has no round-to-integral instruction): in
+// the Razor capture of the Dogenzaka stage (M18) `rint` alone was 0.4% of the game's samples, from the translation's
+// CVTSS2SI. round_half_even gives std::nearbyint's result without the call. Every double of magnitude 2^52 or more is
+// an integer, so for a smaller one adding 2^52 (subtracting, for a negative one) leaves no fraction bits: the addition
+// itself rounds to the nearest integer, ties to even, and taking 2^52 back is exact. That needs round-to-nearest (the
+// game never changes it; M15-D13 clears the Vita's FPSCR RMode for every guest thread) and each operation rounded to
+// double: the build forbids FMA contraction and fast-math, and a compiler that keeps excess precision (x87 code, where
+// __FLT_EVAL_METHOD__ is not 0) uses std::nearbyint. The result's sign of zero can differ from std::nearbyint's
+// (-0.25 gives +0.0); the conversions below only take its integer value.
+constexpr double kTwoTo52 = 4503599627370496.0;
+inline double round_half_even(double value) {
+#if defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0
+    return std::nearbyint(value);
+#else
+    if (!(std::fabs(value) < kTwoTo52)) return value;   // already integral, or infinite, or NaN
+    return value >= 0.0 ? (value + kTwoTo52) - kTwoTo52 : (value - kTwoTo52) + kTwoTo52;
+#endif
+}
+
 }  // namespace detail
 
-// CVTSS2SI / FISTP: to the nearest integer, ties to even. std::nearbyint rounds in the current mode, which the program
-// leaves at its default, round-to-nearest-even.
+// CVTSS2SI / FISTP: to the nearest integer, ties to even (detail::round_half_even, std::nearbyint's result in the
+// default rounding mode, which the program never changes).
 inline int32_t round_to_int32(double value) {
-    const double rounded = std::nearbyint(value);
+    const double rounded = detail::round_half_even(value);
     return detail::fits_int32(rounded) ? int32_t(rounded) : detail::kIntegerIndefinite;
 }
 
-// CVTTSS2SI: toward zero.
+// CVTTSS2SI: toward zero. The cast truncates toward zero and is defined exactly when the truncation fits in an int32,
+// which is when the value lies strictly between -2^31 - 1 and 2^31 (no std::trunc call; NaN fails both comparisons).
 inline int32_t truncate_to_int32(double value) {
-    const double truncated = std::trunc(value);
-    return detail::fits_int32(truncated) ? int32_t(truncated) : detail::kIntegerIndefinite;
+    return value > -2147483649.0 && value < 2147483648.0 ? int32_t(value) : detail::kIntegerIndefinite;
 }
 
 // The CRT's _ftol (0x0017C3E8; spec M11-D6), which the original calls with a value in ST0 and reads from EDX:EAX: toward
