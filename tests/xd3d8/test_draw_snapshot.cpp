@@ -137,3 +137,31 @@ TEST_CASE("M18-D4a: the shadow compare finds a single changed byte at every offs
     check_compare([](const uint8_t* a, const uint8_t* b) { return snapshot_blocks_equal<PortableLanes>(a, b); },
                   "snapshot_blocks_equal<PortableLanes>");
 }
+
+namespace {
+// Portable lanes that count the tests for a difference: on the Cortex-A9 each one moves a NEON result to the core
+// registers, which waits for the NEON pipeline to drain.
+struct CountingLanes : PortableLanes {
+    static int& tests() {
+        static int count = 0;
+        return count;
+    }
+    static bool any(V v) {
+        ++tests();
+        return PortableLanes::any(v);
+    }
+};
+}  // namespace
+
+TEST_CASE("M18: the block compare tests for a difference once, whatever the bytes") {
+    const std::vector<uint8_t> bytes = pattern();
+    std::vector<uint8_t> other = bytes;
+    for (const size_t changed : {size_t(0), size_t(65), size_t(17 * 64 - 1), size_t(17 * 64), size_t(kSnapshotBytes)}) {
+        CAPTURE(changed);
+        other = bytes;
+        if (changed < kSnapshotBytes) other[changed] ^= 0x10;   // kSnapshotBytes: no change
+        CountingLanes::tests() = 0;
+        CHECK(snapshot_blocks_equal<CountingLanes>(bytes.data(), other.data()) == (changed == kSnapshotBytes));
+        CHECK(CountingLanes::tests() == 1);
+    }
+}

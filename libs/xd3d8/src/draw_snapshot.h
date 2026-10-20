@@ -26,8 +26,12 @@ namespace xd3d8::detail {
 // lanes; elsewhere the portable loop, 32 bytes a branch.
 bool snapshot_bytes_equal(const uint8_t* a, const uint8_t* b);
 
-// The block compare: 64 bytes a step, as four 16-byte lanes whose XORs are ORed together, leaving at the first block
-// that differs, then the last 8 bytes as one word (1,096 = 17 x 64 + 8). `Lanes` supplies the lane operations:
+// The block compare: 64 bytes a step, as four 16-byte lanes whose XORs are ORed into one lane for all 17 blocks, tested
+// once at the end, then the last 8 bytes as one word (1,096 = 17 x 64 + 8). One test, not one a block: on the Cortex-A9
+// a test moves a NEON result to the core registers, which waits for the NEON pipeline to drain, and with a test a block
+// 87% of this function's samples sat at the loop's head (the w3 heavy Razor capture, 2026-10-19). Both buffers are
+// in the cache (the front builds one at each draw and keeps the other), so reading the blocks after a difference costs
+// less than the 16 stalls it saves. `Lanes` supplies the lane operations:
 //   V difference(a, b)       the XOR of 16 unaligned bytes at a and at b
 //   V either(V x, V y)       x | y
 //   bool any(V v)            whether a bit of v is set
@@ -35,16 +39,20 @@ bool snapshot_bytes_equal(const uint8_t* a, const uint8_t* b);
 template <typename Lanes>
 bool snapshot_blocks_equal(const uint8_t* a, const uint8_t* b) {
     static_assert(kSnapshotBytes == 17 * 64 + 8, "17 blocks of 64 bytes and an 8-byte tail");
-    for (size_t i = 0; i < 17 * 64; i += 64) {
+    auto differences = Lanes::either(Lanes::difference(a, b), Lanes::difference(a + 16, b + 16));
+    differences = Lanes::either(differences, Lanes::either(Lanes::difference(a + 32, b + 32),
+                                                           Lanes::difference(a + 48, b + 48)));
+    for (size_t i = 64; i < 17 * 64; i += 64) {
         const auto first = Lanes::either(Lanes::difference(a + i, b + i), Lanes::difference(a + i + 16, b + i + 16));
         const auto second =
             Lanes::either(Lanes::difference(a + i + 32, b + i + 32), Lanes::difference(a + i + 48, b + i + 48));
-        if (Lanes::any(Lanes::either(first, second))) return false;
+        differences = Lanes::either(differences, Lanes::either(first, second));
     }
     uint64_t tail_a, tail_b;
     std::memcpy(&tail_a, a + 17 * 64, sizeof tail_a);
     std::memcpy(&tail_b, b + 17 * 64, sizeof tail_b);
-    return tail_a == tail_b;
+    const bool blocks_equal = !Lanes::any(differences);
+    return blocks_equal && tail_a == tail_b;
 }
 
 // Two 8-byte words a lane, loaded with memcpy: the lanes of snapshot_blocks_equal on any host.
