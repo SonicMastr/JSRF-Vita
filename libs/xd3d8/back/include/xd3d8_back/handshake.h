@@ -9,9 +9,15 @@
 //   - The sleeper sets its flag, issues the same fence, re-reads what the waker publishes, and sleeps only if it still
 //     says there is nothing.
 // Under that order, either the waker sees the flag or the sleeper sees the news. Every sleep is timed and rechecks its
-// condition when it wakes. The back claims a front wait it satisfies by clearing the front's flag (a compare-exchange)
-// and posts once for it, so the front's semaphore never holds more than a post or two however long the front waits to
-// be scheduled (the PS Vita's semaphores stop the process past 255).
+// condition when it wakes.
+//
+// One post outstanding (spec M19, the p21 and p24 device runs). The PS Vita stops the process when a semaphore is
+// signalled past its maximum (SDL creates it at 255), and a sleeper that is not scheduled for a while kept being posted:
+// the back after every packet, the front at every forced check point and wait. So each semaphore has a pending flag. A
+// waker posts only when its exchange sets the flag; the sleeper clears it each time its wait returns, before it checks
+// its condition again. A waker that finds a post pending skips its own: the pending one wakes the sleeper, or, when its
+// wait already returned and the clear comes after the waker's exchange, the sleeper's recheck (after the clear, so after
+// the waker's publication) sees the news. A semaphore holds a post or two at most.
 //
 // Lost wakes. A waker that read the sleeper's flag clear, and so did not post, records the value it had just
 // published. A sleeper woken by its timeout reads that record before it clears its own flag, and counts a lost wake
@@ -111,6 +117,9 @@ public:
 
 private:
     static uint64_t now_ns();
+    // A post of the back's or the front's semaphore unless one is pending; true when it posted.
+    bool post_back();
+    bool post_front();
     // A count only its own thread writes: a load and a store, not an atomic read-modify-write (an ldrexd/strexd loop
     // on ARMv7).
     static void bump(std::atomic<uint64_t>& count, uint64_t by = 1) {
@@ -131,6 +140,7 @@ private:
     // The front's waits: its flag (the progress it sleeps for; 0: not waiting), which the back reads after every
     // packet, and the waits' counts, written only around a wait.
     alignas(kCacheLine) std::atomic<uint64_t> front_waiting_for_{0};
+    std::atomic<bool> front_post_pending_{false};   // the back sets it when it posts the front, the front clears it
     std::atomic<uint64_t> front_waits_{0}, front_wait_ns_{0}, front_timeout_wakes_{0}, front_lost_wakes_{0};
     // The back's line, written after every packet: its publication, and the record of its last post skipped (the last
     // progress it published unposted).
@@ -138,6 +148,7 @@ private:
     std::atomic<uint64_t> back_skipped_progress_{0};
     // The back's sleep: its flag, which the front reads at every check point, and the sleeps' counts.
     alignas(kCacheLine) std::atomic<bool> back_sleeping_{false};
+    std::atomic<bool> back_post_pending_{false};    // the front sets it when it posts the back, the back clears it
     std::atomic<uint64_t> back_sleeps_{0}, back_timeout_wakes_{0}, back_lost_wakes_{0};
 };
 

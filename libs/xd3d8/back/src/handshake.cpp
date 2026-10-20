@@ -12,6 +12,19 @@ uint64_t Handshake::now_ns() {
                         .count());
 }
 
+// One post outstanding at most per semaphore (handshake.h): a waker posts only when it is the one that sets the pending
+// flag, and the sleeper clears it each time its wait returns, before it checks its condition again.
+bool Handshake::post_back() {
+    if (back_post_pending_.exchange(true, std::memory_order_seq_cst)) return false;
+    back_.post(back_.ctx);
+    return true;
+}
+bool Handshake::post_front() {
+    if (front_post_pending_.exchange(true, std::memory_order_seq_cst)) return false;
+    front_.post(front_.ctx);
+    return true;
+}
+
 void Handshake::front_check_point(uint64_t head, bool force) {
     bump(check_points_);
     // Publish, then the fence, then read the sleeper's flag: the store must not pass the load (handshake.h).
@@ -29,16 +42,16 @@ void Handshake::front_check_point(uint64_t head, bool force) {
         bump(held_posts_);
         return;
     }
-    bump(posts_);
-    back_.post(back_.ctx);
+    if (post_back()) bump(posts_);
 }
 
 void Handshake::front_wait_until(uint64_t target) {
     if (progress_.load(std::memory_order_acquire) >= target) return;
     const uint64_t start = now_ns();
     bump(front_waits_);
-    // The back may be asleep between check points: wake it unconditionally, never spin (spec M18-D4.6).
-    back_.post(back_.ctx);
+    // The back may be asleep between check points: wake it, never spin (spec M18-D4.6); a post still outstanding
+    // wakes it as well.
+    post_back();
     for (;;) {
         front_waiting_for_.store(target, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -47,6 +60,7 @@ void Handshake::front_wait_until(uint64_t target) {
             break;
         }
         const bool posted = front_.wait(front_.ctx, config_.timeout_us);
+        front_post_pending_.store(false, std::memory_order_seq_cst);
         if (!posted && progress_.load(std::memory_order_acquire) >= target) {
             // Woken by the timeout with the condition already true: a late post, or a lost one if the back's record of
             // a skipped post satisfies this wait. The record is read before the flag is cleared (handshake.h).
@@ -85,6 +99,7 @@ uint64_t Handshake::back_wait_for(uint64_t seen, bool may_spin) {
         }
         bump(back_sleeps_);
         const bool posted = back_.wait(back_.ctx, config_.timeout_us);
+        back_post_pending_.store(false, std::memory_order_seq_cst);
         if (!posted) {
             head = head_.load(std::memory_order_acquire);
             if (head > seen) {
@@ -104,16 +119,13 @@ void Handshake::back_published(uint64_t progress) {
     // Publish, then the fence, then read the front's flag (handshake.h).
     progress_.store(progress, std::memory_order_release);
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    uint64_t waiting_for = front_waiting_for_.load(std::memory_order_relaxed);
+    const uint64_t waiting_for = front_waiting_for_.load(std::memory_order_relaxed);
     if (waiting_for == 0) {
         back_skipped_progress_.store(progress, std::memory_order_release);   // the skipped post's record
-    } else if (progress >= waiting_for &&
-               front_waiting_for_.compare_exchange_strong(waiting_for, 0, std::memory_order_relaxed)) {
-        // One post per wait: the back claims the wait by clearing its flag, so the packets it publishes before the
-        // front runs post nothing more. Posting after every packet overflowed the PS Vita's semaphore (its maximum is
-        // 255) when the front was not scheduled for a while (spec M19, the p21 device run). A wait that timed out just
-        // before the claim leaves this post for the next wait, which returns at once and checks again.
-        front_.post(front_.ctx);
+    } else if (progress >= waiting_for) {
+        // At most one post outstanding: the packets published before the front runs post nothing more (the p21 device
+        // run's SEMA_OVF, handshake.h).
+        post_front();
     }
 }
 

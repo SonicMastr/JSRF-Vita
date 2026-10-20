@@ -366,3 +366,26 @@ TEST_CASE("M19: the back posts a waiting front once per wait, however many packe
     waiter.join();
     CHECK(h.progress() == 299);
 }
+
+TEST_CASE("M19: the front posts a sleeping back once, however many check points and waits come before the back runs") {
+    // The p24 device run stopped on SCE_KERNEL_ERROR_SEMA_OVF on the draw thread: the front posted the back at every
+    // forced check point and every wait while the back, not yet scheduled, still had its flag set.
+    Semaphore front;
+    ParkedFront back;   // a sleep that parks until released and counts posts, used here for the back
+    xd3d8::detail::Handshake h(front.waker(), Waker{&ParkedFront::post_fn, &ParkedFront::wait_fn, &back},
+                               xd3d8::detail::Handshake::Config{1000, 0, 0});
+    std::thread sleeper([&] { h.back_wait_for(0, false); });
+    {
+        std::unique_lock<std::mutex> lock(back.m);
+        back.cv.wait(lock, [&] { return back.entered; });
+    }
+    for (uint64_t head = 1; head <= 200; ++head) h.front_check_point(head, true);
+    {
+        std::lock_guard<std::mutex> lock(back.m);
+        CHECK(back.posts == 1);
+        back.released = true;
+    }
+    back.cv.notify_all();
+    sleeper.join();
+    CHECK(h.counters().lost_wakes == 0);
+}
