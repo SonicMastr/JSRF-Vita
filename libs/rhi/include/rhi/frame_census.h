@@ -102,6 +102,18 @@ struct FrameCensusCulling {
     uint64_t shaded = 0, outside_shaded = 0;
 };
 
+// The pass types the GXM renderer gives the GPU, and the switches between them that make the ISP flush all (the SDK's
+// GPU checklist: a primitive that does not discard, after one that does, stalls until the flushed pixels are shaded).
+// A draw is `no_fragment` when it runs without a fragment program (spec M18-D4.14, D4.15), `masked` when its compiled
+// program discards (its key's certified_alpha is not Always, M17-D20), `blended` when its blend reads the target, and
+// `opaque` otherwise. `flush_all` counts a masked draw followed, in the same pass, by an opaque or blended one;
+// `sorted_flush_all` is what a pass would count drawn opaque, then masked, then blended: one when it holds both masked
+// and blended draws. A no_fragment draw neither starts nor ends a switch.
+struct FrameCensusPassTypes {
+    uint64_t opaque = 0, masked = 0, blended = 0, no_fragment = 0;
+    uint64_t flush_all = 0, sorted_flush_all = 0;
+};
+
 struct FrameCensusWindowStats {
     uint64_t first = 0, last = 0;       // the window as given
     uint64_t frames = 0, draws = 0;
@@ -115,6 +127,7 @@ struct FrameCensusWindowStats {
     FrameCensusUniformReuse reuse;
     FrameCensusShadingKinds shading{};
     FrameCensusCulling culling;
+    FrameCensusPassTypes pass_types;
 };
 struct FrameCensusSceneStats {
     uint64_t total_passes = 0;
@@ -157,6 +170,7 @@ struct FrameCensusStats {
     FrameCensusPatchedFamilies patched;
     FrameCensusShadingKinds shading{};
     FrameCensusCulling culling;
+    FrameCensusPassTypes pass_types;
 };
 class FrameCensus {
 public:

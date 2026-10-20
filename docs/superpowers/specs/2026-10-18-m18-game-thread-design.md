@@ -1223,6 +1223,38 @@ share is larger: 73 of 573 heavy draws is 13% of its per-draw work. A renderer c
 it can afford per draw, which an NV2A draw's positions are not (they need its program), so culling is not built
 until the census shows which programs' positions are an affine transform of v0 that a cached bounding box can carry.
 
+**D4.17 Scene and pass-type switches (2026-10-20).** The SDK's GPU checklist names two kinds of switch that cost the
+GPU. A scene ends with a store of its surfaces and the next begins with a load. Inside a scene, a primitive that does
+not discard, drawn after one that does, makes the ISP flush all: a stall until the flushed pixels are shaded.
+
+*Scenes.* On fast_route213 every frame is one pass on the back buffer (census `scenes_per_target_size`: 4,494 passes in
+4,494 frames, no render target), so the GXM renderer runs two scenes a frame: the game's on the 640x480 back buffer,
+then the present (M17-D13), which scales it into the 725x544 rectangle of the 960x544 display. That hand-off is the
+frame's only switch. It cannot go without moving the scaling: drawing the game straight into the display buffer means
+drawing it at 725x544, 1.28 times the pixels in the game scene where the present shades 394k once, and the display's own
+scaler takes only 480x272, 640x368 or 720x408 buffers (SDK Display reference 7.2), whose 4:3 picture is smaller than
+640x480. Its price is now measured: the GXM GPU window line gives the last scene's fragment time, the present's
+(`gpu_live.cpp`). Every frame also begins with no clear ("clearing nothing" in `--replay-describe`): its tiles start
+from the background object, which loads the last picture, and hidden-surface removal removes that wherever an opaque
+draw covers the pixel (SDK graphics guide, "background object"), so the load is the game's own choice and stays.
+
+*Pass types.* The census counts them with the renderer's own decisions (`FrameCensusPassTypes`, the report's
+`pass_types`): a draw is masked when its compiled program discards (the fragment key's `certified_alpha` is not
+Always: M17-D20's certificate did not hold), without a fragment program under D4.14 and D4.15, blended when its blend
+reads the target, and opaque otherwise; a flush all is a masked draw followed in its pass by an opaque or blended one.
+On fast_route213, a frame:
+
+| Window | Opaque | Masked | Blended | No fragment program | Flush alls | Sorted |
+|---|---|---|---|---|---|---|
+| heavy 1171-1441 | 0 | 540.5 | 0 | 36.0 | 0 | 0 |
+| garage 1531-1621 | 22.6 | 52.2 | 0 | 4.4 | 2.4 | 0 |
+| gameplay 1681-2941 | 22.0 | 45.8 | 0 | 4.0 | 4.1 | 0 |
+
+The game keeps its alpha test (GREATER 0) on for nearly every draw, blended ones included, so the switches are few and
+reordering draws would remove at most 4 a frame. The title's draws keep their test for a real reason: in frame 1300,
+209 fixed-function draws pass M17-D20's material and vertex checks and fail only on their textures, which hold
+transparent texels (cut-outs), and its 240 NV2A draws are outside the certificate. Nothing here is built.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision

@@ -8,6 +8,7 @@
 #include "gxm/m17/frame_walk.h"
 #include "gxm/m17/geometry_plan.h"
 #include "gxm/m17/program_keys.h"
+#include "gxm/m17/state_shadow.h"
 #include "gxm/m17/texture_layout.h"
 #include "gxm/m17/uniform_plan.h"
 #include "gxm/vertex_keys.h"
@@ -508,6 +509,53 @@ bool outside_clip_volume(const FrameList& frame, const DrawCall& draw, NativeVer
     return outside != 0;
 }
 
+// The pass type of one draw as the GXM renderer issues it (FrameCensusPassTypes).
+enum class PassType { Opaque, Masked, Blended, NoFragment };
+PassType pass_type(const DrawCall& draw, const gxm::m17::FragmentProgramKey& fragment) {
+    if (gxm::m17::fragment_work_unobservable(draw)) return PassType::NoFragment;
+    if (fragment.certified_alpha != CompareFunc::Always) return PassType::Masked;
+    const PipelineState& p = draw.pipeline;
+    const bool reads_target = p.blend_enable && !(p.src == BlendFactor::One && p.dst == BlendFactor::Zero &&
+                                                  p.blend_op == BlendOp::Add);
+    return reads_target ? PassType::Blended : PassType::Opaque;
+}
+
+// Counts the frame's pass types and switches, pass by pass (`draw_pass` gives each draw's pass).
+void count_pass_types(const std::vector<PassType>& types, const std::vector<uint32_t>& draw_pass,
+                      FrameCensusPassTypes& out) {
+    bool after_masked = false, pass_masked = false, pass_blended = false;
+    for (size_t i = 0; i < types.size(); ++i) {
+        if (i > 0 && draw_pass[i] != draw_pass[i - 1]) {
+            out.sorted_flush_all += pass_masked && pass_blended;
+            after_masked = pass_masked = pass_blended = false;
+        }
+        switch (types[i]) {
+        case PassType::NoFragment: ++out.no_fragment; continue;   // neither starts nor ends a switch
+        case PassType::Masked: ++out.masked; pass_masked = true; after_masked = true; continue;
+        case PassType::Opaque: ++out.opaque; break;
+        case PassType::Blended: ++out.blended; pass_blended = true; break;
+        }
+        if (after_masked) ++out.flush_all;
+        after_masked = false;
+    }
+    out.sorted_flush_all += pass_masked && pass_blended;
+}
+
+void add_pass_types(FrameCensusPassTypes& into, const FrameCensusPassTypes& from) {
+    into.opaque += from.opaque;
+    into.masked += from.masked;
+    into.blended += from.blended;
+    into.no_fragment += from.no_fragment;
+    into.flush_all += from.flush_all;
+    into.sorted_flush_all += from.sorted_flush_all;
+}
+
+void json_pass_types(std::ostream& out, const FrameCensusPassTypes& t) {
+    out << "{\"opaque\":" << t.opaque << ",\"masked\":" << t.masked << ",\"blended\":" << t.blended
+        << ",\"no_fragment\":" << t.no_fragment << ",\"flush_all\":" << t.flush_all
+        << ",\"sorted_flush_all\":" << t.sorted_flush_all << '}';
+}
+
 void add_culling(FrameCensusCulling& into, const FrameCensusCulling& from) {
     into.draws += from.draws;
     into.outside += from.outside;
@@ -687,6 +735,16 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     FrameCensusShadingKinds frame_shading{};
     FrameCensusCulling frame_culling;
     NativeVertexFallback lowered;   // reused by every NV2A draw of the frame
+    // Each draw's pass (the i-th Draw command after the n-th BeginPass) and pass type, for the switch count.
+    std::vector<uint32_t> draw_pass;
+    std::vector<PassType> draw_types;
+    {
+        uint32_t pass = 0;
+        for (const Command command : frame.commands()) {
+            if (command == Command::BeginPass) ++pass;
+            if (command == Command::Draw) draw_pass.push_back(pass);
+        }
+    }
     for (const auto& draw : frame.draws()) {
         uint64_t drawn = 0;
         if (!add_shading(frame, draw, frame_shading, drawn)) {
@@ -840,6 +898,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
                 full_nv2a += state.planner.nv2a_constants(*draw.vertex_data, bounded).bytes;
             }
             full_fragment += state.planner.fragment_block(draw_keys.fragment, draw).bytes;
+            draw_types.push_back(pass_type(draw, draw_keys.fragment));
             state.patched.note_draw(draw_index, layout, gxm::blend_key(draw.pipeline), stats.patched);
             ++draw_index;
         }
@@ -887,6 +946,9 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     add_mix(stats.overall_mix, frame_mix);
     add_shading_kinds(stats.shading, frame_shading);
     add_culling(stats.culling, frame_culling);
+    FrameCensusPassTypes frame_pass_types;
+    if (draw_types.size() == draw_pass.size()) count_pass_types(draw_types, draw_pass, frame_pass_types);
+    add_pass_types(stats.pass_types, frame_pass_types);
     for (auto& window : state.windows) {
         if (frame.frame_number() < window.first || frame.frame_number() > window.last) continue;
         ++window.frames; window.draws += frame.draws().size();
@@ -899,6 +961,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         add_reuse(window.reuse, frame_reuse);
         add_shading_kinds(window.shading, frame_shading);
         add_culling(window.culling, frame_culling);
+        add_pass_types(window.pass_types, frame_pass_types);
     }
     if (stats.vertex_pair_model_complete) {
         state.generic_pairs.finish(std::move(generic_frame_pairs));
@@ -1020,11 +1083,13 @@ void FrameCensus::write_json(std::ostream& out) const {
         json_reuse(out, window.reuse);
         out << ",\"shading\":"; json_shading(out, window.shading);
         out << ",\"culling\":"; json_culling(out, window.culling);
+        out << ",\"pass_types\":"; json_pass_types(out, window.pass_types);
         out << '}';
     }
     out << ']';
     out << ",\"shading\":"; json_shading(out, n.shading);
     out << ",\"culling\":"; json_culling(out, n.culling);
+    out << ",\"pass_types\":"; json_pass_types(out, n.pass_types);
     out << ",\"vertex_programs\":[";
     bool first = true;
     for (const auto& entry : s.shaders) {

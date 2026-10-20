@@ -869,3 +869,52 @@ TEST_CASE("RHI census counts the draws wholly outside one clip plane and the ver
     CHECK(report.str().find("\"culling\":{\"draws\":5,\"outside\":3,\"unknown\":0,\"shaded\":18,\"outside_shaded\":12}") !=
           std::string::npos);
 }
+
+// The SDK's GPU checklist: a primitive whose program discards, followed by one that does not (opaque or blended),
+// makes the ISP flush all ("flush all": a stall until the flushed pixels are shaded). The census counts these
+// switches with the renderer's own decisions: a draw discards when its compiled alpha compare (the key's
+// certified_alpha) is not Always and it runs a fragment program (spec M18-D4.14, D4.15).
+TEST_CASE("RHI census counts the pass-type switches from discard to opaque or blended that flush the ISP") {
+    using namespace rhi;
+    FrameList frame;
+    frame.begin_frame(1);
+    frame.begin_pass({}, {});
+    const auto add = [&frame](CompareFunc alpha, bool blend) {
+        DrawCall draw;
+        draw.program.vertex = VertexMode::PreTransformed;
+        draw.program.stages[0] = {StageOp::SelectArg1, StageArg::Diffuse, StageArg::Current,
+                                  StageOp::SelectArg1, StageArg::Diffuse, StageArg::Current};
+        draw.program.alpha_test = alpha;
+        if (blend) {
+            draw.pipeline.blend_enable = true;
+            draw.pipeline.src = BlendFactor::SrcAlpha;
+            draw.pipeline.dst = BlendFactor::OneMinusSrcAlpha;
+        }
+        draw.layout.stride = 16; draw.layout.count = 1;
+        draw.layout.attributes[0] = {AttribSlot::Position, AttribType::Float4, 0};
+        const float vertices[3][4] = {{0, 0, 0.5f, 1}, {0.5f, 0, 0.5f, 1}, {0, 0.5f, 0.5f, 1}};
+        draw.vertices = frame.append(vertices, sizeof vertices);
+        draw.prim = Prim::TriangleList; draw.first = 0; draw.count = 3;
+        frame.draw(draw);
+    };
+    add(CompareFunc::Always, false);    // opaque
+    add(CompareFunc::Greater, false);   // masked
+    add(CompareFunc::Always, false);    // opaque: a flush
+    add(CompareFunc::Greater, false);   // masked
+    add(CompareFunc::Greater, true);    // masked (discard wins over blend)
+    add(CompareFunc::Always, true);     // blended: a flush
+    frame.end_pass(); frame.present();
+    FrameCensus census;
+    std::string err;
+    REQUIRE(census.observe(frame, err));
+    const FrameCensusPassTypes& types = census.stats().pass_types;
+    CHECK(types.opaque == 2);
+    CHECK(types.masked == 3);
+    CHECK(types.blended == 1);
+    CHECK(types.no_fragment == 0);
+    CHECK(types.flush_all == 2);
+    CHECK(types.sorted_flush_all == 1);   // opaque, then masked, then blended: one switch, masked to blended
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"pass_types\":{\"opaque\":2,\"masked\":3,\"blended\":1,\"no_fragment\":0,"
+                            "\"flush_all\":2,\"sorted_flush_all\":1}") != std::string::npos);
+}
