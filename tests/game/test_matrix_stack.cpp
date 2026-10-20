@@ -196,7 +196,7 @@ TEST_CASE("matrix: destroy_stack releases the block and clears its globals, but 
     CHECK(f.at<uint32_t>(mx::kScratchMatrix) == 0u);
 }
 
-TEST_CASE("M19-D4: init_thread_stack lays out a thread's copy of the stack globals as create_stack lays out the game's") {
+TEST_CASE("M19-D4: init_thread_stack lays out a thread's copy of the stack globals as create_stack lays out its own") {
     MatrixFixture f;
     constexpr xmem::GuestAddr kGlobals = 0x00266000, kBlock = 0x00266100;
     mx::init_thread_stack(kGlobals, kBlock, 15);   // rounded up to 16 matrices, as create_stack rounds
@@ -245,4 +245,57 @@ TEST_CASE("M19-D4: the draw thread's matrix stack is its own; the game thread's 
     CHECK(f.at<uint32_t>(MatrixFixture::kCell) == game_cell);
     CHECK(mx::current_matrix() == &f.matrix_at(MatrixFixture::kFirst));
     CHECK(same_bits(f.current(), game_matrix));
+}
+
+TEST_CASE("M19-D4: copy_thread_stack gives the draw thread the game thread's depth, cells and scratch matrix") {
+    MatrixFixture f;
+    f.at<uint32_t>(mx::kStackBlock) = MatrixFixture::kBlock;
+    constexpr xmem::GuestAddr kGlobals = 0x0026E000, kDrawBlock = 0x0026E100;   // in the fixture's spare room
+    mx::init_thread_stack(kGlobals, kDrawBlock, mx::kGameStackDepth);
+    // The game thread one push deep, with its two cells and the scratch matrix all different.
+    f.current() = numbered_matrix();
+    mx::push();
+    mx::Matrix second = numbered_matrix();
+    second.m[3][3] = 7.0f;
+    mx::load(&second);
+    mx::Matrix scratch = numbered_matrix();
+    scratch.m[0][0] = -1.0f;
+    f.matrix_at(MatrixFixture::kBlock) = scratch;
+    REQUIRE(mx::copy_thread_stack(mx::kStackGlobalsBegin, kGlobals, mx::kGameStackDepth));
+    const auto at = [](xmem::GuestAddr original) { return kGlobals + (original - mx::kStackGlobalsBegin); };
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCell)) == kDrawBlock + 0x80 + 0x40);   // the same depth
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCellPointer)) == at(mx::kCurrentCell));
+    CHECK(same_bits(f.matrix_at(kDrawBlock + 0x80), numbered_matrix()));
+    CHECK(same_bits(f.matrix_at(kDrawBlock + 0xC0), second));
+    CHECK(same_bits(f.matrix_at(kDrawBlock), scratch));
+    // The draw thread pops to its copy of the game's first cell; the game thread's stack stays one deep.
+    mx::g_draw_thread_stack_globals = kGlobals;
+    mx::Matrix* popped = nullptr;
+    std::thread draw([&] {
+        xmem::set_thread_tag(xmem::kDrawThreadTag);
+        mx::pop();
+        popped = mx::current_matrix();
+    });
+    draw.join();
+    mx::g_draw_thread_stack_globals = 0;
+    CHECK(popped == &f.matrix_at(kDrawBlock + 0x80));
+    CHECK(f.at<uint32_t>(MatrixFixture::kCell) == MatrixFixture::kFirst + 0x40);
+}
+
+TEST_CASE("M19-D4: copy_thread_stack refuses a swapped stack and one deeper than the copy, and copies nothing") {
+    MatrixFixture f;
+    f.at<uint32_t>(mx::kStackBlock) = MatrixFixture::kBlock;
+    constexpr xmem::GuestAddr kGlobals = 0x0026E000, kDrawBlock = 0x0026E100;
+    mx::init_thread_stack(kGlobals, kDrawBlock, 1);   // two matrices: depth 0 and 1
+    const auto at = [](xmem::GuestAddr original) { return kGlobals + (original - mx::kStackGlobalsBegin); };
+    mx::push();
+    mx::push();   // depth 2
+    CHECK_FALSE(mx::copy_thread_stack(mx::kStackGlobalsBegin, kGlobals, 1));
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCell)) == kDrawBlock + 0x80);
+    mx::pop();
+    mx::pop();
+    // The cell pointer names another stack's cell (a stack swapped in, as restore_stack does): refused.
+    f.at<uint32_t>(mx::kCurrentCellPointer) = 0x0026E800;
+    CHECK_FALSE(mx::copy_thread_stack(mx::kStackGlobalsBegin, kGlobals, 1));
+    CHECK(f.at<uint32_t>(at(mx::kCurrentCell)) == kDrawBlock + 0x80);
 }

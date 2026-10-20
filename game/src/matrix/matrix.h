@@ -53,10 +53,10 @@ constexpr xmem::GuestAddr kSavedStack = 0x00264BF8;
 
 // Spec M19-D4: the stack's globals, 0x00264BF8..0x00264C13 (the saved-stack record, the current-cell pointer, the
 // scratch matrix, the block and the current cell), exist once per thread while the overlapped draw thread runs. That
-// thread (xmem::thread_tag() == xmem::kDrawThreadTag) reaches a copy of them at g_draw_thread_stack_globals, laid out by
-// init_thread_stack over a block of its own; every other thread reaches the originals. Every function that references
-// these addresses is a decompiled row of this library (the 40 MMATRIX functions; the translation's references checked
-// 2026-10-20), so routing their accesses through stack_global covers them all.
+// thread (xmem::thread_tag() == xmem::kDrawThreadTag) reaches a copy of them at g_draw_thread_stack_globals, laid out
+// by init_thread_stack over a block of its own; every other thread reaches the originals. Every function that
+// references these addresses is a decompiled row of this library (the 40 MMATRIX functions; the translation's
+// references checked 2026-10-20), so routing their accesses through stack_global covers them all.
 constexpr xmem::GuestAddr kStackGlobalsBegin = kSavedStack;   // 0x00264BF8
 constexpr xmem::GuestAddr kStackGlobalsEnd = 0x00264C14;
 constexpr uint32_t kStackGlobalsBytes = kStackGlobalsEnd - kStackGlobalsBegin;
@@ -83,6 +83,11 @@ inline Matrix& current() {
 // originals: the scratch matrix first, a spare one, then the stack's matrices, all identity, the current cell at the
 // first of them, the current-cell pointer at the copy's own cell, and a zeroed saved-stack record.
 void init_thread_stack(xmem::GuestAddr globals, xmem::GuestAddr block, uint32_t depth);
+// Spec M19-D4 (the D2 amendment): makes the stack whose globals are at `to` (laid out by init_thread_stack, `to_depth`
+// deep) what the stack at `from` is now: the same depth, the matrices from the first cell to the current one, and the
+// scratch matrix. False, copying nothing, when `from`'s cell pointer names another stack's cell (a stack swapped in by
+// restore_stack) or `from` is deeper than `to` can hold.
+bool copy_thread_stack(xmem::GuestAddr from, xmem::GuestAddr to, uint32_t to_depth);
 
 // --- The stack (Task 7) ---
 void load_identity();                              // 0x001BA8A0, cdecl: current = identity

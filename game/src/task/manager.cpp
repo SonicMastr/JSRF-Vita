@@ -17,7 +17,13 @@ GuestAddr& dword_at(const TaskManager* self, uint32_t offset, int32_t index) {
 constexpr uint32_t kTasksOffset = 0x98;
 constexpr uint32_t kValuesOffset = 0x7868;
 
+RunListHook g_run_list_hook = nullptr;
+
 }  // namespace
+
+void set_run_list_hook(RunListHook hook) {
+    g_run_list_hook = hook;
+}
 
 // MOV [ECX + EDX*4 + 0x7868],EAX with EAX = value, which stays in EAX.
 uint32_t set_value(TaskManager* self, int32_t index, uint32_t value) {
@@ -29,6 +35,7 @@ uint32_t set_value(TaskManager* self, int32_t index, uint32_t value) {
 // ECX the list's last_link field: task->run_link = *ECX; **ECX = task (ECX read again); *ECX = &task->run_next;
 // task->run_next = 0; task->run_list_last = ECX.
 void schedule(TaskManager* self, Task* task) {
+    if (g_run_list_hook) g_run_list_hook();   // spec M19-D4
     const uint32_t flags = task->flags;
     if ((flags & kFlagNotScheduled) != 0) {
         task->run_next = GuestPtr<Task>();
@@ -48,6 +55,7 @@ void schedule(TaskManager* self, Task* task) {
 // last task) the list's last_link, becomes run_link. Each field is read again after the first store, as the original
 // does. ECX (the manager) is overwritten before use.
 void unschedule(TaskManager* /*self*/, Task* task) {
+    if (g_run_list_hook) g_run_list_hook();   // spec M19-D4
     if (task->run_list_last == 0) return;
     global<GuestAddr>(task->run_link) = task->run_next.address();
     if (task->run_next) {

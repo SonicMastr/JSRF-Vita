@@ -163,4 +163,24 @@ void init_thread_stack(xmem::GuestAddr globals, xmem::GuestAddr block, uint32_t 
     *xmem::host<xmem::GuestAddr>(at(kCurrentCellPointer)) = at(kCurrentCell);
 }
 
+bool copy_thread_stack(xmem::GuestAddr from, xmem::GuestAddr to, uint32_t to_depth) {
+    const auto at = [](xmem::GuestAddr globals, xmem::GuestAddr original) {
+        return globals + (original - kStackGlobalsBegin);
+    };
+    const auto word = [](xmem::GuestAddr address) -> xmem::GuestAddr& { return *xmem::host<xmem::GuestAddr>(address); };
+    if (word(at(from, kCurrentCellPointer)) != at(from, kCurrentCell)) return false;
+    const xmem::GuestAddr from_first = word(at(from, kStackBlock)) + 2 * sizeof(Matrix);
+    const xmem::GuestAddr from_cell = word(at(from, kCurrentCell));
+    if (from_cell < from_first || (from_cell - from_first) % sizeof(Matrix) != 0) return false;
+    const uint32_t depth = (from_cell - from_first) / sizeof(Matrix);
+    if (depth >= ((to_depth + 1) & ~1u)) return false;   // init_thread_stack's matrix count
+    const xmem::GuestAddr to_first = word(at(to, kStackBlock)) + 2 * sizeof(Matrix);
+    std::memcpy(xmem::host<Matrix>(to_first), xmem::host<const Matrix>(from_first), (depth + 1) * sizeof(Matrix));
+    const xmem::GuestAddr from_scratch = word(at(from, kScratchMatrix));
+    const xmem::GuestAddr to_scratch = word(at(to, kScratchMatrix));
+    std::memcpy(xmem::host<Matrix>(to_scratch), xmem::host<const Matrix>(from_scratch), sizeof(Matrix));
+    word(at(to, kCurrentCell)) = to_first + depth * sizeof(Matrix);
+    return true;
+}
+
 }  // namespace game::matrix

@@ -175,6 +175,11 @@ void schedule(TaskManager* self, Task* task);
 // 0x00012840, thiscall (RET 4; `this` is not read): takes the task off its run list, if it is on one. Its own links are
 // left as they were.
 void unschedule(TaskManager* self, Task* task);
+// Spec M19-D4: a host function schedule and unschedule call first, when set (null by default, as the original). The
+// overlapped draw thread walks the run lists, so the host joins it before the update changes them: a task scheduled
+// while the draw walks the list may not have the fields its draw reads yet. Set before guest threads start.
+using RunListHook = void (*)();
+void set_run_list_hook(RunListHook hook);
 // 0x00012870, thiscall (RET 8): tasks[id] = task, for 0 <= id < 0x1DF4.
 void register_task(TaskManager* self, int32_t id, Task* task);
 // 0x00012890, thiscall (RET 4): tasks[id] = 0 for id >= 0, with no upper bound.

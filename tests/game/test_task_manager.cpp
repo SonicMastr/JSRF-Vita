@@ -403,3 +403,24 @@ TEST_CASE("task radix pass: passes at 0, 8, 16 and 24 sort the list by key, desc
     CHECK(f.next_of(expected.back()) == 0u);
     CHECK(f.manager().sort_last_link == expected.back() + 0x40);
 }
+
+namespace {
+int g_run_list_hooks = 0;
+void count_run_list_hook() { ++g_run_list_hooks; }
+}  // namespace
+
+TEST_CASE("M19-D4: with a run-list hook set, schedule and unschedule call it first, every time") {
+    TaskFixture f;
+    g_run_list_hooks = 0;
+    task::set_run_list_hook(&count_run_list_hook);
+    schedule_tasks(f, {1, 2});
+    CHECK(g_run_list_hooks == 2);
+    task::unschedule(&f.manager(), f.task(1));
+    CHECK(g_run_list_hooks == 3);
+    task::unschedule(&f.manager(), f.task(3));   // on no list: the hook still runs, before the check
+    CHECK(g_run_list_hooks == 4);
+    task::set_run_list_hook(nullptr);
+    schedule_tasks(f, {3});
+    CHECK(g_run_list_hooks == 4);
+    CHECK(f.run_list(1) == std::vector<xmem::GuestAddr>{TaskFixture::address(2), TaskFixture::address(3)});
+}
