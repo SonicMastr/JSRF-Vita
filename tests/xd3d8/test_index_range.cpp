@@ -60,3 +60,40 @@ TEST_CASE("M18-D4.1: the index scan sees an extreme in each lane, each block and
         }
     }
 }
+
+namespace {
+// Lanes that record every prefetch address: the head prefetch's choice of lines, on any host.
+struct RecordingLanes : PortableIndexLanes {
+    static std::vector<uintptr_t>& hinted() {
+        static std::vector<uintptr_t> addresses;
+        return addresses;
+    }
+    static void prefetch(uintptr_t address) { hinted().push_back(address); }
+};
+}  // namespace
+
+TEST_CASE("M18: the head prefetch hints each 32-byte line of the first 256 index bytes, from the line holding the first") {
+    using xd3d8::detail::prefetch_index_head_blocks;
+    // A list starting 6 bytes into a line (the guest's index pointers are only 2-byte aligned): its first line is the
+    // one at base - 6, and the last hinted line is the one holding byte 255 of the list.
+    alignas(32) static uint16_t storage[400];
+    const uint16_t* list = storage + 3;
+    const uintptr_t line0 = reinterpret_cast<uintptr_t>(storage);
+    struct Case {
+        uint32_t n;
+        std::vector<uintptr_t> lines;
+    };
+    const Case cases[] = {
+        {1, {line0}},                                   // bytes 6-7: one line
+        {13, {line0}},                                  // bytes 6-31
+        {14, {line0, line0 + 32}},                      // bytes 6-33: into the second line
+        {300, {line0, line0 + 32, line0 + 64, line0 + 96, line0 + 128, line0 + 160, line0 + 192, line0 + 224,
+               line0 + 256}},                           // capped at the first 256 bytes: bytes 6-261
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.n);
+        RecordingLanes::hinted().clear();
+        prefetch_index_head_blocks<RecordingLanes>(list, c.n);
+        CHECK(RecordingLanes::hinted() == c.lines);
+    }
+}

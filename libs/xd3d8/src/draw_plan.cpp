@@ -141,6 +141,8 @@ bool pass_without_depth(const Device& d) {
 }  // namespace
 
 bool plan_draw(Device& d, const DrawRequest& r) {
+    // First, so that prepare()'s work hides the index list's cache miss (index_range.h, prefetch_index_head).
+    if (r.indices != nullptr && r.index_count != 0) prefetch_index_head(r.indices, r.index_count);
     DrawSetup s;
     if (!prepare(d, r.primitive, s)) return false;
     const bool indexed = r.indices != nullptr;

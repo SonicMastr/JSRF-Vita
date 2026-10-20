@@ -117,6 +117,33 @@ struct NeonIndexLanes {
 };
 #endif
 
+// The A9's L1 data-cache line: 32 bytes (Cortex-A9 TRM, "Level 1 memory system").
+constexpr size_t kCacheLineBytes = 32;
+
+// Hints the lines of the first kIndexPrefetchBytes of a draw's index list (n > 0), from the line holding its first
+// byte. index_range_blocks prefetches 256 bytes ahead of each step but nothing ahead of its first load, and the game
+// wrote its index buffers long before, so that load missed on almost every draw: 68% of plan_draw's samples on the
+// device sat on the instruction after it (the w3 heavy Razor capture, 2026-10-19). The front calls this before its
+// other per-draw work (the snapshot, the pipeline and pixel keys), which then hides the miss.
+template <typename Lanes>
+void prefetch_index_head_blocks(const uint16_t* indices, uint32_t n) {
+    const uintptr_t start = reinterpret_cast<uintptr_t>(indices);
+    const size_t list_bytes = size_t(n) * 2;
+    const uintptr_t end = start + (list_bytes < kIndexPrefetchBytes ? list_bytes : kIndexPrefetchBytes);
+    for (uintptr_t line = start & ~uintptr_t(kCacheLineBytes - 1); line < end; line += kCacheLineBytes)
+        Lanes::prefetch(line);
+}
+
+// The head prefetch on ARMv7; nothing elsewhere (the desktops' hardware prefetchers already stream the indices).
+inline void prefetch_index_head(const uint16_t* indices, uint32_t n) {
+#if defined(JSRF_XD3D8_NEON_INDEX_RANGE)
+    prefetch_index_head_blocks<NeonIndexLanes>(indices, n);
+#else
+    (void)indices;
+    (void)n;
+#endif
+}
+
 // The smallest and largest of `n` indices (n > 0): the NEON block scan on ARMv7, a plain loop elsewhere (the desktops'
 // hardware prefetchers already stream the indices).
 inline void index_range(const uint16_t* indices, uint32_t n, uint16_t& lo, uint16_t& hi) {
