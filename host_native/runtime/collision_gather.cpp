@@ -238,58 +238,71 @@ bool overlap(Cpu& c, uint32_t box, uint32_t query, bool register_result) {
 // the frame. Every original scratch write stays, including those for triangles the mask or the box reject.
 template <bool TrackWrites>
 void packed_triangles(Cpu& c) {
+    // The guest base in a register: through write_word and load32 GCC reloaded it after every store (it is a global a
+    // guest store might change, as far as it knows), a dependent load in front of each access of this loop, the
+    // gather's hottest code in the p15 heavy Razor capture (2026-10-20). Loads go through it either way; untracked
+    // stores too, while a tracked store still goes through write_word, which calls the hook first. Same addresses,
+    // same order.
+    const game::recomp::DirectMemory mem;
+    const auto load = [&mem](uint32_t address) { return mem.load32(address); };
+    const auto store = [&mem](uint32_t address, uint32_t value) {
+        if constexpr (TrackWrites)
+            write_word<true>(address, value);
+        else
+            mem.store32(address, value);
+    };
     const uint32_t frame = c.esp, object = c.esi, query = c.edi;
     const uint32_t leaf = c.ebx;
     // 0x0001654C..0x00016557: even an empty leaf sets the triangle counter.
-    write_word<TrackWrites>(frame + 0x2C, 0);
-    for (uint32_t index = 0; index < load32(leaf + 0x64); ++index) {
-        const uint32_t triangle = load32(leaf + 0x60) + index * 8;
-        const uint32_t flags = load32(triangle + 4);
-        write_word<TrackWrites>(frame + 0x38, triangle);   // 0x0001656D: before the mask test
-        if (flags & load32(query) & 0xFFFF) {
-            const uint32_t packed = load32(triangle);
+    store(frame + 0x2C, 0);
+    for (uint32_t index = 0; index < load(leaf + 0x64); ++index) {
+        const uint32_t triangle = load(leaf + 0x60) + index * 8;
+        const uint32_t flags = load(triangle + 4);
+        store(frame + 0x38, triangle);   // 0x0001656D: before the mask test
+        if (flags & load(query) & 0xFFFF) {
+            const uint32_t packed = load(triangle);
             const uint32_t indices[3] = {packed & 0x3FF, (packed >> 10) & 0x3FF, (packed >> 20) & 0x3FF};
             // 0x00016587..0x000165EB, in the original's order (not the packed word's). Frame +0x48 is never written:
             // a selector of 3 would read it, which qualified() excludes.
-            write_word<TrackWrites>(frame + 0x3C, indices[0]);
-            write_word<TrackWrites>(frame + 0x44, indices[2]);
-            write_word<TrackWrites>(frame + 0x50, (flags >> 20) & 3);
-            write_word<TrackWrites>(frame + 0x54, (flags >> 22) & 3);
-            write_word<TrackWrites>(frame + 0x5C, (flags >> 26) & 3);
-            write_word<TrackWrites>(frame + 0x58, (flags >> 24) & 3);
-            write_word<TrackWrites>(frame + 0x40, indices[1]);
-            const uint32_t result = load32(object + 0x48) + load32(object + 0x38) * kTriangleRecordBytes;
+            store(frame + 0x3C, indices[0]);
+            store(frame + 0x44, indices[2]);
+            store(frame + 0x50, (flags >> 20) & 3);
+            store(frame + 0x54, (flags >> 22) & 3);
+            store(frame + 0x5C, (flags >> 26) & 3);
+            store(frame + 0x58, (flags >> 24) & 3);
+            store(frame + 0x40, indices[1]);
+            const uint32_t result = load(object + 0x48) + load(object + 0x38) * kTriangleRecordBytes;
             const uint32_t box = result + 0x2C;
             // The triangle's bounding box from the selected vertices. Five coordinates are copied as bits; the sixth
             // makes a real FLD/FSTP round trip through the frame (0x00016673..0x00016681), with its x87 flags. The
             // vertex buffer's address (+0x10A8) is reloaded for every coordinate, as the original does.
             for (unsigned i = 0; i < 5; ++i) {
                 const uint32_t vertex = indices[(flags >> kBoxSelectorShifts[i]) & 3];
-                write_word<TrackWrites>(
+                store(
                     box + i * 4,
-                    load32(load32(object + 0x10A8) + vertex * kVertexBytes + kBoxVertexCoordinates[i]));
+                    load(load(object + 0x10A8) + vertex * kVertexBytes + kBoxVertexCoordinates[i]));
             }
             const uint32_t last_vertex = indices[(flags >> kBoxSelectorShifts[5]) & 3];
             const double last = game::recomp::x87_f32(
-                c, load32(load32(object + 0x10A8) + last_vertex * kVertexBytes + kBoxVertexCoordinates[5]));
+                c, load(load(object + 0x10A8) + last_vertex * kVertexBytes + kBoxVertexCoordinates[5]));
             game::recomp::x87_store_f32(c, frame + 0x20, last);
-            write_word<TrackWrites>(box + 20, load32(frame + 0x20));
+            store(box + 20, load(frame + 0x20));
             if (overlap(c, box, query, false)) {
-                if (!load32(query + 0x20)) write_word<TrackWrites>(query + 0x20, result);   // the query's first
+                if (!load(query + 0x20)) store(query + 0x20, result);   // the query's first
                 // 0x00016700..0x0001677F: the nine coordinates as bits, in vertex order.
                 for (unsigned v = 0; v < 3; ++v)
                     for (unsigned axis = 0; axis < 3; ++axis)
-                        write_word<TrackWrites>(
+                        store(
                             result + v * 12 + axis * 4,
-                            load32(load32(object + 0x10A8) + indices[v] * kVertexBytes + axis * 4));
-                write_word<TrackWrites>(result + 0x24, load32(triangle + 4) & 0xFFFF);   // the mask
-                write_word<TrackWrites>(result + 0x28, load32(triangle + 4) >> 28);      // the material
-                write_word<TrackWrites>(result + 0x44, 0);
-                write_word<TrackWrites>(query + 0x24, load32(query + 0x24) + 1);
-                write_word<TrackWrites>(object + 0x38, load32(object + 0x38) + 1);
+                            load(load(object + 0x10A8) + indices[v] * kVertexBytes + axis * 4));
+                store(result + 0x24, load(triangle + 4) & 0xFFFF);   // the mask
+                store(result + 0x28, load(triangle + 4) >> 28);      // the material
+                store(result + 0x44, 0);
+                store(query + 0x24, load(query + 0x24) + 1);
+                store(object + 0x38, load(object + 0x38) + 1);
             }
         }
-        write_word<TrackWrites>(frame + 0x2C, index + 1);   // 0x000167BA, rejected triangles included
+        store(frame + 0x2C, index + 1);   // 0x000167BA, rejected triangles included
     }
     // 0x000167A8..0x000167AC reload EBX on each mask-qualified triangle and otherwise leave it: the leaf either way.
     c.ebx = leaf;
