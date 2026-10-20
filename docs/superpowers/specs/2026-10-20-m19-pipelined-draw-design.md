@@ -111,7 +111,22 @@ and `--draw-conflicts <file>`:
   the override row);
 - the trace runs over fast_route213's title window and `dogenzaka_stage`.
 
-Each conflict gets one of these treatments; this table lists those known before the trace (facts note §4):
+Each conflict gets one of these treatments. The table lists those the word-level trace of 2026-10-17 found (facts note
+§4; its report, `m18-coupling.md`, sections 5-9 and 13, outside the repository), with the treatment each gets. That
+report's verdict for M18 was "no full pipelining": no snapshot of the draw's inputs is possible on the Vita (the
+translated draw reads absolute guest addresses through one base, and there is no user-mode copy-on-write), and the gain
+is bounded by the draw alone. M19 accepts both, as MH3 does. The overlapped draw reads live state the next update is
+rewriting: object poses, particles and trails a step newer or torn. Only the hazards that corrupt shared scratch or
+reach freed memory are separated.
+
+Two of the WAW rows below need code before stage 3:
+- **`0x00231D40..0x002322E0`**, the output of `matrix::transform_points 0x001BABA0`, is an immediate in 17 functions on
+  both sides (`0x00014370`, `0x00015D90`, `0x00016040`, `0x0003A920`-`0x0003B790`, `0x000A6DC0`, `0x000BFF60`,
+  `0x000CFCE0`, `0x000D27F0`, `0x000E45D0`, `0x000EB870`, `0x000EDC30`).
+- **`0x00264BB4`**, the math library's x87 round-trip global, is stored and reloaded inside 17 translated functions.
+
+The draw side's users of each (the trace names them) are decompiled or overridden to use a per-thread copy; the update
+side keeps the original addresses.
 
 | Conflict | Treatment |
 |---|---|
