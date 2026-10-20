@@ -228,3 +228,19 @@ TEST_CASE("native: jsrf-native with the recorder thread matches the hybrid host'
     // inline run's whatever the thread's timing.
     compare_hosts(xbe, native, L"", "thread", L" --d3d-recorder thread");
 }
+
+TEST_CASE("draw thread: jsrf-native with --draw-thread serial matches the hybrid host's --recompiled all run (M19-D3)") {
+    // Stage 1's pass rule: the draw jobs run on a worker that impersonates the game thread while it waits, so the
+    // output is the inline draw's, frame for frame, with every decompiled function on.
+    const std::string xbe = xbe_from_env();
+    if (xbe.empty()) {
+        MESSAGE("JSRF_XBE not set; skipping");
+        return;
+    }
+    const fs::path native = native_exe();
+    if (native.empty() || !fs::exists(native)) {
+        MESSAGE("no jsrf-native.exe (set JSRF_NATIVE_EXE, or build an x64 preset with -Xbe); skipping");
+        return;
+    }
+    compare_hosts(xbe, native, L"", "draw_thread_serial", L" --draw-thread serial");
+}

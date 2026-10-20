@@ -408,6 +408,10 @@ if(JSRF_BUILD_HOST)
   # route, dogenzaka_stage.txt, about 900 s of it on a busy machine); the recorder thread's runs (spec M18-D9) add a
   # few minutes.
   set_tests_properties(integration_native PROPERTIES TIMEOUT 4200 RESOURCE_LOCK jsrf_boot)
+  # Spec M19-D3, stage 1: jsrf-native with --draw-thread serial against the hybrid host's --recompiled all run on
+  # new_game.txt, frame for frame. A warm-up boot and two deterministic runs of 60 virtual seconds: 125 + 2 x 275.
+  add_test(NAME integration_draw_thread COMMAND jsrf_integration_tests "--test-case=draw thread:*")
+  set_tests_properties(integration_draw_thread PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)
