@@ -1162,6 +1162,14 @@ colour mask and alpha test), so their programs may discard and still run. The ru
 reach the volumes needs a certificate that every vertex alpha passes the test against its reference, worth building
 only once a measurement shows the volumes' share of the garage's fragment time.
 
+*The volumes' share (2026-10-20, a measurement-only build of 4fd1e2cc that skips every stencil volume draw, never
+committed, against w6, GPU live metrics on fast_route213):* the garage's GPU active time 10.45 against 14.67 ms a frame
+(fragment jobs 28.69 against 45.61 ms summed over the cores; 2.76M shaded pixels), so the volumes are about 29% of its
+GPU time. But the garage's rate moved only from 57.88 to 58.46 fps: 90 of its 91 frames are display-bound with or
+without them (submit to fragment 9.8 against 14.9 ms, under the 16.7 ms frame), and the shortfall is one long frame
+in the window, not GPU throughput. The certificate is not built: it would not make the garage faster. Gameplay's
+volumes cost the same share (active 9.86 against 12.14 ms) and it is at 59.94 fps either way.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision
