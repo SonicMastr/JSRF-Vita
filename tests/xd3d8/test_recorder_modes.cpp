@@ -463,6 +463,29 @@ TEST_CASE("M18-D4.1: an entry from another thread counts one foreign entry; the 
     CHECK(foreign_entries() == before + 1);
 }
 
+TEST_CASE("M19-D2: a thread the front is handed to enters without a foreign entry, until the front is given back") {
+    // jsrf-native's serial draw thread runs the game thread's draw job on a worker while the game thread waits: the
+    // worker takes the front for the job and restores it after.
+    D3dFixture f;
+    create_jsrf_device();
+    uintptr_t low = 0, high = 0;
+    if (!xplat_thread_host_stack_range(&low, &high)) {
+        MESSAGE("this platform cannot tell a thread's host stack: no entry check");
+        return;
+    }
+    const uint64_t before = foreign_entries();
+    std::thread worker([] {
+        const FrontOwner owner = take_front();
+        D3DDevice_SetShaderConstantMode(0);   // the front now: not counted
+        restore_front(owner);
+        D3DDevice_SetShaderConstantMode(0);   // given back: counted
+    });
+    worker.join();
+    CHECK(foreign_entries() == before + 1);
+    D3DDevice_SetShaderConstantMode(0);   // the creator is the front again: not counted
+    CHECK(foreign_entries() == before + 1);
+}
+
 TEST_CASE("M18-D4.6: in thread mode the recorder is boosted around the FrameQueue's calls and the front's waits") {
     ModeScope scope(RecorderMode::Thread, 1u << 20);
     D3dFixture f;

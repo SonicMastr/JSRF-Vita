@@ -102,6 +102,17 @@ void log_recorder_lines();
 // Spec M18-D4.1: xd3d8 entries made on a thread other than the one that called CreateDevice (BlockUntilVerticalBlank and
 // the raster status excepted), which must stay 0: front state has no lock. Any thread.
 uint64_t foreign_entries();
+// Spec M19-D2 (jsrf-native's serial draw thread): the front's owner, and its handoff to the host thread that runs a
+// draw job while the owner waits in host code. take_front makes the calling thread the front (its host stack range and
+// thread id) and returns the owner before it; restore_front gives the front back. Only the owner, or the thread it
+// handed the front to, calls them, and never while the other is inside an entry.
+struct FrontOwner {
+    uintptr_t stack_low = 0, stack_high = 0;
+    uint64_t thread_id = 0;
+    bool known = false;
+};
+FrontOwner take_front();
+void restore_front(const FrontOwner& owner);
 // Spec M18-D1 (--d3d-discard, a measurement mode refused with --deterministic, --probe-frames and --record-frames): with
 // it on, xd3d8 records no draw and no texture. Every draw entry returns right after its counters (DrawCounters, the
 // "d3d: first ..." lines), End records nothing, and CreateTexture creates no rhi texture, so nothing is ever uploaded;

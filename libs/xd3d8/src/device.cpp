@@ -58,6 +58,32 @@ bool on_front_thread() {
            g_front_thread_id.load(std::memory_order_relaxed) == xplat_thread_current_id();
 }
 
+}  // namespace detail
+
+FrontOwner take_front() {
+    FrontOwner previous;
+    previous.stack_low = detail::g_front_stack_low;
+    previous.stack_high = detail::g_front_stack_high;
+    previous.thread_id = detail::g_front_thread_id.load(std::memory_order_relaxed);
+    previous.known = detail::g_front_known.load(std::memory_order_acquire);
+    uintptr_t low = 0, high = 0;
+    if (xplat_thread_host_stack_range(&low, &high)) {
+        detail::g_front_stack_low = low;
+        detail::g_front_stack_high = high;
+    }
+    detail::g_front_thread_id.store(xplat_thread_current_id(), std::memory_order_relaxed);
+    return previous;
+}
+
+void restore_front(const FrontOwner& owner) {
+    detail::g_front_stack_low = owner.stack_low;
+    detail::g_front_stack_high = owner.stack_high;
+    detail::g_front_thread_id.store(owner.thread_id, std::memory_order_relaxed);
+    detail::g_front_known.store(owner.known, std::memory_order_release);
+}
+
+namespace detail {
+
 void note_foreign_entry() {
     if (g_foreign_entries.fetch_add(1, std::memory_order_relaxed) == 0)
         xkrnl::warn_once("xd3d8 entry check", 0,
