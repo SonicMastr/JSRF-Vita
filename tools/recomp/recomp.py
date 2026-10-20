@@ -37,7 +37,7 @@ from image import Function, Image, Program   # noqa: E402
 # (tools/recomp/format.cmake, from game/CMakeLists.txt): an older translation still compiles, but can lack what the
 # runtime now relies on, such as the loop barriers of spec M16-D9, without which a call-free spin never ends. Raise
 # it with any change to what the translator writes for the XBE. format.cmake reads this line, so keep its shape.
-TRANSLATION_FORMAT = 8
+TRANSLATION_FORMAT = 9
 
 HEADER = """{banner}
 #pragma once
@@ -332,6 +332,17 @@ class Translation:
         return out
 
 
+# Spec M19-D4 (the D2 amendment): addresses inside game functions that are entries of their own, so that the host can
+# override the code from there on. Code that falls or jumps into an entry tail-calls it through its slot (spec M13-D7),
+# so without an override the split translation runs the same instructions in the same order. Each is an instruction
+# boundary that no later code of its function jumps back over (disassembly, 2026-10-20).
+SPLIT_ENTRIES = {
+    0x00013B24: "the turn 0x00013A80 after UPD (CALL 0x000123E0 at 0x00013B1F): MID, DRAW, POST, Present, pacing",
+    0x00013F1C: "the turn's Present decision: CMP [ESI+0x74],EBX; POP EDI; JNE 0x00013F5C; CALL [wrapper+0xB8]",
+    0x00013F5C: "the turn's end: game+0x87E0 and +0x87E4 incremented; POP ESI; POP EBP; POP EBX; RET",
+}
+
+
 def secondary_entries(program):
     """Targets of calls and jumps that land inside a function rather than at its entry (calls.csv's `inside` rows):
     each becomes a function of its own (spec M13-D7)."""
@@ -437,7 +448,7 @@ def main(argv):
         program = Program(symbols)
         program.symbols_dir = symbols
         functions = {a for a, fn in program.functions.items() if fn.origin in origins}
-        functions |= secondary_entries(program)
+        functions |= secondary_entries(program) | set(SPLIT_ENTRIES)
         if only:
             functions &= only
     hot = frozenset()

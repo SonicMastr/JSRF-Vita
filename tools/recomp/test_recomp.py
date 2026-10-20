@@ -287,6 +287,28 @@ class Translation(unittest.TestCase):
         self.assertEqual(self.t.entry_flags_of(0x00011E80), 1)   # less_than_5 jumps into it
         self.assertEqual(self.t.entry_flags_of(0x00012300), 1)   # tail_st0 jumps into it
 
+    def test_a_split_entry_inside_a_function_is_tail_called_through_its_slot(self):
+        # Spec M19-D4 (the D2 amendment): recomp.SPLIT_ENTRIES adds addresses inside game functions to the translated
+        # set. The function's flow stops where it falls into one and tail-calls it, through its slot on a native build;
+        # the split entry's translation runs on to the function's RET. Here the split is at 0x11004 (mov eax, ebx).
+        fixtures = [{"name": "head_tail", "address": 0x11000, "code": "53 33DB 43 8BC3 5B C3",
+                     "asm": ["push ebx", "xor ebx, ebx", "inc ebx", "mov eax, ebx", "pop ebx", "ret"]}]
+        with FixtureFile(fixtures) as path:
+            image, program, functions = fx.load(path)
+            t = recomp.Translation(image, program, functions | {0x11004})
+            t.build_flows()
+            t.summarise_x87()
+            bodies = t.emit_all()
+        head, tail = bodies[0x11000], bodies[0x11004]
+        self.assertIn("JSRF_RC_TAIL(0x00011004u, f_00011004)", head)
+        self.assertNotIn("// 00011004:", head)
+        self.assertIn("// 00011006: pop ebx", tail)
+        self.assertEqual(t.ret_bytes_of(0x11004), 0)
+
+    def test_the_split_list_names_the_turn_functions_tail_present_decision_and_end(self):
+        # Spec M19-D4: 0x00013A80's render tail, its Present decision and its end (disassembly, 2026-10-20).
+        self.assertEqual(sorted(recomp.SPLIT_ENTRIES), [0x00013B24, 0x00013F1C, 0x00013F5C])
+
     def test_a_call_of_ftol_is_inlined_with_its_return_address_and_frame(self):
         text = body(self.bodies, 0x00011D00)
         self.assertIn("crt_ftol(x0, esp, 0x00011D0Bu, ebp, c.x87_control, eax, ecx, edx);", text)
