@@ -172,6 +172,7 @@ const char* const kUsage =
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
+    "            [--draw-thread off|serial (jsrf-native only; spec M19: the draw phase on a worker, serialized)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -452,6 +453,16 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             o.game_cpu = int(cpu);
             game_cpu_given = true;
             continue;
+        }
+        if (a == "--draw-thread") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "off" || value == "serial") {
+                o.draw_thread = value == "serial" ? DrawThread::Serial : DrawThread::Off;
+                continue;
+            }
+            err = value == "overlap" ? "--draw-thread overlap is not built yet (spec M19 stage 3)"
+                                     : "--draw-thread needs off, serial or overlap";
+            return std::nullopt;
         }
         if (a == "--d3d-resident") {
             const std::string value = i + 1 < argc ? argv[++i] : "";

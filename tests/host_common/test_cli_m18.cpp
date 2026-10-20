@@ -475,3 +475,31 @@ TEST_CASE("M18-D4.13: --gxm-resident-mirror=off and --gxm-gpu-live come from jsr
     CHECK_FALSE(parse({"jsrf", "--options", bare.path.string()}, true, err));
     CHECK(err.find("--gxm-resident-mirror needs =on or =off") != std::string::npos);
 }
+
+TEST_CASE("M19-D1: --draw-thread takes off or serial; overlap is not built yet; anything else is refused") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Off);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "serial"}, false, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Serial);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "off"}, true, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Off);
+    // Serial is exact (the worker impersonates the game thread), so it is allowed with --deterministic.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--draw-thread", "serial"}, false, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Serial);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap"}, true, err));
+    CHECK(err == "--draw-thread overlap is not built yet (spec M19 stage 3)");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "on"}, false, err));
+    CHECK(err == "--draw-thread needs off, serial or overlap");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread"}, false, err));
+    CHECK(err == "--draw-thread needs off, serial or overlap");
+    // From the Vita's options file too.
+    const ConfigFile cfg("--xbe d.xbe\n--draw-thread serial\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE(o);
+    CHECK(o->draw_thread == host::DrawThread::Serial);
+}

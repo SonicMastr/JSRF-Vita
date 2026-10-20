@@ -13,6 +13,7 @@
 #include <attachment_install.h>
 #include <task_walk_install.h>
 #include <billboard_group_install.h>
+#include <draw_thread.h>
 #include <overrides.h>
 #include <rhi/rhi.h>
 #include <rhi/frame_census.h>
@@ -90,6 +91,13 @@ constexpr uint32_t kExpectedVersion = 1;            // certificate version, spec
 std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, lives until process exit
 
 // Ends the process with `code` after logging `line`. Guest threads may still be running, so nothing is torn down.
+// Spec M19: the serial draw thread. A job's worker takes the D3D front for the job and gives it back (the front checks
+// the thread that enters it), through these hooks: the runtime itself depends on no D3D library.
+bool g_draw_thread_on = false;
+xd3d8::FrontOwner g_front_before_job;
+void draw_job_begin() { g_front_before_job = xd3d8::take_front(); }
+void draw_job_end() { xd3d8::restore_front(g_front_before_job); }
+
 [[noreturn]] void end_process(unsigned code, const char* line) {
     if (code == 0) {
         const auto counts = game::x87::portable_counts();
@@ -97,6 +105,9 @@ std::atomic<xkrnl::Kernel*> g_kernel{nullptr};   // set after construction, live
             log::write(log::Level::Info, "portable x87: %s %llu calls",
                        game::x87::portable_sequence_name(game::x87::PortableSequence(i)),
                        static_cast<unsigned long long>(counts[i]));
+        if (g_draw_thread_on)
+            log::write(log::Level::Info, "draw thread: serial, %llu jobs",
+                       static_cast<unsigned long long>(native::draw_jobs()));
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
         if (xplat_thread_host_stack_range(&low, &high) && xplat_stack_committed_bytes(low, high, &committed))
@@ -692,6 +703,15 @@ int boot(const Options& o) {
             return fail("native billboard group: original entry bytes differ (" + cert + ")");
         log::write(log::Level::Info,
                    "native billboard group: 0x000C3A60, 0x000C2FE0, 0x000C29C0 with six selected typed helpers");
+    }
+    if (o.draw_thread == DrawThread::Serial) {
+        // Spec M19 stage 1: the draw phase and the wrapper's Present on a worker that impersonates the game thread
+        // while it waits. Last: the jobs run the translations with every other override already in place.
+        const native::DrawJobHooks hooks{&draw_job_begin, &draw_job_end};
+        if (!native::start_draw_worker(kernel_config.host_thread_stack_bytes, hooks, err)) return fail(err);
+        if (!native::install_draw_thread(native::DrawThreadMode::Serial, g_draw_thread_on, err))
+            return fail(err + " (" + cert + ")");
+        log::write(log::Level::Info, "draw thread: serial over 0x00013930 (DRAW) and 0x0014D090 (the wrapper's Present)");
     }
     // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
     // reads no C99 length modifier, and xplat rewrites them for it, libs/xplat/src/vita/printf_wrap.cpp.)

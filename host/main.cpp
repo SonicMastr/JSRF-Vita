@@ -34,6 +34,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "jsrf: %s\n%s", err.c_str(), host::kUsage);
         return 2;
     }
+    if (opts->draw_thread != host::DrawThread::Off) {
+        std::fprintf(stderr, "jsrf: --draw-thread is jsrf-native's (spec M19: it moves the draw phase of the translation)\n");
+        return 2;
+    }
     if (!opts->replay_dir.empty()) {
         std::fprintf(stderr, "jsrf: --replay-dir is jsrf-native's (it replays recorded frames without loading the game)\n");
         return 2;
