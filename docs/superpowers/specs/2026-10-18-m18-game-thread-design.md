@@ -1393,7 +1393,11 @@ also compile at `-O2` (GCC's `optimize` attribute, the level only), where the wh
 *Result (2026-10-20, w7 against w7c: 19113a92's translation with and without a 551-function list from w3's heavy and
 Dogenzaka captures, interleaved on the devkit):* heavy 23.59, 23.68 and 23.52 fps against 23.38, 23.49 and 23.52; the
 Dogenzaka stage's frame 31.73 against 32.01 ms and its game thread 30.90 against 31.37 ms a frame (-1.5%). Small and in
-the same direction in every pair; kept (it costs nothing at run time). The `-O2` arm is measured separately (w8, w8a).
+the same direction in every pair; kept (it costs nothing at run time). The `-O2` arm (w8 against w8a, 6324159b,
+interleaved): heavy 23.14, 23.02 and 23.23 fps against 23.73, 23.71 and 24.05, about 2.5% slower: the larger hot code
+costs more instruction fetch than it saves. Rejected; `JSRF_RECOMP_HOT_O2` stays off. The same series measured the
+collision gather's NEON qualification scan (c8e804ce; w8a against w7): heavy 23.73, 23.71 and 24.05 against 23.59,
+23.68 and 23.52, kept.
 
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
