@@ -282,7 +282,7 @@ target_sources(jsrf_tests PRIVATE host_common/test_xbe.cpp host_common/test_csv.
   ${CMAKE_SOURCE_DIR}/host_native/frame_replay.cpp)
 # M18's instruments (spec M18-D1, D10).
 target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_common/test_thread_census.cpp
-  host_common/test_cli_m18.cpp xplat/test_thread_registry.cpp rhi/test_gxm_gpu_limit.cpp
+  host_common/test_cli_m18.cpp xplat/test_thread_registry.cpp rhi/test_gxm_gpu_limit.cpp rhi/test_gxm_gpu_live.cpp
   host_common/test_phase_timers.cpp xd3d8/test_discard.cpp xkrnl/test_latency.cpp host_common/test_audio_stats.cpp
   host_common/test_scene_signature.cpp xd3d8/test_draw_totals.cpp host_common/test_frame_digest.cpp
   xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packets.cpp

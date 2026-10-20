@@ -41,6 +41,7 @@
 
 #include "gxm/m17/bank_format.h"
 #include "gxm/m17/gpu_limit.h"
+#include "gxm/m17/gpu_live.h"
 #include "gxm/m17/miss_policy.h"
 #include "gxm/m17/pass_plan.h"
 #include "gxm/m17/present_plan.h"
@@ -51,6 +52,7 @@
 #include "gxm/m17/vita/device_vita.h"
 #include "gxm/m17/vita/display_vita.h"
 #include "gxm/m17/vita/draw_vita.h"
+#include "gxm/m17/vita/gpu_live_vita.h"
 #include "gxm/m17/vita/gpu_waits_vita.h"
 #include "gxm/m17/vita/program_cache_vita.h"
 #include "gxm/m17/vita/render_targets_vita.h"
@@ -152,7 +154,8 @@ public:
     explicit GxmRenderer(const GpuOptions& options)
         : options_(options), pending_probes_(options.probe_frames),
           scope_windows_(options.gxm_scope_windows, std::vector<std::string>(kScopeNames, kScopeNames + kScopeCount)),
-          gpu_limit_(options.gxm_scope_windows) {
+          gpu_limit_(options.gxm_scope_windows),
+          gpu_live_windows_(options.gxm_scope_windows, uint32_t(std::max(options.gxm_gpu_live, 0))) {
         std::sort(pending_probes_.begin(), pending_probes_.end());
         for (size_t i = 0; i < kScopeCount; ++i) stats_.time_scopes.push_back(TimeScope{kScopeNames[i], 0, 0});
         set_frame_queued_probe(options.frame_queued_for_ns);   // M18-D1: the waits' queued part (gpu_waits_vita.h)
@@ -229,6 +232,13 @@ public:
                                                 [this](const std::string& line) { log(line); });
         clear_vertices_ = std::make_unique<SlotVertices>(*emitter_);
         log_patcher("boot");
+        // 5. Razor GPU live metrics (--gxm-gpu-live; gpu_live_vita.h), after sceGxmInitialize as the SDK requires. A build
+        //    or HUD setting that cannot run them logs why and the run goes on.
+        if (options_.gxm_gpu_live >= 0) {
+            std::string note;
+            (void)gpu_live_.start(uint32_t(options_.gxm_gpu_live), note);
+            log(note);
+        }
         ready_ = true;
         return true;
     }
@@ -262,6 +272,10 @@ public:
         if (!gpu_limit_.empty()) {
             drain_fragments();
             for (const std::string& line : gpu_limit_.lines()) log(line);
+        }
+        if (gpu_live_.running()) {
+            for (const std::string& line : gpu_live_windows_.lines()) log(line);
+            if (gpu_live_.errors() != 0) log("gxm gpu live: " + std::to_string(gpu_live_.errors()) + " failed collections");
         }
         log_patcher("exit");
         flush_misses();
@@ -314,6 +328,7 @@ public:
         if (ok && frame.frame_number() % 600 == 0) report();
         if (ok && !scope_windows_.empty()) note_scope_windows();
         if (ok) note_gpu_limit();
+        if (ok) gpu_live_.collect(gpu_live_windows_, executed_frames_);   // once a frame (gpu_live_vita.h)
         return ok;
     }
 
@@ -589,6 +604,7 @@ private:
     void shutdown() {
         if (ready_) report_statistics();   // a renderer that failed to start has nothing to report
         ready_ = false;
+        gpu_live_.stop();   // before sceGxmTerminate (destroy_device)
         if (device_created_) finish_device(device_);   // the caller has no scene open
         scenes_.reset();
         clear_vertices_.reset();
@@ -611,6 +627,8 @@ private:
     uint64_t scope_us_before_[kScopeCount] = {};   // the scope totals after the previous frame
     uint64_t executed_frames_ = 0;
     GpuLimitWindows gpu_limit_;   // M18-D1, over the scope windows
+    GpuLiveWindows gpu_live_windows_;   // Razor GPU live metrics over the scope windows (--gxm-gpu-live)
+    GpuLiveSession gpu_live_;
     FragmentLog fragments_;       // filled by the display thread's callbacks (display_vita.h)
     MissLog misses_;
     Device device_;

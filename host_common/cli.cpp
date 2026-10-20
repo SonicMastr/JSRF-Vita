@@ -166,7 +166,7 @@ const char* const kUsage =
     "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
     "             [--gxm-quantize-lod-bias=on|off] [--gxm-half-chains=on|off] [--gxm-drop-depth-store=on|off]\n"
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]\n"
-    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]]]\n"
+    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
@@ -570,6 +570,16 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                           "such as 121-1111,1171-1441 (at most 64)";
                     return std::nullopt;
                 }
+                continue;
+            }
+            if (a == "--gxm-gpu-live") {
+                // Razor GPU live metrics (gxm/m17/gpu_live.h): SceRazorGpuLiveMetricsGroup 0-3.
+                uint32_t group = 0;
+                if (i + 1 >= argc || !parse_bounded(argv[++i], 0, 3, group)) {
+                    err = "--gxm-gpu-live needs a Razor metrics group from 0 to 3";
+                    return std::nullopt;
+                }
+                o.gxm_gpu_live = int(group);
                 continue;
             }
             if (a == "--gxm-display-queue") {

@@ -49,6 +49,8 @@ target_sources(rhi_gxm PRIVATE src/gxm/m17/budget.cpp src/gxm/m17/present_plan.c
 target_sources(rhi_gxm PRIVATE src/gxm/m17/vertex_inputs.cpp)
 # M18's GPU-limit signals (spec M18-D1): the windows' arithmetic, portable.
 target_sources(rhi_gxm PRIVATE src/gxm/m17/gpu_limit.cpp)
+# Razor GPU live metrics per window (gpu_live.h): the entries' parsing and sums, portable.
+target_sources(rhi_gxm PRIVATE src/gxm/m17/gpu_live.cpp)
 if(VITA)
   # The render thread's timed GPU waits (spec M18-D1).
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/gpu_waits_vita.cpp)
@@ -56,6 +58,11 @@ if(VITA)
   # device_vita and display_vita are plan Tasks 26 and 27; the texture arena's glue is Task 28's.
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/texture_arena_vita.cpp src/gxm/m17/vita/device_vita.cpp
     src/gxm/m17/vita/display_vita.cpp src/gxm/m17/vita/razor_vita.cpp)
+  # Razor GPU live metrics (gpu_live_vita.h): the SDK calls in a GPU-timing build, a note elsewhere.
+  target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/gpu_live_vita.cpp)
+  if(JSRF_VITA_RAZOR)
+    target_link_libraries(rhi_gxm PRIVATE SceRazorHud_stub)
+  endif()
   # Scenes, RHI target surfaces, render target sizes and clears (plan Task 29).
   target_sources(rhi_gxm PRIVATE src/gxm/m17/vita/target_sizes.cpp src/gxm/m17/vita/render_targets_vita.cpp
     src/gxm/m17/vita/scene_vita.cpp)

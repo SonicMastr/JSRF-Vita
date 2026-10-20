@@ -405,6 +405,9 @@ struct GpuOptions {
     // "Reported", --gxm-scope-windows). Empty: none. The gxm renderer also reports its GPU-limit signals over them (spec
     // M18-D1, gxm/m17/gpu_limit.h).
     std::vector<std::pair<uint64_t, uint64_t>> gxm_scope_windows;
+    // The Razor GPU live metrics group the gxm renderer collects and reports over gxm_scope_windows (--gxm-gpu-live,
+    // gxm/m17/gpu_live.h): 0 parameter-buffer usage, 1-3 overview 1-3. -1: off.
+    int gxm_gpu_live = -1;
     // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
     // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
     std::function<uint64_t()> frame_queued_for_ns;

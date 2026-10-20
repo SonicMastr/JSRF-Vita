@@ -1776,6 +1776,7 @@ counters and the audio counters.
 | `--d3d-ring <KiB>` | the packet ring's size: a power of two from 64 to 16384; used by `thread` and `deferred`; exit code 2 outside that range | Vita: 512 (T4.6's sweep: `notes/2026-10-19-m18-t4-device.md`). Desktops: 16384 |
 | `--d3d-copy prefetch\|plain` | the front's copy of a packet's views in `thread` and `deferred` (D4.10): NEON with a PLD 256 bytes ahead on ARMv7, or memcpy; the same bytes either way, and memcpy for both off ARMv7; exit code 2 otherwise | `plain` (D4.10's device result) |
 | `--d3d-resident on\|off` | draws name quiet vertex buffers in place (D4.11); `on` needs `--renderer gxm` or `null`; exit code 2 otherwise | Vita with gxm: `on`. Elsewhere: `off` |
+| `--gxm-gpu-live <0-3>` | Razor GPU live metrics (2026-10-19, the user's rule that every device build gets a CPU and a GPU profile): a GPU-timing build with `LIVE = 1` in host0:hud_settings.ini collects `sceRazorGpuLiveSetBuffer`'s results once a frame and reports each `--gxm-scope-windows` window's GPU frame time, active time, vertex and fragment job time, scenes and the group's counters (`gxm/m17/gpu_live.h`) | off |
 | `--game-phase-timers` | normal mode only (exit code 2 with `--deterministic`) | off |
 | `--d3d-discard` | measurement only; refused with `--deterministic`, `--probe-frames` or `--record-frames` (exit code 2) | off |
 | `--thread-census <windows>` | Vita only (exit code 2 on a PC build); from M17's F0 | off |

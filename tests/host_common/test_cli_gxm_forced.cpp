@@ -137,3 +137,25 @@ TEST_CASE("M17-D22: the same command line on a PC build is refused through the p
     CHECK_FALSE(host::parse_cli_with_gxm(int(argv.size()), argv.data(), "C:/jsrf/bin", false, err));
     CHECK(err == "--renderer gxm is PS Vita only");
 }
+
+TEST_CASE("M18 (Vita build): --gxm-gpu-live takes a Razor metrics group 0-3, needs --renderer gxm and reaches GpuOptions") {
+    std::string err;
+    auto options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_gpu_live == -1);   // off by default
+    for (const int group : {0, 1, 2, 3}) {
+        options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-gpu-live",
+                                 std::to_string(group).c_str()}, err);
+        REQUIRE_MESSAGE(bool(options), err);
+        CHECK(options->gxm_gpu_live == group);
+        rhi::GpuOptions gpu;
+        host::apply_gxm_options(*options, gpu);
+        CHECK(gpu.gxm_gpu_live == group);
+    }
+    for (const char* bad : {"4", "-1", "x"}) {
+        CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-gpu-live", bad}, err));
+        CHECK(err == "--gxm-gpu-live needs a Razor metrics group from 0 to 3");
+    }
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-gpu-live", "1"}, err));
+    CHECK(err == "--gxm-gpu-live requires --renderer gxm");
+}
