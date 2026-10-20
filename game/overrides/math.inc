@@ -61,6 +61,7 @@ JSRF_ROW(CDECL, 0x0014C690, math::round_float, "F30F2D442404", nullptr, nullptr)
 JSRF_ROW(CDECL, 0x0014C6A0, math::truncate_float, "F30F2C442404", nullptr, nullptr)
 JSRF_ROW(CDECL, 0x0014C7F0, math::absolute, "D9442404D9E1", nullptr, nullptr)
 JSRF_ROW(CDECL, 0x0014C820, math::square_root, "F30F51442404", nullptr, nullptr)
+JSRF_ROW(CDECL, 0x00186A90, math::reciprocal, "F30F53442404", nullptr, nullptr)   // spec M19-D4
 JSRF_ROW(FASTCALL, 0x0014C840, math::max_int, "8BC23BCA0F4F", nullptr, nullptr)
 JSRF_ROW(CDECL, 0x0014C850, math::max_float, "D9442404D9442408D8D133C0DFE0F6C401DB", nullptr, nullptr)
 JSRF_ROW(CDECL, 0x0014C870, math::min_float, "D9442404D9442408D8D133C0DFE0F6C401DA", nullptr, nullptr)

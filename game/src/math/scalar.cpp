@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "game/convert.h"
+#include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
 
@@ -36,6 +37,14 @@ float absolute(float f) {
 
 float square_root(float f) {
     return return_result(std::sqrt(f));
+}
+
+// 0x00186A90 (21 bytes): RCPSS XMM0,[ESP+4]; MOVSS [0x00264BB4],XMM0; FLD [0x00264BB4]; RET. Its callers are the render
+// library's 0x00152E90, 0x001533D0 and 0x00153520. Decompiled for spec M19-D4: it was the one function that stored the
+// result dword and read it back, so with it returned directly, no thread reads the dword and the two threads' stores to
+// it cannot change a result.
+float reciprocal(float f) {
+    return return_result(reciprocal_estimate(f));
 }
 
 // MOV EAX,EDX; CMP ECX,EDX; CMOVG EAX,ECX: the signed larger.

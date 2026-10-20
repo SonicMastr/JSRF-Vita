@@ -47,6 +47,7 @@ int32_t round_float(float f);                               // 0x0014C690, cdecl
 int32_t truncate_float(float f);                            // 0x0014C6A0, cdecl: CVTTSS2SI
 float absolute(float f);                                    // 0x0014C7F0, cdecl: FABS
 float square_root(float f);                                 // 0x0014C820, cdecl: SQRTSS
+float reciprocal(float f);                                  // 0x00186A90, cdecl: RCPSS (spec M10-D1's estimate)
 int32_t max_int(int32_t a, int32_t b);                      // 0x0014C840, fastcall: signed
 float max_float(float a, float b);                          // 0x0014C850, cdecl: x87 FCOM, FCMOVNE
 float min_float(float a, float b);                          // 0x0014C870, cdecl: x87 FCOM, FCMOVE

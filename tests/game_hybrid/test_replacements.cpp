@@ -36,7 +36,7 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 // - rng: the RNG's 3 (spec M7) and the planted rng_next_unit;
 // - matrix: MMATRIX's 41 (spec M9 §4, M10 §4, M11 §4): the stack (13), translations, scales and transforms (15),
 //   rotations and products (8), look-at, inverse and angles (3), create and destroy (2);
-// - math: the math library's vectors (20), scalars (14), angles (8) and geometry (15, spec M10 §4), and the angle
+// - math: the math library's vectors (20), scalars (15), angles (8) and geometry (15, spec M10 §4), and the angle
 //   table (3, spec M11 §4);
 // - xapi: XAPILIB's heap (blocks, ranges and GetProcessHeap 7; ranges, commits, coalescing, segments, decommits and
 //   growth 6; the entry points 6; XAPI's wrappers 4) and XAPI's virtual memory (2, spec M11 §4);
@@ -58,10 +58,10 @@ struct AreaCount {
     const char* name;
     size_t rows;
 };
-constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 60},     {"xapi", 25},   {"crt", 9},
+constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 61},     {"xapi", 25},   {"crt", 9},
                                     {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 18},   {"text", 37},
                                     {"collision", 8}, {"draw", 6},    {"motion", 2},    {"random", 1},  {"digits", 1}};
-constexpr int kRealRows = 3 + 41 + 60 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 6 + 2 + 1 + 1;
+constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 6 + 2 + 1 + 1;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

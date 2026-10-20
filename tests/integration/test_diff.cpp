@@ -61,6 +61,9 @@ const std::set<std::string> kNotReached = {
     // The gamma ramp (0x00151DD0, plan M18 T6.4) was clamp_float's only caller in the garage; its C++ calls it
     // directly.
     "math::clamp_float",
+    // 0x00186A90 (spec M19-D4): the render library's 0x00152E90, 0x001533D0 and 0x00153520 call it; new_game.txt,
+    // fast_route213.txt and garage_free_roam.txt never do (every-call A/B, 2026-10-20: 0 comparisons).
+    "math::reciprocal",
     // XAPILIB's heap (game/src/xapi/README.md). Only RtlReAllocateHeap (0x0014A12E) calls extra_stuff, and no script
     // reaches that. RtlSizeHeap's only caller (_msize) and the return of a range record's (the range and decommit
     // helpers) are replaced rows, whose C++ calls these directly: their A/B entries are never reached.

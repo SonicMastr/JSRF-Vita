@@ -33,4 +33,5 @@ Every-call A/B over 60 virtual seconds of `tests/integration/inputs/new_game.txt
 - `math::lerp_scalar`, `math::lerp_color`, `math::clamp_int`, `math::clamp_uint`, `math::scale_to_int`, `math::hypotenuse`;
 - `math::make_ray`, `math::planes_facing`;
 - `math::clamp_float` since plan M18 T6.4: in the garage only the gamma ramp (0x00151DD0) calls it, and its C++ calls it directly;
+- `math::reciprocal` (0x00186A90, spec M19-D4): the render library's 0x00152E90, 0x001533D0 and 0x00153520 call it; every-call A/B over new_game.txt, fast_route213.txt and garage_free_roam.txt (2026-10-20) made 0 comparisons;
 - `math::inside_yz`, `math::inside_zx`, `math::inside_xy`, which the original reaches only by the tail jump in 0x0014BCB0. A/B of `math::point_in_triangle` does not compare them: when it runs the original 0x0014BCB0, its tail jump lands on the replaced C++, so both sides run the same `inside_*`.

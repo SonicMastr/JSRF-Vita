@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 
+#include "game/float4.h"
 #include "math_fixture.h"
 
 namespace m = game::math;
@@ -35,6 +36,12 @@ TEST_CASE("math: conversions, absolute value and square root") {
     CHECK(m::absolute(-3.25f) == 3.25f);
     CHECK(m::square_root(16.0f) == 4.0f);
     CHECK(f.result() == 4.0f);
+    // 0x00186A90: RCPSS of the argument, through the estimate seam (spec M10-D1), stored in the result dword and
+    // returned (spec M19-D4: returned directly, so no thread reads the dword back).
+    const float estimate = game::reciprocal_estimate(4.0f);
+    CHECK(bits_of(m::reciprocal(4.0f)) == bits_of(estimate));
+    CHECK(bits_of(f.result()) == bits_of(estimate));
+    CHECK(std::fabs(estimate - 0.25f) <= 0.25f * 1.5f / 4096.0f);   // RCPSS: relative error at most 1.5 * 2^-12
     CHECK(m::hypotenuse(3.0f, 4.0f) == 5.0f);
     CHECK(f.result() == 5.0f);
     f.at<float>(0x001E0EC4) = 255.0f;   // the scale 0x0014CCD0 reads
