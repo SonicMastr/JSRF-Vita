@@ -360,7 +360,12 @@ repository fix (M18-D3) is being implemented on 2026-10-18 in the worktree `C:/U
 - The SDK's System guide, "Thread management": "the `TPIDRURW` thread register is zero-initialized, context-switched,
   and free for application use". A disassembly scan of VitaSDK's `libc.a`, `libpthread.a`, `libgcc.a` and `libgcov.a`
   (GCC 10.3.0 and 15.2.0), `libSDL3.a` and `libvitaGL.a` found no CP15 c13 access at all.
-- VitaSDK ships `arm-vita-eabi-gcov`, `arm-vita-eabi-gcov-dump` and `arm-vita-eabi-gcov-tool` (profile merge).
+- VitaSDK ships `arm-vita-eabi-gcov`, `arm-vita-eabi-gcov-dump` and `arm-vita-eabi-gcov-tool` (profile merge). Its
+  `libgcov.a` (GCC 15.2.0) is built without libc (checked 2026-10-20): `__gcov_init`, `__gcov_dump` and
+  `__gcov_reset` are each `bx lr`, the value and time profilers (`__gcov_indirect_call_profiler_v4`,
+  `__gcov_time_profiler_counter`) are absent, and only the merge functions and the freestanding serializers
+  `__gcov_info_to_gcda` and `__gcov_filename_to_gcfn` are real code. A profile is written through those (spec M18-D6's
+  probe note).
 - The main thread's priority and stack are set by the weak globals `sceUserMainThreadPriority` and
   `sceUserMainThreadStackSize` (SDK System guide); the native host sets only the stack today
   (`host_native/vita/budget.cpp:120`).

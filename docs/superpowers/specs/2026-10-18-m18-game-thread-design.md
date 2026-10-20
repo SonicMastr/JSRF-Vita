@@ -1418,6 +1418,17 @@ deterministic fast_route213 runs of both SELFs on the devkit, from the same warm
 (10,791 frames; only the header's build identity differs). A device-to-device hash compare of two builds of one commit
 is how a compiler arm (clang, a profile) is checked for pass rule 4.
 
+*The profile and LTO arms, probed (2026-10-20, measurement only).* VitaSDK's libgcov is built without libc (its
+`__gcov_init` and `__gcov_dump` are a bare `bx lr`, and it has no value profilers), so `-fprofile-generate` writes
+nothing on the Vita. GCC's freestanding interface does work: `-fprofile-info-section=gcov_info` (with
+`-fno-profile-values -fno-profile-reorder-functions`, whose helpers the library lacks) and, at the exit,
+`__gcov_info_to_gcda` over `__start_gcov_info`..`__stop_gcov_info` with our own file callbacks wrote all 33 of the
+translation's profiles (920 KB) from a Dogenzaka-stage run, and both `-fprofile-use` arms built from them without a
+mismatch. They were not timed: the user stopped A/B series on 2026-10-20 for a profile-optimize loop (the hottest
+game-thread functions from Razor captures, fixed and re-captured). LTO on the decompiled game code, the native runtime,
+the D3D front and back and the final link (the translation left out) moved the title flyover's game thread from 40.79
+to 40.39 ms a frame in one capture each, inside the captures' ±1 ms: not adopted.
+
 ### M18-D7: runtime costs that T0b must confirm (Task T5)
 
 Each item is built only past G3: its calls a tick (run e), times its per-call cost measured once on the device with
