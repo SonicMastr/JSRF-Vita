@@ -1148,6 +1148,11 @@ would lose a discard (`notes/2026-10-10-m16-gxm-raster.md`). A program that cann
 `fragment_work_unobservable` (`gxm/m17/state_shadow.h`) disables the fragment program of a draw that keeps every colour
 (a zero mask, or blend ZERO/ONE with ADD) and cannot discard (a stage program with no alpha test; never register
 combiners); the ISP runs its depth and stencil alone. The output is unchanged; kept by pass rule 3 on the device.
+*Result (2026-10-19, w6 against w5, GPU live metrics):* no change (garage fragment jobs 45.65 against 45.66 ms a frame,
+4.91M shaded pixels in both). The shadow volumes keep the alpha test on (`Greater`; `--replay-describe` now prints the
+colour mask and alpha test), so their programs may discard and still run. The rule stays (exact, and free); making it
+reach the volumes needs a certificate that every vertex alpha passes the test against its reference, worth building
+only once a measurement shows the volumes' share of the garage's fragment time.
 
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
