@@ -1289,6 +1289,12 @@ header, never committed; fast_route213 deterministic, run-for 20 against 24 s, a
 26,000 direct and 7,900 indirect calls a heavy frame; each spills and reloads the eight registers through `Cpu` on both
 sides, about 30 to 40 cycles, so register passing between translated functions is worth about 1.5 to 2.5 ms of the 40,
 at the cost of every override, bridge and native hot path's signature. Nothing is built from this section.
+That bound is lower on the Vita: the ARM procedure call standard passes four integer arguments in registers (r0-r3) and
+returns two (r0-r1), so with `Cpu&` in r0 at most three of the eight x86 registers could cross a call in machine
+registers (EBX, ESI, EDI, EBP and ESP would still go through `Cpu`). Of each call's 16 spills and reloads and the
+callee's 16 loads and stores (49,137 call sites and 8,982 entries in the translation), about a third would go: roughly
+0.5 to 0.8 ms of the title's 40 ms game thread, too little for a change to every function signature. It is not
+specified further.
 
 **D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
 93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
