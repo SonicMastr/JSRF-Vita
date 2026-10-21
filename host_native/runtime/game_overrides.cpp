@@ -21,6 +21,7 @@
 #include "common/key_search.h"
 #include "progress/progress.h"
 #include "random/random.h"
+#include "render/render.h"
 #include "rng.h"
 #include "task/task.h"
 #include "text/text.h"
@@ -60,6 +61,7 @@ std::vector<native::GameOverride> native_override_rows() {
 #include "overrides/random.inc"
 #include "overrides/digits.inc"
 #include "overrides/objects.inc"
+#include "overrides/render.inc"
     };
 }
 
