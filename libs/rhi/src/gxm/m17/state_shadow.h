@@ -155,6 +155,9 @@ bool fragment_work_unobservable(const rhi::DrawCall& draw);
 // surface ignores the depth and stencil state). `viewport` is the draw's: NV2A draws pass the full target instead.
 void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
                        bool depth_attachment = true);
+// The same, for a caller that has decided fragment_work_unobservable(draw) already (`fragment_free`).
+void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
+                       bool depth_attachment, bool fragment_free);
 
 // The viewport a draw is drawn with (spec M17 "Viewport and orientation"): the full target with depth 0..1 for an NV2A
 // draw, whose window-to-clip tail already did the viewport transform, and the draw's own otherwise. A fixed-function

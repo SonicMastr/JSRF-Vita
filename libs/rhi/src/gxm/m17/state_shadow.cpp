@@ -142,13 +142,18 @@ bool fragment_work_unobservable(const rhi::DrawCall& draw) {
     // discarded: the stage programs discard only for the alpha test, which is off or passes for every fragment (spec
     // M18-D4.15, rhi::alpha_test_certified); register combiners may kill in their texture modes, so they are never
     // taken. No program the renderer runs writes depth.
-    const bool never_discards = !draw.program.combiners && (draw.program.alpha_test == CompareFunc::Always ||
-                                                            rhi::alpha_test_certified(draw));
-    return rhi::colour_kept(draw.pipeline) && never_discards;
+    // The colour test first: it is false for almost every draw, and the certificate is the costly half.
+    if (!rhi::colour_kept(draw.pipeline) || draw.program.combiners) return false;
+    return draw.program.alpha_test == CompareFunc::Always || rhi::alpha_test_certified(draw);
 }
 
 void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
                        bool depth_attachment) {
+    set_raster_fields(wanted, draw, viewport, depth_attachment, fragment_work_unobservable(draw));
+}
+
+void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi::Viewport& viewport,
+                       bool depth_attachment, bool fragment_free) {
     const RasterState raster = raster_state(draw.pipeline, depth_attachment);
     wanted.blend = effective_blend(draw.pipeline);
     wanted.depth = DepthBound{to_depth_func(raster.depth), raster.depth_write};
@@ -165,7 +170,7 @@ void set_raster_fields(BoundState& wanted, const rhi::DrawCall& draw, const rhi:
     }
     wanted.polygon = polygon_mode_for(draw.prim);
     // Spec M18-D4.14: a draw whose fragment work changes nothing runs on the ISP alone (depth, stencil, no USSE).
-    wanted.fragment_enabled = raster.fragment_enable && !fragment_work_unobservable(draw);
+    wanted.fragment_enabled = raster.fragment_enable && !fragment_free;
     wanted.viewport = viewport;
 }
 

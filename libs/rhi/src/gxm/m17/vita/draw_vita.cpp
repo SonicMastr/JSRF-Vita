@@ -699,10 +699,9 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     DrawPrograms programs;
     if (!programs_.resolve(keys, inputs, effective_blend(call.pipeline), programs, err)) return false;
     // Spec M18-D4.14, D4.15: a draw whose fragment work changes nothing runs with the fragment program disabled, and binds
-    // one that never discards (program_cache_vita.h fragment_free).
-    if (fragment_work_unobservable(call) &&
-        !programs_.fragment_free(effective_blend(call.pipeline), programs, err))
-        return false;
+    // one that never discards (program_cache_vita.h fragment_free). Decided once here; set_raster_fields is told.
+    const bool fragment_free = fragment_work_unobservable(call);
+    if (fragment_free && !programs_.fragment_free(effective_blend(call.pipeline), programs, err)) return false;
 
     if (plan.splits.empty()) return true;   // too few vertices for the primitive: nothing to draw
     if (plan.was_split()) ++stats_.split_draws;
@@ -787,7 +786,7 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     }
     // NV2A draws use the full target and the window-to-clip tail does the rest (M17-D4); the others their own viewport,
     // whose origin compat truncates as GLES2 does (state_shadow.h draw_viewport).
-    set_raster_fields(wanted, call, draw_viewport(call, config_.compat), depth_attachment);
+    set_raster_fields(wanted, call, draw_viewport(call, config_.compat), depth_attachment, fragment_free);
     if (!wanted.fragment_enabled) {   // spec M18-D4.14, D4.15
         ++stats_.fragment_free_draws;
         if (call.program.alpha_test != CompareFunc::Always) ++stats_.alpha_certified_draws;
