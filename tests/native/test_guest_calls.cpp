@@ -360,7 +360,7 @@ TEST_CASE("an override list's row takes its adapter, call shape and compile-time
 
 TEST_CASE("the native host's game overrides are the override lists' rows, each with an adapter (spec M14-D11)") {
     const std::vector<native::GameOverride>& rows = native::game_overrides();
-    CHECK(rows.size() == 334);   // every area's list (game/overrides/), the hybrid host's real rows
+    CHECK(rows.size() == 362);   // every area's list (game/overrides/), the hybrid host's real rows
     for (const native::GameOverride& r : rows) {
         INFO(r.name);
         CHECK(r.entry != nullptr);

@@ -105,7 +105,7 @@ JSRF_ROW(CDECL, 0x0014BD80, math::make_triangle, "8B4424088B54240C", footprints:
 JSRF_ROW(CDECL, 0x0014BE70, math::make_triangle_with_vertices,
          "8B5424048B44240C8B",
          footprints::triangle_and_vertices_at_first_argument, nullptr)
-JSRF_ROW(CDECL, 0x0014BE90, math::closest_points, "8B44240C8B4C", footprints::two_vector3s_if_set, nullptr)
+JSRF_ROW(CDECL, 0x0014BE90, math::closest_points, "8B44240C8B4C2410", footprints::two_vector3s_if_set, nullptr)
 JSRF_ROW(FASTCALL, 0x0014C100, math::line_meets_plane,
          "8B442404F30F104010F30F104814F30F105018F30F10E0",
          footprints::vector3_at_ecx, nullptr)
