@@ -1330,7 +1330,16 @@ fell to 17.10 fps: the garbage constants made the GPU's work explode, 20 ms a fr
 constants are a small part of the interference, and the direct-to-GPU design above is not justified by it. What the
 discard run also removes, and this one does not: the recorder's packets and `DrawCall`s (about 0.7 MB a heavy frame of
 cached records the recorder writes and the render thread reads), the render thread's own tables and keys, and the
-GPU's work. Which of them displaces the game thread's data is not known yet.
+GPU's work. Which of them displaces the game thread's data is narrowed below.
+
+*Not the render thread, the GPU or the ring (2026-10-20/21, device, p31cpu against snapshots in one session each).* With
+`DrawEmitter::draw` returning at once (snapshot b8a51103, never committed: the render thread does no per-draw work, 3.88
+against 27.88 ms a frame, and the GPU draws nothing; the recorder records as normal) the game thread stayed at 39.26 ms
+a frame and its translated code took 3% fewer samples (5,559 against 5,760), the same as the constants check. The
+recorder ring at 512, 128 and 64 KiB (`--d3d-ring`) gave 23.83, 23.80 and 23.52 fps and a game thread of 41.38, 40.44 and
+40.51 ms, the smaller rings only making the front wait for room (42, 1,216 and 2,806 waits). What remains of the 18% is
+what `--d3d-discard` removes on the game thread's own side and on the recorder's: the front's reads of each draw's index
+list and vertex views, its packets, and the recorder thread's reads of the same guest bytes and its `FrameList` records.
 
 **D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
 93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
