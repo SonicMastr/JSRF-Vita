@@ -1296,6 +1296,19 @@ callee's 16 loads and stores (49,137 call sites and 8,982 entries in the transla
 0.5 to 0.8 ms of the title's 40 ms game thread, too little for a change to every function signature. It is not
 specified further.
 
+*The other cores slow the game's own code (2026-10-20, device, p31cpu, one session).* With Direct3D recording as normal
+the title ran at 23.91 fps; with `--d3d-discard` (the game runs the same code; the front returns after its counters, so
+the recorder, the render thread and the GPU have almost nothing to do) at 34.16 fps, the draw phase 35.51 against 18.39
+ms a tick. The front's own share explains about 7 of the 12.5 ms a frame. The rest is the game's code running faster:
+per frame, all translated functions together took 18% fewer samples (5,724 against 4,672), the native collision gather
+26% fewer, 0x00159650 28% and 0x0006E130 26% fewer, 0x00154360 4% (Razor PC samples over the 3 s captures, divided by the
+frames each captured). So about 4 to 5 ms of the game thread is interference from the work on the other cores. The GPU
+reads CDRAM for textures, the resident mirror, the parameter buffer and the display, and main memory only for the
+uniform slots (about 0.9 MB a frame) and indices (about 0.5 MB), too little bandwidth for 18%; the likelier cause is the
+recorder's and the render thread's working sets evicting the game thread's from the shared L2. Unconfirmed: the ARM
+performance counters (scePerfArmPmon, per thread) would count the game thread's cache refills per frame in both modes.
+A `--renderer null` run is no control (7.05 fps: without the gxm renderer the NV2A programs run on the CPU).
+
 **D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
 93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
 of their 126,800 shaded vertices), whose clip position the renderer can compute: the fixed program's clip x, y and w are
