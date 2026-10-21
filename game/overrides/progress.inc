@@ -93,7 +93,7 @@ JSRF_ROW(THISCALL, 0x0003A870, progress::spot_map_value,
          footprints::nothing, nullptr)
 // Records (records.cpp). get_record writes only the caller's ten dwords.
 JSRF_ROW(THISCALL, 0x0003A690, progress::get_record,
-         "5355568BF18B",
+         "5355568BF18B4C",   // 0x000B12D0 (objects.inc) begins 5355568BF18B46
          (footprints::object_at_argument<3, sizeof(progress::RecordView)>), nullptr)
 JSRF_ROW(THISCALL, 0x0003B7E0, progress::submit_record, "51538BD98B4C", kObject, nullptr)
 // insert_default_records (0x00077400, outside the progress file) is cdecl; it writes only the object at

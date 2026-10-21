@@ -17,6 +17,7 @@
 #include "media/media.h"
 #include "media/nibble_decoder.h"
 #include "motion/motion.h"
+#include "objects/objects.h"
 #include "common/key_search.h"
 #include "progress/progress.h"
 #include "random/random.h"
@@ -58,6 +59,7 @@ std::vector<native::GameOverride> native_override_rows() {
 #include "overrides/motion.inc"
 #include "overrides/random.inc"
 #include "overrides/digits.inc"
+#include "overrides/objects.inc"
     };
 }
 

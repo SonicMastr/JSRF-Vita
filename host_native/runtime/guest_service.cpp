@@ -93,7 +93,20 @@ game::guest::Returned call(const game::guest::Call& k) {
     return translated(k);
 }
 
-const game::guest::Services kServices{&call};
+// A scratch block (game::guest::Scratch) is carved off the thread's guest stack, 16-byte aligned, below everything the
+// guest has there; the call's own arguments and return address go below it. The cookie is the ESP before the block.
+xmem::GuestAddr scratch_reserve(uint32_t bytes, uint32_t* cookie) {
+    Cpu& c = thread_cpu();
+    *cookie = c.esp;
+    c.esp = (c.esp - bytes) & ~15u;
+    return c.esp;
+}
+
+void scratch_release(uint32_t cookie) {
+    thread_cpu().esp = cookie;
+}
+
+const game::guest::Services kServices{&call, &scratch_reserve, &scratch_release};
 
 }  // namespace
 

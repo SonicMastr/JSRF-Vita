@@ -21,7 +21,7 @@ constexpr AreaTable kAreas[] = {
     {"progress", rows::progress}, {"media", rows::media}, {"graffiti", rows::graffiti},
     {"task", rows::task}, {"text", rows::text},
     {"collision", rows::collision}, {"draw", rows::draw}, {"motion", rows::motion}, {"random", rows::random},
-    {"digits", rows::digits},
+    {"digits", rows::digits}, {"objects", rows::objects},
 };
 
 struct Table {

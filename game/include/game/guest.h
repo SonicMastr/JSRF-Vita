@@ -24,6 +24,21 @@ enum class Convention : uint8_t { Cdecl, Stdcall, Fastcall, Thiscall };
 // Where the caller reads the result: nowhere, EAX, EDX:EAX, or the x87's ST0 (a float or double, popped).
 enum class ResultKind : uint8_t { None, Eax, EdxEax, Float };
 
+// A buffer the callee reads or writes through a pointer argument: the original passes the address of a local on its
+// stack (a vector the callee fills in, a record it updates). Decompiled code keeps such a local in host memory, which
+// has no guest address, so the call names it here: before the call a block of guest memory is reserved on the thread's
+// guest stack (16-byte aligned), `bytes` of `data` are copied into it and the argument dword `arg` is replaced by its
+// address; after the call the block is copied back into `data` and released. The stack layout the callee sees is not the
+// original's (the block lies above the arguments, not in the caller's frame); runs are compared with --stack-scrub.
+struct Scratch {
+    uint32_t arg = 0;         // the index in Call::args of the dword to replace
+    void* data = nullptr;     // the caller's copy, `bytes` long
+    uint32_t bytes = 0;
+};
+
+constexpr uint32_t kMaxCallArgs = 16;
+constexpr uint32_t kMaxCallScratch = 4;
+
 struct Call {
     xmem::GuestAddr target = 0;
     Convention convention = Convention::Cdecl;
@@ -32,6 +47,8 @@ struct Call {
     uint32_t edx = 0;                 // fastcall's second argument
     const uint32_t* args = nullptr;   // the stack argument dwords, the first argument first
     uint32_t count = 0;
+    const Scratch* scratch = nullptr;   // buffers for out-parameters (see Scratch); the service never sees them: call()
+    uint32_t scratch_count = 0;         // resolves them into guest addresses in `args` first
 };
 
 struct Returned {
@@ -42,6 +59,11 @@ struct Returned {
 
 struct Services {
     Returned (*call)(const Call& call) = nullptr;
+    // Scratch blocks (see Scratch): reserve `bytes` of guest memory on the calling thread's guest stack, 16-byte
+    // aligned, and return its address and a cookie; release gives it back, blocks in the reverse order they were
+    // reserved. A host without them cannot make a call that names a Scratch.
+    xmem::GuestAddr (*scratch_reserve)(uint32_t bytes, uint32_t* cookie) = nullptr;
+    void (*scratch_release)(uint32_t cookie) = nullptr;
 };
 
 // Installs `services` (nullptr to clear). Each host installs it once at boot, before any game code runs.
@@ -54,10 +76,14 @@ Returned call(const Call& call);
 // The target of a virtual call: the dword at [[self] + slot], read as the original reads it before the call.
 xmem::GuestAddr virtual_target(xmem::GuestAddr self, uint32_t slot);
 
-// Shorthands for the common shapes, each returning EAX.
-uint32_t thiscall(xmem::GuestAddr target, xmem::GuestAddr self, std::initializer_list<uint32_t> args = {});
-uint32_t call_stdcall(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {});
-uint32_t call_cdecl(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {});
-uint32_t call_fastcall(xmem::GuestAddr target, uint32_t ecx, uint32_t edx, std::initializer_list<uint32_t> args = {});
+// Shorthands for the common shapes, each returning EAX. `scratch` names the buffers of out-parameters (see Scratch).
+uint32_t thiscall(xmem::GuestAddr target, xmem::GuestAddr self, std::initializer_list<uint32_t> args = {},
+                  std::initializer_list<Scratch> scratch = {});
+uint32_t call_stdcall(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
+                      std::initializer_list<Scratch> scratch = {});
+uint32_t call_cdecl(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
+                    std::initializer_list<Scratch> scratch = {});
+uint32_t call_fastcall(xmem::GuestAddr target, uint32_t ecx, uint32_t edx, std::initializer_list<uint32_t> args = {},
+                       std::initializer_list<Scratch> scratch = {});
 
 }  // namespace game::guest
