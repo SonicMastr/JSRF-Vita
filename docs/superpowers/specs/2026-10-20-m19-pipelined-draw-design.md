@@ -216,6 +216,14 @@ table (the update copying a page's bytes out before its first write in a job, th
 every memory access in the translator, every native body and every `xmem::host` caller, and adds a table load to
 each. That is a milestone of its own; overlap stays off until one is planned.
 
+*Why it is not planned (2026-10-20).* The cheapest form keeps the game thread on the direct base and gives only the
+draw thread a page table: at the hand-off the pages the update wrote in the last job (about 645 KB) are copied out,
+and the draw reads those copies. But in overlap the draw thread is the limiter (the device's 25.9 to 27.4 fps put it near
+37 ms a frame), and a table load on each of its guest accesses (all its translated code, the native walkers and every
+`xmem::host` read) costs it the most where the time already goes; at 10 to 20% more per access it gives back most of
+the 4 to 6 ms the overlap wins. The 67 pages both threads write are a second, unsolved problem. So the frozen state is
+not planned; the title's rate waits on making the game thread's own work cheaper.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
