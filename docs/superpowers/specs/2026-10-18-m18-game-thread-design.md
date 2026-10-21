@@ -1276,6 +1276,20 @@ reordering draws would remove at most 4 a frame. The title's draws keep their te
 209 fixed-function draws pass M17-D20's material and vertex checks and fail only on their textures, which hold
 transparent texels (cut-outs), and its 240 NV2A draws are outside the certificate. Nothing here is built.
 
+**D4.18 What is left on the title's game thread (2026-10-20, measurement only).** The p30/p31 Razor captures of main
+(heavy 1171-1441, 41.2 and 39.6 ms a frame) split the game thread into translated code 12.7 ms over 631 functions (the
+hottest 0.5 ms: 0x00159650, a dispatcher of five virtual calls through the device wrapper at 0x00265110), native hot
+paths 7.7 ms, decompiled functions 6.8 ms and the D3D front 9.4 ms (`plan_draw` 2.4 ms, of which about 1.5 ms waits on
+the first load of each draw's index list; the head prefetch does not hide it, and the range cannot be remembered across
+frames because the XDK's index-buffer Lock is inline, so a rewrite is invisible). The decompiled matrix functions wait
+on their input loads, not on arithmetic. Clocks are already at their maximum (ARM 444, GPU 222, crossbar 166 MHz).
+`__udivsi3` and `memcmp` in the game thread's library share belong to the mixer, the recorder and the renderer
+(rank.py classes library functions by name). A count of translated calls (a counter in a build directory's generated
+header, never committed; fast_route213 deterministic, run-for 20 against 24 s, about 240 heavy frames) gives about
+26,000 direct and 7,900 indirect calls a heavy frame; each spills and reloads the eight registers through `Cpu` on both
+sides, about 30 to 40 cycles, so register passing between translated functions is worth about 1.5 to 2.5 ms of the 40,
+at the cost of every override, bridge and native hot path's signature. Nothing is built from this section.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision
