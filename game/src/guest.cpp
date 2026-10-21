@@ -6,44 +6,45 @@
 #include "game/kernel.h"
 
 namespace game::guest {
-namespace {
-
-const Services* g_services = nullptr;
-
-Returned simple(xmem::GuestAddr target, Convention convention, uint32_t ecx, uint32_t edx,
-                std::initializer_list<uint32_t> args, std::initializer_list<Scratch> scratch) {
-    Call c;
-    c.target = target;
-    c.convention = convention;
-    c.ecx = ecx;
-    c.edx = edx;
-    c.args = args.begin();
-    c.count = uint32_t(args.size());
-    c.scratch = scratch.begin();
-    c.scratch_count = uint32_t(scratch.size());
-    return call(c);
-}
-
-}  // namespace
 
 void set_services(const Services* services) {
-    g_services = services;
+    detail::g_services = services;
+    // What an earlier service resolved means nothing to this one. The entries themselves stay allocated: another
+    // thread may still be reading one (they are a few hundred bytes in all, made once per target).
+    for (std::atomic<const Resolved*>& bucket : detail::g_resolved) bucket.store(nullptr, std::memory_order_release);
 }
 
 const Services* services() {
-    return g_services;
+    return detail::g_services;
 }
 
-Returned call(const Call& c) {
-    if (!g_services || !g_services->call)
-        game::unreachable("guest call service is not installed (spec M20-D2)");
-    if (c.scratch_count == 0) return g_services->call(c);
+namespace detail {
+
+Returned call_slow(const Call& c) {
+    const Services* s = g_services;
+    if (!s || !s->call) game::unreachable("guest call service is not installed (spec M20-D2)");
+    if (c.scratch_count == 0) {
+        // Ask the service how this shape is made, and keep its answer for the next call (call(), guest.h).
+        if (s->resolve && s->generation) {
+            Resolved fresh;
+            if (s->resolve(c, fresh)) {
+                fresh.target = c.target;
+                fresh.convention = c.convention;
+                fresh.count = c.count;
+                fresh.generation = *s->generation;
+                const Resolved* published = new Resolved(fresh);
+                g_resolved[(c.target >> 4) & (kResolvedBuckets - 1)].store(published, std::memory_order_release);
+                return published->run(published->context, c);
+            }
+        }
+        return s->call(c);
+    }
 
     // Out-parameter buffers: reserve each one in guest memory, put the caller's bytes in, point the argument at it,
     // call, and copy the callee's bytes back. Plain locals and no destructors: on the hybrid host a function that
     // holds an object with one registers an exception record at fs:[0], which the game's own code reads (AGENTS
     // "Recompiling game code", "No exception records near guest code").
-    if (!g_services->scratch_reserve || !g_services->scratch_release)
+    if (!s->scratch_reserve || !s->scratch_release)
         game::unreachable("guest call service has no scratch blocks (spec M20-D2)");
     if (c.count > kMaxCallArgs || c.scratch_count > kMaxCallScratch)
         game::unreachable("guest call with too many arguments or scratch buffers (spec M20-D2)");
@@ -52,49 +53,23 @@ Returned call(const Call& c) {
     xmem::GuestAddr block[kMaxCallScratch];
     uint32_t cookie[kMaxCallScratch];
     for (uint32_t i = 0; i < c.scratch_count; ++i) {
-        const Scratch& s = c.scratch[i];
-        if (s.arg >= c.count) game::unreachable("guest call scratch names an argument it does not have");
-        block[i] = g_services->scratch_reserve(s.bytes, &cookie[i]);
-        std::memcpy(xmem::host<uint8_t>(block[i]), s.data, s.bytes);
-        patched[s.arg] = block[i];
+        const Scratch& sc = c.scratch[i];
+        if (sc.arg >= c.count) game::unreachable("guest call scratch names an argument it does not have");
+        block[i] = s->scratch_reserve(sc.bytes, &cookie[i]);
+        std::memcpy(xmem::host<uint8_t>(block[i]), sc.data, sc.bytes);
+        patched[sc.arg] = block[i];
     }
     Call inner = c;
     inner.args = patched;
     inner.scratch = nullptr;
     inner.scratch_count = 0;
-    const Returned r = g_services->call(inner);
+    const Returned r = s->call(inner);
     for (uint32_t i = c.scratch_count; i-- > 0;) {
         std::memcpy(c.scratch[i].data, xmem::host<uint8_t>(block[i]), c.scratch[i].bytes);
-        g_services->scratch_release(cookie[i]);
+        s->scratch_release(cookie[i]);
     }
     return r;
 }
 
-xmem::GuestAddr virtual_target(xmem::GuestAddr self, uint32_t slot) {
-    uint32_t vtable = 0, target = 0;
-    std::memcpy(&vtable, xmem::host<uint8_t>(self), 4);
-    std::memcpy(&target, xmem::host<uint8_t>(vtable + slot), 4);
-    return target;
-}
-
-uint32_t thiscall(xmem::GuestAddr target, xmem::GuestAddr self, std::initializer_list<uint32_t> args,
-                  std::initializer_list<Scratch> scratch) {
-    return simple(target, Convention::Thiscall, self, 0, args, scratch).eax;
-}
-
-uint32_t call_stdcall(xmem::GuestAddr target, std::initializer_list<uint32_t> args,
-                      std::initializer_list<Scratch> scratch) {
-    return simple(target, Convention::Stdcall, 0, 0, args, scratch).eax;
-}
-
-uint32_t call_cdecl(xmem::GuestAddr target, std::initializer_list<uint32_t> args,
-                    std::initializer_list<Scratch> scratch) {
-    return simple(target, Convention::Cdecl, 0, 0, args, scratch).eax;
-}
-
-uint32_t call_fastcall(xmem::GuestAddr target, uint32_t ecx, uint32_t edx, std::initializer_list<uint32_t> args,
-                       std::initializer_list<Scratch> scratch) {
-    return simple(target, Convention::Fastcall, ecx, edx, args, scratch).eax;
-}
-
+}  // namespace detail
 }  // namespace game::guest

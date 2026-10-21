@@ -39,7 +39,7 @@ direction) is what every member measures itself against (nearest anchor, "faces 
 |---|---|---|---|
 | `update_members` | 0x000C39E0 | fastcall | lockstep-only (virtual calls) |
 | `late_update_members` | 0x000C3A20 | fastcall | lockstep-only |
-| `draw_members` | 0x000C3A60 | thiscall | lockstep-only (draws) |
+| `draw_members` | 0x000C3A60 | thiscall | no row: the native billboard group owns the slot (unit-tested only) |
 | `gather_anchors` | 0x000C3BE0 | fastcall | A/B |
 | `update_member` | 0x000C2480 | fastcall | lockstep-only |
 | `member_faces_anchor` | 0x000C2AA0 | fastcall | A/B |

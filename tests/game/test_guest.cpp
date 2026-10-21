@@ -182,3 +182,62 @@ TEST_CASE("guest calls: a service without scratch blocks stops a call that needs
     game::kernel::set_services(nullptr);
     CHECK(message.find("scratch") != std::string::npos);
 }
+
+// The fast path (guest.h call()): a service that resolves a shape is asked once; later calls of that target, convention
+// and stack-dword count run what it resolved, until the generation it gave changes or another service is installed.
+namespace {
+uint32_t g_resolves = 0, g_runs = 0, g_slow_calls = 0, g_generation = 1;
+g::Returned counted_run(const void* context, const g::Call& call) {
+    ++g_runs;
+    return g::Returned{uint32_t(reinterpret_cast<uintptr_t>(context)) + call.count, 0, 0};
+}
+bool counted_resolve(const g::Call&, g::Resolved& out) {
+    ++g_resolves;
+    out.run = &counted_run;
+    out.context = reinterpret_cast<const void*>(uintptr_t(0x100));
+    return true;
+}
+g::Returned counted_call(const g::Call&) {
+    ++g_slow_calls;
+    return g::Returned{7, 0, 0};
+}
+xmem::GuestAddr counted_reserve(uint32_t, uint32_t* cookie) {
+    *cookie = 0;
+    return 0x02000000;
+}
+void counted_release(uint32_t) {}
+}  // namespace
+
+TEST_CASE("guest calls: a resolved shape is asked once, then run directly until the generation changes") {
+    test_support::GuestMemory memory(0x02000000, 0x02001000);
+    g_resolves = g_runs = g_slow_calls = 0;
+    g_generation = 1;
+    g::Services s;
+    s.call = &counted_call;
+    s.scratch_reserve = &counted_reserve;
+    s.scratch_release = &counted_release;
+    s.resolve = &counted_resolve;
+    s.generation = &g_generation;
+    g::set_services(&s);
+    CHECK(g::call_stdcall(0x00100000, {1, 2}) == 0x102);
+    CHECK(g::call_stdcall(0x00100000, {3, 4}) == 0x102);
+    CHECK(g_resolves == 1);
+    CHECK(g_runs == 2);
+    // Another shape of the same target (one dword), and another convention, are resolved on their own.
+    CHECK(g::call_stdcall(0x00100000, {5}) == 0x101);
+    CHECK(g::call_cdecl(0x00100000, {5}) == 0x101);
+    CHECK(g_resolves == 3);
+    // A new generation: asked again.
+    g_generation = 2;
+    g::call_cdecl(0x00100000, {5});
+    CHECK(g_resolves == 4);
+    // A call with scratch buffers always takes the slow path.
+    uint32_t local = 0;
+    g::call_stdcall(0x00100000, {0}, {g::Scratch{0, &local, 4}});
+    CHECK(g_slow_calls == 1);
+    // Installing a service forgets what the last one resolved.
+    g::set_services(&s);
+    g::call_cdecl(0x00100000, {5});
+    CHECK(g_resolves == 5);
+    g::set_services(nullptr);
+}

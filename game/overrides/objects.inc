@@ -6,7 +6,9 @@
 // 0x001CDD60). The methods with no stack argument are fastcall rows of the host. Each calls its members' virtual methods.
 JSRF_ROW(FASTCALL, 0x000C39E0, objects::update_members, "568B714485F67429", nullptr, kCallsMethods)
 JSRF_ROW(FASTCALL, 0x000C3A20, objects::late_update_members, "568B714485F67434", nullptr, kCallsMethods)
-JSRF_ROW(THISCALL, 0x000C3A60, objects::draw_members, "558BEC837D08", nullptr, kDraws)
+// 0x000C3A60 (objects::draw_members, members.cpp) has no row: the native billboard group owns its slot
+// (host_native/runtime/billboard_group.h, spec M18-D8), hand-optimized, and steps aside for any other override; with
+// the row on, the title's game thread lost it (p39 against p31 on the device, 2026-10-21). The C++ and its tests stay.
 // The anchor table's gather (only decompiled functions and the matrix stack).
 JSRF_ROW(FASTCALL, 0x000C3BE0, objects::gather_anchors, "83EC10535556", footprints::anchors_gathered, nullptr)
 // The members (members.cpp). update_member runs the method of its state's vtable slot (the thunks of 0x00215E50).

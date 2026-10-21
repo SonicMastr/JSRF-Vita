@@ -12,7 +12,9 @@
 // vtable read before the call, as the x86 code reads them before it pushes and calls.
 #include <xmem/guest.h>
 
+#include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 
 namespace game::guest {
@@ -57,6 +59,18 @@ struct Returned {
     double st0 = 0;   // with ResultKind::Float
 };
 
+// What a service decided for one target, convention and stack-dword count (see Services::resolve): `run` makes such a
+// call with `context`, without asking the service again. An entry is immutable once published (call() swaps a pointer
+// to a new one), so a thread never sees one half written; one resolved under an older generation is not used.
+struct Resolved {
+    xmem::GuestAddr target = 0;
+    Convention convention = Convention::Cdecl;
+    uint32_t count = 0;
+    uint32_t generation = 0;
+    Returned (*run)(const void* context, const Call& call) = nullptr;
+    const void* context = nullptr;
+};
+
 struct Services {
     Returned (*call)(const Call& call) = nullptr;
     // Scratch blocks (see Scratch): reserve `bytes` of guest memory on the calling thread's guest stack, 16-byte
@@ -64,26 +78,79 @@ struct Services {
     // reserved. A host without them cannot make a call that names a Scratch.
     xmem::GuestAddr (*scratch_reserve)(uint32_t bytes, uint32_t* cookie) = nullptr;
     void (*scratch_release)(uint32_t cookie) = nullptr;
+    // Optional, for speed (2026-10-21: the title's game thread spent about 3 ms a frame in the registry's lookup on the
+    // PS Vita): fills `out` with how a call of this shape is made, or returns false when it must ask every time. The
+    // answer holds while `*generation` keeps the value it had (a host bumps it whenever what a target runs changes).
+    bool (*resolve)(const Call& call, Resolved& out) = nullptr;
+    const uint32_t* generation = nullptr;
 };
 
 // Installs `services` (nullptr to clear). Each host installs it once at boot, before any game code runs.
 void set_services(const Services* services);
 const Services* services();
 
-// The call. Stops the program, through game::kernel's fatal service, when no service is installed.
-Returned call(const Call& call);
+namespace detail {
+inline const Services* g_services = nullptr;
+// The resolved calls, by target (a function's start is 16-byte aligned in this XBE, so the bits above 4 spread them).
+constexpr uint32_t kResolvedBuckets = 512;
+inline std::atomic<const Resolved*> g_resolved[kResolvedBuckets] = {};
+Returned call_slow(const Call& call);
+}  // namespace detail
+
+// The call. Stops the program, through game::kernel's fatal service, when no service is installed. A call of a shape
+// the service resolved before, under the current generation, goes straight to what it resolved.
+inline Returned call(const Call& c) {
+    const Services* s = detail::g_services;
+    if (s && s->generation && c.scratch_count == 0) {
+        const Resolved* r = detail::g_resolved[(c.target >> 4) & (detail::kResolvedBuckets - 1)].load(
+            std::memory_order_acquire);
+        if (r && r->target == c.target && r->generation == *s->generation && r->convention == c.convention &&
+            r->count == c.count)
+            return r->run(r->context, c);
+    }
+    return detail::call_slow(c);
+}
 
 // The target of a virtual call: the dword at [[self] + slot], read as the original reads it before the call.
-xmem::GuestAddr virtual_target(xmem::GuestAddr self, uint32_t slot);
+inline xmem::GuestAddr virtual_target(xmem::GuestAddr self, uint32_t slot) {
+    uint32_t vtable = 0, target = 0;
+    std::memcpy(&vtable, xmem::host<uint8_t>(self), 4);
+    std::memcpy(&target, xmem::host<uint8_t>(vtable + slot), 4);
+    return target;
+}
+
+namespace detail {
+inline Returned simple_call(xmem::GuestAddr target, Convention convention, uint32_t ecx, uint32_t edx,
+                            std::initializer_list<uint32_t> args, std::initializer_list<Scratch> scratch) {
+    Call c;
+    c.target = target;
+    c.convention = convention;
+    c.ecx = ecx;
+    c.edx = edx;
+    c.args = args.begin();
+    c.count = uint32_t(args.size());
+    c.scratch = scratch.begin();
+    c.scratch_count = uint32_t(scratch.size());
+    return call(c);
+}
+}  // namespace detail
 
 // Shorthands for the common shapes, each returning EAX. `scratch` names the buffers of out-parameters (see Scratch).
-uint32_t thiscall(xmem::GuestAddr target, xmem::GuestAddr self, std::initializer_list<uint32_t> args = {},
-                  std::initializer_list<Scratch> scratch = {});
-uint32_t call_stdcall(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
-                      std::initializer_list<Scratch> scratch = {});
-uint32_t call_cdecl(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
-                    std::initializer_list<Scratch> scratch = {});
-uint32_t call_fastcall(xmem::GuestAddr target, uint32_t ecx, uint32_t edx, std::initializer_list<uint32_t> args = {},
-                       std::initializer_list<Scratch> scratch = {});
+inline uint32_t thiscall(xmem::GuestAddr target, xmem::GuestAddr self, std::initializer_list<uint32_t> args = {},
+                         std::initializer_list<Scratch> scratch = {}) {
+    return detail::simple_call(target, Convention::Thiscall, self, 0, args, scratch).eax;
+}
+inline uint32_t call_stdcall(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
+                             std::initializer_list<Scratch> scratch = {}) {
+    return detail::simple_call(target, Convention::Stdcall, 0, 0, args, scratch).eax;
+}
+inline uint32_t call_cdecl(xmem::GuestAddr target, std::initializer_list<uint32_t> args = {},
+                           std::initializer_list<Scratch> scratch = {}) {
+    return detail::simple_call(target, Convention::Cdecl, 0, 0, args, scratch).eax;
+}
+inline uint32_t call_fastcall(xmem::GuestAddr target, uint32_t ecx, uint32_t edx,
+                              std::initializer_list<uint32_t> args = {}, std::initializer_list<Scratch> scratch = {}) {
+    return detail::simple_call(target, Convention::Fastcall, ecx, edx, args, scratch).eax;
+}
 
 }  // namespace game::guest

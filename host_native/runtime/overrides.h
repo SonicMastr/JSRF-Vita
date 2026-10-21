@@ -47,6 +47,9 @@ using TrapHandler = void (*)(const char* name, uint32_t address);
 void set_trap_handler(TrapHandler handler);   // nullptr restores the default
 // Puts every translation back (tests).
 void clear_overrides();
+// A counter that changes whenever an override changes what a slot holds (spec M20-D2's resolved calls hold while it
+// keeps its value).
+const uint32_t* slot_generation();
 
 // Whether a host function of call shape `shape` pops what the original at `address` pops: its RET n, which the
 // translation's dispatch table records (game::recomp::original_ret_bytes). A function of another count would leave the

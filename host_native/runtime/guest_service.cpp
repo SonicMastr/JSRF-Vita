@@ -8,6 +8,7 @@
 
 #include "game_overrides.h"
 #include "guest_calls.h"
+#include "overrides.h"
 
 namespace native {
 namespace {
@@ -51,7 +52,7 @@ xkrnl::CallConv conv_of(game::guest::Convention c) {
 }
 
 game::guest::Returned translated(const game::guest::Call& k) {
-    Cpu& c = thread_cpu();
+    Cpu& c = thread_cpu_fast();
     const uint32_t esp = c.esp;
     const uint32_t ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     for (uint32_t i = k.count; i-- > 0;) {
@@ -80,33 +81,61 @@ game::guest::Returned translated(const game::guest::Call& k) {
     return r;
 }
 
-game::guest::Returned call(const game::guest::Call& k) {
-    if (const Entry* e = find(k.target)) {
-        if (e->slot && *e->slot == e->row.bridge && e->row.convention == conv_of(k.convention) &&
-            e->row.stack_bytes == 4 * k.count) {
-            xkrnl::GuestFrame f;
-            e->row.direct(k.ecx, k.edx, k.args, f);
-            g_direct.fetch_add(1, std::memory_order_relaxed);
-            return game::guest::Returned{f.eax, f.edx, f.st0};
-        }
-    }
+// The registry entry a call of this shape may run directly: the target's row, selected in its slot, with the call's
+// convention and stack dwords. Null otherwise.
+const Entry* direct_entry(const game::guest::Call& k) {
+    const Entry* e = find(k.target);
+    if (e && e->slot && *e->slot == e->row.bridge && e->row.convention == conv_of(k.convention) &&
+        e->row.stack_bytes == 4 * k.count)
+        return e;
+    return nullptr;
+}
+
+game::guest::Returned run_direct(const void* context, const game::guest::Call& k) {
+    const Entry* e = static_cast<const Entry*>(context);
+    xkrnl::GuestFrame f;
+    e->row.direct(k.ecx, k.edx, k.args, f);
+    g_direct.fetch_add(1, std::memory_order_relaxed);
+    return game::guest::Returned{f.eax, f.edx, f.st0};
+}
+
+game::guest::Returned run_translated(const void*, const game::guest::Call& k) {
     return translated(k);
+}
+
+game::guest::Returned call(const game::guest::Call& k) {
+    if (const Entry* e = direct_entry(k)) return run_direct(e, k);
+    return translated(k);
+}
+
+// The fast path's answer for a shape (game/include/game/guest.h): run the row directly, or the translation. It holds
+// while slot_generation() keeps its value: the entries never move (g_table is written only at installation, which
+// clears the core's resolved calls).
+bool resolve(const game::guest::Call& k, game::guest::Resolved& out) {
+    if (const Entry* e = direct_entry(k)) {
+        out.run = &run_direct;
+        out.context = e;
+    } else {
+        out.run = &run_translated;
+        out.context = nullptr;
+    }
+    return true;
 }
 
 // A scratch block (game::guest::Scratch) is carved off the thread's guest stack, 16-byte aligned, below everything the
 // guest has there; the call's own arguments and return address go below it. The cookie is the ESP before the block.
 xmem::GuestAddr scratch_reserve(uint32_t bytes, uint32_t* cookie) {
-    Cpu& c = thread_cpu();
+    Cpu& c = thread_cpu_fast();
     *cookie = c.esp;
     c.esp = (c.esp - bytes) & ~15u;
     return c.esp;
 }
 
 void scratch_release(uint32_t cookie) {
-    thread_cpu().esp = cookie;
+    thread_cpu_fast().esp = cookie;
 }
 
-const game::guest::Services kServices{&call, &scratch_reserve, &scratch_release};
+game::guest::Services g_services_table{&call, &scratch_reserve, &scratch_release, &resolve, nullptr};
 
 }  // namespace
 
@@ -134,7 +163,8 @@ void install_guest_service(const std::vector<GuestServiceRow>& rows) {
     }
     g_direct = 0;
     g_translated = 0;
-    game::guest::set_services(&kServices);
+    g_services_table.generation = slot_generation();
+    game::guest::set_services(&g_services_table);
 }
 
 void install_guest_service_for_game_rows(const std::vector<GuestServiceRow>& extra) {

@@ -45,6 +45,10 @@ void clear_externals();
 // The calling thread's registers, created on its first use (see above). Stops the process on a thread that has no
 // guest stack: one the kernel did not create or adopt.
 game::recomp::Cpu& thread_cpu();
+// thread_cpu() without the C++ thread_local on the PS Vita, where every thread_local access goes through emulated TLS
+// (__emutls_get_address and pthreads: about 3 us, measured as 1 ms a frame on the title's game thread, 2026-10-21): a
+// small table keyed by the thread's TPIDRURO register, which the system keeps per thread. Elsewhere thread_cpu().
+game::recomp::Cpu& thread_cpu_fast();
 
 // xkrnl's guest-call hook: runs the translation at `fn` with `count` dword arguments on the calling thread's guest
 // stack and returns its EAX. ESP is back where it was afterwards, for a stdcall callee and a cdecl one alike.

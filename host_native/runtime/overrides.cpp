@@ -90,8 +90,13 @@ constexpr std::array<game::recomp::Function, kMaxOverrides> kBridges =
 
 // Points the next bridge at `o` and the translation's slot at that bridge, or at `specialized` when one is given: a
 // game row's compile-time bridge, which needs no record to run but keeps one for game_row_matches.
+// Counts the changes of what any slot holds (spec M20-D2: the guest-call registry resolves a target once and keeps the
+// answer while this stays the same). Written under g_lock, at boot and in tests; read by the registry's fast path.
+uint32_t g_slot_generation = 1;
+
 bool install(uint32_t address, Override o, game::recomp::Function specialized = nullptr) {
     std::lock_guard<std::mutex> guard(g_lock);
+    ++g_slot_generation;
     if (g_used == kMaxOverrides) {
         std::fprintf(stderr, "native: more than %llu overrides (override at 0x%08X)\n",
                      static_cast<unsigned long long>(kMaxOverrides), unsigned(address));
@@ -224,6 +229,7 @@ bool override_with_trap(uint32_t address, const char* name) {
 bool override_with_function(uint32_t address, game::recomp::Function entry) {
     if (!entry) return false;
     std::lock_guard<std::mutex> guard(g_lock);
+    ++g_slot_generation;
     if (!game::recomp::set_override(address, entry)) return false;
     g_overridden.push_back(address);
     return true;
@@ -254,8 +260,13 @@ bool pops_like_original(uint32_t address, const xkrnl::CallShape& shape, std::st
     return false;
 }
 
+const uint32_t* slot_generation() {
+    return &g_slot_generation;
+}
+
 void clear_overrides() {
     std::lock_guard<std::mutex> guard(g_lock);
+    ++g_slot_generation;
     for (uint32_t address : g_overridden) game::recomp::set_override(address, nullptr);
     g_overridden.clear();
     g_overrides.fill(Override{});

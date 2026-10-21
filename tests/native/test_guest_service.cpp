@@ -114,3 +114,19 @@ TEST_CASE("guest service: a row whose shape differs from the call's, or that is 
     // A caller of the row from translated code still reaches it through its slot: double_sum calls add_args.
     CHECK(game::guest::call_cdecl(kDoubleSum, {6, 7}) == 84);
 }
+
+TEST_CASE("guest service: a resolved direct call stops being direct when the row's override goes") {
+    ServiceFixture f;
+    const native::GuestServiceRow row = multiply_row();
+    REQUIRE(native::override_with_game_row(kAddArgs, portable_adapter<&portable_multiply, CallConv::Cdecl>(),
+                                           portable_call_shape<&portable_multiply, CallConv::Cdecl>(), row.bridge));
+    native::install_guest_service({row});
+    CHECK(game::guest::call_cdecl(kAddArgs, {6, 7}) == 42);
+    CHECK(game::guest::call_cdecl(kAddArgs, {6, 7}) == 42);
+    CHECK(native::guest_service_counts().direct == 2);
+    // clear_overrides puts the translation back and changes the slot generation: the call is resolved again.
+    native::clear_overrides();
+    CHECK(game::guest::call_cdecl(kAddArgs, {6, 7}) == 13);
+    CHECK(native::guest_service_counts().direct == 2);
+    CHECK(native::guest_service_counts().translated == 1);
+}

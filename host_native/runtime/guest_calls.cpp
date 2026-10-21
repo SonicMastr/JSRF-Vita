@@ -38,10 +38,14 @@ bool is_import_id(uint32_t address) {
 game::recomp::Hooks g_hooks;
 const game::recomp::X87Ops* g_saved_x87_ops = nullptr;
 
-// The calling thread's registers and whether they are set up yet.
+void forget_thread_cpu(const Cpu* cpu);   // thread_cpu_fast's table (below)
+
+// The calling thread's registers and whether they are set up yet. Its destructor runs as the thread ends: the fast
+// lookup must not hand this Cpu to a later thread that happens to get the same thread register.
 struct ThreadState {
     Cpu cpu;
     bool ready = false;
+    ~ThreadState() { forget_thread_cpu(&cpu); }
 };
 thread_local ThreadState t_state;
 
@@ -171,6 +175,49 @@ Cpu& thread_cpu() {
     }
     return t_state.cpu;
 }
+
+#if defined(__vita__) && defined(__arm__)
+namespace {
+// (TPIDRURO, Cpu address) pairs packed in one 64-bit word each, so a reader never sees half of a pair another thread
+// is writing (LDREXD/STREXD: 64-bit atomics are lock-free on ARMv7-A). A miss asks thread_cpu() and fills the slot.
+constexpr size_t kCpuCacheSlots = 64;
+std::atomic<uint64_t> g_cpu_cache[kCpuCacheSlots];
+
+uint32_t thread_register() {
+    uint32_t value;
+    asm volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(value));
+    return value;
+}
+}  // namespace
+
+namespace {
+void forget_thread_cpu(const Cpu* cpu) {
+    const uint64_t address = uint64_t(reinterpret_cast<uintptr_t>(cpu));
+    for (std::atomic<uint64_t>& slot : g_cpu_cache) {
+        uint64_t pair = slot.load(std::memory_order_acquire);
+        if ((pair >> 32) == address) slot.compare_exchange_strong(pair, 0, std::memory_order_acq_rel);
+    }
+}
+}  // namespace
+
+Cpu& thread_cpu_fast() {
+    const uint32_t key = thread_register();
+    std::atomic<uint64_t>& slot = g_cpu_cache[(key >> 4) & (kCpuCacheSlots - 1)];
+    const uint64_t pair = slot.load(std::memory_order_acquire);
+    if (key != 0 && uint32_t(pair) == key) return *reinterpret_cast<Cpu*>(uintptr_t(pair >> 32));
+    Cpu& c = thread_cpu();
+    if (key != 0) slot.store((uint64_t(reinterpret_cast<uintptr_t>(&c)) << 32) | key, std::memory_order_release);
+    return c;
+}
+#else
+namespace {
+void forget_thread_cpu(const Cpu*) {}
+}  // namespace
+
+Cpu& thread_cpu_fast() {
+    return thread_cpu();
+}
+#endif
 
 uint32_t call_guest(xmem::GuestAddr fn, const uint32_t* args, uint32_t count) {
     Cpu& c = thread_cpu();
