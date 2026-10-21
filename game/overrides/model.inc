@@ -12,3 +12,11 @@ JSRF_ROW(STDCALL, 0x00060220, model::axis_angle_quaternion, "83EC10D9442424",
          (footprints::object_at_argument<0, sizeof(matrix::Quaternion)>), nullptr)
 JSRF_ROW(STDCALL, 0x0005FDB0, model::perpendicular_unit, "83EC0CD905D0431C00",
          (footprints::object_at_argument<0, sizeof(Vector3)>), nullptr)
+// The emitter (emitter.h, blend.cpp). It writes only the live definition's blended fields, which lie between +0x294 and
+// +0x45C of the emitter.
+JSRF_ROW(FASTCALL, 0x00060E80, model::blend_definitions, "5355568BF1578DBEC00F",
+         (footprints::bytes_at_ecx<0x294, 0x1C8>), nullptr)
+// The emitter's timelines (timeline.cpp): a particle's scalar, left in ST0 as an unrounded double, and its packed colour.
+// Neither writes anything but the sine and cosine's result dword, which is a game global.
+JSRF_ROW(THISCALL, 0x000619D0, model::component_value, "D905D0431C00538B5C2408", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x000613F0, model::particle_colour, "83EC085355568BF18B86D414", footprints::nothing, nullptr)
