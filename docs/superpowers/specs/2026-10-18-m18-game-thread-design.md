@@ -1309,6 +1309,20 @@ recorder's and the render thread's working sets evicting the game thread's from 
 performance counters (scePerfArmPmon, per thread) would count the game thread's cache refills per frame in both modes.
 A `--renderer null` run is no control (7.05 fps: without the gxm renderer the NV2A programs run on the CPU).
 
+*The game thread's PMU (2026-10-20, device, a diagnostic snapshot 646a8e34 never committed: the census selected six ARM
+PMU events on the game thread and read them at the heavy window's ends).* Normal against `--d3d-discard` in one session
+(23.66 against 36.09 fps): data-cache stall cycles 3.60M against 1.54M a frame, about 4.6 ms of extra stall at 444 MHz,
+which is the interference above; linefills from another core's cache 1,751 against 1,089 a frame, too few to matter.
+The normal run read 0 for the L1 refill, access, memory-linefill and eviction counters (the Razor sampler likely shares
+the PMU; the discard run read 54,062 refills, 4.04M accesses and 59,119 memory linefills a frame). So the extra stalls
+are memory misses, not core-to-core sharing: the other threads' data displace the game thread's in the shared L2, or
+their traffic slows DRAM. The largest cached stream known is the NV2A constants: about 750 KB a heavy frame copied by the
+recorder into `VertexDrawDataPool` slots and again by the render thread (`copy_run`) into the GPU's uncached slots. A
+design that writes the rows once, from the recorder, into GPU-readable uncached memory freed after the GPU's fence,
+would remove both cached copies and the render thread's 4 ms copy. It is the next candidate; the pool's slots cannot
+simply move to uncached memory, because they also hold the `shared_ptr` control block, whose counts use exclusive
+loads and stores.
+
 **D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
 93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
 of their 126,800 shaded vertices), whose clip position the renderer can compute: the fixed program's clip x, y and w are
