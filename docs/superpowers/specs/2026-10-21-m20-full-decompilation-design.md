@@ -75,7 +75,8 @@ that needs an entry; an entry whose function has no replacement is a blocker, as
 ## M20-D4 CRT helpers the translation calls
 
 The CRT's `floor` (0x0017C61D), `ceil` (0x0017C54F), `_controlfp`'s helpers (`__ctrlfp` 0x0017F03A, 0x0017EED5) and the
-other helpers the profile names run translated today (about 1.8 ms of samples a frame in the heavy window). Each gets a
+other helpers the profile names run translated today (about 0.2 ms a frame together in the heavy window: 87 of
+the game thread's 17,478 samples a frame). Each gets a
 native override with the original's exact results, x87 status and control word, and guest stack effects, tested against
 the translation, before the batches start.
 
