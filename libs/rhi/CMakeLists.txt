@@ -36,7 +36,7 @@ add_library(rhi_gxm STATIC src/gxm/stream_slots.cpp src/gxm/diagnostic_support.c
 target_sources(rhi_gxm PRIVATE src/gxm/m17/plan_types.cpp src/gxm/m17/frame_walk.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/slot_ring.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/geometry_plan.cpp)
-target_sources(rhi_gxm PRIVATE src/gxm/m17/state_shadow.cpp src/gxm/m17/pass_plan.cpp src/gxm/m17/fixed_cull.cpp)
+target_sources(rhi_gxm PRIVATE src/gxm/m17/state_shadow.cpp src/gxm/m17/pass_plan.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/texture_layout.cpp src/gxm/m17/sampler_words.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/program_keys.cpp src/gxm/m17/key_table.cpp src/gxm/m17/bank_format.cpp)
 target_sources(rhi_gxm PRIVATE src/gxm/m17/uniform_plan.cpp)

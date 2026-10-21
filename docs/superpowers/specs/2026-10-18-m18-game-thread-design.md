@@ -1302,7 +1302,15 @@ affine in the position, so every vertex is beyond the plane too, and a triangle 
 the Xbox (D3D clips to the viewport the clip volume maps to). The near and far planes are not used, nor any corner at or
 behind the camera (GXM's W clamp, M17-D4), nor a run with a non-finite position, an arena run (its bytes are uncached)
 or an NV2A draw (its positions need its program). `GXM culled draws: <n> wholly beyond a side of the screen` counts
-them. Kept by pass rule 3 on the device, with probe images compared in one session.
+them.
+
+*Result (2026-10-20, not kept):* exact on the device (probe images at frames 1300, 1400 and 1581 equal to the build
+before, pixel for pixel; 23,212 draws culled over the route), but no measured gain. Render thread 31.06 against 30.40 ms
+a frame (Razor CPU builds p32cpu and p31cpu, one session: the box test on all 327 fixed-function draws costs about what
+skipping 40 saves); GPU live metrics (p32gpu against p29gpu, one session): the title's vertex jobs 31.54 against 32.24
+ms a frame summed over the cores and its GPU active time 18.50 against 18.66, the garage and gameplay unchanged within
+noise. Pass rule 3 keeps nothing that small, so commit 02ddf4c7 was reverted; the design above stands if a heavier
+fixed-function scene needs it.
 
 ### M18-D4a: remove recording work before moving it (Task T2a)
 

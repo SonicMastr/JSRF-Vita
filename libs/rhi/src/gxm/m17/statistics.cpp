@@ -16,7 +16,6 @@ std::vector<std::string> BackendStats::statistic_lines() const {
     lines.push_back("GXM opaque alpha: " + to_string(opaque_alpha_draws) + " draws without fragment discard");
     lines.push_back("GXM fragment-free draws: " + to_string(fragment_free_draws) + " without a fragment program, " +
                     to_string(alpha_certified_draws) + " of them alpha-certified");
-    lines.push_back("GXM culled draws: " + to_string(culled_draws) + " wholly beyond a side of the screen");
     lines.push_back("GXM frame arenas: runs drawn in place " + to_string(arena_runs_in_place) + ", runs copied " +
                     to_string(arena_runs_copied) + ", resident runs " + to_string(resident_runs));
     for (const TimeScope& scope : time_scopes) {
