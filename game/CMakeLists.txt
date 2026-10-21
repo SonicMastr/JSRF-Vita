@@ -26,6 +26,7 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/guest.cpp src
   src/objects/members.cpp src/objects/records.cpp src/objects/tracks.cpp src/objects/misc.cpp
   src/render/draw_calls.cpp src/render/transform.cpp src/render/stage.cpp
   src/stage/visibility.cpp src/stage/passes.cpp src/stage/misc.cpp src/stage/id_table.cpp src/stage/ground.cpp src/stage/scene.cpp src/stage/keyframes.cpp src/stage/anim_host.cpp src/stage/handle_table.cpp src/stage/mesh_draw.cpp src/stage/registry.cpp src/stage/device_slots.cpp
+  src/model/tracks.cpp src/model/rotation.cpp src/model/euler.cpp src/model/blend.cpp src/model/timeline.cpp src/model/emitter_sort.cpp src/model/emitter_tick.cpp src/model/emitter_chain.cpp src/model/sprites.cpp src/model/billboards.cpp src/model/frame.cpp
   src/recomp/runtime.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)

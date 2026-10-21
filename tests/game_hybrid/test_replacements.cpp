@@ -58,6 +58,7 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 // - render: the renderer library of spec M20 (game/src/render/): the primitive batch, the transforms and the texture
 //   stages (28 so far).
 // - stage: the stage renderer's passes, visibility and small functions (79, spec M20).
+// - model: the models' key-frame tracks and the particle emitters (spec M20, batch "model data").
 struct AreaCount {
     const char* name;
     size_t rows;
@@ -67,8 +68,9 @@ constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 61
                                     {"collision", 8}, {"draw", 7},    {"motion", 2},    {"random", 1},  {"digits", 1},
                                     {"objects", 20},
                                     {"render", 28},
-                                    {"stage", 79}};
-constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 20 + 28 + 79;
+                                    {"stage", 79},
+                                    {"model", 29}};
+constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 20 + 28 + 79 + 29;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

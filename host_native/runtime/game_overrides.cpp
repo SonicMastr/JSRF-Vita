@@ -16,6 +16,7 @@
 #include "matrix/matrix.h"
 #include "media/media.h"
 #include "media/nibble_decoder.h"
+#include "model/model.h"
 #include "motion/motion.h"
 #include "objects/objects.h"
 #include "common/key_search.h"
@@ -73,6 +74,7 @@ std::vector<native::GameOverride> native_override_rows() {
 #include "overrides/objects.inc"
 #include "overrides/render.inc"
 #include "overrides/stage.inc"
+#include "overrides/model.inc"
     };
 }
 
