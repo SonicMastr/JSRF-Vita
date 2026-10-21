@@ -11,4 +11,11 @@ namespace game::footprints {
 // than one heap). A list of more than 0x10000 nodes overflows the footprint.
 void pending_sorted(const FootprintCall& call, Footprint& out);
 
+// 0x00066D80 (ECX: the ground world): each probe's hit, normal, mode, index, distance and laps (+0x30-+0x4F).
+void probes_updated(const FootprintCall& call, Footprint& out);
+// 0x000676A0 (ECX: the animation host): the 0x30 bytes of the header record at *(this+0x33C).
+void anim_header_reset(const FootprintCall& call, Footprint& out);
+// 0x00067730 (ECX: the animation host): groups[1], header+0x14 records of 0x20 bytes.
+void anim_group_filled(const FootprintCall& call, Footprint& out);
+
 }  // namespace game::footprints

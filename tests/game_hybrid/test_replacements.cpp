@@ -54,7 +54,7 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 //   plan M18 T6.3, T6.4) and the renderer's record draw (1, spec M20);
 // - motion: the animation frame step and a read-only interval search (2);
 // - random, digits: the seeded generator and decimal digits (1 each);
-// - stage: the stage renderer's passes, visibility and small functions (21, spec M20).
+// - stage: the stage renderer's passes, visibility and small functions (53, spec M20).
 struct AreaCount {
     const char* name;
     size_t rows;
@@ -62,8 +62,8 @@ struct AreaCount {
 constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 61},     {"xapi", 25},   {"crt", 9},
                                     {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 18},   {"text", 37},
                                     {"collision", 8}, {"draw", 7},    {"motion", 2},    {"random", 1},  {"digits", 1},
-                                    {"stage", 21}};
-constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 21;
+                                    {"stage", 53}};
+constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 53;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

@@ -4,7 +4,11 @@
 
 #include "footprints.h"
 #include "footprints_stage.h"
+#include "stage/anim_host.h"
+#include "stage/ground.h"
 #include "stage/id_table.h"
+#include "stage/keyframes.h"
+#include "stage/scene.h"
 #include "stage/stage.h"
 
 namespace game::rows {

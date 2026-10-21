@@ -34,3 +34,47 @@ JSRF_ROW(THISCALL, 0x0006E0D0, stage::set_value_b, "8B44240483F80A730B8B54240889
 JSRF_ROW(THISCALL, 0x0006E0F0, stage::select_a, "8B44240483F80A73068981E4", (footprints::bytes_at_ecx<0xFE4, 4>), nullptr)
 JSRF_ROW(THISCALL, 0x0006E110, stage::select_b, "8B44240483F80A73068981E8", (footprints::bytes_at_ecx<0xFE8, 4>), nullptr)
 JSRF_ROW(THISCALL, 0x0006E130, stage::find_value, "8B5424048BC22D00", footprints::nothing, nullptr)
+// The scene object (scene.cpp, vtable 0x001CB0A0).
+JSRF_ROW(THISCALL, 0x000663C0, stage::destroy_scene_object, "F644240401568BF1C706A0", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x00066110, stage::update_scene_slots, "83EC1C8BD15783C8", footprints::nothing,
+         "sets a slot of every record of every set for every item: no fixed footprint names them")
+JSRF_ROW(THISCALL, 0x00066550, stage::draw_overlay_a, "568BF183BE980000", footprints::nothing,
+         "draws through the render device's and the overlay's virtual methods: A/B would draw twice (spec M20-D3)")
+JSRF_ROW(THISCALL, 0x00066660, stage::draw_overlay_b, "568BF18B86A40000", footprints::nothing,
+         "draws through the render device's and the overlay's virtual methods: A/B would draw twice (spec M20-D3)")
+// The volume-set list (ground.cpp, vtable 0x001CB0F0): nodes on the game's heap.
+JSRF_ROW(THISCALL, 0x00066990, stage::append_volume_set, "535556576A188BE9", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00066A00, stage::remove_volume_set, "568B7424088B4608", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x00066A40, stage::append_point, "566A1C8BF1E8A63E", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00066A70, stage::remove_point, "8B4424048B501456", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x00066AD0, stage::assign_points_to_sets, "51568B710485F689", footprints::nothing,
+         "fills the pair array and every set's slice: the sizes depend on every point and volume")
+JSRF_ROW(THISCALL, 0x00066B80, stage::destroy_volume_set_list, "568BF18B461485C0", nullptr, kKernelCalls)
+// The ground world (ground.cpp, vtable 0x001CB0F4).
+JSRF_ROW(THISCALL, 0x00066BB0, stage::append_ground_set, "83EC0C5356578BD9", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00066CB0, stage::remove_ground_set, "568B7424088B0657", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00066D00, stage::append_probe, "566A588BF1E8E63B", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00066D40, stage::remove_probe, "8B4424048B505056", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x00066D80, stage::update_probes, "83EC24568B710C57", footprints::probes_updated, nullptr)
+JSRF_ROW(FASTCALL, 0x00066FF0, stage::first_marked_set_count, "8B410485C0740E8B", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00067010, stage::destroy_ground_world, "F644240401568BF1C706F4", nullptr, kKernelCalls)
+// The animated channels (keyframes.cpp).
+JSRF_ROW(THISCALL, 0x00067030, stage::set_channel_animation, "568BF1B9B0FF1E00", (footprints::bytes_at_ecx<0, 0x20>), nullptr)
+JSRF_ROW(THISCALL, 0x00067090, stage::channel_values, "51535556578B7C24", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x000671D0, stage::advance_channel, "8B542404D9449110", (footprints::bytes_at_ecx<0, 0x20>), nullptr)
+JSRF_ROW(THISCALL, 0x00067220, stage::update_channel, "83EC18538B5C2420", footprints::nothing,
+         "calls slot 0x50 of the target, a render object that draws or locks: A/B would call it twice (spec M20-D3)")
+// The animation host (anim_host.cpp, vtable 0x001CB0F8).
+JSRF_ROW(FASTCALL, 0x000676A0, stage::reset_header, "8BD15633C0578BBA", footprints::anim_header_reset, nullptr)
+JSRF_ROW(THISCALL, 0x00067730, stage::fill_group, "538BD1578BBA4403", footprints::anim_group_filled, nullptr)
+JSRF_ROW(STDCALL, 0x00067850, stage::index_table_value, "8B4424048B048568BA1F00C2", nullptr, nullptr)
+JSRF_ROW(THISCALL, 0x00067860, stage::set_marks, "8B44240483E8008B", (footprints::bytes_at_ecx<0x688, 0x28>), nullptr)
+JSRF_ROW(THISCALL, 0x00067A20, stage::record_address, "8B4424048B048568BA1F008D", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00067380, stage::header_field, "8B4424048B893C03", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x000673A0, stage::group_field, "8B4424048B848140", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x000678D0, stage::write_save_slot, "83EC0853568BB178", footprints::nothing,
+         "encodes the progress object into a save buffer through a pointer: no fixed footprint names its size")
+JSRF_ROW(THISCALL, 0x00067940, stage::load_save_slot, "8B4424048B8C817C", footprints::nothing, nullptr)
+JSRF_ROW(FASTCALL, 0x00067960, stage::first_save_marker, "8B817806000085C0", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00067E70, stage::destroy_anim_host, "568BF1E808FBFFFF", nullptr,
+         "runs 0x00067980 (not decompiled: it has an exception frame), which frees the host's buffers, then frees the host")

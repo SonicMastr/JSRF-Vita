@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "footprints.h"
+#include "stage/anim_host.h"
+#include "stage/ground.h"
 #include "stage/stage.h"
 
 namespace game::footprints {
@@ -33,6 +35,41 @@ void pending_sorted(const FootprintCall& call, Footprint& out) {
     };
     each_or_clusters(each, 4, out);
     if (truncated) out.overflowed = true;
+}
+
+void probes_updated(const FootprintCall& call, Footprint& out) {
+    if (call.ecx == 0) return;
+    // One region per probe while they fit, else runs of them cut at the widest gaps (the probes lie in the heap). A list
+    // of more than 0x10000 probes overflows the footprint.
+    constexpr uint32_t kMaxProbes = 0x10000;
+    constexpr uint32_t kFirst = uint32_t(offsetof(stage::GroundProbe, hit));
+    constexpr uint32_t kBytes = uint32_t(offsetof(stage::GroundProbe, prev_link)) - kFirst;
+    bool truncated = false;
+    const auto each = [&](auto visit) {
+        uint32_t steps = 0;
+        for (xmem::GuestAddr p = xmem::host<stage::GroundWorld>(call.ecx)->first_probe; p != 0;
+             p = xmem::host<stage::GroundProbe>(p)->next) {
+            if (++steps > kMaxProbes) {
+                truncated = true;
+                return;
+            }
+            visit(p + kFirst);
+        }
+    };
+    each_or_clusters(each, kBytes, out);
+    if (truncated) out.overflowed = true;
+}
+
+void anim_header_reset(const FootprintCall& call, Footprint& out) {
+    if (call.ecx == 0) return;
+    out.add(xmem::host<stage::AnimHost>(call.ecx)->header, 0x30);
+}
+
+void anim_group_filled(const FootprintCall& call, Footprint& out) {
+    if (call.ecx == 0) return;
+    const stage::AnimHost* host = xmem::host<stage::AnimHost>(call.ecx);
+    if (host->groups[1] == 0 || host->header == 0) return;
+    out.add(host->groups[1], *xmem::host<uint32_t>(host->header + 0x14) * 0x20);
 }
 
 }  // namespace game::footprints

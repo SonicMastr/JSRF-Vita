@@ -21,16 +21,7 @@ constexpr xmem::GuestAddr kBlocks = kVisibility + 0x1000;
 constexpr xmem::GuestAddr kParts = kVisibility + 0x10000;     // volumes of the parts, 0x90 bytes each
 constexpr xmem::GuestAddr kLinks = kVisibility + 0x20000;
 
-// An axis-aligned box as the six planes of a volume: a point on each face and the outward normal. A point is inside
-// when (face point - point) . normal >= 0 for all six.
-void write_box(game::draw::Volume& v, Vector3 low, Vector3 high) {
-    const Vector3 points[6] = {{high.x, 0, 0}, {low.x, 0, 0}, {0, high.y, 0}, {0, low.y, 0}, {0, 0, high.z}, {0, 0, low.z}};
-    const Vector3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    for (int i = 0; i < 6; ++i) {
-        v.points[i] = points[i];
-        v.normals[i] = normals[i];
-    }
-}
+using test_support::write_box;
 
 struct VisibilityFixture : test_support::StageFixture {
     st::Visibility* visibility() { return xmem::host<st::Visibility>(kVisibility); }
