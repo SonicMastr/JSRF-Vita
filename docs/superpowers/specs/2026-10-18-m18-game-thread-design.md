@@ -1212,8 +1212,16 @@ never fires (graphics guide: do not disable a program that discards); the GPU ta
 program, and a disabled punch-through program lost every fragment, stencil update included. D4.14's draws were safe
 only because none of them had a test. So a draw run without a fragment program now binds the magenta miss program
 (`ProgramCache::fragment_free`), which never discards, reads no interpolant and needs no fragment block or texture;
-the libgxm shim test checks the binding and fails without it. The measurements above stand until the next device run
-repeats them with the images matching.
+the libgxm shim test checks the binding and fails without it.
+
+*Result (2026-10-20, p29gpu 9a1c997b against p26gpu in the same session, GPU live metrics group 1, the D4.15 bank
+staged beside fc5's as `ux0:data/jsrf/gxm-bank-d415.bin`):* both probe images equal the p26 run's pixel for pixel
+(frames 1300 and 1581; the shadows are drawn). Two p26 runs on different sessions differ from each other at these
+frames, so a probe is compared only within a session. GPU active fell 14.73 to 11.31 ms a frame in the garage (fragment
+jobs 45.72 to 30.89 ms summed over the cores), 12.16 to 10.74 in gameplay (45.00 to 31.10) and 20.28 to 18.66 in the
+title (44.19 to 37.73). The title's rate is unchanged (24.27 against 24.23 fps: its CPU threads bound it); the garage
+went from 34.13 to 36.16 fps in this GPU-timing build. Group 0 on p28gpu: no partial render in any window, the
+parameter buffer's peak 3.4 MB of 16 MB (title). Kept.
 
 **D4.16 The culling test (2026-10-20).** The SDK's GPU checklist warns that the GPU culls a triangle only after it has
 shaded its vertices, so a draw wholly off the screen costs its vertex shading and the render thread's work for
