@@ -130,6 +130,13 @@ public:
     bool resolve(const DrawKeys& keys, const VertexInputs& inputs, const BlendKey& blend, DrawPrograms& out,
                  std::string& err);
 
+    // Spec M18-D4.15: a draw that runs with its fragment program disabled binds the magenta miss program (one per
+    // blend) in place of `out.fragment`, and `out.magenta` is set so the draw writes no fragment block and binds no
+    // texture. The GPU takes a draw's pass type from the bound program: a disabled program that holds a discard (an
+    // alpha test) lost every fragment of the shadow volumes on the device, stencil updates included, while the magenta
+    // program never discards and reads no interpolant, so it is valid after any vertex program. Not counted as a miss.
+    bool fragment_free(const BlendKey& blend, DrawPrograms& out, std::string& err);
+
     // The synthetic pairs for the display queue (Task 27) and the clear geometry (Task 29). The present pair draws
     // present_vertex_inputs() vertices, the clear pair clear_vertex_inputs() vertices (vertex_inputs.h).
     const SyntheticPrograms& present() const { return present_; }

@@ -286,6 +286,17 @@ const ProgramCache::FragmentSlot& ProgramCache::magenta_for(const BlendKey& blen
     return magentas_.emplace(name, std::move(slot)).first->second;
 }
 
+bool ProgramCache::fragment_free(const BlendKey& blend, DrawPrograms& out, std::string& err) {
+    const FragmentSlot& slot = magenta_for(blend);
+    if (!slot.program) {
+        err = slot.error;
+        return false;
+    }
+    out.fragment = slot.program;
+    out.magenta = true;
+    return true;
+}
+
 ProgramCache::PairSlot ProgramCache::build_pair(const PairKey& pair, const BlendKey& blend) {
     PairSlot slot;
     // The keys themselves, once per new pair: the bank lookups and the miss file need their bytes.

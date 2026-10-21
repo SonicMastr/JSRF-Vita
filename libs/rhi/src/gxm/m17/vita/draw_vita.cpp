@@ -700,6 +700,11 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     if (!inputs_for(call, keys.vertex, table, inputs, err)) return false;
     DrawPrograms programs;
     if (!programs_.resolve(keys, inputs, effective_blend(call.pipeline), programs, err)) return false;
+    // Spec M18-D4.14, D4.15: a draw whose fragment work changes nothing runs with the fragment program disabled, and binds
+    // one that never discards (program_cache_vita.h fragment_free).
+    if (fragment_work_unobservable(call) &&
+        !programs_.fragment_free(effective_blend(call.pipeline), programs, err))
+        return false;
 
     if (plan.splits.empty()) return true;   // too few vertices for the primitive: nothing to draw
     if (plan.was_split()) ++stats_.split_draws;

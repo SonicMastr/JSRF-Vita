@@ -1202,6 +1202,19 @@ proves it again from the recorded vertices (`frame_record.cpp`), so the format s
 `GXM fragment-free draws: <n> without a fragment program, <m> of them alpha-certified`. The output is unchanged, as
 for D4.14; kept by pass rule 3 on the device, with probe images of the volumes compared against the build before.
 
+*First device run (2026-10-20, p28gpu 77b840fa against p26gpu 47a3ea38, GPU live metrics group 1, fast_route213):*
+GPU active fell 14.78 to 11.29 ms a frame in the garage, 12.17 to 10.74 in gameplay and 20.33 to 18.64 in the title
+(fragment jobs 45.62 to 30.84, 44.99 to 31.02, 44.18 to 37.64 ms summed over the cores), with 36,840 draws run
+without a fragment program, all alpha-certified. But the probe images were wrong: the stencil shadows were gone (68% of
+frame 1300's pixels and 49% of frame 1581's differ; two p26 runs are identical to each other). The volumes still bound
+their alpha-test program, disabled. The SDK's rule is about a program that *holds* a discard, not one whose discard
+never fires (graphics guide: do not disable a program that discards); the GPU takes the draw's pass type from the bound
+program, and a disabled punch-through program lost every fragment, stencil update included. D4.14's draws were safe
+only because none of them had a test. So a draw run without a fragment program now binds the magenta miss program
+(`ProgramCache::fragment_free`), which never discards, reads no interpolant and needs no fragment block or texture;
+the libgxm shim test checks the binding and fails without it. The measurements above stand until the next device run
+repeats them with the images matching.
+
 **D4.16 The culling test (2026-10-20).** The SDK's GPU checklist warns that the GPU culls a triangle only after it has
 shaded its vertices, so a draw wholly off the screen costs its vertex shading and the render thread's work for
 nothing. The census measures it (`FrameCensusCulling`, the report's `culling` objects): a triangle draw whose every

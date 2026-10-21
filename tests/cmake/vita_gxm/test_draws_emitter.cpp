@@ -495,6 +495,37 @@ GXM_TEST("raster state is emitted when it changes, the viewport follows the draw
     require_clean();
 }
 
+GXM_TEST("a draw run without a fragment program binds the magenta program, which has no discard (spec M18-D4.15)") {
+    // The GPU takes a draw's pass type from its bound fragment program. Bound with an alpha-test program (one that holds
+    // a discard), a disabled program lost every fragment of the shadow volumes on the device, stencil updates included
+    // (2026-10-20: the shadows vanished). So such a draw binds the magenta miss program, which never discards and reads
+    // nothing, and it is not a bank miss.
+    shim_reset();
+    Rig rig;
+    FrameList frame = make_frame([&](FrameList& fr) {
+        fr.draw(fixed_draw(fr));
+        DrawCall masked = fixed_draw(fr);
+        masked.pipeline.color_write_mask = 0;   // no colour reaches the target: the ISP alone runs it (D4.14)
+        fr.draw(masked);
+    });
+    start_rig(rig, frame);
+    const size_t start = shim_calls().size();
+    run_ok(rig, frame);
+    const std::vector<GxmCall> binds = calls_named("sceGxmSetFragmentProgram", start);
+    require(binds.size() == 2, "each draw binds its own fragment program");
+    const auto* magenta = reinterpret_cast<const SceGxmProgram*>(rig.f.bank->synthetic(SyntheticProgram::MagentaFragment));
+    const auto bound = [](const GxmCall& call) {
+        return sceGxmFragmentProgramGetProgram(reinterpret_cast<const SceGxmFragmentProgram*>(uintptr_t(call.args[1])));
+    };
+    require(bound(binds[0]) != magenta, "the first draw binds its stage program");
+    require(bound(binds[1]) == magenta, "the fragment-free draw binds the magenta program");
+    const std::vector<GxmCall> enables = calls_named("sceGxmSetFrontFragmentProgramEnable", start);
+    require(!enables.empty() && enables.back().args[1] == SCE_GXM_FRAGMENT_PROGRAM_DISABLED, "and disables it");
+    require(rig.f.stats.magenta_draws == 0 && rig.f.stats.bank_misses == 0, "no bank miss is counted");
+    require(rig.f.stats.fragment_free_draws == 1, "one fragment-free draw");
+    require_clean();
+}
+
 GXM_TEST("an indexed draw naming an index of 64,000 or more fails before any data is written") {
     shim_reset();
     Rig rig;
