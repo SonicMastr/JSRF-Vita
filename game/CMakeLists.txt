@@ -25,6 +25,7 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/guest.cpp src
   src/draw/gamma.cpp src/draw/colour.cpp src/draw/draw_record.cpp
   src/objects/members.cpp src/objects/records.cpp src/objects/tracks.cpp src/objects/misc.cpp
   src/render/draw_calls.cpp src/render/transform.cpp src/render/stage.cpp
+  src/stage/visibility.cpp src/stage/passes.cpp src/stage/misc.cpp src/stage/id_table.cpp src/stage/ground.cpp src/stage/scene.cpp src/stage/keyframes.cpp src/stage/anim_host.cpp src/stage/handle_table.cpp src/stage/mesh_draw.cpp src/stage/registry.cpp src/stage/device_slots.cpp
   src/recomp/runtime.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)

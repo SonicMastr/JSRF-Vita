@@ -28,7 +28,7 @@ JSRF_ROW(THISCALL, 0x00039E80, progress::mark_spot_done, "8B4424043D000100008BD1
 JSRF_ROW(THISCALL, 0x00039EB0, progress::spot_done_recently,
          "8B4424043D000100008BD17322568BC883E11FBE01000000D3E6C1E80585B48218",
          footprints::nothing, nullptr)
-JSRF_ROW(THISCALL, 0x00039EF0, progress::spot_open_not_done, "568B74240881", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00039EF0, progress::spot_open_not_done, "568B74240881FE000100008B", footprints::nothing, nullptr)
 JSRF_ROW(FASTCALL, 0x00039F40, progress::clear_recent_spots, "578DB9180100", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x00039F60, progress::copy_done_to_recent_spots, "8B81F8000000", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x00039FD0, progress::count_recent_spots, "515355565733C08D9918", footprints::nothing, nullptr)
@@ -104,7 +104,7 @@ JSRF_ROW(THISCALL, 0x0003A920, progress::load_save, "558D6C248C81", kObject, nul
 JSRF_ROW(THISCALL, 0x0003AB60, progress::write_save, "83EC5453558B", kSaveFile, nullptr)
 // Resets and backups (lifecycle.cpp). The three keeping resets differ only at their 24th byte (the CALL's
 // displacement to 0x0003AED0, which moves with the call site).
-JSRF_ROW(FASTCALL, 0x0003AED0, progress::reset, "83EC08535556", kObject, nullptr)
+JSRF_ROW(FASTCALL, 0x0003AED0, progress::reset, "83EC085355568BF1", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x0003B3C0, progress::reset_spot_maps, "5356578D81F8", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x0003B420, progress::reset_keeping_flag_set_3,
          "53568BD957B9420D00008D7304BF401D2300F3A58BCBE895",

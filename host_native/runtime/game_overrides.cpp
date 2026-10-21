@@ -23,6 +23,16 @@
 #include "random/random.h"
 #include "render/render.h"
 #include "rng.h"
+#include "stage/anim_host.h"
+#include "stage/device_slots.h"
+#include "stage/ground.h"
+#include "stage/handle_table.h"
+#include "stage/id_table.h"
+#include "stage/keyframes.h"
+#include "stage/mesh_draw.h"
+#include "stage/registry.h"
+#include "stage/scene.h"
+#include "stage/stage.h"
 #include "task/task.h"
 #include "text/text.h"
 #include "xapi/heap.h"
@@ -62,6 +72,7 @@ std::vector<native::GameOverride> native_override_rows() {
 #include "overrides/digits.inc"
 #include "overrides/objects.inc"
 #include "overrides/render.inc"
+#include "overrides/stage.inc"
     };
 }
 

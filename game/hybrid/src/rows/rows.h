@@ -42,5 +42,6 @@ std::vector<Replacement> random();     // rows/random.cpp
 std::vector<Replacement> digits();     // rows/digits.cpp
 std::vector<Replacement> objects();    // rows/objects.cpp
 std::vector<Replacement> render();     // rows/render.cpp
+std::vector<Replacement> stage();      // rows/stage.cpp
 
 }  // namespace game::rows
