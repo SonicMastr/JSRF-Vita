@@ -24,6 +24,7 @@
 #include "frame_stats.h"
 #include "gxm_identities.h"
 #include "gxm_options.h"
+#include "game/hybrid/guest_services.h"
 #include "game/hybrid/kernel_services.h"
 #include "game/hybrid/recomp_rows.h"
 #include "game/hybrid/x87_exact.h"
@@ -482,6 +483,8 @@ int boot(const Options& o, const GuestArenaReservation& arena, const KernelState
     // The decompiled XAPI and CRT code reaches the kernel through xkrnl's functions, as the guest's thunks do (spec
     // M11-D2). A dead path it reaches, or a missing service, ends the run with exit code 6 (M11-D4).
     game::hybrid::install_kernel_services(game_fatal);
+    // Their virtual calls, callbacks and calls of code not yet decompiled run the x86 code there (spec M20-D2).
+    game::hybrid::install_guest_services();
     std::vector<const game::Replacement*> replaced;
     if (o.replacements.empty()) {
         replaced = patch::default_replacements(game::replacements());

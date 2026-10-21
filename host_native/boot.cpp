@@ -4,6 +4,7 @@
 #include <game/x87.h>
 #include <game_overrides.h>
 #include <game_services.h>
+#include <guest_service.h>
 #include <guest_calls.h>
 #include <guest_memory.h>
 #include <kernel_imports.h>
@@ -663,6 +664,9 @@ int boot(const Options& o) {
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
     if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
+    // Their virtual calls, callbacks and calls of code not yet decompiled: directly to a selected row, otherwise the
+    // translation (spec M20-D2).
+    native::install_guest_service_for_game_rows();
     bool model_walker_on = false;
     if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
     if (model_walker_on) {

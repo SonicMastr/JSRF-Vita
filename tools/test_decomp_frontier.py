@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import decomp_frontier  # noqa: E402
 
 # A: calls B (game) -> layer 2.        B: a leaf -> layer 1.
-# C: calls the xdk function D -> blocked.   E: a virtual call -> blocked.
+# C: calls the xdk function D -> blocked.   E: a virtual call -> layer 1 (the guest-call registry, spec M20-D2).
+# N: an indirect call -> layer 1 too.   O: a call through the kernel thunk table -> blocked.
 # F: calls itself and _ftol (mapped) -> layer 1.
 # G: a 5-byte thunk to H (replaced) -> portable; I calls G -> layer 1.
 # J: calls into the middle of B -> blocked.  K (discovered): a leaf -> layer 1.
@@ -29,6 +30,8 @@ FUNCTIONS = """address,size,name,section,origin
 0x00011090,16,FUN_00011090,.text,game
 0x000110A0,16,FUN_000110a0,.text,game
 0x000110B0,16,FUN_000110b0,.text,game
+0x000110C0,16,FUN_000110c0,.text,game
+0x000110D0,16,FUN_000110d0,.text,game
 0x0017C3E8,117,FUN_0017c3e8,.text,crt
 """
 DISCOVERED = """address,size,section,origin,evidence
@@ -46,6 +49,8 @@ CALLS = """site,caller,target,kind,detail
 0x00011092,0x00011090,0x00011014,call,inside
 0x000110A2,0x000110A0,0x00011020,tail,entry
 0x000110B2,0x000110B0,0x000110A0,call,entry
+0x000110C2,0x000110C0,,indirect,
+0x000110D2,0x000110D0,0x80000001,import,
 0x001C5000,,0x00012000,data,table
 """
 TABLE = 'JSRF_REPLACE(0x00011070, h, "C3"),\n'
@@ -67,8 +72,9 @@ class FrontierTest(unittest.TestCase):
         self.dir.cleanup()
 
     def test_layers_follow_the_rules(self):
-        self.assertEqual(self.frontier.layers(), [[0x00011010, 0x00011050, 0x00011060, 0x00011080, 0x00012000],
-                                                  [0x00011000]])
+        self.assertEqual(self.frontier.layers(),
+                         [[0x00011010, 0x00011040, 0x00011050, 0x00011060, 0x00011080, 0x000110C0, 0x00012000],
+                          [0x00011000]])
 
     def test_a_thunk_to_a_replaced_function_is_portable(self):
         portable = self.frontier.portable_set({0x00011070})
@@ -78,7 +84,9 @@ class FrontierTest(unittest.TestCase):
     def test_blockers_name_what_blocks(self):
         portable = self.frontier.portable_set({0x00011070})
         self.assertEqual(self.frontier.blockers(0x00011020, portable), ["the xdk function 0x00011030"])
-        self.assertEqual(self.frontier.blockers(0x00011040, portable), ["a virtual call"])
+        self.assertEqual(self.frontier.blockers(0x00011040, portable), [])   # a virtual call: the registry (M20-D2)
+        self.assertEqual(self.frontier.blockers(0x000110C0, portable), [])   # an indirect call too
+        self.assertEqual(self.frontier.blockers(0x000110D0, portable), ["a kernel import"])
         self.assertEqual(self.frontier.blockers(0x00011090, portable),
                          ["a call into the middle of a function at 0x00011014"])
         self.assertEqual(self.frontier.blockers(0x000110A0, portable), ["the game function 0x00011020"])
@@ -93,9 +101,9 @@ class FrontierTest(unittest.TestCase):
                                          "--layers", "--window", "0x00011000-0x00011060", "--blockers"])
         self.assertEqual(code, 0)
         text = out.getvalue()
-        self.assertIn("layer 1: 2 functions, 32 bytes", text)
+        self.assertIn("layer 1: 3 functions, 48 bytes", text)
         self.assertIn("layer 2: 1 functions, 16 bytes", text)
-        self.assertIn("  0x00011040 16: a virtual call", text)
+        self.assertNotIn("a virtual call", text)
         self.assertNotIn("0x00011080", text)   # outside the window
 
     def test_strict_layers_count_only_the_window_as_done(self):

@@ -2,7 +2,8 @@
 # thread's registers and the table of host functions translated code reaches by address (spec M14-D6, D7, D8). It is
 # portable C++ and builds on every target.
 add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.cpp runtime/kernel_imports.cpp
-  runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp runtime/x87_profile.cpp)
+  runtime/overrides.cpp runtime/game_overrides.cpp runtime/game_services.cpp runtime/x87_profile.cpp
+  runtime/guest_service.cpp)   # spec M20-D2: game::guest's service
 target_sources(native_runtime PRIVATE runtime/model_walker_install.cpp)
 target_sources(native_runtime PRIVATE runtime/draw_thread.cpp)   # spec M19: the serial draw thread
 target_sources(native_runtime PRIVATE runtime/scratch_lock.cpp)  # spec M19-D4: the transform scratch's join

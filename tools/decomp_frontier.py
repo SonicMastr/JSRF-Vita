@@ -14,11 +14,10 @@ is closable when every function it reaches through symbols/calls.csv is portable
 What blocks a function:
 - a call or tail jump to game code not yet replaced, or to library code with no portable form;
 - a call into the middle of a function;
-- a virtual or indirect call, until the address-to-function registry exists;
 - a call through the kernel thunk table.
 
 Data and imm references (a function taking another's address) do not block, and neither does an exception frame
-(spec M12-D7).
+(spec M12-D7) or a virtual or indirect call, which decompiled code makes through the guest-call registry (spec M20-D2).
 
 Prints the frontier: closable functions in address order, with their sizes. Options:
 - --layers: the bottom-up layers instead, each assuming the layers before it are done;
@@ -56,7 +55,9 @@ MAPPED_CRT = {
     0x00180578: "tolower",
 }
 
-BLOCKING_KINDS = {"vcall": "a virtual call", "indirect": "an indirect call", "import": "a kernel import"}
+# A virtual or indirect call no longer blocks: decompiled code makes it through the guest-call registry (spec M20-D2,
+# game/include/game/guest.h). A call through the kernel thunk table still does.
+BLOCKING_KINDS = {"import": "a kernel import"}
 
 
 def read_csv(path):

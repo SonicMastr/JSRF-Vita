@@ -1,7 +1,7 @@
 # What only the hybrid host needs (spec M9-D3): the replacement table, the convention bindings, the A/B entries and
 # game::orig. The conventions in these headers are MSVC x86's, so this builds for x86 Windows only.
 add_library(game_hybrid STATIC src/ab.cpp src/replacements.cpp src/footprints.cpp src/x87_exact.cpp
-  src/kernel_services.cpp src/rows/rng.cpp src/rows/matrix.cpp src/rows/math.cpp src/rows/xapi.cpp src/rows/crt.cpp
+  src/kernel_services.cpp src/guest_services.cpp src/rows/rng.cpp src/rows/matrix.cpp src/rows/math.cpp src/rows/xapi.cpp src/rows/crt.cpp
   src/rows/progress.cpp src/rows/media.cpp src/rows/graffiti.cpp src/footprints_graffiti.cpp
   src/rows/task.cpp src/rows/text.cpp src/footprints_text.cpp
   src/footprints_support.cpp src/rows/collision.cpp src/rows/draw.cpp src/rows/motion.cpp

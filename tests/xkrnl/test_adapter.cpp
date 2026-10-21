@@ -391,3 +391,31 @@ TEST_CASE("fastcall gives a host pointer a register on a 64-bit host too: it arr
     CHECK(f.esp == esp + 4 + 4);
     CHECK(portable_call_shape<&portable_pointer_after_float, CallConv::Fastcall>().stack_bytes == 4);
 }
+
+// Spec M20-D2: decompiled code calling a decompiled function through the guest-call registry passes the arguments as
+// dwords, with no guest stack: the word invoker gives each parameter what the adapter would read from the stack and
+// the registers, and the result where the adapter puts it, and leaves ESP alone.
+TEST_CASE("a portable function called from dwords gets what its adapter would pass, and touches no stack") {
+    test_support::GuestBlock block;
+    auto& self = block.object<Vec>(Vec{});
+    const uint32_t words[] = {7, 3};
+    GuestFrame f;
+    f.esp = 0x12345678;   // not a stack: the invoker must not read or move it
+    f.edx = 0xDDDDDDDD;
+    portable_word_invoker<&portable_method, CallConv::Thiscall>()(test_support::GuestBlock::addr(&self), 0, words, f);
+    CHECK(self.x == 7.0f);
+    CHECK(f.eax == 73);
+    CHECK(f.edx == 0xDDDDDDDD);
+    CHECK(f.esp == 0x12345678);
+    CHECK(portable_call_shape<&portable_method, CallConv::Thiscall>().stack_bytes == sizeof words);
+
+    auto& in = block.object<Vec>(Vec{1.0f, 2.0f, 3.0f});
+    auto& out = block.object<Vec>(Vec{});
+    const uint32_t pointer_words[] = {test_support::GuestBlock::addr(&in), test_support::GuestBlock::addr(&out), 0};
+    GuestFrame g;
+    portable_word_invoker<&portable_pointers, CallConv::Stdcall>()(0, 0, pointer_words, g);
+    CHECK(out.z == 6.0f);
+    CHECK(g_null_seen == 1);
+    CHECK(g.returns_float == 1);
+    CHECK(g.st0 == 6.0);
+}

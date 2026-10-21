@@ -265,6 +265,45 @@ struct PortableAdapter<F, C> {
     static void call(GuestFrame& f) { invoke<C>(F, f, std::index_sequence_for<A...>{}); }
 };
 
+// A parameter from dwords given directly (spec M20-D2): ECX, EDX, or the stack argument dwords in `words`, the first
+// argument first, where argument() would read them from the frame and the guest stack.
+template <CallConv C, size_t I, typename... A>
+decltype(auto) word_argument(uint32_t ecx, uint32_t edx, const uint32_t* words) {
+    using T = std::tuple_element_t<I, std::tuple<A...>>;
+    constexpr Slot slot = Layout<C, A...>::slots()[I];
+    if constexpr (slot.reg == 0) {
+        return from_dwords<T>(ecx, 0);
+    } else if constexpr (slot.reg == 1) {
+        return from_dwords<T>(edx, 0);
+    } else if constexpr (dwords_of<T>() == 2) {
+        return from_dwords<T>(words[slot.offset / 4], words[slot.offset / 4 + 1]);
+    } else {
+        return from_dwords<T>(words[slot.offset / 4], 0);
+    }
+}
+
+// A portable function called from dwords (spec M20-D2): what PortableAdapter<F, C> does, with ECX, EDX and the stack
+// argument dwords given instead of read from the frame and the guest stack. Nothing is pushed or popped and no guest
+// memory is touched (decompiled code calling decompiled code through the guest-call registry); the result goes into
+// `f` where the adapter puts it, and the rest of `f` is left as it was.
+template <auto F, CallConv C>
+struct PortableWordInvoker;
+template <typename R, typename... A, R (*F)(A...), CallConv C>
+struct PortableWordInvoker<F, C> {
+    static_assert(C != CallConv::None, "an invoker needs the original's convention");
+    template <size_t... I>
+    static void run(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f, std::index_sequence<I...>) {
+        if constexpr (std::is_void_v<R>) {
+            F(word_argument<C, I, A...>(ecx, edx, words)...);
+        } else {
+            store_result<R>(f, F(word_argument<C, I, A...>(ecx, edx, words)...));
+        }
+    }
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f) {
+        run(ecx, edx, words, f, std::index_sequence_for<A...>{});
+    }
+};
+
 // A result in EDX:EAX: 8 bytes that are not a double.
 template <typename R>
 constexpr bool is_wide_result() {
@@ -334,6 +373,15 @@ constexpr NativeEntry adapter() {
 template <auto F, CallConv C>
 constexpr NativeEntry portable_adapter() {
     return &adapter_detail::PortableAdapter<F, C>::call;
+}
+
+// A word invoker, as the native host's guest-call registry holds it (spec M20-D2).
+using WordInvoker = void (*)(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f);
+
+// The word invoker of a portable function `F` standing in for an original of convention `C`.
+template <auto F, CallConv C>
+constexpr WordInvoker portable_word_invoker() {
+    return &adapter_detail::PortableWordInvoker<F, C>::call;
 }
 
 // The call shape of a portable function `F` standing in for an original of convention `C`.

@@ -6,7 +6,7 @@ set(JSRF_GAME_TESTS
   game/test_matrix_batch.cpp game/test_matrix_fast_path.cpp
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
-  game/test_kernel.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
+  game/test_kernel.cpp game/test_guest.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
   game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
   game/test_progress_flags.cpp game/test_progress_spots.cpp game/test_progress_values.cpp
   game/test_progress_records.cpp game/test_progress_save.cpp game/test_progress_lifecycle.cpp
@@ -168,7 +168,7 @@ target_sources(jsrf_tests PRIVATE xapi/test_xpp.cpp xapi/test_time.cpp xapi/test
 target_link_libraries(jsrf_tests PRIVATE xapi)
 
 # The native host's runtime (spec M14-D6, D8) over the recompiler's fixture translation.
-target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp native/test_stack_residue.cpp)
+target_sources(jsrf_tests PRIVATE native/test_guest_calls.cpp native/test_guest_service.cpp native/test_adapter_tables.cpp native/test_kernel_imports.cpp native/test_guest_memory.cpp native/test_x87_profile.cpp native/test_stack_residue.cpp)
 target_sources(jsrf_tests PRIVATE native/test_typed_game_row.cpp)
 target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp native/test_model_walker.cpp)
 target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
@@ -296,7 +296,7 @@ target_include_directories(jsrf_tests PRIVATE host_common)
 
 if(JSRF_BUILD_HOST)
   # The hybrid layer (spec M7, M9-D3): the replacement table, the A/B entries and game::orig, x86 only.
-  target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_ab.cpp
+  target_sources(jsrf_tests PRIVATE game_hybrid/test_replacements.cpp game_hybrid/test_orig.cpp game_hybrid/test_guest_services.cpp game_hybrid/test_ab.cpp
     game_hybrid/test_bindings.cpp game_hybrid/test_footprints.cpp game_hybrid/test_nibble_footprint.cpp game_hybrid/test_x87_exact.cpp
     game_hybrid/test_kernel_services.cpp game_hybrid/test_graffiti_footprints.cpp
     game_hybrid/test_graffiti_placement_footprints.cpp
