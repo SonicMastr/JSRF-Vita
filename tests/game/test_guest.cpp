@@ -109,3 +109,76 @@ TEST_CASE("guest calls: a call with no service installed stops the program, nami
     CHECK(message.find("guest call service") != std::string::npos);
     CHECK(message.find("M20-D2") != std::string::npos);
 }
+
+namespace {
+
+// A service with scratch blocks over a test buffer: block addresses count down from the top of the buffer, and the
+// "callee" doubles the dwords it finds at the block the first argument names.
+test_support::GuestMemory* g_scratch_memory = nullptr;
+uint32_t g_scratch_top = 0;
+std::vector<uint32_t> g_scratch_trace;   // the order of reserves (+bytes) and releases (-cookie index)
+
+g::Returned scratch_call(const g::Call& call) {
+    g_recorded.call = call;
+    g_recorded.args.assign(call.args, call.args + call.count);
+    ++g_recorded.calls;
+    uint32_t* block = xmem::host<uint32_t>(call.args[1]);
+    block[0] = block[0] * 2;
+    block[1] = block[1] * 2;
+    return g::Returned{7, 0, 0};
+}
+
+xmem::GuestAddr scratch_reserve(uint32_t bytes, uint32_t* cookie) {
+    *cookie = g_scratch_top;
+    g_scratch_top = (g_scratch_top - bytes) & ~15u;
+    g_scratch_trace.push_back(bytes);
+    return g_scratch_top;
+}
+
+void scratch_release(uint32_t cookie) {
+    g_scratch_top = cookie;
+    g_scratch_trace.push_back(0xFFFF0000u | cookie);
+}
+
+const g::Services kScratchServices{&scratch_call, &scratch_reserve, &scratch_release};
+
+}  // namespace
+
+TEST_CASE("guest calls: a scratch buffer is copied into guest memory, named by its argument and copied back") {
+    test_support::GuestMemory memory(0x02000000, 0x02002000);
+    g_scratch_memory = &memory;
+    g_scratch_top = 0x02002000;
+    g_scratch_trace.clear();
+    g_recorded = Recorded{};
+    g::set_services(&kScratchServices);
+
+    uint32_t local[2] = {21, 400};
+    const uint32_t result = g::call_stdcall(0x00100040, {0x1234, 0, 0x5678}, {g::Scratch{1, local, 8}});
+    g::set_services(nullptr);
+
+    CHECK(result == 7);
+    CHECK(local[0] == 42);    // the callee wrote its doubled values into the block, which came back
+    CHECK(local[1] == 800);
+    REQUIRE(g_recorded.args.size() == 3);
+    CHECK(g_recorded.args[0] == 0x1234);                      // the other arguments are untouched
+    CHECK(g_recorded.args[1] == 0x02002000u - 16);            // the scratch argument is the block's guest address
+    CHECK(g_recorded.args[2] == 0x5678);
+    CHECK(g_recorded.call.scratch_count == 0);                // the service never sees the Scratch itself
+    CHECK(g_scratch_top == 0x02002000);                        // released
+    REQUIRE(g_scratch_trace.size() == 2);
+    CHECK(g_scratch_trace[0] == 8);
+    CHECK(g_scratch_trace[1] == (0xFFFF0000u | 0x02002000u));
+}
+
+TEST_CASE("guest calls: a service without scratch blocks stops a call that needs one") {
+    game::kernel::Services kernel;
+    kernel.fatal = [](const char* message) { throw std::runtime_error(message); };
+    game::kernel::set_services(&kernel);
+    g::set_services(&kRecording);
+    uint32_t local = 0;
+    const std::string message =
+        test_support::stop_message([&] { g::call_cdecl(0x00100050, {0}, {g::Scratch{0, &local, 4}}); });
+    g::set_services(nullptr);
+    game::kernel::set_services(nullptr);
+    CHECK(message.find("scratch") != std::string::npos);
+}

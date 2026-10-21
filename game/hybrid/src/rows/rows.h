@@ -40,5 +40,6 @@ std::vector<Replacement> draw();       // rows/draw.cpp
 std::vector<Replacement> motion();     // rows/motion.cpp
 std::vector<Replacement> random();     // rows/random.cpp
 std::vector<Replacement> digits();     // rows/digits.cpp
+std::vector<Replacement> objects();    // rows/objects.cpp
 
 }  // namespace game::rows

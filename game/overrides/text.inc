@@ -18,7 +18,8 @@ JSRF_ROW(THISCALL, 0x0003D370, text::layout_glyph,
          "5153558BE98B",
          (footprints::object_at_argument<1, sizeof(text::Glyph)>), nullptr)
 JSRF_ROW(THISCALL, 0x0003D2D0, text::single_byte_width, "8B4424045657", footprints::nothing, nullptr)
-JSRF_ROW(THISCALL, 0x0003D680, text::measure, "83EC0C568B74", (footprints::bytes_at_ecx<0x4B100, 8>), nullptr)
+// "83EC0C568B7424" is also how 0x000C1F20 (objects.inc) begins; the next byte differs.
+JSRF_ROW(THISCALL, 0x0003D680, text::measure, "83EC0C568B74241857", (footprints::bytes_at_ecx<0x4B100, 8>), nullptr)
 // The cdecl functions that find the printer (task 0x1166) in the task table. Their first bytes are the same
 // up to the task id's PUSH; layout_glyph_in_game and print_in_game (0x0003D5D0, below) differ only at the
 // lookup's CALL displacement.

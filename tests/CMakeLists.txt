@@ -6,6 +6,7 @@ set(JSRF_GAME_TESTS
   game/test_matrix_batch.cpp game/test_matrix_fast_path.cpp
   game/test_math_vector.cpp game/test_math_scalar.cpp game/test_math_angle.cpp game/test_math_angle_table.cpp
   game/test_math_geometry.cpp
+  game/test_objects_members.cpp game/test_objects_misc.cpp
   game/test_kernel.cpp game/test_guest.cpp game/test_draw_record.cpp game/test_heap_blocks.cpp game/test_heap_segments.cpp
   game/test_heap_core.cpp game/test_heap_realloc.cpp game/test_crt_malloc.cpp game/test_crt_atol.cpp
   game/test_progress_flags.cpp game/test_progress_spots.cpp game/test_progress_values.cpp
