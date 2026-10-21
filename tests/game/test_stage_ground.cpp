@@ -190,7 +190,9 @@ TEST_CASE("stage ground set: each quad becomes two triangles (v0, v3, v2) and (v
         game::math::Triangle first, second;
         game::math::make_triangle_with_vertices(&first, &quad[0], &quad[3], &quad[2]);
         game::math::make_triangle_with_vertices(&second, &quad[0], &quad[2], &quad[1]);
-        for (const auto& pair : {std::make_pair(&records[k].first, &first), std::make_pair(&records[k].second, &second)}) {
+        const std::pair<const game::math::Triangle*, const game::math::Triangle*> pairs[] = {
+            {&records[k].first, &first}, {&records[k].second, &second}};
+        for (const auto& pair : pairs) {
             const game::math::Triangle& got = *pair.first;
             const game::math::Triangle& want = *pair.second;   // (the unused dword at +0x1C is never written)
             CHECK(std::memcmp(&got.p0, &want.p0, 12) == 0);

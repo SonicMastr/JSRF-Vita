@@ -86,7 +86,7 @@ TEST_CASE("model blend: w of 0 and 1 give the ends, and a signed zero's sum with
 TEST_CASE("model blend: every blended field, and only those, are written") {
     BlendFixture f;
     md::Emitter& e = f.emitter();
-    std::memset(&e, 0xAB, 0x1560);
+    std::memset(static_cast<void*>(&e), 0xAB, 0x1560);   // the guest bytes, poisoned (Emitter is an Xbox-layout record)
     e.blend_factor = 0.5f;
     // Set the sources of the blended fields to 2.0f / 4.0f (floats) and 20 / 40 (ints) and see 3.0f and 30.
     for (int key = 0; key < 3; ++key) {

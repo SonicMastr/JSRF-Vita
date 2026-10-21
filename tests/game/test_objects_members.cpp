@@ -156,10 +156,9 @@ TEST_CASE("member host draw: the second pass starts at the first member read bef
     };
     ob::draw_members(&host, 1);
     std::vector<xmem::GuestAddr> second, third;
-    int seen_devices = 0;
     for (const F::Made& m : f.calls) {
-        if (m.target == 0x00D00000 + 0x128) ++seen_devices;
-        else if (m.target == F::slot_target(kMemberVtable, 0x38)) second.push_back(m.ecx);
+        if (m.target == 0x00D00000 + 0x128) continue;   // the device's calls between the members' are not this test's
+        if (m.target == F::slot_target(kMemberVtable, 0x38)) second.push_back(m.ecx);
         else if (m.target == F::slot_target(kMemberVtable, 0x3C)) third.push_back(m.ecx);
     }
     CHECK(second == std::vector<xmem::GuestAddr>{c.members[0], c.members[1]});   // the list read before the call

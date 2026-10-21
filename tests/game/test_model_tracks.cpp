@@ -55,11 +55,6 @@ struct TrackFixture : test_support::MatrixFixture {
     }
 };
 
-uint32_t bits(float f) {
-    uint32_t b;
-    std::memcpy(&b, &f, 4);
-    return b;
-}
 
 }  // namespace
 

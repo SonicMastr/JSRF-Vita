@@ -43,13 +43,6 @@ st::MeshDraw* mesh() {
     return xmem::host<st::MeshDraw>(kMesh);
 }
 
-RecordedCall device_call(uint32_t slot, std::vector<uint32_t> args) {
-    RecordedCall r;
-    r.target = 0x00D10000 + slot;
-    r.convention = game::guest::Convention::Stdcall;
-    r.args = args;
-    return r;
-}
 
 }  // namespace
 

@@ -53,8 +53,10 @@ struct RegistryFixture : StageHeapFixture {
     }
     uint32_t add(Vector3 position, uint32_t bit = 0, uint32_t flag = 0, uint32_t owner = 5, uint32_t group = 0xFFFFFFFFu) {
         const uint32_t id = st::add_entry(registry(), bit, flag, owner, group);
-        const uint32_t words[3] = {*reinterpret_cast<uint32_t*>(&position.x), *reinterpret_cast<uint32_t*>(&position.y),
-                                   *reinterpret_cast<uint32_t*>(&position.z)};
+        uint32_t words[3];
+        std::memcpy(&words[0], &position.x, 4);
+        std::memcpy(&words[1], &position.y, 4);
+        std::memcpy(&words[2], &position.z, 4);
         st::set_entry_position(registry(), id, words);
         return id;
     }

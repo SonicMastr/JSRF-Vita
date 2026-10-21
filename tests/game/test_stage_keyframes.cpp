@@ -17,12 +17,9 @@ namespace {
 
 constexpr xmem::GuestAddr kChannels = StageFixture::kObjects;
 constexpr xmem::GuestAddr kAnimation0 = StageFixture::kObjects + 0x100;
-constexpr xmem::GuestAddr kAnimation1 = StageFixture::kObjects + 0x140;
 constexpr xmem::GuestAddr kKeysA = StageFixture::kObjects + 0x200;
 constexpr xmem::GuestAddr kKeysB = StageFixture::kObjects + 0x300;
 constexpr xmem::GuestAddr kProgressOptionC = 0x001EFFB0 + 0x2980;
-constexpr xmem::GuestAddr kTarget = StageFixture::kObjects + 0x400;
-constexpr xmem::GuestAddr kTargetVtable = StageFixture::kObjects + 0x500;
 
 struct KeyFixture : StageFixture {
     st::KeyframeChannels* channels() { return xmem::host<st::KeyframeChannels>(kChannels); }
