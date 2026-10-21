@@ -16,3 +16,8 @@ The code of one source file at 0x00066xxx-0x0006FFFF (spec M20, plan batch B4 "s
 - The passes and the view's scene reach the render device wrapper at `*(0x00251D6C)` and the parts' models through their vtables, so they go through `game::guest` (spec M20-D2) and are lockstep-only rows (A/B would draw twice). Each reads the vtable again for every call and the part, material and model again after a device call, as the originals do.
 - The device wrapper's slots 0x110, 0x11C, 0x124, 0x138 and 0x144 cache their last value in a game global each (`kCacheState110` ...); a pass calls the slot only when its value changes (`set_cached_state`).
 - `sort_pending_pass` is the stage's twin of the task manager's `radix_pass_descending` (0x00012A20): one LSD pass over the pending list (key +8, link +0xC), descending by the key byte at the shift. A/B-checked, with the footprint `pending_sorted`.
+- `acquire_slot` (0x0006EA90, `device_slots.cpp`) has no row. The wrapper's slot +0x40 it calls copies a part-filled
+  buffer of its own stack into the heap, so what lands there depends on the stack bytes the original's frame leaves
+  below it; a decompiled caller leaves others, and `integration_diff` diverged at frame 16 in the heap
+  (`tools/bisect_replacements.py`, 2026-10-21). Its translation runs; the C++ and its tests stay for the day the
+  wrapper's slot is decompiled too.

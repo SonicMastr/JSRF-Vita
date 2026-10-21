@@ -60,6 +60,11 @@ A virtual call, a callback or a call to a function not yet decompiled goes throu
 - A decompiled function that calls through the registry writes nothing to the guest stack where the original pushed
   its arguments; only the translated path pushes them, below the bridge's block. Runs are compared with
   `--stack-scrub` as for every row (M11-D8).
+- *(Found 2026-10-21, wave 1's merge.)* So a callee that reads stack bytes it never wrote sees other bytes when its
+  caller is decompiled. `stage::acquire_slot` (0x0006EA90) calls the render wrapper's slot +0x40, which copies a
+  part-filled buffer of its stack into the heap: with the row on, `integration_diff` diverged at frame 16 in the heap.
+  A function whose guest callee reads stale stack keeps its translation until that callee is decompiled too; the
+  bisection of `integration_diff`'s replacements finds such rows.
 - `tools/decomp_frontier.py`: a `vcall` or `indirect` call no longer blocks; the function's README names the call and
   its target set.
 

@@ -110,8 +110,10 @@ JSRF_ROW(THISCALL, 0x0006E7B0, stage::release_id, "8B542404568BF18B", footprints
          "calls slot 0x3C of the render device wrapper and relinks nodes anywhere in the heap: A/B would call it twice (spec M20-D3)")
 JSRF_ROW(THISCALL, 0x0006E860, stage::acquire_ids, "81EC900100005355", nullptr, kKernelCalls)
 JSRF_ROW(THISCALL, 0x0006E8D0, stage::release_ids, "538B5C24088B0355", nullptr, kKernelCalls)
-JSRF_ROW(STDCALL, 0x0006EA90, stage::acquire_slot, "33C08B0C85D03725", nullptr,
-         "calls slot 0x40 of the render device wrapper: A/B would call it twice (spec M20-D3)")
+// 0x0006EA90 (stage::acquire_slot, device_slots.cpp) has no row: the wrapper's slot +0x40 it calls copies a part-filled
+// buffer of its stack into the heap (AGENTS "Recompiling game code"), so what it stores depends on the stack bytes the
+// original's frame leaves below it, which a decompiled caller does not (integration_diff diverged at frame 16 in the
+// heap, 2026-10-21, tools/bisect_replacements.py). Its translation runs; the C++ and its tests stay.
 JSRF_ROW(STDCALL, 0x0006EAE0, stage::release_slot, "568B74240881FE0010", nullptr,
          "calls slot 0x44 of the render device wrapper: A/B would call it twice (spec M20-D3)")
 JSRF_ROW(STDCALL, 0x0006EBB0, stage::aligned_malloc, "8B4424045683C014", nullptr, kKernelCalls)
