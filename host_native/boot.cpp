@@ -137,6 +137,10 @@ bool matrix_rows_selected() {
             log::write(log::Level::Info, "portable x87: %s %llu calls",
                        game::x87::portable_sequence_name(game::x87::PortableSequence(i)),
                        static_cast<unsigned long long>(counts[i]));
+        // Spec M20-D2: decompiled code's calls through the guest-call registry, by how they ran.
+        const native::GuestServiceCounts guest = native::guest_service_counts();
+        log::write(log::Level::Info, "guest calls: %llu direct, %llu through the translation",
+                   static_cast<unsigned long long>(guest.direct), static_cast<unsigned long long>(guest.translated));
         if (g_draw_thread_on)
             log::write(log::Level::Info, "draw thread: serial, %llu jobs",
                        static_cast<unsigned long long>(native::draw_jobs()));
