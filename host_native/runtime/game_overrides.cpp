@@ -21,6 +21,8 @@
 #include "progress/progress.h"
 #include "random/random.h"
 #include "rng.h"
+#include "stage/id_table.h"
+#include "stage/stage.h"
 #include "task/task.h"
 #include "text/text.h"
 #include "xapi/heap.h"
@@ -58,6 +60,7 @@ std::vector<native::GameOverride> native_override_rows() {
 #include "overrides/motion.inc"
 #include "overrides/random.inc"
 #include "overrides/digits.inc"
+#include "overrides/stage.inc"
     };
 }
 

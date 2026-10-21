@@ -26,7 +26,7 @@ JSRF_ROW(THISCALL, 0x00012890, task::unregister_task,
          footprints::object_at_ecx<sizeof(task::TaskManager)>, nullptr)
 JSRF_ROW(THISCALL, 0x000128C0, task::find_task, "8B44240485C07C0A", footprints::nothing, nullptr)
 // The sort list (radix_pass.cpp): PUSH EBX; PUSH ESI; PUSH EDI; MOV EDI,ECX; LEA EAX,[EDI+0x7FB4].
-JSRF_ROW(THISCALL, 0x00012A20, task::radix_pass_descending, "5356578BF98D", footprints::radix_pass_sorted, nullptr)
+JSRF_ROW(THISCALL, 0x00012A20, task::radix_pass_descending, "5356578BF98D87B4", footprints::radix_pass_sorted, nullptr)
 // Around it (sort_list.cpp, plan M18 T6.5), as the draw walk 0x000110A0 calls them: empty, append, sort, read the head.
 // The three methods with no stack argument bind as fastcall of the manager. 0x000129F0 is 7 bytes, whole with its RET.
 JSRF_ROW(FASTCALL, 0x000129D0, task::clear_sort_list, "C781AC7F0000", (footprints::bytes_at_ecx<0x7FAC, 8>), nullptr)

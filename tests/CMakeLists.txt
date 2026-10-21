@@ -23,7 +23,7 @@ set(JSRF_GAME_TESTS
   game/test_gamma_ramp.cpp game/test_colour_pack.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp game/test_recomp_dispatch.cpp
-  game/test_recomp_divide.cpp)
+  game/test_recomp_divide.cpp game/test_stage_visibility.cpp game/test_stage_passes.cpp game/test_stage_misc.cpp game/test_stage_id_table.cpp)
 set_source_files_properties(${JSRF_GAME_TESTS} PROPERTIES COMPILE_OPTIONS "${JSRF_GAME_FP_OPTIONS}")
 # The recompiler's fixtures (spec M13 §2.1 criterion 4): tools/recomp's translation of the hand-assembled test programs
 # in tests/recomp/fixtures.py, committed in tests/recomp/generated/ (they are not game code). Like game_recomp, the
