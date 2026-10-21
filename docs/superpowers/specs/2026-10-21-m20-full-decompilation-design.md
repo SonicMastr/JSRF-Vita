@@ -91,8 +91,10 @@ Applied to decompiled code only where it stays exact and is measured on the devi
 
 - packed SSE through `Float4` on NEON lanes (`game/include/game/float4.h`), and the fast paths of spec M18-D8 for add,
   subtract and multiply expressions;
-- the translator's division: `DIV r/m32` with EDX = 0 divides in 32 bits (`__udivsi3`) instead of 64
-  (`__udivmoddi4`), the result and the #DE stop unchanged;
+- *(Dropped 2026-10-21.)* The translator's division already divides in 32 bits when EDX is 0 (`div32`,
+  `game/include/game/recomp/ops.h`, since M13). The profile's `__udivsi3` and `__udivmoddi4` samples (0.7 ms a frame
+  together) are mostly host code's on other threads, the mixer's `render_voice`, rhi's texture and statistics code, SDL:
+  the ranking script counts every library function as the game thread's;
 - prefetch in the hot traversals (the collision gather, the task and model walks), as M18 did;
 - data structures stay the game's (guest memory layout is the contract); only host-side scratch may change shape.
 
