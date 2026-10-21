@@ -462,8 +462,7 @@ bool DrawEmitter::resident_bounded(const DrawCall& call, const uint8_t* run, siz
     for (uint8_t i = 0; i < call.layout.count; ++i)
         mix((uint64_t(call.layout.attributes[i].type) << 32) | (uint64_t(call.layout.attributes[i].slot) << 16) |
             call.layout.attributes[i].offset);
-    const auto found = resident_scans_.find(key);
-    if (found != resident_scans_.end()) return found->second;
+    if (const bool* found = resident_scans_.find(key)) return *found;
     const bool bounded = VertexBoundsScan(call.layout).bounded(run, count);
     resident_scans_.emplace(key, bounded);
     return bounded;
@@ -598,8 +597,7 @@ const DrawEmitter::PreparedTexture* DrawEmitter::prepare_texture(const DrawCall&
     // The words the key derivation used for this stage (the bank program was built for them).
     const SamplerWords words = draw_sampler_words(call, stage, config_.compat, kind == kWhite ? nullptr : desc);
     const uint64_t memo_key = (uint64_t(kind) << 62) | (number << 24) | pack_words(words);
-    const auto found = prepared_.find(memo_key);
-    if (found != prepared_.end()) return &found->second;
+    if (const PreparedTexture* found = prepared_.find(memo_key)) return found;
 
     PreparedTexture prepared;
     prepared.id = next_texture_id_++;
@@ -609,7 +607,7 @@ const DrawEmitter::PreparedTexture* DrawEmitter::prepare_texture(const DrawCall&
                : !init_sampled_texture(made, texels, prepared.texture, err))
         return nullptr;
     if (!apply_words(prepared.texture, words, linear, made.mip_levels, err)) return nullptr;
-    return &prepared_.emplace(memo_key, prepared).first->second;
+    return prepared_.emplace(memo_key, prepared).first;
 }
 
 bool DrawEmitter::reserve_defaults(const PatchedVertex& vertex, const DrawCall& call, uint32_t joint_id, std::string& err) {

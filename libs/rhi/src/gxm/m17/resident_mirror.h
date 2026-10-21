@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <rhi/address_map.h>
 
 namespace rhi::gxm::m17 {
 
@@ -75,7 +76,7 @@ private:
     uint32_t frames_ = 0;              // frame_submitted calls
     uint32_t last_reset_frame_ = 0;
     uint32_t last_use_serial_ = 0;
-    std::unordered_map<uint64_t, Entry> entries_;   // by run address and length (FNV-1a), checked on lookup
+    AddressMap<uint64_t, Entry> entries_;   // by run address and length (FNV-1a), checked on lookup; no division per lookup on the Cortex-A9 (rhi/address_map.h)
     Stats stats_;
 };
 

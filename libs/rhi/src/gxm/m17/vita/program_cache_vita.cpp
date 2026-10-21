@@ -276,14 +276,13 @@ const ProgramCache::FragmentSlot& ProgramCache::fragment_for(KeyId fragment, con
 
 const ProgramCache::FragmentSlot& ProgramCache::magenta_for(const BlendKey& blend) {
     const uint64_t name = blend_bits(blend);
-    const auto found = magentas_.find(name);
-    if (found != magentas_.end()) return found->second;
+    if (const FragmentSlot* found = magentas_.find(name)) return *found;
     // The magenta program is one repository-source program per blend; like the synthetic pairs it does not count against
     // the bank-key cache bound.
     FragmentSlot slot;
     slot.program = patch_fragment(bank_.synthetic_program(SyntheticProgram::MagentaFragment), &blend, "magenta fragment",
                                   slot.error);
-    return magentas_.emplace(name, std::move(slot)).first->second;
+    return *magentas_.emplace(name, slot).first;
 }
 
 bool ProgramCache::fragment_free(const BlendKey& blend, DrawPrograms& out, std::string& err) {

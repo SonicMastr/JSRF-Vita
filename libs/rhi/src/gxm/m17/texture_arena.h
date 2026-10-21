@@ -34,6 +34,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <rhi/address_map.h>
 #include <vector>
 
 #include "opaque_alpha.h"
@@ -193,7 +194,7 @@ private:
     NotificationSource& notifications_;
     ExtentAllocator extents_;
     detail::TextureTable table_;
-    std::unordered_map<TextureId, Entry> entries_;
+    AddressMap<TextureId, Entry> entries_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     std::vector<Parked> parked_;
     uint64_t next_revision_ = 1;
     uint32_t submitted_ = 0;

@@ -35,6 +35,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <rhi/address_map.h>
 #include <vector>
 
 #include <rhi/rhi.h>
@@ -197,7 +198,7 @@ private:
     // Spec M18-D4.13: copies of resident runs in the device's resident-mirror pool; unattached without one.
     ResidentMirror mirror_;
     // resident_bounded's verdicts, by run address, vertex count and layout; cleared when the epoch moves.
-    std::unordered_map<uint64_t, bool> resident_scans_;
+    AddressMap<uint64_t, bool> resident_scans_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     uint64_t resident_scans_epoch_ = 0;
     size_t current_slot_ = SIZE_MAX;
     bool slot_changed_ = false;
@@ -226,7 +227,7 @@ private:
     size_t last_inputs_ = 0;
     uint64_t inputs_clock_ = 0;
 
-    std::unordered_map<uint64_t, PreparedTexture> prepared_;
+    AddressMap<uint64_t, PreparedTexture> prepared_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     uint64_t next_texture_id_ = 1;
     uint64_t peak_frame_bytes_ = 0;
 };

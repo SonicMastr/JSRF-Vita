@@ -30,6 +30,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <rhi/address_map.h>
 
 #include "gxm/blend_keys.h"
 #include "gxm/m17/bank_format.h"
@@ -194,7 +195,7 @@ private:
     // bits, each packed into 64 bits.
     std::unordered_map<uint64_t, VertexSlot> vertices_;
     std::unordered_map<uint64_t, FragmentSlot> fragments_;
-    std::unordered_map<uint64_t, FragmentSlot> magentas_;
+    AddressMap<uint64_t, FragmentSlot> magentas_;   // per fragment-free draw: no division per lookup on the Cortex-A9 (rhi/address_map.h)
     IdMap<VertexInputs> inputs_;
     // The pairs: PairKey to an id, the id to its slot (pairs_[id - 1]).
     IdMap<PairKey> pair_ids_;

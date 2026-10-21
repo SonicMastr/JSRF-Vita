@@ -46,11 +46,11 @@ const uint8_t* ResidentMirror::place(const uint8_t* run, size_t bytes, uint64_t 
         ++stats_.resets;
     }
     const uint64_t key = key_of(run, bytes);
-    const auto found = entries_.find(key);
-    if (found != entries_.end() && found->second.run == run && found->second.bytes == bytes) {
+    const Entry* found = entries_.find(key);
+    if (found && found->run == run && found->bytes == bytes) {
         ++stats_.hits;
         used_this_frame_ = true;
-        return pool_ + found->second.offset;
+        return pool_ + found->offset;
     }
     if (aligned(bytes) > usable_ || bytes > frame_budget_ - copied_this_frame_) {
         // Never fits, or not in this frame's copy budget: drawn in place.

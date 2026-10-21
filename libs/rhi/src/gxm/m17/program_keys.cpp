@@ -300,16 +300,15 @@ bool has_whole_mip_chain(const TextureDesc& desc) {
 void KeyDeriver::create(const TextureCreate& create) { textures_[create.id] = Texture{create.desc, {}}; }
 
 void KeyDeriver::update(const FrameList& frame, const TextureUpdate& update) {
-    const auto found = textures_.find(update.id);
-    if (found == textures_.end()) return;
-    found->second.alpha.update(found->second.desc, update.mip, frame.texture_bytes(update), update.data.size);
+    Texture* found = textures_.find(update.id);
+    if (!found) return;
+    found->alpha.update(found->desc, update.mip, frame.texture_bytes(update), update.data.size);
 }
 
 void KeyDeriver::destroy(TextureId id) { textures_.erase(id); }
 
 const KeyDeriver::Texture* KeyDeriver::find(TextureId id) const {
-    const auto found = textures_.find(id);
-    return found == textures_.end() ? nullptr : &found->second;
+    return textures_.find(id);
 }
 
 void KeyDeriver::apply_uploads(const FrameList& frame) {

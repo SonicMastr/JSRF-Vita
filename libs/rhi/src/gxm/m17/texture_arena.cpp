@@ -230,7 +230,7 @@ bool TextureArena::create(TextureId id, const TextureDesc& desc, std::string& er
         err = name + ": " + std::to_string(desc.mip_levels) + " mip levels do not fit a " + size + " texture";
         return false;
     }
-    if (entries_.count(id) != 0) {
+    if (entries_.contains(id)) {
         err = name + " already exists in the texture arena";
         return false;
     }
@@ -249,12 +249,12 @@ bool TextureArena::create(TextureId id, const TextureDesc& desc, std::string& er
 
 bool TextureArena::update(TextureId id, uint32_t mip, const uint8_t* texels, size_t size, std::string& err) {
     const std::string name = "texture " + std::to_string(id);
-    const auto found = entries_.find(id);
-    if (found == entries_.end()) {
+    auto* found = entries_.find(id);
+    if (!found) {
         err = "UpdateTexture of " + name + ", which the texture arena does not hold";
         return false;
     }
-    Entry& entry = found->second;
+    Entry& entry = *found;
     const TextureDesc& desc = entry.desc;
     if (mip >= desc.mip_levels) {
         err = "UpdateTexture of " + name + ": no mip level " + std::to_string(mip);
@@ -305,21 +305,21 @@ bool TextureArena::update(TextureId id, uint32_t mip, const uint8_t* texels, siz
 }
 
 bool TextureArena::destroy(TextureId id, std::string& err) {
-    const auto found = entries_.find(id);
-    if (found == entries_.end()) {
+    auto* found = entries_.find(id);
+    if (!found) {
         err = "DestroyTexture of texture " + std::to_string(id) + ", which the texture arena does not hold";
         return false;
     }
-    release_revision(found->second.current);
-    entries_.erase(found);
+    release_revision(found->current);
+    entries_.erase(id);
     ++stats_.destroys;
     return true;
 }
 
 std::optional<TextureRevision> TextureArena::note_use(TextureId id, uint32_t scene_serial) {
-    const auto found = entries_.find(id);
-    if (found == entries_.end()) return std::nullopt;
-    Entry& entry = found->second;
+    auto* found = entries_.find(id);
+    if (!found) return std::nullopt;
+    Entry& entry = *found;
     Revision& revision = entry.current;
     if (!revision.used) {
         // First use: a level nobody wrote reads as zeros (and a complete texture costs nothing).
@@ -339,20 +339,20 @@ std::optional<TextureRevision> TextureArena::note_use(TextureId id, uint32_t sce
 }
 
 std::optional<TextureRevision> TextureArena::revision(TextureId id) const {
-    const auto found = entries_.find(id);
-    if (found == entries_.end()) return std::nullopt;
-    return found->second.current.place;
+    auto* found = entries_.find(id);
+    if (!found) return std::nullopt;
+    return found->current.place;
 }
 
 const TextureDesc* TextureArena::desc(TextureId id) const {
-    const auto found = entries_.find(id);
-    return found == entries_.end() ? nullptr : &found->second.desc;
+    auto* found = entries_.find(id);
+    return found ? &found->desc : nullptr;
 }
 
 bool TextureArena::opaque_alpha(TextureId id) const {
     if (id == 0) return true;   // an unbound stage samples the opaque white texture (spec M17-D7)
-    const auto found = entries_.find(id);
-    return found != entries_.end() && found->second.alpha.all_opaque(found->second.desc);
+    auto* found = entries_.find(id);
+    return found && found->alpha.all_opaque(found->desc);
 }
 
 TextureArenaStats TextureArena::stats() const {

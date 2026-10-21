@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <rhi/address_map.h>
 #include <vector>
 
 #include <rhi/rhi.h>
@@ -191,7 +192,7 @@ private:
     ProgramMemo& program_memo(const std::shared_ptr<const VertexProgramSnapshot>& snapshot);
     KeyId nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points, bool compat);
 
-    std::unordered_map<TextureId, Texture> textures_;
+    AddressMap<TextureId, Texture> textures_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     KeyTable table_;
     std::array<ProgramMemo, kProgramMemoEntries> programs_;
     std::array<const VertexProgramSnapshot*, kProgramMemoEntries> program_addresses_{};   // programs_[i].snapshot.get()

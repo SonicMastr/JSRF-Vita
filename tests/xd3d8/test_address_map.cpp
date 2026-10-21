@@ -78,3 +78,25 @@ TEST_CASE("address map: operator[] value-initializes a new key and finds an old 
     CHECK(map.find(0x02002000) == nullptr);
     CHECK_FALSE(map.erase(0x02002000));
 }
+
+TEST_CASE("address map: clear empties it, reserve sizes it, and 64-bit keys keep their high half (rhi/address_map.h)") {
+    rhi::AddressMap<uint64_t, int> map;
+    CHECK(map.empty());
+    map.reserve(512);
+    // Keys equal in their low 32 bits: both stay, each with its own value (the GXM renderer packs ids into 64 bits).
+    const uint64_t low = 0x0000000100000010ull, high = 0x0000000200000010ull;
+    map.emplace(low, 1);
+    map.emplace(high, 2);
+    for (uint64_t k = 0; k < 500; ++k) map.emplace(k << 32 | 0x77u, int(k) + 10);
+    CHECK(map.size() == 502);
+    CHECK(*map.find(low) == 1);
+    CHECK(*map.find(high) == 2);
+    CHECK(*map.find(uint64_t(499) << 32 | 0x77u) == 509);
+    map.clear();
+    CHECK(map.empty());
+    CHECK(map.find(low) == nullptr);
+    CHECK(map.find(uint64_t(3) << 32 | 0x77u) == nullptr);
+    map.emplace(high, 3);   // usable after a clear
+    CHECK(*map.find(high) == 3);
+    CHECK(map.size() == 1);
+}
