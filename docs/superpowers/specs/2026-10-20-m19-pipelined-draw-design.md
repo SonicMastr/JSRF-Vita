@@ -194,6 +194,28 @@ The deterministic `serial` runs still match `off`.
   (no torn geometry, missing objects or flicker beyond the accepted one-tick feedback);
 - a 30-minute free-roam soak runs without a fault.
 
+## M19-D6 The glitches, and what a frozen draw state would take (2026-10-20, measurement only)
+
+On the device, overlap ran the title at 25.9 to 27.4 fps against 23.2 off, but with flicker, jitter and torn geometry
+everywhere (the user's report). The draw job runs the game's own drawing code for frame N while the game thread runs
+frame N+1's update over the same objects, so the draw reads positions, matrices and flags mid-update. No join or lock
+can order that: the draw needs the state as it was at the hand-off.
+
+*How much the update writes (PC, a build with `JSRF_RECOMP_TRACK_WRITES`, a write hook installed at the first job that
+recorded each 4 KB guest page written while a job is open, by thread; translated stores only, so native hot paths'
+writes are missing; not committed):* through the intro, the update writes about 32 pages a job and the draw about 15,
+4 of them the same; at the start of the title's heavy window, about 161 pages a job (6.0 MB of stores into them) and the
+draw 112 (1.06 MB), 67 of them pages both write. Freezing what the update writes would copy about 645 KB a frame,
+about 0.6 ms on the Vita, well under what the overlap gains, but the 67 shared pages say the draw also writes state
+the update writes (write-write conflicts that a frozen view alone does not settle).
+
+*The mechanism is the cost.* Translated code, the native hot paths and `xmem::host` reach guest memory through one
+base pointer that every thread shares, and the Vita gives user code no page remapping or copy-on-write. For the draw
+to read a page's old bytes while the update writes new ones, every guest access would go through a per-thread page
+table (the update copying a page's bytes out before its first write in a job, the draw reading the copy), which changes
+every memory access in the translator, every native body and every `xmem::host` caller, and adds a table load to
+each. That is a milestone of its own; overlap stays off until one is planned.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
