@@ -44,6 +44,7 @@
 #include "gxm/m17/program_keys.h"
 #include "gxm/m17/resident_mirror.h"
 #include "gxm/m17/slot_ring.h"
+#include "gxm/m17/fixed_cull.h"
 #include "gxm/m17/state_shadow.h"
 #include "gxm/m17/texture_arena.h"
 #include "gxm/m17/uniform_plan.h"
@@ -171,6 +172,9 @@ private:
     // The bounds scan of a resident run, kept until resident_epoch() moves (spec M18-D4.11): resident bytes do not
     // change while any recording names them, so a buffer drawn every frame is scanned once.
     bool resident_bounded(const DrawCall& call, const uint8_t* run, size_t count);
+    // Spec M18-D4.19: whether a fixed-function triangle draw of a resident run lies wholly beyond a side of the screen
+    // (fixed_cull.h), from its run's box, kept until resident_epoch() moves as the scans are.
+    bool culled(const FrameList& frame, const DrawCall& call);
     bool copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err);
     bool place_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
     bool copy_vertices(const FrameList& frame, const DrawCall& call, size_t bytes, SlotBlock& out, std::string& err);
@@ -200,6 +204,15 @@ private:
     // resident_bounded's verdicts, by run address, vertex count and layout; cleared when the epoch moves.
     AddressMap<uint64_t, bool> resident_scans_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     uint64_t resident_scans_epoch_ = 0;
+    // culled()'s boxes, by run address and length; the entry keeps both, so a key two runs share is told apart.
+    struct CullBox {
+        const uint8_t* run = nullptr;
+        uint32_t bytes = 0;
+        bool known = false;   // the run has a finite position box
+        PositionBox box;
+    };
+    AddressMap<uint64_t, CullBox> cull_boxes_;
+    uint64_t cull_boxes_epoch_ = 0;
     size_t current_slot_ = SIZE_MAX;
     bool slot_changed_ = false;
     const void* last_block_[kBlockKinds] = {};

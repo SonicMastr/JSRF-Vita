@@ -526,6 +526,45 @@ GXM_TEST("a draw run without a fragment program binds the magenta program, which
     require_clean();
 }
 
+GXM_TEST("a fixed-function draw whose resident run lies wholly beyond a side of the screen is not drawn (spec M18-D4.19)") {
+    shim_reset();
+    Rig rig;
+    // A resident block, as the native host maps the guest block (spec M18-D4.11).
+    constexpr uint32_t kBlock = 64u << 10;
+    // Uncached: the shim maps only memory types libgxm takes (M17-D3); in_resident looks only at the mapping.
+    rig.f.device.resident.block = rig.f.allocate("t resident", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, kBlock, true);
+    rig.f.device.resident.arena_bytes = kBlock - 4096;
+    uint8_t* guest = static_cast<uint8_t*>(rig.f.device.resident.block.base);
+    // Three vertices of fixed_draw's layout (stride 24, the position first), x from `x0`.
+    const auto place = [guest](size_t at, float x0) {
+        for (int v = 0; v < 3; ++v) {
+            const float p[3] = {x0 + float(v), 0.1f * float(v), 0.5f};
+            std::memcpy(guest + at + size_t(v) * 24, p, sizeof p);
+            std::memset(guest + at + size_t(v) * 24 + 12, 0, 12);
+        }
+    };
+    place(0, 5.0f);      // x from 5 to 7 with w = 1: right of the screen
+    place(256, -0.5f);   // x from -0.5 to 1.5: crosses the screen, drawn
+    FrameList frame = make_frame([&](FrameList& fr) {
+        for (size_t at : {size_t(0), size_t(256)}) {
+            DrawCall draw = fixed_draw(fr, 3);
+            for (int i = 0; i < 4; ++i) draw.vertex_uniforms.world_view_proj[i * 5] = 1.0f;   // identity
+            draw.vertices = rhi::resident_range(guest + at, 3 * 24);
+            fr.draw(draw);
+        }
+    });
+    start_rig(rig, frame);
+    const size_t start = shim_calls().size();
+    run_ok(rig, frame);
+    require(count_calls("sceGxmDraw", start) == 1, "only the draw that reaches the screen is drawn");
+    require(rig.f.stats.culled_draws == 1, "the other is culled and counted");
+    // The same frame again: the box comes from the cache, with the same verdict.
+    const size_t again = shim_calls().size();
+    run_ok(rig, frame);
+    require(count_calls("sceGxmDraw", again) == 1 && rig.f.stats.culled_draws == 2, "the cached box culls it again");
+    require_clean();
+}
+
 GXM_TEST("an indexed draw naming an index of 64,000 or more fails before any data is written") {
     shim_reset();
     Rig rig;

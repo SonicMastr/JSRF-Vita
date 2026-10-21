@@ -1290,6 +1290,20 @@ header, never committed; fast_route213 deterministic, run-for 20 against 24 s, a
 sides, about 30 to 40 cycles, so register passing between translated functions is worth about 1.5 to 2.5 ms of the 40,
 at the cost of every override, bridge and native hot path's signature. Nothing is built from this section.
 
+**D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
+93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
+of their 126,800 shaded vertices), whose clip position the renderer can compute: the fixed program's clip x, y and w are
+(x, y, z, 1) times WORLD x VIEW x PROJECTION as row vectors, passed through unchanged (`fixed_vertex_cg.cpp`). The GXM
+renderer (`DrawEmitter::culled`, `gxm/m17/fixed_cull.h`) skips such a triangle draw of a resident run before any key,
+program, uniform, texture or GPU work: the object-space box of the run's positions (kept, as the bounds scans are, until
+`resident_epoch()` moves; the mirror's 664 copies for 595,363 resident runs on fast_route213 say the runs stay put) has
+all 8 corners with w above 2^-10 and beyond the same side plane by 2^-10 x (|x| + |w|) + 2^-20. x - w and its kin are
+affine in the position, so every vertex is beyond the plane too, and a triangle in that half-space shows no pixel on
+the Xbox (D3D clips to the viewport the clip volume maps to). The near and far planes are not used, nor any corner at or
+behind the camera (GXM's W clamp, M17-D4), nor a run with a non-finite position, an arena run (its bytes are uncached)
+or an NV2A draw (its positions need its program). `GXM culled draws: <n> wholly beyond a side of the screen` counts
+them. Kept by pass rule 3 on the device, with probe images compared in one session.
+
 ### M18-D4a: remove recording work before moving it (Task T2a)
 
 The frame-prep review concluded "prefer levers that remove work rather than move it" (L1167). The previous revision

@@ -468,6 +468,31 @@ bool DrawEmitter::resident_bounded(const DrawCall& call, const uint8_t* run, siz
     return bounded;
 }
 
+bool DrawEmitter::culled(const FrameList& frame, const DrawCall& call) {
+    if (call.program.vertex != VertexMode::FixedFunction || !call.vertices.resident) return false;
+    if (call.prim != Prim::TriangleList && call.prim != Prim::TriangleStrip) return false;
+    const uint8_t* run = frame.bytes(call.vertices);
+    if (!in_resident(run, call.vertices.size)) return false;
+    // A bound on the memory the boxes take, as for the scans: a scene draws a few thousand distinct runs.
+    constexpr size_t kMaxCullBoxes = 16384;
+    const uint64_t epoch = resident_epoch();
+    if (epoch != cull_boxes_epoch_ || cull_boxes_.size() >= kMaxCullBoxes) {
+        cull_boxes_.clear();
+        cull_boxes_epoch_ = epoch;
+    }
+    const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(run)) ^ (uint64_t(call.vertices.size) << 32);
+    const CullBox* found = cull_boxes_.find(key);
+    if (!found || found->run != run || found->bytes != call.vertices.size) {
+        CullBox entry;
+        entry.run = run;
+        entry.bytes = call.vertices.size;
+        entry.known = position_box(run, call.vertices.size, call.layout, entry.box);
+        cull_boxes_.erase(key);
+        found = cull_boxes_.emplace(key, entry).first;
+    }
+    return found->known && box_outside_clip(found->box, call.vertex_uniforms.world_view_proj);
+}
+
 bool DrawEmitter::copy_run(const FrameList& frame, ArenaRange run, size_t bytes, SlotBlock& out, std::string& err) {
     if (!reserve(bytes, kRunAlignment, out, err)) return false;
     // 64-byte NEON steps: the slot is uncached memory (M17-D5).
@@ -662,6 +687,11 @@ bool DrawEmitter::draw(const FrameList& frame, const DrawCall& call, KeyDeriver&
     if (!frame_open_) {
         err = "GXM draws: a draw outside a frame";
         return false;
+    }
+    // Spec M18-D4.19: a draw that shows no pixel costs nothing more: no keys, programs, uniforms, textures or GPU work.
+    if (culled(frame, call)) {
+        ++stats_.culled_draws;
+        return true;
     }
     const GeometryPlan plan = plan_geometry(call);
     const bool indexed = call.indices.size != 0;
