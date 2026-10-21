@@ -29,8 +29,9 @@ struct GuestServiceRow {
 
 // Installs game::guest's service with `rows` as the registry (replacing an earlier one).
 void install_guest_service(const std::vector<GuestServiceRow>& rows);
-// The registry of every row of the override lists (game_overrides.h): the boot's.
-void install_guest_service_for_game_rows();
+// The registry of every row of the override lists (game_overrides.h) and `extra` (the XDK replacements, spec M20-D3,
+// each with what its slot holds once it is installed): the boot's.
+void install_guest_service_for_game_rows(const std::vector<GuestServiceRow>& extra = {});
 void uninstall_guest_service();
 
 // How the calls went: run directly, or through the translation (or an adapter).

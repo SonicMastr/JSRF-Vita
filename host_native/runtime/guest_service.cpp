@@ -124,8 +124,8 @@ void install_guest_service(const std::vector<GuestServiceRow>& rows) {
     game::guest::set_services(&kServices);
 }
 
-void install_guest_service_for_game_rows() {
-    std::vector<GuestServiceRow> rows;
+void install_guest_service_for_game_rows(const std::vector<GuestServiceRow>& extra) {
+    std::vector<GuestServiceRow> rows = extra;
     for (const GameOverride& r : game_overrides())
         rows.push_back(GuestServiceRow{r.address, r.bridge, r.direct, r.convention, r.shape.stack_bytes});
     install_guest_service(rows);

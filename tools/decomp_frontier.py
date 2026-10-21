@@ -8,6 +8,8 @@ A game function (origin `game` in symbols/functions.csv or symbols/discovered_fu
 is closable when every function it reaches through symbols/calls.csv is portable already:
 - a replaced function (a row of the override lists, game/overrides/<area>.inc, spec M14-D11);
 - a CRT helper with a portable form (spec M11-D6, MAPPED_CRT below);
+- an XDK function a library replaces (an xdk_row in libs/<library>/src, spec M20-D3), which decompiled code calls
+  through the guest-call registry;
 - the function itself (a self-call);
 - a thunk (a function of at most 5 bytes whose only reference is a tail jump) to a function that is portable.
 
@@ -30,6 +32,7 @@ Prints the frontier: closable functions in address order, with their sizes. Opti
 Exits 2 on a usage error.
 """
 import csv
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -40,6 +43,7 @@ import decomp_progress  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_SYMBOLS = REPO / "symbols"
 DEFAULT_TABLE = REPO / "game" / "overrides"
+DEFAULT_LIBS = REPO / "libs"
 
 # The CRT helpers decompiled game code maps to portable forms (spec M11-D6; AGENTS "Decompiling game code"), by the
 # addresses of their original entries (CRT survey, docs/superpowers/notes/2026-10-06-m11-crt-survey.md). The malloc
@@ -86,11 +90,24 @@ def load_references(symbols):
     return out
 
 
+def load_xdk_replaced(symbols, libs):
+    """The addresses of the XDK functions a library replaces: the names of the xdk_row<...>("Name") rows in
+    libs/*/src/*.cpp, looked up in symbols/xdk.csv (spec M20-D3)."""
+    names = set()
+    for source in Path(libs).glob("*/src/*.cpp"):
+        names.update(re.findall(r'xdk_row<[^>]*>\("([A-Za-z_0-9]+)"\)', source.read_text(encoding="utf-8")))
+    path = symbols / "xdk.csv"
+    if not path.exists():
+        return set()
+    return {int(row["address"], 16) for row in read_csv(path) if row["name"] in names}
+
+
 class Frontier:
-    def __init__(self, functions, references, replaced):
+    def __init__(self, functions, references, replaced, xdk_replaced=()):
         self.functions = functions
         self.references = references
         self.replaced = set(replaced)
+        self.xdk_replaced = set(xdk_replaced)
 
     def is_thunk_to(self, address, portable):
         """True for a function of at most 5 bytes whose only reference is a tail jump to a portable function."""
@@ -99,8 +116,9 @@ class Frontier:
         return size <= 5 and len(refs) == 1 and refs[0][0] == "tail" and refs[0][1] in portable
 
     def portable_set(self, done):
-        """The functions decompiled code may reach: `done`, the mapped CRT helpers, and thunks to either."""
-        portable = set(done) | set(MAPPED_CRT)
+        """The functions decompiled code may reach: `done`, the mapped CRT helpers, the replaced XDK functions, and
+        thunks to any of them."""
+        portable = set(done) | set(MAPPED_CRT) | self.xdk_replaced
         changed = True
         while changed:
             changed = False
@@ -181,7 +199,8 @@ def main(argv):
 
     functions = load_functions(symbols)
     frontier = Frontier(functions, load_references(symbols),
-                        decomp_progress.replaced_addresses(decomp_progress.table_text(table)))
+                        decomp_progress.replaced_addresses(decomp_progress.table_text(table)),
+                        load_xdk_replaced(symbols, DEFAULT_LIBS))
     in_window = (lambda a: True) if window is None else (lambda a: window[0] <= a < window[1])
     within = in_window if strict and window is not None else None
     lines = []

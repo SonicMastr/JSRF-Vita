@@ -304,6 +304,40 @@ struct PortableWordInvoker<F, C> {
     }
 };
 
+// A library function called from dwords (spec M20-D3): PortableWordInvoker for a function whose type may carry an
+// x86 convention keyword (an XDK replacement's XBOXAPI or XFASTCALL), as Adapter is to PortableAdapter.
+template <CallConv C, typename R, typename... A, typename Fn, size_t... I>
+void call_from_words(Fn fn, uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f,
+                     std::index_sequence<I...>) {
+    if constexpr (std::is_void_v<R>) {
+        fn(word_argument<C, I, A...>(ecx, edx, words)...);
+    } else {
+        store_result<R>(f, fn(word_argument<C, I, A...>(ecx, edx, words)...));
+    }
+}
+template <auto F, CallConv C>
+struct TypedWordInvoker;
+#if defined(_M_IX86)
+template <typename R, typename... A, R(__stdcall* F)(A...), CallConv C>
+struct TypedWordInvoker<F, C> {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f) {
+        call_from_words<C, R, A...>(F, ecx, edx, words, f, std::index_sequence_for<A...>{});
+    }
+};
+template <typename R, typename... A, R(__fastcall* F)(A...), CallConv C>
+struct TypedWordInvoker<F, C> {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f) {
+        call_from_words<C, R, A...>(F, ecx, edx, words, f, std::index_sequence_for<A...>{});
+    }
+};
+#endif
+template <typename R, typename... A, R (*F)(A...), CallConv C>
+struct TypedWordInvoker<F, C> {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, GuestFrame& f) {
+        call_from_words<C, R, A...>(F, ecx, edx, words, f, std::index_sequence_for<A...>{});
+    }
+};
+
 // A result in EDX:EAX: 8 bytes that are not a double.
 template <typename R>
 constexpr bool is_wide_result() {
@@ -382,6 +416,12 @@ using WordInvoker = void (*)(uint32_t ecx, uint32_t edx, const uint32_t* words, 
 template <auto F, CallConv C>
 constexpr WordInvoker portable_word_invoker() {
     return &adapter_detail::PortableWordInvoker<F, C>::call;
+}
+
+// The word invoker of a library function `F` under convention `C` (an XDK replacement, spec M20-D3).
+template <auto F, CallConv C>
+constexpr WordInvoker word_invoker() {
+    return &adapter_detail::TypedWordInvoker<F, C>::call;
 }
 
 // The call shape of a portable function `F` standing in for an original of convention `C`.

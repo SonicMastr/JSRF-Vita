@@ -65,12 +65,17 @@ A virtual call, a callback or a call to a function not yet decompiled goes throu
 
 ## M20-D3 XDK calls from portable code
 
-Decompiled code calls the XDK functions the game calls (D3D8, DSOUND, XAPI's XPP, XGRAPHC) through a typed table,
-`game/include/game/xdk.h`, one entry per function, with the replacement's own parameter types (guest addresses for
-pointers, spec M14-D3). Each host fills it with the replacement functions that the XDK rows register (`xd3d8::`,
-`xdsound::`, `xapi::`); the hybrid host may fill an entry with a call into the original for a function that runs natively
-(`redirect=no`). A call through the table is a C++ call: no adapter, no guest frame. The table grows with each batch
-that needs an entry; an entry whose function has no replacement is a blocker, as before.
+*(Amended 2026-10-21, before any batch: one registry instead of a second, typed table.)* Decompiled code calls the XDK
+functions the game calls (D3D8, DSOUND, XAPI's XPP, XGRAPHC) through the guest-call registry of D2, by the function's
+address in `symbols/xdk.csv`, as it calls game functions. Each replacement row (`xkrnl::xdk_row`) carries a word
+invoker (`xkrnl::word_invoker<F, C>`) beside its adapter, and `jsrf-native`'s boot registers every installed
+replacement with what its slot then holds: a call with the row's convention and stack dwords is a C++ call of the
+replacement, with no adapter and no guest frame. The hybrid host's `call_guest_regs` reaches the replacement through the
+original's patched entry. `tools/decomp_frontier.py` counts a replaced XDK function (an `xdk_row` in
+`libs/<library>/src`) as portable; an XDK function that no library replaces is still a blocker, as before.
+
+A decompiled row that makes a D3D or DirectSound call has an effect outside guest memory that A/B would make twice, so
+it is lockstep-only (spec M11-D3) and is checked by the hash compare.
 
 ## M20-D4 CRT helpers the translation calls
 

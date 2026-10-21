@@ -116,6 +116,25 @@ class FrontierTest(unittest.TestCase):
         self.assertEqual(self.frontier.layers(within=lambda a: 0x00011000 <= a < 0x00011020),
                          [[0x00011010], [0x00011000]])
 
+    def test_an_xdk_function_a_library_replaces_is_portable(self):
+        # Spec M20-D3: decompiled code calls a replaced XDK function through the guest-call registry, so C (which calls
+        # D3D_thing) is closable once a library's table has an xdk_row for it; an XDK function no table replaces still
+        # blocks.
+        libs = Path(self.dir.name) / "libs" / "xd3d8" / "src"
+        libs.mkdir(parents=True)
+        (libs / "replacements.cpp").write_text(
+            'xkrnl::xdk_row<&D3D_thing, xkrnl::CallConv::Stdcall>("D3D_thing"),\n', encoding="utf-8", newline="\n")
+        (self.symbols / "xdk.csv").write_text("address,name,library,callconv,redirect,prologue\n"
+                                              "0x00011030,D3D_thing,D3D8,stdcall,yes,C3\n", encoding="utf-8",
+                                              newline="\n")
+        replaced = decomp_frontier.load_xdk_replaced(self.symbols, Path(self.dir.name) / "libs")
+        self.assertEqual(replaced, {0x00011030})
+        frontier = decomp_frontier.Frontier(decomp_frontier.load_functions(self.symbols),
+                                            decomp_frontier.load_references(self.symbols), [0x00011070], replaced)
+        portable = frontier.portable_set({0x00011070})
+        self.assertEqual(frontier.blockers(0x00011020, portable), [])
+        self.assertEqual(decomp_frontier.load_xdk_replaced(self.symbols, Path(self.dir.name) / "nothing"), set())
+
     def test_a_usage_error_exits_2(self):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(decomp_frontier.main(["--window"]), 2)

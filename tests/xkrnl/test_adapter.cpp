@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 #include <xkrnl/adapter.h>
 #include <xkrnl/callconv.h>
+#include <xkrnl/xdk_replacement.h>
 #include <xkrnl/xbox_types.h>
 
 #include <cstdint>
@@ -418,4 +419,29 @@ TEST_CASE("a portable function called from dwords gets what its adapter would pa
     CHECK(g_null_seen == 1);
     CHECK(g.returns_float == 1);
     CHECK(g.st0 == 6.0);
+}
+
+// Spec M20-D3: decompiled code calls an XDK replacement through the same registry, as a C++ call from dwords: the
+// word invoker of a library function (its convention keyword in its type on 32-bit x86) passes what its adapter
+// would, here a fastcall's two registers and its stack dword, and a stdcall's 64-bit result in EDX:EAX.
+TEST_CASE("an XDK function called from dwords gets what its adapter would pass") {
+    GuestFrame f;
+    const uint32_t stack[] = {30};
+    word_invoker<&fastcall_three, CallConv::Fastcall>()(10, 20, stack, f);
+    CHECK(g_got.a == 10);
+    CHECK(g_got.b == 20);
+    CHECK(g_got.c == 30);
+    CHECK(f.eax == (10u ^ 20u ^ 30u));
+
+    float scale = 1.5f;
+    uint32_t scale_bits;
+    std::memcpy(&scale_bits, &scale, 4);
+    const uint32_t wide_words[] = {0x00000005u, 0x00000001u, scale_bits};
+    GuestFrame g;
+    word_invoker<&wide_result, CallConv::Stdcall>()(0, 0, wide_words, g);
+    CHECK(g_got.wide == 0x0000000100000005ull);
+    CHECK(g_got.single == 1.5f);
+    CHECK(g.eax == 0x0000000Au);
+    CHECK(g.edx == 0x00000002u);
+    CHECK(xdk_row<&wide_result, CallConv::Stdcall>("wide").direct == word_invoker<&wide_result, CallConv::Stdcall>());
 }

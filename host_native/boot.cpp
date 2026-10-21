@@ -306,7 +306,8 @@ struct XdkCounts {
 
 // The XDK policy (host_common/patch/xdk_policy.h), applied as overrides of the translation (spec M14-D11): a replaced
 // function runs its library's adapter, a trapped one stops the run naming it, and the rest run their translation.
-bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::string& err) {
+bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<native::GuestServiceRow>& direct,
+                  std::string& err) {
     const std::map<std::string, xkrnl::XdkReplacement> rows = xdk_replacements();
     size_t used = 0;
     for (const symbols::XdkSym& x : syms.xdk()) {
@@ -324,6 +325,10 @@ bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::string&
             }
             ++used;
             ++counts.registered;
+            // Spec M20-D3: decompiled code's calls of it run it from dwords, while its slot holds this adapter.
+            direct.push_back(native::GuestServiceRow{x.address, game::recomp::find_function(x.address),
+                                                     row->second.direct, row->second.conv,
+                                                     row->second.shape.stack_bytes});
         } else if (outcome == patch::XdkOutcome::Trapped) {
             // A function nothing translated reaches has no entry to override; nothing can call it either.
             native::override_with_trap(x.address, x.name.c_str());
@@ -636,7 +641,8 @@ int boot(const Options& o) {
     // The XDK policy and the game patches, as overrides of the translation.
     bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s
     XdkCounts xdk_counts;
-    if (!override_xdk(syms, xdk_counts, err)) return fail(err + " (" + cert + ")");
+    std::vector<native::GuestServiceRow> xdk_direct;
+    if (!override_xdk(syms, xdk_counts, xdk_direct, err)) return fail(err + " (" + cert + ")");
     {
         std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail("lockstep: " + err);
@@ -664,9 +670,9 @@ int boot(const Options& o) {
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
     if (!override_game_functions(o.replacements, game_rows, err)) return fail(err + " (" + cert + ")");
-    // Their virtual calls, callbacks and calls of code not yet decompiled: directly to a selected row, otherwise the
-    // translation (spec M20-D2).
-    native::install_guest_service_for_game_rows();
+    // Their virtual calls, callbacks, XDK calls and calls of code not yet decompiled: directly to a selected row or
+    // XDK replacement, otherwise the translation (spec M20-D2, D3).
+    native::install_guest_service_for_game_rows(xdk_direct);
     bool model_walker_on = false;
     if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
     if (model_walker_on) {
