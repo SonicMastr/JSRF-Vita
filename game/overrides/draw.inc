@@ -15,3 +15,8 @@ JSRF_ROW(STDCALL, 0x00151DD0, draw::build_gamma_ramp, "558BEC83E4F8", footprints
 JSRF_ROW(STDCALL, 0x001560C0, draw::pack_rgb, "5356578B7C24", footprints::nothing, nullptr)
 JSRF_ROW(STDCALL, 0x00156050, draw::pack_argb, "5355568B7424", footprints::nothing, nullptr)
 JSRF_ROW(STDCALL, 0x00150D90, draw::get_material_colour, "8B4424088B15", footprints::material_colour_written, nullptr)
+// Spec M20: the renderer's record draw (draw_record.cpp), the hottest translated function of the title's game thread
+// (3.9% of its translated samples, p31cpu). It writes nothing itself; the render objects it calls draw, so A/B would
+// draw twice.
+JSRF_ROW(STDCALL, 0x00159650, draw::draw_record, "A1105126008B08", footprints::nothing,
+         "calls the renderer's virtual methods, which draw: A/B would draw twice (spec M20-D3)")

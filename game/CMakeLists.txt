@@ -22,7 +22,7 @@ add_library(game STATIC src/rng.cpp src/x87.cpp src/kernel.cpp src/guest.cpp src
   src/task/task.cpp src/task/kill.cpp src/task/manager.cpp src/task/chain.cpp src/task/radix_pass.cpp
   src/task/sort_list.cpp
   src/collision/world.cpp src/collision/tree.cpp src/random/random.cpp src/motion/frame.cpp src/digits/digits.cpp src/draw/draw_object.cpp
-  src/draw/gamma.cpp src/draw/colour.cpp
+  src/draw/gamma.cpp src/draw/colour.cpp src/draw/draw_record.cpp
   src/recomp/runtime.cpp)
 target_include_directories(game PUBLIC include PRIVATE src)
 target_compile_features(game PUBLIC cxx_std_17)

@@ -154,4 +154,13 @@ uint32_t pack_argb(const ColourValue* colour);
 // as the packers' ECX (+4), which they never read.
 uint32_t get_material_colour(xmem::GuestAddr self, uint32_t index, uint32_t selector, uint32_t* out);
 
+// Spec M20: the renderer's record draw, 0x00159650, slot +0x58 of the class whose vtable is at 0x001E1640 (the
+// renderer's source file, 0x00158E30-0x0015E8D0). Stdcall, COM style: `self` is the first stack argument, which it
+// never reads (RET 0x10). It calls the render device at [0x00265110] (its slot +0x6C, with 6 and -1), then the object
+// the record's first dword names: +0x24, +0x20 with 0, and +0x5C when bit 0 of the record's +0x10 is set (else +0x3C)
+// with `a` and `b`, all stdcall with the object first. It returns what the last call leaves in EAX. Every call is a
+// virtual one, through game::guest (spec M20-D2).
+constexpr xmem::GuestAddr kRenderDevice = 0x00265110;   // the render device's pointer
+uint32_t draw_record(xmem::GuestAddr self, xmem::GuestAddr record, uint32_t a, uint32_t b);
+
 }  // namespace game::draw
