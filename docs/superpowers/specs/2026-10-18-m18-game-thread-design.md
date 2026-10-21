@@ -1323,6 +1323,15 @@ would remove both cached copies and the render thread's 4 ms copy. It is the nex
 simply move to uncached memory, because they also hold the `shared_ptr` control block, whose counts use exclusive
 loads and stores.
 
+*The constants are not the cause (2026-10-20, device, a diagnostic snapshot d5829c81 never committed: neither the
+recorder nor the render thread copies NV2A constants; wrong picture, timing only).* Against p31cpu in one session the
+game's translated code took 5,583 against 5,740 samples a frame, 3% fewer, of the 18% the discard run removed (the rate
+fell to 17.10 fps: the garbage constants made the GPU's work explode, 20 ms a frame of fence waits). So the 750 KB of
+constants are a small part of the interference, and the direct-to-GPU design above is not justified by it. What the
+discard run also removes, and this one does not: the recorder's packets and `DrawCall`s (about 0.7 MB a heavy frame of
+cached records the recorder writes and the render thread reads), the render thread's own tables and keys, and the
+GPU's work. Which of them displaces the game thread's data is not known yet.
+
 **D4.19 Fixed-function draws wholly beyond a side of the screen are not drawn (2026-10-20).** D4.16's census found
 93% of the title's wasted vertex shading in fixed-function draws (40 of 327 a frame wholly outside the clip volume, 12,900
 of their 126,800 shaded vertices), whose clip position the renderer can compute: the fixed program's clip x, y and w are
