@@ -27,7 +27,7 @@ constexpr xmem::GuestAddr kTargetVtable = StageFixture::kObjects + 0x500;
 struct KeyFixture : StageFixture {
     st::KeyframeChannels* channels() { return xmem::host<st::KeyframeChannels>(kChannels); }
     void keys(xmem::GuestAddr at, const std::vector<std::pair<uint16_t, uint16_t>>& entries) {
-        for (size_t i = 0; i < entries.size(); ++i) {
+        for (uint32_t i = 0; i < uint32_t(entries.size()); ++i) {
             this->at<uint16_t>(at + i * 4) = entries[i].first;
             this->at<uint16_t>(at + i * 4 + 2) = entries[i].second;
         }

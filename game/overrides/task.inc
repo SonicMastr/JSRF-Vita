@@ -34,4 +34,4 @@ JSRF_ROW(FASTCALL, 0x000129F0, task::first_sorted, "8B81AC7F0000C3", footprints:
 JSRF_ROW(THISCALL, 0x00012A00, task::append_sorted, "8B5424048D4240", footprints::sort_node_appended, nullptr)
 JSRF_ROW(FASTCALL, 0x000131A0, task::sort_descending, "566A008BF1E8", footprints::radix_pass_sorted, nullptr)
 // Chains of children (chain.cpp).
-JSRF_ROW(THISCALL, 0x000607B0, task::clear_chain, "8B5424048B41", footprints::chain_cleared, nullptr)
+JSRF_ROW(THISCALL, 0x000607B0, task::clear_chain, "8B5424048B412885C07414EB038D4900399070010000740A8B403085C075F1C204", footprints::chain_cleared, nullptr)

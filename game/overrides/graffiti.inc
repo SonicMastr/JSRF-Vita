@@ -59,7 +59,7 @@ JSRF_ROW(THISCALL, 0x0003F3D0, graffiti::place_spot_by_key,
          footprints::spot_placed_by_key, nullptr)
 // Making and removing a spot allocate and free on the heap (spec M11-D3).
 JSRF_ROW(THISCALL, 0x0003EE90, graffiti::make_spot, "83EC0853558B", nullptr, kKernelCalls)
-JSRF_ROW(THISCALL, 0x0003F280, graffiti::remove_spot, "8B4424045356", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x0003F280, graffiti::remove_spot, "8B4424045356578BF8", nullptr, kKernelCalls)
 // The spot group (vtable 0x001CA510) and the spot task (vtable 0x001CA558): the destructors free (the member
 // table, the spot) and destroy the task. 0x0003ED40 and 0x0003F760 share their MSVC exception frame's prologue,
 // so their bytes run to the vtable they store (C7 06 10 / C7 06 58).
