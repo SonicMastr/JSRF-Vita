@@ -19,7 +19,8 @@ struct AnimHost {
     GuestAddr vtable;                  // +0x000: 0x001CB0F8
     uint8_t unknown_0x004[0xA0];
     uint32_t flags;                    // +0x0A4
-    uint8_t unknown_0x0A8[0x33C - 0xA8];
+    uint32_t mode;                     // +0x0A8: which table the cursor moves in (0: groups[0], 1: groups[1], 2: the column)
+    uint8_t unknown_0x0AC[0x33C - 0xAC];
     GuestAddr header;                  // +0x33C: a record of dwords; +0x14 is how many records the groups hold
     GuestAddr groups[3];               // +0x340: arrays of 0x20-byte records; the fill function writes groups[1]
     uint8_t records[10][0x50];         // +0x34C
@@ -30,7 +31,7 @@ struct AnimHost {
 };
 static_assert(offsetof(AnimHost, flags) == 0xA4 && offsetof(AnimHost, header) == 0x33C &&
                   offsetof(AnimHost, groups) == 0x340 && offsetof(AnimHost, records) == 0x34C &&
-                  offsetof(AnimHost, saves) == 0x678 && offsetof(AnimHost, save_buffers) == 0x67C &&
+                  offsetof(AnimHost, mode) == 0xA8 && offsetof(AnimHost, saves) == 0x678 && offsetof(AnimHost, save_buffers) == 0x67C &&
                   offsetof(AnimHost, marks) == 0x688,
               "the offsets the stage file's functions use");
 
@@ -63,6 +64,20 @@ uint32_t write_save_slot(AnimHost* self, uint32_t index);
 uint32_t load_save_slot(AnimHost* self, uint32_t index);
 // 0x00067960 (thiscall, no argument): the address of the first save entry's +0x1C, or 0 when there are no saves.
 GuestAddr first_save_marker(const AnimHost* self);
+// The cursor (a menu's selection, [header + 8] in mode 0, [header + 0x18] in mode 1, [header + 0x28] in mode 2): the four
+// functions move it by one step. Each is a thiscall with no argument and returns nothing (EAX is not read).
+// Mode 0 follows the links of groups[0]'s 0x20-byte records (+8 is non-zero for a record that can be selected; the links
+// are at +0x10, +0x14, +0x18 and +0x1C) to the next selectable record, and when that leads back to the cursor tries the
+// other axis; mode 1 steps through groups[1]'s records skipping the unselectable; mode 2 (0x000687D0, 0x000688B0 only)
+// counts a column with wraparound.
+// 0x000685E0: previous (links +0x18 then +0x14; modes 0 and 1).
+void select_previous(AnimHost* self);
+// 0x000686D0: next (links +0x1C then +0x14; modes 0 and 1).
+void select_next(AnimHost* self);
+// 0x000687D0: one back (links +0x10 then +0x14; modes 0 and 2).
+void step_back(AnimHost* self);
+// 0x000688B0: one forward (links +0x14 then +0x14; modes 0 and 2).
+void step_forward(AnimHost* self);
 // 0x00067E70 (thiscall, RET 4): the deleting destructor: runs 0x00067980 (kAnimHostDestructor, which has an exception
 // frame and so stays original, called through game::guest) and, when bit 0 of `flags` is set, frees the object.
 AnimHost* destroy_anim_host(AnimHost* self, uint32_t flags);

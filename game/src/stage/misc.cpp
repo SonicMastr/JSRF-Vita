@@ -45,42 +45,4 @@ uint32_t pack_unit_colour3(const float* colour) {
     return ((c0 << 8 | c1) << 8) | c2;
 }
 
-// 0x00069E10..0x00069EF3.
-uint32_t draw_view_scene(StageView* self, uint32_t /*unused*/, GuestAddr matrices) {
-    // 0x00069E17..0x00069E2A: the device is entry [device_index] of the table at *(0x00251D7C) + 0x500; slot 0x0C
-    // starts the scene. A negative result ends the function with it.
-    const GuestAddr device = *xmem::host<GuestAddr>(global<GuestAddr>(kDeviceTablePointer) + 0x500 +
-                                                    self->device_index * 4);
-    const uint32_t begun = guest::call_stdcall(guest::virtual_target(device, 0x0C), {device});
-    if (int32_t(begun) < 0) return begun;
-
-    // 0x00069E35..0x00069E7F: slot 0x14 four times: (0, 0x0020C628, 1); (1, a pointer to three dwords {+0x74, 0, +0x7C}
-    // on the original's stack, 1); (6, 0, 0x30); (7, 0, 3). The three dwords are an out-parameter buffer.
-    uint32_t vector[3] = {self->viewport_x, 0, self->viewport_z};
-    guest::call_stdcall(guest::virtual_target(device, 0x14), {device, 0, 0x0020C628, 1});
-    guest::call_stdcall(guest::virtual_target(device, 0x14), {device, 1, 0, 1}, {guest::Scratch{2, vector, sizeof vector}});
-    guest::call_stdcall(guest::virtual_target(device, 0x14), {device, 6, 0, 0x30});
-    guest::call_stdcall(guest::virtual_target(device, 0x14), {device, 7, 0, 3});
-
-    // 0x00069E82..0x00069ECD: push the matrix stack, then each matrix is loaded and set as transform 0x0B + n.
-    matrix::push();
-    GuestAddr matrix_address = matrices;
-    uint32_t state = 0x0B;
-    for (uint32_t n = 0; n < self->matrix_count; ++n) {   // the count is read again after each
-        matrix::load(xmem::host<matrix::Matrix>(matrix_address));
-        guest::call_stdcall(guest::virtual_target(device, 0x14), {device, state, 0, 2});
-        state += 4;
-        matrix_address += sizeof(matrix::Matrix);
-    }
-    matrix::pop();
-
-    // 0x00069ED2..0x00069EEA: the target (+4) is given the dword that +0xC points at (slot 0x40), the scene counter
-    // goes up, and slot 0x10 ends the scene; its EAX is the result.
-    const GuestAddr target = self->target;
-    const uint32_t handed = *xmem::host<uint32_t>(self->buffer);
-    guest::call_stdcall(guest::virtual_target(target, 0x40), {target, handed});
-    ++global<uint32_t>(kScenesDrawn);
-    return guest::call_stdcall(guest::virtual_target(device, 0x10), {device});
-}
-
 }  // namespace game::stage

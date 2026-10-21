@@ -3,13 +3,10 @@
 
 #include "game/convert.h"
 #include "game/global.h"
-#include "game/guest.h"
 #include "progress/progress.h"
 
 namespace game::stage {
 namespace {
-
-constexpr GuestAddr kChannelInterface = 0x001E1874;   // pushed with the rectangle record to slot 0x50
 
 uint32_t load16(GuestAddr address) {
     return *xmem::host<uint16_t>(address);   // MOVZX EAX,WORD PTR [..]
@@ -64,27 +61,6 @@ void advance_channel(KeyframeChannels* self, uint32_t channel) {
     if (next_time >= last_frame) {
         self->animation[channel] = 0;
         self->time[channel] = 0.0f;
-    }
-}
-
-// 0x00067220..0x00067307.
-void update_channel(KeyframeChannels* self, uint32_t channel, uint32_t extent, GuestAddr target) {
-    if (self->animation[channel] != 0) {
-        const uint32_t values = channel_values(self, channel);
-        if (values != self->last[channel]) {
-            // A 24-byte record on the original's stack: 0x18, 0x10, the extent, 0, then the two values. Slot 0x50 of the
-            // target takes (the target, the interface, a pointer to it).
-            uint32_t record[6] = {0x18, 0x10, extent, 0, values >> 16, values & 0xFFFF};
-            guest::call_stdcall(guest::virtual_target(target, 0x50), {target, kChannelInterface, 0},
-                                {guest::Scratch{2, record, sizeof record}});
-            self->last[channel] = values;
-        }
-        advance_channel(self, channel);
-    } else if (self->last[channel] != 0) {
-        uint32_t record[6] = {0x18, 0x10, extent, 0, 0, 0};
-        guest::call_stdcall(guest::virtual_target(target, 0x50), {target, kChannelInterface, 0},
-                            {guest::Scratch{2, record, sizeof record}});
-        self->last[channel] = 0;
     }
 }
 

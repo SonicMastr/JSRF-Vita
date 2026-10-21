@@ -176,34 +176,6 @@ void sort_pending_pass(StageDraw* self, uint32_t shift);
 // 0x0006A770: hands each of the five sky models of the current set its draw arguments (0x0005E030).
 void update_sky_models(StageDraw* self);
 
-// --- A view's scene (0x00069E10) ---
-
-constexpr GuestAddr kDeviceTablePointer = 0x00251D7C;   // the table of devices: *(0x00251D7C) + 0x500 + index * 4
-constexpr GuestAddr kScenesDrawn = 0x00251D40;          // a counter 0x00069E10 increments after each scene
-// The fields of the object 0x00069E10 draws a scene for.
-struct StageView {
-    uint8_t unknown_0x00[4];
-    GuestAddr target;          // +0x04: the object whose vtable slot 0x40 receives the scene
-    uint8_t unknown_0x08[4];
-    GuestAddr buffer;          // +0x0C: the address of the dword handed to that object
-    uint8_t unknown_0x10[8];
-    uint32_t device_index;     // +0x18: the device in the table
-    uint32_t matrix_count;     // +0x1C: how many matrices follow
-    uint8_t unknown_0x20[0x74 - 0x20];
-    uint32_t viewport_x;       // +0x74
-    uint8_t unknown_0x78[4];
-    uint32_t viewport_z;       // +0x7C
-};
-static_assert(offsetof(StageView, target) == 4 && offsetof(StageView, buffer) == 0x0C &&
-                  offsetof(StageView, device_index) == 0x18 && offsetof(StageView, matrix_count) == 0x1C &&
-                  offsetof(StageView, viewport_x) == 0x74 && offsetof(StageView, viewport_z) == 0x7C,
-              "0x00069E10");
-// 0x00069E10 (thiscall, RET 8; the first stack argument is never read): sets the device up for a scene, loads each of
-// the `matrix_count` matrices at `matrices` (64 bytes apart) as its transform 11, 12, ..., hands the target the
-// buffer, counts the scene and ends the device's scene. Returns the device's EAX: the failed first call's when it is
-// negative, else the last call's. Every call is a virtual call of the device, so it is lockstep-only.
-uint32_t draw_view_scene(StageView* self, uint32_t unused, GuestAddr matrices);
-
 // --- Small functions of the file ---
 
 // 0x000694A0 (thiscall, RET 4): the table's float `index`, or 0.0 for an index of 94 or more. Returned in ST0.

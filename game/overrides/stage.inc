@@ -14,8 +14,6 @@ JSRF_ROW(FASTCALL, 0x0006A7C0, stage::draw_pass_8, "A1CCA11F0085C056", footprint
          "draws through the render device wrapper and the parts' models: A/B would draw twice (spec M20-D3)")
 JSRF_ROW(FASTCALL, 0x0006A770, stage::update_sky_models, "56578BF133FFEB08", footprints::nothing,
          "calls 0x0005E030, not decompiled yet, whose writes no footprint can name")
-JSRF_ROW(THISCALL, 0x00069E10, stage::draw_view_scene, "83EC1056578BF98B", footprints::nothing,
-         "draws through the render device's virtual methods: A/B would draw twice (spec M20-D3)")
 JSRF_ROW(THISCALL, 0x0006A8D0, stage::sort_pending_pass, "5356578BF98D472C", footprints::pending_sorted, nullptr)
 // Visibility (visibility.cpp): they read the stage's blocks through the volume test, and write the mask at +8.
 JSRF_ROW(THISCALL, 0x0006A970, stage::update_visibility, "51568BF15733C08D", (footprints::bytes_at_ecx<8, 32>), nullptr)
@@ -62,8 +60,6 @@ JSRF_ROW(THISCALL, 0x00067010, stage::destroy_ground_world, "F644240401568BF1C70
 JSRF_ROW(THISCALL, 0x00067030, stage::set_channel_animation, "568BF1B9B0FF1E00", (footprints::bytes_at_ecx<0, 0x20>), nullptr)
 JSRF_ROW(THISCALL, 0x00067090, stage::channel_values, "51535556578B7C24", footprints::nothing, nullptr)
 JSRF_ROW(THISCALL, 0x000671D0, stage::advance_channel, "8B542404D9449110", (footprints::bytes_at_ecx<0, 0x20>), nullptr)
-JSRF_ROW(THISCALL, 0x00067220, stage::update_channel, "83EC18538B5C2420", footprints::nothing,
-         "calls slot 0x50 of the target, a render object that draws or locks: A/B would call it twice (spec M20-D3)")
 // The animation host (anim_host.cpp, vtable 0x001CB0F8).
 JSRF_ROW(FASTCALL, 0x000676A0, stage::reset_header, "8BD15633C0578BBA", footprints::anim_header_reset, nullptr)
 JSRF_ROW(THISCALL, 0x00067730, stage::fill_group, "538BD1578BBA4403", footprints::anim_group_filled, nullptr)
@@ -78,3 +74,21 @@ JSRF_ROW(THISCALL, 0x00067940, stage::load_save_slot, "8B4424048B8C817C", footpr
 JSRF_ROW(FASTCALL, 0x00067960, stage::first_save_marker, "8B817806000085C0", footprints::nothing, nullptr)
 JSRF_ROW(THISCALL, 0x00067E70, stage::destroy_anim_host, "568BF1E808FBFFFF", nullptr,
          "runs 0x00067980 (not decompiled: it has an exception frame), which frees the host's buffers, then frees the host")
+// The navigation of the animation host's cursor (anim_host.cpp): writes the cursor in the header.
+JSRF_ROW(FASTCALL, 0x000685E0, stage::select_previous, "8B81A800000083E8005657", footprints::anim_header_reset, nullptr)
+JSRF_ROW(FASTCALL, 0x000686D0, stage::select_next, "8B81A800000083E8005356", footprints::anim_header_reset, nullptr)
+JSRF_ROW(FASTCALL, 0x000687D0, stage::step_back, "8B81A800000083E8005674", footprints::anim_header_reset, nullptr)
+JSRF_ROW(FASTCALL, 0x000688B0, stage::step_forward, "8B81A800000083E8005374", footprints::anim_header_reset, nullptr)
+// The handle table (handle_table.cpp).
+JSRF_ROW(FASTCALL, 0x000694C0, stage::build_handle_table, "5556576A04680030", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x000696B0, stage::resolve_handles, "83EC085355568BE9", footprints::nothing,
+         "resolves handles through the render device wrapper's virtual methods: A/B would call them twice (spec M20-D3)")
+// The mesh drawing object (mesh_draw.cpp, vtable 0x001CC12C).
+JSRF_ROW(FASTCALL, 0x00069A30, stage::construct_mesh_draw, "568BF1E8C8E6FDFF", (footprints::object_at_ecx<sizeof(stage::MeshDraw)>), nullptr)
+JSRF_ROW(FASTCALL, 0x00069CC0, stage::release_buffers, "568BF18B460885C0", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x00069D10, stage::submit_part, "568BF1F646240257", footprints::nothing,
+         "gives the device and the object's slot 0x20 the parts: virtual calls A/B would make twice (spec M20-D3)")
+JSRF_ROW(THISCALL, 0x00069D70, stage::draw_parts_at_height, "55568BF18B461C33ED85C0578B7E087635", footprints::nothing,
+         "draws through the device's virtual methods: A/B would draw twice (spec M20-D3)")
+JSRF_ROW(THISCALL, 0x00069DC0, stage::draw_parts, "55568BF18B461C33ED85C0578B7E087631", footprints::nothing,
+         "draws through the device's virtual methods: A/B would draw twice (spec M20-D3)")

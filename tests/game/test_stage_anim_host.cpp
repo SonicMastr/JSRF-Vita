@@ -157,3 +157,129 @@ TEST_CASE("stage anim host: the destructor runs the original 0x00067980, then fr
     CHECK(f.calls.size() == 2);
     CHECK(game::crt::malloc(0x700) == h);
 }
+
+namespace {
+
+constexpr xmem::GuestAddr kGroup0 = StageFixture::kObjects + 0x5000;
+
+struct NavFixture : HostFixture {
+    NavFixture() { host()->groups[0] = kGroup0; host()->groups[1] = kGroup1; }
+    // Record n: flag at +8 and the four links.
+    void record(uint32_t n, uint32_t flag, uint32_t l10, uint32_t l14, uint32_t l18, uint32_t l1c) {
+        at<uint32_t>(kGroup0 + n * 0x20 + 8) = flag;
+        at<uint32_t>(kGroup0 + n * 0x20 + 0x10) = l10;
+        at<uint32_t>(kGroup0 + n * 0x20 + 0x14) = l14;
+        at<uint32_t>(kGroup0 + n * 0x20 + 0x18) = l18;
+        at<uint32_t>(kGroup0 + n * 0x20 + 0x1C) = l1c;
+    }
+    uint32_t& header(uint32_t offset) { return at<uint32_t>(kHeader + offset); }
+};
+
+}  // namespace
+
+TEST_CASE("stage anim host cursor: mode 0 follows the +0x18 or +0x1C links to the next record that can be selected") {
+    NavFixture f;
+    f.host()->mode = 0;
+    // A ring of four: previous = +0x18, next = +0x1C. Record 1 cannot be selected.
+    f.record(0, 1, 0, 0, 3, 1);
+    f.record(1, 0, 0, 0, 0, 2);
+    f.record(2, 1, 0, 0, 1, 3);
+    f.record(3, 1, 0, 0, 2, 0);
+    f.header(8) = 0;
+    st::select_previous(f.host());
+    CHECK(f.header(8) == 3);
+    st::select_previous(f.host());
+    CHECK(f.header(8) == 2);
+    st::select_previous(f.host());   // 2 -> 1 (not selectable) -> 0
+    CHECK(f.header(8) == 0);
+    st::select_next(f.host());       // 0 -> 1 (not selectable) -> 2
+    CHECK(f.header(8) == 2);
+    st::select_next(f.host());
+    CHECK(f.header(8) == 3);
+    st::select_next(f.host());
+    CHECK(f.header(8) == 0);
+}
+
+TEST_CASE("stage anim host cursor: when the first axis leads back to the cursor, the other axis is tried") {
+    NavFixture f;
+    f.host()->mode = 0;
+    // Record 0 is the only one selectable on the +0x18 axis; its other axis (+0x14 links) leads from record 2 to 5.
+    f.record(0, 1, 0, 0, 3, 0);
+    f.record(1, 0, 0, 0, 0, 0);
+    f.record(2, 0, 0, 5, 1, 0);
+    f.record(3, 0, 0, 0, 2, 0);
+    f.record(5, 1, 0, 0, 0, 0);
+    f.header(8) = 0;
+    st::select_previous(f.host());   // 3 -> 2 -> 1 -> 0: back at the cursor; the start is record 2 (found == 0)
+    CHECK(f.header(8) == 5);
+    // The same with a candidate that cannot be selected and whose link is the stop value: no move.
+    f.record(2, 0, 0, 6, 1, 0);
+    f.record(6, 0, 0, 6, 0, 0);
+    f.header(8) = 0;
+    st::select_previous(f.host());
+    CHECK(f.header(8) == 0);
+    // A chain of unselectable candidates that ends on a selectable one moves there.
+    f.record(6, 0, 0, 7, 0, 0);
+    f.record(7, 1, 0, 0, 0, 0);
+    st::select_previous(f.host());
+    CHECK(f.header(8) == 7);
+}
+
+TEST_CASE("stage anim host cursor: mode 1 steps through groups[1], skipping the records that cannot be selected") {
+    NavFixture f;
+    f.host()->mode = 1;
+    f.header(0x14) = 4;
+    for (uint32_t n = 0; n < 4; ++n) f.at<uint32_t>(kGroup1 + n * 0x20 + 8) = (n == 2) ? 0 : 1;
+    f.header(0x18) = 3;
+    st::select_previous(f.host());   // 2 is not selectable -> 1
+    CHECK(f.header(0x18) == 1);
+    st::select_previous(f.host());
+    CHECK(f.header(0x18) == 0);
+    st::select_previous(f.host());   // wraps to 3
+    CHECK(f.header(0x18) == 3);
+    st::select_next(f.host());       // wraps to 0
+    CHECK(f.header(0x18) == 0);
+    st::select_next(f.host());
+    CHECK(f.header(0x18) == 1);
+    st::select_next(f.host());       // 2 is not selectable -> 3
+    CHECK(f.header(0x18) == 3);
+}
+
+TEST_CASE("stage anim host cursor: mode 2 counts a column and wraps; other modes do nothing") {
+    NavFixture f;
+    f.host()->mode = 2;
+    f.header(0x24) = 3;
+    f.header(0x28) = 1;
+    st::step_forward(f.host());
+    CHECK(f.header(0x28) == 2);
+    st::step_forward(f.host());   // 3 > 3 - 1: back to 0
+    CHECK(f.header(0x28) == 0);
+    st::step_back(f.host());      // -1 wraps to 3 - 1
+    CHECK(f.header(0x28) == 2);
+    st::step_back(f.host());
+    CHECK(f.header(0x28) == 1);
+    f.host()->mode = 5;
+    st::step_back(f.host());
+    st::step_forward(f.host());
+    st::select_next(f.host());
+    st::select_previous(f.host());
+    CHECK(f.header(0x28) == 1);
+    CHECK(f.header(8) == 0);
+    CHECK(f.header(0x18) == 0);
+}
+
+TEST_CASE("stage anim host cursor: step_back and step_forward in mode 0 use their own links and stop values") {
+    NavFixture f;
+    f.host()->mode = 0;
+    // step_back follows +0x10 links; step_forward follows +0x14 links.
+    f.record(0, 1, 2, 3, 0, 0);
+    f.record(2, 1, 0, 0, 0, 0);
+    f.record(3, 0, 0, 4, 0, 0);
+    f.record(4, 1, 0, 0, 0, 0);
+    f.header(8) = 0;
+    st::step_back(f.host());
+    CHECK(f.header(8) == 2);
+    f.header(8) = 0;
+    st::step_forward(f.host());   // 0 -> 3 (not selectable) -> 4
+    CHECK(f.header(8) == 4);
+}

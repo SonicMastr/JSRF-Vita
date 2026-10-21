@@ -41,10 +41,5 @@ uint32_t channel_values(const KeyframeChannels* self, uint32_t channel);
 // 0x000671D0 (thiscall, RET 4): the channel's time goes up by one (stored as a float); when it reaches the last frame
 // (time + 1 >= frames - 1, with frames read as an unsigned) the animation is dropped and the time reset.
 void advance_channel(KeyframeChannels* self, uint32_t channel);
-// 0x00067220 (thiscall, RET 0xC): gives the device the channel's values when they changed: with an animation, if
-// channel_values differs from `last`, slot 0x50 of `target` gets (the interface 0x001E1874, a rectangle record with
-// `extent`, the high and the low value), then the channel advances; without one, if `last` is not 0, the same call with
-// zeros, and `last` is cleared. Every call is virtual, so the row is lockstep-only.
-void update_channel(KeyframeChannels* self, uint32_t channel, uint32_t extent, GuestAddr target);
 
 }  // namespace game::stage

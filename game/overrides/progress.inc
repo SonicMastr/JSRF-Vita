@@ -104,7 +104,7 @@ JSRF_ROW(THISCALL, 0x0003A920, progress::load_save, "558D6C248C81", kObject, nul
 JSRF_ROW(THISCALL, 0x0003AB60, progress::write_save, "83EC5453558B", kSaveFile, nullptr)
 // Resets and backups (lifecycle.cpp). The three keeping resets differ only at their 24th byte (the CALL's
 // displacement to 0x0003AED0, which moves with the call site).
-JSRF_ROW(FASTCALL, 0x0003AED0, progress::reset, "83EC08535556", kObject, nullptr)
+JSRF_ROW(FASTCALL, 0x0003AED0, progress::reset, "83EC085355568BF1", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x0003B3C0, progress::reset_spot_maps, "5356578D81F8", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x0003B420, progress::reset_keeping_flag_set_3,
          "53568BD957B9420D00008D7304BF401D2300F3A58BCBE895",
