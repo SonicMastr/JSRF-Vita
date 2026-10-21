@@ -13,6 +13,7 @@ namespace game::stage {
 using xmem::GuestAddr;
 
 constexpr GuestAddr kIdTableVtable = 0x001CC61C;
+constexpr GuestAddr kAcquireId = 0x0006E1C0;   // thiscall (a record's bytes): not decompiled yet (it needs guest::Scratch)
 constexpr uint32_t kIdTableNodes = 0x400;          // the pool: 0x6000 bytes (0x0006E003: PUSH 0x6000)
 constexpr uint32_t kIdTableNodeBytes = 0x18;
 constexpr uint32_t kIdTableBuckets = 0x100;
@@ -71,5 +72,17 @@ void select_b(IdTable* self, uint32_t index);
 // 0x0006E130 (thiscall, RET 4): the value of the node whose key is `key` (or, for 0x100 and 0x101, the key the selected
 // value stands for), or -1 (the whole EAX) when there is none.
 uint32_t find_value(const IdTable* self, uint32_t key);
+
+// 0x0006E7B0 (thiscall, RET 4): drops one reference of the node whose key is `key` (when there is one). At 0 the node leaves
+// its bucket and goes to the free list's tail, its slot flag clears, and slot 0x3C of the render device wrapper
+// (*(0x00251D6C)) is called with the node's slot. Whatever the count, the free count then goes up by one (the original
+// does, even for a node that stays). A virtual call: lockstep-only.
+void release_id(IdTable* self, uint32_t key);
+// 0x0006E860 (thiscall, RET 4): `records` is a list of records, each a dword length and then that many bytes, ended by a
+// length of 0; 0x0006E1C0 (not decompiled yet: it asks the device for a slot) is called with each record's bytes. Returns
+// a new block: the count, then the dword each call returned. Lockstep-only (the device, the heap).
+GuestAddr acquire_ids(IdTable* self, GuestAddr records);
+// 0x0006E8D0 (thiscall, RET 4): releases each id of a block made like acquire_ids' (release_id), then frees the block.
+void release_ids(IdTable* self, GuestAddr block);
 
 }  // namespace game::stage

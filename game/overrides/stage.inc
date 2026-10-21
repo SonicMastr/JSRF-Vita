@@ -105,3 +105,17 @@ JSRF_ROW(FASTCALL, 0x0006DBB0, stage::clear_listeners, "8D810C08000033D2", footp
          "clears the counts of every entry on the list, which no fixed footprint names")
 JSRF_ROW(FASTCALL, 0x0006DBE0, stage::match_listeners, "83EC5056578BF98B", footprints::nothing,
          "writes every listener and the entries they choose, which no fixed footprint names")
+// The id table's references (id_table.cpp) and the device slot helpers (device_slots.cpp).
+JSRF_ROW(THISCALL, 0x0006E7B0, stage::release_id, "8B542404568BF18B", footprints::nothing,
+         "calls slot 0x3C of the render device wrapper and relinks nodes anywhere in the heap: A/B would call it twice (spec M20-D3)")
+JSRF_ROW(THISCALL, 0x0006E860, stage::acquire_ids, "81EC900100005355", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x0006E8D0, stage::release_ids, "538B5C24088B0355", nullptr, kKernelCalls)
+JSRF_ROW(STDCALL, 0x0006EA90, stage::acquire_slot, "33C08B0C85D03725", nullptr,
+         "calls slot 0x40 of the render device wrapper: A/B would call it twice (spec M20-D3)")
+JSRF_ROW(STDCALL, 0x0006EAE0, stage::release_slot, "568B74240881FE0010", nullptr,
+         "calls slot 0x44 of the render device wrapper: A/B would call it twice (spec M20-D3)")
+JSRF_ROW(STDCALL, 0x0006EBB0, stage::aligned_malloc, "8B4424045683C014", nullptr, kKernelCalls)
+JSRF_ROW(STDCALL, 0x0006EBE0, stage::aligned_free, "8B4424048B48FC51", nullptr, kKernelCalls)
+JSRF_ROW(STDCALL, 0x0006E970, stage::relocate_block, "8B4424048B480455", nullptr,
+         "relocates a whole loaded block in place: its size depends on the block, which no fixed footprint names")
+JSRF_ROW(THISCALL, 0x0006E950, stage::destroy_1cc620, "F644240401568BF1C70620", nullptr, kKernelCalls)

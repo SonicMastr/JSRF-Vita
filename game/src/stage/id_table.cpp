@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "crt/malloc.h"
+#include "game/global.h"
+#include "game/guest.h"
 
 namespace game::stage {
 namespace {
@@ -88,6 +90,64 @@ uint32_t find_value(const IdTable* self, uint32_t key) {
         if (node_at(node)->key == wanted) return node_at(node)->value;
     }
     return 0xFFFFFFFFu;   // OR EAX,-1
+}
+
+// 0x0006E7B0..0x0006E857.
+void release_id(IdTable* self, uint32_t key) {
+    const uint32_t bucket = key & 0xFF;
+    GuestAddr node = self->bucket_first[bucket];
+    while (node != 0 && node_at(node)->key != key) node = node_at(node)->bucket_next;
+    if (node == 0) return;
+    IdNode* n = node_at(node);
+    n->count = n->count - 1;
+    if (int32_t(n->count) <= 0) {
+        // Out of the bucket's chain.
+        *xmem::host<GuestAddr>(n->bucket_previous) = n->bucket_next;
+        if (n->bucket_next != 0) {
+            node_at(n->bucket_next)->bucket_previous = n->bucket_previous;
+        } else {
+            self->bucket_last_link[bucket] = n->bucket_previous;
+        }
+        // Onto the end of the free list.
+        if (self->free_last != 0) {
+            node_at(self->free_last)->free_next = node;
+            n->free_next = 0;
+            self->free_last = node;
+        } else {
+            self->free_first = node;
+            n->free_next = 0;
+            self->free_last = self->free_first;
+        }
+        self->slot_used[n->value] = 0;   // the node's +8 is its slot, unbounded
+        const GuestAddr wrapper = global<GuestAddr>(0x00251D6C);
+        guest::call_stdcall(guest::virtual_target(wrapper, 0x3C), {wrapper, node_at(node)->value});
+    }
+    ++self->free_count;   // 0x0006E852: reached with or without the release above
+}
+
+// 0x0006E860..0x0006E8C3.
+GuestAddr acquire_ids(IdTable* self, GuestAddr records) {
+    uint32_t ids[96];   // the original's 0x190 bytes of locals
+    uint32_t count = 0;
+    GuestAddr cursor = records;
+    uint32_t length = *xmem::host<uint32_t>(cursor);
+    while (length != 0) {
+        cursor += 4;
+        ids[count++] = guest::thiscall(kAcquireId, xmem::guest(self), {cursor});
+        cursor += length;
+        length = *xmem::host<uint32_t>(cursor);
+    }
+    const GuestAddr block = crt::malloc(count * 4 + 4);
+    *xmem::host<uint32_t>(block) = count;
+    if (count != 0) std::memcpy(xmem::host<uint8_t>(block + 4), ids, size_t(count) * 4);
+    return block;
+}
+
+// 0x0006E8D0..0x0006E906.
+void release_ids(IdTable* self, GuestAddr block) {
+    const uint32_t count = *xmem::host<uint32_t>(block);
+    for (uint32_t i = 0; i < count; ++i) release_id(self, *xmem::host<uint32_t>(block + 4 + i * 4));
+    crt::free(block);
 }
 
 }  // namespace game::stage

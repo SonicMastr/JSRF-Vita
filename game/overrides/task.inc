@@ -17,7 +17,7 @@ JSRF_ROW(THISCALL, 0x000127C0, task::set_value,
          "8B4424088B54240489",
          footprints::object_at_ecx<sizeof(task::TaskManager)>, nullptr)
 JSRF_ROW(THISCALL, 0x000127F0, task::schedule, "8B4424048B5004", footprints::task_scheduled, nullptr)
-JSRF_ROW(THISCALL, 0x00012840, task::unschedule, "8B4424048B48", footprints::task_unscheduled, nullptr)
+JSRF_ROW(THISCALL, 0x00012840, task::unschedule, "8B4424048B483C85C974", footprints::task_unscheduled, nullptr)
 JSRF_ROW(THISCALL, 0x00012870, task::register_task,
          "8B44240485C07C12",
          footprints::object_at_ecx<sizeof(task::TaskManager)>, nullptr)

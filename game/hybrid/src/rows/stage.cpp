@@ -5,6 +5,7 @@
 #include "footprints.h"
 #include "footprints_stage.h"
 #include "stage/anim_host.h"
+#include "stage/device_slots.h"
 #include "stage/ground.h"
 #include "stage/handle_table.h"
 #include "stage/id_table.h"

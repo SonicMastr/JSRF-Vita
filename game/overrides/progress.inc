@@ -28,7 +28,7 @@ JSRF_ROW(THISCALL, 0x00039E80, progress::mark_spot_done, "8B4424043D000100008BD1
 JSRF_ROW(THISCALL, 0x00039EB0, progress::spot_done_recently,
          "8B4424043D000100008BD17322568BC883E11FBE01000000D3E6C1E80585B48218",
          footprints::nothing, nullptr)
-JSRF_ROW(THISCALL, 0x00039EF0, progress::spot_open_not_done, "568B74240881", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00039EF0, progress::spot_open_not_done, "568B74240881FE000100008B", footprints::nothing, nullptr)
 JSRF_ROW(FASTCALL, 0x00039F40, progress::clear_recent_spots, "578DB9180100", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x00039F60, progress::copy_done_to_recent_spots, "8B81F8000000", kObject, nullptr)
 JSRF_ROW(FASTCALL, 0x00039FD0, progress::count_recent_spots, "515355565733C08D9918", footprints::nothing, nullptr)
