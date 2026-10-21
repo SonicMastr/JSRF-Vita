@@ -25,8 +25,15 @@ struct Entry {
 std::vector<Entry> g_table;
 uint32_t g_mask = 0;
 uint32_t g_shift = 28;   // 32 - log2(the table's size)
-std::atomic<uint64_t> g_direct{0};
-std::atomic<uint64_t> g_translated{0};
+// Statistics for the exit line, bumped with a plain load and store (no read-modify-write): an atomic add is an
+// LDREXD/STREXD loop with barriers on the Cortex-A9, which cost the title's game thread more than the direct call it
+// counted (p40 on the device, 2026-10-21). Calls on two threads at once may lose a count; a single thread's are exact.
+std::atomic<uint32_t> g_direct{0};
+std::atomic<uint32_t> g_translated{0};
+
+void bump(std::atomic<uint32_t>& counter) {
+    counter.store(counter.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
 
 size_t home(uint32_t address) {
     return size_t((address * 0x9E3779B1u) >> g_shift);   // Fibonacci hashing: no division (the Cortex-A9 has none)
@@ -77,7 +84,7 @@ game::guest::Returned translated(const game::guest::Call& k) {
     c.esi = esi;
     c.edi = edi;
     c.ebp = ebp;
-    g_translated.fetch_add(1, std::memory_order_relaxed);
+    bump(g_translated);
     return r;
 }
 
@@ -95,7 +102,7 @@ game::guest::Returned run_direct(const void* context, const game::guest::Call& k
     const Entry* e = static_cast<const Entry*>(context);
     xkrnl::GuestFrame f;
     e->row.direct(k.ecx, k.edx, k.args, f);
-    g_direct.fetch_add(1, std::memory_order_relaxed);
+    bump(g_direct);
     return game::guest::Returned{f.eax, f.edx, f.st0};
 }
 
