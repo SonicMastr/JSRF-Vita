@@ -113,6 +113,19 @@ const std::set<std::string> kNotReached = {
     // colour packers' callers in the garage are 0x00150D90's C++ (plan M18 T6.3); their other callers (0x00152E90,
     // 0x00154560, 0x00155150) are not reached.
     "draw::transform_volume", "draw::pack_rgb", "draw::pack_argb",
+    // Spec M20 wave 1. find_key_interval's caller in the garage, 0x000B45A0, is now objects::interpolate_track's C++,
+    // and model::sort_depths' only caller, 0x00061F10, is model::sort_visible_particles' C++; A/B compares each caller
+    // as a whole. The stage's key-frame channels, save slots and menu cursor, and the emitter's
+    // game-chain setters, sprite triangles, billboards and wide frame step, are not reached by new_game.txt (their
+    // areas' READMEs name the unit tests that cover them).
+    "find_key_interval", "model::sort_depths",
+    "stage::first_marked_set_count", "stage::set_channel_animation", "stage::channel_values", "stage::advance_channel",
+    "stage::reset_header", "stage::fill_group", "stage::index_table_value", "stage::set_marks", "stage::record_address",
+    "stage::header_field", "stage::group_field", "stage::load_save_slot", "stage::first_save_marker",
+    "stage::select_previous", "stage::select_next", "stage::step_back", "stage::step_forward",
+    "model::locate_pair", "model::set_game_chain_position", "model::set_game_chain_direction",
+    "model::clear_game_chain", "model::write_sprite_triangles", "model::write_scaled_billboard",
+    "model::write_axes_billboard", "model::advance_frame_wide",
 };
 
 // The count after `name` in the A/B summary line ("A/B: <n> comparisons (rng_seed 2, rng_next15 0, ...)"), or -1.

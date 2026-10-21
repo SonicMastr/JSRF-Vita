@@ -21,3 +21,8 @@ The code of one source file at 0x00066xxx-0x0006FFFF (spec M20, plan batch B4 "s
   below it; a decompiled caller leaves others, and `integration_diff` diverged at frame 16 in the heap
   (`tools/bisect_replacements.py`, 2026-10-21). Its translation runs; the C++ and its tests stay for the day the
   wrapper's slot is decompiled too.
+- Not reached by `new_game.txt` (so not A/B-compared by `integration_diff`; their unit tests in `tests/game/test_stage_*.cpp`
+  cover them): the key-frame channels (`first_marked_set_count`, `set_channel_animation`, `channel_values`,
+  `advance_channel`), the save slots (`reset_header`, `fill_group`, `index_table_value`, `set_marks`, `record_address`,
+  `header_field`, `group_field`, `load_save_slot`, `first_save_marker`) and the menu cursor (`select_previous`,
+  `select_next`, `step_back`, `step_forward`).

@@ -18,3 +18,7 @@ the shared conversions, and the tests use values where another grouping would ro
 Not decompiled yet: the rest of the window's 66 closable functions. The material record (0x0005C840) and the model
 walker (0x0005E9B0) are native host bodies and stay out. The batch was stopped on 2026-10-21 when the work turned to
 moving draw production off the game thread.
+
+Not reached by `new_game.txt` (so not A/B-compared by `integration_diff`; `tests/game/test_model_*.cpp` cover them):
+`locate_pair`, the game-chain setters (`set_game_chain_position`, `set_game_chain_direction`, `clear_game_chain`),
+`write_sprite_triangles`, the two billboard writers and `advance_frame_wide`.
