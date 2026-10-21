@@ -60,3 +60,12 @@ JSRF_ROW(THISCALL, 0x0005FAF0, model::write_sprite_quad,
 JSRF_ROW(THISCALL, 0x0005FC40, model::write_sprite_triangles,
          "83EC085355568BF18B86D4140000578B7C24208B04B8668B90800000000FB7CA85C97505B9010000008BAEB803000085ED896C24207509BD01000000896C24208B9EBC03000085DB7505BB010000006685D2DB442420D83D78451C00D95C2420750B8B8E8C0000008A040FEB2E8B403099F7F98B968C00000002043A8B8E5C07000085C9740A0FB6C099F7FB8AC2EB0B0FB6C83BCB7C04FECB8AC30FB6C099F7FD8B6E",
          footprints::sprite_triangles_written, nullptr)
+// The billboard writers (billboards.cpp): six vertices of 24 bytes at their first argument. ECX is never read, so both bind as
+// stdcall.
+JSRF_ROW(STDCALL, 0x00060010, model::write_scaled_billboard, "8B54240CD9442410D84A18",
+         (footprints::object_at_argument<0, 6 * sizeof(model::BillboardVertex)>), nullptr)
+JSRF_ROW(STDCALL, 0x00060120, model::write_axes_billboard, "8B54240C8B442404538B5C240C",
+         (footprints::object_at_argument<0, 6 * sizeof(model::BillboardVertex)>), nullptr)
+// The animation frame step with an unsigned count (frame.cpp); it writes only the frame, its second argument.
+JSRF_ROW(CDECL, 0x0005DF50, model::advance_frame_wide, "D944240C8B4C2408D801",
+         (footprints::object_at_argument<1, 4>), nullptr)

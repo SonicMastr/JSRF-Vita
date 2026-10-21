@@ -62,8 +62,8 @@ struct AreaCount {
 constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 61},     {"xapi", 25},   {"crt", 9},
                                     {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 18},   {"text", 37},
                                     {"collision", 8}, {"draw", 7},    {"motion", 2},    {"random", 1},  {"digits", 1},
-                                    {"model", 26}};
-constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 26;
+                                    {"model", 29}};
+constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 7 + 2 + 1 + 1 + 29;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

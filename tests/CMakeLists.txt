@@ -19,7 +19,7 @@ set(JSRF_GAME_TESTS
   game/test_task_find.cpp game/test_text_in_game.cpp
   game/test_task_tree.cpp game/test_task_manager.cpp game/test_task_sort_list.cpp
   game/test_collision_world.cpp game/test_collision_tree.cpp
-  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp game/test_model_tracks.cpp game/test_model_rotation.cpp game/test_model_euler.cpp game/test_model_blend.cpp game/test_model_timeline.cpp game/test_model_emitter.cpp game/test_model_chain.cpp game/test_model_sprites.cpp
+  game/test_random_generator.cpp game/test_motion_frame.cpp game/test_key_search.cpp game/test_digits_write.cpp game/test_draw_object.cpp game/test_model_tracks.cpp game/test_model_rotation.cpp game/test_model_euler.cpp game/test_model_blend.cpp game/test_model_timeline.cpp game/test_model_emitter.cpp game/test_model_chain.cpp game/test_model_sprites.cpp game/test_model_billboards.cpp game/test_model_frame.cpp
   game/test_gamma_ramp.cpp game/test_colour_pack.cpp
   game/test_progress_status.cpp game/test_text_print.cpp game/test_text_checkpoints_task.cpp
   game/test_text_light_task.cpp game/test_recomp_fixtures.cpp game/test_recomp_dispatch.cpp

@@ -154,6 +154,44 @@ void write_sprite_quad(Emitter* self, int32_t slot, int32_t particle_index);
 // texture coordinates at +0x10 and +0x14 of each; nothing else is written).
 void write_sprite_triangles(Emitter* self, int32_t slot, int32_t particle_index);
 
+// --- Billboards (billboards.cpp) ---
+
+// A vertex of a billboard: a position, a colour and two texture coordinates (floats, kept as bits: the originals store the
+// constants 0 and 1.0 as dwords).
+struct BillboardVertex {
+    float x, y, z;
+    uint32_t colour;
+    uint32_t u_bits;
+    uint32_t v_bits;
+};
+static_assert(sizeof(BillboardVertex) == 0x18, "0x00060010 steps by 0x18");
+
+// 0x00060010, stdcall (RET 0x18; ECX is not read): the six vertices (0x90 bytes) of two triangles around `centre`, each corner
+// centre + size * basis[3k..3k+2] for the sets 6, 0, 3 and 9 (the fourth and fifth vertices copy the first and the third),
+// texture coordinates (0,1), (0,0), (1,0) and (1,1), all with `colour`. The fifth stack argument is not read. Each
+// coordinate is a double sum of a double product, rounded to a float once. Returns nothing (EAX is a pointer past the last
+// vertex, which no caller reads).
+void write_scaled_billboard(BillboardVertex* out, const Vector3* centre, const float basis[12], float size, float unused,
+                            uint32_t colour);
+
+// 0x00060120, stdcall (RET 0x10; ECX is not read): the same six vertices with the corners centre + basis[6..8],
+// centre - basis[9..11], centre - basis[6..8] and centre + basis[9..11].
+void write_axes_billboard(BillboardVertex* out, const Vector3* centre, const float basis[12], uint32_t colour);
+
+// --- Animation frames (frame.cpp) ---
+
+// An animation header whose frame count is an unsigned dword at +4 (0x0005DF50; motion::AnimationHeader's is a word at +2).
+struct FrameCountHeader {
+    uint8_t unknown_0x00[4];
+    int32_t count;   // +0x04: FILD, then 2^32 added when negative
+};
+static_assert(offsetof(FrameCountHeader, count) == 4, "FILD dword ptr [EDX+4]");
+
+// 0x0005DF50, cdecl: *frame += step (rounded to a float), then as motion::advance_frame (0x0005E030): the loop mode
+// (clamp == 0) subtracts the count while the frame is at or past it and adds it while the frame is below 0, and returns 0;
+// any other mode holds the frame in [0, count - 1] and returns 1 when it clamped.
+uint32_t advance_frame_wide(const FrameCountHeader* header, float* frame, float step, uint32_t clamp);
+
 // --- Chains of emitters (emitter_chain.cpp) ---
 // The emitters are children of one manager task (the game's task 0xE8); each names the next of its chain by chain id. These
 // walk the chain that starts at `id`: each emitter found by its chain id, then the one its next_chain_id names, and stop
