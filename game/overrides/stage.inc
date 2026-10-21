@@ -92,3 +92,16 @@ JSRF_ROW(THISCALL, 0x00069D70, stage::draw_parts_at_height, "55568BF18B461C33ED8
          "draws through the device's virtual methods: A/B would draw twice (spec M20-D3)")
 JSRF_ROW(THISCALL, 0x00069DC0, stage::draw_parts, "55568BF18B461C33ED85C0578B7E087631", footprints::nothing,
          "draws through the device's virtual methods: A/B would draw twice (spec M20-D3)")
+// The position registry (registry.cpp, vtable 0x001CC618).
+JSRF_ROW(FASTCALL, 0x0006DA80, stage::construct_position_registry, "8BC18D8804080000", (footprints::object_at_ecx<sizeof(stage::PositionRegistry)>), nullptr)
+JSRF_ROW(THISCALL, 0x0006DAE0, stage::add_entry, "56576A5C8BF1E805", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x0006DB80, stage::find_entry, "8B5424048BC225FF0000008B44810485C0740C", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x0006DEB0, stage::set_entry_active, "8B5424048BC225FF0000008B44810485C07416", footprints::nothing,
+         "writes the entry its id names, anywhere in the heap: no fixed footprint")
+JSRF_ROW(THISCALL, 0x0006DF30, stage::remove_entry, "8B5424048BC225FF0000008B44810485C0746D", nullptr, kKernelCalls)
+JSRF_ROW(THISCALL, 0x0006DFC0, stage::set_entry_position, "8B5424048BC225FF0000008B44810485C07423", footprints::nothing,
+         "writes the entry its id names, anywhere in the heap: no fixed footprint")
+JSRF_ROW(FASTCALL, 0x0006DBB0, stage::clear_listeners, "8D810C08000033D2", footprints::nothing,
+         "clears the counts of every entry on the list, which no fixed footprint names")
+JSRF_ROW(FASTCALL, 0x0006DBE0, stage::match_listeners, "83EC5056578BF98B", footprints::nothing,
+         "writes every listener and the entries they choose, which no fixed footprint names")

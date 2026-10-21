@@ -10,6 +10,7 @@
 #include "stage/id_table.h"
 #include "stage/keyframes.h"
 #include "stage/mesh_draw.h"
+#include "stage/registry.h"
 #include "stage/scene.h"
 #include "stage/stage.h"
 
