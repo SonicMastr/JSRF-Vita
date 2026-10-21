@@ -121,6 +121,24 @@ Applied to decompiled code only where it stays exact and is measured on the devi
 - The integration tests (`integration_diff`, `integration_native`, `integration_lockstep`) pass with every row, and the
   device runs fast_route213 and `dogenzaka_stage` to the end with probes equal to the translated build's.
 
+## Device results (title heavy window 1171-1441, Razor CPU capture)
+
+- **Wave 1 as merged** (858bce43; the objects, render, stage and model areas, 157 rows), p39 against p31 in one
+  session: the game thread 39.62 -> 44.19 ms a frame. Three costs, not the decompiled code: the registry's dispatch
+  through the service on every call (about 3.2 ms), the thread's `Cpu` through a C++ `thread_local`, which the Vita
+  emulates (`__emutls_get_address`, about 1 ms), and `objects::draw_members`' row taking the native billboard group's
+  slot (spec M18-D8). Fixed in f7b9e595 (D2's resolved calls, `thread_cpu_fast`, the row dropped) and 63a849ff (the
+  exit line's counters without an atomic add).
+- **Wave 1 with the fixes** (63a849ff), ABA in one session (p31, p41, p31): the game thread 40.80 / **41.07** / 40.86 ms a
+  frame, fps 23.98 / **22.85** / 23.86. The game thread's work is level with the translation's (+0.24 ms, within the
+  run-to-run spread); the frame rate is 1.1 fps lower in both comparisons, with the game thread idle about 2.5 ms more a
+  frame, a cause not found yet. Where the decompiled code replaced translations one for one it is no faster at -O3
+  (`draw::draw_record` 0.63 ms a frame plus its bridge 0.12, against 0.50 for the translation of 0x00159650): those
+  functions are bound by their guest-memory loads, which the C++ makes as the translation does. A decompiled leaf
+  called from translated code pays a bridge about its own size (`stage::find_value` 0.27 ms, its bridge 0.25 ms).
+- So decompiling alone does not speed the Vita up; what can is the work D5 names (layout, NEON, removing the guest
+  loads) on code already decompiled, and whole call chains rather than leaves below translated callers.
+
 ## Not in this milestone
 
 - Changing what the game draws or computes; every row is exact.
