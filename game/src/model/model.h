@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "matrix/matrix.h"
 #include "task/task.h"
 #include "vector3.h"
 
@@ -23,6 +24,7 @@ constexpr xmem::GuestAddr kOne = 0x001C4578;            // 1.0f
 constexpr xmem::GuestAddr kMinusOne = 0x001C4574;       // -1.0f
 constexpr xmem::GuestAddr kUnsignedBias = 0x001C4558;   // 4294967296.0f: added after FILD of a dword that is negative
 constexpr xmem::GuestAddr kDegreesToAngle = 0x001C4C6C; // 182.04445f: binary angle units (65536) per degree
+constexpr xmem::GuestAddr kNegativeZero = 0x001CAFF8;   // -0.0f
 
 // --- Key-frame tracks (tracks.cpp) ---
 
@@ -71,5 +73,19 @@ static_assert(offsetof(Pose, vector_b) == 0x0C && offsetof(Pose, angle_a) == 0x1
 //   - an angle track gives the same for a binary angle, taking the short way round the circle.
 // A track whose search runs off its start reads before it, as the original does. Nothing is returned.
 void sample_tracks(const Pose* source, const xmem::GuestPtr<TrackSet>* tracks, float time, Pose* out);
+
+// --- Vectors (rotation.cpp) ---
+
+// 0x00060220, stdcall (RET 0x14; ECX is overwritten before it is read): the unit quaternion (w first) of a rotation of
+// `degrees` about the axis (axis_x, axis_y, axis_z), which the caller passes as three floats on the stack. The angle is
+// halved and turned to a binary angle (truncated) to read the angle table; the sine times the axis is the vector part,
+// the cosine is w, and the four are scaled by 1 / their length (a square root of the float sum, then a double divide).
+// Returns `out` (EAX).
+matrix::Quaternion* axis_angle_quaternion(matrix::Quaternion* out, float axis_x, float axis_y, float axis_z, float degrees);
+
+// 0x0005FDB0, stdcall (RET 0x10): a unit vector at right angles to (x, y, z), written to `out`: the first of y, z, x that
+// is not zero decides (1, -x/y, 0), (1, 0, -x/z) or (-0.0 * y/x, 1, 0); all zero gives the zero vector normalised. Returns
+// `out` (EAX).
+Vector3* perpendicular_unit(Vector3* out, float x, float y, float z);
 
 }  // namespace game::model
