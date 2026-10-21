@@ -20,3 +20,43 @@ JSRF_ROW(FASTCALL, 0x00060E80, model::blend_definitions, "5355568BF1578DBEC00F",
 // Neither writes anything but the sine and cosine's result dword, which is a game global.
 JSRF_ROW(THISCALL, 0x000619D0, model::component_value, "D905D0431C00538B5C2408", footprints::nothing, nullptr)
 JSRF_ROW(THISCALL, 0x000613F0, model::particle_colour, "83EC085355568BF18B86D414", footprints::nothing, nullptr)
+// The emitter each frame (emitter_sort.cpp, emitter_tick.cpp). The depth sort writes only the two sort arrays and the count;
+// the tick frees particles in the kernel's heap, which A/B's snapshot cannot roll back.
+JSRF_ROW(FASTCALL, 0x00061F10, model::sort_visible_particles, "8B81C803000083EC0C33D2",
+         footprints::depths_filled, nullptr)
+JSRF_ROW(THISCALL, 0x00060470, model::sort_depths, "53558B6C24105657", footprints::depths_sorted, nullptr)
+JSRF_ROW(FASTCALL, 0x000612D0, model::tick_particles, "55568BF18B862C150000", nullptr, kKernelCalls)
+JSRF_ROW(FASTCALL, 0x0005FE80, model::fade_by_distance, "83EC10568BF1E835AB15", footprints::emitter_faded, nullptr)
+JSRF_ROW(THISCALL, 0x00060300, model::locate_pair, "8B8178070000535633F6",
+         (footprints::object_at_argument<3, 4>), nullptr)
+JSRF_ROW(STDCALL, 0x00060A40, model::emitter_bytes, "568B742408578BBE5C02", footprints::nothing, nullptr)
+// Chains of emitters (emitter_chain.cpp): the setters write one field of each emitter of the chain; the killers kill tasks, and
+// the wrappers find the game's manager first.
+JSRF_ROW(THISCALL, 0x000606C0, model::set_chain_position, "8B542404568B74240C8DA4",
+         footprints::chain_positions_set, nullptr)
+JSRF_ROW(THISCALL, 0x00060730, model::set_chain_direction, "8B4424045356578B7C2414",
+         footprints::chain_directions_set, nullptr)
+JSRF_ROW(THISCALL, 0x000609E0, model::set_chain_blend_factor, "8B5424048B412885C07414", footprints::chain_blends_set, nullptr)
+JSRF_ROW(THISCALL, 0x00060930, model::set_chain_keep_alive, "8B542404578B7C240C",
+         footprints::chain_keep_alives_set, nullptr)
+JSRF_ROW(THISCALL, 0x000609A0, model::chain_missing, "8B412885C07418", footprints::nothing, nullptr)
+JSRF_ROW(THISCALL, 0x00060810, model::kill_chain, "8B4128568BF085F6", nullptr, kKillsTasks)
+JSRF_ROW(THISCALL, 0x00060870, model::kill_kind, "578BF98B4728", nullptr, kKillsTasks)
+JSRF_ROW(FASTCALL, 0x000608B0, model::kill_all_chains, "538BD9578B7B28", nullptr, kKillsTasks)
+JSRF_ROW(CDECL, 0x00060B10, model::set_game_chain_position, "8B0DE0FC220068E8000000E8A01DFBFF",
+         footprints::game_chain_positions_set, nullptr)
+JSRF_ROW(CDECL, 0x00060B40, model::set_game_chain_direction, "8B0DE0FC220068E8000000E8701DFBFF",
+         footprints::game_chain_directions_set, nullptr)
+JSRF_ROW(CDECL, 0x00060B70, model::clear_game_chain, "8B0DE0FC220068E8000000E8401DFBFF",
+         footprints::game_chain_cleared, nullptr)
+JSRF_ROW(CDECL, 0x00060BA0, model::kill_game_chain, "8B0DE0FC220068E8000000E8101DFBFF", nullptr, kKillsTasks)
+JSRF_ROW(CDECL, 0x00060C60, model::kill_game_kind, "8B0DE0FC220068E8000000E8501CFBFF", nullptr, kKillsTasks)
+JSRF_ROW(CDECL, 0x00060C90, model::kill_game_chains, "8B0DE0FC220068E8000000E8201CFBFF", nullptr, kKillsTasks)
+// The particle sprites (sprites.cpp): the texture coordinates of a particle quad and of its triangles. The two functions
+// share their first 162 bytes.
+JSRF_ROW(THISCALL, 0x0005FAF0, model::write_sprite_quad,
+         "83EC085355568BF18B86D4140000578B7C24208B04B8668B90800000000FB7CA85C97505B9010000008BAEB803000085ED896C24207509BD01000000896C24208B9EBC03000085DB7505BB010000006685D2DB442420D83D78451C00D95C2420750B8B8E8C0000008A040FEB2E8B403099F7F98B968C00000002043A8B8E5C07000085C9740A0FB6C099F7FB8AC2EB0B0FB6C83BCB7C04FECB8AC30FB6C099F7FD8B7E",
+         footprints::sprite_quad_written, nullptr)
+JSRF_ROW(THISCALL, 0x0005FC40, model::write_sprite_triangles,
+         "83EC085355568BF18B86D4140000578B7C24208B04B8668B90800000000FB7CA85C97505B9010000008BAEB803000085ED896C24207509BD01000000896C24208B9EBC03000085DB7505BB010000006685D2DB442420D83D78451C00D95C2420750B8B8E8C0000008A040FEB2E8B403099F7F98B968C00000002043A8B8E5C07000085C9740A0FB6C099F7FB8AC2EB0B0FB6C83BCB7C04FECB8AC30FB6C099F7FD8B6E",
+         footprints::sprite_triangles_written, nullptr)

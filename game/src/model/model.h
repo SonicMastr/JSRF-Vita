@@ -99,6 +99,93 @@ void blend_euler16(const Euler16* to, const Euler16* from, int32_t* out, float t
 // Of the three keys of values only the first two components are blended.
 void blend_definitions(Emitter* self);
 
+// --- Particles each frame (emitter_sort.cpp, emitter_tick.cpp) ---
+
+// The table the emitter's kind indexes: 40-byte entries from 0x001FA200, flags at +4 (bit 4: the emitter ends with its
+// last particle; bit 8: 0x0005FD90 lets it run).
+constexpr xmem::GuestAddr kKindTable = 0x001FA200;
+
+// 0x00060470, thiscall (RET 0xC): a quicksort of sort_keys[low..high] with sort_values moved alongside, the pivot the mean of
+// the first and last keys. `descending` 0 sorts ascending, any other value descending. A NaN key stops both scans, so
+// where it sits is unspecified but the original's; there is no bound on the scans.
+void sort_depths(Emitter* self, int32_t descending, int32_t low, int32_t high);
+
+// 0x00061F10, thiscall with no stack arguments (fastcall of the emitter): fills sort_keys and sort_values with the depth
+// (through the view matrix's third column) and index of each particle in front of the viewer, in index order, counts them in
+// sorted_count and, with two or more, sorts them descending.
+void sort_visible_particles(Emitter* self);
+
+// 0x000612D0, thiscall with no stack arguments: ages every particle by one frame and frees those whose life is over
+// (including their extra block), then ages the emitter; an emitter of a kind with flag 4 whose duration is over, with no
+// particle left and keep_alive 0, is killed with its children. Frees memory in the kernel (the CRT's free).
+void tick_particles(Emitter* self);
+
+// 0x0005FE80, thiscall with no stack arguments: fades the emitter by its distance in the view plane (the definition's position
+// through the view matrix, on the matrix stack): alpha 0 and EAX 0 beyond fade_end; otherwise alpha 1 within fade_start and
+// 1 - (distance - fade_start) / (fade_end - fade_start) past it, EAX 1, and visible_ticks counts the tick.
+uint32_t fade_by_distance(Emitter* self);
+
+// 0x00060300, thiscall (RET 0x18): looks `component` up in the emitter's table of pairs (id, value) for the first whose id
+// it is, writes the value to *out, and tests the range [first - first_margin, second - second_margin] and
+// [first + first_margin, second + second_margin] against it: -1 when the first range is below the value and the second
+// above (first - margin <= value <= second - margin), 1 for the second range's likewise, else the next pair; 0 when none. In
+// space_mode 1 `first` and `second` are first moved by the definition's position along the component's axis, and the value
+// written for -1 and 1 has it taken off again.
+int32_t locate_pair(Emitter* self, uint32_t component, float first, float second, float* out, float first_margin,
+                    float second_margin);
+
+// 0x00060A40, stdcall (RET 4): the allocation size the game needs for an emitter with `definition`: 0x1558 bytes, plus 181
+// for each of up to min(capacity, ((a + 1) * b * c) / 60 + 1) particles, 12 for each of the a, and 16, 24 or 112 more for
+// each particle by the definition's mode (0, 1, 2).
+uint32_t emitter_bytes(const Definition* definition);
+
+// --- Particle sprites (sprites.cpp) ---
+
+// The four 20-byte vertices (x, y, z, colour, ...) 0x0005FAF0 starts a quad from: 0x001CAFA8.
+constexpr xmem::GuestAddr kQuadTemplate = 0x001CAFA8;
+
+// 0x0005FAF0, thiscall (RET 8): fills slot `slot` (0x50 bytes at quad_vertices + slot * 0x50) with the quad of particle
+// `particle_index`: the template's four vertices with the texture coordinates of the atlas cell the particle shows. The cell
+// follows from its age over its frame_period (0: its start frame only), added to its start frame, wrapped around or clamped
+// to the atlas's rows, and split by the columns; a cell is 1 / columns across.
+void write_sprite_quad(Emitter* self, int32_t slot, int32_t particle_index);
+
+// 0x0005FC40, thiscall (RET 8): the same cell as two triangles of 24-byte vertices at triangle_vertices + slot * 0x90 (the
+// texture coordinates at +0x10 and +0x14 of each; nothing else is written).
+void write_sprite_triangles(Emitter* self, int32_t slot, int32_t particle_index);
+
+// --- Chains of emitters (emitter_chain.cpp) ---
+// The emitters are children of one manager task (the game's task 0xE8); each names the next of its chain by chain id. These
+// walk the chain that starts at `id`: each emitter found by its chain id, then the one its next_chain_id names, and stop
+// where an id is not found.
+
+// 0x000606C0, thiscall (RET 8): sets each emitter's definition position.
+void set_chain_position(task::Task* manager, uint32_t id, const Vector3* position);
+// 0x00060730, thiscall (RET 8): normalises *direction in place (0x0014C410, once for each emitter) and copies it into each
+// emitter's definition direction.
+void set_chain_direction(task::Task* manager, uint32_t id, Vector3* direction);
+// 0x000609E0, thiscall (RET 8): sets each emitter's blend factor to the dword given.
+void set_chain_blend_factor(task::Task* manager, uint32_t id, uint32_t blend_factor_bits);
+// 0x00060930, thiscall (RET 8): sets each emitter's keep_alive and restarts its age at 0.
+void set_chain_keep_alive(task::Task* manager, uint32_t id, int32_t keep_alive);
+// 0x000609A0, thiscall (RET 4): 1 when no emitter has the chain id (and 0 when one has), also stored at 0x00251DD4.
+uint32_t chain_missing(task::Task* manager, uint32_t id);
+// 0x00060810, thiscall (RET 4): kills the chain from `id`: the rest of it first (when the next id names an emitter), then the
+// emitter and its children (0x00011BE0, 0x00011C20). Kills tasks, which no footprint can bound.
+void kill_chain(task::Task* manager, uint32_t id);
+// 0x00060870, thiscall (RET 4): kills the chain of every emitter of this kind.
+void kill_kind(task::Task* manager, int32_t kind);
+// 0x000608B0, thiscall with no stack arguments: kills the chain of every emitter.
+void kill_all_chains(task::Task* manager);
+// The cdecl wrappers the rest of the game calls, each finding the manager (the game's task 0xE8, 0x000128C0) first and doing
+// nothing without one: 0x00060B10, 0x00060B40, 0x00060B70 (task::clear_chain, 0x000607B0), 0x00060BA0, 0x00060C60, 0x00060C90.
+void set_game_chain_position(uint32_t id, const Vector3* position);
+void set_game_chain_direction(uint32_t id, Vector3* direction);
+void clear_game_chain(uint32_t id);
+void kill_game_chain(uint32_t id);
+void kill_game_kind(int32_t kind);
+void kill_game_chains();
+
 // --- Timelines (timeline.cpp) ---
 
 // 0x000619D0, thiscall (RET 8), the result left in ST0 as a double: the value of one component (0 to 2) of particle

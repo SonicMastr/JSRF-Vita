@@ -3,10 +3,16 @@
 #include "rows/rows.h"
 
 #include "footprints.h"
+#include "footprints_model.h"
 #include "footprints_support.h"
 #include "model/model.h"
 
 namespace game::rows {
+namespace {
+
+constexpr const char* kKillsTasks = "it kills tasks, relinking the task tree and the run lists anywhere, which no footprint can bound";
+
+}  // namespace
 
 std::vector<Replacement> model() {
     return {
