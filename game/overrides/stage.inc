@@ -31,7 +31,8 @@ JSRF_ROW(THISCALL, 0x0006E0B0, stage::set_value_a, "8B44240483F80A730B8B54240889
 JSRF_ROW(THISCALL, 0x0006E0D0, stage::set_value_b, "8B44240483F80A730B8B54240889948114", (footprints::bytes_at_ecx<0x1014, 40>), nullptr)
 JSRF_ROW(THISCALL, 0x0006E0F0, stage::select_a, "8B44240483F80A73068981E4", (footprints::bytes_at_ecx<0xFE4, 4>), nullptr)
 JSRF_ROW(THISCALL, 0x0006E110, stage::select_b, "8B44240483F80A73068981E8", (footprints::bytes_at_ecx<0xFE8, 4>), nullptr)
-JSRF_ROW(THISCALL, 0x0006E130, stage::find_value, "8B5424048BC22D00", footprints::nothing, nullptr)
+// OFF by default (spec M22-R2: the translation is faster; see render.inc).
+JSRF_ROW_OFF(THISCALL, 0x0006E130, stage::find_value, "8B5424048BC22D00", footprints::nothing, nullptr)
 // The scene object (scene.cpp, vtable 0x001CB0A0).
 JSRF_ROW(THISCALL, 0x000663C0, stage::destroy_scene_object, "F644240401568BF1C706A0", nullptr, kKernelCalls)
 JSRF_ROW(FASTCALL, 0x00066110, stage::update_scene_slots, "83EC1C8BD15783C8", footprints::nothing,

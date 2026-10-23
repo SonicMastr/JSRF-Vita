@@ -253,3 +253,25 @@ The order from here, each kept by the pass rule:
 - D4's ceiling: the NaN rule costs about 1.3 ms of the game thread (p43 against p42), above the 0.5 ms bar, so D4 goes on. The
   frame times of p43 and p31-a2 (49-50 ms) against 42-43 for the others are not explained by the game thread; the GXM
   side was not read.
+
+### Session 2 (2026-10-23; heavy window; game thread ms a frame from the census; frame ms in brackets)
+
+| Run | Arm | Game thread |
+|---|---|---:|
+| m22-b-p31-a1 | p31cpu | 41.13 (48.91) |
+| m22-b-p42-head | p42cpu, HEAD with wave 1 | 43.24 (50.18) |
+| m22-b-p44-x87nan | p44cpu: x87 rounding, exact_fmod, inline NaN path | 43.09 (49.66) |
+| m22-b-p45-os | p45cpu: p44 with JSRF_GAME_OS (the decompiled core at -Os) | 42.94 (52.92) |
+| m22-b-p42-w1off | p42cpu with the 28 render:: rows, draw_record and find_value off | 40.85 (49.32) |
+| m22-b-p31-a2 | p31cpu: the run produced no capture (no game-final.log); the closing leg is s1b's two p31 runs, 40.32 and 40.75 | |
+
+Baseline p31: 40.32, 40.75, 41.13 (mean 40.73). Same draws in p42-head and p42-w1off (the log's `d3d: draws 186581 executed`
+counts are equal).
+
+- **R2, the net-loss rows: kept off.** Rows off: 40.85 against HEAD's 43.24 in the same session (-2.4 ms), level with p31.
+  The rows are now `JSRF_ROW_OFF` (nothing in either host) in render.inc (all 28), draw.inc (`draw_record`) and stage.inc
+  (`find_value`); the table tests' counts are 460 rows. Their functions and unit tests stay.
+- **R3 x87 rounding, `exact_fmod`, inline NaN path (ac21f48b): reverted.** p44 -0.15 ms against HEAD: below the 0.5 ms rule.
+- **JSRF_GAME_OS: reverted.** p45 -0.30 ms against HEAD with a lower frame rate (the frame time 52.9 against 50.2).
+- Wave 1 as a whole stays in the tree except those 30 rows; the remaining 138 rows were not measured one by one.
+- D4's ceiling (1.3 ms, s1b) still stands; the scalar-path step is not done.

@@ -17,6 +17,8 @@ inline Replacement finish(Replacement row, FootprintFunction footprint, const ch
 }
 #define JSRF_ROW(kind, address, function, bytes, footprint, lockstep_only_reason) \
     ::game::rows::finish(JSRF_REPLACE_##kind(address, function, bytes), footprint, lockstep_only_reason),
+// A row that is off by default (spec M22-R2): documented in its list, selected by neither host.
+#define JSRF_ROW_OFF(...)
 
 // Why A/B cannot compare a row that reserves, commits or frees kernel memory (directly, or through the heap or
 // VirtualAlloc), or that relinks free lists (spec M11-D3); the hash compare of integration_diff checks it instead.

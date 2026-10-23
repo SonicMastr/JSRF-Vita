@@ -48,6 +48,8 @@
 #define JSRF_NATIVE_CONV_THISCALL ::xkrnl::CallConv::Thiscall
 #define JSRF_ROW(kind, address, function, bytes, footprint, lockstep_only_reason)                               \
     ::native::make_game_override<&function, JSRF_NATIVE_CONV_##kind>(address, #function, bytes),
+// A row that is off by default (spec M22-R2): documented in its list, selected by neither host.
+#define JSRF_ROW_OFF(...)
 
 namespace game {
 namespace {
