@@ -238,3 +238,18 @@ The order from here, each kept by the pass rule:
 - 60 fps: the exact levers above end near 30 fps. Past that needs the game's own draw phase in parallel (M19 made
   exact, a milestone of its own) or a native renderer path behind the decompiled render library (M20 "Not in this
   milestone").
+
+### R1: session s1b (2026-10-23, one devkit session, heavy window; game thread ms a frame from the game's thread census)
+
+| Run | Arm | Game thread | Frame |
+|---|---|---:|---:|
+| m22-p31-a1 | p31cpu (ee500449) | 40.32 | 42.48 |
+| m22-p42-head | p42cpu (HEAD 7a070f93, wave 1 on) | 43.25 | 43.38 |
+| m22-p43-nan | p43cpu (HEAD, SSE NaN rule off; measurement only) | 41.96 | 49.84 |
+| m22-p42-w1off | p42cpu with the 30 render:: rows, draw_record and find_value off | invalid: the file's first line was a `//` comment, which `--replacements` refuses; rerun pending | |
+| m22-p31-a2 | p31cpu | 40.75 | 49.18 |
+
+- Wave 1 on HEAD costs the game thread about 2.7 ms against p31's 40.5 (mean of a1, a2) in this session.
+- D4's ceiling: the NaN rule costs about 1.3 ms of the game thread (p43 against p42), above the 0.5 ms bar, so D4 goes on. The
+  frame times of p43 and p31-a2 (49-50 ms) against 42-43 for the others are not explained by the game thread; the GXM
+  side was not read.
