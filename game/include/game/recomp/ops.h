@@ -104,9 +104,7 @@ inline void div8(uint32_t& eax, uint8_t divisor, uint32_t at) {
 // sequences where the game depends on it (0x0014C7D0's FPATAN; FMUL; FISTP) are hand-written overrides (spec M10).
 
 // The rounding the control word's RC field (bits 10-11) selects: 0 nearest (ties to even), 1 down, 2 up, 3 toward 0.
-// This is the definition (std:: library calls, which are software routines on the Cortex-A9: VFPv3 has no
-// round-to-integral instruction); x87_round below gives the same result faster, and the unit tests hold it to this one.
-inline double x87_round_reference(double v, uint16_t control) {
+inline double x87_round(double v, uint16_t control) {
     switch ((control >> 10) & 3) {
         case 0: {
             // To nearest, ties to even, whatever the host's own rounding mode is (std::nearbyint follows that).
@@ -122,55 +120,11 @@ inline double x87_round_reference(double v, uint16_t control) {
     }
 }
 
-// Every double of magnitude 2^52 or more is an integer, and for a smaller one adding 2^52 (subtracting, for a negative
-// one) leaves no fraction bits: the addition itself rounds to the nearest integer, ties to even, and taking 2^52 back is
-// exact. That needs round-to-nearest in the host (M15-D13 clears the Vita's FPSCR RMode for every guest thread; the PC
-// never changes it) and each operation rounded to double (the build forbids FMA contraction and fast-math, and
-// /fp:strict keeps MSVC x86 off the x87's 64-bit registers); a compiler that keeps excess precision uses the reference.
-// The same trick as game/convert.h's round_half_even, with the reference's results at zero: a zero keeps its sign
-// (floor(-0.0) is -0.0) and every nonzero magnitude below 1/2 gives +0.0 (the reference's down + 1.0 or floor(v) with v
-// positive; -1 + 1.0 is +0.0 in round-to-nearest).
-constexpr double kX87TwoTo52 = 4503599627370496.0;
-constexpr double kX87TwoTo31 = 2147483648.0;
-
-// The x87's rounding to an integral double (FRNDINT, and the first step of FIST/FISTP and _ftol). The game runs with
-// the control word 0x027F, round to nearest, so that is the fast path (no floor or fmod library call); toward zero is
-// the other cheap mode (a hardware int32 conversion for a magnitude below 2^31). Down and up, and every NaN, infinity
-// and magnitude the fast paths exclude, use the reference.
-inline double x87_round(double v, uint16_t control) {
-    const unsigned mode = (control >> 10) & 3;
-    if (mode == 0) {
-        if (v == 0.0) return v;   // +0 or -0: the reference returns floor(v), the zero itself
-#if !defined(__FLT_EVAL_METHOD__) || __FLT_EVAL_METHOD__ == 0
-        if (std::fabs(v) < kX87TwoTo52) return v >= 0.0 ? (v + kX87TwoTo52) - kX87TwoTo52 : (v - kX87TwoTo52) + kX87TwoTo52;
-#endif
-    } else if (mode == 3) {
-        // Hardware int32 conversion truncates toward zero; its zero has no sign, so the sign comes from v.
-        if (std::fabs(v) < kX87TwoTo31) {
-            const int32_t whole = int32_t(v);
-            return whole != 0 ? double(whole) : (std::signbit(v) ? -0.0 : 0.0);
-        }
-    }
-    return x87_round_reference(v, control);
-}
-
-// An int64 as a double. A value in int32 range converts with one hardware instruction; the general conversion is a
-// library routine on the Cortex-A9 (__aeabi_l2d, 0.25 ms of the heavy window's game thread in _ftol's FILD).
-inline double x87_int64_to_double(int64_t value) {
-    if (value >= INT32_MIN && value <= INT32_MAX) return double(int32_t(value));
-    return double(value);
-}
-
 // FIST/FISTP to `Bits` bits: the rounded value, or the integer indefinite (only the sign bit) when it is NaN or out
 // of range, as the x87 stores with the invalid exception masked.
 template <int Bits>
 inline int64_t x87_to_int(double v, uint16_t control) {
     const double r = x87_round(v, control);
-    // An integral double below 2^31 in magnitude (NaN fails the test) converts with the hardware instruction, exactly;
-    // narrower stores (16 bits) have a smaller range to check first.
-    if constexpr (Bits >= 32) {
-        if (std::fabs(r) < kX87TwoTo31) return int64_t(int32_t(r));
-    }
     const double limit = std::ldexp(1.0, Bits - 1);
     if (!(r >= -limit && r < limit)) return int64_t(uint64_t(1) << (Bits - 1));   // its low Bits bits: 0x80..0
     return int64_t(r);
@@ -178,7 +132,6 @@ inline int64_t x87_to_int(double v, uint16_t control) {
 template <>
 inline int64_t x87_to_int<64>(double v, uint16_t control) {
     const double r = x87_round(v, control);
-    if (std::fabs(r) < kX87TwoTo31) return int64_t(int32_t(r));
     if (!(r >= -9223372036854775808.0 && r < 9223372036854775808.0)) return INT64_MIN;
     return int64_t(r);
 }
@@ -375,37 +328,9 @@ inline double x87_fyl2xp1(double x, double y) {
 inline double x87_fscale(double v, double scale) {
     return g_x87_ops && g_x87_ops->fscale ? g_x87_ops->fscale(v, scale) : std::ldexp(v, int(std::trunc(scale)));
 }
-// C's fmod without a library call (spec M22-R3: newlib's is an integer-and-soft-float routine on the Cortex-A9, 0.5 ms of the
-// heavy window's game thread, plus __aeabi_dadd). Long division in binary on the doubles: with r = |a| and t = |b| * 2^k the
-// largest multiple of |b| by a power of two that does not exceed r, t <= r < 2t, so r - t is exact (Sterbenz's lemma), and
-// the loop repeats for k, k-1, ... 0. The result is exactly fmod's, which is exact for every input. Only finite a and
-// normal a, b are handled here, and only an exponent gap up to 64 (the game's angles are within a few octaves of 2 pi);
-// everything else (zero, denormal, infinity, NaN, a huge gap) is std::fmod's. The remainder takes a's sign, a zero
-// remainder too (fmod(-4, 2) is -0.0), as C requires and the x87's FPREM leaves.
-inline double exact_fmod(double a, double b) {
-    const uint64_t a_bits = bits_of(a);
-    const uint64_t b_bits = bits_of(b);
-    const uint32_t a_exponent = uint32_t((a_bits >> 52) & 0x7FF);
-    const uint32_t b_exponent = uint32_t((b_bits >> 52) & 0x7FF);
-    if (a_exponent == 0 || a_exponent == 0x7FF || b_exponent == 0 || b_exponent == 0x7FF) return std::fmod(a, b);
-    const uint64_t sign_bit = a_bits & 0x8000000000000000ull;
-    const uint64_t magnitude_mask = 0x7FFFFFFFFFFFFFFFull;
-    if (a_exponent < b_exponent) return a;                    // |a| < |b|
-    const uint32_t gap = a_exponent - b_exponent;
-    if (gap > 64) return std::fmod(a, b);
-    double r = as_f64(a_bits & magnitude_mask);
-    // t = |b| * 2^gap by adding to the exponent field (both normal, a's exponent bounds the sum, so no overflow).
-    double t = as_f64((b_bits & magnitude_mask) + (uint64_t(gap) << 52));
-    for (uint32_t step = 0; step <= gap; ++step) {
-        if (r >= t) r -= t;
-        t *= 0.5;                                              // exact: t >= |b| before the halving at the last step too
-    }
-    return as_f64(bits_of(r) | sign_bit);
-}
-
 // FPREM: the remainder of ST0 / ST1 with the quotient truncated (C's fmod).
 inline double x87_fprem(double a, double b) {
-    return g_x87_ops && g_x87_ops->fprem ? g_x87_ops->fprem(a, b) : exact_fmod(a, b);
+    return g_x87_ops && g_x87_ops->fprem ? g_x87_ops->fprem(a, b) : std::fmod(a, b);
 }
 // FPREM1: the IEEE remainder, its quotient rounded to nearest. The XBE's code does not use it.
 inline double x87_fprem1(double a, double b) {
@@ -414,12 +339,8 @@ inline double x87_fprem1(double a, double b) {
 // FPREM's and FPREM1's condition bits: C2 clear (the remainder is complete), and the quotient's three low bits in C0
 // (bit 2), C3 (bit 1) and C1 (bit 0). The quotient is truncated for FPREM and rounded to nearest for FPREM1.
 inline uint16_t x87_remainder_status(uint16_t fsw, double a, double b, bool nearest) {
-    // The quotient rounded by x87_round (round to nearest ties to even, or toward zero), which is std::nearbyint /
-    // std::trunc without the library calls; an integral quotient below 2^31 has its low three bits in the int32.
-    const double q = x87_round(a / b, nearest ? 0x027F : 0x0E7F);
-    uint32_t low = 0;
-    if (std::fabs(q) < kX87TwoTo31) low = uint32_t(int32_t(std::fabs(q))) & 7;
-    else if (std::isfinite(q)) low = uint32_t(std::fmod(std::fabs(q), 8.0));
+    const double q = nearest ? std::nearbyint(a / b) : std::trunc(a / b);
+    const uint32_t low = std::isfinite(q) ? uint32_t(std::fmod(std::fabs(q), 8.0)) : 0;
     uint16_t out = uint16_t(fsw & ~0x4700u);
     if (low & 4) out |= 0x0100;   // C0
     if (low & 2) out |= 0x4000;   // C3
@@ -444,7 +365,7 @@ inline void crt_ftol(double st0, uint32_t esp, uint32_t ret, uint32_t ebp, uint1
     store_f32(frame + 0x18, single);                     // FLD ST0; FST [ESP+18h]
     const int64_t rounded = x87_to_int<64>(st0, control);
     store64(frame + 0x10, uint64_t(rounded));            // FISTP qword [ESP+10h]
-    const double back = x87_int64_to_double(rounded);    // FILD it back
+    const double back = double(rounded);                 // FILD it back
     eax = uint32_t(uint64_t(rounded));
     const uint32_t high = uint32_t(uint64_t(rounded) >> 32);
     uint32_t sign = bits_of(single);                     // EDX = the float's bits

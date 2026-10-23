@@ -123,11 +123,6 @@ set(JSRF_RECOMP_SHARDS 32)
 # PC-sample captures) that recomp.py writes as JSRF_RC_HOT, placed first in .text. It comes from runs of the user's
 # game, so it stays outside the repository (AGENTS rule 3), like a profile.
 set(JSRF_RECOMP_HOT_LIST "" CACHE FILEPATH "hot translated functions to place first (spec M18-D6), outside the repository")
-option(JSRF_GAME_OS "compile the decompiled game core (target game) at -Os on the Vita, like the translation (spec M22-R2, a measured arm)" OFF)
-if(JSRF_VITA AND JSRF_GAME_OS)
-  # -Os comes after the build type's -O3 and GCC takes the last -O (the translation's argument, below).
-  target_compile_options(game PRIVATE -Os)
-endif()
 option(JSRF_RECOMP_HOT_O2 "compile the hot-listed translated functions at -O2 (spec M18-D6, a measured arm)" OFF)
 set(recomp_hot_arguments "")
 set(recomp_hot_depends "")
