@@ -1,0 +1,163 @@
+# M22: the game thread's budget (the user's direction of 2026-10-23)
+
+## Why
+
+The user, 2026-10-23: "we are extremely cpu constrained here and this game is just an Xbox game. We SHOULD be able to
+optimize this if we try really hard." This spec is the brainstorm they asked for: every lever we know of, ranked by
+expected game-thread milliseconds per unit of risk, with the evidence for each, and the order one implementer works
+them in. One Opus subagent implements it; the main session merges nothing by hand.
+
+The target is the title's heavy window (frames 1171-1441, `fast_route213`), the only window the user wants measured
+(2026-10-20). There the PS Vita's game thread takes about 41 ms a frame and is scheduled 98% of the time: it is the
+frame-rate limiter, alone. 30 fps needs it under 33 ms; 60 fps would need 16.7 ms, which no exact change here reaches
+(see "Not in this milestone").
+
+## What we know (the evidence this ranking stands on)
+
+Baseline p31-normal8, 2026-10-21, Razor CPU capture of 3045 ms (`C:\Users\jaylo\Desktop\jsrf-razor\JSRF-prof-cpu-p31-normal8-20261021\CPU-pc-sample-1171-1441\report.md`, `report.json`, `cpu.db`):
+
+| Thread | Scheduled ms | % of wall | Core |
+|---|---:|---:|---|
+| xbox thread (the game thread, priority 96) | 2991 | 98.2 | 1 |
+| render (the GXM back, 96) | 2005 | 65.9 | 0 |
+| d3d recorder (191) | 1268 | 41.7 | 2 (979), 0 (287) |
+| xbox timers and DPCs (112) | 363 | 11.9 | 2 |
+
+Core occupancy: core 0 79%, core 1 98%, core 2 55%. So about 1.3 cores of the three are idle while the game thread
+runs flat out: the structural levers (D6, and M21) have room.
+
+The report's top rows are process-wide (every thread), not the game thread's; and 518,793 of 3,112,282 samples have
+module attribution only. `<SceLibKernel>` 8.95% and `<SceGxm>` 7.67% are the two largest rows of all; `rhi::copy_run`
+2.64%, `plan_draw` 2.40%, `VertexDrawDataPool::create_deferred` 2.15%, `write_indices<BackRecorder::DrawIndices>`
+1.68%, `collision_gather::run` 0.98%, `run_adapter` 0.89%, `PacketRing::release` 0.80%, `matrix::transform_point` 0.74%,
+`snapshot_blocks_equal<NeonLanes>` 0.68%, `Handshake::back_published` 0.67%, `Handshake::back_wait_for` 0.48%.
+
+The M20 census of the same build (spec M20 "Why", p31cpu, 39.26 ms): translated game code 12.9 ms, bridges 3.4,
+decompiled rows and runtime helpers 6.5, native hot paths 3.6, the D3D front 9.1, library 2.8. Its caveat, recorded in
+M20-D5: the ranking script counted every library and module sample as the game thread's, so the library row and the
+two module rows are unproven; the other rows are symbol-identified code that runs only on the game thread.
+
+What was tried and what it taught:
+
+- **Decompiling one for one is not faster** (M20 "Device results"): `draw::draw_record` 0.63 ms plus its bridge 0.12
+  against 0.50 for the translation; a decompiled leaf under a translated caller pays a bridge about its own size
+  (`stage::find_value` 0.27 + 0.25). Those functions are bound by guest-memory loads the C++ makes as the translation
+  does. Wave 1 (157 rows) was level with the baseline on the game thread and 1.1 fps lower.
+- **The translator is already lean where it counts**: flags are computed only where live (`flow.py`, M13-D4); the
+  registers live in locals, written to the `Cpu` only around calls (`emit.py` `sync_out`/`sync_in`); DIV divides in
+  32 bits when EDX is 0 (`div32`); the translation at `-Os` beat `-O2` on the device (44.8 against 47.3 ms, M16) and
+  the hot-list `-O2` arm was 2.5% slower (M18-D6). The code is instruction-cache-bound; smaller wins.
+- **The clocks are at their maximum** already: ARM 444, bus 222, GPU 222, crossbar 166 (`host_native/vita/budget.cpp`).
+- **M19 `overlap`** (the game's own draw on a second thread) ran 25.9-27.4 fps against 23.2 but with flicker and torn
+  geometry: 67 pages both threads write (M19-D5). It is the only lever that reaches far past 30 fps, and it is not
+  exact. **M21** (the D3D front's host-side work on a thread) is its exact, smaller form: about 4 ms (M21-D1).
+- **The SSE NaN rule** (M15-D13) is paid after every SSE arithmetic op: the scalar helpers test the result's bits once
+  (`game/include/game/sse_arithmetic.h`: a VFP-to-core move and a test per op); the packed `Float4` on NEON does
+  `vceqq_f32` and four `vgetq_lane_u32` moves and a branch per op (`float4.h`, the NEON `arithmetic_result`). On the
+  Cortex-A9 a NEON-to-core register move waits for the NEON queue to drain (tens of cycles). The translation emits
+  every SSE op through these helpers (`tools/recomp/emit_sse.py`), and so does every decompiled function outside the
+  M18-D8 fast paths. The cost on the game thread has never been measured.
+
+## The levers, ranked
+
+Expected ms are for the game thread in the heavy window; "risk" is the chance of an exactness or stability regression
+and the cost of finding it. Each lever is kept by M18 pass rule 3: an ABA in one device session, the candidate at least
+0.5 ms better on the game thread and not slower in fps, with a Razor CPU capture.
+
+| # | Lever | Expected | Risk | Verified by |
+|---|---|---:|---|---|
+| D1 | The per-thread census: split `SceLibKernel`, `SceGxm`, `copy_run` and every row by thread from `cpu.db`; name what the game thread calls in the modules | decides D2-D5 | none | the numbers |
+| D2 | The D3D front in place: a dirty flag instead of the 1,096-byte compare, `plan_draw` cached per resident index range, constant and transform deltas, fewer packet bytes, no handshake spin | 2-3 | low: the recorder's identity rule (hash log and `--frame-digest-log` equal in `inline`, `deferred`, `thread`) catches every mistake on the PC | identity + device |
+| D3 | The bridges: a compile-time (typed) bridge for the XDK adapters as `run_typed_game_row` is for the game rows, fewer `Cpu` syncs per crossing | 1-1.5 | low: `integration_native`, `test_typed_game_row` | integration + device |
+| D4 | The NaN rule's cost: first a measurement-only arm (the rule off; never shipped) for the ceiling; then exact cheaper forms: a branch-free NEON select (`vbslq`) with no core moves, one folded move for the scalar test, and, if the ceiling warrants, a block fast path in the translator (a basic block's register-only SSE arithmetic unchecked, one test before any store, compare, convert or call, the block's inputs kept and recomputed with the rule on a NaN; M18-D8's argument at block scope) | 0-4, unknown | medium: bit-exactness; `--ab recompiled`, the fixtures with NaN inputs, the hash compare | ceiling first |
+| D5 | The module share: whatever D1 shows the game thread calling in `SceLibKernel` (lock fast paths in user space, time reads, `memcpy` through the module), and in `SceGxm` | 0-3, unknown | low-medium | D1 first |
+| D6 | M21 phase 1, the front thread, on what D2 leaves (spec M21-D1; the entry table first) | 2-4 | medium-high: the deferred part's captures | identity + device |
+
+D1 is first because the census is the only evidence that is wrong in a known way. D2 and D3 are exact, PC-verifiable
+and sure. D4 and D5 are the two unknowns that could be large; each gets its ceiling measured before any design. D6 is
+the structural step and comes last, because D2 shrinks what it moves.
+
+If every expected value lands: 41 - (2.5 + 1.2 + 2 + 1 + 3) = about 31 ms, 32 fps. Without D4 and D5's unknowns:
+about 34 ms, 29 fps.
+
+## M22-D1 The census per thread
+
+`cpu.db` holds the capture's samples with their thread. The implementer writes a script (in `tools/`, committed, with
+a unit test on a small fixture database) that ranks symbols per thread and attributes module-only samples by thread,
+and reruns the M20 census for the game thread alone. Its output for p31-normal8 goes into this spec's "Results"
+section before any code changes. The script also reports the game thread's samples inside `SceLibKernel` and `SceGxm`
+by address, so the module's functions can be named from the SDK's export tables (the `vita-sdk-reference` skill's
+guides, and the NID database of `vitasdk-open-source`).
+
+## M22-D2 The front in place
+
+Each item is a change the front makes on the game thread today and a smaller form of it; each keeps the owner table of
+spec M18-D4.1 and is proven by the recorder's identity rule on the PC before the device:
+
+- the render-state block compare (`snapshot_blocks_equal`, 1,096 bytes a draw): the front sees every
+  `SetRenderState`, `SetTextureStageState` and constant write, so a dirty flag set there replaces the compare; the
+  compare stays as a debug check behind an option, and a run with the check on must never report a miss;
+- `plan_draw`: the index range scan and the keys cached per (index buffer, start, count) while the buffer is resident
+  and unwritten (the resident-buffer rule of M18-D4.11; a Lock or a free invalidates);
+- the constant and transform copies into packets (about 0.56 ms): deltas of what changed since the last draw;
+- the handshake: `back_published` and `back_wait_for` on the game thread are time the front spends waiting on the
+  back; find why (the ring full, or a drain) and remove the wait from the game thread's path.
+
+## M22-D3 The bridges
+
+`run_adapter` runs every XDK call from translated code through a generic descriptor. Give the XDK rows the same
+compile-time bridge the game rows have (`native::run_typed_game_row<F, C>`, spec M18-D7): the adapter's call shape is
+known from its row, so the guest-stack residue, the argument loads and the result store compile to straight-line code
+per row. `tests/native/test_typed_game_row.cpp`'s comparison extends to the adapters. Then count the `Cpu` syncs per
+crossing in the disassembly and remove those nothing reads.
+
+## M22-D4 The NaN rule's cost
+
+1. The ceiling: a build with `JSRF_MEASURE_NAN_RULE_OFF` (CMake option, default OFF, refused by the production
+   identity rule) that makes `host_sse_result` return the hardware result and `Float4`'s NEON arithmetic skip the
+   lane test. One device session: baseline, the arm, baseline. The arm's number is the most the rule can cost; it is
+   recorded here and the arm is deleted after the measurement.
+2. If the ceiling is under 0.5 ms, D4 ends. Otherwise, in order, each measured on the device:
+   - the packed NEON `arithmetic_result` without core moves: the SSE rule as `vbslq_f32` selects (the destination's
+     NaN quieted, else the source's, else the hardware result, with NEON's default NaN replaced by negative indefinite),
+     straight-line, no branch; and the scalar test folded to one move;
+   - the translator's block fast path, as the table describes, with `TRANSLATION_FORMAT` raised, the fixtures with NaN
+     inputs extended (`tests/recomp/fixtures.py`, `tests/game/test_recomp_fixtures.cpp`), and `--ab recompiled` and the
+     hash compare clean. Spec M15-D13 is amended in the same change to admit the block fast path beside M18-D8's.
+
+## M22-D5 The module share
+
+Designed after D1 names the calls. Likely candidates, to confirm or drop: locks taken on the game thread for every
+draw (`xdsound`'s API lock from the game's DSOUND calls, the `FrameQueue`'s, `std::mutex` in `xkrnl`'s arena); time
+reads (`xplat_monotonic_ns` is a system call on the Vita); `memcpy` and `memset` that newlib routes into the module.
+A fast path stays exact: a lock's uncontended path in user space with the kernel on contention; a time read's count
+reduced, never its value changed.
+
+## M22-D6 The front thread
+
+Spec M21-D1 as written, after D2: the entry table for the 92 entries first, then the split, `--front-thread
+off|inline|thread`, the identity rule across the three, the device.
+
+## Process
+
+- One implementer (an Opus subagent), in the `front-cost` worktree, on `claude/wt-front-cost`, committing each lever
+  as it lands and pushing fast-forward to `origin/main` (never a remote branch). Each commit's trailer names the model
+  that wrote it.
+- Every device measurement is an ABA in one session with a Razor CPU capture (M18 pass rule 3, the harness of
+  `recorder.out/series/run_wave1c_p41.sh`); the numbers go into "Results" below with the frozen arm's name. A lever
+  that fails the rule is reverted before the next one starts.
+- The PC gates before any device run: both presets build warning-free, the tests that matter pass, `integration_diff`
+  and `integration_native` pass for a change that touches the hosts or the game code, the recorder's identity rule for
+  a change to the front, `bash scripts/portable_check.sh` for a change to the portable libraries.
+
+## Results
+
+(Filled in by the implementer: D1's census; each lever's ABA.)
+
+## Not in this milestone
+
+- Changing what the game draws or computes; every change is exact.
+- M19 `overlap` (the game's draw beside its update): the 67 shared pages make it inexact; it stays off.
+- 60 fps: the exact levers above end near 30 fps. Past that needs the game's own draw phase in parallel (M19 made
+  exact, a milestone of its own) or a native renderer path behind the decompiled render library (M20 "Not in this
+  milestone").
