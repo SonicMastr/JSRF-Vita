@@ -152,7 +152,63 @@ off|inline|thread`, the identity rule across the three, the device.
 
 ## Results
 
-(Filled in by the implementer: D1's census; each lever's ABA.)
+### D1: the per-thread census (2026-10-23)
+
+`tools/razor/thread_census.py` with `tools/razor/thread_rules.csv` (unit test `test_thread_census.py`; ctest `razor_tools`).
+Razor's HitCount table has no thread, so the script uses what does: ThreadBar and SyscallBar (each thread's scheduled
+time and system calls) and a rule table from symbol to thread, written against where each function is defined and who
+calls it (the recorder in `thread` mode). Milliseconds are samples over the process's sample density (439 a
+millisecond of thread time, all threads alike) and the capture's 72.9 frames. p31-normal8 (symbols from p31cpu's ELF),
+ms of one thread's time a frame:
+
+| Thread | Scheduled | Of it in system calls |
+|---|---:|---:|
+| xbox thread (the game thread, core 1) | 41.02 | 0.57 (WaitSema 0.35, sceIoWrite 0.18) |
+| render (core 0) | 27.50 | 14.97 (GXM syscall 7.55, WaitSema 5.84) |
+| d3d recorder (cores 2, 0) | 17.39 | 21.57 (WaitSema 20.44; wall time asleep) |
+| xbox timers and DPCs | 4.98 | |
+| the four other guest threads (CRI) | 2.58 + 0.90 + 0.64 + 0.61 | |
+
+By owner (the game thread is `game/*` + `translated` + part of `shared/libc`):
+
+| Owner | ms a frame | What |
+|---|---:|---|
+| translated | 12.81 | the translation (also CRI's guest threads: at most 2-3 of it) |
+| game/decompiled | 6.68 | decompiled rows and helpers (`game::matrix`, `game::math`, ...) |
+| game/front | 8.68 | the D3D front (`plan_draw` 2.34, `snapshot_blocks_equal` 0.67, `index_range_blocks` 0.33, the ring's producer side 1.0, the `D3DDevice_*` entries 1.5) |
+| game/native | 4.11 | the native hot paths (collision gather 1.4, model walker, material record) |
+| game/bridge | 4.07 | `run_adapter` 0.87, the typed game rows, `Calls::call`/`indirect` |
+| game/runtime | 0.91 | the translation's helpers (`call_indirect`, `parity`, `note_write`, ...) |
+| shared/libc | 3.98 | `memcmp` 0.46, `fmod` 0.51, `__aeabi_dadd` 0.46, `__udivmoddi4` 0.34, `__udivsi3` 0.33, `__floatdidf` 0.25, `sceClib*` veneers 0.5, ... |
+| recorder | 14.06 | `copy_run` 2.57, `create_deferred` 2.09, `write_indices` 1.64, `note_rows` 1.03, the ring's consumer side 1.3, `fixed_function_program` 0.57, the handshake 1.1 |
+| render | 12.71 | the GXM renderer (`validate` 0.91, `DrawEmitter::draw` 0.8, the uniform planners 1.2, ...) |
+| dpc | 2.19 | the audio mixer |
+| system | 25.77 | `<kernel>` 9.2, `<SceLibKernel>` 8.7, `<SceGxm>` 7.5 (all threads) |
+
+What it settles:
+
+- The game-thread total reconciles: game/* 24.45 + translated up to 12.81 + libc 3.98 is 41.2 against 41.02 scheduled,
+  so the module and kernel rows (`<kernel>` 9.2, `<SceGxm>` 7.5, `<SceLibKernel>` 8.7) belong to the other threads. The
+  game thread spends 0.57 ms a frame in 290 system calls (1 a frame), of which 0.18 is `sceIoWrite` (the measurement's
+  own log). `<SceGxm>` and `<kernel>` are the render thread (27.5 = 12.7 + 7.5 + about 7.5 of syscalls). So D5's upper
+  bound on the game thread is about 1 ms, and its main suspect is not a lock or a clock but libc: the 4 ms of
+  `shared/libc` is the game thread's (`fmod`, `__aeabi_dadd`, `__udivmoddi4`, `__udivsi3`, `memcmp`, `__floatdidf`).
+- `<SceLibKernel>` 0xe000116a (4.4 ms a frame, one address in the module's first 0x140 bytes, with 0.2-0.75 at
+  nearby addresses) is the bulk loop of `sceClibMemcpy`/`memmove` (the profile shows the `__sceClibMemcpy_from_thumb`
+  veneers; the module is not on disk to disassemble). It is most likely the recorder's copying of vertices, packets and arenas, not
+  the game thread's (the recorder thread has 17.4 ms scheduled and only 14.1 in its own symbols; the game thread is
+  full without it).
+- M20's "D3D front 9.1 ms" holds: the front is 8.7 on the game thread. The handshake (`back_published` 0.66,
+  `back_wait_for` 0.47) and `PacketRing::release`/`peek` (1.0) are the recorder thread's, not the game thread's, so
+  D2's "no handshake spin" is dropped. `rhi::copy_run`, `create_deferred`, `write_indices`, `note_rows` (7.4 ms) are
+  recorder work and cost the game thread nothing.
+- The M20 table's other rows stand: translated 12.8 (less CRI's share), decompiled 6.7, native 4.1, bridges 4.1.
+- Wave 1 against p31 (p41-wave1c, same tool): the game thread is 42.80 ms scheduled a frame against 41.02 (and 70.2
+  frames in the capture against 72.9): decompiled 10.48 (+3.8) and translated 8.97 (-3.8) cancel, native +0.9, bridges
+  +0.2, front +0.2. So wave 1 moved time from the translation to the decompiled code one for one and the extra 1.8 ms
+  is in the native hot paths and bridges, as M20 found for single functions.
+
+(Each lever's ABA follows as it is measured.)
 
 ## Not in this milestone
 

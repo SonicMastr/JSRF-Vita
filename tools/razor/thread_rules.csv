@@ -1,0 +1,46 @@
+# Which thread runs a symbol (spec M22-D1). First matching row wins; `pattern` is a regular expression searched in the
+# function's qualified name (demangled, without its arguments or return type). Razor's HitCount table carries no thread, so
+# this table is the attribution: it follows where each function is defined and who calls it, with the recorder in
+# `thread` mode (spec M18-D4): the front of xd3d8 on the game thread, the back (libs/xd3d8/back) and the rhi recording
+# side (FrameList, VertexDrawData) on the "d3d recorder" thread, the GXM renderer on "render".
+# Owners are `thread` or `thread/part` (a roll-up by thread is printed too): game, recorder, render, dpc (the "xbox timers and DPCs" thread: the audio mixer), shared (libc and the
+# compiler runtime, called from every thread), translated (the game's translated code: the game thread and CRI's guest
+# threads), system (the kernel and the Vita's modules: every thread, see the syscall census), unknown.
+# Rows are checked against the sources named in each comment.
+pattern,owner,note
+# --- the recorder thread: libs/xd3d8/back, rhi recording (draw_production.cpp, vertex_draw_pool.cpp, frame_list.cpp)
+^xd3d8::detail::PacketRing::(release|peek)$,recorder,the consumer side of the ring (packet_ring.h)
+^xd3d8::detail::Handshake::back_,recorder,the back's wait and progress publication (handshake.h)
+^xd3d8::detail::BackRecorder::,recorder,back_recorder.cpp
+^xd3d8::detail::RecorderThread::,recorder,recorder_thread.cpp
+^xd3d8::detail::BackMessages::,recorder,back_messages.cpp
+^xd3d8::detail::VertexWorkers::,recorder,vertex_workers.cpp
+^xd3d8::detail::(produce_program_vertices|fixed_function_program|key_operation|capture_copy),recorder,back/src
+^xd3d8::detail::\(anonymous namespace\)::(key_operation|write_indices),recorder,back/src/draw_production.cpp
+^xd3d8::detail::(pipeline_state|pixel_key)$,either,back/src/draw_state.cpp; the front calls them through its snapshot cache (draw_plan.cpp)
+^rhi::(copy_run|FrameList::|VertexDrawData|prove_diffuse_alpha|operator==),recorder,rhi recording: vertex_bounds.cpp copies the vertices as the back writes the draw
+^rhi::ArenaRange .*write_indices,recorder,the back's index writer
+^std::_Sp_counted_ptr_inplace<rhi::detail::PooledVertexDrawData,recorder,pooled draw data (vertex_draw_pool.cpp)
+# --- the render thread: the GXM renderer and what it runs per frame
+^rhi::gxm::,render,libs/rhi/src/gxm
+^rhi::(validate|detail::|program_reads_texture|colour_kept|resident_epoch|in_resident_memory|\(anonymous namespace\)::GxmRenderer),render,renderer entry checks (frame_census.cpp and program_keys.cpp)
+^rhi::gles2::,render,the GLES2 backend
+^rhi::,render,the rest of rhi runs in the renderer
+^sceGxm|^vglSwap|^SceGxm,render,the renderer's libgxm calls
+# --- the game thread: xd3d8's front, the native runtime, decompiled and translated code
+^xd3d8::detail::(PacketRing::(begin_raw|commit|publish|packet_bytes)|Handshake::front_|stage_packet),game/front,the producer side of the ring
+^xd3d8::,game/front,the D3D front (libs/xd3d8/src) and the entries the game calls
+^xkrnl::adapter_detail::,game/bridge,the bridge of an XDK call
+^native::(run_adapter|run_typed_game_row|\(anonymous namespace\)::Calls|Calls),game/bridge,the bridges between translated code and host or decompiled code
+^native::,game/native,jsrf-native's native hot paths
+^game::recomp::generated::,translated,the translation (game thread and CRI's guest threads)
+^game::recomp::,game/runtime,the translation's runtime helpers
+^game::,game/decompiled,decompiled rows and their helpers
+^xmem::|^xapi::,game/runtime,
+# --- the audio mixer on the timers thread
+^xdsound::,dpc,the mix clock's DPC (xdsound mix_until)
+^xkrnl::,shared,the kernel library: every guest thread
+# --- libc and the compiler runtime
+^(memcmp|memcpy|memset|memmove|__aeabi_|__udiv|__div|__mod|__float|__fix|__ieee754|__sceClib|__emutls|__getreent|_malloc_r|_free_r|floor|ceil|atan|sqrt|pte_|std::|operator new|operator delete),shared/libc,
+^<kernel>$,system,samples taken while the thread is inside a system call
+^<,system,a Vita module (Razor names it by module)
