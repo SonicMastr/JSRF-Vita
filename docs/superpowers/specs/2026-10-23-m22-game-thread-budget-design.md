@@ -275,3 +275,18 @@ counts are equal).
 - **JSRF_GAME_OS: reverted.** p45 -0.30 ms against HEAD with a lower frame rate (the frame time 52.9 against 50.2).
 - Wave 1 as a whole stays in the tree except those 30 rows; the remaining 138 rows were not measured one by one.
 - D4's ceiling (1.3 ms, s1b) still stands; the scalar-path step is not done.
+
+### Revision after session 2 (2026-10-23)
+
+Main (b88b4d32) is level with the p31 baseline: 40.85 against 40.73. Nothing is below the baseline yet. R3 as a
+libc lever is closed: the reconciliation that put 4 ms of libc on the game thread was wrong by at least an order of
+magnitude for `fmod` and the x87 conversions (p44: -0.15 ms); the libc rows belong largely to the other threads.
+`-Os` for the decompiled core is closed too (p45). The order from here, each kept by the pass rule, with p31cpu as the
+long reference and a frozen arm of main (p46cpu) as the HEAD leg of every ABA:
+
+| # | Lever | Expected | Evidence |
+|---|---|---:|---|
+| R2b | **Why decompiled code loses to its translation.** This decides the user's goal (M20): twice now, decompiled rows made the Vita slower, and R2 only switched them off. Compare the disassembly of `draw::draw_record` (p42cpu's ELF, `arm-vita-eabi-objdump -d`) with `generated::f_00159650`'s: instructions per guest operation; how many times the guest base is reloaded (`xmem::host` reads a global pointer, and a store through `uint8_t*` may alias it, so GCC reloads it after every guest store, where the translation keeps its `const Memory mem` in a register); `game::global<T>` loads; the NaN helpers; code size at -O3. Then the census diff p43 against p42 for the `game/decompiled` owner says how much of the decompiled 10.5 ms is the NaN rule. Fix what the disassembly names (a per-function base local, as the translation has; the helpers inline), prove it on the 30 rows switched back on in an arm (`--replacements` file, no code change), and only then re-enable rows. If the fix holds, M20 resumes on it; if nothing fixes it, M20's premise is false on this CPU and the spec says so | 1-3 on the rows; decides M20 | wave 1 twice |
+| R4 | D4's scalar block fast path in the translator: a basic block's register-only SSE arithmetic through unchecked helpers, the NaN test once (a sum of the block's results is NaN only when one of them is; a false positive only re-runs the exact path) before the first store, compare, conversion, call or jump that consumes a result, and the exact helpers replayed from the block's input temporaries (which `emit_sse.py`'s `snapshot` already makes) on a NaN. `TRANSLATION_FORMAT` raised, fixtures with NaN inputs, `--ab recompiled --ab-every 1`, the hash compare; M15-D13 amended for the block scope beside M18-D8. Check the emitted ARM of one hot function first: the test count must fall by the block length | up to 1.3 | p43 |
+| R5 | D2's remainder (constant and transform deltas 0.56; the `D3DDevice_*` entries 1.5) with typed adapters in `host_native` (`run_adapter` 0.87 in all) | 1 | the census |
+| R6 | D6 as written | 2 | M21-D1 |
