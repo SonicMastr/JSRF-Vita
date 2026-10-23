@@ -375,3 +375,42 @@ s4 on Razor's table (ms a frame; symbols from each arm's ELF):
 - Open from this table: the remaining 460 rows (decompiled 8.2 + bridges 4.0 against the translation they replace),
   measured next with no build: p46cpu with every row off (`m22.out/m22-all-off.txt`; the native hot paths skip) and
   with every row off except the 31 the hot paths bind (`m22-hotpaths-only.txt`), session s6.
+
+### Session s6: the rows, and what decompilation is worth (2026-10-23, Razor's table, p46cpu, no build)
+
+| Arm | Game thread | translated | decompiled | native | bridge |
+|---|---:|---:|---:|---:|---:|
+| HEAD, two legs | 41.11 / 40.55 | 10.67 / 10.51 | 8.25 / 8.20 | 4.68 / 4.60 | 4.03 / 3.97 |
+| every row off (`--replacements` all 460 `-`; the hot paths skip) | **57.89** | 31.18 | 12.43 (the translation's `game::` helpers, not rows) | 0.27 | 1.30 |
+| every row off except the 31 the hot paths bind | **46.90** | 19.39 | 5.84 | 4.06 | 4.47 |
+
+- The six native hot paths with their 31 helper rows are worth **about 11 ms** a frame; the other 429 rows **about 6 ms**
+  net. Decompilation pays wherever the body is compute (the matrix and math helpers, the heap, decoding) and loses only
+  in thin wrappers that cross back into guest code (the 30 render rows). The pure translation would run the title at
+  17 fps.
+- Every row scored (`m22.out/analysis/score_rows.py`: body + typed bridge in HEAD against the row's translation in the
+  hot-paths-only capture): of the 460 ON rows **one** is a marginal loser (`task::radix_pass_descending`, +0.09 ms), 17
+  are measurable winners (-4.8 ms together: `find_key_interval` chain -1.0, `collision::box_of_points` -0.65,
+  `math::min_float`/`max_float` -0.4 each, `media::decode_stereo_nibbles` -0.4, `draw::pack_rgb`/`pack_argb` -0.3 each,
+  `model::sample_tracks`, `math::dot`, `matrix::multiply_left` ...), the rest within 0.05. The 30 OFF rows' translations
+  cost 0.03-0.5 ms each as translations (`draw_record` 0.50, `find_value` 0.37, `copy_transposed_transform` 0.36) and
+  more as bridged rows (p47). **The default selection stands as it is; the rows question is closed.**
+- The 10.59 ms of translated code left in HEAD is 577 functions; the top 40 hold 6.58, the top 100 8.85. The hottest
+  (ms a frame): 0x00159650 0.50, 0x0014DB70 0.41, 0x0006E130 0.37, 0x00154360 0.36, 0x0005D3B0 0.27, 0x00019970 0.25,
+  0x00049E99 0.22, 0x00048DB0 0.22, 0x00153B70 0.21, 0x0016B720 0.18, 0x00153C50 0.18, 0x0005BF00 0.18 (the full list:
+  `m22.out/analysis/score_rows.md`). These, decompiled as whole chains with their callees so no bridge sits between
+  them (R2b), are where the user's goal pays next; the render library's wrappers (0x0014D000-0x0016C000) are among
+  them and pay only as a chain, never one row at a time.
+
+### The direction after s6 (2026-10-23, the user): a solid 30 fps with logic decoupled from the frame rate
+
+60 fps in the title is not reachable in days: the GPU alone takes 23.0 ms a frame there (submit-to-fragment mean,
+271 of 271 frames over 15.5 ms, at 960x544), the render thread 27.5 and the game thread 40.5. The user's target is
+30 fps presented with the game's logic at 60 Hz, the draw skipped on alternate ticks (`--catch-up 2`). On one thread
+that is two updates (about 13 ms each) plus one draw (about 27, the front included) = 53 ms: it cannot fit. On two
+threads it fits twice over: the update on the game thread (13 x 2 = 26 of 33 ms) and the draw on the draw thread
+(27 of 33). That is spec M19's `--draw-thread overlap`, implemented, measured at 25.9-27.4 fps against 23.2 on
+2026-10-20, and left off for its 67 shared pages (torn geometry). Session s8 measures it with no build: HEAD, HEAD
+with `--catch-up 2`, overlap with `--catch-up 2`, overlap alone. The two-day plan is then: the shared pages made
+exact (M19-D5's list, page by page: a copy at the post for pages the draw only reads, ownership for pages both write),
+probe-verified against `serial` on the PC and on the device, and `overlap --catch-up 2` as the Vita's default.
