@@ -208,6 +208,27 @@ What it settles:
   +0.2, front +0.2. So wave 1 moved time from the translation to the decompiled code one for one and the extra 1.8 ms
   is in the native hot paths and bridges, as M20 found for single functions.
 
+### Revision after D1 (2026-10-23)
+
+D1 changes the ranking. What it removed: D2's dirty flag (the game writes the `D3D_g_RenderState` slots itself after
+`SetRenderState_Simple`, AGENTS "Rendering rules", so no entry sees every write and the 1,096-byte compare stays);
+D2's cached index range (index-buffer writes are untracked, so a cache cannot be proven exact; the user has also
+rejected a next-draw prefetch); D2's handshake item (recorder thread); D5 as written (the modules are the render and
+recorder threads' time; the game thread's system calls are 0.57 ms a frame). What it added: the game thread's 4 ms of
+libc, and the fact that wave 1 costs the game thread about 1.8 ms a frame (42.80 against 41.02), which is the whole of
+its 1.1 fps loss; that loss was never "unexplained", the earlier per-frame figure divided by the wrong frame count.
+
+The order from here, each kept by the pass rule:
+
+| # | Lever | Expected | Evidence |
+|---|---|---:|---|
+| R1 | Read session s1b (p31, p42 = HEAD, p43 = the NaN rule off, p42 with wave 1's net-loss rows off, p31): the D4 ceiling, and what dropping the rows recovers | decides R2, R4 | the five captures |
+| R2 | Wave 1's cost: why a decompiled render row is slower than its translation (`draw_record` +0.62, `copy_transposed_transform` +0.36, `find_value` +0.52 with its bridge, `set_transform` +0.22, `draw_indexed` +0.26, `guest::run_direct` +0.43). Compare the disassembly of `draw::draw_record` with `f_00159650` (instruction count, `xmem::host` base reloads, `game::global` loads, the NaN helpers out of line, `-O3`'s size). Fixes in order of cost: the game core at `-Os` on the Vita (one CMake line; the argument that decided the translation's `-Os`), the NaN helpers inline with a cold out-of-line NaN path, the guest base kept in a register. If none recovers it, the net-loss rows leave the default selection, exactly, and M20's resumption waits on the fix | 1.5-2 | the census diff |
+| R3 | libc on the game thread: an exact `fmod` on the VFP for the x87 `FPREM`/`FPREM1` path (newlib's is soft-float: `fmod` 0.51 + `__aeabi_dadd` 0.46), `__floatdidf` out of the x87 conversions (0.25), who calls `memcmp` (0.46) and who divides in 64 bits (`__udivmoddi4` 0.34, `__udivsi3` 0.33) | 1.5-2.5 | the census |
+| R4 | D4 by its ceiling: under 0.5 ms it ends; else the scalar fast path first (`Float4` is the scalar backend on the Vita unless `JSRF_FLOAT4_ARMV7_NEON`), then the translator's block fast path | 0-? | p43 against p42 |
+| R5 | D2's remainder (the constant and transform deltas, the `D3DDevice_*` entries' 1.5 ms) with D3's typed adapters, which live in `host_native` beside the typed game rows, not in `xkrnl` | 1-1.5 | the census |
+| R6 | D6 as written; about 2 ms if the indices must be copied on the game thread | 2 | M21-D1 |
+
 (Each lever's ABA follows as it is measured.)
 
 ## Not in this milestone
