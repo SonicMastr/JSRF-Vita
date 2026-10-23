@@ -290,3 +290,54 @@ long reference and a frozen arm of main (p46cpu) as the HEAD leg of every ABA:
 | R4 | D4's scalar block fast path in the translator: a basic block's register-only SSE arithmetic through unchecked helpers, the NaN test once (a sum of the block's results is NaN only when one of them is; a false positive only re-runs the exact path) before the first store, compare, conversion, call or jump that consumes a result, and the exact helpers replayed from the block's input temporaries (which `emit_sse.py`'s `snapshot` already makes) on a NaN. `TRANSLATION_FORMAT` raised, fixtures with NaN inputs, `--ab recompiled --ab-every 1`, the hash compare; M15-D13 amended for the block scope beside M18-D8. Check the emitted ARM of one hot function first: the test count must fall by the block length | up to 1.3 | p43 |
 | R5 | D2's remainder (constant and transform deltas 0.56; the `D3DDevice_*` entries 1.5) with typed adapters in `host_native` (`run_adapter` 0.87 in all) | 1 | the census |
 | R6 | D6 as written | 2 | M21-D1 |
+
+### R2b: why decompiled rows lose (disassembly of p42cpu's ELF, -O3, 2026-10-23)
+
+| Function | Instructions | Memory ops | `dmb` | Guest-base loads | Out-of-line calls |
+|---|---:|---:|---:|---:|---:|
+| `generated::f_00159650` (draw_record's translation) | 265 | n/a | 0 | 1 (kept in r5 for the whole function) | 6 `call_indirect` fallbacks, 6 inline `blx` of a bucket hit |
+| `draw::draw_record` (decompiled) | 236 | n/a | 4 | 5 (reloaded after each guest call) | 4 `call_slow` fallbacks, 4 `blx` of `Resolved::run` |
+| `run_typed_game_row<draw_record>` (the bridge into it) | 81 | n/a | 0 | 1 | 1 (the body) |
+| `f_00154250` (transpose_matrix's translation) | 49 | 32 | 0 | | |
+| `render::transpose_matrix` (decompiled) | 38 | 23 | 0 | | |
+| `run_typed_game_row<transpose_matrix>` | 58 | 30 | 0 | | |
+| `native::translated` (each decompiled-to-guest call, the service behind `Resolved::run`) | 87 | 32 | 0 | | `call_indirect` (full search) |
+
+- The base reload is not the cost. The decompiled bodies are no larger than their translations (236 against 265; 38
+  against 49), and draw_record reloads the base only 5 times, once after each call, which a call forces in the
+  translation too. The guest base is not reloaded after stores in these bodies.
+- The mechanism: every row adds two bridges around a body that is no cheaper than the translation. A call from
+  translated code into the row runs `run_typed_game_row` (58-81 instructions, 30 memory operations: pop the arguments
+  from the guest stack, call, write the result and the stack back), and every call from the row to a guest function
+  marshals a `Call`, loads the registry bucket with an acquire (`dmb ish`, four a draw), and runs `native::translated`
+  (87 instructions, 32 memory operations: fill a `Cpu`, then `call_indirect` with the full search). A leaf like
+  transpose_matrix pays 58 for a body that saves 11 instructions; draw_record pays 81 + 4 x (call set-up 25 + dmb +
+  87) for four calls the translation made in about 20 instructions each.
+- Fixes tried here: p49 (relaxed bucket load, `call_indirect_at_site`) removes the four barriers and the full search.
+  A per-function base local would change nothing measurable, so none is written. Rows that call guest code cost more
+  than they save until the bridge pair is cheaper than the body; leaf rows (transpose_matrix) cannot win at all while
+  their bridge is longer than their body. The device runs of p49 and p47 decide whether M20 proceeds on rows that make
+  no guest call.
+
+### Session s4 (2026-10-23; heavy window 1171-1441, game thread ms a frame from the census; fps is the log's line at frame 1171)
+
+| Run | Arm | Game thread | fps at 1171 |
+|---|---|---:|---:|
+| m22-e-p46cpu-head1 | p46cpu (main 91233a82) | 41.32 | 25.98 |
+| m22-e-p49cpu-fix | p49cpu (p46 + relaxed bucket load + `call_indirect_at_site`) | 40.96 | 25.82 |
+| m22-e-p47cpu-rowson | p47cpu (p49 + the 30 net-loss rows on) | 40.70 | 25.24 |
+| m22-e-p48cpu-nan | p48cpu (p46, SSE NaN rule off; measurement only) | 36.58 | 26.29 |
+| m22-e-p46cpu-head2 | p46cpu | 38.66 | 26.16 |
+
+- **Noise: the two p46 legs differ by 2.66 ms** (41.32, 38.66; mean 39.99), five times the 0.5 ms bar. A single
+  run cannot decide a sub-millisecond lever on this device; only p48 stands outside the spread.
+- **p49 (the guest-call fix): not kept.** 40.96 against p46's mean 39.99 (+0.97) and 41.32 / 38.66 individually: inside
+  the noise and not 0.5 ms better. With 30 rows off, 460 rows still call guest code far less than draw_record did, so
+  the four barriers a draw were never a measurable share. The patch is saved outside the repository
+  (m22.out/r2b-guest-call-fix.patch) and not committed.
+- **p47 (the 30 rows back on, with the fix): not kept, rows stay off.** 40.70 against 39.99 (+0.7); the thesis that
+  the fix makes the rows pay is not supported. The disassembly (R2b above) says why: the bridge pair, not the base
+  reload, is the cost.
+- **p48 (R4's ceiling at HEAD): 36.58 against p46's mean 39.99, -3.4 ms**, and 4.7 ms under head1 and 2.1 under head2:
+  larger than session 1's 1.3 ms. The NaN rule on the translated SSE arithmetic is the largest single lever found so far;
+  R4 goes next. Frame time (GXM execute 8.54-9.17 s over 271 frames in all five runs) did not move.
