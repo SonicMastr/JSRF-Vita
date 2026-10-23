@@ -437,3 +437,29 @@ equal frame digests, `integration_diff` 742 s and `integration_native` 1292 s pa
   the copy gone too) or a write signal the game does not give.
 - A lesson for every lever: a change that adds module calls on the game thread hides its own gain; read `<SceLibKernel>`
   and `<kernel>` in the candidate's census, not only the owners.
+
+### Session s8: overlap and catch-up as they are today (2026-10-23, p46cpu, no build, Razor's table)
+
+| Arm | fps | ticks/s | game thread | draw thread | render | recorder | frame |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| HEAD (`--catch-up 1`) | 24.30 | 24.5 | 40.53 | | 27.65 | 17.21 | 41.2 |
+| HEAD `--catch-up 2`, one thread | (the window shifted: the frame counter counts ticks; discarded) | | | | | | |
+| `--draw-thread overlap --catch-up 2` | **26.04** | 25.95 | 12.64 | **29.48** | 27.71 | 18.44 | 38.4 |
+| `--draw-thread overlap` | **26.09** | 26.09 | 12.85 | 29.87 | 28.14 | 18.72 | 38.3 |
+
+- The split is as estimated: the update 12.6-12.9 ms a tick on the game thread, the draw 29.5-29.9 on the draw thread.
+- **The frame is 38.4 ms while the draw thread is busy 29.9 of it.** Razor's core table says why: the draw thread is
+  pinned to core 2 at priority 120 (`host_common/thread_layout.cpp`, `ThreadRole::Draw`) with the timer/DPC thread
+  (priority 112, higher, 5.5 ms a frame) and the display queue (64); core 2 ran at 97%, cores 0 (render) and 1 (game)
+  at 81%. The join polls a semaphore with a timed wait (`draw_thread.cpp`, `wait_for`). The three cores' work is about
+  94 ms a frame in all (draw 30, render 28, game 12.6, recorder 15-18, DPC 5.5, the rest 3): divided well it is a
+  31-33 ms frame. The layout for overlap: the draw thread alone on core 2 (the display queue's 0.3 ms excepted), the
+  DPC thread with the game thread on core 1 at a priority above the game thread's so the mixer keeps its timing, the
+  recorder floating (191) as now.
+- **`--catch-up 2` changes nothing in overlap** (ticks/s = fps): the policy sets the game's "skip Present" flag, which
+  skips only the Present, and the tail still joins the open job and posts a full draw. Decoupling the logic needs the
+  tail to **skip the tick's draw** while a job is open (no post, no join; the turn's end as now), under the catch-up
+  budget: the game thread then runs 60 Hz updates (12.6 ms each) and the draw thread draws every other tick's state.
+- Both are build changes with no exactness content; they decide whether 30 fps presented with 60 Hz logic is reachable
+  on this layout before the shared pages are made exact (the census note, `docs/superpowers/notes/2026-10-23-m19-shared-pages.md`,
+  when it lands). The tearing (M19-D6) is unchanged by either and remains the ship blocker for overlap.
