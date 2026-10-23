@@ -341,3 +341,37 @@ long reference and a frozen arm of main (p46cpu) as the HEAD leg of every ABA:
 - **p48 (R4's ceiling at HEAD): 36.58 against p46's mean 39.99, -3.4 ms**, and 4.7 ms under head1 and 2.1 under head2:
   larger than session 1's 1.3 ms. The NaN rule on the translated SSE arithmetic is the largest single lever found so far;
   R4 goes next. Frame time (GXM execute 8.54-9.17 s over 271 frames in all five runs) did not move.
+
+### The metric, and s4 read again on Razor's thread table (2026-10-23)
+
+The s4 table above, and s1b's, took the game thread's ms from the game's own `thread census 1171-1441 xbox thread`
+line in `game-final.log`, which averages the whole 271-frame window (11 s). One 0.7 s hitch anywhere in it (the logs
+show `s2f max 1247 ms`) moves that average by 2.7 ms: that is the whole of s4's "noise". Razor's capture is 3 s at frame
+1231, and its thread table (`tools/razor/thread_census.py`: scheduled ms over the capture's frames) gives the same two
+p46 legs **40.56 and 40.46**, with every owner within 0.05 ms; the restore check's p46 run gives 40.47. Decisions use
+Razor's thread table from here (session 2's table already did); a single A-B inside a session resolves 0.1 ms, so a
+session is three legs. The symbol file is `nm -C -S` filtered to lines with a size.
+
+s4 on Razor's table (ms a frame; symbols from each arm's ELF):
+
+| Run | Arm | Game thread | translated | decompiled | native | bridge | libc | front |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| head1 | p46cpu | 40.56 | 10.62 | 8.21 | 4.60 | 3.99 | 3.98 | 8.86 |
+| fix | p49cpu | 40.64 | 10.64 | 8.17 | 4.70 | 3.98 | 4.14 | 8.92 |
+| rowson | p47cpu | **41.81** | 8.71 | 9.99 | 5.00 | 4.28 | 4.28 | 8.94 |
+| nan | p48cpu | **40.13** | **10.58** | 7.59 | 4.63 | 4.02 | 4.14 | 8.77 |
+| head2 | p46cpu | 40.46 | 10.59 | 8.17 | 4.61 | 3.98 | 4.00 | 8.82 |
+| check | p46cpu (the restore session) | 40.47 | 10.62 | 8.19 | 4.57 | 3.97 | 4.05 | 8.87 |
+
+- **p49: 0.** +0.1 against the legs. The barriers and the full search were never a measurable share.
+- **p47: the 30 rows cost 1.3 ms** (decompiled +1.8, native +0.4, bridge +0.3, translated -1.9). Rows stay off.
+- **p48, the NaN rule off: -0.4 ms in all, of which the translation gives 0.04** (10.62 -> 10.58) and the decompiled
+  code 0.6. s1b on the same table agrees: p43 (wave 1 on, rule off) 41.46 against session 2's p42 (wave 1 on) 42.03,
+  translated 8.74 -> 8.65. **R4 is closed**: the translator's block fast path would recover about 0.05 ms. Its draft
+  (emit_sse_block.py, the fixtures, the M15-D13 amendment) is parked outside the repository in m22.out/r4-parked/ and not
+  committed. The per-op rule's cost on this CPU is one predictable integer test; the translation's time is its loads.
+- The game thread at HEAD on this metric: translated 10.6, front 8.9, decompiled 8.2, native 4.6, bridges 4.0, runtime
+  0.75, system calls 0.4; game/* + translated + runtime = 37.8 of 40.5 scheduled, so about 2.3 ms is libc's.
+- Open from this table: the remaining 460 rows (decompiled 8.2 + bridges 4.0 against the translation they replace),
+  measured next with no build: p46cpu with every row off (`m22.out/m22-all-off.txt`; the native hot paths skip) and
+  with every row off except the 31 the hot paths bind (`m22-hotpaths-only.txt`), session s6.
