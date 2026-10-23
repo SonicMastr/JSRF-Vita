@@ -414,3 +414,26 @@ threads it fits twice over: the update on the game thread (13 x 2 = 26 of 33 ms)
 with `--catch-up 2`, overlap with `--catch-up 2`, overlap alone. The two-day plan is then: the shared pages made
 exact (M19-D5's list, page by page: a copy at the post for pages the draw only reads, ownership for pages both write),
 probe-verified against `serial` on the PC and on the device, and `overlap --catch-up 2` as the Vita's default.
+
+### D2a: the index range cached under the resident rule (2026-10-23, session s7; not kept)
+
+Branch `claude/wt-front-range` (15d895bb, 3b32099c; unpushed): a D3D-created index buffer quiet for two frames has its
+`(offset, count) -> (smallest, largest)` cached, `--index-range-cache on|off`, identity across the recorder modes and
+equal frame digests, `integration_diff` 742 s and `integration_native` 1292 s passed; 91% hits at the title.
+
+| Leg | Game thread | `game/front` | `plan_draw` | `<SceLibKernel>` (all threads) | fps |
+|---|---:|---:|---:|---:|---:|
+| p46 head1 | 40.78 | 8.84 | 2.33 | 8.55 | 23.89 |
+| p51 range | **42.07** | 8.05 | 0.66 | **10.07** | 23.54 |
+| p46 head2 | 40.63 | 8.80 | | 8.5 | 24.17 |
+
+- The scan is really 1.7 ms of `plan_draw` and the front got 0.8 ms cheaper, but the game thread got 1.3 ms slower: the
+  whole difference is in the modules (`<SceLibKernel>` +1.5, `<kernel>` +0.5), that is, the cache's own allocation or
+  module calls on its misses. The lever is real; the implementation would need a fixed-size, allocation-free cache.
+- Not kept for a second reason that no implementation fixes: the Xbox's index-buffer Lock is inline in the game, so no
+  D3D entry sees the write; the cache could only be audited (a rescan every 64th use, 0 mismatches seen), never proven.
+  The resident rule for vertex buffers has `D3DVertexBuffer_Lock` as its signal; index buffers have none. An exactness
+  project does not ship an audited guess. Removing the scan exactly needs M21-D1's form (index data named in place with
+  the copy gone too) or a write signal the game does not give.
+- A lesson for every lever: a change that adds module calls on the game thread hides its own gain; read `<SceLibKernel>`
+  and `<kernel>` in the candidate's census, not only the owners.
