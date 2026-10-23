@@ -173,6 +173,8 @@ const char* const kUsage =
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
     "            [--record-frames <first>-<last> --record-dir <folder> (needs --deterministic; writes game data, keep it outside the repository)]\n"
     "            [--draw-thread off|serial|overlap (jsrf-native only; spec M19: the turn's draw on its own thread)]\n"
+    "            [--overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (jsrf-native only, needs --draw-thread serial|overlap\n"
+    "             and a JSRF_RECOMP_TRACK_LOADS build; spec M19-D6: writes game data, keep it outside the repository)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -465,6 +467,16 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             err = "--draw-thread needs off, serial or overlap";
             return std::nullopt;
         }
+        if (a == "--overlap-page-census-frames") {
+            std::vector<std::pair<uint64_t, uint64_t>> range;
+            if (i + 1 >= argc || !parse_frame_ranges(argv[++i], range) || range.size() != 1) {
+                err = "--overlap-page-census-frames needs one inclusive frame range, such as 1171-1441";
+                return std::nullopt;
+            }
+            o.overlap_census_first = uint32_t(std::min<uint64_t>(range[0].first, 0xFFFFFFFFull));
+            o.overlap_census_last = uint32_t(std::min<uint64_t>(range[0].second, 0xFFFFFFFFull));
+            continue;
+        }
         if (a == "--d3d-resident") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
             if (value != "on" && value != "off") {
@@ -716,6 +728,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         else if (a == "--dump-dir") target = &o.dump_dir;
         else if (a == "--audio-dump") target = &o.audio_dump;
         else if (a == "--rhi-census") target = &o.rhi_census;
+        else if (a == "--overlap-page-census") target = &o.overlap_page_census;
         else if (a == "--replacements") {
             if (i + 1 >= argc) {
                 err = "--replacements needs a value";
@@ -883,6 +896,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     // input. --ab and --record-frames need --deterministic, so this refuses them too.
     if (o.draw_thread == DrawThread::Overlap && o.deterministic) {
         err = "--draw-thread overlap needs normal mode (it cannot be combined with --deterministic)";
+        return std::nullopt;
+    }
+    if (!o.overlap_page_census.empty() && o.draw_thread == DrawThread::Off) {
+        err = "--overlap-page-census needs --draw-thread serial or overlap";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {

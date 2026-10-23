@@ -19,6 +19,7 @@
 #include "guest_calls.h"
 #include "matrix/matrix.h"
 #include "overrides.h"
+#include "page_census.h"
 #include "task/task.h"
 
 namespace native {
@@ -126,6 +127,7 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
     g.draw_stack_top = mine.esp;
     g.draw_fs_base = mine.fs_base;
     g.draw_tib_base = mine.tib_base;
+    page_census_mark_draw_thread(true);   // spec M19-D6's census
     if (g.hooks.draw_thread_started) g.hooks.draw_thread_started();
     xplat_semaphore_post(g.started);
     for (;;) {
@@ -232,6 +234,7 @@ void tail_override(Cpu& c) {
     if (g.hooks.front_to_draw) g.hooks.front_to_draw();
     // From here to the join the game thread works on the matrix stack's copy, which copy_thread_stack (in the test
     // above) has just made the real stack's state; the draw keeps the real one (game/src/matrix/matrix.h).
+    page_census_job_posted(frames - 1);   // spec M19-D6's census: the window of this job opens (the game's frame counter)
     xmem::set_thread_tag(xmem::kMatrixCopyTag);
     begin_deferring_frees();
     g.open.store(true, std::memory_order_relaxed);
@@ -356,6 +359,7 @@ bool join_draw_job(JoinReason reason) {
     const uint64_t start = xplat_monotonic_ns();
     wait_for(g.done);
     g.open.store(false, std::memory_order_relaxed);
+    page_census_job_joined();
     // The game thread's matrix stack back to the real one, which it uses again from here.
     if (!game::matrix::copy_thread_stack(g.block, g.addresses.matrix_globals, game::matrix::kGameStackDepth)) {
         ++g.counts.matrix_copy_refusals;

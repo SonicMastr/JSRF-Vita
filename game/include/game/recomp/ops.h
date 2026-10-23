@@ -407,6 +407,7 @@ inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direc
     const uint32_t count = ecx;
     if (count != 0 && step > 0 && (edi + count * Size <= esi || esi + count * Size <= edi)) {
         // Disjoint and forward: one copy, then the registers as the loop leaves them.
+        note_load(esi, count * Size);
         note_write(edi, count * Size);
         std::memcpy(host(edi), host(esi), size_t(count) * Size);
         esi += count * Size;
@@ -416,6 +417,7 @@ inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direc
     }
     for (; ecx != 0; --ecx) {
         uint8_t element[Size];
+        note_load(esi, Size);
         std::memcpy(element, host(esi), Size);
         note_write(edi, Size);
         std::memcpy(host(edi), element, Size);

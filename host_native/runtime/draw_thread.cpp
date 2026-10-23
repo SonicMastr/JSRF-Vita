@@ -1,6 +1,7 @@
 #include "draw_thread.h"
 
 #include <xkrnl/kernel.h>
+#include <xmem/guest.h>
 #include <xplat/xplat.h>
 
 #include <atomic>
@@ -8,6 +9,7 @@
 
 #include "guest_calls.h"
 #include "overrides.h"
+#include "page_census.h"
 
 namespace native {
 namespace {
@@ -49,6 +51,7 @@ int worker_main(void*) {
         // pool and a stack block, which would move every later allocation; spec M19-D2).
         xkrnl::impersonate(g_worker.identity);
         if (g_worker.hooks.begin) g_worker.hooks.begin();
+        page_census_mark_draw_thread(true);   // spec M19-D6's census: this thread is the draw while the job runs
         // The worker's own Cpu, the one host code it runs reaches through thread_cpu(): first use sets up the thread's
         // floating-point environment (M15-D13) and reads the impersonated thread's guest stack and KPCR, and the caller's
         // registers then replace them all.
@@ -57,13 +60,18 @@ int worker_main(void*) {
         g_worker.function(mine);
         *g_worker.caller = mine;
         if (g_worker.hooks.end) g_worker.hooks.end();
+        page_census_mark_draw_thread(false);
         xkrnl::end_impersonation();
         g_worker.jobs.fetch_add(1, std::memory_order_relaxed);
         xplat_semaphore_post(g_worker.done);
     }
 }
 
-void tail_job(Cpu& c) { run_on_draw_worker(c, g_tail_translation); }
+void tail_job(Cpu& c) {
+    // The census window of this job opens here (ESI is the game object; +0x87E4 its frame counter, draw_overlap.cpp).
+    page_census_job_posted(*xmem::host<const uint32_t>(c.esi + 0x87E4));
+    run_on_draw_worker(c, g_tail_translation);
+}
 
 const DispatchEntry* find_entry(uint32_t address) {
     size_t count = 0;

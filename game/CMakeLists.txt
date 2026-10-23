@@ -140,6 +140,16 @@ if(JSRF_RECOMP_HOT_LIST)
 endif()
 option(JSRF_RECOMP_TRACK_WRITES
   "build a native translation over TrackedMemory, for a qualification build that installs game::recomp::g_write_hook" OFF)
+# Spec M19-D6's page census (host_native/runtime/page_census.h): also hook every guest load (game::recomp::g_load_hook).
+# A diagnostic: a loads-tracked build is several times slower, and it needs the writes tracked too.
+option(JSRF_RECOMP_TRACK_LOADS
+  "build the translation over TrackedMemory with a load hook as well, for the overlap page census (needs JSRF_RECOMP_TRACK_WRITES)" OFF)
+if(JSRF_RECOMP_TRACK_LOADS)
+  if(NOT JSRF_RECOMP_TRACK_WRITES)
+    message(FATAL_ERROR "JSRF_RECOMP_TRACK_LOADS needs JSRF_RECOMP_TRACK_WRITES")
+  endif()
+  target_compile_definitions(game PUBLIC JSRF_RECOMP_TRACK_LOADS=1)
+endif()
 set(recomp_sources "")
 if(JSRF_RECOMP_DIR)
   set(recomp_dir "${JSRF_RECOMP_DIR}")

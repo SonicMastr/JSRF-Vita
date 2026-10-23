@@ -16,6 +16,7 @@
 #include <task_walk_install.h>
 #include <billboard_group_install.h>
 #include <draw_overlap.h>
+#include <page_census.h>
 #include <draw_thread.h>
 #include <overrides.h>
 #include <scratch_lock.h>
@@ -670,6 +671,15 @@ int boot(const Options& o) {
         if (!override_game_patches(syms, game_patches, err))
             return fail("lockstep: " + err + " (" + cert + ")");
     }
+    // Spec M19-D6's page census (a diagnostic). A serial census wants every translation to run, so its hooks go in before
+    // the native hot paths and the overrides check for a write observer; an overlap census needs the hot paths (it joins
+    // on their walks), so its hooks go in after them, below.
+    if (!o.overlap_page_census.empty()) {
+        if (!native::enable_page_census(o.overlap_page_census.string(), o.overlap_census_first, o.overlap_census_last,
+                                        err))
+            return fail(err);
+        if (o.draw_thread == DrawThread::Serial) native::page_census_activate_hooks();
+    }
     // The decompiled game functions, which reach the kernel through game::kernel's services (spec M11-D2).
     native::install_game_kernel_services(&on_game_fatal);
     size_t game_rows = 0;
@@ -801,6 +811,7 @@ int boot(const Options& o) {
         native::set_task_delete_hook(&overlap_join_for_delete);
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;
+        native::page_census_activate_hooks();
         log::write(log::Level::Info, "draw thread: overlap over 0x00013B24 (the turn's tail), with 0x00013F1C and "
                                      "0x00013F5C; the five late walks, the run lists, 19 scratch users and D3D entries join it");
     }

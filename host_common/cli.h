@@ -186,6 +186,11 @@ struct Options {
     // that impersonates the game thread while the game thread waits, so every output is off's; overlap runs it on a
     // draw thread of its own while the game thread goes on to the next update (normal mode only).
     DrawThread draw_thread = DrawThread::Off;
+    // --overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (spec M19-D6, jsrf-native only, needs
+    // --draw-thread serial or overlap and a build with JSRF_RECOMP_TRACK_LOADS): the guest pages the draw and the update
+    // beside it share, written to <file> (game data: keep it outside the repository). Frames 1171-1441 by default.
+    std::filesystem::path overlap_page_census;
+    uint32_t overlap_census_first = 1171, overlap_census_last = 1441;
     // --d3d-resident on|off (spec M18-D4.11): draws name a quiet stream-0 vertex buffer where it lies in the guest arena
     // instead of copying it. Only with a renderer that reads resident runs (gxm, null); the parser makes it on by
     // default with gxm on the PS Vita.

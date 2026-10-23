@@ -102,35 +102,54 @@ inline void note_write(uint32_t address, uint32_t size) {
     if (g_write_hook) g_write_hook(address, size);
 }
 
+// A census build (CMake option JSRF_RECOMP_TRACK_LOADS, a diagnostic that needs JSRF_RECOMP_TRACK_WRITES, spec M19-D6's
+// page census, host_native/runtime/page_census.h) also reports every guest load made through this header. Without the
+// macro there is no hook and no branch: load8..load128 are the plain memcpy below.
+#if defined(JSRF_RECOMP_TRACK_LOADS)
+inline WriteHook g_load_hook = nullptr;
+inline void note_load(uint32_t address, uint32_t size) {
+    if (g_load_hook) g_load_hook(address, size);
+}
+#else
+inline void note_load(uint32_t, uint32_t) {}
+#endif
+
 inline uint8_t load8(uint32_t a) {
+    note_load(a, 1);
     return *host(a);
 }
 inline uint16_t load16(uint32_t a) {
+    note_load(a, 2);
     uint16_t v;
     std::memcpy(&v, host(a), 2);
     return v;
 }
 inline uint32_t load32(uint32_t a) {
+    note_load(a, 4);
     uint32_t v;
     std::memcpy(&v, host(a), 4);
     return v;
 }
 inline uint64_t load64(uint32_t a) {
+    note_load(a, 8);
     uint64_t v;
     std::memcpy(&v, host(a), 8);
     return v;
 }
 inline float load_f32(uint32_t a) {
+    note_load(a, 4);
     float v;
     std::memcpy(&v, host(a), 4);
     return v;
 }
 inline double load_f64(uint32_t a) {
+    note_load(a, 8);
     double v;
     std::memcpy(&v, host(a), 8);
     return v;
 }
 inline Xmm load128(uint32_t a) {
+    note_load(a, 16);
     Xmm v;
     std::memcpy(v.lane, host(a), 16);
     return v;
