@@ -546,6 +546,34 @@ stands at +1.0-1.5 ms against 0.5 and is the other open item (the front's per-en
 shifts). Checkpoint: if the next device session does not run the heavy window to its end at p52's fps minus 2 with the
 gate met, D7 stops and its measured state is written up.
 
+### D7 closed; storage (2026-10-24 afternoon)
+
+**D7 is stopped** at the user's two-day horizon with its final state in spec M19-D7's step 3 (b8e6f09c) and its code
+on the branch `claude/d7-shadow-view` (69a500d9, not pushed): the title route is exact through the view (hash log,
+digests, 0 conflicts), Dogenzaka is not (functions that allocate and initialise an object through direct access while the
+draw reads a stale shadow; the caller-keyed store trap finds them), the overlap-off gate is met (40.71 against 40.81), and
+the one device run of overlap+view (7.59 fps against p52's 29.01) predates the front's publish, so its cause is
+unconfirmed. Resume steps are in M19-D7.
+
+**Storage, at the user's demand.** C: had fallen to 8.6 GB free twice. Deleted: 214 Razor capture folders' bulk (each
+carried a 40 MB `eboot.bin` and a 36 MB ELF copy plus the raw Razor file; 31 GB), keeping every `report.md`,
+`report.json` and `game-final.log` in `m22.out/razor-reports/` (212 MB); 268 M18-era run folders the same way; 81 frozen
+arms (6.2 GB), keeping each `FROZEN.txt` in `m22.out/frozen-records/`, with p31cpu, p46cpu, p52cpu, p54cpu, p58cpu and the
+newest D7 arms left; 330 `run-input-*` staging folders (100 MB each) in the harness folders; the PC digest runs
+(`front-cost.out/d7pc`, 21 GB, and `m22.out/rt`, 3.5 GB); the source tars; the raw census; the dead M18 outputs; and in
+WSL 87 GB of build directories down to 0.3 GB (the vitaGL archives kept). C: is at 93 GB free. **Rules from here**
+(memory `storage-rules`): the harness puts each run's `--userdata` and `--log` on `host0:<run folder>` and deletes the
+run's staging, userdata copy and the capture's binary copies afterwards (`m22.out/harness/run-gpu.ps1`,
+`go-prof-m22.ps1`; `-DeviceStorage` is the old path for an A/B); nothing per run stays on the device; arms and build
+directories go once measured; no bulk archives anywhere.
+
+**The devkit's card is corrupted.** `ux0:data/jsrf` lists 1,899 entries after a reboot, every real file answers
+`ENOTDIR` (exists) and every sampled leftover answers `ENOENT` (listed, not openable), with duplicate names
+(`gxm-bank.bin` twice): phantom directory entries, the memory card's filesystem damaged by runs crashing mid-write, and
+the likeliest cause of the two days' "emptied game folder" incidents. `psp2ctrl` removed the 87 real leftovers; the
+phantoms need a filesystem repair or a format of the card (the user's call), after which `restore-game-data.ps1`, the
+bank staging and the route copy rebuild the device in about twelve minutes.
+
 *2026-10-24 14:30, the checkpoint (session d7-s14, arm 862380ed; M19-D7 step 3, 45c35a28):* **the gate is met** (overlap
 off, game thread 40.71 against p46's 40.81: the dynamic view costs the game thread nothing); overlap+view runs the heavy
 window to its end for the first time on the Vita, but at **7.59 fps** against p52's 29.01 (draw thread 114 ms;
