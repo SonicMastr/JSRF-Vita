@@ -310,6 +310,49 @@ through the `Cpu`'s `Memory`. (4) The touched set, the shadows and pristine copi
 at the join, the counters, the matrix-copy special case removed. (5) The front's view rule. (6) The tests, the PC probe
 comparison, the device session. Overlap's default stays off until D5's pass rule holds with D7 on.
 
+### M19-D7: built on the PC, refused by the Vita's memory (2026-10-24)
+
+D7 was built and verified on the PC (branch `claude/d7-shadow-view`, commit `af62d9f6`; not on main) and its step 1 failed on
+the devkit: **the table branch in every translated access doubles the translated code, and the Vita cannot boot it.** D7.1's
+"one well-predicted branch an access and no load" counted time, not bytes.
+
+- Device (session s15, 2026-10-24, p56cpu = the D7 build with `--draw-thread` off): the translation's text and read-only data
+  grow from 11.94 MB (p46cpu, p52cpu) to 23.72 MB (+11.8 MB, +99%; the SELF 41.5 to 53.6 MB). The log says `free user 9437184`
+  before the renderer for p46cpu (and `free user 0` after GXM's own allocation) and `free user -2097152` for p56cpu, then
+  `rhi: GXM initialize failed: 0x805B0002`: the game does not start, with or without overlap. So the game thread's ms against
+  p46cpu's legs cannot be read, and D7 needs a different mechanism for the translation. The device has about 9 MB of
+  headroom in all; any per-access code in the whole translation (one instruction an access is about 4 MB) is out.
+- What the PC showed (x64 debug, `--renderer null`):
+  `--draw-thread serial --draw-view on --deterministic` (the serial worker with the same view and snapshots; the frame hash is
+  taken after the job's writes reach the real pages) is hash-equal to `off` over 150 virtual seconds (8,992 frames of
+  `new_game`), `integration_native` (1,368 s) and `integration_diff` (733 s) pass, `--draw-thread overlap` runs 120 s with no
+  TRAP in 14 of 14 runs, and the title's probe frames at 1200, 1300 and 1400 are intact (no torn geometry; the intro's wipe
+  bars are the game's, serial shows them too). Free-running overlap and serial differ at a frame number by the game's own
+  timing, so the images cannot be compared pixel for pixel.
+- What D7 got wrong, from that build:
+  1. **A host pointer cannot be given the snapshot.** `xmem::host<T>` to a byte, a scalar that heads an array, or a structure
+     larger than a page reaches past its page, and the pool's slots are not neighbours: the first PC runs crashed in the
+     task list's radix sort (a 33 KB structure), in `index_range` (a 16-bit index pointer scanned the pool's end) and in the
+     matrix library. The build gave `xmem::host<T>` the real memory and made its pages *live* (never shadowed) for every `T`
+     but an opt-in `xmem::SnapshotType` (`Matrix`, `Vector3`), kept the snapshot for `DirectMemory`, `view_object<T>` (used
+     by `game::global<T>` for scalars) and `host_run(address, bytes)` (the D3D front), and added a guard of two pages after
+     each run of shadows and a fill of gaps up to two pages.
+  2. **The shadows do not subsume the matrix stack's copy** (D7.3): its globals and block share pages with data host pointers
+     reach (live pages), so the draw and the update shared the stack and trashed it (`f_000BDE30` read the identity matrix's
+     1.0f as a pointer within seconds). D2's copy stayed.
+  3. **The touched set is not 118 pages.** That census counted stores. The draw touches 600 and more pages a job in the heavy
+     window (it reads geometry, textures and tables); copying them twice at each post is about 5 ms on the game thread. The build
+     shadowed only pages something wrote (the join compares the update's and the draw's writes with the pristine copy; a page
+     unwritten for 3 jobs is left out until a 16th-post probe), about 20 pages a job.
+  4. **The heap and the kernel are shared state.** The draw's heap calls had to run on the real memory (the heap's critical
+     section lives in guest memory), its frees to wait for the join (a free writes links into a block whose old shadow the join
+     would copy back over them), and the kernel's pool, the draw's stack and the vblank counter's page never to be shadowed.
+- **What the next attempt needs:** the table branch only in the functions the draw runs (its call tree: the census's functions
+  and the native bodies), emitted as a second `Memory` type by the translator and a function list like `--hot-list`, so the
+  update's 85% of the code keeps `DirectMemory`; the translation grows by the draw tree's share of the accesses (about a
+  seventh) instead of all of it, which a measured Vita build must show to fit in the 9 MB. The mapping, the post and the join,
+  the pointer rules and the serial hash harness of the branch carry over unchanged.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
