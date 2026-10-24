@@ -41,6 +41,7 @@ uint32_t largest_magnitude(const std::array<float, 4>* rows, size_t count) {
 #endif
     return largest;
 }
+bool word_bounded(uint32_t largest_magnitude) { return largest_magnitude <= xshader::kBoundedMagnitudeBits; }
 bool rows_bounded(const ConstantRows& rows) {
     return largest_magnitude(rows.data(), rows.size()) <= xshader::kBoundedMagnitudeBits;
 }
@@ -134,6 +135,42 @@ VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shad
 }
 void VertexDrawData::note_rows() {
     rows_bounded_ = rows_bounded(constants());
+}
+void VertexDrawData::note_rows(uint32_t largest_magnitude) {
+    rows_bounded_ = word_bounded(largest_magnitude);
+}
+uint32_t gather_constant_rows(const float (&constants)[192][4], const uint8_t* slots, size_t count,
+                              std::array<float, 4>* out) {
+    uint32_t largest = 0;
+#if JSRF_VERTEX_PAYLOAD_NEON
+    // How many rows ahead the destination's lines are hinted: a 32-byte line holds two rows, and eight rows is four lines
+    // in flight, what the Cortex-A9's line-fill buffers take.
+    constexpr size_t kHintRowsAhead = 8;
+    const uint32x4_t magnitude = vdupq_n_u32(0x7FFFFFFFu);
+    uint32x4_t largest_rows = vdupq_n_u32(0);
+    // The first lines before the first load: the loop below hints from row kHintRowsAhead on.
+    for (size_t i = 0; i < kHintRowsAhead && i < count; i += 2) __builtin_prefetch(out + i, 1);
+    for (size_t i = 0; i < count; ++i) {
+        if (i + kHintRowsAhead < count && (i & 1) == 0) __builtin_prefetch(out + i + kHintRowsAhead, 1);
+        const uint32x4_t row = vreinterpretq_u32_f32(vld1q_f32(constants[slots[i]]));
+        vst1q_f32(out[i].data(), vreinterpretq_f32_u32(row));
+        largest_rows = vmaxq_u32(largest_rows, vandq_u32(row, magnitude));
+    }
+    uint32x2_t reduced = vmax_u32(vget_low_u32(largest_rows), vget_high_u32(largest_rows));
+    reduced = vpmax_u32(reduced, reduced);
+    largest = vget_lane_u32(reduced, 0);
+#else
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t bits[4];
+        std::memcpy(bits, constants[slots[i]], sizeof bits);
+        std::memcpy(out[i].data(), bits, sizeof bits);
+        for (const uint32_t word : bits) {
+            const uint32_t cleared = word & 0x7FFFFFFFu;
+            largest = cleared > largest ? cleared : largest;
+        }
+    }
+#endif
+    return largest;
 }
 VertexDrawData::VertexDrawData(std::shared_ptr<const VertexProgramSnapshot> shader, const std::array<float, 4>* rows,
     size_t row_count, float width, float height, float depth_scale, const xshader::VertexGlsl* lowering,

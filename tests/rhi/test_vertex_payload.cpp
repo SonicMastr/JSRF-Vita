@@ -4,9 +4,11 @@
 #include <rhi/vertex_payload.h>
 #include <rhi/vertex_constants.h>
 #include <rhi/native_vertices.h>
+#include <xshader/gpu_vertex.h>
 #include <xshader/vertex_output.h>
 #include "gxm/vertex_fallback.h"
 #include "gxm/diagnostic_support.h"
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <cmath>
@@ -973,4 +975,56 @@ TEST_CASE("vertex attribute bounds of a compacted draw read exactly the listed v
                 std::memcpy(at, &saved, 4);
             }
     CHECK(rhi::vertex_attributes_bounded(bytes.data(), order, 3, layout));
+}
+
+TEST_CASE("M22: gather_constant_rows copies the named rows and returns their largest sign-cleared lane word") {
+    // Rows with every kind of lane: negative, infinite, NaN (quiet and signalling), subnormal, at the bounded limit.
+    static float constants[192][4];
+    uint32_t seed = 12345;
+    for (auto& row : constants)
+        for (float& lane : row) {
+            seed = seed * 1664525u + 1013904223u;
+            const uint32_t bits = ((seed >> 3) & 0x4A7FFFFFu) | ((seed & 1u) << 31);   // any sign, magnitude below the limit
+            std::memcpy(&lane, &bits, 4);
+        }
+    const uint32_t special[] = {0x7F800000u, 0xFF800000u, 0x7FC00001u, 0x7F800001u /* signalling */, 0x00000001u,
+                                xshader::kBoundedMagnitudeBits, xshader::kBoundedMagnitudeBits + 1u, 0x80000000u};
+    for (size_t k = 0; k < 8; ++k) std::memcpy(&constants[100 + k][k % 4], &special[k], 4);
+    // Slot lists: increasing, shuffled, repeated, one row, and none.
+    std::vector<std::vector<uint8_t>> lists;
+    lists.push_back({});
+    lists.push_back({7});
+    lists.push_back({3, 1, 2});
+    std::vector<uint8_t> all(192), reversed(192), repeated(300);
+    for (size_t i = 0; i < 192; ++i) { all[i] = uint8_t(i); reversed[i] = uint8_t(191 - i); }
+    for (size_t i = 0; i < repeated.size(); ++i) repeated[i] = uint8_t((i * 37) % 192);
+    lists.push_back(all);
+    lists.push_back(reversed);
+    lists.push_back(repeated);
+    lists.push_back({100, 101, 102, 103, 104, 105, 106, 107});   // exactly the special rows
+    lists.push_back({100});                                      // +inf: unbounded
+    lists.push_back({105});                                      // the limit itself: bounded
+    for (const auto& slots : lists) {
+        std::vector<std::array<float, 4>> out(slots.size() + 2, std::array<float, 4>{9, 9, 9, 9});
+        // The destination starts one row in: nothing before or after the rows is written.
+        const uint32_t largest = rhi::gather_constant_rows(constants, slots.data(), slots.size(), out.data() + 1);
+        uint32_t expected = 0;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            CHECK(std::memcmp(out[i + 1].data(), constants[slots[i]], 16) == 0);
+            for (int lane = 0; lane < 4; ++lane) {
+                uint32_t bits;
+                std::memcpy(&bits, &constants[slots[i]][lane], 4);
+                expected = std::max(expected, bits & 0x7FFFFFFFu);
+            }
+        }
+        CHECK(largest == expected);
+        const std::array<float, 4> guard{9, 9, 9, 9};
+        CHECK(out.front() == guard);
+        CHECK(out.back() == guard);
+    }
+    // The verdict agrees with the single-row cases above: +inf is past the limit, the limit itself is within it.
+    uint8_t just_inf = 100, just_limit = 105;
+    std::array<float, 4> row{};
+    CHECK(rhi::gather_constant_rows(constants, &just_inf, 1, &row) > xshader::kBoundedMagnitudeBits);
+    CHECK(rhi::gather_constant_rows(constants, &just_limit, 1, &row) <= xshader::kBoundedMagnitudeBits);
 }

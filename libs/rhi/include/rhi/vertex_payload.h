@@ -25,6 +25,16 @@ bool vertex_attributes_bounded(const uint8_t* vertices, size_t count, const Vert
 bool vertex_attributes_bounded(const uint8_t* vertices, const uint16_t* order, size_t count,
                                const VertexLayout& layout);
 
+// Copies the constant rows `slots[0..count)` of `constants` to `out[0..count)` and returns the largest sign-cleared lane
+// word among them (0 for none): a draw's rows are bounded (xshader::kBoundedMagnitudeBits) exactly when that word is at
+// most the limit. One pass writes the rows and takes the verdict, where a copy and a second pass over the copy took two
+// (spec M22-D1, the recorder trim: VertexDrawData::note_rows was 1.04 ms a frame of the recorder at heavy, the copy 2.0).
+// On ARMv7 each row moves as one 16-byte NEON load and store, and the destination's lines are hinted ahead of the stores
+// (a pool slot is cold memory: the Razor census put the copy at about 8 microseconds a draw, DRAM latency, not work).
+// Pure loads, stores and integer operations: a signalling NaN in a row is neither quieted nor flagged.
+uint32_t gather_constant_rows(const float (&constants)[192][4], const uint8_t* slots, size_t count,
+                              std::array<float, 4>* out);
+
 class VertexProgramSnapshot {
 public:
     static std::shared_ptr<const VertexProgramSnapshot> create(const xshader::Program&,
@@ -176,6 +186,8 @@ private:
     // checks them, so the consumer (the render thread, the Vita's busier one) only reads rows_bounded_. The rows never
     // change after the draw is made.
     void note_rows();
+    // The same with the largest lane word gather_constant_rows returned for the rows (already in place).
+    void note_rows(uint32_t largest_magnitude);
     // attributes_bounded is ignored when `deferred`.
     static std::shared_ptr<const VertexDrawData> create_owned(std::shared_ptr<const VertexProgramSnapshot>,
         const float (&constants)[192][4],

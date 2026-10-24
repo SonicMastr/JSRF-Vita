@@ -22,9 +22,9 @@ struct PooledVertexDrawData {
                          const xshader::VertexGlsl* lowering, uint64_t constant_generation)
         : data(std::move(shader), rows.data(), row_count, width, height, depth_scale, lowering, constant_generation) {
         // The same rows create_owned copies: the program's static bindings, in their order.
+        // One pass copies the rows and takes the bounded verdict (gather_constant_rows), on the maker's thread.
         const std::vector<uint8_t>& slots = data.shader().lowered().constants;
-        for (size_t i = 0; i < row_count; ++i) std::memcpy(rows[i].data(), constants[slots[i]], sizeof(float) * 4);
-        data.note_rows();   // with the rows in place, on the maker's thread
+        data.note_rows(gather_constant_rows(constants, slots.data(), row_count, rows.data()));
     }
 };
 
