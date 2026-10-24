@@ -28,6 +28,17 @@ struct BackState {
     std::array<D3DMATRIX, 10> transforms{};      // D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9
     D3DMATERIAL8 material{};
     std::pmr::map<DWORD, LightSlot> lights;      // by index; fixed_function.cpp walks them in index order
+    // fixed_function_program's matrix products and the three matrices they came from (spec M22-D1, the recorder trim):
+    // the product is the same until WORLD0, VIEW or PROJECTION changes bytes, and the PC census of the title's route
+    // found 89% of fixed-function draws with all three equal to the draw before's (the game sets a world matrix per
+    // object, and an object is several draws). Keyed by the matrices' bytes, not by a write counter, so a test or a
+    // setter that writes `transforms` directly can never leave it stale. Only fixed_function_program touches it.
+    struct WorldViewMemo {
+        bool valid = false;
+        D3DMATRIX world{}, view{}, projection{};   // the inputs
+        D3DMATRIX world_view{}, world_view_proj{};  // world x view, and that x projection
+    };
+    mutable WorldViewMemo world_view_memo;
     D3DVIEWPORT8 viewport{};                     // as SetViewport stores it: clipped to the render target
     DWORD multisample_type = kMultisampleNone;   // the device's D3DPRESENT_PARAMETERS::MultiSampleType
     rhi::VertexConstantRegisters vs_constants;   // c[-96..95] at Register+96; values and validity mutate together

@@ -179,11 +179,22 @@ void fixed_function_program(const ShadowView& shadows, const BackState& s, DWORD
     std::memset(&uniforms, 0, sizeof uniforms);
 
     // The game keeps VIEW at identity and puts view x world into WORLD0 (survey §2.2); the product covers both.
-    D3DMATRIX world_view, world_view_proj;
-    multiply(s.transforms[kWorld0], s.transforms[kView], world_view);
-    multiply(world_view, s.transforms[kProjection], world_view_proj);
-    store(world_view, uniforms.world_view);
-    store(world_view_proj, uniforms.world_view_proj);
+    const D3DMATRIX& world = s.transforms[kWorld0];
+    const D3DMATRIX& view = s.transforms[kView];
+    const D3DMATRIX& projection = s.transforms[kProjection];
+    BackState::WorldViewMemo& memo = s.world_view_memo;
+    if (!memo.valid || std::memcmp(&memo.world, &world, sizeof world) != 0 ||
+        std::memcmp(&memo.view, &view, sizeof view) != 0 ||
+        std::memcmp(&memo.projection, &projection, sizeof projection) != 0) {
+        multiply(world, view, memo.world_view);
+        multiply(memo.world_view, projection, memo.world_view_proj);
+        memo.world = world;
+        memo.view = view;
+        memo.projection = projection;
+        memo.valid = true;
+    }
+    store(memo.world_view, uniforms.world_view);
+    store(memo.world_view_proj, uniforms.world_view_proj);
 
     for (DWORD stage = 0; stage < 2; ++stage) {
         const bool used = stage_used(shadows, key, stage);

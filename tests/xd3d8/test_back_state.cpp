@@ -2,7 +2,12 @@
 // the StateBlock fields it mirrors, and the vertex constants, which only production reads, live there alone.
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstring>
+
+#include <xd3d8_back/back_log.h>
+#include <xd3d8_back/fixed_function.h>
+#include <xd3d8_back/shadow_view.h>
 
 #include "d3d_fixture.h"
 
@@ -69,4 +74,44 @@ TEST_CASE("M18-D4.1: after the setters, BackState holds what the StateBlock fiel
     CHECK(d.back_recorder.state().multisample_type == d.params.MultiSampleType);
     CHECK(d.back_recorder.state().vs_constants[-37 + 96][0] == 9.0f);
     CHECK(d.back_recorder.state().vs_constant_generation > 0);
+}
+
+TEST_CASE("M22: fixed_function_program's matrix products follow WORLD0, VIEW and PROJECTION, memoized by their bytes") {
+    // The memo must never serve a product of other matrices: change each input in turn, write `transforms` directly (as a
+    // test or a setter may), and compare every result with the products multiply() gives.
+    detail::BackState s;
+    std::array<uint8_t, detail::kSnapshotBytes> snapshot{};
+    const detail::ShadowView shadows(snapshot.data());
+    const detail::BackLog log;
+    const auto matrix = [](float seed) {
+        D3DMATRIX m{};
+        for (int i = 0; i < 16; ++i) m.m[i / 4][i % 4] = seed + float(i) * 0.25f - (i == 5 ? 3.0f : 0.0f);
+        return m;
+    };
+    const auto check = [&](const char* what) {
+        INFO(what);
+        rhi::ProgramKey key;
+        rhi::VertexUniforms u{};
+        detail::fixed_function_program(shadows, s, 0x142, key, u, log);
+        D3DMATRIX wv, wvp;
+        detail::multiply(s.transforms[6], s.transforms[0], wv);
+        detail::multiply(wv, s.transforms[1], wvp);
+        CHECK(same_bytes(u.world_view, wv.m, sizeof wv.m));
+        CHECK(same_bytes(u.world_view_proj, wvp.m, sizeof wvp.m));
+    };
+    s.transforms[6] = matrix(1.0f);
+    s.transforms[0] = matrix(2.0f);
+    s.transforms[1] = matrix(3.0f);
+    check("first");
+    check("again, from the memo");
+    s.transforms[6] = matrix(4.0f);
+    check("a new world matrix");
+    s.transforms[0] = matrix(5.0f);
+    check("a new view matrix");
+    s.transforms[1] = matrix(6.0f);
+    check("a new projection matrix");
+    s.transforms[1].m[3][3] = -0.0f;   // one byte pattern changes (-0.0 against 0.0 would compare equal as floats)
+    check("a sign-bit change");
+    s.transforms[1].m[3][3] = 0.0f;
+    check("and back");
 }
