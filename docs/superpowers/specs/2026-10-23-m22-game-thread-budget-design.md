@@ -516,6 +516,20 @@ program for a draw that serial never makes at that moment (the accepted one-tick
 is measured without `--gxm-strict-bank` and the bank needs the superset of keys the lag can produce; the front keeps
 reading the draw thread's view, never live state.
 
+*2026-10-24 morning, D7's third pass:* **the Vita layout is on main (7e4ffd63): +38.8 MB free, the game thread within
+0.2 ms of p46.** The rest of D7 as designed is the wrong shape for this CPU: the 4 ms game-thread tax is not the
+translation (+0.04) but the presence of thread checks in `xmem`'s accessors across all native code (about 3 ms from code
+growth and inlining shifts) plus wrappers (0.9); on the device the draw thread's view costs about 13 ms (per-access
+indirection 6.5, the join's diff 2.8 + 2.8, a mutex per page 1.0) against the estimated 3.2, so overlap with D7 is
+slower than no overlap; and the per-word diff copies the draw's stale value over words the update also wrote (a null
+vtable pointer after the join). The bank's missing programs were real (Dogenzaka: 10 keys serial never makes, the
+one-tick lag's draw set) and the device run without the strict bank reached the corruption instead. **D7 is rescoped**
+(M19 spec to be amended with the result): the view only in the functions that read pages holding shared words (the
+census names them; a PC audit build traps any other read of a shadowed page), the shadow set the pages holding shared
+words (about 106), copy-back a whitelist of the true-dependency words (the billboard visibility, the task sort links;
+about 3.6 KB) instead of a diff, the page attributes cached at the post. The game-thread tax then is zero by
+construction and the draw thread's cost is confined to those readers' accesses.
+
 ### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
 
 | Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
