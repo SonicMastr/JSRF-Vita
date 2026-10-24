@@ -546,6 +546,16 @@ stands at +1.0-1.5 ms against 0.5 and is the other open item (the front's per-en
 shifts). Checkpoint: if the next device session does not run the heavy window to its end at p52's fps minus 2 with the
 gate met, D7 stops and its measured state is written up.
 
+*2026-10-24 14:30, the checkpoint (session d7-s14, arm 862380ed; M19-D7 step 3, 45c35a28):* **the gate is met** (overlap
+off, game thread 40.71 against p46's 40.81: the dynamic view costs the game thread nothing); overlap+view runs the heavy
+window to its end for the first time on the Vita, but at **7.59 fps** against p52's 29.01 (draw thread 114 ms;
+`VertexBoundsScan` 17.9 ms: the arm predates the front's `publish` and read stale vertex and index bytes in place). On the
+PC the view is not yet hash-equal (digests diverge at frame 1555 with publish; a serial run through the view shows 6,519
+conflicting words, an unlisted writer the audit does not yet trap, since it traps reads only). The list is 305 translated
+functions plus 86 rows, 160k table accesses a job. One final bounded round was granted: the audit extended to stores and
+iterated to digest equality on the PC first, then one device session with the publish arm and probe frames; D7 stops
+after it whatever it shows, with the numbers in M19-D7.
+
 ### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
 
 | Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
