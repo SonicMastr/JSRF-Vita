@@ -521,3 +521,25 @@ about a week of build and probe verification; not the two days. Until it lands, 
   per-draw buffer growth, the other project's `IB_CHUNK`/`FAST_FETCH` moves); the render thread's 28 (GXM system calls
   7.5 at 13 µs a draw, `rhi::validate` 0.9, the planners 1.2); the front's 9 on the draw thread (the same named-in-place
   data takes its copies too). The GPU's 23 ms fits 30 fps.
+
+### Session s12: the recorder's first cut (2026-10-23 night, ad1ba226, kept)
+
+| | p52 overlap (control) | p54 overlap | p54 head |
+|---|---:|---:|---:|
+| recorder thread, scheduled ms a frame | 17.99 | **14.61** | 15.72 |
+| draw thread | 29.13 | 29.13 | |
+| render thread | 27.8 | 28.6 | |
+| core 1 occupancy (update, DPC, the floating recorder) | 94.4% | **90.2%** | |
+| fps | 28.82 | 28.96 | 24.02 |
+
+`write_indices` as a NEON `rebase_indices_blocks` 3.05 -> 2.29; `create_deferred` + `note_rows` as `gather_constant_rows`
+3.14 -> 2.79; `PacketRing::release` 0.89 and `Handshake::back_published` 0.62 gone (the back publishes every 16
+packets, when dry, when the front waits, before OpenFrame and Present); `fixed_function_program` 0.57 -> 0.35 (a matrix
+memo, 89% hits). Frame digests and hash logs identical across old and new code in `inline`, `deferred` and `thread`,
+with the null renderer and with `--renderer gles2 --gpu-vertices`; `integration_native` 1285 s; the portable check and the
+ring's TSan test pass. `rhi::copy_run` (2.6 ms) is the render thread's, not the recorder's: `thread_rules.csv` corrected.
+Open: one shutdown segfault in about twenty PC runs after the last digest, none in the old code (a teardown race around
+the handshake, being chased before anything ships). The draw thread and the render thread are the frame's limit; the
+recorder's cut frees core time for the second update tick. Next cuts: constant rows as deltas against a shared base
+(about -2.8 and the matching read on the render thread), indices written once (-2.3), then the render thread's
+`rhi::validate` and GXM call count.
