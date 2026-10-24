@@ -554,3 +554,22 @@ the handshake, being chased before anything ships). The draw thread and the rend
 recorder's cut frees core time for the second update tick. Next cuts: constant rows as deltas against a shared base
 (about -2.8 and the matching read on the render thread), indices written once (-2.3), then the render thread's
 `rhi::validate` and GXM call count.
+
+### The recorder's second round and the render thread (2026-10-24 night; 7b354914, 44ac52d4, 240f471b)
+
+| Cut | Device result (overlap, heavy window) | Verdict |
+|---|---|---|
+| the shutdown segfault | pre-existing: `ExitProcess` tore the loader down under live game threads (`ntdll!RtlpWaitOnCriticalSection`), 11-12 of 12 under the debugger in old and new code; `end_process` now ends with `TerminateProcess` on Windows (`platform::exit_process_now`); 0 of 12 after | fixed, pushed |
+| constant rows as deltas against a shared base | recorder 14.44 -> 14.58; render **28.4 -> 30.2**: `rolling_rows()` 3.27 ms, 58% on loads of a base the recorder wrote on another core (61 cache lines a base; the title needs a new base far oftener than the PC route's 1 draw in 11) | parked (`claude/rt-delta-parked`) |
+| indices written once | already so: the GXM renderer draws from the arena; the 2.3 ms is the uncached write itself; identical lists are 14% of draws but 1.5% of bytes | nothing to do |
+| `rhi::validate` out of production (`--gxm-validate`, default off) | render thread **28.35 -> 26.93**, core 0 96.7 -> 93.6%, fps **29.29 -> 30.16** | kept |
+| per-draw GXM calls | the state sets are already shadow-diffed; what is left each draw (stream, two uniform buffers, the draw) changes every draw | nothing safe to cut |
+
+The limit of both the recorder (about 14.5 ms) and the render thread (about 27) is now cache lines moving between
+cores; the next cut would be the constant blocks the render thread writes to the GPU slot (3 KB a draw, about 350
+draws), which needs a block per program and generation and so a bank change.
+
+*The devkit's game data was emptied a second time during the night's interleaved sessions* (the first was 12:44-15:22);
+the harness deletes nothing, the cause is unknown, and `go-prof-m22.ps1` now checks `ux0:data/jsrf/game/default.xbe`
+before every run and restores the folder (copies only) when it is missing. Two agents also named their next session
+script alike and one ran the other's arms; session names now carry an agent prefix.
