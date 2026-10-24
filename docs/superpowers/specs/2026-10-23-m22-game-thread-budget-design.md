@@ -463,3 +463,32 @@ equal frame digests, `integration_diff` 742 s and `integration_native` 1292 s pa
 - Both are build changes with no exactness content; they decide whether 30 fps presented with 60 Hz logic is reachable
   on this layout before the shared pages are made exact (the census note, `docs/superpowers/notes/2026-10-23-m19-shared-pages.md`,
   when it lands). The tearing (M19-D6) is unchanged by either and remains the ship blocker for overlap.
+
+### The shared pages, measured (2026-10-23; `docs/superpowers/notes/2026-10-23-m19-shared-pages.md`, a52e9d0b)
+
+A word-level census (`--overlap-page-census`, a build with `JSRF_RECOMP_TRACK_WRITES` and the new
+`JSRF_RECOMP_TRACK_LOADS`; `--draw-thread serial --replacements none` so every access is a translation's) over the heavy
+window's 271 ticks: **about 18 KB of words are truly shared**; the 67 "pages both write" were mostly false sharing.
+
+| Class | Words | Bytes | What |
+|---|---:|---:|---|
+| snapshot: the update writes, the draw only reads | 2,499 | 10.0 KB | particle and emitter objects (0x08010000-0x0801F000), object poses and matrices (0x05EEB000-0x05EF4000), the billboard records' positions |
+| scratch: both write, neither reads the other's | 1,084 | 4.3 KB | transform scratch (0x05BF0000, 0x05D3F000), the MMATRIX output buffers (0x00231000, 0x00232000) |
+| true dependency: the draw writes, the next update reads | 900 | 3.6 KB | 646 words are the billboard records' visibility (the draw's pass 0x000C29C0/0x000C2FE0 writes flags, camera distance and the device's result; `update_member` 0x000C2420/0x000C2480 reads them next tick); task sort links; a few single words |
+
+Uncounted: the D3D front's `xmem::host` reads and the native hot paths' accesses (the hook sees translations only).
+The update makes 378k accesses a tick, the draw 476k a frame.
+
+**The design this decides (M19-D7, to be written as its own spec before it is built):** a page table on the **draw
+thread only**. At the post, the pages the draw touches get private copies (the known set is about 118 pages, 0.5 ms
+at 1 GB/s; or copy on first access); every guest access the draw thread makes, in translated code, in the native
+bodies it runs and in the front's `xmem::host`, goes through `table[addr >> 12] + (addr & 0xFFF)`: about 3.2 ms a
+frame at 3 cycles an access, which the draw thread's 27 ms affords on a 33 ms budget once it has its own core (s8).
+The draw's stores set a per-word bit; at the join only the words the draw wrote are copied back (never whole pages:
+false sharing would clobber the update's writes), so the next update reads the draw's visibility results one tick
+late and consistent, which is the "accepted one-tick feedback" of M19-D5's pass rule; the scratch pages' copy-back is
+decided per structure (5 pages). The table on the update thread instead (2.6 ms a tick) does not fit two ticks a frame
+beside the DPC thread. Open: the front's and the native bodies' reads must take the table too (a per-thread base in
+`xmem` on the Vita, read through the fast TLS of `thread_cpu_fast`); the shared heap pages move between scenes, so the
+copy set is discovered at run time, not fixed; a `--catch-up 2` window holds two updates and widens the set. Size:
+about a week of build and probe verification; not the two days. Until it lands, overlap tears as M19-D6 describes.
