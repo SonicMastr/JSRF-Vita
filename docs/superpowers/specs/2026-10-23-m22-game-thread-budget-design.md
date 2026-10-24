@@ -231,6 +231,34 @@ The order from here, each kept by the pass rule:
 
 (Each lever's ABA follows as it is measured.)
 
+## M22-R8 Algorithmic rows (2026-10-24; the goal restated on R7's evidence)
+
+R7 measured that a decompiled body written as a transcription of the original (every load the original made, in its
+order) costs exactly what its translation costs on the Cortex-A9, so decompiling by itself buys nothing and the bridges
+around it cost. What has paid, 17 ms a frame so far (s6), is a body written as a program of its own that yields the
+same bytes: the matrix and math fast paths of M18-D8, the native hot paths. R8 makes that the rule for every row that
+matters on the game thread:
+
+- **Same bytes, any program.** A row may compute its result by any program that writes the same guest bytes and
+  returns the same registers as the original for every input the original accepts: fewer loads (a value the original
+  re-read sixteen times is read once when nothing between the reads can write it: one thread, no call, no volatile
+  store to that address, which the row's comment proves from the disassembly), block copies and transposes instead of
+  element loops, host-side scratch instead of guest scratch the game never reads back (proved by the hash compare: the
+  bytes the original left in guest scratch that the game later reads must still be written), and NEON only where
+  whole vectors move with no per-element rule (R7: per-element NEON is 0.1 ms slower than the VFP; M18-D8's unchecked
+  paths with their NaN test stand).
+- **The order of work is the census's**: the hottest bodies first, by ms a frame on the game thread (`game/decompiled`
+  8.2 ms, `game/native` 4.6, and the translated bodies of R7's chain on the parked branch `claude/wt-r7-code`:
+  `copy_transposed_transform` 0.36, `set_vertex_constants` 0.68 with its registry call, `get_transform`, `draw_record`
+  0.73), each with its before and after ms from one device session and kept by the pass rule; a row that does not beat
+  its translation by 0.1 ms stays a translation.
+- **The crossings a row still pays** are measured, not assumed: the entry bridge from translated callers (0.24 ms on
+  `set_vertex_constants`), and the registry's call to an XDK replacement (0.28 ms there). A row whose callers are all
+  rows pays no entry bridge; a row that calls the D3D front may call the replacement's C++ function directly
+  (`game` may depend on `xd3d8`, AGENTS "Dependency direction") where the hybrid host's instrumentation of that entry is
+  not needed, decided per function in the spec.
+- Exactness is unchanged: unit tests on hand-worked values, `--ab` every call, the hash compare, `integration_native`.
+
 ## Not in this milestone
 
 - Changing what the game draws or computes; every change is exact.
