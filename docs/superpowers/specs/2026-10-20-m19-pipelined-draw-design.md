@@ -238,6 +238,78 @@ and the draw reads those copies. But in overlap the draw thread is the limiter (
 the 4 to 6 ms the overlap wins. The 67 pages both threads write are a second, unsolved problem. So the frozen state is
 not planned; the title's rate waits on making the game thread's own work cheaper.
 
+## M19-D7 Exact overlap: the draw thread's own view of guest memory (2026-10-23)
+
+**Why now.** The user's target changed on 2026-10-23 to 30 fps presented with the logic at 60 Hz, which fits only with
+the draw on its own thread (spec M22, "The direction after s6"). With D5's layout fixed (the draw thread alone on core
+2, 59b33e61) overlap runs the title at 28-30 fps, so what keeps it off is D6's tearing alone. The word-level census of
+2026-10-23 (`docs/superpowers/notes/2026-10-23-m19-shared-pages.md`) sized that: about 18 KB of words are truly shared
+between the update and the draw in the heavy window (10 KB the update writes and the draw only reads: particles,
+emitters, object poses and matrices; 4.3 KB of scratch both write; 3.6 KB the draw writes and the next update reads,
+646 words of it the billboard records' visibility), on about 118 pages the draw touches a frame. D6's "67 pages both
+write" was mostly false sharing on the same pages. The tearing has a second source the hook could not see: the D3D
+front staging a vertex buffer the update is rewriting (a `D3DVertexBuffer_Lock` kept while a job is open is replayed at
+the join, but the game writes the buffer right after the Lock returns).
+
+**D7.1 The view.** The game thread keeps the direct base. The draw thread reaches guest memory through a page table
+`T` (one host pointer per 4 KB guest page: 40,960 entries for the 160 MB block, 160 KB, L2-resident) that maps each
+page to the real page or to a private **shadow** of it. Every guest access the draw thread makes goes through `T`:
+
+- the translation: `Memory` (`game/include/game/recomp/runtime.h`) carries `base` and `table`; `load`/`store` compute
+  `table ? table[a >> 12] + (a & 0xFFF) : base + a`. The game thread's `Cpu` has `table == nullptr`, so it pays one
+  well-predicted branch an access and no load; the draw thread's pays the branch and the table load (the census's
+  476k accesses a frame at about 3 cycles: 3.2 ms). The emitted code does not change (it calls `mem.load32`), so no
+  `TRANSLATION_FORMAT` change; the emitter keeps its restrict contract;
+- the native bodies the draw runs (the material record, the model walker, the billboard group): their accesses go
+  through the `Cpu`'s `Memory`, not the global base functions; an audit of `host_native/runtime/*.h` makes it so;
+- `xmem::host` (the decompiled rows on the draw thread, `game::global`, the D3D front): `xmem` holds a per-thread table
+  pointer, read on the Vita through the fast TLS of `thread_cpu_fast` (TPIDRURO, one load) and on the PC through a
+  `thread_local`; null on every thread but the draw thread. A conversion is one table lookup, so a vertex run named by
+  one pointer costs one lookup, not one a byte.
+
+**D7.2 The post.** At the hand-off the game thread copies, for every page in the draw's **touched set** (the pages the
+draw thread's table recorded in the previous job; about 118, 0.47 MB), the real page into that page's shadow and into
+a **pristine** copy (two copies, about 0.95 ms at 1 GB/s on the game thread), and points `T` at the shadows. The
+update then writes live memory through any mechanism it likes (translated stores, decompiled rows, native bodies): no
+hook on the update is needed, which is what makes this exact for the decompiled code's plain stores. A page the draw
+touches for the first time in a job is not shadowed in that job (the first access cannot recover the old bytes); it
+joins the touched set for the next post, and the `draw thread:` line counts such first touches a frame: in a steady
+scene they must be near zero, and the count is the design's own check.
+
+**D7.3 The join.** The draw's writes landed in shadows. At the join the game thread diffs each touched shadow against
+its pristine copy, word by word (about 0.3 ms), and copies only the words that differ back into the real page: the
+draw's writes, and nothing the update wrote (whole-page copies would clobber the update's writes on falsely shared
+pages). So the next update reads the draw's visibility results one tick late and consistent, D5's accepted one-tick
+feedback; scratch words both wrote take the draw's value, which the census says neither thread reads from the other.
+Deferred frees (the update frees a page the draw's job still uses) stay as they are: the real page is not reused before
+the join, so the copy-back cannot land in a reused page. D2's matrix-stack copy (`xmem::kMatrixCopyTag`,
+`copy_thread_stack`) becomes a special case of the shadows and is removed with D7, not kept beside it.
+
+**D7.4 The front.** The front's views are host pointers formed through the draw thread's table, so a staged copy
+reads the snapshot. A run named in place (D4.11, the resident vertex buffers) is named only when none of its pages is
+shadowed, since the GPU reads the real pages later; a run with a shadowed page is staged as a copy. Dynamic buffers
+the update rewrites each tick are therefore copied, which is what the resident rule does with them today.
+
+**D7.5 Costs against the 30 fps budget.** Draw thread 29 + 3.2 = about 32 ms of 33; game thread 13 + 1.3 (the post's
+copies, the join's diff) = 14.3 a tick, 28.6 for two ticks beside the DPC thread's 4.7 on core 1. Both fit only if the
+recorder's 17 ms a frame comes down (spec M22, sessions s9-s11: the three cores are at 95-97%); D7 and that work are
+built together.
+
+**D7.6 Verification.** Unit tests on a fixture guest block: the table maps, the post copies, the join copies back
+exactly the written words and nothing else, a first touch is counted and shadowed next time, a run with a shadowed page
+is staged. On the PC, overlap against `serial` at fixed probe frames of the title: the images may differ only where the
+one-tick visibility lag shows, which a pixel-difference threshold and the eye both check; a `--overlap-page-census`
+run reports zero first touches in the steady window. On the device: D5's pass rule (fast_route213 and `dogenzaka_stage`
+to the end, probes with no torn geometry, missing objects or flicker beyond the one-tick feedback, the 30-minute soak),
+Razor's thread table for the draw thread's and game thread's ms a frame, and the fps and ticks/s of the heavy window
+with `--catch-up 2 --overlap-skip-draw on`.
+
+**D7.7 Order of work.** (1) `Memory` with the table and the branch, the game thread unchanged; the HEAD arm must not lose
+0.5 ms on the device. (2) `xmem`'s per-thread table and `game::global` through it. (3) The native bodies' accesses
+through the `Cpu`'s `Memory`. (4) The touched set, the shadows and pristine copies at the post, the diff and copy-back
+at the join, the counters, the matrix-copy special case removed. (5) The front's view rule. (6) The tests, the PC probe
+comparison, the device session. Overlap's default stays off until D5's pass rule holds with D7 on.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
