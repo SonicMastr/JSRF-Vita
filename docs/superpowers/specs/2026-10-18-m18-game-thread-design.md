@@ -1434,6 +1434,23 @@ dry run of the counts build and S15 decide the list instead [profile §9, §10]:
      the bounded verdict (`note_rows`, 1.04 ms) is taken in the same pass, with the destination lines hinted ahead (a
      slot is cold: about 8 us a draw for 160 rows). The generation does not repeat enough to share rows: of 112,000
      NV2A draws of `fast_route213`, 11% have the shader and constants of the draw before (measured on the PC).
+   - **Tried and not kept: constant rows as deltas against a shared base** (2026-10-24, local branch
+     `claude/rt-delta-parked`). A draw named a shared copy of the register file and carried the rows that changed since it
+     (13.7 on average on the PC route, a base every 11 draws), with the rows laid out per thread on the render side. On the
+     device (heavy window, overlap) the recorder did not move (`gather_constant_rows` 2.65 ms became
+     `create_deferred_delta` 2.79: a new base is 61 cold lines to write, and the title's heavy scene needs one far more
+     often than the route's average) and the render thread rose 28.4 -> 30.2 ms (laying the rows out from a base the
+     recorder had just written: 3.3 ms, 58% on the base's loads, cross-core lines). `copy_run` fell 1.1 ms, as the
+     renderer's block copy then read hot rows. What a draw's 2.5 KB of constants cost is the lines that cross from the
+     recorder's core to the renderer's, and fewer draws' worth of them did not cost less.
+   - **`--gxm-validate=on|off`** (default off): the gxm renderer validated every frame (`rhi::validate`, 1.15 ms a frame
+     of the render thread); the frames the recorder makes pass it, which the null renderer and the tests check. Device:
+     render thread 28.35 -> 26.93 ms, core 0 96.7% -> 93.6%, 29.29 -> 30.16 fps (heavy window, overlap, p54cpu against
+     p58cpu).
+   - **Indices written once: already so.** The gxm renderer draws an index run where it lies in the frame arena
+     (`IndexSource::ArenaIndices`, draw_vita.cpp), the GPU-read uncached memory the recorder writes, so there is no second
+     copy to remove; the 2.3 ms is the uncached write itself (87% of `rebase_indices_blocks` samples sit behind its stores).
+     Identical index lists within a frame are 14% of draws and about 1.5% of bytes, not worth a dedupe.
    - **The fixed-function matrix memo**: 89% of 172,000 fixed-function draws have WORLD0, VIEW and PROJECTION equal
      to the draw before's, so the two 4x4 products are kept (`fixed_function_program`, 0.58 ms).
    - **A moved draw** (`FrameList::draw(DrawCall&&)`): the call is moved into the frame list, so a vertex program's
