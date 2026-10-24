@@ -530,6 +530,22 @@ words (about 106), copy-back a whitelist of the true-dependency words (the billb
 about 3.6 KB) instead of a diff, the page attributes cached at the post. The game-thread tax then is zero by
 construction and the draw thread's cost is confined to those readers' accesses.
 
+*2026-10-24 afternoon, D7's fourth pass (branch 84e4c28f):* the third shape is built and proven on the PC: a reader
+list of 175 translated functions (1.9% of 8,982), 27 decompiled rows run as their translations' view variants on the
+draw, 6 native bodies instantiated twice; a PC audit build traps any read of a shadowed page outside the list and finds
+0 sites after four rounds on the title and Dogenzaka; serial through the view is hash-equal; the title's frame digests
+are 5,996 of 5,996 equal; table-aware accesses fall to 65-117k a job from the census's 476k. The device exposes the
+remaining flaw: the shadow set and the copy-back list were addresses derived offline on the PC and shifted to the Vita's
+layout, but the heap lays out differently there (the emitter pages move), so a view variant read a stale pointer and the
+run crashed in `game::model::particle_colour`; Dogenzaka's digests also show 98 bursts of 15 differing frames, a word the
+draw writes that a *later* update reads, which the N/N+1 census window cannot see. Decided: **no address sets on either
+host.** The shadow set is the pages the view functions touched in the previous job (recorded by the table path itself,
+free), the copy-back is the words the view functions stored this job (a dirty bit per word; the update wins a conflict
+and it is counted), the function list alone stays offline and the audit extends to stores. The HEAD gate (overlap off)
+stands at +1.0-1.5 ms against 0.5 and is the other open item (the front's per-entry view lookup and -Os inlining
+shifts). Checkpoint: if the next device session does not run the heavy window to its end at p52's fps minus 2 with the
+gate met, D7 stops and its measured state is written up.
+
 ### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
 
 | Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
