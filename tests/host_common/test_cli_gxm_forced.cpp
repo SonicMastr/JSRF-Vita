@@ -181,3 +181,22 @@ TEST_CASE("M18-D4.13 (Vita build): --gxm-resident-mirror=on|off, on by default, 
     CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-resident-mirror=on"}, err));
     CHECK(err == "--gxm-resident-mirror requires --renderer gxm");
 }
+
+TEST_CASE("M22 (Vita build): --gxm-validate=on|off, off by default, reaches GpuOptions") {
+    std::string err;
+    auto options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK_FALSE(options->gxm_validate);
+    rhi::GpuOptions gpu;
+    host::apply_gxm_options(*options, gpu);
+    CHECK_FALSE(gpu.gxm_validate);
+    options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-validate=on"}, err);
+    REQUIRE_MESSAGE(bool(options), err);
+    CHECK(options->gxm_validate);
+    host::apply_gxm_options(*options, gpu);
+    CHECK(gpu.gxm_validate);
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-validate"}, err));
+    CHECK(err == "--gxm-validate needs =on or =off");
+    CHECK_FALSE(parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gles2", "--gxm-validate=on"}, err));
+    CHECK(err == "--gxm-validate requires --renderer gxm");
+}

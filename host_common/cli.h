@@ -113,6 +113,9 @@ struct Options {
     int gxm_gpu_live = -1;
     // --gxm-resident-mirror=on|off (spec M18-D4.13): resident vertex runs drawn from copies in a CDRAM pool. On.
     bool gxm_resident_mirror = true;
+    // --gxm-validate=on|off (spec M22-D1): the gxm renderer runs rhi::validate on every frame before it draws it. Off: the
+    // recorder produces frames that pass it (the null renderer and the tests check that), and it cost the render thread 1.1 ms a frame.
+    bool gxm_validate = false;
     // --gxm-headroom-bytes <n>: the Vita native host holds an ordinary cached block of n bytes after its guest block,
     // whatever renderer draws (M17-D3). The only --gxm-* option that does not need --renderer gxm.
     uint64_t gxm_headroom_bytes = 0;

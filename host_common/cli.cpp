@@ -79,7 +79,8 @@ constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",   
 // --cache-opaque-scan (lever 5) and --gxm-resident-mirror (M18-D4.13). The value is part of the token, so none of them
 // has a separate value argument; a lever missing here is read from an option file as one that needs a value.
 constexpr std::string_view kOnOffOptions[] = {"--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
-                                              "--gxm-alpha-one-targets", "--cache-opaque-scan", "--gxm-resident-mirror"};
+                                              "--gxm-alpha-one-targets", "--cache-opaque-scan", "--gxm-resident-mirror",
+                                              "--gxm-validate"};
 
 // "--gxm-half-chains=on" -> "--gxm-half-chains": the option's name, without a =value.
 std::string_view option_name(std::string_view option) { return option.substr(0, option.find('=')); }
@@ -167,7 +168,8 @@ const char* const kUsage =
     "            [--renderer gxm (PS Vita only) [--gxm-strict-bank] [--gxm-gles2-compat] [--gxm-bank <path>] [--gxm-miss-file <path>]\n"
     "             [--gxm-quantize-lod-bias=on|off] [--gxm-half-chains=on|off] [--gxm-drop-depth-store=on|off]\n"
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]\n"
-    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>] [--gxm-resident-mirror=on|off]]\n"
+    "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>] [--gxm-resident-mirror=on|off]\n"
+    "             [--gxm-validate=on|off]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
@@ -583,7 +585,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                                 name == "--gxm-half-chains"       ? &o.gxm_half_chains :
                                 name == "--gxm-drop-depth-store"  ? &o.gxm_drop_depth_store :
                                 name == "--gxm-alpha-one-targets" ? &o.gxm_alpha_one_targets :
-                                name == "--gxm-resident-mirror"   ? &o.gxm_resident_mirror : nullptr;
+                                name == "--gxm-resident-mirror"   ? &o.gxm_resident_mirror :
+                                name == "--gxm-validate"          ? &o.gxm_validate : nullptr;
             if (lever) {
                 if (!parse_on_off(a, name, *lever)) {
                     err = std::string(name) + " needs =on or =off";

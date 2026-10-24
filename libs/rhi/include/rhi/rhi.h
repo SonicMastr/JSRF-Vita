@@ -414,6 +414,9 @@ struct GpuOptions {
     // Spec M18-D4.13 (--gxm-resident-mirror): the gxm renderer draws resident vertex runs from copies in a 24 MiB CDRAM
     // pool instead of the guest block, which the GPU reads slowly. Only with resident_memory.
     bool gxm_resident_mirror = true;
+    // Spec M22-D1 (--gxm-validate): the gxm renderer runs validate() on every frame. Off by default: it cost 1.1 ms a frame of
+    // the render thread, and the frames the recorder makes pass it.
+    bool gxm_validate = false;
     // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
     // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
     std::function<uint64_t()> frame_queued_for_ns;

@@ -21,6 +21,7 @@ inline void apply_gxm_options(const Options& options, rhi::GpuOptions& gpu) {
     gpu.gxm_scope_windows = options.gxm_scope_windows;
     gpu.gxm_gpu_live = options.gxm_gpu_live;
     gpu.gxm_resident_mirror = options.gxm_resident_mirror;
+    gpu.gxm_validate = options.gxm_validate;
     gpu.cache_opaque_scan = options.cache_opaque_scan;
 }
 

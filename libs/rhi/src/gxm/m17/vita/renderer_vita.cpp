@@ -345,8 +345,10 @@ private:
         // 1. Validation: the RHI's rules, the point-size rule (M17-D1) before any resource changes, and the arena's frame-level
         //    texture checks (apply_texture_commands on its own table).
         Clock::time_point t = Clock::now();
-        err = validate(frame);
-        if (!err.empty()) return false;
+        if (options_.gxm_validate) {
+            err = validate(frame);
+            if (!err.empty()) return false;
+        }
         if (!check_point_sizes(frame, err)) return false;
         if (!arena_->validate_frame(frame, err)) return false;
         add_time(kScopeValidate, t);
