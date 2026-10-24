@@ -1448,6 +1448,7 @@ The eager copy is not a D4a item: it moves work, so it is part of D4.
 | game: the guest thread whose start routine is `0x00147FB4`, which runs the main loop `0x00013F80` (the XBE entry thread creates it and then waits: 0.00 ms a frame in T0b's census) | 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL (inside CRI's lock), 120 at LOW | one CPU, G: CPU0 or CPU1 (`--game-cpu`), because CPU2 holds libgxm's display queue (M17-D14). T0b's census cannot split CPU0's foreign load from CPU1's while nothing is pinned [profile §5], so T3's device runs choose | individual |
 | render: created by `main` with this placement (below) | 96, set after SDL and audio start (160 before) | the other of CPU0 and CPU1 | individual |
 | timer/DPC | 112, as today (`libs/xkrnl/src/ke_timer_dpc.cpp:228-236`) | CPU2 | individual |
+| timer/DPC with `--draw-thread overlap` (spec M19-D5) | 72 | the game thread's CPU (the draw thread has CPU2: 96, alone) | individual |
 | libgxm display queue | libgxm's | CPU2 | |
 | every other guest thread: CRI vsync, ADX server, save threads | TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191) | all | common |
 | xkrnl's 1 kHz tick thread | 160 | all | common |

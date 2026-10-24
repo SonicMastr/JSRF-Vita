@@ -23,12 +23,15 @@ enum class ThreadRole { Game, Render, Dpc, Guest, Tick, Audio, Recorder, Draw };
 //   M18:     game 96 at Xbox NORMAL, 80 at HIGH, 64 at TIME_CRITICAL, 120 at LOW, on CPU game_cpu; render 96 on the
 //            other of CPU0 and CPU1 (created at 160 and raised, render_start_placement); timer/DPC 112 on CPU2; other
 //            guest threads 129, 140, 160, 180 on every CPU; tick 160; SDL audio 159; recorder 191 (not boosted);
-//            the overlapped draw thread (spec M19-D2) 120 on CPU2, below the timer/DPC thread, which preempts it.
+//            the overlapped draw thread (spec M19-D2, D5) 96 on CPU2.
 //   Default: what each thread had before M18: the guests' four levels as xplat maps them (191, 160, 112, 64) on every
 //            CPU, the DPC thread at 112 unpinned, the render (process main) thread at 160, the tick thread at 160,
 //            SDL's audio thread left where SDL puts it (priority 0, "leave it"), the recorder at 191 (128 boosted).
 // A desktop uses only desktop_level: the Xbox levels as before M18, the recorder LOW (NORMAL boosted).
-xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu, int32_t increment);
+//   Overlap (`overlap_draw`, --draw-thread overlap, spec M19-D5), the M18 layout with two rows changed: the draw thread
+//   alone on CPU2 at 96, and the timer/DPC thread on the game thread's CPU at 72, above the game thread's 96.
+xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu, int32_t increment,
+                             bool overlap_draw = false);
 // The recorder while the front waits on it or it holds the FrameQueue's lock (spec M18-D4.6): under m18 (the Vita) its
 // own placement, 191, since plan Task T4.6's device runs; at the default layout 128, the common queue's top (a
 // desktop raises it from LOW to NORMAL).
@@ -42,7 +45,7 @@ xplat_placement render_start_placement(ThreadLayout layout, int game_cpu);
 
 // Gives xkrnl the layout's placement policy for its threads (the game thread by `game_start_routine`): none for
 // Default, which leaves the kernel's own creation as before M18. Before the guest starts.
-void install_thread_layout(ThreadLayout layout, int game_cpu, uint32_t game_start_routine);
+void install_thread_layout(ThreadLayout layout, int game_cpu, uint32_t game_start_routine, bool overlap_draw = false);
 
 // The queue a Vita priority runs in: "individual" for 64-127, "common" for 128-191 (the scheduler, M18 facts §7).
 const char* queue_of(int priority);

@@ -43,9 +43,8 @@ TEST_CASE("M18-D5: the m18 layout places every role as the spec's table says") {
         check(ThreadRole::Game, ThreadLayout::M18, g, -15, {120, game, XPLAT_PRIORITY_LOW});
         check(ThreadRole::Render, ThreadLayout::M18, g, 0, {96, render, XPLAT_PRIORITY_NORMAL});
         check(ThreadRole::Dpc, ThreadLayout::M18, g, 0, {112, kCpu2, XPLAT_PRIORITY_HIGH});
-        // Spec M19-D2: the overlapped draw thread on CPU2, below the timer/DPC thread so the vblank and the mix clock
-        // still preempt it.
-        check(ThreadRole::Draw, ThreadLayout::M18, g, 0, {120, kCpu2, XPLAT_PRIORITY_NORMAL});
+        // Spec M19-D5: the overlapped draw thread alone on CPU2, at the game thread's class (96).
+        check(ThreadRole::Draw, ThreadLayout::M18, g, 0, {96, kCpu2, XPLAT_PRIORITY_NORMAL});
         // Every other guest thread, in the common queue: 129, 140, 160, 180 (LOW was 191).
         check(ThreadRole::Guest, ThreadLayout::M18, g, 15, {129, 0, XPLAT_PRIORITY_TIME_CRITICAL});
         check(ThreadRole::Guest, ThreadLayout::M18, g, 2, {140, 0, XPLAT_PRIORITY_HIGH});
@@ -124,4 +123,23 @@ TEST_CASE("M18-D5: the default layout gives xkrnl no policy; m18 gives it the ta
     CHECK(xkrnl::detail::role_of_start(0xFFFF0007) == xkrnl::HostThreadRole::Guest);
     host::install_thread_layout(ThreadLayout::Default, 0, 0x00147FB4);
     CHECK_FALSE(xkrnl::detail::has_placement_policy());
+}
+
+TEST_CASE("M19-D5: with --draw-thread overlap the timer/DPC thread shares the game thread's CPU above it") {
+    for (const int g : {0, 1}) {
+        const uint32_t game = g == 0 ? kCpu0 : kCpu1;
+        const xplat_placement dpc = host::placement_of(ThreadRole::Dpc, ThreadLayout::M18, g, 0, true);
+        CHECK(dpc.vita_priority == 72);
+        CHECK(dpc.vita_cpu_mask == game);
+        // A lower number than the game thread's NORMAL (96), HIGH (80) and LOW (120); only TIME_CRITICAL (64) is above it.
+        for (const int32_t increment : {0, 2, -2}) {
+            const xplat_placement game_thread = host::placement_of(ThreadRole::Game, ThreadLayout::M18, g, increment, true);
+            CHECK(dpc.vita_priority < game_thread.vita_priority);
+        }
+        // The draw thread has CPU2 to itself: nothing else of the layout is pinned there.
+        CHECK(host::placement_of(ThreadRole::Draw, ThreadLayout::M18, g, 0, true).vita_cpu_mask == kCpu2);
+        CHECK(host::placement_of(ThreadRole::Render, ThreadLayout::M18, g, 0, true).vita_cpu_mask != kCpu2);
+        // Without overlap the DPC thread stays on CPU2 at 112.
+        check(ThreadRole::Dpc, ThreadLayout::M18, g, 0, {112, kCpu2, XPLAT_PRIORITY_HIGH});
+    }
 }

@@ -641,7 +641,7 @@ int boot(const Options& o) {
     if (!set_up_measurements(o, err)) return fail(err);   // spec M18-D1, D10: --d3d-discard, --frame-digest-log
     // Spec M18-D5: the kernel's threads by role, before start_services creates the timer/DPC and tick threads and the
     // entry thread starts the guest (no policy, and so no change, with --thread-layout default).
-    install_thread_layout(o.thread_layout, o.game_cpu, kGameThreadStartRoutine);
+    install_thread_layout(o.thread_layout, o.game_cpu, kGameThreadStartRoutine, o.draw_thread == DrawThread::Overlap);
 
     // The XDK policy and the game patches, as overrides of the translation.
     bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s

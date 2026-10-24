@@ -74,9 +74,9 @@ per-thread fake KPCRs and refuses the option, exit code 2. Default `off` until s
   - No TLS copy (amended 2026-10-20): no game code reads TLS. `symbols/fs_accesses.csv` lists 24 KPCR reads, all in
     XAPI (`GetLastError`, `SetLastError` and the thread startups); the game's own `fs:` accesses are `fs:[0]`, the
     SEH list, which each thread has of its own. The draw thread keeps its own last error and TLS area.
-  - On the PS Vita it is pinned to CPU2 at priority 120 (amended 2026-10-20; `HostThreadRole::Draw`, chosen by its
-    start routine). CPU0 and CPU1 hold the game and render threads, and the timer/DPC thread on CPU2 (112) must
-    still preempt it for the vblank callback and the mix clock. It waits on a semaphore for its next job; MH3's brief
+  - On the PS Vita it is pinned to CPU2 (`HostThreadRole::Draw`, chosen by its start routine): first at priority 120
+    below the timer/DPC thread (112) on the same CPU, since 2026-10-23 at 96 alone on CPU2 (M19-D5, "The overlap
+    layout"). It waits on a semaphore for its next job; MH3's brief
     spin before parking (wakes of 0.1-1.9 ms) is left for the devkit captures to justify.
 - **Its stack.**
   - `serial` runs the job on the game thread's guest stack, at the ESP DRAW's call left. The game thread is blocked in
@@ -193,6 +193,20 @@ The deterministic `serial` runs still match `off`.
 - fast_route213 and `dogenzaka_stage` run to their end with no crash, no `TRAP`, and probes that match `off`'s by eye
   (no torn geometry, missing objects or flicker beyond the accepted one-tick feedback);
 - a 30-minute free-roam soak runs without a fault.
+
+### The overlap layout (2026-10-23, spec M22 session s8)
+
+Session s8 (the title's heavy window, overlap at 26.0 fps against a 29.9 ms draw and a 12.6 ms update) showed the
+38.4 ms frame to be a layout: the draw thread (120) shared CPU2 with the timer/DPC thread (112, 5.5 ms a frame, which
+preempts it) and libgxm's display queue (64), and CPU2 ran at 97% while CPU0 and CPU1 ran at 81%. With
+`--draw-thread overlap` under `--thread-layout m18` (`host::placement_of(..., overlap_draw)`, passed by
+`install_thread_layout`) the draw thread is alone on CPU2 at 96 (the game thread's NORMAL class; only the display
+queue's 0.3 ms is above it), and the timer/DPC thread moves to the game thread's CPU at 72: a lower number than the game
+thread's NORMAL 96, HIGH 80 and LOW 120, so the audio mixer's DPCs and the vblank callback preempt the update as they
+preempted the draw on CPU2; only the game thread's TIME_CRITICAL 64 (short, inside CRI's lock) is above them.
+Device (session s9, p52cpu against p46cpu, same heavy window): the draw thread 29.1 ms a frame (26.2 before) alone on
+core 2, the game thread 13.2 ms (12.3), the timer/DPC thread 4.65 ms on core 1 at 72; all three cores 95-97% busy (core 2
+94%, cores 0 and 1 78-81% before); 42.4 ms a frame against 44.5; steady stretches 28-30 fps against 27-28.
 
 ## M19-D6 The glitches, and what a frozen draw state would take (2026-10-20, measurement only)
 

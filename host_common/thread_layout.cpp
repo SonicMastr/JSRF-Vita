@@ -47,23 +47,26 @@ int render_cpu(int game_cpu) { return game_cpu == 0 ? 1 : 0; }
 // install_thread_layout's choice, for the policy xkrnl calls on any thread.
 std::atomic<int> g_layout{int(ThreadLayout::Default)};
 std::atomic<int> g_game_cpu{0};
+std::atomic<bool> g_overlap{false};
 
 xplat_placement kernel_policy(xkrnl::HostThreadRole role, int32_t increment) {
     const auto layout = ThreadLayout(g_layout.load(std::memory_order_relaxed));
     const int game_cpu = g_game_cpu.load(std::memory_order_relaxed);
+    const bool overlap = g_overlap.load(std::memory_order_relaxed);
     switch (role) {
         case xkrnl::HostThreadRole::Game: return placement_of(ThreadRole::Game, layout, game_cpu, increment);
         case xkrnl::HostThreadRole::Guest: return placement_of(ThreadRole::Guest, layout, game_cpu, increment);
-        case xkrnl::HostThreadRole::Dpc: return placement_of(ThreadRole::Dpc, layout, game_cpu, increment);
+        case xkrnl::HostThreadRole::Dpc: return placement_of(ThreadRole::Dpc, layout, game_cpu, increment, overlap);
         case xkrnl::HostThreadRole::Tick: return placement_of(ThreadRole::Tick, layout, game_cpu, increment);
-        case xkrnl::HostThreadRole::Draw: return placement_of(ThreadRole::Draw, layout, game_cpu, increment);
+        case xkrnl::HostThreadRole::Draw: return placement_of(ThreadRole::Draw, layout, game_cpu, increment, overlap);
     }
     return placement_of(ThreadRole::Guest, layout, game_cpu, increment);
 }
 
 }  // namespace
 
-xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu, int32_t increment) {
+xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu, int32_t increment,
+                             bool overlap_draw) {
     const xplat_priority level = level_of(increment);
     if (layout == ThreadLayout::Default) {
         switch (role) {
@@ -87,10 +90,18 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
             return make(priority, cpu_mask(game_cpu), level);
         }
         case ThreadRole::Render: return make(96, cpu_mask(render_cpu(game_cpu)), XPLAT_PRIORITY_NORMAL);
-        case ThreadRole::Dpc: return make(112, cpu_mask(2), XPLAT_PRIORITY_HIGH);
-        // Spec M19-D2: CPU0 and CPU1 hold the game and render threads; on CPU2 the timer/DPC thread (112) must still
-        // preempt the draw (the vblank callback and the mix clock run there), so the draw thread takes 120.
-        case ThreadRole::Draw: return make(120, cpu_mask(2), XPLAT_PRIORITY_NORMAL);
+        case ThreadRole::Dpc:
+            // Overlap (spec M19-D5): CPU2 belongs to the draw thread, so the timer/DPC thread (vblank callback, the
+            // audio mix clock) moves to the game thread's CPU at 72: a lower number than the game thread's NORMAL 96
+            // and LOW 120, and than its HIGH 80, so the mix clock's DPCs preempt the update as they preempted the
+            // draw on CPU2; only the game thread's TIME_CRITICAL 64 (inside CRI's lock, short) is above it.
+            if (overlap_draw) return make(72, cpu_mask(game_cpu), XPLAT_PRIORITY_HIGH);
+            return make(112, cpu_mask(2), XPLAT_PRIORITY_HIGH);
+        case ThreadRole::Draw:
+            // Overlap (spec M19-D5): the draw thread alone on CPU2, at the game thread's class (96): the session s8
+            // run (draw thread at 120 sharing CPU2 with the DPC thread at 112) lost 5.5 ms a frame to the DPC thread's
+            // preemptions and left core 2 at 97%. Only libgxm's display queue (64, 0.3 ms) is above it now.
+            return make(96, cpu_mask(2), XPLAT_PRIORITY_NORMAL);
         case ThreadRole::Guest: {
             // The common queue: TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191, the recorder's).
             const int priority = level == XPLAT_PRIORITY_TIME_CRITICAL ? 129
@@ -123,7 +134,8 @@ xplat_placement render_start_placement(ThreadLayout layout, int game_cpu) {
     return make(160, cpu_mask(render_cpu(game_cpu)), XPLAT_PRIORITY_NORMAL);
 }
 
-void install_thread_layout(ThreadLayout layout, int game_cpu, uint32_t game_start_routine) {
+void install_thread_layout(ThreadLayout layout, int game_cpu, uint32_t game_start_routine, bool overlap_draw) {
+    g_overlap.store(overlap_draw, std::memory_order_relaxed);
     g_layout.store(int(layout), std::memory_order_relaxed);
     g_game_cpu.store(game_cpu, std::memory_order_relaxed);
     // Default leaves xkrnl's own creation (the creator's priority, every CPU) exactly as before M18.
