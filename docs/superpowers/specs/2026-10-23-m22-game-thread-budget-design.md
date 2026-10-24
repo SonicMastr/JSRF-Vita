@@ -492,3 +492,32 @@ beside the DPC thread. Open: the front's and the native bodies' reads must take 
 `xmem` on the Vita, read through the fast TLS of `thread_cpu_fast`); the shared heap pages move between scenes, so the
 copy set is discovered at run time, not fixed; a `--catch-up 2` window holds two updates and widens the set. Size:
 about a week of build and probe verification; not the two days. Until it lands, overlap tears as M19-D6 describes.
+
+### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
+
+| Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| p46 overlap (the old layout: draw thread 120 on core 2 under the DPC) | 27-28 | = fps | 26.2 | 12.3 | 4.8 (core 2) | 28.1 | 78 / 81 / 94% |
+| p52 overlap, **the new layout** (draw thread 96 alone on core 2; the DPC thread 72 on core 1 with the game thread) | **28-30** (29.8, 28.2, 29.2, 29.0, 30.2) | = fps | 29.1 | 13.15 | 4.65 (core 1) | 28.1 | **97 / 95 / 96%** |
+| p53 overlap + `--catch-up 2 --overlap-skip-draw on` | 23.6 | **45.9** | (no census: the capture window is frame-keyed and shifts with skips) | | | | |
+| p53 overlap + `--catch-up 3 --overlap-skip-draw on` | 23.2 | **54** | | | | | |
+
+- **The layout is kept** (`--thread-layout m18` under overlap: `host_common/thread_layout.cpp`, specs M18-D5 and
+  M19-D5 updated): about 5% off the frame, steady stretches at 28-30 fps; audio no worse (late 4, underruns 1). The
+  recorder floats and lands on core 1 (1.07 s of the capture).
+- **The skip works as logic and fails as a frame rate:** ticks/s doubles (the logic near 54-60 Hz) but fps falls to 23.
+  Two findings on the way: the draw-tick hook (0x0015FA20, called at 0x00013B33 inside the tail) ran on the *draw*
+  thread under overlap and only for drawn ticks, which is also why `--catch-up 2` changed nothing in s8; the skip's
+  decision now runs on the game thread in the tail (`draw_tick_overlap_decision`). The two commits (32c405c0, c61e3d06)
+  stay on `claude/wt-overlap-30`, unpushed.
+- **Why fps fell, and the real constraint:** with the layout, all three cores are at 95-97%. The work a frame is about
+  draw 29 + render 28 + game 13 + recorder 17 + DPC 4.7 + the rest 3 = **95 ms against 100 ms of core time at 30 fps**.
+  A second update tick adds 13 ms a frame; the recorder, lowest in priority and floating, loses that time, the ring
+  fills, and the draw thread's front stalls on it: the "10 ms more per job" the agent could not place. Moving work
+  between cores (M21) buys nothing once the cores are full; only removing work does.
+- **So 30 fps with 60 Hz logic needs about 15-20 ms a frame of total CPU work removed**, besides the tearing fix. The
+  removable blocks, exact and PC-verifiable: the recorder's 17 (`copy_run` 2.6, `create_deferred` 2.1, `write_indices`
+  1.6, `note_rows` 1.0, the ring and handshake 1.4: index and vertex data named in place as M21-D1 proposes, no
+  per-draw buffer growth, the other project's `IB_CHUNK`/`FAST_FETCH` moves); the render thread's 28 (GXM system calls
+  7.5 at 13 µs a draw, `rhi::validate` 0.9, the planners 1.2); the front's 9 on the draw thread (the same named-in-place
+  data takes its copies too). The GPU's 23 ms fits 30 fps.
