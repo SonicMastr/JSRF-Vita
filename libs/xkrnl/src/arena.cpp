@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <xkrnl/log.h>
+
 #include "align.h"
 #include "mm_constants.h"
 
@@ -74,6 +76,15 @@ std::optional<uintptr_t> GuestArena::reserve(size_t size, size_t alignment, Aren
         take_locked(aligned, length, kind, allocation_prot);
         return aligned;
     }
+    // Never silent (spec M14-D1's Vita amendment: the arena has a limit there, 120 MB): the request, the arena's size and
+    // its largest free run, so a game that stops after this names the cause.
+    size_t largest = 0;
+    for (const auto& run : free_) largest = std::max(largest, run.second);
+    xkrnl::log(xkrnl::LogLevel::Error,
+               "arena: a guest allocation of %llu bytes (alignment %llu) found no room in the %llu MB arena (largest free run "
+               "%llu bytes)",
+               static_cast<unsigned long long>(length), static_cast<unsigned long long>(alignment),
+               static_cast<unsigned long long>(size_ >> 20), static_cast<unsigned long long>(largest));
     return std::nullopt;
 }
 

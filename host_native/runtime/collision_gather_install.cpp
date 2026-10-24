@@ -22,7 +22,7 @@ constexpr uint32_t kCollisionGather = 0x000163D0;
 constexpr uint32_t kHelpers[6] = {0x001BA9C0, 0x001BA8F0, 0x001BABA0, 0x001BAA50, 0x0017C61D, 0x0017C54F};
 
 // Guest memory ends with the kernel's arena (spec M14-D1); the kernel-state slot after it is not game memory.
-static_assert(kArenaBase + kArenaBytes == 0x0A000000u, "guest memory is the image and the arena");
+static_assert(kArenaBase + kArenaBytes <= kGuestBlockEnd, "guest memory is the image and the arena");
 
 // Whether the selected game row at `address` is `function` under `convention` (game/overrides/matrix.inc).
 template <auto Function, CallConv Convention>

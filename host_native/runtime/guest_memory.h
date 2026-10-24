@@ -11,10 +11,40 @@
 
 namespace native {
 
-constexpr uint32_t kImageEnd = 0x02000000;          // the XBE's sections and its header page lie below
-constexpr uint32_t kArenaBase = 0x02000000;          // spec M14-D1
-constexpr size_t kArenaBytes = size_t(128) << 20;
-constexpr uint32_t kGuestBlockEnd = 0x0A100000;      // the arena, then the 1 MB kernel-state slot
+// The guest block's layout (spec M14-D1 and its Vita amendment): where the XBE image ends, where the arena starts, how big it
+// is and where the block ends. The block is backed in full on the Vita (no overcommit), so its size is memory the renderer
+// and the threads cannot have; the XBE's image needs about 2.7 MB of the 32 the PC's layout leaves for it, and the arena's
+// measured peak is 116 MB (Dogenzaka), so the Vita's block is 124 MB where the PC's is 161: 37 MB freed
+// (docs/superpowers/specs/2026-10-20-m19-pipelined-draw-design.md, "Where the Vita's RAM goes"). The Vita does not run
+// deterministic mode, so it has no kernel-state slot after the arena. Both layouts are values so a unit test checks them
+// on every host; the one a build uses is chosen by the target.
+struct GuestLayout {
+    uint32_t image_end;     // the XBE's sections and its header page lie below
+    uint32_t arena_base;
+    size_t arena_bytes;
+    uint32_t block_end;     // the arena, then the kernel-state slot when the layout has one
+};
+constexpr uint32_t kStateSlotBytes = 0x00100000;   // 1 MB, jsrf.exe's KernelState (spec M4b-D12)
+constexpr GuestLayout kPcLayout = {0x02000000, 0x02000000, size_t(128) << 20, 0x0A100000};
+constexpr GuestLayout kVitaLayout = {0x00400000, 0x00400000, size_t(120) << 20, 0x00400000 + (120u << 20)};
+#if defined(__vita__)
+constexpr GuestLayout kLayout = kVitaLayout;
+#else
+constexpr GuestLayout kLayout = kPcLayout;
+#endif
+// The layout's invariants, checked for both at compile time: the image area is whole pages, the arena starts at or after
+// the image and ends inside the block, and the block ends on a 64 KB boundary (the reservation's granularity).
+constexpr bool layout_is_valid(const GuestLayout& l) {
+    return l.image_end % 0x1000 == 0 && l.arena_base >= l.image_end && l.arena_base % 0x10000 == 0 &&
+           uint64_t(l.arena_base) + l.arena_bytes <= l.block_end && l.block_end % 0x10000 == 0 &&
+           l.block_end - (l.arena_base + l.arena_bytes) <= kStateSlotBytes;
+}
+static_assert(layout_is_valid(kPcLayout) && layout_is_valid(kVitaLayout), "the guest block layouts");
+
+constexpr uint32_t kImageEnd = kLayout.image_end;
+constexpr uint32_t kArenaBase = kLayout.arena_base;
+constexpr size_t kArenaBytes = kLayout.arena_bytes;
+constexpr uint32_t kGuestBlockEnd = kLayout.block_end;
 
 class GuestMemory {
 public:

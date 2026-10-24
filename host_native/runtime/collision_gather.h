@@ -73,7 +73,7 @@ struct Bindings {
     // The whole original 0x000163D0, run when the object does not qualify. Entered with the caller's return address
     // at ESP, as the body is.
     game::recomp::Function original;
-    // Guest memory is [0, guest_bytes): the XBE image and the kernel's arena (spec M14-D1), 0x0A000000. Metadata
+    // Guest memory is [0, guest_bytes): the XBE image and the kernel's arena (spec M14-D1), 0x0A000000 on the PC; the binding sets it from the layout. Metadata
     // outside it does not qualify.
     uint32_t guest_bytes = 0x0A000000u;
 };
