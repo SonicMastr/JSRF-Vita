@@ -353,6 +353,9 @@ std::string g_path;
 uint32_t g_first_frame = 0, g_last_frame = 0;
 thread_local census::Role t_role = census::Role::Other;
 
+// The access hooks: only a build that tracks loads installs them (page_census_activate_hooks); the Vita's does not, and
+// -Werror there refuses an unused function.
+#if defined(JSRF_RECOMP_TRACK_LOADS)
 void account(bool store, uint32_t address, uint32_t size, uint64_t writer) {
     census::PageCensus* c = g_census;
     if (!c->open()) return;
@@ -370,6 +373,7 @@ void store_hook(uint32_t address, uint32_t size) {
 void load_hook(uint32_t address, uint32_t size) {
     account(false, address, size, 0);
 }
+#endif
 
 std::string resolve_symbol(uint64_t address) {
     char text[300];
