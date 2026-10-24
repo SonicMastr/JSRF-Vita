@@ -634,6 +634,7 @@ Every piece of xd3d8 state has one owner:
 | `thread_local IndexedVertices compact` (`draw_recorder.cpp:302`) | back | A member of the back's context, which is also one emutls site fewer. |
 | `VertexWorkers` | back | `run()` is called only from the thread that executes packets. |
 | The `VertexDrawData` pool | back; any thread frees | D4a item 1. |
+| `BackState::world_view_memo` (the fixed-function matrix products and the three matrices they came from) | back | D4a item 4. Only `fixed_function_program` reads or writes it; keyed by the matrices' bytes. |
 | The back's once-set and message ring | back; the front empties the ring | `thread` mode (below). |
 | `g_services`, the default-state tables `g_tables` | set before the guest starts | Read-only afterwards. |
 | `g_device_created` | front | Set at CreateDevice, before any packet. |
@@ -1413,6 +1414,30 @@ dry run of the counts build and S15 decide the list instead [profile §9, §10]:
    on the T4 build may reopen it. The previous revision's design (raw runs only, keyed by stream Data, lo, hi and
    stride, reset at Swap and at the tick check, with its own tracer gate and `--dedupe-check`) is in this file's
    history and in `notes/2026-10-18-m18-design-review.md`.
+
+4. **The recorder trim (M22-D1).** The Razor census of the title's heavy window (p46cpu, 2026-10-23) puts the recorder
+   thread at 14.2 ms of the 17.5 it is scheduled for. `rhi::copy_run` (2.65 ms) is the render thread's (the gxm
+   renderer's slot copies; `tools/razor/thread_rules.csv` listed it under the recorder by name), so the recorder's own
+   rows are the ones below; each change is exact (frame digests and hash logs equal to the old code's on the PC, in
+   `inline`, `deferred` and `thread`, with `--renderer null` and with `--renderer gles2 --gpu-vertices`):
+   - **The rebasing index copy** (`rebase_indices`, `index_range.h`): a direct indexed draw whose smallest index is not 0
+     was rebased one index at a time through a stack buffer (`write_indices`, 1.64 ms). Now 32 indices a step in NEON
+     lanes, stored in order in 64-byte pieces straight into the arena, with the largest result kept in lanes.
+   - **Batched release and publication** (`RingChannel::back_loop`, `PacketRing::release_deferred` and
+     `flush_released`): `release` and `back_published` cost five barriers a packet (`PacketRing::release` 0.78 ms,
+     `Handshake::back_published` 0.66). The back now gives packets back to its own copy and publishes the ring position
+     and its progress once every 16 packets, when it runs out of packets, when the front waits for its progress
+     (`Handshake::front_waiting`, a relaxed read), and before the two packets that wait on the frame queue
+     (OpenFrame, Present). A stale position only understates the room the producer sees, and every wait the front can
+     be in is covered by those four points, so a front waiting for room or for the end waits at most 16 packets more.
+   - **One pass over a draw's constants** (`rhi::gather_constant_rows`): the pool slot's rows are gathered with NEON and
+     the bounded verdict (`note_rows`, 1.04 ms) is taken in the same pass, with the destination lines hinted ahead (a
+     slot is cold: about 8 us a draw for 160 rows). The generation does not repeat enough to share rows: of 112,000
+     NV2A draws of `fast_route213`, 11% have the shader and constants of the draw before (measured on the PC).
+   - **The fixed-function matrix memo**: 89% of 172,000 fixed-function draws have WORLD0, VIEW and PROJECTION equal
+     to the draw before's, so the two 4x4 products are kept (`fixed_function_program`, 0.58 ms).
+   - **A moved draw** (`FrameList::draw(DrawCall&&)`): the call is moved into the frame list, so a vertex program's
+     `VertexDrawData` is not copied (and destroyed) with two atomic operations a draw.
 
 The eager copy is not a D4a item: it moves work, so it is part of D4.
 

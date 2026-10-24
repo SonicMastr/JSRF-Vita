@@ -18,7 +18,7 @@ pattern,owner,note
 ^xd3d8::detail::(produce_program_vertices|fixed_function_program|key_operation|capture_copy),recorder,back/src
 ^xd3d8::detail::\(anonymous namespace\)::(key_operation|write_indices),recorder,back/src/draw_production.cpp
 ^xd3d8::detail::(pipeline_state|pixel_key)$,either,back/src/draw_state.cpp; the front calls them through its snapshot cache (draw_plan.cpp)
-^rhi::(copy_run|FrameList::|VertexDrawData|prove_diffuse_alpha|operator==),recorder,rhi recording: vertex_bounds.cpp copies the vertices as the back writes the draw
+^rhi::(FrameList::|VertexDrawData|gather_constant_rows|prove_diffuse_alpha|operator==),recorder,rhi recording: the frame list and the draw data the back makes (rhi::copy_run is the renderer's: draw_vita.cpp's slot copies, the back's arena writes are memcpy)
 ^rhi::ArenaRange .*write_indices,recorder,the back's index writer
 ^std::_Sp_counted_ptr_inplace<rhi::detail::PooledVertexDrawData,recorder,pooled draw data (vertex_draw_pool.cpp)
 # --- the render thread: the GXM renderer and what it runs per frame
