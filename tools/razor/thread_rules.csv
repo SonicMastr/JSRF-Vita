@@ -20,6 +20,7 @@ pattern,owner,note
 ^xd3d8::detail::(pipeline_state|pixel_key)$,either,back/src/draw_state.cpp; the front calls them through its snapshot cache (draw_plan.cpp)
 ^rhi::(FrameList::|VertexDrawData|gather_constant_rows|prove_diffuse_alpha|operator==),recorder,rhi recording: the frame list and the draw data the back makes (rhi::copy_run is the renderer's: draw_vita.cpp's slot copies, the back's arena writes are memcpy)
 ^rhi::ArenaRange .*write_indices,recorder,the back's index writer
+^unsigned short xd3d8::detail::rebase_indices_blocks,recorder,the back's rebasing index copy (index_range.h; inlined into write_indices before the M22 trim)
 ^std::_Sp_counted_ptr_inplace<rhi::detail::PooledVertexDrawData,recorder,pooled draw data (vertex_draw_pool.cpp)
 # --- the render thread: the GXM renderer and what it runs per frame
 ^rhi::gxm::,render,libs/rhi/src/gxm
