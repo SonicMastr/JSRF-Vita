@@ -20,6 +20,11 @@ std::filesystem::path executable_path() {
     return std::filesystem::path(std::wstring(path, length));
 }
 
+void exit_process_now(int code) {
+    TerminateProcess(GetCurrentProcess(), UINT(code));
+    for (;;) Sleep(INFINITE);   // not reached: TerminateProcess on the current process does not return
+}
+
 uint32_t current_thread_id() {
     return GetCurrentThreadId();
 }

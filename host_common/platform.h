@@ -22,6 +22,12 @@ std::filesystem::path comparison_path(const std::filesystem::path& file);
 // The OS's id of the calling thread, as the log prints it.
 uint32_t current_thread_id();
 
+// Ends the process at once with `code`: no static destructors, no atexit handlers, no waiting for other threads. On Windows
+// that is TerminateProcess: std::_Exit there is ExitProcess, which runs the loader's shutdown (heap and critical-section
+// teardown) while the game's threads still run, and one of them could fault in ntdll's RtlpWaitOnCriticalSection (about 1
+// run in 100 under load, and 11 of 12 under a debugger, on the commit before the recorder trim as on after it).
+[[noreturn]] void exit_process_now(int code);
+
 // Peak bytes allocated through the host C/C++ heap, when the runtime exposes them (M15-D4).
 std::optional<size_t> heap_high_water();
 

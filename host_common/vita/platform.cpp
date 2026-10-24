@@ -1,6 +1,8 @@
 // Shared host services on the Vita (M15-D3); prototypes from VitaSDK's threadmgr and newlib headers.
 #include "platform.h"
 
+#include <cstdlib>
+
 #include <psp2/kernel/threadmgr.h>
 #include <unistd.h>
 
@@ -16,6 +18,8 @@ std::filesystem::path executable_path() {
 std::filesystem::path file_path(const std::filesystem::path& file) {
     return xplat::vita_path(file.generic_string());
 }
+
+void exit_process_now(int code) { std::_Exit(code); }
 
 std::optional<size_t> heap_high_water() { return std::nullopt; }
 

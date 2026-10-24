@@ -1,6 +1,8 @@
 // platform.h on POSIX hosts (Linux, spec M14 Task 13).
 #include "platform.h"
 
+#include <cstdlib>
+
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -34,6 +36,8 @@ uint32_t current_thread_id() {
 std::filesystem::path file_path(const std::filesystem::path& file) {
     return file;
 }
+
+void exit_process_now(int code) { std::_Exit(code); }
 
 std::optional<size_t> heap_high_water() { return std::nullopt; }
 

@@ -187,7 +187,7 @@ bool matrix_rows_selected() {
 #if defined(__vita__)
     sceKernelExitProcess(int(code));   // VitaSDK processmgr.h; M15-D9: guest threads must not survive this run.
 #endif
-    std::_Exit(int(code));
+    platform::exit_process_now(int(code));
 }
 
 // M17-D3: the block --gxm-headroom-bytes holds for the whole run. Ordinary cached memory from the heap, every 4 KiB page
