@@ -353,6 +353,38 @@ the devkit: **the table branch in every translated access doubles the translated
   seventh) instead of all of it, which a measured Vita build must show to fit in the 9 MB. The mapping, the post and the join,
   the pointer rules and the serial hash harness of the branch carry over unchanged.
 
+### Where the Vita's RAM goes (measured 2026-10-24, p46cpu title route and Dogenzaka, session s15 logs and earlier)
+
+Memory is D7's binding constraint, so before any translator work this is what the logs say (`game-final.log` of
+`JSRF-prof-cpu-m22-o-p46-head-20261024` for the boot and the title; the p12cpu/p13cpu/p15cpu Dogenzaka runs for that route):
+
+| What | MB | Source |
+|---|---:|---|
+| free user memory at boot, before the guest block | 194.0 | `Vita memory before guest block: free user 203423744` |
+| the guest block (reserved and backed at once: `xplat_vm_reserve` allocates real memory) | 161 (consumes 169) | `guest block: 161 MB`; free user 34.6 MB after it |
+| of which: the image region below the arena (the XBE's sections end near 0x00300000) | 32 reserved, about 3 used | `kImageEnd = 0x02000000` |
+| of which: the arena (128 MB reserved) | peak committed 94.0 MB (title route to frame 3,100), **101.3 MB (Dogenzaka)**; highest end 0x08720000 / **0x093B2000** (guest) = 105 / **116 MB** into the arena | `arena budget: peak ...` |
+| free user memory before the renderer (after the host heap, stacks, the frame arenas 3 x 8 MB USER_RW_UNCACHE, recording storage) | **9.4** | `Vita memory before renderer: free user 9437184` |
+| free user memory after GXM's own allocations | 0 | `gxm memory: free user 0` |
+| translated text + rodata | 11.94 (SELF 41.5) | `arm-vita-eabi-size` on p46cpu |
+| host heap (newlib) | 32.8 obtained at peak, 19.5 in use in the heavy window; budget 40 | `Vita heap slow execute ended` |
+| GXM CDRAM and contiguous pools | separate (CDRAM 117 MB and contiguous 27 MB, 8.4 and 18.9 MB left) | `gxm memory:` lines |
+
+So the headroom is 9.4 MB at the renderer's start and GXM then takes the rest; a build that is 2 MB over fails at GXM
+init. The arena's high-water mark is **not** well under 128 MB (Dogenzaka reaches 116 MB into it), so shrinking the arena
+frees at most about 8 MB. The cheaper block is the image region: the arena sits at 0x02000000 on every host (M14-D1, so the
+hybrid host and the PC hash logs agree), which leaves about 29 MB of the 161 MB block for an image that needs about 3.
+
+Proposed M14-D1 amendment (not built): on the Vita the block's layout is a build constant, the image region 4 MB
+(0x00400000) and the arena at 0x00400000 with its size fixed at 120 MB (the Dogenzaka peak of 116 MB, plus 4 MB), the kernel-
+state slot after it. That is a 125 MB block for 161 MB: about **36 MB freed** (29 from the image region, 7 from the arena),
+four times the 9.4 MB of headroom. A guest allocation past the arena's limit already fails in the arena (`GuestArena`,
+`STATUS_NO_MEMORY` and the `arena:` high-water line); the amendment adds a log line naming the limit and the request when one
+fails, never a silent null. Guest addresses differ between the Vita and the PC with it, which only the lockstep hash
+comparison reads (a Vita run is not hash-compared with a PC run); every constant that spells 0x02000000 or 0x0A000000
+(`kArenaBase`, `collision_gather_install.cpp`'s static_assert, `draw_view.cpp`'s kernel exclusion, the resident-buffer map)
+becomes the layout's.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
