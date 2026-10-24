@@ -521,6 +521,35 @@ run: 7.59 fps against 29.01, far outside p52 minus 2. **The checkpoint is not me
 (trap on a store to a shadowed page, name the writer), fix to digest equality on both routes on the PC, then one device session
 with the publish build (expect the vertex-bounds blowup to be gone), then probe frames.
 
+#### M19-D7 step 3, final state (2026-10-24, D7 stopped by the checkpoint rule; code on branch `claude/d7-shadow-view`, not on main)
+
+- **Function list.** The overlap audit ended at 305 translated functions, 86 decompiled rows run as their translation's variant and 6 native
+  entries with view slots. The store trap (serial run, shadowed real pages read-only during a job, `JSRF_VIEW_PROTECT=<log>` in a
+  `JSRF_RECOMP_VIEW_AUDIT` build) grew it to 444 addresses and 92 rows: the title route added `f_00013F5C` and the `f_0013FAD0` chain, the first
+  Dogenzaka pass added the rows `text::measure` and `matrix::set_translation` and `0x001BB430`. The trap also logs stale table-aware loads
+  and, with `JSRF_VIEW_WATCH=<guest address>`, every view event on one word.
+- **Title route: exact.** Serial `--draw-view on` against no view, 100 s warm run: hash log equal, frame digests equal, 0 conflicting words, exit 0.
+  Two things made it so: `run_adapter` publishes the draw's dirty words before every host, kernel or D3D entry on the draw thread and pulls a
+  128-byte window at each pointer argument after it (the entry's out-parameters), and the trap's list.
+- **Dogenzaka: not exact.** `dogenzaka_stage`, 520 s: hashes and digests equal for frames 1 to 7279, then the view run crashes in the job of frame
+  7280 (`f_00101600_v` reads `[esi+0x88]` = 0 of the object at 0x05CB4CB0; the real word is nonzero, the shadow's is 0 at every post).
+  The class: translated functions that call malloc and initialise the new object through `DirectMemory` (`f_0004A8F0`, `f_0015F2D0`, called
+  from `f_00101600_v` as plain, non-variant functions) write real memory while the draw reads a stale shadow of the same page. The trap missed
+  them because it de-duplicated by the writing instruction, so the heap's `allocate_block` store under a second caller was hidden; it now keys on
+  the writer plus its 14 caller frames (committed on the branch, never run to a fixpoint).
+- **Gate (overlap off, title heavy window, d7y2):** game thread 40.71 ms a frame against p46's 40.81 (-0.10 ms, limit 0.5); fps 24.25 against 24.18.
+- **Overlap+view on the device: 7.59 fps** (probe run 6.68) against p52 overlap 29.01; draw thread 114 ms, `VertexBoundsScan` 17.9 ms a frame on the
+  render thread, kernel time high. The cause is unconfirmed. The build predates `publish`/`pull`, so stale in-place reads by the D3D front are
+  the likely cause, but no device run has tested that.
+- **Costs measured on the Vita:** overlap-off path nothing measurable (gate above); the title post/join on the PC cost 0.40 ms and 0.07 to 0.22 ms
+  a job, about 340 pages shadowed a post and 4800 words copied back a join; the device's join showed in the census at `DrawView::join` 3.6 ms a
+  frame (overlap run, before the dirty-slot list).
+- **If resumed:** (1) run `prot_loop.sh` (scratch, outside the repo) on Dogenzaka until it reports a fixpoint, adding each variant its stacks name;
+  (2) rebuild `x64-view` with that list and run `det5.sh g0` (no view) and `g1` (`--draw-view on`): hash log, digests and 0 conflicts must be
+  equal over the whole 520 s; (3) title again; (4) build the publish arm (`p59cpu`) and run the gate, overlap+view without the strict bank against
+  p52 overlap, and a probe-frame run, reading fps, the draw thread's rows (is `VertexBoundsScan` back to its serial cost), first touches, conflicts
+  and copied words a job.
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
