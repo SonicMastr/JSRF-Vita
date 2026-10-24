@@ -504,6 +504,18 @@ Vita's RAM map and the arena's real high-water mark (the 128 MB arena is the hyb
 Xbox had 64 MB), then table-aware variants of only the functions the draw thread runs, emitted by the translator
 (`TRANSLATION_FORMAT` up), sized on a Vita build before any device run.
 
+*2026-10-24 05:00, D7's second pass (branch `claude/d7-shadow-view`, spec M19 "Where the Vita's RAM goes"):* the real
+headroom is about zero (GXM takes the 9.4 MB after the guest block). The Vita's block as a build constant (a 4 MB image
+region, the arena at 0x00400000 with 120 MB, a named error when it is full; the Dogenzaka peak is 116 MB into the arena,
+the title's 94) frees about 36 MB and lands on main on its own as an M14-D1 amendment. Table-aware variants of the 327
+functions the draw thread runs (a census over three routes) cost **+1.6 MB** of text, against +11.8 for every access; but
+the game thread with overlap off runs 44.6 ms against p46's 40.6: 4 ms over the 0.5 ms gate, to be split by owner
+(shared translated functions compiled as view variants, or `xmem::host`'s per-conversion thread check in the decompiled
+rows) and fixed before anything else. Overlap with D7 stops at the heavy window: the strict offline shader bank has no
+program for a draw that serial never makes at that moment (the accepted one-tick lag changes the draw set), so overlap
+is measured without `--gxm-strict-bank` and the bank needs the superset of keys the lag can produce; the front keeps
+reading the draw thread's view, never live state.
+
 ### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
 
 | Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
