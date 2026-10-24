@@ -493,6 +493,17 @@ beside the DPC thread. Open: the front's and the native bodies' reads must take 
 copy set is discovered at run time, not fixed; a `--catch-up 2` window holds two updates and widens the set. Size:
 about a week of build and probe verification; not the two days. Until it lands, overlap tears as M19-D6 describes.
 
+*2026-10-24, D7 step 1 on the device (spec M19-D7's verdict, 89a5ce83):* the table branch in every translated access
+doubled the translated code (11.94 -> 23.72 MB of text and rodata) and the Vita, with about 9 MB of RAM headroom, no
+longer boots (`GXM initialize failed: 0x805B0002`). The mechanism itself is right: on the PC the branch
+`claude/d7-shadow-view` runs overlap through the view with no torn geometry in the probe frames, hash-equal in a serial
+run, 14 of 14 runs clean, and the gates pass; the draw shadows about 20 written pages a post and copies back about 144
+words a join. Two corrections to D7 as written: host pointers from `xmem::host` cannot walk a shadowed page (only opt-in
+types take the snapshot), and the matrix-stack copy stays. **Memory is the binding constraint**, so the order is now: the
+Vita's RAM map and the arena's real high-water mark (the 128 MB arena is the hybrid host's deterministic-mode size; the
+Xbox had 64 MB), then table-aware variants of only the functions the draw thread runs, emitted by the translator
+(`TRANSLATION_FORMAT` up), sized on a Vita build before any device run.
+
 ### Sessions s9-s11: the overlap layout (kept, 59b33e61) and the tick skip (not kept) (2026-10-23 night)
 
 | Arm | steady fps | ticks/s | draw thread | game thread | DPC | render | cores 0/1/2 |
