@@ -91,6 +91,16 @@ struct PortableIndexLanes {
         return s;
     }
     static void prefetch(uintptr_t) {}
+    static V splat(uint16_t value) {
+        V v;
+        for (int i = 0; i < 8; ++i) v.lane[i] = value;
+        return v;
+    }
+    static V sub(V a, V b) {   // lane by lane, modulo 2^16
+        for (int i = 0; i < 8; ++i) a.lane[i] = uint16_t(a.lane[i] - b.lane[i]);
+        return a;
+    }
+    static void store(uint8_t* p, V v) { std::memcpy(p, v.lane, sizeof v.lane); }
 };
 
 #if defined(JSRF_XD3D8_NEON_INDEX_RANGE)
@@ -114,8 +124,67 @@ struct NeonIndexLanes {
         return vget_lane_u16(r, 0);
     }
     static void prefetch(uintptr_t address) { __builtin_prefetch(reinterpret_cast<const void*>(address)); }
+    static V splat(uint16_t value) { return vdupq_n_u16(value); }
+    static V sub(V a, V b) { return vsubq_u16(a, b); }
+    static void store(uint8_t* p, V v) { vst1q_u8(p, vreinterpretq_u8_u16(v)); }   // any alignment
 };
 #endif
+
+// Copies `n` indices to `out` with `base` taken off each, and returns the largest result (0 for n == 0): the back's
+// rebasing copy of a direct indexed draw (draw_production.cpp's write_indices). 32 indices a step as four loads and four
+// stores of eight lanes, with the running maximum kept in lanes; the stores go in order and in whole 16-byte pieces,
+// which is the cheap way to write the Vita's uncached arena (rhi::copy_run's rule). Every index is at least `base` (it
+// is the draw's smallest), so no lane wraps; a lane that did would wrap exactly as the scalar `uint16_t(in - base)`.
+// The scalar loop this replaces rebased 512 indices into a stack buffer and copied that out: two passes, one index at
+// a time. `out` may have any alignment. NeonIndexLanes on ARMv7; PortableIndexLanes in the tests.
+template <typename Lanes>
+uint16_t rebase_indices_blocks(const uint16_t* indices, uint8_t* out, uint32_t n, uint16_t base) {
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(indices);
+    uint16_t largest = 0;
+    uint32_t k = 0;
+    if (n >= 16) {
+        const typename Lanes::V offset = Lanes::splat(base);
+        typename Lanes::V most = Lanes::splat(0);
+        // 32 indices a step: four loads, then four stores in order (a 64-byte piece, rhi::copy_run's step for uncached
+        // memory); a last 16 and the tail follow.
+        for (; k + 32 <= n; k += 32) {
+            const uint8_t* at = bytes + size_t(k) * 2;
+            uint8_t* to = out + size_t(k) * 2;
+            Lanes::prefetch(reinterpret_cast<uintptr_t>(at) + kIndexPrefetchBytes);
+            const typename Lanes::V a = Lanes::sub(Lanes::load(at), offset);
+            const typename Lanes::V b = Lanes::sub(Lanes::load(at + 16), offset);
+            const typename Lanes::V c = Lanes::sub(Lanes::load(at + 32), offset);
+            const typename Lanes::V d = Lanes::sub(Lanes::load(at + 48), offset);
+            Lanes::store(to, a);
+            Lanes::store(to + 16, b);
+            Lanes::store(to + 32, c);
+            Lanes::store(to + 48, d);
+            most = Lanes::max(most, Lanes::max(Lanes::max(a, b), Lanes::max(c, d)));
+        }
+        if (k + 16 <= n) {
+            const uint8_t* at = bytes + size_t(k) * 2;
+            uint8_t* to = out + size_t(k) * 2;
+            const typename Lanes::V a = Lanes::sub(Lanes::load(at), offset);
+            const typename Lanes::V b = Lanes::sub(Lanes::load(at + 16), offset);
+            Lanes::store(to, a);
+            Lanes::store(to + 16, b);
+            most = Lanes::max(most, Lanes::max(a, b));
+            k += 16;
+        }
+        largest = Lanes::largest(most);
+    }
+    for (; k < n; ++k) {
+        uint16_t index;
+        std::memcpy(&index, bytes + size_t(k) * 2, sizeof index);
+        const uint16_t rebased = uint16_t(index - base);
+        std::memcpy(out + size_t(k) * 2, &rebased, sizeof rebased);
+        if (rebased > largest) largest = rebased;
+    }
+    return largest;
+}
+
+// rebase_indices_blocks with the host's lanes; a plain loop where there is no NEON.
+inline uint16_t rebase_indices(const uint16_t* indices, uint8_t* out, uint32_t n, uint16_t base);
 
 // The A9's L1 data-cache line: 32 bytes (Cortex-A9 TRM, "Level 1 memory system").
 constexpr size_t kCacheLineBytes = 32;
@@ -155,6 +224,21 @@ inline void index_range(const uint16_t* indices, uint32_t n, uint16_t& lo, uint1
         if (indices[k] < lo) lo = indices[k];
         if (indices[k] > hi) hi = indices[k];
     }
+#endif
+}
+
+inline uint16_t rebase_indices(const uint16_t* indices, uint8_t* out, uint32_t n, uint16_t base) {
+#if defined(JSRF_XD3D8_NEON_INDEX_RANGE)
+    return rebase_indices_blocks<NeonIndexLanes>(indices, out, n, base);
+#else
+    // The desktops: a plain loop (their compilers vectorize it, and the stores are to cached memory).
+    uint16_t largest = 0;
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint16_t rebased = uint16_t(indices[k] - base);
+        std::memcpy(out + size_t(k) * 2, &rebased, sizeof rebased);
+        if (rebased > largest) largest = rebased;
+    }
+    return largest;
 #endif
 }
 

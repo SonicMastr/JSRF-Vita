@@ -217,6 +217,9 @@ public:
     // scan was 6.5% of all samples). kLargestIndexUnknown, or the one-argument draw, leaves validate to scan.
     static constexpr uint32_t kLargestIndexUnknown = UINT32_MAX;
     void draw(const DrawCall& call, uint32_t largest_index);
+    // The same for a call the producer is done with: moved in, so a vertex program's VertexDrawData is not copied (an
+    // atomic increment here and a decrement when the producer's call goes) and its shared_ptr just changes hands.
+    void draw(DrawCall&& call, uint32_t largest_index);
     // Draw `i`'s largest index as its producer gave it, or kLargestIndexUnknown.
     uint32_t largest_index(size_t i) const { return largest_index_[i]; }
     // Plan ruling R4: the texture commands of a frame the FrameQueue dropped, with the arena bytes their updates use,

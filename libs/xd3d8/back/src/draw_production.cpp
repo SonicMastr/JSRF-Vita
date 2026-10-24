@@ -3,6 +3,7 @@
 // record_draw's, in its order: the vertex half's appends, the indices' append, then the record.
 #include <algorithm>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include <rhi/diffuse_alpha.h>
@@ -51,21 +52,10 @@ rhi::ArenaRange write_indices(const Indices& indices, rhi::FrameList& f, uint32_
         largest = high;
         return f.append(indices.converted->data(), size_t(count) * sizeof(uint16_t));
     }
+    // A rebased list: the NEON rebasing copy writes straight into the arena (index_range.h), reading the ring's staged
+    // indices once and writing each result once, in order. It gives the largest result as it goes.
     const rhi::ArenaRange range = f.allocate(size_t(indices.source_count) * sizeof(uint16_t));
-    uint8_t* out = f.arena_bytes(range);
-    constexpr uint32_t kChunk = 512;
-    uint16_t rebased[kChunk];
-    uint16_t most = 0;
-    for (uint32_t first = 0; first < indices.source_count; first += kChunk) {
-        const uint32_t n = std::min(kChunk, indices.source_count - first);
-        const uint16_t* in = indices.source + first;
-        for (uint32_t k = 0; k < n; ++k) {
-            rebased[k] = uint16_t(in[k] - indices.base);
-            most = rebased[k] > most ? rebased[k] : most;
-        }
-        std::memcpy(out + size_t(first) * sizeof(uint16_t), rebased, n * sizeof(uint16_t));
-    }
-    largest = most;
+    largest = rebase_indices(indices.source, f.arena_bytes(range), indices.source_count, indices.base);
     return range;
 }
 
@@ -199,7 +189,7 @@ void BackRecorder::submit(const DrawIndices& indices, rhi::Prim prim, uint32_t c
         call.pipeline.depth_write = false;
         call.pipeline.stencil.enable = false;
     }
-    f.draw(call, largest);
+    f.draw(std::move(call), largest);   // the call is done with: its VertexDrawData changes hands, no refcount traffic
 }
 
 void BackRecorder::run(DrawPacket& p) {

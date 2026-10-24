@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <limits>
+#include <utility>
 
 #include "rhi/rhi.h"
 #include "arena_reserve.h"
@@ -287,6 +288,12 @@ void FrameList::draw(const DrawCall& call) {
 
 void FrameList::draw(const DrawCall& call, uint32_t largest_index) {
     draws_.push_back(call);
+    largest_index_.push_back(largest_index);
+    commands_.push_back(Command::Draw);
+}
+
+void FrameList::draw(DrawCall&& call, uint32_t largest_index) {
+    draws_.push_back(std::move(call));
     largest_index_.push_back(largest_index);
     commands_.push_back(Command::Draw);
 }

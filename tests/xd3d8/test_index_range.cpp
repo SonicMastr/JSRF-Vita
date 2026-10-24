@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -95,5 +96,50 @@ TEST_CASE("M18: the head prefetch hints each 32-byte line of the first 256 index
         RecordingLanes::hinted().clear();
         prefetch_index_head_blocks<RecordingLanes>(list, c.n);
         CHECK(RecordingLanes::hinted() == c.lines);
+    }
+}
+
+// ---- The back's rebasing copy (spec M22-D1, the recorder trim): write_indices' direct indexed draws with a base ----
+
+TEST_CASE("M22: the rebasing copy writes index - base for every length and start, and returns the largest result") {
+    using xd3d8::detail::rebase_indices;
+    using xd3d8::detail::rebase_indices_blocks;
+    std::mt19937 random(2210);
+    std::vector<uint16_t> indices(400);
+    for (int round = 0; round < 3; ++round) {
+        const uint16_t base = round == 0 ? 0 : round == 1 ? 1 : 30000;
+        // Every index is at least the base (the base is the draw's smallest); the span leaves room below 65536.
+        const uint32_t span = round == 2 ? 5000u : 60000u;
+        for (uint16_t& index : indices) index = uint16_t(base + random() % span);
+        for (uint32_t first = 0; first < 9; ++first) {
+            for (uint32_t n = 0; n + first <= 300; ++n) {
+                CAPTURE(round);
+                CAPTURE(first);
+                CAPTURE(n);
+                uint16_t expected_largest = 0;
+                std::vector<uint16_t> expected(n);
+                for (uint32_t k = 0; k < n; ++k) {
+                    expected[k] = uint16_t(indices[first + k] - base);
+                    expected_largest = std::max(expected_largest, expected[k]);
+                }
+                // The destination starts at an odd 2-byte offset of a guard-filled buffer: nothing outside it is written.
+                std::vector<uint8_t> out(n * 2 + 8, 0xA5);
+                const uint16_t blocks_largest =
+                    rebase_indices_blocks<PortableIndexLanes>(indices.data() + first, out.data() + 4, n, base);
+                CHECK(blocks_largest == expected_largest);
+                CHECK(std::memcmp(out.data() + 4, expected.data(), n * 2) == 0);
+                for (size_t guard = 0; guard < 4; ++guard) {
+                    CHECK(out[guard] == 0xA5);
+                    CHECK(out[4 + n * 2 + guard] == 0xA5);
+                }
+                std::fill(out.begin(), out.end(), uint8_t(0xA5));
+                CHECK(rebase_indices(indices.data() + first, out.data() + 4, n, base) == expected_largest);
+                CHECK(std::memcmp(out.data() + 4, expected.data(), n * 2) == 0);
+                for (size_t guard = 0; guard < 4; ++guard) {
+                    CHECK(out[guard] == 0xA5);
+                    CHECK(out[4 + n * 2 + guard] == 0xA5);
+                }
+            }
+        }
     }
 }
