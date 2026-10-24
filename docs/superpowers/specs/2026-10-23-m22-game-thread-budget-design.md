@@ -653,3 +653,86 @@ draws), which needs a block per program and generation and so a bank change.
 the harness deletes nothing, the cause is unknown, and `go-prof-m22.ps1` now checks `ux0:data/jsrf/game/default.xbe`
 before every run and restores the folder (copies only) when it is missing. Two agents also named their next session
 script alike and one ran the other's arms; session names now carry an agent prefix.
+
+### R7: the hottest render chain decompiled whole (2026-10-24; session r7-s1, Razor's thread table, heavy window 1171-1441)
+
+**The thesis (R2b, s6): single decompiled rows lose because of the bridge pair around a body no cheaper than its
+translation; decompile a hot chain whole, so no bridge sits inside it, and it pays. Result: false for this chain.** The
+chain's bodies are no cheaper than their translations even where nothing bridges them; the arm is **+0.7 ms** on the game
+thread, not -0.5.
+
+*The map* (`symbols/calls.csv` plus the s6 census, `m22.out/analysis/full-m22-f-p46cpu-head1.md`). The
+render library (0x0014D000-0x0016C000) holds 124 translated functions on the game thread, **3.44 ms** a frame at HEAD
+(p46cpu). Almost none has a direct caller in `calls.csv`: the library is reached through the device's and the render
+manager's vtables (0x001E0F6C, 0x001E0F00: slot +0x68 of the manager is 0x001542A0, `get_transform`) from translated code
+and from the decompiled stage passes (through the guest-call registry), so the chain is shallow: a handful of trees.
+
+| Tree (translated ms a frame at HEAD) | Members | Crossings at HEAD |
+|---|---|---|
+| vertex constants 0.41 + 0.36 + 0.11 | 0x0014DB70 -> 0x00154360 -> 0x00154250; leaves 0x0014DA30, 0x0014DB40, 0x00186950/90 (inlined), dot and normalize (decompiled rows), 0x001905F0 (XDK) | translation -> (nothing) -> translation; translation -> `run_adapter` -> D3D; translation -> row bridge for dot/normalize |
+| frustum 0.18 + 0.21 | 0x00153C50 -> 0x00153B70 | translation -> translation |
+| record draw 0.50 | 0x00159650 (4 virtual calls) | stage pass (decompiled) -> registry -> translation |
+| device wrappers 0.07-0.17 each | 0x00154420, 0x00154250, 0x00155B20/40, 0x00155F40/FE0/EF0, 0x00159700/860/890 (the 28 rows of M20), 0x0014FDE0 (0.13), 0x00150170, 0x001542A0, 0x0014D9F0 | translation -> XDK through `run_adapter` |
+| keyframe cursor 0.12 + 0.05 | 0x0015F3F0 (+ 0x0015F3D0, 0x0015F4A0/C0) | translation -> translation |
+| object loops 0.19 + 0.09 | 0x0016B720, 0x00169F50 (virtual dispatch) | translation -> translation |
+
+*The arm (p60cpu = p46's base 91233a82 + the chain, branch `claude/wt-r7-code`, 97ab3982).* The 28 render rows and
+`draw_record` switched on; 13 new rows (`set_vertex_constants` with the helpers it alone calls folded in as C++ calls and
+`copy_transposed_transform`/`transpose_matrix` called directly, `sphere_in_view` with `sphere_visibility`,
+`set_texture_by_index`, `set_stage_addressing`, `get_transform`, `set_shader_record`, `clear_shader_block`, the four
+keyframe functions, `run_pending_calls`); `call_each_member` is written and tested but has no row (its members reach the
+kernel, and the stack scrub of a pristine run stops on an original that lets other code run, spec M11-D8). On the PC:
+unit tests (`tests/game/test_render_chain.cpp`), `--ab ... --ab-every 64` on the pure rows (no mismatch), the hash
+compare of a real run against the pristine one (matches), `integration_native` (passes). Not calls a script reaches
+(`transpose_matrix`, `copy_transposed_transform`, `select_keyframe`, `blend_keyframes` are reached only from the chain's
+own C++) are in `kNotReached`.
+
+| Leg (one session, heavy window) | Game thread ms | translated | decompiled | native | bridge | fps (log, frame 1231) |
+|---|---:|---:|---:|---:|---:|---:|
+| p46cpu (HEAD control) | 40.63 | 10.61 | 8.23 | 4.61 | 3.99 | 24.64 |
+| **p60cpu (the chain)** | **41.30** | 7.67 | 10.87 | 4.81 | 4.06 | 24.12 |
+| p61cpu (the chain, `JSRF_FLOAT4_ARMV7_NEON`) | 41.41 | 7.66 | 11.17 | 4.77 | 4.07 | 24.01 |
+| p46cpu again | 40.58 | 10.62 | 8.16 | 4.61 | 3.98 | 24.49 |
+
+(The game thread is Razor's `xbox thread (1073807915)`; the two p46 legs differ by 0.05. Censuses:
+`m22.out/analysis/census-m22-r7-*.md`; frozen records `m22.out/frozen-records/p60cpu-FROZEN.txt`, `p61cpu-FROZEN.txt`.)
+The pass rule (at least 0.5 ms below both p46 legs, fps not lower) fails by 1.2 ms: the chain is **0.7 ms slower** and
+0.4 fps lower.
+
+*The mechanism the census shows.* `translated` fell 2.94 ms and `decompiled` rose 2.64: the bodies moved owners and cost
+the same, and every crossing that remained added:
+
+| Function (ms a frame) | Translation (p46) | Decompiled (p60) |
+|---|---:|---:|
+| `copy_transposed_transform` / 0x00154360, called by C++ with no bridge | 0.363 | 0.359 |
+| `sphere_visibility` / 0x00153B70, no bridge | 0.213 | 0.226 |
+| `sphere_in_view` / 0x00153C50 | 0.182 | 0.109 + 0.116 bridge |
+| `set_vertex_constants` / 0x0014DB70 | 0.409 | 0.163 + 0.236 bridge + 0.282 in `set_constant` (the XDK call through the registry) |
+| `draw_record` / 0x00159650 | 0.504 | 0.616 + 0.111 bridge |
+| `set_texture_by_index` / 0x0014FDE0 | 0.134 | 0.170 + 0.120 bridge |
+
+With the bridge gone the body costs the same as its translation (0.359 against 0.363; 0.226 against 0.213): a decompiled
+body written in the original's order of loads and stores (a pointer chain read again for each of sixteen cells, a
+`global<>` access for each global) has nothing to win over a translation that is a direct transliteration of the same
+loads. The chain's crossings that the whole-chain idea removes (translation to translation, row to row) were never the
+cost; the ones that remain are the entries from translated callers (a typed bridge, 0.1-0.24 ms each here) and the
+XDK/virtual calls through the registry (`set_constant` 0.28 ms), which only decompiling the callers (the draw passes, the
+model walker: other trees) would remove. R2b's measurement stands, extended: the bridge pair is the loss, and removing
+the inner bridges does not make the body a win.
+
+*The NEON ceiling.* `Float4` on NEON (`JSRF_FLOAT4_ARMV7_NEON`, denormals flushed) is **0.1 ms slower** than the scalar
+backend on the game thread (41.41 against 41.30; `decompiled` +0.3), so the lever is below the 0.5 ms bar and no
+denormal-safe design is written: the matrix and math helpers are already as cheap as their loads and the NaN rule leave
+them.
+
+*What this decides.* Do not decompile more of the render library, or any other hot translated function, as a faithful
+transcription: it moves ms from `translated` to `decompiled` and adds the typed bridge of every entry. The rows that won
+(s6: `find_key_interval` -1.0, `box_of_points` -0.65, `min_float`/`max_float`, `decode_stereo_nibbles`) won because the
+C++ is not a transcription: a different algorithm or a loop the translation cannot vectorize. The next cut, if the user
+wants the game thread lower, is of that kind: `copy_transposed_transform` (0.36 ms, 315 calls a frame) re-reads
+`[[self + 0x64]]` for each of sixteen cells because the original does; the chain cannot change between the reads, so one
+read and a 64-byte copy-and-transpose is about a tenth of the cost (the guest memory model has no other writer during the
+call), and the same hoisting applies to `set_vertex_constants`' column copies and `get_transform`. Those are
+algorithmic rows with an A/B-checked contract, not transcriptions, and are worth about 0.5 ms together.
+
+The chain's code stays on the local branch `claude/wt-r7-code` (97ab3982); main keeps the render rows off.
