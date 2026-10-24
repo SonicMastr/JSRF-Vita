@@ -185,3 +185,51 @@ TEST_CASE("M18-D4.2: a spinning consumer on another thread sees 1,000,000 packet
     CHECK(ring.empty());
     CHECK(ring.consumed() == kPackets);
 }
+
+TEST_CASE("M22: deferred releases free no bytes for the producer until the consumer flushes them") {
+    PacketRing ring(1u << 12);
+    const size_t each = PacketRing::packet_bytes(sizeof(TestBody), 0);
+    uint64_t pushed = 0;
+    while (push(ring, 7, ++pushed, 0)) {}   // fill the ring
+    --pushed;
+    ring.publish();
+    CHECK(pushed == (1u << 12) / each);
+    // The consumer runs three packets and gives them back to itself only.
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(ring.peek() != nullptr);
+        ring.release_deferred();
+    }
+    CHECK(ring.own_read_position() == 3 * each);
+    CHECK(ring.read_position() == 0);   // nothing published yet
+    CHECK(ring.consumed() == 0);
+    CHECK_FALSE(push(ring, 7, 99, 0));  // the producer sees a full ring
+    ring.flush_released();
+    CHECK(ring.read_position() == 3 * each);
+    CHECK(ring.consumed() == 3);
+    CHECK(push(ring, 7, 100, 0));       // and now room for the three it was given back
+    ring.flush_released();              // a second flush with nothing new changes nothing
+    CHECK(ring.read_position() == 3 * each);
+    CHECK(ring.consumed() == 3);
+}
+
+TEST_CASE("M22: deferred and immediate releases mix, and a padding packet's skip is published at once") {
+    PacketRing ring(1u << 10);
+    uint64_t value = 0;
+    // Enough packets with payloads to wrap the ring several times, releasing a mix and flushing every few.
+    uint64_t popped = 0;
+    for (int round = 0; round < 200; ++round) {
+        while (push(ring, 7, ++value, 100 + size_t(round % 5) * 40)) {}
+        --value;
+        ring.publish();
+        int released = 0;
+        while (ring.peek()) {
+            if (released++ % 2) ring.release(); else ring.release_deferred();
+            ++popped;
+        }
+        ring.flush_released();
+        CHECK(ring.read_position() == ring.own_read_position());
+        CHECK(ring.empty());
+    }
+    CHECK(ring.consumed() == popped);
+    CHECK(popped == value);
+}

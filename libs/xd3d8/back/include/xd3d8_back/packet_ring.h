@@ -103,6 +103,15 @@ public:
     }
     // Gives back the packet peek returned (the caller has destroyed its body).
     void release();
+    // Batched release (spec M22-D1, the recorder trim): release() stores two shared words with release ordering (a dmb
+    // each on the Cortex-A9) for every packet. release_deferred() gives the packet back to the consumer's own copy only,
+    // and flush_released() publishes everything given back so far with one pair of stores. The producer sees a stale
+    // read_ meanwhile, which only understates the free room (begin_raw reloads it when its copy says there is none), so
+    // the consumer must flush before it waits for more packets and while the producer waits for room (back_loop does).
+    void release_deferred();
+    void flush_released();
+    // The consumer's own position (bytes released to itself, flushed or not): the consumer thread only.
+    uint64_t own_read_position() const { return read_own_; }
     // Packets released so far.
     uint64_t consumed() const { return consumed_.load(std::memory_order_acquire); }
     // Bytes released so far, padding included: the consumer's position. Any thread.
@@ -130,6 +139,8 @@ private:
     alignas(kCacheLine) uint64_t read_own_ = 0;
     uint64_t peeked_ = 0;
     uint64_t published_seen_ = 0;
+    uint64_t read_flushed_ = 0;      // the last value stored to read_
+    uint64_t consumed_own_ = 0;      // packets released, flushed or not
     bool has_peeked_ = false;
     // What each side publishes, each on a line of its own.
     alignas(kCacheLine) std::atomic<uint64_t> published_{0};   // the producer's release store (publish)

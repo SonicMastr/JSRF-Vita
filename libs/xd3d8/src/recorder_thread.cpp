@@ -111,7 +111,13 @@ void RecorderThread::push_boosted(void* self, rhi::FrameList&& frame) {
 
 int RecorderThread::main(void* arg) {
     auto* self = static_cast<RecorderThread*>(arg);
-    self->channel_.back_loop([self](const PacketHeader& header) { self->back_.execute(header); }, self->may_spin_);
+    // The two packets that wait on the frame queue (OpenFrame's acquire, Present's push) are run only after the packets
+    // before them have been published, so a front that waits for room is not held behind a wait of the back's.
+    self->channel_.back_loop(
+        [self](const PacketHeader& header) { self->back_.execute(header); }, self->may_spin_,
+        [](const PacketHeader& header) {
+            return header.type == uint16_t(PacketType::OpenFrame) || header.type == uint16_t(PacketType::Present);
+        });
     return 0;
 }
 

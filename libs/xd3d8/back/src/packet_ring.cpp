@@ -83,6 +83,7 @@ const PacketHeader* PacketRing::peek() {
         if (header->type == kPaddingPacket) {
             read_own_ += header->bytes;
             read_.store(read_own_, std::memory_order_release);
+            read_flushed_ = read_own_;
             continue;
         }
         peeked_ = read_own_;
@@ -97,8 +98,26 @@ void PacketRing::release() {
     const auto* header = reinterpret_cast<const PacketHeader*>(at(peeked_));
     has_peeked_ = false;
     read_own_ = peeked_ + header->bytes;
-    consumed_.store(consumed_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    consumed_own_ += 1;
+    consumed_.store(consumed_own_, std::memory_order_release);
     read_.store(read_own_, std::memory_order_release);
+    read_flushed_ = read_own_;
+}
+
+void PacketRing::release_deferred() {
+    if (!has_peeked_) return;
+    const auto* header = reinterpret_cast<const PacketHeader*>(at(peeked_));
+    has_peeked_ = false;
+    read_own_ = peeked_ + header->bytes;
+    consumed_own_ += 1;
+}
+
+void PacketRing::flush_released() {
+    if (read_own_ == read_flushed_) return;
+    // The count first, then the position with release ordering: a producer that sees the freed bytes sees the count too.
+    consumed_.store(consumed_own_, std::memory_order_relaxed);
+    read_.store(read_own_, std::memory_order_release);
+    read_flushed_ = read_own_;
 }
 
 }  // namespace xd3d8::detail

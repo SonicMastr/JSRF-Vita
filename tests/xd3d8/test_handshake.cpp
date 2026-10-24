@@ -389,3 +389,40 @@ TEST_CASE("M19: the front posts a sleeping back once, however many check points 
     sleeper.join();
     CHECK(h.counters().lost_wakes == 0);
 }
+
+TEST_CASE("M22: the back publishes its progress in batches, and at once when the front waits or a packet may block") {
+    // One thread plays both sides: the loop is driven by hand through a run callback that records the progress the front
+    // would see after each packet.
+    Semaphore front_sem, back_sem;
+    Handshake::Config config{1000, 0, 0};
+    RingChannel channel(1u << 16, front_sem.waker(), back_sem.waker(), config);
+    PacketRing& ring = channel.ring();
+    for (uint64_t i = 0; i < 40; ++i) {
+        uint8_t* payload = nullptr;
+        TestBody* body = ring.begin<TestBody>(i == 20 ? 9 : 7, 0, payload);
+        REQUIRE(body);
+        ring.commit();
+    }
+    channel.check_point();
+    const uint64_t each = PacketRing::packet_bytes(sizeof(TestBody), 0);
+    std::vector<uint64_t> seen;   // the handshake's progress at the start of each packet
+    int ran = 0;
+    channel.handshake().stop();   // the loop ends once the ring is empty
+    channel.back_loop(
+        [&](const PacketHeader&) {
+            seen.push_back(channel.handshake().progress());
+            ++ran;
+        },
+        false, [](const PacketHeader& h) { return h.type == 9; });
+    REQUIRE(ran == 40);
+    // Packets 0-15 see no progress until the 16th is done; the one that may block (number 20) sees the 16 before it
+    // published; packet 21 starts a new batch of 16 (21..36), and the last 3 are published when the ring runs dry.
+    CHECK(seen[0] == 0);
+    CHECK(seen[15] == 0);
+    CHECK(seen[16] == 16 * each);
+    CHECK(seen[19] == 16 * each);
+    CHECK(seen[20] == 20 * each);   // flushed before the blocking packet
+    CHECK(seen[39] == 36 * each);
+    CHECK(channel.handshake().progress() == 40 * each);
+    CHECK(ring.consumed() == 40);
+}

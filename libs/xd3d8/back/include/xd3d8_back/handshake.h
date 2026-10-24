@@ -40,6 +40,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include "xd3d8_back/packet_ring.h"
 
@@ -100,6 +101,10 @@ public:
     uint64_t back_wait_for(uint64_t seen, bool may_spin);
     // After each packet: publishes the back's progress and wakes the front if it waits for no more than that.
     void back_published(uint64_t progress);
+
+    // Whether the front sleeps or is about to sleep for the back's progress (a relaxed read of the front's own line,
+    // which it writes only around a wait): the back publishes at once, packet by packet, while it is true.
+    bool front_waiting() const { return front_waiting_for_.load(std::memory_order_relaxed) != 0; }
 
     uint64_t head() const { return head_.load(std::memory_order_acquire); }
     uint64_t progress() const { return progress_.load(std::memory_order_acquire); }
@@ -188,24 +193,55 @@ public:
     // ---- The back ----
     // Runs packets as they become visible, `run(const PacketHeader&)` each, sleeping when there are none, until stop()
     // and nothing is left. The recorder thread's whole loop.
-    template <typename Run>
-    void back_loop(Run&& run, bool may_spin) {
+    //
+    // Batched publication (spec M22-D1): the back gives packets back and publishes its progress once every
+    // kPublishBatch packets, when it runs out of packets, when the front waits for its progress, and before a packet
+    // `may_block` names (the ones that wait on the frame queue), instead of after each packet: a release and a fence
+    // (a dmb each on the Cortex-A9) five times a packet were 1.4 ms a frame of the recorder at heavy. A front that
+    // starts to wait while the back is mid-batch waits for at most kPublishBatch packets more (it posted the back
+    // first, and its wait times out and looks again).
+    static constexpr uint32_t kPublishBatch = 16;
+    template <typename Run, typename MayBlock>
+    void back_loop(Run&& run, bool may_spin, MayBlock&& may_block) {
+        uint32_t pending = 0;   // packets run and released to the ring's own copy, not yet published
         for (;;) {
             const PacketHeader* header = ring_.peek();
             if (!header) {
+                if (pending != 0) {
+                    publish_progress();
+                    pending = 0;
+                    continue;   // packets may have been published meanwhile
+                }
                 if (handshake_.stopped() && handshake_.head() <= ring_.read_position()) return;
                 handshake_.back_wait_for(ring_.read_position(), may_spin);
                 continue;
             }
+            if (pending != 0 && may_block(*header)) {
+                publish_progress();
+                pending = 0;
+            }
             run(*header);
-            ring_.release();
-            handshake_.back_published(ring_.read_position());
+            ring_.release_deferred();
+            if (++pending >= kPublishBatch || handshake_.front_waiting()) {
+                publish_progress();
+                pending = 0;
+            }
         }
+    }
+    template <typename Run>
+    void back_loop(Run&& run, bool may_spin) {
+        back_loop(std::forward<Run>(run), may_spin, [](const PacketHeader&) { return false; });
     }
     // The back's loop ends once the ring is empty (teardown: after the front's last wait_until_empty).
     void stop() { handshake_.stop(); }
 
 private:
+    // The ring's released packets and the back's progress, published together.
+    void publish_progress() {
+        ring_.flush_released();
+        handshake_.back_published(ring_.own_read_position());
+    }
+
     PacketRing ring_;
     Handshake handshake_;
 };
