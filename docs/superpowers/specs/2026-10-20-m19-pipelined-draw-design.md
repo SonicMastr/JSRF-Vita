@@ -310,6 +310,62 @@ through the `Cpu`'s `Memory`. (4) The touched set, the shadows and pristine copi
 at the join, the counters, the matrix-copy special case removed. (5) The front's view rule. (6) The tests, the PC probe
 comparison, the device session. Overlap's default stays off until D5's pass rule holds with D7 on.
 
+### M19-D7 as built (2026-10-23, PC; the device session follows in spec M22)
+
+What the code decided where D7 left a call open, and where its numbers were wrong. The mechanism is `libs/xmem/include/xmem/view.h`
+(the `View`: the 65,536-entry page table, one `touched` and one `live` byte a page, the shadow pool's description),
+`host_native/runtime/draw_view.{h,cpp}` (`DrawView`: the post, the join, the pool) and `host_native/runtime/draw_overlap.cpp`.
+
+- **Where the table pointer lives.** `DirectMemory` (the translation's and the native bodies' `Memory`) reads the thread's table in its
+  constructor and branches on it at each access; `table_ == nullptr` on every thread but the draw thread. The pointer is
+  in TPIDRURW on the Vita (a value of 4,096 or more is the `View`; below it a thread tag), in a `thread_local` elsewhere.
+  `xmem::thread_tag()` and `kDrawThreadTag` stay what they were.
+- **Four ways to reach a guest address, one rule each** (D7.1 said "`xmem::host` goes through the table" and that is not safe: a
+  host pointer to an object, an array or a byte run reaches past its page, and the pool's slots are not neighbours):
+  1. `DirectMemory`, and the runtime's `load32`/`store32` (`xmem::view_host`): one access through the table; the page is marked touched.
+  2. `xmem::host<T>` for a `T` that opts in with `xmem::SnapshotType<T>` (the matrix library's `Matrix`, `Vector3`), and
+     `xmem::view_object<T>` (which `game::global<T>` uses for a scalar wider than a byte): a pointer into the shadow, with the
+     pages of `sizeof(T)` marked; an object across pages that are not contiguous in the view is made live instead.
+  3. `xmem::host<T>` for any other `T` (bytes, `void`, a scalar or a structure that may head an array or be larger than a page): a
+     pointer to the **real** memory, and its pages become **live**: never shadowed from then on, and a shadow the page has is merged
+     into the real page first (`View::revoke`). That is what every host pointer did before D7.
+  4. `xmem::host_run(address, bytes)` (marks every page, returns a pointer only when the pages are one contiguous run, else
+     nullptr) and `copy_from_guest`/`copy_to_guest` (page by page): the snapshot, for the D3D front.
+  `xmem::guest()` turns a pointer into the pool back into its guest address.
+- **The pool** (`DrawView`): 512 slots of 4 KB for shadows and guards (4 MB), and as many for the pristine copies, allocated once at
+  the first post. Touched pages up to `kGapPages` (2) apart become one run (the pages between are shadowed too); each run has
+  `kHaloPages` (2) guard slots after it, copies of the following pages, so an access or an object that extends past the run's last
+  page reads a snapshot, not a neighbouring slot. A page that is not committed is never shadowed, and a shadow whose page was
+  decommitted meanwhile is dropped at the join.
+- **Never shadowed:** the draw thread's guest stack and block; the kernel's memory (the low pool, the first 32 MB of the arena, and
+  the kernel-state slot), which every thread's kernel calls change; the page of D3D's vblank counter (0x00265000), which the vblank
+  callback increments on the timer thread while the draw runs (the trace found no other thread writing a page the draw reaches).
+- **Not every touched page is shadowed** (D7.2 estimated 118 pages): on the PC the heavy window's draw **touches 600 and more
+  pages a job** (that census counted stores only), and copying them twice at each post would take about 5 ms on the Vita. The join
+  therefore notes, for each shadowed page, whether the update (the real page against the pristine copy) or the draw wrote it, and a
+  page unwritten for `kStaticAfter` (3) jobs in a row is left out of the next posts (the draw reads it live, as before D7) and put
+  back by every `kProbeEvery`-th (16th) post. The steady title job shadows about 20 pages.
+- **The heap.** The draw thread runs the heap rows (`xapi::allocate`, `free_block`, `reallocate`, `block_size`, `extend_heap`) with its
+  view suspended (`xmem::ViewSuspend`): the heap and its critical section are shared with the update, so they act on the real memory,
+  and a block the draw allocates is then made the draw's view too (`xmem::resync_view`, so a HEAP_ZERO_MEMORY block reads zero in a
+  shadowed page). The draw's frees are **kept until after the join's copy-back**, like the update's (`deferred_free.h`): a free
+  writes the heap's links into the freed block, and the copy-back of the draw's earlier writes to that block would overwrite them.
+- **The matrix stack's copy stays.** D7.3 said the shadows subsume `kMatrixCopyTag` and `copy_thread_stack`. They do not: the stack's
+  globals (0x00264BF8..) and its block lie on pages that host pointers also reach, which are live, so the draw and the update would
+  share the stack and trash each other's cell pointer (the first PC runs without the copy crashed in `f_000BDE30` within seconds, the
+  matrices' diagonal 1.0f stored through a wrong cell). D2's copy is kept beside the shadows.
+- **The join** diffs a shadow against its pristine copy word by word, copies the differing words (nothing the update wrote is
+  undone), counts them, and puts the table back. A word both threads wrote takes the draw's value.
+- **The front (D7.4).** `Shadows` (the D3D globals) read through the view when they are guest memory; `plan_draw` takes the draw's
+  indices and vertex run from the snapshot (`xmem::host_run`, else a page-by-page copy into a scratch the packet's views are valid
+  in), and names a run in place only when none of its pages has a shadow (`xmem::run_is_real`). On any other thread the front is
+  what it was (the recorder-mode identity tests are unchanged).
+- **Verification harness.** `--draw-view on` (with `--draw-thread serial`) gives the serial worker the same view and snapshots, and
+  flushes the job's writes before the per-frame hash; nothing writes the real pages meanwhile, so the hash log must equal `off`'s.
+  It found the pointer-extent cases above (the hash log first differed at frame 2, then 9, then not): 150 virtual seconds
+  (8,992 frames of `new_game`) are hash-equal with the view on.
+- **Log line:** `draw view: <posts> posts, <pages> pages a post (<guards>), <first touches>, <overflow>, <unmapped>; <words> copied
+  back; post <ms>, join <ms> a job`.
 ### M19-D7: built on the PC, refused by the Vita's memory (2026-10-24)
 
 D7 was built and verified on the PC (branch `claude/d7-shadow-view`, commit `af62d9f6`; not on main) and its step 1 failed on
@@ -384,6 +440,86 @@ fails, never a silent null. Guest addresses differ between the Vita and the PC w
 comparison reads (a Vita run is not hash-compared with a PC run); every constant that spells 0x02000000 or 0x0A000000
 (`kArenaBase`, `collision_gather_install.cpp`'s static_assert, `draw_view.cpp`'s kernel exclusion, the resident-buffer map)
 becomes the layout's.
+
+### M19-D7 step 2: page-table variants of the draw's functions only (built 2026-10-24)
+
+The table branch is now in a second translation of only the functions the draw thread runs; `DirectMemory` is plain again.
+
+- **Mechanism.** `tools/recomp/recomp.py --view-list <file>` (`JSRF_RECOMP_VIEW_LIST`, a file of hex addresses outside the repository,
+  like the hot list) writes each listed function twice: `f_X` as before and `f_X_v`, the same text over `ViewMemory` (cpu.h: the
+  table-aware class, whose constructor reads the thread's table), whose calls of a listed callee go through the callee's view slot
+  (`JSRF_RC_CALL_V`, `fn##_vslot`) and whose indirect calls through `call_indirect_at_site_view`. `DispatchEntry` gains
+  `view_function` and `view_slot`; `set_override` writes both slots (an override is host code that reaches memory through
+  xmem); `call_indirect` on a thread with a table reads a view table parallel to the indirect-call table (128 KB more for
+  32,768 buckets); natives that call a translation on the draw read the entry's view slot (`entry_function`, the model
+  walker's and material record's helpers, the billboard group, the task walk's draw calls, the scratch wrappers). The draw
+  thread starts the tail's `f_00013B24_v`. The native bodies the draw runs use `ViewMemory`; the update's walks keep `DirectMemory`.
+  `TRANSLATION_FORMAT` is 10, `tests/recomp/generated/` is regenerated with a view list (`tests/recomp/fixtures_view.txt`: `add_args`
+  and `double_sum`), `tools/recomp/test_recomp.py` and `tests/game/test_recomp_fixtures.cpp` cover a function compiled both ways and
+  dispatched per thread, an override replacing both, and the view slots.
+- **The list.** A `JSRF_RECOMP_VIEW_AUDIT` build (PC) makes each function's `Memory` note the function when it starts on a thread
+  with a table without a variant, and `--draw-function-census <file>` writes them at exit (`--draw-thread overlap`, or serial with
+  `--draw-view on`; a census run shadows nothing). Three overlap runs of the user's game with an empty list gave 231
+  (`fast_route213`, 60 s), 241 (`garage_free_roam`, 170 s) and 328 (`dogenzaka_stage`, 430 s) functions, 327 together
+  (3.6% of the 8,982 translated). With that list, the same three routes note **none** (the draw's call tree is closed over
+  them), except that the first run with the list showed nine functions the scratch wrappers called through their saved direct
+  function; the wrappers now keep the entry's view variant too.
+- **Size on the Vita** (arm d7v1cpu, commit 9d3a6526; `arm-vita-eabi-size`): text+rodata 11.94 MB (p46cpu) to **13.54 MB, +1.60 MB
+  (+13%)** (against +11.8 MB, +99%, for the branch in every access); data+bss +0.13 MB; the SELF 41.5 to 43.4 MB. The headroom at the
+  renderer's start was 9.4 MB, so about 7.8 MB remains before the shadow pool (256 slots: 2 MB of shadows and 2 MB of pristine
+  copies from the host heap, which peaked at 32.8 of its 40 MB budget) and the View (450 KB). It fits without the M14-D1 block-size
+  change; that change stays a proposal.
+- **PC checks of the variant build:** overlap runs 30 s in 5 of 5 runs with no TRAP, and `--draw-thread serial --draw-view on` is
+  hash-equal to `off` over 150 virtual seconds.
+
+### M19-D7 step 3: the dynamic view, and where it stands (built 2026-10-24; checkpoint not met)
+
+**Decision (main session, 2026-10-24): no address sets, on either host.** Only the function list is offline, as a code property
+the PC audit proves. The view (`libs/xmem/include/xmem/view.h`, `host_native/runtime/draw_view.{h,cpp}`) records the rest itself:
+
+- *Shadows* = the pages the table-aware code touched in the previous job (a byte a page, set by `view_pointer`). A page touched
+  for the first time in a job is read and written in place for that job and counted (`first touches`).
+- *Copy-back* = the words the table-aware stores wrote (a dirty bit a word, set by `ViewMemory::at_store`). The first store to a
+  word saves the word's old value (`old_words`, no pristine page copy). At the join a dirty word is copied unless the real word
+  differs from its old value (the update wrote it too): the update wins and the conflict is counted. A dirty-slot list makes the
+  join visit only slots with stores.
+- *Publish*: the D3D front reads guest memory in place on the draw thread, so every `check_front_entry()` calls
+  `xmem::publish_view()` (one byte test with the overlap off), which copies the dirty words to the real pages and keeps the shadows.
+- *Function list* (`tools/view_list.py`, 305 functions, 86 decompiled rows run as their translation's variant): the PC audit
+  (`JSRF_RECOMP_VIEW_AUDIT`) names every function that reaches a shadowed page without a table access; the list grows until the
+  audit is empty. Title route: fixpoint at iteration 4 (host sites remaining: the D3D front's `SetTransform`, `SetGammaRamp`, the
+  `stream_zero` allocation query and the CRT helper `game::recomp::host`, all reading in place, which publish covers). Each
+  audit run now rewrites its file every 5 s, so a crash still leaves what it found. Dogenzaka's loop was started and is not finished.
+- Pool 768 slots (the title shadows about 340 pages a post, 4400 candidates a run are unusable, read-write pages only).
+
+**Measured on the PC** (title route, 100 s): the overlap run makes about 160 000 table accesses a job; first touches 62 to 87 a
+job, conflicting words 6500 over 6261 posts in the serial run (about 1 a post) and about 212 a job in the first overlap run.
+
+**Measured on the Vita (devkit, session s14, commit 862380ed, arm d7y2, no strict bank, title heavy window 1171-1441):**
+
+| run | fps | game thread (ms a frame) | note |
+|---|---:|---:|---|
+| p46cpu, no overlap | 24.18 | 40.81 | the gate's reference |
+| d7y2, no overlap | 24.25 | 40.71 | gate met: -0.10 ms against the 0.5 ms limit |
+| p52cpu, `--draw-thread overlap` | 29.01 | | the control |
+| d7y2, `--draw-thread overlap` | 7.59 | | draw 114 ms; `VertexBoundsScan` 17.9 ms and kernel time on the render thread |
+
+So the gate holds (the cold-path front and the single-flag overlap-off path cost nothing) but overlap with the view does not
+run: 7.59 fps against 29.01, far outside p52 minus 2. **The checkpoint is not met; D7 stops here until the main session decides.**
+
+**What is unsolved.**
+1. d7y2 was built before the publish call existed. Its front read stale vertex and index bytes in place (the table-aware stores
+   sat in shadows), which explains the vertex-bounds scan blowing up. The publish build was only run on the PC.
+2. Serial `--draw-view on` with publish runs to the end (exit 0) but its frame digests first differ from the no-view run at frame
+   1555 (before publish: crash, then a difference at 1109). Something still writes or reads a shadowed page outside the list and
+   outside publish; the 6500 conflicting words in a serial run, where no update runs beside the draw, mark the writers: code that
+   stores to a page the view shadows without a table access (the front's in-place writes, a native body, a non-listed CRT helper).
+3. The audit finds readers by what the title route and Dogenzaka reach; it cannot prove a list complete for a route not run.
+4. No probe-frame comparison for tearing was possible with the 7.59 fps build.
+
+**Next, if D7 continues:** run the serial+view hash against the no-view hash with the audit extended to stores by non-view code
+(trap on a store to a shadowed page, name the writer), fix to digest equality on both routes on the PC, then one device session
+with the publish build (expect the vertex-bounds blowup to be gone), then probe frames.
 
 ## Not in this milestone
 
