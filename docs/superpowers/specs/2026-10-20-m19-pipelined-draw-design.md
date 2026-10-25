@@ -550,6 +550,83 @@ with the publish build (expect the vertex-bounds blowup to be gone), then probe 
   p52 overlap, and a probe-frame run, reading fps, the draw thread's rows (is `VertexBoundsScan` back to its serial cost), first touches, conflicts
   and copied words a job.
 
+#### M19-D7 step 4: Dogenzaka exact through the view on the PC; overlap+view still crashes at the stage load (2026-10-24, session of the resume)
+
+- **Serial equality, `--draw-thread serial --draw-view on` against `--draw-view off`** (one build, the final list: 405 translated
+  addresses and 100 decompiled rows): `dogenzaka_stage` to its end (31,169 frames), `fast_route213` (120 s, 7,194 frames) and the title
+  (`new_game`, 100 s, 5,995 frames): frame digests equal, hash logs equal beyond their two header lines, 0 conflicting words, exit 0.
+- **The store trap re-arms.** The trap used to open a faulting page for the rest of the job, so the first writer of a page hid every other
+  writer of it and the fixpoint it reported was false. It now closes the page again after the one instruction (trap flag). A run with the
+  pages protected is a different run (its digests leave the unprotected run's at frame 13,697 instead of 21,519), so the list is grown with
+  `JSRF_VIEW_NOPROTECT=1`: the stale-read check and the read audit without the protection (fixpoint at iteration 2: 0 stale reads, 0
+  violating functions). `JSRF_VIEW_STALE_ALL=1` logs each stale read with its job; the audit file is rewritten when a site is first
+  recorded, so a crashing run leaves it.
+- **Three root causes fixed.** (1) `resync` (a heap block, a host call's out-parameters) left the join's old word at the post's value, so the
+  draw's later store to the word counted as a conflict and was dropped (227,465 conflicting words; the one differing global at frame 21,520
+  was a float the draw had stored). resync now sets the old word to the real word it copied. (2) The D3D front zeroed texture and surface
+  blocks in place under shadows that still held the freed block's bytes; it now pulls them. (3) A guest routine the host calls on the draw
+  thread (the vblank callback or a DPC run as the clock moves) reads and writes the real pages; it now publishes first and pulls every shadow
+  after. The list itself grew from the real-run audit (the model walker's caller chain f_000FC370, f_000FD190 and others that ran plain).
+- **Probes** (title flyover on `fast_route213`, `sdlgpu`, frames 1200, 1260, 1320, 1380, 1430; paced, not deterministic): two runs of
+  `--draw-thread off` are identical; the overlap+view runs agree with each other (0.01 to 0.8% of pixels); overlap against off differs by 9
+  to 30% of the pixels, and side by side (1380, 1430) it is the same scene at a shifted camera time, with no torn geometry and no missing
+  object. The join-based overlap with an empty list varies more from run to run than the view's does.
+- **Overlap+view crashes at the stage load.** On the PC, `--draw-thread overlap` with the list dies at every try about 27.7 s in, as Stg00
+  starts to load (frame about 1550): the draw thread's task walk (`f_00011220_v`) reads `[esi]` of the object at 0x04E9FEA0 as 0 and
+  calls through it. The same run with an empty list (the join-based overlap) and the serial run do not crash, so it is a live read of a
+  page the update changes. Evidence for the cause: the summary's `over the pool` count is large (276,026 pages over 1,381 posts at the
+  title) while the pool is 768 slots; the candidates come in ascending page order, so when a post has more than 768 the heap pages (the
+  task nodes, high addresses) are the ones read in place.
+
+#### M19-D7 step 5: the pool, the device and the verdict (2026-10-25; sessions d7-s20 and d7-s21, Razor's thread table, heavy window 1171-1441)
+
+- **The pool was not the cause of the crash.** The 768-slot pool overflowed on the PC (276,026 pages over the pool at the title), and a
+  4096-slot pool still crashed at the same stage load. The measured need of one post is a peak of 2,051 pages (the title's heavy
+  window and the stage load of `fast_route213`) and 1,806 (Dogenzaka serial, 31,169 posts), a mean of 377 to 754; 0 posts over a
+  2304-slot pool. `kShadowPoolPages` is 2304 (the peak plus 12%); when a post has more candidates than the pool, the pages touched in
+  the most jobs in a row go first (unit-tested), then the rest by address. The summary line now reads `N over the pool in M posts, peak P
+  pages needed` and a device run must show 0. Pool and old-word array are 9.4 MB each: the Vita's heap (`kHeapBytes`) went from 40 to
+  60 MiB, because arm p64cpu (pool 2304, heap 40 MiB) died in the heavy window with `Vita allocation failed: newlib heap 41,828,352
+  obtained, 41,811,968 in use`; 33.5 MB of user memory were free after the renderer, 13 MB are now.
+- **The crash, narrowed.** At the crash the faulting object (guest 0x05F53D10, vtable word 0 in the draw's shadow, `0x001C4390` in the
+  real page) is one the update was constructing at that moment: four frames of the update's stack hold its address. A page of the
+  draw's snapshot holds the node as it was at the post (zero, just allocated) while the link to it was read from a page the draw
+  reads live. Pages are read live when no job touched them before (first touches), when they are excluded (the matrix and D3D globals)
+  or when they are unusable; shadowing the pages of small blocks allocated in the last 256 posts did not stop it (reverted). The
+  snapshot is exact for what the last job touched; a scene change (the stage load builds objects on pages no job has seen) is
+  where the live reads meet the update's writes. Serial runs (the update waits) are exact; overlap is not, and no shadow set
+  chosen from the previous job can make it so.
+- **Device, arm p65cpu** (commit f7e2ea83: pool 2304, heap 60 MiB; the p64cpu session d7-s20 read the same except the heap), fps and ms a
+  frame in the heavy window, Razor's thread table, `fast_route213`, no strict bank:
+
+  | Leg | fps | game thread | draw thread | note |
+  |---|---:|---:|---:|---|
+  | p46cpu control (s21, before and after the gate) | 24.56 | 40.54 and 40.90 | | the gate's reference |
+  | p65cpu, overlap off (the gate) | 24.2 to 25.4 | **41.02** (+0.30 against 40.72, limit 0.5) | | met; s20's p64cpu leg was 41.05 against 40.48 (+0.57, the heap's 40 MiB build; one session apart) |
+  | p52cpu `--draw-thread overlap` (control) | **29.12** | 12.97 | 28.97 | |
+  | p65cpu `--draw-thread overlap` | **4.92** | 53.5 | **160.2** | TRAP at the stage load (`no translation at 0x00000000, called from 0x0001123E`: the PC's crash) |
+  | p65cpu overlap with `-ProbeFrames` | 4.68 | | | the same TRAP; the probes before it are below |
+
+- **Where the draw thread's time goes** (p65 overlap, per frame of 203 ms): `<SceLibKernel>` 81.6 ms over all threads, 74.2 of it at one
+  libc address (against 9 in p52: a copy loop nothing in the census names), `VertexBoundsScan` 21.3 on the render thread, `DrawView::copy_dirty`
+  14.7, `resync` 4.6, `run_adapter` 3.6; on the game thread the post alone is 9.84 ms a job (435 pages, 1.7 MB: the Vita copies at about
+  175 MB/s) and the join 0.68; 692,253 conflicting words (451 a job). The PC's post is 0.28 ms and its join 0.09. The page copies and the
+  per-word publishes that cost 4% on the PC cost most of a frame here, and the view's loads and stores are not free on the A9 either.
+- **Probes (device, frames 1200, 1260, 1320, 1380, 1430 before the TRAP):** frame 1200 shows vertical black bars and white strips
+  across the scene (torn geometry), 1380 is clean, 1430 has lost the title menu and logo. The PC's overlap probes (same frames)
+  were intact, so the device's lag and the slow frames make the tearing visible.
+- **Verdict (M19-D5's pass rule).** `--draw-thread overlap` with the view is **not met**: `fast_route213` does not run to its end (a TRAP at
+  the stage load, on the PC and the device), a probe shows torn geometry, and the heavy window runs at 4.9 fps against p52's 29.1. The
+  Vita's default stays `off`; p52's join-based overlap (29 fps, tearing at its 67 shared pages) is the other option and has the
+  same tearing. What D7 reached: exactness of the serial view on three routes to their ends (the proof that the shadow bookkeeping, the
+  list and the audit are right); what it did not: a concurrent snapshot that holds at a scene change, and a cost the A9 can pay.
+- **What would be next** if the project continues it: no snapshot taken from the previous job's pages can be exact at a scene change, so
+  either overlap joins the draw at scene changes (the stage load, the run list's schedule/unschedule, which is the join-based
+  design plus the view for the steady scene), or the draw's reads become a copy-on-write of the whole heap region the update changes
+  (a write barrier on the update, 2.6 ms a tick by the census's estimate). The 74 ms libc loop needs a call-graph capture to be
+  named; the post's 435 page copies need a bandwidth the Vita's memcpy does not give (a dirty-page list from the update's heap
+  and stack writes would copy only what changed).
+
 ## Not in this milestone
 
 - Making the draw phase itself faster than 16.7 ms.
