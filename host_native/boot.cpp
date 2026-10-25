@@ -850,7 +850,7 @@ int boot(const Options& o) {
                                          overlap_decides ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : 0};
         if (!model_walker_on)
             return fail("--draw-thread overlap needs the native model walker: it reads the poses' copies (" + cert + ")");
-        if (!native::install_pose_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8 step 3: the poses' copies
+        if (o.overlap_copies && !native::install_pose_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8 step 3: the poses' copies
         if (!native::install_draw_overlap(native::OverlapAddresses{}, hooks, err)) return fail(err + " (" + cert + ")");
         if (!native::install_scratch_hook(native::kScratchUsers, std::size(native::kScratchUsers),
                                           &overlap_join_for_scratch, err))
@@ -861,7 +861,9 @@ int boot(const Options& o) {
         if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
         native::set_task_delete_hook(&overlap_join_for_delete);
         native::set_draw_gate_hook(&native::draw_part2_gate);   // spec M19-D8 checkpoint 1b
-        if (!native::install_object_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8: the animated objects' copies
+        if (o.overlap_copies && !native::install_object_snapshot(err)) return fail(err + " (" + cert + ")");
+        if (o.overlap_copies && native::object_snapshot_draw_wrappers() != std::size(native::kSnapshotClasses))
+            return fail("--draw-thread overlap: a copied class's draw method has no slot to wrap (" + cert + ")");   // spec M19-D8: the animated objects' copies
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;
         native::page_census_activate_hooks();

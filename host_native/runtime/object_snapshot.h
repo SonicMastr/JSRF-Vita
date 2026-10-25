@@ -59,6 +59,9 @@ void object_snapshot_post();
 uint32_t object_snapshot_copy_of(uint32_t object);
 // Whether `draw` is the draw method of a class copied (the walk's call target).
 bool object_snapshot_is_draw(uint32_t draw);
+// How many classes' draw method slots were wrapped (every one in the game; the boot refuses fewer, since a draw reached through a
+// slot with no wrapper would read the live object).
+size_t object_snapshot_draw_wrappers();
 // On the game thread at the join, the draw idle: for each merge_back class object, a word the draw changed in
 // its copy (copy != the copy as made) is stored into the live object when the live word is still the one the copy was made from,
 // so the update's own later store wins. Then the copies are forgotten.

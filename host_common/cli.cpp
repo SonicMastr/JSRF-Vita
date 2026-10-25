@@ -177,6 +177,7 @@ const char* const kUsage =
     "            [--draw-thread off|serial|overlap (jsrf-native only; spec M19: the turn's draw on its own thread)]\n"
     "            [--overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (jsrf-native only, needs --draw-thread serial|overlap\n"
     "             and a JSRF_RECOMP_TRACK_LOADS build; spec M19-D6: writes game data, keep it outside the repository)]\n"
+    "            [--overlap-copies on|off (with --draw-thread overlap: the post's copies of the objects and poses the draw reads; spec M19-D8)]\n"
     "            [--overlap-skip-draw on|off (with --draw-thread overlap and --catch-up above 1; spec M19-D5)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
@@ -478,6 +479,15 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             o.overlap_census_first = uint32_t(std::min<uint64_t>(range[0].first, 0xFFFFFFFFull));
             o.overlap_census_last = uint32_t(std::min<uint64_t>(range[0].second, 0xFFFFFFFFull));
+            continue;
+        }
+        if (a == "--overlap-copies") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value != "on" && value != "off") {
+                err = "--overlap-copies needs on or off";
+                return std::nullopt;
+            }
+            o.overlap_copies = value == "on";
             continue;
         }
         if (a == "--overlap-skip-draw") {

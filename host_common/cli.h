@@ -198,6 +198,9 @@ struct Options {
     // that catch-up would leave unpresented and whose predecessor's draw is still running is not drawn at all: no join,
     // no post, the game thread goes on to the next update.
     bool overlap_skip_draw = false;
+    // --overlap-copies on|off (spec M19-D8, jsrf-native, with --draw-thread overlap): the post copies the objects and the poses the draw
+    // reads (object_snapshot.h, pose_snapshot.h). off (the default) is the gate-only overlap, the measurement's control.
+    bool overlap_copies = false;   // off until the user decides: on costs about 1.2 fps in the heavy flyover (spec M19-D8, s37-s39)
     // --d3d-resident on|off (spec M18-D4.11): draws name a quiet stream-0 vertex buffer where it lies in the guest arena
     // instead of copying it. Only with a renderer that reads resident runs (gxm, null); the parser makes it on by
     // default with gxm on the PS Vita.

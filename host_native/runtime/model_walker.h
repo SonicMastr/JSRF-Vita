@@ -30,7 +30,8 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     [[maybe_unused]] const auto store32 = [&mem](uint32_t a, uint32_t v) { mem.store32(a, v); };
     // Spec M19-D8 step 3: on the overlapped draw thread the bone records and their three arrays are read as the update left them
     // (pose_snapshot.h); anywhere else, and with no copy, these return their argument.
-    const auto record = [&](uint32_t cursor) { return pose_snapshot_rebase(load32(cursor)); };
+    // (The record is looked up once for each bone: the draw does not change the copy's flags, and the original's repeated loads of the
+    // cursor's record read the same value.)
     auto push = [&](uint32_t value) { c.esp-=4; store32(c.esp,value); };
     auto pop = [&]() { const uint32_t value=load32(c.esp); c.esp+=4; return value; };
 
@@ -46,7 +47,8 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
         do {
             // 5E9C7: retain the original loads before any helper; save the scale
             // table in the guest argument slot. Handlers/helpers can alias it.
-            c.eax=record(c.esi);
+            const uint32_t bone_record=pose_snapshot_rebase(load32(c.esi));
+            c.eax=bone_record;
             c.ebx=pose_snapshot_rebase(load32(c.eax+4));
             c.edi=pose_snapshot_rebase(load32(c.eax+8));
             c.eax=pose_snapshot_rebase(load32(c.eax+12));
@@ -55,7 +57,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
             c.ecx=c.ebp+0x14;
             Calls::template direct<0x1BAAA0,0x5E9E3>(c);
 
-            c.ecx=record(c.esi);
+            c.ecx=bone_record;
             if(load8(c.ecx)&1) {
                 c.eax=load32(c.esi+8);
                 c.edx=load32(c.esi+12);
@@ -72,7 +74,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                 Calls::template direct<0x1BAAA0,0x5EA13>(c);
             }
 
-            c.eax=record(c.esi);
+            c.eax=bone_record;
             if(load8(c.eax)&0x10) {
                 c.ecx=load32(c.esi+8);
                 c.eax=load32(c.esi+4);
@@ -95,7 +97,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                 Calls::template direct<0x1BAC50,0x5EA52>(c);
             }
 
-            c.ecx=record(c.esi);
+            c.ecx=bone_record;
             if(load8(c.ecx)&4) {
                 c.edx=load32(c.esi+12);
                 c.eax=load32(c.esi+8);

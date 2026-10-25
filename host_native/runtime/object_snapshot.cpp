@@ -19,6 +19,7 @@
 
 #include "guest_readable.h"
 #include "overrides.h"
+#include "spin_lock.h"
 
 namespace native {
 namespace {
@@ -31,16 +32,20 @@ constexpr size_t kMaxClasses = 16;
 constexpr uint32_t kMaxArrayBytes = 128u << 10;
 constexpr uint32_t kArenaBytes = 2u << 20;   // one post's copies: the characters (4.4 KB), their 7.8 KB children, the pools of 0x248 records and about 100 animated objects
 
-std::mutex g_lock;   // the registry: a constructor can run on any guest thread
-std::unordered_map<uint32_t, uint32_t> g_registry;   // object -> its class index
+SpinLock g_lock;   // the registry: a constructor can run on any guest thread
+// The live objects, (object, class index): a few dozen at most, so a vector with a linear find beats a hash (the Vita divides in software).
+std::vector<std::pair<uint32_t, uint32_t>> g_registry;
+size_t g_draw_wrappers = 0;
 SnapshotClass g_classes[kMaxClasses] = {};
 size_t g_class_count = 0;
 Function g_constructors[kMaxClasses] = {};   // what the slots held
 Function g_destructors[kMaxClasses] = {};
+Function g_draws[kMaxClasses] = {};   // the draw methods' slots: the draw thread's call gets the copy as this, whoever calls
 uint32_t g_used = 0;   // bytes of the arena the current post has used
 xmem::GuestAddr g_arena = 0;   // guest memory: the translated draw methods read the copies
 // The last post's table: object -> copy. Written by the game thread with the draw idle, read by the draw thread while it runs.
-std::unordered_map<uint32_t, uint32_t> g_copies;
+std::vector<std::pair<uint32_t, uint32_t>> g_copies;   // (object, copy), sorted by object: the post's order
+std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (object, class index), kept to spare an allocation a post
 struct Merge {
     uint32_t live, copy, pristine, size;
 };
@@ -50,19 +55,41 @@ ObjectSnapshotCounts g_counts;
 template <size_t I>
 void constructor_wrapper(Cpu& c) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) {
-        std::lock_guard<std::mutex> guard(g_lock);
-        g_registry[c.ecx] = uint32_t(I);
+        std::lock_guard<SpinLock> guard(g_lock);
+        bool known = false;
+        for (auto& entry : g_registry)
+            if (entry.first == c.ecx) {
+                entry.second = uint32_t(I);   // an address handed out again
+                known = true;
+                break;
+            }
+        if (!known) g_registry.emplace_back(c.ecx, uint32_t(I));
     }
     g_constructors[I](c);
 }
 template <size_t I>
 void destructor_wrapper(Cpu& c) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) {
-        std::lock_guard<std::mutex> guard(g_lock);
-        g_registry.erase(c.ecx);
+        std::lock_guard<SpinLock> guard(g_lock);
+        for (size_t k = 0; k < g_registry.size(); ++k)
+            if (g_registry[k].first == c.ecx) {
+                g_registry[k] = g_registry.back();
+                g_registry.pop_back();
+                break;
+            }
     }
     g_destructors[I](c);
 }
+template <size_t I>
+void draw_wrapper(Cpu& c) {
+    if (xmem::thread_tag() == xmem::kDrawThreadTag) c.ecx = object_snapshot_copy_of(c.ecx);
+    g_draws[I](c);
+}
+template <size_t... I>
+constexpr std::array<Function, sizeof...(I)> draws(std::index_sequence<I...>) {
+    return {&draw_wrapper<I>...};
+}
+constexpr auto kDrawWrappers = draws(std::make_index_sequence<kMaxClasses>{});
 template <size_t... I>
 constexpr std::array<Function, sizeof...(I)> constructors(std::index_sequence<I...>) {
     return {&constructor_wrapper<I>...};
@@ -116,6 +143,11 @@ bool install_object_snapshot(std::string& error, const SnapshotClass* classes, s
         g_classes[i] = classes[i];
         g_constructors[i] = *find_entry(classes[i].constructor)->slot;
         g_destructors[i] = *find_entry(classes[i].destructor)->slot;
+        const DispatchEntry* draw = find_entry(classes[i].draw);
+        if (draw && draw->slot && *draw->slot) {   // (a draw method with no slot is reached through the walk's hook alone)
+            g_draws[i] = *draw->slot;
+            if (override_with_function(classes[i].draw, kDrawWrappers[i])) ++g_draw_wrappers; else g_draws[i] = nullptr;
+        }
         if (!override_with_function(classes[i].constructor, kConstructorWrappers[i]) ||
             !override_with_function(classes[i].destructor, kDestructorWrappers[i])) {
             error = "native object snapshot: no writable translated slot";
@@ -131,17 +163,19 @@ void object_snapshot_post() {
     g_copies.clear();
     g_merges.clear();
     g_used = 0;
-    std::vector<std::pair<uint32_t, uint32_t>> live;   // (object, class index)
+    std::vector<std::pair<uint32_t, uint32_t>>& live = g_live;
+    live.clear();
     {
-        std::lock_guard<std::mutex> guard(g_lock);
-        for (auto it = g_registry.begin(); it != g_registry.end();) {
-            const SnapshotClass& cls = g_classes[it->second];
+        std::lock_guard<SpinLock> guard(g_lock);
+        for (size_t k = 0; k < g_registry.size();) {
+            const SnapshotClass& cls = g_classes[g_registry[k].second];
             // Dead: freed (memory gone, or the allocator wrote its own words over the vtable) or never constructed.
-            if (!readable(it->first, cls.size) || game::recomp::load32(it->first) != cls.vtable) {
-                it = g_registry.erase(it);
+            if (!readable(g_registry[k].first, cls.size) || game::recomp::load32(g_registry[k].first) != cls.vtable) {
+                g_registry[k] = g_registry.back();   // dead: forgotten (the entry swapped in is looked at next)
+                g_registry.pop_back();
             } else {
-                live.emplace_back(it->first, it->second);
-                ++it;
+                live.push_back(g_registry[k]);
+                ++k;
             }
         }
     }
@@ -158,7 +192,7 @@ void object_snapshot_post() {
         }
         const xmem::GuestAddr copy = g_arena + used;
         std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
-        g_copies[object] = copy;
+        g_copies.emplace_back(object, copy);
         used += size;
         ++g_counts.copied;
         ++g_counts.copied_by_class[entry.second];
@@ -185,6 +219,7 @@ void object_snapshot_post() {
 void object_snapshot_merge() {
     for (const Merge& m : g_merges) {
         if (!readable(m.live, m.size)) continue;   // freed since (the join precedes a deletion, so this is for a stray)
+        if (std::memcmp(xmem::host<const uint8_t>(m.copy), xmem::host<const uint8_t>(m.pristine), m.size) == 0) continue;   // the draw stored nothing
         const uint32_t* copy = xmem::host<const uint32_t>(m.copy);
         const uint32_t* pristine = xmem::host<const uint32_t>(m.pristine);
         uint32_t* live = xmem::host<uint32_t>(m.live);
@@ -204,8 +239,12 @@ void object_snapshot_merge() {
 }
 
 uint32_t object_snapshot_copy_of(uint32_t object) {
-    const auto it = g_copies.find(object);
-    return it == g_copies.end() ? object : it->second;
+    const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), std::make_pair(object, uint32_t(0)));
+    return it != g_copies.end() && it->first == object ? it->second : object;
+}
+
+size_t object_snapshot_draw_wrappers() {
+    return g_draw_wrappers;
 }
 
 bool object_snapshot_is_draw(uint32_t draw) {
@@ -219,13 +258,14 @@ ObjectSnapshotCounts object_snapshot_counts() {
 }
 
 void clear_object_snapshot() {
-    std::lock_guard<std::mutex> guard(g_lock);
+    std::lock_guard<SpinLock> guard(g_lock);
     g_registry.clear();
     g_copies.clear();
     g_merges.clear();
     g_used = 0;
-    for (size_t i = 0; i < kMaxClasses; ++i) g_constructors[i] = g_destructors[i] = nullptr;
+    for (size_t i = 0; i < kMaxClasses; ++i) g_constructors[i] = g_destructors[i] = g_draws[i] = nullptr;
     g_class_count = 0;
+    g_draw_wrappers = 0;
     g_counts = ObjectSnapshotCounts{};
     if (g_arena) {
         xmem::GuestAddr base = g_arena;

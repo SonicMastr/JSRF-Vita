@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <initializer_list>
 #include <cstdlib>
 #include <string>
 #include <cstring>
@@ -83,6 +84,7 @@ struct Overlap {
     Function tail = nullptr;               // what the tail's slot held: its translation
     Function present_decision = nullptr;   // and the Present decision's
     Function end = nullptr;                // and the end's
+    Function scene_draw = nullptr;         // and 0x00013930's (the native scene draw runs it off the draw thread)
     Function* end_slot = nullptr;          // read at each call, as the translation's tail call reads it
     xkrnl::ThreadIdentity game = nullptr;  // the thread that posts the jobs: the first that reaches the tail
     xmem::GuestAddr block = 0;             // the draw thread's guest block, once made
@@ -337,6 +339,67 @@ void present_decision_override(Cpu& c) {
     (*g.end_slot)(c);   // JMP 0x00013F5C, through its slot as the translation's tail call
 }
 
+// A stdcall into guest code from a native body: the arguments in call order, a return address, the call (the translation, an override
+// or an XDK replacement at the target), which pops the arguments and the return address.
+void stdcall(Cpu& c, uint32_t target, std::initializer_list<uint32_t> arguments) {
+    for (const uint32_t* it = arguments.end(); it != arguments.begin();) push(c, *--it);
+    push(c, kHostReturnAddress);
+    game::recomp::call_indirect_at_site(c, target);
+}
+uint32_t device_method(uint32_t device, uint32_t offset) {
+    return load32(load32(device) + offset);
+}
+
+// 0x00013930 (the scene draw, thiscall ECX = the game object, plain RET) on the draw thread, instruction for instruction (the original's
+// listing, 0x00013930..0x00013A75) except that the skip flag test at 0x00013A24 (MOV EAX,[EDI+0x74]) uses the flag the job was posted
+// with. Registers: the original pushes ESI and EDI and pops them; nothing else is kept. Elsewhere it runs the translation.
+void scene_draw_override(Cpu& c) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) {
+        g.scene_draw(c);
+        return;
+    }
+    const OverlapAddresses& a = g.addresses;
+    const uint32_t game = c.ecx, saved_esi = c.esi, saved_edi = c.edi;
+    const uint32_t device = load32(a.wrapper_pointer);
+    // SUB ESP,0x10: two QueryPerformanceCounter results, the first in the upper eight bytes (LEA EAX,[ESP+0x10] after two pushes).
+    c.esp -= 0x10;
+    const uint32_t second = c.esp, first = c.esp + 8;
+    stdcall(c, a.clock_read, {first});
+    stdcall(c, device_method(device, 0xA8), {device, 0xFFFFFFFFu});
+    store32(a.d3d_last_stream, 0xFFFFFFFFu);
+    stdcall(c, device_method(device, 0x60), {device, load32(game + 0x34)});
+    stdcall(c, device_method(device, 0x78), {device, 0});
+    stdcall(c, device_method(device, 0x64), {device, 0xFFFFFFFFu});
+    for (uint32_t i = 0; i < 4; ++i) {
+        store32(a.d3d_stream_array + 4 * i, 0xFFFFFFFFu);
+        stdcall(c, device_method(device, 0x144), {device, i, 0xFFFFFFFFu});
+    }
+    stdcall(c, device_method(device, 0x124), {device, 0});
+    store32(a.state_flag_a, 0);
+    stdcall(c, device_method(device, 0x110), {device, 0});
+    store32(a.state_flag_b, 0);
+    stdcall(c, device_method(device, 0x14C), {device, 0, 0});
+    stdcall(c, device_method(device, 0x14C), {device, 1, 1});
+    stdcall(c, device_method(device, 0x14C), {device, 2, 2});
+    stdcall(c, device_method(device, 0x14C), {device, 3, 3});
+    if (g.job.skip_present == 0) {   // 0x00013A24: the flag of the tick that is drawn
+        push(c, kHostReturnAddress);
+        c.ecx = game;
+        game::recomp::call_indirect_at_site(c, a.scene_body);
+    }
+    stdcall(c, device_method(device, 0x2C), {device, game + 0x7C});
+    stdcall(c, a.clock_read, {second});
+    // PUSH B.hi, A.lo, A.hi, B.lo ... as 0x00013A4B..0x00013A66 order them: the arguments, first to last, are game+0x87C0, A.lo, A.hi,
+    // B.lo, B.hi (the last pushed is the first argument).
+    c.ecx = a.frame_timing_object;
+    stdcall(c, a.frame_timing, {game + 0x87C0, load32(first), load32(first + 4), load32(second), load32(second + 4)});
+    c.esp += 0x10;
+    c.esi = saved_esi;
+    c.edi = saved_edi;
+    c.esp += 4;   // RET
+    c.returns_float = 0;
+}
+
 // 0x00013F5C (see draw_overlap.h).
 void end_override(Cpu& c) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) {
@@ -448,6 +511,12 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     g.present_decision = *decision->slot;
     g.end = *end->slot;
     g.end_slot = end->slot;
+    const DispatchEntry* scene = addresses.scene_draw ? find_entry(addresses.scene_draw) : nullptr;
+    if (addresses.scene_draw && (!scene || !scene->slot || !*scene->slot || scene->ret_bytes != 0)) {
+        error = "native draw overlap requires the translation of the scene draw with a slot and a bare RET";
+        return false;
+    }
+    if (scene) g.scene_draw = *scene->slot;
     g.posted = xplat_semaphore_create(0);
     g.done = xplat_semaphore_create(0);
     g.started = xplat_semaphore_create(0);
@@ -459,7 +528,8 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     }
     if (!override_with_function(addresses.tail, &tail_override) ||
         !override_with_function(addresses.present_decision, &present_decision_override) ||
-        !override_with_function(addresses.end, &end_override)) {
+        !override_with_function(addresses.end, &end_override) ||
+        (scene && !override_with_function(addresses.scene_draw, &scene_draw_override))) {
         error = "native draw overlap: no writable translated slot";
         return false;
     }

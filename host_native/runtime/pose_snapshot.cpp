@@ -17,10 +17,12 @@
 
 #include "guest_readable.h"
 #include "overrides.h"
+#include "spin_lock.h"
 
 namespace native {
 
 bool g_pose_snapshot_active = false;
+uint32_t g_pose_low = 0, g_pose_span = 0;
 
 namespace {
 
@@ -41,10 +43,15 @@ struct Region {
     uint32_t original, size, copy;
 };
 
-std::mutex g_lock;                         // the registry
+SpinLock g_lock;                         // the registry
 struct Model {
     uint32_t tree = 0;
     uint64_t seen = 0;   // the post count when a pose entry last named it
+    // The layout the copy needs, found once (the tree walk and the sort are far too dear for every post) and checked each post by the
+    // sum of the records' array pointers; found again when the sum changes.
+    bool layout_known = false, layout_ok = false;
+    uint32_t bones = 0, key = 0;
+    uint32_t first[3] = {}, size[3] = {};
 };
 std::map<uint32_t, Model> g_registry;   // output record base [P+4] -> bone tree root
 constexpr uint64_t kForgetAfterPosts = 120;   // a model no pose entry has named for two seconds of ticks is forgotten
@@ -63,8 +70,11 @@ void wrapper(Cpu& c) {
         if (tree && pose) {
             const uint32_t records = load32(pose + 4);
             if (records) {
-                std::lock_guard<std::mutex> guard(g_lock);
-                g_registry[records] = Model{tree, g_counts.posts};
+                std::lock_guard<SpinLock> guard(g_lock);
+                Model& model = g_registry[records];
+                if (model.tree != tree) model = Model{};   // another model at this address
+                model.tree = tree;
+                model.seen = g_counts.posts;
             }
         }
     }
@@ -169,15 +179,15 @@ void pose_snapshot_post() {
     ++g_counts.posts;
     g_regions.clear();
     g_pose_snapshot_active = false;
-    std::vector<std::pair<uint32_t, uint32_t>> models;
+    std::vector<std::pair<uint32_t, Model*>> models;
+    std::lock_guard<SpinLock> guard(g_lock);
     {
-        std::lock_guard<std::mutex> guard(g_lock);
         for (auto it = g_registry.begin(); it != g_registry.end();) {
             if (g_counts.posts - it->second.seen > kForgetAfterPosts || !readable(it->first, kRecordBytes) ||
                 !readable(it->second.tree, kNodeBytes)) {
                 it = g_registry.erase(it);   // freed, or no longer animated
             } else {
-                models.emplace_back(it->first, it->second.tree);
+                models.emplace_back(it->first, &it->second);
                 ++it;
             }
         }
@@ -196,10 +206,24 @@ void pose_snapshot_post() {
     };
     for (const auto& model : models) {
         const uint32_t records = model.first;
-        const uint32_t bones = count_bones(model.second);
-        uint32_t first[3] = {}, size[3] = {};
-        bool ok = bones != 0 && readable(records, bones * kRecordBytes);
-        for (uint32_t k = 0; ok && k < 3; ++k) ok = array_block(records, bones, 4 + 4 * k, first[k], size[k]);
+        Model& m = *model.second;
+        uint32_t key = 0;
+        if (m.layout_known)
+            for (uint32_t i = 0; i < m.bones; ++i)
+                key += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
+        if (!m.layout_known || key != m.key) {
+            m.bones = count_bones(m.tree);
+            m.layout_ok = m.bones != 0 && readable(records, m.bones * kRecordBytes);
+            for (uint32_t k = 0; m.layout_ok && k < 3; ++k) m.layout_ok = array_block(records, m.bones, 4 + 4 * k, m.first[k], m.size[k]);
+            m.key = 0;
+            for (uint32_t i = 0; m.layout_ok && i < m.bones; ++i)
+                m.key += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
+            m.layout_known = true;
+        }
+        const uint32_t bones = m.bones;
+        const uint32_t* first = m.first;
+        const uint32_t* size = m.size;
+        bool ok = m.layout_ok;
         if (ok) {
             const size_t keep = g_regions.size();
             const uint32_t keep_used = used;
@@ -222,11 +246,12 @@ void pose_snapshot_post() {
         g_low = std::min(g_low, r.original);
         g_high = std::max(g_high, r.original + r.size);
     }
+    g_pose_low = g_low;
+    g_pose_span = g_high - g_low;
 }
 
 uint32_t pose_snapshot_rebase_copy(uint32_t address) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) return address;
-    if (address - g_low >= g_high - g_low) return address;
     const Region& last = g_regions[g_last_hit];
     if (address - last.original < last.size) return last.copy + (address - last.original);
     for (size_t i = 0; i < g_regions.size(); ++i) {
@@ -244,10 +269,11 @@ PoseSnapshotCounts pose_snapshot_counts() {
 }
 
 void clear_pose_snapshot() {
-    std::lock_guard<std::mutex> guard(g_lock);
+    std::lock_guard<SpinLock> guard(g_lock);
     g_registry.clear();
     g_regions.clear();
     g_pose_snapshot_active = false;
+    g_pose_low = g_pose_span = 0;
     for (size_t i = 0; i < kMaxEntries; ++i) g_originals[i] = nullptr;
     g_counts = PoseSnapshotCounts{};
     if (g_arena) {

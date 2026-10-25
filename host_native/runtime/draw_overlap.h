@@ -52,6 +52,18 @@ struct OverlapAddresses {
     uint32_t wrapper_pointer = 0x00251D6C;   // the device wrapper's address; its vtable's +0xB8 is Present
     uint32_t tls_size = 0x0027DCE0;          // the XBE's TLS size, as XAPI's CreateThread passes it (0x00147F53)
     uint32_t matrix_globals = 0x00264BF8;    // the game thread's matrix stack globals (game::matrix::kStackGlobalsBegin)
+    // The native scene draw (spec M19-D8; 0 = none): 0x00013930 reads the update's skip flag game+0x74 after about fourteen Direct3D
+    // calls, which the next turn's PRE (0x00013B1C) has long cleared; on the draw thread the native version takes the flag the job
+    // was posted with. Its other addresses are the ones the original uses.
+    uint32_t scene_draw = 0x00013930;           // thiscall void(game), plain RET
+    uint32_t scene_body = 0x000131F0;           // thiscall void(game): the scene draw it makes when the flag is clear
+    uint32_t clock_read = 0x00145560;           // stdcall QueryPerformanceCounter(&int64)
+    uint32_t frame_timing = 0x0006E910;         // thiscall (ECX the object below) with five stack dwords, RET 0x14
+    uint32_t frame_timing_object = 0x0020CC48;
+    uint32_t d3d_last_stream = 0x00251D88;      // a dword the draw sets to -1
+    uint32_t d3d_stream_array = 0x00251D54;     // four dwords it sets to -1
+    uint32_t state_flag_a = 0x001FA1D0;         // dwords it sets to 0
+    uint32_t state_flag_b = 0x00251D80;
 };
 
 // The D3D front's handoff, which the boot supplies (the runtime depends on no D3D library).

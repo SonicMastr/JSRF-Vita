@@ -63,6 +63,10 @@ std::atomic<int> g_before_gate{0}, g_after_gate{0};
 bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M19-D5)
 std::atomic<bool> g_hold{false};   // the tail waits here, before the gate, until it is cleared (a job still in part 1)
 uint64_t g_budget_ns = 0;          // OverlapHooks::frame_budget_ns
+uint32_t g_scene_draw_address = 0;
+std::atomic<bool> g_scene_hold{false};
+uint32_t g_scene_game = 0;   // non-zero: the tail reaches the scene draw as 0x00013D79 does
+constexpr uint32_t kSceneDraw = 0x00011600;
 
 // The tail: records, PUSH EDI as 0x00013B32 does, then reaches the Present decision through its slot.
 void tail_probe(Cpu& c) {
@@ -72,6 +76,12 @@ void tail_probe(Cpu& c) {
     g_seen.tail_edi = c.edi;
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
     while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    while (g_scene_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g_scene_game) {
+        push(c, 0x00013D7E);
+        c.ecx = g_scene_game;
+        slot_of(kSceneDraw)(c);   // the native scene draw pops its own return address
+    }
     if (g_call_gate) {
         g_before_gate.store(1);
         native::draw_part2_gate();
@@ -124,7 +134,7 @@ struct OverlapFixture : NativeFixture {
         wrapper = xmem::guest(guest.bytes(0x100));
         tls_size = xmem::guest(guest.bytes(4));
         matrices = xmem::guest(guest.bytes(0x600));
-        const uint32_t vtable = xmem::guest(guest.bytes(0x100));
+        const uint32_t vtable = xmem::guest(guest.bytes(0x200));
         store32(wrapper_pointer, wrapper);
         store32(wrapper, vtable);
         store32(vtable + 0xB8, kPresent);
@@ -142,6 +152,18 @@ struct OverlapFixture : NativeFixture {
         addresses.wrapper_pointer = wrapper_pointer;
         addresses.tls_size = tls_size;
         addresses.matrix_globals = matrices;
+        addresses.scene_draw = g_scene_draw_address;   // 0: none (the tests of the scene draw name fixture slots)
+        if (g_scene_draw_address) {
+            const uint32_t scratch = xmem::guest(guest.bytes(0x40));
+            addresses.scene_body = 0x00011800;
+            addresses.clock_read = 0x00011E00;
+            addresses.frame_timing = 0x00011F00;
+            addresses.d3d_last_stream = scratch;
+            addresses.state_flag_a = scratch + 4;
+            addresses.state_flag_b = scratch + 8;
+            addresses.d3d_stream_array = scratch + 0x10;
+            addresses.frame_timing_object = scratch + 0x30;
+        }
         native::OverlapHooks hooks;
         hooks.draw_thread_started = [] { ++g_started; };
         hooks.front_to_draw = [] { ++g_to_draw; };
@@ -455,4 +477,48 @@ TEST_CASE("M19-D8: adaptive ticks: after a job longer than the frame budget, a t
         native::join_draw_job(native::JoinReason::Turn);
     }
     g_budget_ns = 0;
+}
+
+// Spec M19-D8: the native scene draw (0x00013930's stand-in) takes the skip flag of the tick it draws, not the live game+0x74.
+namespace {
+// Spec M19-D8: the native scene draw (0x00013930's stand-in) takes the skip flag of the tick it draws, not the live game+0x74.
+constexpr uint32_t kSceneBody = 0x00011800, kClock = 0x00011E00, kTiming = 0x00011F00;
+constexpr uint32_t kMethod2 = 0x00012100, kMethod3 = 0x00012200;
+int g_scene_bodies = 0, g_method_calls = 0, g_timing_calls = 0, g_clock_calls = 0;
+void body_probe(Cpu& c) { ++g_scene_bodies; c.esp += 4; }
+void clock_probe(Cpu& c) { ++g_clock_calls; c.esp += 8; }
+void timing_probe(Cpu& c) { ++g_timing_calls; c.esp += 4 + 20; }
+void method2_probe(Cpu& c) { ++g_method_calls; c.esp += 4 + 8; }
+void method3_probe(Cpu& c) { ++g_method_calls; c.esp += 4 + 12; }
+
+}  // namespace
+
+TEST_CASE("M19-D8: the native scene draw takes the skip flag the job was posted with") {
+    g_scene_draw_address = kSceneDraw;
+    for (const bool flagged : {false, true}) {
+        OverlapFixture f;
+        REQUIRE(native::override_with_function(kSceneBody, &body_probe));
+        REQUIRE(native::override_with_function(kClock, &clock_probe));
+        REQUIRE(native::override_with_function(kTiming, &timing_probe));
+        REQUIRE(native::override_with_function(kMethod2, &method2_probe));
+        REQUIRE(native::override_with_function(kMethod3, &method3_probe));
+        const uint32_t vtable = load32(f.wrapper);
+        for (const uint32_t offset : {0xA8u, 0x60u, 0x78u, 0x64u, 0x124u, 0x110u, 0x2Cu}) store32(vtable + offset, kMethod2);
+        for (const uint32_t offset : {0x144u, 0x14Cu}) store32(vtable + offset, kMethod3);
+        g_scene_bodies = g_method_calls = g_timing_calls = g_clock_calls = 0;
+        g_scene_game = f.game;
+        g_scene_hold = true;
+        store32(f.game + 0x74, flagged ? 1 : 0);
+        Cpu& c = f.at_tail();
+        slot_of(kTail)(c);   // posted with the flag as it is
+        store32(f.game + 0x74, flagged ? 0 : 1);   // the next turn's PRE and update: the live flag is no longer the posted one
+        g_scene_hold = false;
+        native::join_draw_job(native::JoinReason::Turn);
+        CHECK(g_scene_bodies == (flagged ? 0 : 1));
+        CHECK(g_method_calls == 15);   // 0xA8, 0x60, 0x78, 0x64, four 0x144, 0x124, 0x110, four 0x14C, 0x2C: 15
+        CHECK(g_clock_calls == 2);
+        CHECK(g_timing_calls == 1);
+    }
+    g_scene_draw_address = 0;
+    g_scene_game = 0;
 }

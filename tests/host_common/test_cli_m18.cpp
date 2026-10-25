@@ -524,3 +524,15 @@ TEST_CASE("M19-D5: --overlap-skip-draw takes on or off and needs --draw-thread o
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--overlap-skip-draw", "yes"}, true, err));
     CHECK(err == "--overlap-skip-draw needs on or off");
 }
+
+TEST_CASE("M19-D8: --overlap-copies takes on or off, off by default") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE(o);
+    CHECK_FALSE(o->overlap_copies);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-copies", "on"}, true, err);
+    REQUIRE(o);
+    CHECK(o->overlap_copies);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--overlap-copies", "maybe"}, true, err));
+    CHECK(err == "--overlap-copies needs on or off");
+}
