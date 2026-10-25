@@ -39,7 +39,7 @@ def build_capture(folder):
         """ % (TEXT + 0x10, TEXT + 0x40, 0xE0001020, 0x100))
     symbols = folder / "syms.txt"
     symbols.write_text("%08x 00000020 T xd3d8::detail::plan_draw(xd3d8::detail::Device&)\n"
-                       "%08x 00000020 T rhi::copy_run(unsigned char*, unsigned char const*, unsigned int)\n"
+                       "%08x 00000020 T xd3d8::detail::PacketRing::release()\n"
                        % (TEXT + 0x10, TEXT + 0x40), encoding="utf-8")
     return symbols
 
