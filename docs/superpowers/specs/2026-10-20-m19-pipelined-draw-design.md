@@ -729,3 +729,21 @@ readers as D7-style variants over a **table that maps only those structures' pag
 callee chain diverted through a prologue on the draw thread, which is smaller than D7's list but is still hand work per structure; or
 (2) accept a bounded tearing (the emitter pool, poses and object records read a tick newer or torn, as MH3's are) and ship the join-based
 overlap with the gather fixed. D8's gate (point 5) is not met by this step; nothing past step 1 is built.
+
+#### M19-D8 checkpoint 1: the emitter pool's variant set (2026-10-25; stopped at the measurement by the 15-function rule)
+
+- **What the structure is.** The emitter instances are task objects (vtable 0x001CB000, constructed by `0x000605B0` from `0x0004ECD0`, base
+  class `0x00012100`), each over 6 KB (`this` fields to +0x1550), with arrays of their own (+0x80, +0x84, +0x88, +0x8C, +0x14D4,
+  +0x14D8, ...) and, for each particle, a `_malloc(0x88)` object (the pointer array at +0x14D4 holds them) and a `_malloc(n * 12)` track at
+  +0x78 (`0x62520`, the spawn). They are not a pool: they sit in the general heap, interleaved with other tasks' objects, and the
+  address is the scene's and the run's (0x07E4xxxx in the serial census, 0x0810xxxx in the overlap census). A copy needs the
+  instance, its arrays and every particle block, which the manager does not bound; the instances link to the run list by their task
+  nodes, which the draw's walk reads live.
+- **The variant set, measured** (`JSRF_CENSUS_RANGE=<lo>-<hi>` in the census: draw-thread loads whose 4-byte value lies in the range are loads of a
+  pointer into the structure; title heavy window, range 0x07E40000-0x07E50000): 32 translated functions load such a pointer, 11 of them
+  emitter code (0x619D0 33,877 loads, 0x613F0, 0x61F10, 0x60470, 0x649D0, 0x63BA0, 0x5FAF0, 0x64E30, 0x5FE80, 0x5FF50, 0x60220), 6 the
+  math and matrix helpers that load a vector pointer themselves (0x14C4C0, 0x14C300, 0x14C410, 0x1BA8F0, 0x1BAAA0, 0x1BAB20), and the
+  rest the task code that shares the range (the draw's walk 0x110A0, the run-list sort 0x12A20, 0x14370, 0x47690, 0x489E0, 0x1508B0,
+  0x150910, 0x15C600, 0x159330, 0x6AAA0, 0x6AC40, 0x13FF0 and others). Even without the task code the set is 17 functions, above the 15 the
+  checkpoint allows, and the range cannot be narrowed to the emitters because their instances are interleaved with those tasks'.
+- **Not measured:** the copy's cost and the variants' tax (no variant was built; the stop rule applies before).
