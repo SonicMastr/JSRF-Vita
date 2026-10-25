@@ -834,3 +834,19 @@ select -0.15; the float rounding of `round_float` (-0.05) was reverted. The othe
 native hot paths, bodies whose cost is their call (the matrix library: 3 instructions of work behind three dependent
 loads and a bridge), or have no algorithmic form (`draw_record`). R8 closes at batch 1.
 
+*Batch 3: the residue written once for a run of leaf calls in a native body, bounded by the census before any build
+(2026-10-24).* The idea is exact (a run of leaf rows with no guest code between them and the same ESP leaves, in guest
+memory, only the last call's residue, when the last block covers the earlier ones) but its ceiling is below the 0.5 ms
+bar. Only a call that is *not last* in a run can lose its residue, and the native bodies' runs are (read from
+`task_walk.h`, `model_walker.h`, `material_record.h`): `matrix::push` followed by `translate_by` (the moved draws of
+the three draw walks, the model walker's node head, the material record's head), `math::lerp` followed by
+`translate_by` or `scale_by` (the walker's two optional branches, with argument pushes between them that move ESP, so
+those two are not even the same-ESP case), and `translate_back_by` followed by `store`. `pop`, `translate_by`,
+`transform_point`, `store` and `load` are always last or followed by guest code. The bridge column at p62 (ms a
+frame) is push 0.222, translate_back_by 0.080 and lerp under 0.025, which sums to **0.33 ms for every call of those three
+rows**; a call keeps about 40% of its bridge (the register loads, the call, the write-back) when only its residue
+stores go, and only the calls inside runs qualify (push is followed by a leaf in the moved-draw branch and the
+walker/material heads, not in the plain draws). The realistic gain is 0.1 ms and the arithmetic ceiling 0.2, against the
+0.5 bar, so the arm was not built; the contract, `run_unobserved_typed_game_row_on` and `test_typed_game_row` stay as
+they are. R8 is closed with batch 1.
+
