@@ -62,7 +62,23 @@ namespace {
 // The original loads both operands with FLD dword, which quiets a signalling NaN as it loads it (sets the mantissa's top
 // bit; Intel SDM, FLD, #IA masked), so what it leaves in ST0 is never one. A float returned in XMM0 or S0 (x64, ARM)
 // keeps whatever bits it holds, so a selected NaN is quieted here (MSVC x86 returns through FLD and quiets it anyway).
+//
+// Spec M22-R8: every compiler but MSVC selects the float itself (a compare and a conditional move on the Cortex-A9, where
+// the bit selection below is a dozen integer operations); the ternary is exact there, a tie of signed zeros included,
+// because it names the operand and no compiler may swap them (GCC and Clang fold it into MINSS or MAXSS only in the
+// operand order that keeps the tie's result). A NaN is quieted on its own branch. The unit tests of both selections run
+// on every host (tests/game/test_math_scalar.cpp, the tie and NaN cases).
 float select_float(bool take_a, float a, float b) {
+#if !defined(_MSC_VER)
+    float result = take_a ? a : b;
+    if (result != result) {   // a NaN: the original's FLD quieted it
+        uint32_t bits;
+        std::memcpy(&bits, &result, 4);
+        bits |= 0x00400000u;
+        std::memcpy(&result, &bits, 4);
+    }
+    return result;
+#else
     uint32_t a_bits, b_bits;
     std::memcpy(&a_bits, &a, 4);
     std::memcpy(&b_bits, &b, 4);
@@ -73,6 +89,7 @@ float select_float(bool take_a, float a, float b) {
     float result;
     std::memcpy(&result, &bits, 4);
     return result;
+#endif
 }
 
 }  // namespace

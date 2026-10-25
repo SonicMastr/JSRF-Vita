@@ -60,6 +60,9 @@ void collision_tree_at_moved(const FootprintCall& call, Footprint& out);
 // 0x00151DD0 (stack: the object, contrast, brightness, channels): the table or tables the channels argument names
 // (1 red at +0x004, 2 green at +0x104, 3 blue at +0x204, 256 bytes each; 4 all three, 0x300 bytes), nothing else.
 void gamma_tables_written(const FootprintCall& call, Footprint& out);
+// select_keyframe_of (0x0015F4A0): the current and next record addresses (+0x10, 8 bytes) of the cursor at [owner + 0x44],
+// the owner being the first stack argument.
+void keyframe_cursor_of_owner(const FootprintCall& call, Footprint& out);
 // 0x00150D90 (stack: self, index, selector, out): the bytes the selector writes at `out`: 4 for 1, 2, 4, 8 and 0x10,
 // 0x14 for 0x20, 0x44 for 0x100, nothing for another.
 void material_colour_written(const FootprintCall& call, Footprint& out);

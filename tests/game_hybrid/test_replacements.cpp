@@ -51,12 +51,12 @@ int __fastcall fast_wide(uint64_t, int) { return 0; }
 //   printing (4), the checkpoints' and the light's task methods (5 and 3), and a drawing object's constructor (1);
 // - collision: the collision world's entry list and block release (2), and the collision tree (6, plan M18 T6.1);
 // - draw: the drawing object's constructor and the volume transform (2), the gamma ramp and the material colours (4,
-//   plan M18 T6.3, T6.4) and the renderer's record draw (1, spec M20);
+//   plan M18 T6.3, T6.4) and the renderer's record draw (1, spec M20, on again in M22-R7);
 // - motion: the animation frame step and a read-only interval search (2);
 // - random, digits: the seeded generator and decimal digits (1 each);
 // - objects: the object classes of 0x000AD000-0x000C4000 (game/src/objects/, spec M20).
 // - render: the renderer library of spec M20 (game/src/render/): the primitive batch, the transforms and the texture
-//   stages (28 written, all off by default: spec M22-R2).
+//   stages (40: the 28 of spec M20 on again with the chain's 13 rows, spec M22-R7).
 // - stage: the stage renderer's passes, visibility and small functions (79, spec M20).
 // - model: the models' key-frame tracks and the particle emitters (spec M20, batch "model data").
 struct AreaCount {
@@ -67,10 +67,10 @@ constexpr AreaCount kAreaRows[] = {{"rng", 4},      {"matrix", 41},  {"math", 61
                                     {"progress", 67}, {"media", 26},  {"graffiti", 28}, {"task", 18},   {"text", 37},
                                     {"collision", 8}, {"draw", 6},    {"motion", 2},    {"random", 1},  {"digits", 1},
                                     {"objects", 19},
-                                    {"render", 0},
+                                    {"render", 2},
                                     {"stage", 77},
                                     {"model", 31}};
-constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 6 + 2 + 1 + 1 + 19 + 0 + 77 + 31;
+constexpr int kRealRows = 3 + 41 + 61 + 25 + 9 + 67 + 26 + 28 + 18 + 37 + 8 + 6 + 2 + 1 + 1 + 19 + 2 + 77 + 31;
 
 // {address: size} of every function: functions.csv's and discovered_functions.csv's (spec M12-D2).
 std::map<uint32_t, uint32_t> function_sizes() {

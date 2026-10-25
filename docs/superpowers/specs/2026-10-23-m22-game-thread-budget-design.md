@@ -764,3 +764,29 @@ call), and the same hoisting applies to `set_vertex_constants`' column copies an
 algorithmic rows with an A/B-checked contract, not transcriptions, and are worth about 0.5 ms together.
 
 The chain's code stays on the local branch `claude/wt-r7-code` (97ab3982); main keeps the render rows off.
+
+### R8: the list, by ms a frame on the game thread (2026-10-24; HEAD census `full-m22-f-p46cpu-head1.md`, R7's per-function numbers)
+
+| # | Body (owner) | ms | R8 verdict |
+|---:|---|---:|---|
+| 1 | `native::collision_gather::run` (native) | 0.977 | already a hand-written hot path at -Os with prefetch (M16, M18); no repeated loads left to hoist; not touched |
+| 2 | `matrix::transform_point` (decompiled) | 0.708 | M18-D8 fast path already; cost is the call and `current()`'s three dependent loads; not touched |
+| 3 | `collision_gather::overlap` (native) | 0.540 | as 1 |
+| 4 | `matrix::translate_by` | 0.510 | as 2 |
+| 5 | `0x00159650` draw_record (translated) | 0.504 | four virtual calls and nothing else: no load repeats, no loop; no algorithmic form exists. Stays a translation |
+| 6 | `native_record` (native) | 0.487 | hot path (M16-D16), no change |
+| 7 | `model_walker::walk` (native) | 0.465 | hot path, no change |
+| 8 | `native_draw_group` (native) | 0.426 | hot path, no change |
+| 9 | `0x0014DB70` set_vertex_constants (translated) | 0.409 | **R8 batch 1** |
+| 10 | `math::round_float` | 0.390 | **R8 batch 1** (float magic-number rounding instead of double arithmetic) |
+| 11 | `0x00154360` copy_transposed_transform (translated) | 0.363 | **R8 batch 1** (one pointer read, fused transpose) |
+| 12 | `native_draw_walk` (native) | 0.357 | hot path, no change |
+| 13 | `key_search::search` | 0.338 | batch 2 candidate (guest constants hoisted) |
+| 14 | `matrix::push` | 0.337 | as 2 |
+| 15 | `matrix::turn<2,0>` | 0.336 | as 2 |
+| 16 | `matrix::transform_points` | 0.323 | as 2 |
+| 17 | `any_reserved_selector` (native) | 0.317 | hot path, no change |
+| 18 | `sse_arithmetic_result` | 0.268 | the NaN rule's slow arm, called only on a NaN; not a body to rewrite |
+| 19 | `turn<1,2>` | 0.234 | as 2 |
+| 20 | `math::min_float` / `max_float` | 0.208 / 0.192 | **R8 batch 1** (float select instead of integer bit selection, non-MSVC) |
+

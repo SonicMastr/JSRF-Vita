@@ -2,6 +2,7 @@
 
 #include <game/recomp/runtime.h>
 #include <game/x87.h>
+#include <game/render_sink.h>
 #include <game_overrides.h>
 #include <game_services.h>
 #include <guest_service.h>
@@ -311,6 +312,20 @@ struct XdkCounts {
 
 // The XDK policy (host_common/patch/xdk_policy.h), applied as overrides of the translation (spec M14-D11): a replaced
 // function runs its library's adapter, a trapped one stops the run naming it, and the rest run their translation.
+// Spec M22-R8: the render library's constant dispatcher calls D3DDevice_SetVertexShaderConstant (0x001905F0) as a C++
+// function when the XDK replacement owns that address here, in place of the guest-call registry. The sink is the same
+// function the registry's word invoker calls (xd3d8/replacements.cpp row), so the call has the same effect.
+void vertex_constant_sink(int32_t first_register, xmem::GuestAddr data, uint32_t count) {
+    xd3d8::D3DDevice_SetVertexShaderConstant(first_register, xmem::GuestPtr<const float>::at(data), count);
+}
+
+void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xdk_direct) {
+    constexpr uint32_t kSetVertexShaderConstant = 0x001905F0;
+    game::render::g_vertex_constant_sink = nullptr;
+    for (const native::GuestServiceRow& row : xdk_direct)
+        if (row.address == kSetVertexShaderConstant && row.direct) game::render::g_vertex_constant_sink = &vertex_constant_sink;
+}
+
 bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<native::GuestServiceRow>& direct,
                   std::string& err) {
     const std::map<std::string, xkrnl::XdkReplacement> rows = xdk_replacements();
@@ -687,6 +702,7 @@ int boot(const Options& o) {
     // Their virtual calls, callbacks, XDK calls and calls of code not yet decompiled: directly to a selected row or
     // XDK replacement, otherwise the translation (spec M20-D2, D3).
     native::install_guest_service_for_game_rows(xdk_direct);
+    install_vertex_constant_sink(xdk_direct);
     bool model_walker_on = false;
     if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
     if (model_walker_on) {

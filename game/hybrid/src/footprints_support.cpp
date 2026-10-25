@@ -303,6 +303,12 @@ void collision_tree_at_moved(const FootprintCall& call, Footprint& out) {
     tree_moved(xmem::host<collision::Tree>(call.stack[0])->root.address(), out);
 }
 
+void keyframe_cursor_of_owner(const FootprintCall& call, Footprint& out) {
+    if (call.stack_count < 1 || call.stack[0] == 0) return;
+    const xmem::GuestAddr cursor = global<xmem::GuestAddr>(call.stack[0] + 0x44);
+    if (cursor != 0) out.add(cursor + 0x10, 8);
+}
+
 void gamma_tables_written(const FootprintCall& call, Footprint& out) {
     if (call.stack_count < 4 || call.stack[0] == 0) return;
     const xmem::GuestAddr ramp = call.stack[0] + uint32_t(offsetof(draw::GammaControl, ramp));

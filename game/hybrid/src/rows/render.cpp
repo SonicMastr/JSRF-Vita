@@ -3,6 +3,7 @@
 #include "rows/rows.h"
 
 #include "footprints.h"
+#include "footprints_support.h"
 #include "render/render.h"
 
 namespace game::rows {

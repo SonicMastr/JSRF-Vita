@@ -14,6 +14,8 @@
 // - the statistics block at [0x002650EC], which every draw adds to.
 #include <xmem/guest.h>
 
+#include "game/render_sink.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -53,6 +55,7 @@ constexpr xmem::GuestAddr kSetTexture = 0x0018DF10;
 constexpr xmem::GuestAddr kSetIndices = 0x0018E090;
 constexpr xmem::GuestAddr kSetStreamSource = 0x001900D0;
 constexpr xmem::GuestAddr kSetVertexShader = 0x00190490;
+constexpr xmem::GuestAddr kSetVertexShaderConstant = 0x001905F0;
 constexpr xmem::GuestAddr kDrawVertices = 0x00199300;
 constexpr xmem::GuestAddr kDrawIndexedVertices = 0x001993A0;
 constexpr xmem::GuestAddr kVertexBufferLock = 0x001997C0;
@@ -160,6 +163,100 @@ uint32_t set_stage_mode(xmem::GuestAddr self, uint32_t stage, uint32_t mode);
 // other value returns that value minus one without a call): builds the 2x4 block at 0x0022E9C0 from `matrix` (and for
 // modes 4 and 5 the device's state record 7 and 8) and calls slot 0x74 with it, or for mode 8 with `matrix` itself.
 uint32_t set_stage_matrix(xmem::GuestAddr self, uint32_t stage, xmem::GuestAddr matrix);
+
+// --- Vertex shader constants (0x0014DB70) ---
+
+constexpr xmem::GuestAddr kRenderContextPointer = 0x002650D8;   // the object whose slot +0x68 gets a matrix, +0x64 holds
+                                                                // the pointer chain to the world matrix
+constexpr xmem::GuestAddr kConstantStaging = 0x00264C60;        // the 16 bytes (or four registers) staged for D3D
+constexpr xmem::GuestAddr kConstantPlaneA = 0x00264D28;         // four vectors the shader constants are made from
+constexpr xmem::GuestAddr kConstantPlaneB = 0x00264D38;
+constexpr xmem::GuestAddr kConstantPlaneC = 0x00264D08;
+constexpr xmem::GuestAddr kConstantPlaneD = 0x00264D18;
+constexpr xmem::GuestAddr kLightBlockPointer = 0x00264D48;      // the block kind 0x100 and 0x200 read
+
+// 0x0014DB70 (stdcall RET 0x10: self, first register, data, kind; the object is not read): sets vertex shader
+// constants from the render context. A non-zero `data` is passed to D3D as is with `kind` as the register count. A zero
+// `data` builds the constants named by `kind` (1-7 matrices from the context's slot +0x68, 2 the transposed world
+// matrix, 0x10-0x80 and 0x1000-0x6000 vectors made from the world matrix, 0x100 and 0x200 the light block), and
+// anything else returns E_INVALIDARG. Returns 0 or E_INVALIDARG. Lockstep-only: it sets device constants.
+uint32_t set_vertex_constants(xmem::GuestAddr self, uint32_t first_register, xmem::GuestAddr data, uint32_t kind);
+
+
+// --- Frustum tests (0x00153B70, 0x00153C50) ---
+
+// 0x00153B70 (fastcall of the sphere): tests a bounding sphere (x, y, depth, radius at +0, +4, +8, +0xC; floats)
+// against the view frustum's four side planes (the factors at 0x00264E78-0x00264E94) and the near plane at
+// 0x0022E6AC: 0 when it is outside, 2 when it reaches the near plane, 1 when it is entirely in front of it.
+uint32_t sphere_visibility(const float* sphere);
+
+// 0x00153C50 (stdcall RET 8: self, sphere; the vtable slot 0x001E0F9C): 0 when the sphere's depth range misses
+// [0x0022E6AC, 0x0022E6B0), otherwise sphere_visibility.
+uint32_t sphere_in_view(xmem::GuestAddr self, xmem::GuestAddr sphere);
+
+// --- Device state wrappers ---
+
+constexpr xmem::GuestAddr kTextureTableCount = 0x00264F70;     // the entries in the texture table (signed)
+constexpr xmem::GuestAddr kTextureTable = 0x00264F68;          // pointer to the table of D3D textures
+constexpr xmem::GuestAddr kSamplerDirtyMask = 0x0019DED8;      // D3D's dirty bits of the sampler shadows, one per stage
+constexpr xmem::GuestAddr kSamplerShadows = 0x0019DEE0;        // 0x80 bytes a stage; the three address modes at +0, +4, +8
+constexpr xmem::GuestAddr kTransformShadowCopy = kViewTransformCopy;
+constexpr xmem::GuestAddr kSetVertexShaderRecordSlot = 0x00264C18;
+
+// 0x0014FDE0 (stdcall RET 0xC): SetTexture(stage, table[index]) with the table at [0x00264F68], or SetTexture(stage, 0)
+// for index -1; E_INVALIDARG when the (signed) index is not below the table's count at 0x00264F70. Returns 0.
+uint32_t set_texture_by_index(xmem::GuestAddr self, uint32_t stage, int32_t index);
+
+// 0x00150170 (stdcall RET 0xC): sets the three address modes of sampler `stage` in D3D's shadow and marks it dirty.
+// `mode` (its bits 8-10 ignored): 0 -> 3, 1 -> 1, 2 -> 2; any other value is E_INVALIDARG. Returns 0.
+uint32_t set_stage_addressing(xmem::GuestAddr self, uint32_t stage, uint32_t mode);
+
+// 0x001542A0 (stdcall RET 0x10): the transform of D3D type `type` into `out` (the copy at 0x00264EF8 for type 1,
+// D3DDevice_GetTransform otherwise), transposed in place when `transpose` is non-zero. Returns 0.
+uint32_t get_transform(xmem::GuestAddr self, uint32_t type, xmem::GuestAddr out, uint32_t transpose);
+constexpr xmem::GuestAddr kGetTransformEntry = 0x001542A0;   // the render manager's slot +0x68
+
+// 0x0014D9F0 (stdcall RET 4): copies +0xC of the shader record to the context's +0x68, stores its +4 in both
+// 0x00264C18 and 0x00264C1C and calls SetVertexShader(+4). Returns 0.
+uint32_t set_shader_record(xmem::GuestAddr record);
+// 0x0014DA20 (stdcall RET 4, the argument unused): clears 0x00264C18. Returns the (unread) EAX of its caller; the row
+// returns 0.
+void clear_shader_block(xmem::GuestAddr unused);
+
+// --- Keyframe pairs (0x0015F3D0-0x0015F4C0) ---
+
+// A keyframe cursor (the object at [owner + 0x44]): `count`, the first record's address, the record stride and the
+// current and next record addresses.
+struct KeyframeCursor {
+    uint8_t unknown_0x00[4];
+    int32_t count;       // +0x04
+    uint32_t base;       // +0x08
+    uint32_t stride;     // +0x0C
+    uint32_t current;    // +0x10
+    uint32_t next;       // +0x14
+};
+static_assert(offsetof(KeyframeCursor, count) == 4 && offsetof(KeyframeCursor, next) == 0x14, "0x0015F3D0");
+
+// 0x0015F3D0 (fastcall ECX = cursor, EDX = index): when the (signed) index is below the count, current = base +
+// index * stride and next = current + stride (32-bit arithmetic). Otherwise nothing.
+void select_keyframe(KeyframeCursor* cursor, int32_t index);
+// 0x0015F4A0 (stdcall RET 8: owner, index): select_keyframe on [owner + 0x44].
+void select_keyframe_of(xmem::GuestAddr owner, int32_t index);
+// 0x0015F3F0 (fastcall ECX = cursor, EDX = out, stack t; RET 4): out = current's four floats (t bits == 0), next's
+// (t bits == 1.0f) or current + (next - current) * t; the records are 16-byte aligned (MOVAPS).
+void blend_keyframes(const KeyframeCursor* cursor, float* out, float t);
+// 0x0015F4C0 (stdcall RET 0xC: owner, out, t): blend_keyframes on [owner + 0x44].
+void blend_keyframes_of(xmem::GuestAddr owner, float* out, float t);
+
+// --- Object update calls (virtual dispatch) ---
+
+// 0x0016B720 (stdcall RET 4): 0x800401F0 when [self + 0xC] is zero; otherwise calls slot 0x1C when [self + 0x38] is set
+// (with self + 0x34), slot 0x28 and 0x2C for the pending words at +0x24C and +0x250 whose top bit is set (the word
+// without it), and slot 0x5C for +0x254 when bit 0 of the byte +0x284 is set. Returns the last of those slots' results.
+uint32_t run_pending_calls(xmem::GuestAddr self);
+// 0x00169F50 (stdcall RET 4): 0x800401F0 when [self + 0xC] is zero; otherwise calls slot 0x20 of every non-null object
+// in the pointer list [self + 0x14, self + 0x18). Returns the last call's result (0 when there is none).
+uint32_t call_each_member(xmem::GuestAddr self);
 
 // The calls above need the render device's address: the one stored at kDevicePointer.
 inline xmem::GuestAddr render_device() {

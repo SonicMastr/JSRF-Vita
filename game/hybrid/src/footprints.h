@@ -101,6 +101,11 @@ template <uint32_t Offset, uint32_t Size>
 void bytes_at_ecx(const FootprintCall& call, Footprint& out) {
     if (call.ecx != 0) out.add(call.ecx + Offset, Size);
 }
+// The `Size` bytes at EDX + `Offset`: a fastcall's second parameter, a pointer the function writes through.
+template <uint32_t Offset, uint32_t Size>
+void bytes_at_edx(const FootprintCall& call, Footprint& out) {
+    if (call.edx != 0) out.add(call.edx + Offset, Size);
+}
 // The `Size` bytes at stack argument `Index` (0 is the first stack argument; a thiscall's `this` is ECX, not one).
 template <uint32_t Index, uint32_t Size>
 void object_at_argument(const FootprintCall& call, Footprint& out) {

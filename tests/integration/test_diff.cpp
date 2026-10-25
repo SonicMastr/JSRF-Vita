@@ -47,6 +47,10 @@ constexpr const wchar_t* kAbEvery = L"64";
 // lockstep run check them, and save_game.txt and load_game.txt reach some (the areas' READMEs under game/src/).
 const std::set<std::string> kNotReached = {
     "rng_next15",   // spec M7 criterion 5
+    // Spec M22-R7: reached only from the chain's C++ (set_vertex_constants calls copy_transposed_transform, which calls
+    // transpose_matrix; the owner wrappers call select_keyframe and blend_keyframes), which A/B compares as a whole.
+    "render::transpose_matrix", "render::copy_transposed_transform", "render::select_keyframe",
+    "render::blend_keyframes",
     "matrix::current_matrix", "matrix::reset_rotation", "matrix::set_translation", "matrix::translate_x",
     "matrix::scale", "matrix::scale_uniform", "matrix::scale_x", "matrix::scale_y", "matrix::scale_z",
     // look_at (0x001BAF70) is multiply_right's only caller; once it is replaced, multiply_right is reached only from
