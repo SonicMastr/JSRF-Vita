@@ -812,3 +812,25 @@ The XDK sink is the largest part (the registry's lookup and word invoker are gon
 guest base, which a vector transpose would shrink), and the entry bridge of `set_vertex_constants` (0.240) stays until
 its callers are rows. `draw_record` was judged to have no algorithmic form (four virtual calls). Kept: p62 minus the
 round overload (the arm carried it; its -0.05 is inside the margin).
+
+*Batch 2: the bridge of the hot leaf rows, stopped before the build by its own gate (2026-10-24).* The lean form tried: a
+`Direct<F, C>::run_lean` for a row of at most two stack dwords that calls no guest code, bound at install while no
+write observer exists (no per-call observer test; no write-back of ECX, or of EAX and EDX when the result is not in
+them; nothing live across the call but the Cpu and the entry ESP), with the contract untouched (the same twelve block
+stores, so `run_game_row`'s bytes). Compiled for the Cortex-A9 with the Vita's GCC and `-O3` (the probe reproduces the
+shipped bridges' sizes exactly, 0x96 and 0xA8 bytes for pop and translate_by), the straight-line path of
+`run_typed_game_row<pop>` is 42 instructions and the lean one 35, **17% shorter, not the third the gate asks**
+(translate_by 0x6A against 0xA8 bytes counts the cold observer call too). What is left is the contract itself: about
+12 stores of the residue and 7 loads of the registers, which cost a cycle each on the A9 whatever instruction packs them.
+So the bridge column (push 0.21, pop 0.22, translate_by 0.14, transform_point 0.16, store 0.13, load 0.12,
+`set_vertex_constants` 0.24 ms a frame) is not reduced by a leaner bridge; it falls only when the caller stops
+crossing (a native walker calling the C++ with the residue written once for a run of calls, or the callers of the
+row decompiled). The code was reverted; the NEON transpose and the `key_search` hoists, each under 0.1 ms, were not
+built because a batch with them alone cannot reach the 0.5 ms bar.
+
+*R8 closing numbers.* One batch kept: **-0.65 and -0.76 ms** on the game thread (40.62 / 39.97 / 40.73 ms, p46cpu /
+p62cpu / p46cpu, fps 25.9 / 26.3 / 24.2), of which the vertex-constant chain is -0.37, the XDK sink -0.28 and the float
+select -0.15; the float rounding of `round_float` (-0.05) was reverted. The other bodies of the top 20 are hand-written
+native hot paths, bodies whose cost is their call (the matrix library: 3 instructions of work behind three dependent
+loads and a bridge), or have no algorithmic form (`draw_record`). R8 closes at batch 1.
+
