@@ -808,3 +808,38 @@ white strips at frame 1200 are the game's wipe-in of the logo and appear in `off
   against the 33.3 ms of 30 fps; the tail must be about 7 ms or less for the gate to pace at 30 under catch-up 2, and it is about twice that.
   The device session confirms or refutes it; if it is right, the emitters need the design that removes the serialized tail (the
   emitters owned by the draw thread's tail), D8's next step.
+
+#### M19-D8 checkpoint 1b on the device (2026-10-25; session d8-s30, arm p66cpu = commit 05bd7edd's tree plus the Vita's -Werror fix, Razor's thread table, heavy window 1171-1441, `fast_route213`, no strict bank)
+
+| Leg | fps | game thread | draw thread | emitter gate (all jobs of the 180 s run) |
+|---|---:|---:|---:|---|
+| p46cpu, no overlap (control, before and after) | 24.45, 24.44 | 40.60, 40.81 | | |
+| p66cpu, no overlap (the gate) | 24.73 | **40.04** (0.6 below p46's mean 40.70) | | met |
+| p52cpu `--draw-thread overlap` | 29.24 | 13.05 | 29.32 | |
+| p66cpu `--draw-thread overlap` | **30.42** | 12.83 | 28.52 | 319 jobs reached the gate, 2 waited (60.9 ms in all); 3.27 ms a gated job after it |
+| p52cpu overlap `--catch-up 2` | 29.29 (ticks/s 29.43) | 12.85 | 28.49 | |
+| p66cpu overlap `--catch-up 2` | **31.10** (ticks/s 31.10) | 13.01 | 28.22 | 330 jobs, 2 waited (34.6 ms); 3.24 ms after the gate |
+| p66cpu overlap with probe frames | 20.41 (the probes' cost) | | | 328 jobs, 1 waited; 3.24 ms |
+
+- **The tail is 3.3 ms on the device, not the 11-13 ms the PC's split suggested** (that estimate, above, is withdrawn): the gate was reached by
+  about 4% of the jobs (the emitters are drawn in some scenes only) and after it the job needs 3.24-3.27 ms (the emitters, the passes after
+  them, Present's front work). The draw thread waited at the gate twice in 8,300 jobs, about 30 ms each.
+- **Overlap with the gate is no slower than p52's overlap**: 30.4 and 31.1 fps against 29.2 and 29.3, the draw thread 28.5 against 29.3 ms, the
+  game thread the same. (The p52 SELF is older than p66's tree, so the 1-2 fps is not the gate's.)
+- **`--catch-up 2` changes nothing in overlap on either arm** (ticks/s = fps, the update still 13 ms a tick), as spec M22 session s8 found: the
+  policy sets only the skip-Present flag and every tick still posts a full draw. The 60 Hz logic needs the tail to skip a tick's draw while a
+  job is open (no post, no join) under the catch-up budget; that is separate work from the gate. With it, the frame would be
+  max(2 x 13 = 26, 28.5 - 3.3 = 25) + 3.3 = **about 29.5 ms (34 fps)**, inside the 33.3 ms: **the 3.3 ms tail fits catch-up 2** (the budget was about 7 ms).
+- **Probes** (device, frames 1200, 1260, 1320, 1380, 1430): the title flyover as in the serial run, the logo, "PLEASE PRESS START" and the menu
+  each in their frame, no torn geometry, no missing object; frame 1430 is the fade to the next scene.
+- **What is open:** the overlap-mode census still lists 235 shared words (the poses of two model objects, 80; the animated object records, 64;
+  the rest in 30 single-word signatures, below), so the gate of D8 point 5 (0 snapshot and scratch words) is not yet met; they are
+  not visible in the probes. And the decoupling above, which is what gives 60 Hz logic.
+
+The 235 words by signature (`fast_route213` heavy window, overlap census with the gate; they were stable over four runs):
+80 pose words of two model objects (the update's `0x5DAB0`/`0x5E480` write, the draw's `0x5D3B0` reads: an interpolation helper that is handed
+pointers into the object's tracks, so the walker's pointer to the object is the one to rebase to a copy); 64 animated-record words
+(33 task objects of stride 0xA20, class vtable 0x1CD6E8: the update's `0xAD7C0` writes, the draw method `0xAD040` reads `this`: the walker's `this` is the one to
+rebase); 20+3+2+1 mixed words of the sort/links code (`0xBDE30`, `0xBDFD0`, `0xAE430`, `0xAE560`); 9 of `0xB6760`/`0xB5EB0`; about 40 single words
+read by the draw method `0x81860` and written by `0x80BD0`, `0x84E80`, `0x9CFF0` and the update's note_write; 7+3 reverse words
+(`0xB2D20`, `0xB06E0` write, `0xB1770`, `0xB2270`, `0xB0210` read); the rest single words of `0x13A80`, `0x123E0`, `0x127B0`, `0x24700`.
