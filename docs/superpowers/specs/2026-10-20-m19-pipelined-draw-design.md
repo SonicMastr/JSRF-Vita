@@ -710,6 +710,17 @@ Three measurements decide how much of D8's first design can stand:
   update). A fixed table of ranges does not exist; each copy needs its structure found at each post (through the manager, the
   run list or the group's own list).
 
+**Decision (2026-10-25, the user's requirement is glitch-free overlap): option 1, a per-structure table found at each post.** Why the
+alternatives are out: *ordering* (a join at the update's writers) was measured above and is the serial schedule (0.08 ms after the post);
+*a fixed range table* does not exist (the emitter pool is at 0x0810xxxx, 0x07E4xxxx and 0x0801xxxx in three scenes); *bounded tearing* is
+refused. The rule that keeps the variant set small: a helper that is handed a pointer follows it and needs no variant; only a
+draw-side function that derives a pool-internal address (loads it from the manager or from another pool entry) needs the draw-thread
+form. The set is read from the watch census (the draw functions that load words inside the structure), not estimated; the variants
+are D7's emitter with a prologue that diverts on the draw thread, and a base/size range check on those loads, over a copy at a fixed
+delta so a rebased pointer is one add. Checkpoints: (1) the emitter pool alone; (2) poses and the animated object records, then the
+collision gather `0x163D0`; (3) the gate and the device (`p66cpu`). The variant tax must stay under 4 ms on the draw thread for the whole
+of D8 (p52's draw thread is 29.0 of 33.3 ms); checkpoint 1 stops at the measurement if its set is above 15 functions or its tax above 1.5 ms.
+
 What stands: the scratch class is handled by the joins that exist (plus the gather 0x163D0, which reads the draw's buffer and must be
 added to the users or given its own); the task links by the run-list hook; the true dependencies by the lag. What does not: the snapshot
 class (about 1,240 words in overlap mode, 65% of them the emitter pool) is not reduced to zero by joins, and by copies it needs the
