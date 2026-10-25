@@ -858,3 +858,31 @@ read by the draw method `0x81860` and written by `0x80BD0`, `0x84E80`, `0x9CFF0`
   loads each bone record's three array pointers and reads the arrays. A copy at the post is therefore of the bone records and of the three arrays
   of each animated model (the arrays are other allocations), and the walker's loads of the three pointers are the ones to rebase to the copy; no
   translated function other than `0x5D3B0` (handed the rebased pointers) is involved. The table is keyed by the model's bone-record base.
+
+#### M19-D8 the decoupling on the device (2026-10-25; sessions d8-s31, s32, s33, arm p67cpu = claude/d8-logic60: `--overlap-skip-draw`, the animated-object and character copies)
+
+Options: `--draw-thread overlap --catch-up 2 --overlap-skip-draw on` against the same with `off`, `fast_route213`, Razor.
+Pass rule asked: at least 55 ticks/s with fps not below p66's 30.4 in the heavy window, no TRAP. Result: failed.
+
+| Heavy, ticks 1171-1441 | fps | ticks/s |
+|---|---:|---:|
+| skip on (s32, two runs) | 15.8, 15.5 | 28.95, 29.02 |
+| skip off | 30.42 | 30.42 |
+
+By tick range (the frame counter counts ticks under catch-up 2, so frames and ticks differ; windows are in ticks):
+
+| Ticks | skip on, ticks/s | skip off, ticks/s |
+|---|---:|---:|
+| 1171-1370 (s33) | 19.4, 23.2 | 44.5 |
+| 1242-1340 (s31 log) | 28-34 | |
+| 1380 onward (s31 log) | 50-57 (fps 24-29) | |
+
+Intro, garage and gameplay hold 59.9 ticks/s with the skip on. No TRAP in any leg; the probe leg (frames 1200-1430) is clean (frame 1260 is the logo wipe).
+
+Thread table (ms per frame, Razor, heavy; skip on against off): game 31.9 / 26.5, draw 21.4 / 12.2, render 15.4 / 15.2, recorder 10.2 / 10.4, DPC 2.4 / 1.8.
+The game thread's extra 5.4 ms is the work of the ticks that run without a draw: collision gather +1.5, mixer +0.7, transform_point +0.4, kernel +0.9.
+Joins: 8,388 turn, 29 run list, 22 d3d, 9 scratch. Emitter gate: 162 jobs, 4-5 waited (70-185 ms in all); before the gate 47.9 ms a job, after it 3.0 ms.
+
+Why it fails (a protocol interaction, not the cores): the tail skips the draw while a job is open, but the job cannot close until the game thread joins at the gate, so the game thread runs three ticks (48 ms) with the draw thread parked at the gate. The fix is in the next section: release the gate at every tick boundary, and adapt the tick count to the frame.
+
+Attribution of the two failing tests: both fail on main before this branch's push (checked out at `53871523^`), so they are not from D8.
