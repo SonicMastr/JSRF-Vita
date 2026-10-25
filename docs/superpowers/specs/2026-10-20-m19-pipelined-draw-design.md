@@ -632,3 +632,45 @@ with the publish build (expect the vertex-bounds blowup to be gone), then probe 
 - Making the draw phase itself faster than 16.7 ms.
 - Splitting the draw across more than one thread.
 - Any change to deterministic mode's exactness.
+
+## M19-D8 The shared words, handled by name (2026-10-25; the design after D7's device verdict)
+
+D7's device numbers (steps 4 and 5) close the page-granular view: the post copied 435 pages (1.7 MB) a job at the
+Cortex-A9's 175 MB/s, 9.8 ms on the game thread; the draw thread spent 160 ms a frame, 74 ms of it in one libc routine
+and 14.7 in `copy_dirty`; and a snapshot taken from the previous job's pages cannot be exact at a scene change (the
+null-vtable TRAP at the stage load, on the PC and the device). The word census (`docs/superpowers/notes/2026-10-23-m19-shared-pages.md`)
+had said why: 18 KB of shared words on 106 pages, so a page design copies 424 KB of address space for 18 KB of data.
+D8 keeps p52's join-based overlap (29.1 fps, draw thread 29.0 ms, game thread 13.0 ms) and removes its tearing by
+handling each class of the census by name, with hand-written code where the readers are ours and a measured copy where
+they are not:
+
+1. **Scratch (4.3 KB, 8 pages): a private buffer per thread.** The MMATRIX point transform's static output buffer
+   (`0x00231000`-`0x00232FFF`; the update's `0x001BABA0` against the draw's `0x0014C300`, `0x0014C4C0`, `0x00014370`) and
+   the transform scratch `0x001BA950` (already joined by `scratch_lock`): the draw thread's helpers write and read a
+   buffer of their own. These are decompiled rows and native hot paths, so the buffer's address is a per-thread
+   parameter of ours; nothing is copied and the bytes the game later reads from the original buffer are the update's,
+   as in the serial run (the hash compare checks).
+2. **Snapshot (10 KB, 73 pages): copied at the post, by structure.** The emitter and particle objects
+   (`0x08010000`-`0x08020000`; the update's `0x00062F50` writes, the draw's `0x00064E30` reads) and the drawn objects'
+   poses (`math::add_scaled_in_place`, `matrix::transform_point`, `0x0005DAB0` write; the task walk and the model walker
+   read). The post copies the emitter pool (64 KB contiguous, one memcpy) and fills a pose table (object address ->
+   matrix) by walking the run list the draw will walk; the native walkers read the table, and `0x00064E30` reads the
+   pool copy through a per-function variant with a range check on its loads (D7's variant machinery, for one function).
+   Every other snapshot word the census lists is handled the same way or by ordering (the update's write moved after
+   the draw's read within the frame), each with its writer and reader named in the spec. The post's cost is measured
+   and must stay under 0.5 ms on the game thread.
+3. **True dependency (3.6 KB; 646 of the 900 words are the billboard group's records): the one-tick lag D7 accepted**,
+   and ordering for the rest (the stage visibility word `0x0006A970`/`0x0006C640`, the render stage mode, the task
+   nodes' sort links, which the run-list hook already joins).
+4. **Scene changes serialize.** A stage load, a run-list schedule or unschedule, and any allocation the draw's walk can
+   reach run with the draw joined (the join-based overlap did not crash there; the view did). The hooks exist: the
+   run-list hook and the recorder's stage-load knowledge.
+5. **The proof is the census, not a digest.** Overlap cannot match a serial digest (the lag). The gate is: the word
+   census run in overlap mode reports 0 words in the snapshot and scratch classes touched by both threads in one
+   window, no TRAP on `fast_route213` and `dogenzaka_stage` to their ends, and device probes at the heavy window's
+   frames with no torn geometry, missing objects or flicker beyond the one-tick feedback; then fps against p52cpu, and
+   the game thread's gate against p46cpu with overlap off. The default changes only on that evidence.
+
+Not in D8: the view's page pool and its variants for 444 functions (parked on `claude/d7-shadow-view`; the trap, the
+read audit and the word census stay as tools), and any store hook on the native build (DirectMemory stays hook-free,
+spec M16-D9).
