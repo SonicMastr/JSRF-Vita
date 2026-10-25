@@ -35,7 +35,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     // On the draw thread the copies may still be being made; one thread-tag read for the whole walk, not one for each address.
     const bool on_draw = xmem::thread_tag() == xmem::kDrawThreadTag;
     if (on_draw) snapshot_gate_wait();
-    const auto rebase = [on_draw](uint32_t address) { return on_draw ? pose_snapshot_rebase_draw(address) : address; };
+    const auto rebase = [on_draw](uint32_t address, uint32_t role) { return on_draw ? pose_snapshot_rebase_draw(address, role) : address; };
     // (The record is looked up once for each bone: the draw does not change the copy's flags, and the original's repeated loads of the
     // cursor's record read the same value.)
     auto push = [&](uint32_t value) { c.esp-=4; store32(c.esp,value); };
@@ -53,11 +53,11 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
         do {
             // 5E9C7: retain the original loads before any helper; save the scale
             // table in the guest argument slot. Handlers/helpers can alias it.
-            const uint32_t bone_record=rebase(load32(c.esi));
+            const uint32_t bone_record=rebase(load32(c.esi), 0);
             c.eax=bone_record;
-            c.ebx=rebase(load32(c.eax+4));
-            c.edi=rebase(load32(c.eax+8));
-            c.eax=rebase(load32(c.eax+12));
+            c.ebx=rebase(load32(c.eax+4), 1);
+            c.edi=rebase(load32(c.eax+8), 2);
+            c.eax=rebase(load32(c.eax+12), 3);
             store32(c.esp+0x3c,c.eax);
             Calls::template direct<0x1BA9C0,0x5E9DB>(c);
             c.ecx=c.ebp+0x14;

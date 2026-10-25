@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "fast_copy.h"
 #include "guest_readable.h"
 #include "overrides.h"
 #include "snapshot_gate.h"
@@ -195,7 +196,7 @@ void object_snapshot_post() {
             continue;
         }
         const xmem::GuestAddr copy = g_arena + used;
-        std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
+        fast_copy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
         g_copies.emplace_back(object, copy);
         used += size;
         ++g_counts.copied;
@@ -206,14 +207,20 @@ void object_snapshot_post() {
             const uint64_t bytes = uint64_t(game::recomp::load32(object + cls.array_count)) * cls.array_element;
             const uint32_t padded = uint32_t((bytes + 15u) & ~15u);
             if (records && bytes && bytes <= kMaxArrayBytes && readable(records, uint32_t(bytes)) && used + padded <= kArenaBytes) {
-                std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(records), size_t(bytes));
+                fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(records), size_t(bytes));
                 game::recomp::store32(copy + cls.array_pointer, g_arena + used);
+                const uint32_t array_copy = g_arena + used;
                 used += padded;
+                if (cls.merge_back && used + padded <= kArenaBytes) {   // the draw stores into the records too: merged back as the object is
+                    fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(array_copy), size_t(bytes));
+                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes)});
+                    used += padded;
+                }
             }
         }
         if (cls.merge_back && used + size <= kArenaBytes) {
             // The copy as made (after the array pointer was aimed at its copy), to tell later what the draw changed.
-            std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
+            fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
             g_merges.push_back({object, copy, g_arena + used, cls.size});
             used += size;
         }
@@ -227,12 +234,17 @@ void object_snapshot_merge() {
         const uint32_t* copy = xmem::host<const uint32_t>(m.copy);
         const uint32_t* pristine = xmem::host<const uint32_t>(m.pristine);
         uint32_t* live = xmem::host<uint32_t>(m.live);
-        for (uint32_t i = 0; i < m.size / 4; ++i) {
-            if (copy[i] != pristine[i] && live[i] == pristine[i]) {
-                live[i] = copy[i];
-                ++g_counts.merged_words;
-            } else if (copy[i] != pristine[i]) {
-                ++g_counts.merge_conflicts;   // the update stored it as well: its value stays
+        const uint32_t words = m.size / 4;
+        for (uint32_t i = 0; i < words; i += 2) {
+            // Two words a step: most of an object is what the draw read and did not store.
+            if (copy[i] == pristine[i] && (i + 1 >= words || copy[i + 1] == pristine[i + 1])) continue;
+            for (uint32_t k = i; k < i + 2 && k < words; ++k) {
+                if (copy[k] != pristine[k] && live[k] == pristine[k]) {
+                    live[k] = copy[k];
+                    ++g_counts.merged_words;
+                } else if (copy[k] != pristine[k]) {
+                    ++g_counts.merge_conflicts;   // the update stored it as well: its value stays
+                }
             }
         }
     }

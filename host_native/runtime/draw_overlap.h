@@ -111,7 +111,7 @@ struct OverlapCounts {
     // Spec M19-D8, where the time between two jobs goes (the draw thread idle): from a job's end to the next job's start, in all and by
     // the game thread's part of it: the join's epilogue (matrix copy back, the front, the merge, the kept calls and frees) and the post's
     // preparation (the matrix copy, the snapshots, the front), and the wait for the draw's first read.
-    uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0;
+    uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0, pose_post_ns = 0, object_post_ns = 0;
     uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 

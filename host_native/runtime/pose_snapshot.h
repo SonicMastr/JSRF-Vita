@@ -38,10 +38,12 @@ void clear_pose_snapshot();
 extern bool g_pose_snapshot_active;
 extern uint32_t g_pose_low, g_pose_span;   // the copied blocks' span (low, high - low)
 uint32_t pose_snapshot_rebase_copy(uint32_t address);
-uint32_t pose_snapshot_rebase_copy_draw(uint32_t address);   // (without the thread test)
+uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role);   // (without the thread test)
 // On the draw thread, past the snapshot gate: the copy of the address, no thread test (the model walker tests once a walk).
-inline uint32_t pose_snapshot_rebase_draw(uint32_t address) {
-    return g_pose_snapshot_active && address - g_pose_low < g_pose_span ? pose_snapshot_rebase_copy_draw(address) : address;
+// `role` (0 the bone record, 1 translation, 2 rotation, 3 scale) picks the block that call last found: a walk asks the same four
+// blocks of one model in turn.
+inline uint32_t pose_snapshot_rebase_draw(uint32_t address, uint32_t role = 0) {
+    return g_pose_snapshot_active && address - g_pose_low < g_pose_span ? pose_snapshot_rebase_copy_draw(address, role) : address;
 }
 // On the draw thread: the copy of the address, when it lies in a copied block; else the address.
 inline uint32_t pose_snapshot_rebase(uint32_t address) {

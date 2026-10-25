@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "fast_copy.h"
 #include "guest_readable.h"
 #include "overrides.h"
 #include "spin_lock.h"
@@ -59,7 +60,7 @@ Function g_originals[kMaxEntries] = {};
 xmem::GuestAddr g_arena = 0;
 std::vector<Region> g_regions;   // the last post's blocks
 uint32_t g_low = 0, g_high = 0;   // the span of all the blocks: most addresses are outside it
-size_t g_last_hit = 0;            // the walker asks about one model's arrays in a row
+size_t g_last_hit[4] = {};   // by role (record, translation, rotation, scale): the walker asks one model's blocks in turn
 PoseSnapshotCounts g_counts;
 
 template <size_t I>
@@ -200,7 +201,7 @@ void pose_snapshot_post() {
             if (r.original == original && r.size >= size) return true;   // shared by two models
         const uint32_t padded = (size + 15u) & ~15u;
         if (used + padded > kArenaBytes) return false;
-        std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(original), size);
+        fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(original), size);
         g_regions.push_back({original, size, g_arena + used});
         used += padded;
         return true;
@@ -242,7 +243,7 @@ void pose_snapshot_post() {
     }
     g_counts.bytes += used;
     g_pose_snapshot_active = !g_regions.empty();
-    g_last_hit = 0;
+    for (size_t& hit : g_last_hit) hit = 0;
     g_low = 0xFFFFFFFFu;
     g_high = 0;
     for (const Region& r : g_regions) {
@@ -255,16 +256,16 @@ void pose_snapshot_post() {
 
 uint32_t pose_snapshot_rebase_copy(uint32_t address) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) return address;
-    return pose_snapshot_rebase_copy_draw(address);
+    return pose_snapshot_rebase_copy_draw(address, 0);
 }
 
-uint32_t pose_snapshot_rebase_copy_draw(uint32_t address) {
-    const Region& last = g_regions[g_last_hit];
+uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role) {
+    const Region& last = g_regions[g_last_hit[role & 3]];
     if (address - last.original < last.size) return last.copy + (address - last.original);
     for (size_t i = 0; i < g_regions.size(); ++i) {
         const uint32_t offset = address - g_regions[i].original;
         if (offset < g_regions[i].size) {
-            g_last_hit = i;
+            g_last_hit[role & 3] = i;
             return g_regions[i].copy + offset;
         }
     }

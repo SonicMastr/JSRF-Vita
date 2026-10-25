@@ -42,7 +42,7 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     {0x001CDAE0, 0x1A0, 0x000BD8D0, 0x000BDAE0, 0x000BDFD0, 0, 0, 0, true},
     {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
     {0x001CD730, 0x1D4, 0x000ADE90, 0x000AE220, 0x000AE560, 0, 0, 0, true},
-    {0x001CD838, 0x4C, 0x000B0A20, 0x000B1130, 0x000B2D20, 0, 0, 0, true},
+    {0x001CD838, 0x4C, 0x000B0A20, 0x000B1130, 0x000B2D20, 0x44, 0x48, 0x1E0, true},   // its 0x1E0-byte records ([this+0x44], count at +0x48) are stored into by the draw too
 };
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two

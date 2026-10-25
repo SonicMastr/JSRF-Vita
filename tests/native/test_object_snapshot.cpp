@@ -141,3 +141,32 @@ TEST_CASE("M19-D8: the snapshot gate holds the draw thread's first read until th
     native::snapshot_gate_wait();
     native::remove_snapshot_gate();
 }
+
+TEST_CASE("M19-D8: a merge_back class with records: the draw's stores into the records' copy are merged back too") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    constexpr native::SnapshotClass pooled = {0x001CD838, 0x4C, kFixtureConstructor, kFixtureDestructor, 0x000B2D20, 0x44, 0x48, 0x20, true};
+    REQUIRE(native::install_object_snapshot(error, &pooled, 1));
+    const uint32_t object = xmem::guest(guest.bytes(0x4C));
+    const uint32_t records = xmem::guest(guest.bytes(3 * 0x20));
+    store32(object, pooled.vtable);
+    store32(object + 0x44, records);
+    store32(object + 0x48, 3);
+    for (uint32_t i = 0; i < 24; ++i) store32(records + 4 * i, 0x500 + i);
+    construct(c, object);
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    const uint32_t records_copy = load32(copy + 0x44);
+    REQUIRE(records_copy != records);
+    CHECK(load32(records_copy + 0x24) == 0x509u);
+    store32(records_copy + 0x24, 0xD0D0D0D0);   // the draw stores into a record
+    store32(records + 0x28, 0xBBBBBBBB);        // the update stores another
+    native::object_snapshot_merge();
+    CHECK(load32(records + 0x24) == 0xD0D0D0D0u);
+    CHECK(load32(records + 0x28) == 0xBBBBBBBBu);
+    CHECK(load32(object + 0x44) == records);   // the live object still names its own records
+    native::clear_object_snapshot();
+}

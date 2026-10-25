@@ -339,8 +339,12 @@ void tail_override(Cpu& c) {
     if (copies) {
         const uint64_t copy_start = xplat_monotonic_ns();
         pose_snapshot_post();
+        const uint64_t pose_done = xplat_monotonic_ns();
         object_snapshot_post();
+        const uint64_t object_done = xplat_monotonic_ns();
         snapshot_gate_end();
+        g.counts.pose_post_ns += pose_done - copy_start;
+        g.counts.object_post_ns += object_done - pose_done;
         g.counts.copy_ns += xplat_monotonic_ns() - copy_start;
     }
     if (g.tick_slot) {
