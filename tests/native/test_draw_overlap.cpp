@@ -8,7 +8,10 @@
 #include <recomp_generated.h>
 #include <xmem/thread_tag.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <thread>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -54,6 +57,9 @@ struct Seen {
 };
 Seen g_seen;
 int g_started = 0, g_to_draw = 0, g_to_game = 0;
+// Spec M19-D8 checkpoint 1b: a tail that reaches the emitter gate (what the walk does before the first emitter's draw).
+bool g_call_gate = false;
+std::atomic<int> g_before_gate{0}, g_after_gate{0};
 
 // The tail: records, PUSH EDI as 0x00013B32 does, then reaches the Present decision through its slot.
 void tail_probe(Cpu& c) {
@@ -62,6 +68,11 @@ void tail_probe(Cpu& c) {
     g_seen.tail_esi = c.esi;
     g_seen.tail_edi = c.edi;
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
+    if (g_call_gate) {
+        g_before_gate.store(1);
+        native::draw_part2_gate();
+        g_after_gate.store(1);
+    }
     push(c, c.edi);
     slot_of(kDecision)(c);
 }
@@ -262,4 +273,34 @@ TEST_CASE("M19-D4: a state call on the game thread while a job is open is kept a
     REQUIRE(g_state_calls.size() == 3);
     CHECK(g_state_calls[2].value == 0x33);
     CHECK(native::overlap_counts().deferred_calls == 2);
+}
+
+TEST_CASE("M19-D8: the draw thread stops at the emitter gate until the game thread joins, which releases it") {
+    OverlapFixture f;
+    g_call_gate = true;
+    g_before_gate = 0;
+    g_after_gate = 0;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    for (int i = 0; i < 400 && g_before_gate.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(g_before_gate.load() == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK(g_after_gate.load() == 0);   // parked: the update (the test's thread) has not joined
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(g_after_gate.load() == 1);
+    CHECK(g_seen.presents == 1);
+    const native::OverlapCounts counts = native::overlap_counts();
+    CHECK(counts.part2_gates == 1);
+    CHECK(counts.part2_waits == 1);
+    CHECK(counts.part2_wait_ns > 0);
+    // The next job: the join released it before it got there, so it passes without waiting.
+    g_before_gate = 0;
+    g_after_gate = 0;
+    Cpu& d = f.at_tail();
+    slot_of(kTail)(d);
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(g_after_gate.load() == 1);
+    CHECK(native::overlap_counts().part2_gates == 2);
+    CHECK(native::overlap_counts().part2_waits <= 2);
+    g_call_gate = false;
 }

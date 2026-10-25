@@ -94,6 +94,13 @@ struct Overlap {
     std::vector<KeptCall> kept;   // the game thread's only
     // The draw thread's own: its stack's top and fs: bases (thread_cpu() on its first use).
     uint32_t draw_stack_top = 0;
+    // The part-2 gate (draw_part2_gate): 0 the job's start, 1 the draw thread is parked at the gate, 2 released.
+    std::atomic<int> gate{0};
+    uint64_t gate_pass_ns = 0;   // when it passed
+    uint64_t job_start_ns = 0;
+    bool gate_reached = false;   // the draw thread's: it has passed the gate in this job (reset at the post, the draw idle)
+    xplat_semaphore* gate_sem = nullptr;
+    uint64_t post_ns = 0;                  // when the open job was posted (the join counts' "since the post")
     uint32_t draw_fs_base = 0;
     uint32_t draw_tib_base = 0;
     OverlapCounts counts;
@@ -113,6 +120,7 @@ uint32_t pop(Cpu& c) {
 // The draw thread's job: the tail, on the thread's own guest stack with the frame copied to its top, so the turn's
 // POPs and RET (in the end's override) leave ESP at the top again.
 void run_job(Cpu& mine) {
+    page_census_mark_draw_thread(true);   // the part-2 gate marks it off for the rest of a job (nothing overlaps it)
     mine = g.job.cpu;
     mine.fs_base = g.draw_fs_base;
     mine.tib_base = g.draw_tib_base;
@@ -133,7 +141,9 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
     for (;;) {
         wait_for(g.posted);
         if (g.stopping) break;
+        g.job_start_ns = xplat_monotonic_ns();
         run_job(mine);
+        if (g.gate_reached) g.counts.part2_ns += xplat_monotonic_ns() - g.gate_pass_ns;
         xplat_semaphore_post(g.done);
     }
     xplat_semaphore_post(g.exited);
@@ -237,6 +247,9 @@ void tail_override(Cpu& c) {
     page_census_job_posted(frames - 1);   // spec M19-D6's census: the window of this job opens (the game's frame counter)
     xmem::set_thread_tag(xmem::kMatrixCopyTag);
     begin_deferring_frees();
+    g.post_ns = xplat_monotonic_ns();
+    g.gate.store(0, std::memory_order_relaxed);
+    g.gate_reached = false;
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
     xplat_semaphore_post(g.posted);
@@ -276,6 +289,28 @@ void end_override(Cpu& c) {
     c.esp += 4;
     c.returns_float = 0;
 }
+
+}  // namespace
+
+void draw_part2_gate() {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) return;
+    if (!g.gate_reached) {
+        g.gate_reached = true;
+        ++g.counts.part2_gates;
+        g.counts.part1_ns += xplat_monotonic_ns() - g.job_start_ns;
+        int expected = 0;
+        if (g.gate.compare_exchange_strong(expected, 1)) {
+            const uint64_t start = xplat_monotonic_ns();
+            wait_for(g.gate_sem);   // the joiner posts once, after it set the gate to 2
+            g.counts.part2_wait_ns += xplat_monotonic_ns() - start;
+            ++g.counts.part2_waits;
+        }   // else the joiner got there first (the gate is 2)
+        g.gate_pass_ns = xplat_monotonic_ns();
+    }
+    page_census_mark_draw_thread(false);   // from here nothing runs beside the draw: not the census's concurrency
+}
+
+namespace {
 
 const DispatchEntry* find_entry(uint32_t address) {
     size_t count = 0;
@@ -336,6 +371,7 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     g.done = xplat_semaphore_create(0);
     g.started = xplat_semaphore_create(0);
     g.exited = xplat_semaphore_create(0);
+    g.gate_sem = xplat_semaphore_create(0);
     if (!g.posted || !g.done || !g.started || !g.exited) {
         error = "native draw overlap: no semaphores";
         return false;
@@ -357,6 +393,8 @@ bool join_draw_job(JoinReason reason) {
     if (!g.game || xkrnl::current_thread_identity() != g.game) return false;
     if (!g.open.load(std::memory_order_relaxed)) return true;
     const uint64_t start = xplat_monotonic_ns();
+    // The update stops here, so what the draw does from its gate on overlaps nothing: release it, then wait for the job.
+    if (g.gate.exchange(2) == 1) xplat_semaphore_post(g.gate_sem);
     wait_for(g.done);
     g.open.store(false, std::memory_order_relaxed);
     page_census_job_joined();
@@ -370,6 +408,7 @@ bool join_draw_job(JoinReason reason) {
     g.counts.deferred_frees += flush_deferred_frees();
     ++g.counts.joins[size_t(reason)];
     g.counts.waited_ns[size_t(reason)] += xplat_monotonic_ns() - start;
+    g.counts.since_post_ns[size_t(reason)] += start - g.post_ns;
     return true;
 }
 
@@ -412,7 +451,7 @@ void stop_draw_overlap() {
     xkrnl::set_draw_start_routine(0);
     game::matrix::g_copy_stack_globals = 0;
     xmem::set_thread_tag(0);
-    for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited})
+    for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited, g.gate_sem})
         if (s) xplat_semaphore_destroy(s);
     g.~Overlap();
     new (&g) Overlap();

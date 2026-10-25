@@ -4,6 +4,10 @@
 #include <xmem/guest.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <unordered_set>
 #include <cstring>
 
 #if defined(_WIN32)
@@ -353,6 +357,26 @@ std::string g_path;
 uint32_t g_first_frame = 0, g_last_frame = 0;
 thread_local census::Role t_role = census::Role::Other;
 
+// The second pass of the word census (spec M19-D8, JSRF_CENSUS_WATCH=<file of hex word addresses>): for the words a first
+// report named, who stored and who loaded them, as the hook's return address (the translated function) with the role and
+// a count. One map for each role, each touched by its own thread only.
+std::unordered_set<uint32_t> g_watch_words;
+struct WatchKey {
+    uint32_t word;
+    uint8_t store;
+    uint64_t site;
+    bool operator<(const WatchKey& o) const {
+        return word != o.word ? word < o.word : store != o.store ? store < o.store : site < o.site;
+    }
+};
+std::map<WatchKey, uint32_t> g_watch_counts[2];
+// JSRF_CENSUS_RANGE=<lo>-<hi> (hex guest addresses): a draw-thread load of a dword whose value lies in [lo, hi) is a load of
+// a pointer into the structure; the translated function that made it is a candidate for a draw-thread variant (spec M19-D8).
+[[maybe_unused]] uint32_t g_range_lo = 0;   // (used only by a build that tracks loads)
+uint32_t g_range_hi = 0;
+std::map<uint64_t, uint32_t> g_range_pointer_loads;   // draw thread only: return address -> count
+std::map<uint64_t, uint32_t> g_range_word_loads;      // draw thread only: loads of words inside the range, by function
+
 // The access hooks: only a build that tracks loads installs them (page_census_activate_hooks); the Vita's does not, and
 // -Werror there refuses an unused function.
 #if defined(JSRF_RECOMP_TRACK_LOADS)
@@ -364,6 +388,17 @@ void account(bool store, uint32_t address, uint32_t size, uint64_t writer) {
         c->count_other();
         return;
     }
+    if (!g_watch_words.empty()) {
+        for (uint32_t word = address & ~3u; word < address + size; word += 4)
+            if (g_watch_words.count(word)) ++g_watch_counts[role == census::Role::Game ? 0 : 1][WatchKey{word, uint8_t(store), writer}];
+    }
+    if (g_range_hi && role == census::Role::Draw && !store) {
+        if (size == 4 && address < 0x0A000000) {
+            const uint32_t value = *xmem::host<const uint32_t>(address);
+            if (value >= g_range_lo && value < g_range_hi) ++g_range_pointer_loads[writer];
+        }
+        if (address >= g_range_lo && address < g_range_hi) ++g_range_word_loads[writer];
+    }
     c->access(role, store, address, size, writer);
 }
 
@@ -371,7 +406,7 @@ void store_hook(uint32_t address, uint32_t size) {
     account(true, address, size, JSRF_CENSUS_RETURN_ADDRESS());
 }
 void load_hook(uint32_t address, uint32_t size) {
-    account(false, address, size, 0);
+    account(false, address, size, JSRF_CENSUS_RETURN_ADDRESS());
 }
 #endif
 
@@ -407,6 +442,38 @@ bool enable_page_census(const std::string& path, uint32_t first_frame, uint32_t 
     g_path = path;
     g_first_frame = first_frame;
     g_last_frame = last_frame;
+    std::string list;
+#if defined(_WIN32)
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, "JSRF_CENSUS_WATCH") == 0 && value) list = value;
+        std::free(value);
+    }
+#else
+    if (const char* value = std::getenv("JSRF_CENSUS_WATCH")) list = value;
+#endif
+    {
+        std::string range;
+#if defined(_WIN32)
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, "JSRF_CENSUS_RANGE") == 0 && value) range = value;
+        std::free(value);
+#else
+        if (const char* value = std::getenv("JSRF_CENSUS_RANGE")) range = value;
+#endif
+        const size_t dash = range.find('-');
+        if (dash != std::string::npos) {
+            g_range_lo = uint32_t(std::strtoul(range.substr(0, dash).c_str(), nullptr, 16));
+            g_range_hi = uint32_t(std::strtoul(range.substr(dash + 1).c_str(), nullptr, 16));
+        }
+    }
+    if (!list.empty()) {
+        std::ifstream in(list);
+        std::string token;
+        while (in >> token) g_watch_words.insert(uint32_t(std::strtoul(token.c_str(), nullptr, 16)) & ~3u);
+    }
     return true;
 #else
     (void)path;
@@ -470,6 +537,38 @@ void page_census_finish() {
         g_census->dump(out, 120, &resolve_symbol,
                        [](uint32_t address) { return static_cast<const uint8_t*>(xmem::host<const uint8_t>(address)); });
         std::fclose(out);
+    }
+    if (g_range_hi) {
+        std::FILE* rf = nullptr;
+        const std::string rpath = g_path + ".range";
+#if defined(_WIN32)
+        if (fopen_s(&rf, rpath.c_str(), "wb") != 0) rf = nullptr;
+#else
+        rf = std::fopen(rpath.c_str(), "wb");
+#endif
+        if (rf) {
+            for (const auto& e : g_range_pointer_loads)
+                std::fprintf(rf, "POINTER_LOAD %u %s\n", e.second, resolve_symbol(e.first).c_str());
+            for (const auto& e : g_range_word_loads)
+                std::fprintf(rf, "WORD_LOAD %u %s\n", e.second, resolve_symbol(e.first).c_str());
+            std::fclose(rf);
+        }
+    }
+    if (!g_watch_words.empty()) {
+        std::FILE* wf = nullptr;
+        const std::string wpath = g_path + ".watch";
+#if defined(_WIN32)
+        if (fopen_s(&wf, wpath.c_str(), "wb") != 0) wf = nullptr;
+#else
+        wf = std::fopen(wpath.c_str(), "wb");
+#endif
+        if (wf) {
+            for (unsigned r = 0; r < 2; ++r)
+                for (const auto& e : g_watch_counts[r])
+                    std::fprintf(wf, "WATCH 0x%08X %s %s %u %s\n", e.first.word, r == 0 ? "game" : "draw",
+                                 e.first.store ? "store" : "load", e.second, resolve_symbol(e.first.site).c_str());
+            std::fclose(wf);
+        }
     }
     std::fprintf(stderr, "page census: %s written\n", g_path.c_str());
     delete g_census;

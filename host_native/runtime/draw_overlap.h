@@ -66,6 +66,12 @@ struct OverlapCounts {
     uint64_t matrix_copy_refusals = 0;   // state calls the game thread made while a job was open, made at the join
     uint64_t joins[size_t(JoinReason::Count)] = {};       // joins that waited for an open job, by reason
     uint64_t waited_ns[size_t(JoinReason::Count)] = {};   // and the time they waited
+    uint64_t part2_gates = 0;     // jobs whose draw reached an emitter draw (they stopped there until the update was idle)
+    uint64_t part2_waits = 0;     // of them, the ones that had to wait for it
+    uint64_t part2_wait_ns = 0;   // and the time the draw thread waited
+    uint64_t part1_ns = 0;        // summed over the jobs that reached the gate: the draw's run up to it (beside the update)
+    uint64_t part2_ns = 0;        // and from it to the job's end (the emitters, the passes after them, Present: beside nothing)
+    uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 
 // Overrides the three entries, each keeping what its slot held, and installs the deferred frees (deferred_free.h) and
@@ -88,6 +94,12 @@ bool install_deferred_calls(const DeferredCall* calls, size_t count, std::string
 // kept, and returns true
 // (the D3D front is the caller's then). On any other thread: nothing, and false.
 bool join_draw_job(JoinReason reason);
+// Spec M19-D8 checkpoint 1b, on the draw thread: called before the first emitter draw of a job. The emitters' simulation
+// (0x62F50, the spawns) runs in the update, so no emitter is drawn while the update runs: the draw thread waits here until the
+// game thread joins the job (the next tail, or any join), which releases it; the game thread then waits for the rest of the
+// job (the emitters, the passes after them, Present), so the rest of the job and the update never overlap. A job with no emitter
+// draw never stops. The draw's accesses after the gate are not the census's (nothing runs beside them).
+void draw_part2_gate();
 OverlapCounts overlap_counts();
 // Joins, stops the draw thread and forgets the overlap (the tests, and the exit). The overrides stay until
 // clear_overrides.

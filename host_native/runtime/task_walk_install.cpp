@@ -10,6 +10,7 @@
 #include "task/task.h"
 
 #include <cstddef>
+#include <xmem/thread_tag.h>
 #include <cstdio>
 #include <cstring>
 
@@ -58,6 +59,8 @@ game::recomp::Function* g_update_slot = nullptr;
 game::recomp::Function* g_late_slots[kLateWalkCount] = {};
 game::recomp::Function* g_delete_children_slot = nullptr;
 TaskDeleteHook g_delete_hook = nullptr;
+DrawGateHook g_gate_hook = nullptr;
+constexpr uint32_t kEmitterDraw = 0x00064E30;   // the emitter tasks' draw method (the vtable 0x001CB040's +0xC)
 
 constexpr size_t late_walk_index(uint32_t address) {
     for (size_t i = 0; i < kLateWalkCount; ++i)
@@ -101,6 +104,8 @@ struct Calls {
     // T5.3, fixture call_below_stack), and the call goes through call_indirect_at_site as the translation's do.
     static void indirect(Cpu& c, uint32_t ret, uint32_t cell) {
         const uint32_t target = game::recomp::load32(cell);
+        // Before an emitter draw: the update must be idle before any emitter is drawn (spec M19-D8 checkpoint 1b).
+        if (target == kEmitterDraw && g_gate_hook) g_gate_hook();   // the hook is the overlap's (draw thread only) or the serial census's
         push_return(c, ret);
         game::recomp::call_indirect_at_site(c, target);
     }
@@ -202,5 +207,9 @@ bool install_task_walks(TaskWalks& installed, std::string& error) {
 
 void set_task_delete_hook(TaskDeleteHook hook) {
     g_delete_hook = hook;
+}
+
+void set_draw_gate_hook(DrawGateHook hook) {
+    g_gate_hook = hook;
 }
 }  // namespace native

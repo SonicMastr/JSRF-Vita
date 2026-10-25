@@ -32,4 +32,10 @@ bool install_task_walks(TaskWalks& installed, std::string& error);
 // job). Null (the default) calls nothing. Set before guest threads start.
 using TaskDeleteHook = void (*)();
 void set_task_delete_hook(TaskDeleteHook hook);
+
+// Spec M19-D8 checkpoint 1b: a host function the draw thread's walks call before the first emitter task's draw method
+// (0x00064E30, the +0xC slot of the vtable at 0x001CB040) of a job. It parks the draw thread until the update is idle (see
+// draw_part2_gate in draw_overlap.h). Null (the default) calls nothing. Set before guest threads start.
+using DrawGateHook = void (*)();
+void set_draw_gate_hook(DrawGateHook hook);
 }  // namespace native

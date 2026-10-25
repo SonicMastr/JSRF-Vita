@@ -153,13 +153,17 @@ bool matrix_rows_selected() {
             using R = native::JoinReason;
             log::write(log::Level::Info,
                        "draw thread: overlap, %llu jobs, %llu inline; joins: turn %llu (%.1f ms), delete %llu (%.1f ms), "
-                       "run list %llu (%.1f ms), d3d %llu (%.1f ms), scratch %llu (%.1f ms); %llu deferred frees, "
-                       "%llu deferred calls",
+                       "run list %llu (%.1f ms), d3d %llu (%.1f ms), scratch %llu (%.1f ms); a scratch join began %.2f ms after its post; "
+                       "%llu deferred frees, %llu deferred calls; emitter gate: %llu jobs, %llu waited %.1f ms; before it %.2f ms a job, after it %.2f ms",
                        static_cast<unsigned long long>(c.jobs), static_cast<unsigned long long>(c.inline_tails),
                        joins(R::Turn), ms(R::Turn), joins(R::Delete), ms(R::Delete), joins(R::RunList),
                        ms(R::RunList), joins(R::Direct3D), ms(R::Direct3D), joins(R::Scratch), ms(R::Scratch),
+                       c.joins[size_t(R::Scratch)] ? double(c.since_post_ns[size_t(R::Scratch)]) / 1e6 / double(c.joins[size_t(R::Scratch)]) : 0.0,
                        static_cast<unsigned long long>(c.deferred_frees),
-                       static_cast<unsigned long long>(c.deferred_calls));
+                       static_cast<unsigned long long>(c.deferred_calls), static_cast<unsigned long long>(c.part2_gates),
+                       static_cast<unsigned long long>(c.part2_waits), double(c.part2_wait_ns) / 1e6,
+                       c.part2_gates ? double(c.part1_ns) / 1e6 / double(c.part2_gates) : 0.0,
+                       c.part2_gates ? double(c.part2_ns) / 1e6 / double(c.part2_gates) : 0.0);
         }
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
@@ -825,6 +829,7 @@ int boot(const Options& o) {
         const native::DeferredCall deferred[] = {{0x0018EB80, 1}};
         if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
         native::set_task_delete_hook(&overlap_join_for_delete);
+        native::set_draw_gate_hook(&native::draw_part2_gate);   // spec M19-D8 checkpoint 1b
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;
         native::page_census_activate_hooks();
@@ -838,6 +843,9 @@ int boot(const Options& o) {
         if (!native::start_draw_worker(kernel_config.host_thread_stack_bytes, hooks, err)) return fail(err);
         if (!native::install_draw_thread(native::DrawThreadMode::Serial, g_draw_thread_on, err))
             return fail(err + " (" + cert + ")");
+        // The census of the overlap's concurrency (spec M19-D8): in overlap the draw thread's accesses from the first emitter draw on
+        // run beside nothing, so the serial census counts the worker's as nobody's from the same point.
+        native::set_draw_gate_hook([] { native::page_census_mark_draw_thread(false); });
         log::write(log::Level::Info, "draw thread: serial over 0x00013B24 (the turn's tail)");
     }
     // The counts as unsigned long long, which every host reads the same way. (%zu works on the Vita too: VitaSDK's newlib
