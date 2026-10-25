@@ -146,34 +146,3 @@ TEST_CASE("convert: round_to_int32 and truncate_to_int32 give std::nearbyint's a
         CHECK(truncate_to_int32(v) == reference_truncate(v));
     }
 }
-
-// Spec M22-R8: the float overloads (the magic-number rounding below 2^22, the float-domain bounds) equal the double
-// versions they replace on every float pattern a stride of 1,009 visits (4.26 million of them, all exponents) and at the
-// edges: the ties either side of 2^22, 2^22 itself and its neighbours, and the largest floats that fit an int32.
-TEST_CASE("convert: the float overloads equal the double versions") {
-    const auto check = [](float f) {
-        CHECK(round_to_int32(f) == round_to_int32(static_cast<double>(f)));
-        CHECK(truncate_to_int32(f) == truncate_to_int32(static_cast<double>(f)));
-    };
-    for (uint64_t pattern = 0; pattern < 0x100000000ull; pattern += 1009) {
-        const uint32_t bits = uint32_t(pattern);
-        float f;
-        std::memcpy(&f, &bits, 4);
-        const int32_t a = round_to_int32(f), b = round_to_int32(static_cast<double>(f));
-        const int32_t c = truncate_to_int32(f), d = truncate_to_int32(static_cast<double>(f));
-        if (a != b || c != d) {
-            INFO("bits " << bits);
-            CHECK(a == b);
-            CHECK(c == d);
-        }
-    }
-    const float edges[] = {4194303.5f,    4194303.0f,  4194304.0f,  4194305.0f,  -4194303.5f, -4194304.0f, -4194305.0f,
-                           4194302.5f,    -4194302.5f, 8388607.5f,  0.5f,        1.5f,        2.5f,        -0.5f,
-                           -0.0f,         0.49999997f, 2147483520.0f, -2147483648.0f, 2147483648.0f, -2147483904.0f};
-    for (float f : edges) check(f);
-    check(std::numeric_limits<float>::quiet_NaN());
-    check(std::numeric_limits<float>::infinity());
-    check(-std::numeric_limits<float>::infinity());
-    // The ties at every magnitude below 2^22: k + 0.5 rounds to the even neighbour.
-    for (int32_t k = -3000; k < 3000; ++k) check(float(k) + 0.5f);
-}

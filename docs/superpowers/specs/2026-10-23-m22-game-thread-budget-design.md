@@ -778,7 +778,7 @@ The chain's code stays on the local branch `claude/wt-r7-code` (97ab3982); main 
 | 7 | `model_walker::walk` (native) | 0.465 | hot path, no change |
 | 8 | `native_draw_group` (native) | 0.426 | hot path, no change |
 | 9 | `0x0014DB70` set_vertex_constants (translated) | 0.409 | **R8 batch 1** |
-| 10 | `math::round_float` | 0.390 | **R8 batch 1** (float magic-number rounding instead of double arithmetic) |
+| 10 | `math::round_float` | 0.390 | R8 batch 1, **reverted**: a float magic-number rounding (no double arithmetic, equal on every 1009th float pattern and the edges) measured 0.340 (-0.05), under the 0.1 bar; `truncate_float` unchanged (0.031 to 0.029) |
 | 11 | `0x00154360` copy_transposed_transform (translated) | 0.363 | **R8 batch 1** (one pointer read, fused transpose) |
 | 12 | `native_draw_walk` (native) | 0.357 | hot path, no change |
 | 13 | `key_search::search` | 0.338 | batch 2 candidate (guest constants hoisted) |
@@ -790,3 +790,25 @@ The chain's code stays on the local branch `claude/wt-r7-code` (97ab3982); main 
 | 19 | `turn<1,2>` | 0.234 | as 2 |
 | 20 | `math::min_float` / `max_float` | 0.208 / 0.192 | **R8 batch 1** (float select instead of integer bit selection, non-MSVC) |
 
+*Batch 1 (session alg-s1, 2026-10-24, Razor's thread table, heavy window 1171-1441; arm p62cpu = p46's base 91233a82 + the commit's game and host_native files; `m22.out/analysis/full-m22-alg-*.md`, `m22.out/frozen-records/p62cpu-FROZEN.txt`).*
+
+| Leg | Game thread ms | translated | decompiled | native | bridge | fps (log, frame 1231) |
+|---|---:|---:|---:|---:|---:|---:|
+| p46cpu | 40.62 | 10.60 | 8.18 | 4.60 | 3.98 | 25.90 |
+| **p62cpu** | **39.97** | 9.73 | 8.39 | 4.57 | 3.99 | 26.27 |
+| p46cpu again | 40.73 | 10.55 | 8.21 | 4.68 | 3.99 | 24.17 |
+
+The pass rule (0.5 ms below both p46 legs, fps not lower) holds: **-0.65 and -0.76 ms**. Per body (ms a frame, mean of the two p46 legs against p62):
+
+| Body | Before | After | Change |
+|---|---:|---:|---:|
+| `0x0014DB70` set_vertex_constants + `0x00154360` copy_transposed_transform + `0x00154250` + `0x001542A0` (translations) | 0.409 + 0.363 + 0.110 + 0.040 = 0.922 | 0.153 body + 0.240 entry bridge + 0.134 copy + 0.029 get_transform = 0.556 | **-0.37** |
+| the XDK call (sink): `run_adapter` 0.895, `Adapter<SetVertexShaderConstant>::call` 0.058, the front's function 0.372 | 1.325 | 0.692 + 0 + 0.351 = 1.043 | **-0.28** |
+| `min_float` / `max_float` (float select, non-MSVC) | 0.209 / 0.191 | 0.128 / 0.121 | -0.08 / -0.07 (kept as one change, -0.15) |
+| `round_float` (float magic-number rounding) | 0.391 | 0.340 | -0.05: **reverted** (under 0.1) |
+
+The XDK sink is the largest part (the registry's lookup and word invoker are gone; the front's own function is unchanged);
+`copy_transposed_transform` is still 0.134 for 315 calls a frame (the `apart` checks and 16 loads and stores through the
+guest base, which a vector transpose would shrink), and the entry bridge of `set_vertex_constants` (0.240) stays until
+its callers are rows. `draw_record` was judged to have no algorithmic form (four virtual calls). Kept: p62 minus the
+round overload (the arm carried it; its -0.05 is inside the margin).
