@@ -26,6 +26,7 @@
 #include "overrides.h"
 #include "page_census.h"
 #include "pose_snapshot.h"
+#include "snapshot_gate.h"
 #include "task/task.h"
 
 namespace native {
@@ -312,12 +313,13 @@ void tail_override(Cpu& c) {
     g.job.cpu = c;
     std::memcpy(g.job.frame, xmem::host<const uint8_t>(c.esp), kFrameBytes);
     g.job.skip_present = load32(game + kSkipPresent);
-    // Spec M19-D8: the draw's view of the update's state, taken now, before the turn's end moves the counters (the original's draw ran
-    // before them): the objects and the poses it reads. (The game object itself is not copied: the draw's lists are rooted in it, so
-    // its address is its identity; see the spec's note on the game object's words.)
+    // Spec M19-D8: the draw's view of the update's state (the objects and the poses it reads) is taken from the live state while the draw
+    // already runs: the job is posted first and the draw waits at the snapshot gate only if it reaches a copied read before the copies are
+    // done. Nothing of the update runs until this tail returns, so the copies see the state the update ended with. (The game object
+    // itself is not copied: the draw's lists are rooted in it, so its address is its identity; see the spec.)
     const uint64_t prep_start = xplat_monotonic_ns();
-    pose_snapshot_post();
-    object_snapshot_post();
+    const bool copies = object_snapshot_installed() || pose_snapshot_installed();
+    if (copies) snapshot_gate_begin();
     end_turn_on_game_thread(c, game);
     if (g.hooks.front_to_draw) g.hooks.front_to_draw();
     // From here to the join the game thread works on the matrix stack's copy, which copy_thread_stack (in the test
@@ -334,6 +336,13 @@ void tail_override(Cpu& c) {
     ++g.counts.jobs;
     g.counts.post_prep_ns += xplat_monotonic_ns() - prep_start;
     xplat_semaphore_post(g.posted);
+    if (copies) {
+        const uint64_t copy_start = xplat_monotonic_ns();
+        pose_snapshot_post();
+        object_snapshot_post();
+        snapshot_gate_end();
+        g.counts.copy_ns += xplat_monotonic_ns() - copy_start;
+    }
     if (g.tick_slot) {
         // Wait for the draw's read of game+0x94 (and everything the tail reads before the hook): the update that follows may write it.
         const uint64_t wait_start = xplat_monotonic_ns();
@@ -554,6 +563,10 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     g.exited = xplat_semaphore_create(0);
     g.gate_sem = xplat_semaphore_create(0);
     g.read_sem = xplat_semaphore_create(0);
+    if (!install_snapshot_gate()) {
+        error = "native draw overlap: no snapshot gate";
+        return false;
+    }
     if (!g.posted || !g.done || !g.started || !g.exited) {
         error = "native draw overlap: no semaphores";
         return false;
@@ -635,6 +648,7 @@ void stop_draw_overlap() {
         xplat_semaphore_post(g.posted);
         wait_for(g.exited);
     }
+    remove_snapshot_gate();
     uninstall_deferred_free();
     game::task::set_run_list_hook(nullptr);
     xkrnl::set_draw_start_routine(0);

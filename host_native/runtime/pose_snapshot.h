@@ -30,12 +30,19 @@ struct PoseSnapshotCounts {
     uint64_t posts = 0, models = 0, refused = 0, bytes = 0, registered = 0;
 };
 PoseSnapshotCounts pose_snapshot_counts();
+// Whether the install made its arena (the copies are on).
+bool pose_snapshot_installed();
 void clear_pose_snapshot();
 
 // True once a post made copies; false otherwise, so the walker's rebase costs one load then.
 extern bool g_pose_snapshot_active;
 extern uint32_t g_pose_low, g_pose_span;   // the copied blocks' span (low, high - low)
 uint32_t pose_snapshot_rebase_copy(uint32_t address);
+uint32_t pose_snapshot_rebase_copy_draw(uint32_t address);   // (without the thread test)
+// On the draw thread, past the snapshot gate: the copy of the address, no thread test (the model walker tests once a walk).
+inline uint32_t pose_snapshot_rebase_draw(uint32_t address) {
+    return g_pose_snapshot_active && address - g_pose_low < g_pose_span ? pose_snapshot_rebase_copy_draw(address) : address;
+}
 // On the draw thread: the copy of the address, when it lies in a copied block; else the address.
 inline uint32_t pose_snapshot_rebase(uint32_t address) {
     // Most addresses lie outside the blocks' span: one subtraction and compare, no call.

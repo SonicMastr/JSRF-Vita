@@ -74,6 +74,8 @@ struct ObjectSnapshotCounts {
 };
 ObjectSnapshotCounts object_snapshot_counts();
 // Forgets everything and puts the slot back (tests, after clear_overrides).
+// Whether the install made its arena (the copies are on).
+bool object_snapshot_installed();
 void clear_object_snapshot();
 
 }  // namespace native

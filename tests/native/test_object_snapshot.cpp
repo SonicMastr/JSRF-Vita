@@ -3,11 +3,15 @@
 #include <doctest/doctest.h>
 #include <game/recomp/runtime.h>
 #include <object_snapshot.h>
+#include <snapshot_gate.h>
 #include <recomp_generated.h>
 #include <xmem/guest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
 
 #include "native_fixture.h"
 
@@ -115,4 +119,25 @@ TEST_CASE("M19-D8: a merge_back object's copy is stored into the live object at 
     CHECK(native::object_snapshot_counts().merged_words == 1);
     CHECK(native::object_snapshot_counts().merge_conflicts == 1);
     native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D8: the snapshot gate holds the draw thread's first read until the game thread has made the copies") {
+    REQUIRE(native::install_snapshot_gate());
+    native::snapshot_gate_wait();   // nothing pending: returns at once
+    native::snapshot_gate_begin();
+    std::atomic<bool> passed{false};
+    std::thread draw([&] {
+        native::snapshot_gate_wait();
+        passed = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK_FALSE(passed.load());   // the copies are not done
+    native::snapshot_gate_end();
+    draw.join();
+    CHECK(passed.load());
+    // The copies finished before the draw looked: no wait.
+    native::snapshot_gate_begin();
+    native::snapshot_gate_end();
+    native::snapshot_gate_wait();
+    native::remove_snapshot_gate();
 }

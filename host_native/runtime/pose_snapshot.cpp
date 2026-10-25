@@ -179,7 +179,8 @@ void pose_snapshot_post() {
     ++g_counts.posts;
     g_regions.clear();
     g_pose_snapshot_active = false;
-    std::vector<std::pair<uint32_t, Model*>> models;
+    static std::vector<std::pair<uint32_t, Model*>> models;   // (scratch: no allocation a post)
+    models.clear();
     std::lock_guard<SpinLock> guard(g_lock);
     {
         for (auto it = g_registry.begin(); it != g_registry.end();) {
@@ -207,17 +208,19 @@ void pose_snapshot_post() {
     for (const auto& model : models) {
         const uint32_t records = model.first;
         Model& m = *model.second;
-        uint32_t key = 0;
-        if (m.layout_known)
-            for (uint32_t i = 0; i < m.bones; ++i)
-                key += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
+        // The layout is checked by the first and last bone's three array pointers (a model reloaded at this address gets other arrays).
+        const auto key_of = [&](uint32_t bones_count) {
+            uint32_t k = 0;
+            for (uint32_t i : {uint32_t(0), bones_count ? bones_count - 1 : uint32_t(0)})
+                k += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
+            return k;
+        };
+        uint32_t key = m.layout_known ? key_of(m.bones) : 0;
         if (!m.layout_known || key != m.key) {
             m.bones = count_bones(m.tree);
             m.layout_ok = m.bones != 0 && readable(records, m.bones * kRecordBytes);
             for (uint32_t k = 0; m.layout_ok && k < 3; ++k) m.layout_ok = array_block(records, m.bones, 4 + 4 * k, m.first[k], m.size[k]);
-            m.key = 0;
-            for (uint32_t i = 0; m.layout_ok && i < m.bones; ++i)
-                m.key += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
+            m.key = m.layout_ok ? key_of(m.bones) : 0;
             m.layout_known = true;
         }
         const uint32_t bones = m.bones;
@@ -252,6 +255,10 @@ void pose_snapshot_post() {
 
 uint32_t pose_snapshot_rebase_copy(uint32_t address) {
     if (xmem::thread_tag() != xmem::kDrawThreadTag) return address;
+    return pose_snapshot_rebase_copy_draw(address);
+}
+
+uint32_t pose_snapshot_rebase_copy_draw(uint32_t address) {
     const Region& last = g_regions[g_last_hit];
     if (address - last.original < last.size) return last.copy + (address - last.original);
     for (size_t i = 0; i < g_regions.size(); ++i) {
@@ -266,6 +273,10 @@ uint32_t pose_snapshot_rebase_copy(uint32_t address) {
 
 PoseSnapshotCounts pose_snapshot_counts() {
     return g_counts;
+}
+
+bool pose_snapshot_installed() {
+    return g_arena != 0;
 }
 
 void clear_pose_snapshot() {

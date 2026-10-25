@@ -5,8 +5,10 @@
 // (they are game code); tests/native/test_model_walker.cpp runs this body with
 // a fake call policy over hand-built graphs.
 #include <game/recomp/cpu.h>
+#include <xmem/thread_tag.h>
 
 #include "pose_snapshot.h"
+#include "snapshot_gate.h"
 
 namespace native::model_walker {
 // Calls supplies owned typed helpers, dynamic handlers and direct recursion.
@@ -30,6 +32,10 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     [[maybe_unused]] const auto store32 = [&mem](uint32_t a, uint32_t v) { mem.store32(a, v); };
     // Spec M19-D8 step 3: on the overlapped draw thread the bone records and their three arrays are read as the update left them
     // (pose_snapshot.h); anywhere else, and with no copy, these return their argument.
+    // On the draw thread the copies may still be being made; one thread-tag read for the whole walk, not one for each address.
+    const bool on_draw = xmem::thread_tag() == xmem::kDrawThreadTag;
+    if (on_draw) snapshot_gate_wait();
+    const auto rebase = [on_draw](uint32_t address) { return on_draw ? pose_snapshot_rebase_draw(address) : address; };
     // (The record is looked up once for each bone: the draw does not change the copy's flags, and the original's repeated loads of the
     // cursor's record read the same value.)
     auto push = [&](uint32_t value) { c.esp-=4; store32(c.esp,value); };
@@ -47,11 +53,11 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
         do {
             // 5E9C7: retain the original loads before any helper; save the scale
             // table in the guest argument slot. Handlers/helpers can alias it.
-            const uint32_t bone_record=pose_snapshot_rebase(load32(c.esi));
+            const uint32_t bone_record=rebase(load32(c.esi));
             c.eax=bone_record;
-            c.ebx=pose_snapshot_rebase(load32(c.eax+4));
-            c.edi=pose_snapshot_rebase(load32(c.eax+8));
-            c.eax=pose_snapshot_rebase(load32(c.eax+12));
+            c.ebx=rebase(load32(c.eax+4));
+            c.edi=rebase(load32(c.eax+8));
+            c.eax=rebase(load32(c.eax+12));
             store32(c.esp+0x3c,c.eax);
             Calls::template direct<0x1BA9C0,0x5E9DB>(c);
             c.ecx=c.ebp+0x14;

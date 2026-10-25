@@ -184,11 +184,11 @@ bool matrix_rows_selected() {
                        static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow));
             const native::OverlapCounts oc = native::overlap_counts();
             log::write(log::Level::Info,
-                       "draw thread: between two jobs %.3f ms (%llu gaps): the join's epilogue %.3f ms (merge %.3f), the post's preparation %.3f ms, the wait for the draw's first read %.3f ms (%llu timeouts)",
+                       "draw thread: between two jobs %.3f ms (%llu gaps): the join's epilogue %.3f ms (merge %.3f), the post's preparation %.3f ms, the wait for the draw's first read %.3f ms (%llu timeouts), the copies made beside the draw %.3f ms",
                        oc.gaps ? double(oc.gap_ns) / 1e6 / double(oc.gaps) : 0.0, static_cast<unsigned long long>(oc.gaps),
                        oc.jobs ? double(oc.epilogue_ns) / 1e6 / double(oc.jobs) : 0.0, oc.jobs ? double(oc.merge_ns) / 1e6 / double(oc.jobs) : 0.0,
                        oc.jobs ? double(oc.post_prep_ns) / 1e6 / double(oc.jobs) : 0.0, oc.jobs ? double(oc.read_wait_ns) / 1e6 / double(oc.jobs) : 0.0,
-                       static_cast<unsigned long long>(oc.read_timeouts));
+                       static_cast<unsigned long long>(oc.read_timeouts), oc.jobs ? double(oc.copy_ns) / 1e6 / double(oc.jobs) : 0.0);
             std::string by_class;
             for (size_t i = 0; i < std::size(native::kSnapshotClasses); ++i)
                 by_class += (i ? ", " : "") + std::to_string(snap.posts ? double(snap.copied_by_class[i]) / double(snap.posts) : 0.0).substr(0, 4);

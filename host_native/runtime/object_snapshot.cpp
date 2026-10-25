@@ -19,6 +19,7 @@
 
 #include "guest_readable.h"
 #include "overrides.h"
+#include "snapshot_gate.h"
 #include "spin_lock.h"
 
 namespace native {
@@ -82,7 +83,10 @@ void destructor_wrapper(Cpu& c) {
 }
 template <size_t I>
 void draw_wrapper(Cpu& c) {
-    if (xmem::thread_tag() == xmem::kDrawThreadTag) c.ecx = object_snapshot_copy_of(c.ecx);
+    if (xmem::thread_tag() == xmem::kDrawThreadTag) {
+        snapshot_gate_wait();   // the post's copies may still be being made (snapshot_gate.h)
+        c.ecx = object_snapshot_copy_of(c.ecx);
+    }
     g_draws[I](c);
 }
 template <size_t... I>
@@ -255,6 +259,10 @@ bool object_snapshot_is_draw(uint32_t draw) {
 
 ObjectSnapshotCounts object_snapshot_counts() {
     return g_counts;
+}
+
+bool object_snapshot_installed() {
+    return g_arena != 0;
 }
 
 void clear_object_snapshot() {
