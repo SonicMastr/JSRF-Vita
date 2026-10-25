@@ -56,7 +56,8 @@ class ThreadCensusTests(unittest.TestCase):
         self.assertEqual(owner_of("xd3d8::detail::plan_draw(xd3d8::detail::Device&)", rules), "game/front")
         self.assertEqual(owner_of("xd3d8::detail::PacketRing::release()", rules), "recorder")
         self.assertEqual(owner_of("xd3d8::detail::PacketRing::commit()", rules), "game/front")
-        self.assertEqual(owner_of("rhi::copy_run(unsigned char*, unsigned char const*, unsigned int)", rules), "recorder")
+        # rhi::copy_run is the renderer's (draw_vita.cpp's slot copies); the back's arena writes are memcpy (thread_rules.csv).
+        self.assertEqual(owner_of("rhi::copy_run(unsigned char*, unsigned char const*, unsigned int)", rules), "render")
         self.assertEqual(owner_of("rhi::gxm::m17::StateShadow::diff()", rules), "render")
         self.assertEqual(owner_of("rhi::ArenaRange xd3d8::detail::(anonymous namespace)::write_indices<X>(int)", rules),
                          "recorder")
