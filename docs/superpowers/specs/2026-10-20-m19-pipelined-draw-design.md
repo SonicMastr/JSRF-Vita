@@ -792,3 +792,19 @@ of the turn's end. Not built.
 scenes as `off` with no torn geometry or missing object; they differ in the camera's phase (the paced frame number does not name one game time in
 overlap: overlap against overlap differs by up to 94% of the pixels at frame 1430, where one run is a scene fade ahead of the other). The bars and
 white strips at frame 1200 are the game's wipe-in of the logo and appear in `off` as well.
+
+#### M19-D8 checkpoint 1b: the tail sized for `--catch-up 2` (2026-10-25; from p52's Vita census, no build)
+
+- **Where the tail's time is.** p52cpu's census (session d7-s21, overlap, heavy window 1171-1441, full symbol list): the draw thread is
+  scheduled 28.97 ms a frame, 4.84 of it waiting, so about 24 ms run. The emitter draw functions' own time on it is **0.14 ms** in all
+  (`0x64E30` 0.043, `0x649D0` 0.037, `0x61C10` 0.025, `0x63BA0` 0.020, `0x5FF50` 0.011; the other emitter helpers do not reach the table):
+  the tail is not the emitters' code but the D3D front's work for the draws they and the later passes issue (`plan_draw` 2.4 ms,
+  the snapshot compare, the index-range scan, the packet ring: the "game/front" owner is the draw thread's largest), which the census
+  cannot split by pass.
+- **The tail from the PC split.** The same job on the PC splits 9.19 ms before the gate and 7.40 after it (45% of the job): on the Vita's
+  24 running ms that is **about 11 ms (13 ms of the 29 scheduled)** for the emitters, the passes after them (0x2000, 0x20000) and Present.
+- **Frame estimates.** Catch-up 1: the update (13 ms) ends before the gate (about 13-16 ms of draw work precede it), so the frame is
+  max(13, 16) + 13 = **29 ms**, p52's. Catch-up 2 (two updates, about 26 ms, in a frame): max(26, 16) + 11 to 13 = **37-39 ms**, **about 26 fps**,
+  against the 33.3 ms of 30 fps; the tail must be about 7 ms or less for the gate to pace at 30 under catch-up 2, and it is about twice that.
+  The device session confirms or refutes it; if it is right, the emitters need the design that removes the serialized tail (the
+  emitters owned by the draw thread's tail), D8's next step.
