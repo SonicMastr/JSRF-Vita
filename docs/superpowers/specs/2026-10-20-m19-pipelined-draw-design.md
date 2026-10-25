@@ -674,3 +674,47 @@ they are not:
 Not in D8: the view's page pool and its variants for 444 functions (parked on `claude/d7-shadow-view`; the trap, the
 read audit and the word census stay as tools), and any store hook on the native build (DirectMemory stays hook-free,
 spec M16-D9).
+
+### M19-D8 step 1: the shared words enumerated, and what the enumeration and two measurements say about the design (2026-10-25)
+
+Method (`--overlap-page-census` with the new second pass, `JSRF_CENSUS_WATCH=<word list>`: for each listed word, every translated
+function that stored or loaded it, by role; PC, `fast_route213` frames 1171-1441 and `dogenzaka_stage` frames 24300-24600; the first pass
+reproduces the note's 2,499 snapshot, 1,084 scratch, 666 reverse and 234 mixed words). Distinct shared words outside the two stacks:
+**fast_route213 4,237 in 396 writer/reader signatures; dogenzaka_stage 3,582 in 143**. Overlap mode (joins in place, the native bodies
+invisible): **1,519 words in 194 signatures**, the residue that really runs concurrently and that D8's gate counts. By structure:
+
+| Structure (heap addresses move with the scene and the host layout) | fast (serial census) | Dogenzaka | overlap residue | Writers (update) | Readers (draw) | Treatment |
+|---|---:|---:|---:|---|---|---|
+| Emitter and particle pool (0x08010000 in the note, 0x0810xxxx here, 0x07E4xxxx at Dogenzaka) | 1,337 | 110 | 1,068 (snapshot 946) | 0x62520, 0x62F50, 0x160830, 0x14870, rep_stos | 0x649D0, 0x63BA0, 0x60BD0, 0x64E30, 0x619D0, 0x613F0, 0x61F10 | copy at the post + range-checked variants of the 7 readers; the pool is found through the emitter manager |
+| Billboard group records | 911 | 2,285 | not visible (native bodies) | 0xC2420, 0xC2480, 0xC2630, 0xC2700, 0xC3800, 0xC3410 | 0xC29C0, 0xC3A60 (writes +0x30, +0x48, +0x4C), 0x14C4C0, 0x1BAAA0 | the one-tick lag for the draw's results (466 reverse words); the update's positions: copy by the group's own walk |
+| Object poses and attachments (model walker) | 453 | 164 | 80 | 0x5DAB0, 0x5E480, 0x5D9C0, 0x15480, 0x15D90, 0x1BAB20 | 0x5D3B0, 0x5E9B0, 0x15BA0, 0x1BAAE0, 0x1BADB0 | pose table filled at the post by the run-list walk |
+| Animated object records | 416 | 520 | 64 | 0xAD7C0, 0xAD4B0 | 0xAD040, 0xAD340, 0x1BAC50 | copy at the post (a contiguous object array) |
+| MMATRIX output buffer 0x00231D40-0x002322E0 and the transform scratch | 985 (976 scratch) | 345 | 104 (all reverse: draw 0x14370 writes, the update's gather 0x163D0 reads) | 0x1BABA0, 0x1BA950 | 0x14370, 0x14C300, 0x14C4C0, rep_movs | the 19 scratch users already join (8 joins in 24 s); the gather 0x163D0 is the one reader that does not |
+| Task sort and run list links | 24 | 18 | 23 (mixed) | 0xBD8D0, 0xBDE30 | 0xBDFD0, 0xBDBA0, 0x12A20 | the run-list hook joins |
+| Stage and material words | 42 | 18 | 41 | 0xB6760, 0x6A970 | 0xB5EB0, 0x81860, 0x6C640 | one word each; copy or lag |
+| other | 69 | 122 | 54 | | | named one by one in the full list (kept outside the repository with the addresses) |
+
+Three measurements decide how much of D8's first design can stand:
+
+- **Joining the update's writers does not work.** Making the 13 hottest snapshot writers join the draw like the scratch users (a temporary
+  option, not kept) cut the turn joins from 1,410 to 1,091 and put 341 joins at the writers, 5.2 s of waiting against the 22.7 s the
+  turn joins had spent: the update waits as long in all. The join began **0.08 ms after the post**: the update's first act every tick
+  is to pose the objects, so any join at a snapshot writer is a join at the start of the update, which is the serial schedule.
+- **The readers are pointer-rich, not table readers.** `0x649D0` (decompiled in Ghidra) walks the emitter manager's pointer arrays
+  (+0x80, +0x14D4), reads fields of each object through them, and calls seven helpers and the matrix rows with values from them. A
+  copy of the pool at the post is read exactly only by code that reads the copy: the seven emitter readers need table-aware
+  variants (D7's emitter), and each of the other structures needs its readers named and reached the same way (about 30 functions
+  with the callees that take their pointers), which is D7's variant list in smaller pieces.
+- **The shared sets are scene-dependent.** The emitter pool is at three addresses in three scenes and the billboard words are 911 in the
+  title flyover and 2,285 at Dogenzaka (reverse and snapshot+mixed words that are one structure's write by the draw and read by the
+  update). A fixed table of ranges does not exist; each copy needs its structure found at each post (through the manager, the
+  run list or the group's own list).
+
+What stands: the scratch class is handled by the joins that exist (plus the gather 0x163D0, which reads the draw's buffer and must be
+added to the users or given its own); the task links by the run-list hook; the true dependencies by the lag. What does not: the snapshot
+class (about 1,240 words in overlap mode, 65% of them the emitter pool) is not reduced to zero by joins, and by copies it needs the
+readers' variants. The two ways forward that the numbers leave: (1) the emitter pool's seven readers and the pose and object-array
+readers as D7-style variants over a **table that maps only those structures' pages** (a few dozen pages, found at the post), with the
+callee chain diverted through a prologue on the draw thread, which is smaller than D7's list but is still hand work per structure; or
+(2) accept a bounded tearing (the emitter pool, poses and object records read a tick newer or torn, as MH3's are) and ship the join-based
+overlap with the gather fixed. D8's gate (point 5) is not met by this step; nothing past step 1 is built.
