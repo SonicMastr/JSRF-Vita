@@ -60,6 +60,9 @@ int g_started = 0, g_to_draw = 0, g_to_game = 0;
 // Spec M19-D8 checkpoint 1b: a tail that reaches the emitter gate (what the walk does before the first emitter's draw).
 bool g_call_gate = false;
 std::atomic<int> g_before_gate{0}, g_after_gate{0};
+bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M19-D5)
+std::atomic<bool> g_hold{false};   // the tail waits here, before the gate, until it is cleared (a job still in part 1)
+uint64_t g_budget_ns = 0;          // OverlapHooks::frame_budget_ns
 
 // The tail: records, PUSH EDI as 0x00013B32 does, then reaches the Present decision through its slot.
 void tail_probe(Cpu& c) {
@@ -68,6 +71,7 @@ void tail_probe(Cpu& c) {
     g_seen.tail_esi = c.esi;
     g_seen.tail_edi = c.edi;
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
+    while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (g_call_gate) {
         g_before_gate.store(1);
         native::draw_part2_gate();
@@ -142,6 +146,10 @@ struct OverlapFixture : NativeFixture {
         hooks.draw_thread_started = [] { ++g_started; };
         hooks.front_to_draw = [] { ++g_to_draw; };
         hooks.front_to_game = [] { ++g_to_game; };
+        hooks.skip_draw_asked = [] { return g_skip_asked; };
+        hooks.frame_budget_ns = g_budget_ns;
+        g_skip_asked = false;
+        g_hold = false;
         g_seen = Seen{};
         g_started = g_to_draw = g_to_game = 0;
         std::string error;
@@ -303,4 +311,148 @@ TEST_CASE("M19-D8: the draw thread stops at the emitter gate until the game thre
     CHECK(native::overlap_counts().part2_gates == 2);
     CHECK(native::overlap_counts().part2_waits <= 2);
     g_call_gate = false;
+}
+
+TEST_CASE("M19-D5: a tick catch-up leaves unpresented, with a job open, is not drawn: no join, no post, the turn still ends") {
+    OverlapFixture f;
+    store32(f.game + 0x87E0, 5);
+    store32(f.game + 0x87E4, 9);
+    g_hold = true;   // the job is still in part 1 when the next tick ends
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);   // tick 1: nothing open, so it is posted whatever the policy says
+    g_skip_asked = true;
+    CHECK(native::overlap_counts().jobs == 1);
+    const uint32_t before_esp = c.esp;
+    push(c, 0x00013F9E);
+    push(c, 0xB0B0B0B0);
+    push(c, 0xEEEEEEEE);
+    push(c, 0x5E5E5E5E);
+    c.esi = f.game;
+    store32(f.game + 0x74, 1);   // the policy set the skip-Present flag
+    slot_of(kTail)(c);   // tick 2: the job is open and the budget allows it
+    CHECK(c.esp == before_esp);
+    CHECK(c.esi == 0x5E5E5E5E);
+    CHECK(c.ebx == 0xB0B0B0B0);
+    CHECK(load32(f.game + 0x87E0) == 7);   // incremented for both ticks
+    CHECK(load32(f.game + 0x87E4) == 11);
+    CHECK(c.ecx == 7);
+    CHECK(c.eax == 11);
+    native::OverlapCounts counts = native::overlap_counts();
+    CHECK(counts.jobs == 1);
+    CHECK(counts.skipped_draws == 1);
+    CHECK(counts.joins[size_t(native::JoinReason::Turn)] == 0);
+    CHECK(g_to_draw == 1);   // the front stayed the draw thread's
+    CHECK(g_to_game == 0);
+    // A state call of the skipped tick is kept with the open job's and made at the join.
+    push(c, 0x44);
+    push(c, 0x0004ABCD);
+    slot_of(kStateCall)(c);
+    CHECK(g_state_calls.empty());
+    g_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);
+    REQUIRE(g_state_calls.size() == 1);
+    CHECK(g_seen.presents == 1);   // the posted tick's Present only
+}
+
+TEST_CASE("M19-D5: without the policy's ask, or with no job open, or in pacing mode 1, the tail joins and posts as before") {
+    OverlapFixture f;
+    Cpu& c = f.at_tail();
+    g_skip_asked = true;
+    slot_of(kTail)(c);   // no job open: posted
+    CHECK(native::overlap_counts().jobs == 1);
+    CHECK(native::overlap_counts().skipped_draws == 0);
+    g_skip_asked = false;
+    f.at_tail();
+    slot_of(kTail)(c);   // a job open but no ask: joined, then posted
+    CHECK(native::overlap_counts().jobs == 2);
+    CHECK(native::overlap_counts().skipped_draws == 0);
+    CHECK(native::overlap_counts().joins[size_t(native::JoinReason::Turn)] == 1);
+    g_skip_asked = true;
+    store32(f.game + 0x94, 1);
+    f.at_tail();
+    slot_of(kTail)(c);   // pacing mode 1: joined, run inline
+    CHECK(native::overlap_counts().skipped_draws == 0);
+    CHECK(native::overlap_counts().inline_tails == 1);
+    CHECK(native::overlap_counts().joins[size_t(native::JoinReason::Turn)] == 2);
+}
+
+TEST_CASE("M19-D8: a skipped tick is a tick boundary: a draw parked at its gate is released and joined there, the tick still skipped") {
+    OverlapFixture f;
+    g_call_gate = true;
+    g_before_gate = 0;
+    g_after_gate = 0;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    for (int i = 0; i < 400 && g_before_gate.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(g_before_gate.load() == 1);
+    for (int i = 0; i < 400 && native::overlap_counts().part2_gates == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));   // parked: the gate state is 1 once it waits
+    CHECK(g_after_gate.load() == 0);
+    g_skip_asked = true;
+    f.at_tail();
+    slot_of(kTail)(c);   // the skipped tick's tail
+    CHECK(g_after_gate.load() == 1);   // released, and the job ran to its end before the tail returned
+    CHECK(g_seen.presents == 1);
+    CHECK(g_to_game == 1);
+    native::OverlapCounts counts = native::overlap_counts();
+    CHECK(counts.skipped_draws == 1);
+    CHECK(counts.jobs == 1);
+    CHECK(counts.joins[size_t(native::JoinReason::Boundary)] == 1);
+    // The job is closed, so the next asked tick posts its own draw.
+    f.at_tail();
+    slot_of(kTail)(c);
+    CHECK(native::overlap_counts().jobs == 2);
+    native::join_draw_job(native::JoinReason::Turn);
+    g_call_gate = false;
+}
+
+TEST_CASE("M19-D8: adaptive ticks: a tick the policy asks to skip that does not fit the frame joins and posts") {
+    g_budget_ns = 1;   // nothing fits in 1 ns
+    {
+        OverlapFixture f;
+        g_hold = true;
+        Cpu& c = f.at_tail();
+        slot_of(kTail)(c);
+        g_skip_asked = true;
+        g_hold = false;
+        f.at_tail();
+        slot_of(kTail)(c);
+        const native::OverlapCounts counts = native::overlap_counts();
+        CHECK(counts.skipped_draws == 0);
+        CHECK(counts.not_fitting == 1);
+        CHECK(counts.jobs == 2);
+        CHECK(counts.joins[size_t(native::JoinReason::Turn)] == 1);
+        native::join_draw_job(native::JoinReason::Turn);
+    }
+    g_budget_ns = 0;
+}
+
+TEST_CASE("M19-D8: adaptive ticks: after a job longer than the frame budget, a tick the policy asks to skip joins and posts") {
+    g_budget_ns = 10'000'000;   // 10 ms
+    {
+        OverlapFixture f;
+        g_hold = true;
+        Cpu& c = f.at_tail();
+        slot_of(kTail)(c);   // job 1, which takes 30 ms
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        g_hold = false;
+        native::join_draw_job(native::JoinReason::Turn);
+        g_hold = true;
+        f.at_tail();
+        slot_of(kTail)(c);   // job 2 posted: open
+        g_skip_asked = true;
+        f.at_tail();
+        std::thread release([] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            g_hold = false;
+        });
+        slot_of(kTail)(c);   // asked, open, a tick would fit the budget, but the last job was too long: it joins job 2, which is released
+        release.join();
+        const native::OverlapCounts counts = native::overlap_counts();
+        CHECK(counts.skipped_draws == 0);
+        CHECK(counts.not_fitting == 1);
+        CHECK(counts.jobs == 3);
+        native::join_draw_job(native::JoinReason::Turn);
+    }
+    g_budget_ns = 0;
 }

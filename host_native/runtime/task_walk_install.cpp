@@ -1,4 +1,5 @@
 #include "task_walk_install.h"
+#include "object_snapshot.h"
 
 #include "overrides.h"
 #include "task_walk.h"
@@ -106,6 +107,8 @@ struct Calls {
         const uint32_t target = game::recomp::load32(cell);
         // Before an emitter draw: the update must be idle before any emitter is drawn (spec M19-D8 checkpoint 1b).
         if (target == kEmitterDraw && g_gate_hook) g_gate_hook();   // the hook is the overlap's (draw thread only) or the serial census's
+        // Spec M19-D8: the animated objects' draw method reads the copy the post made, not the object the update is writing.
+        if (xmem::thread_tag() == xmem::kDrawThreadTag && object_snapshot_is_draw(target)) c.ecx = object_snapshot_copy_of(c.ecx);
         push_return(c, ret);
         game::recomp::call_indirect_at_site(c, target);
     }

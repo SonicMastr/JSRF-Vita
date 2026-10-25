@@ -18,6 +18,8 @@
 #include <billboard_group_install.h>
 #include <draw_overlap.h>
 #include <page_census.h>
+#include <object_snapshot.h>
+#include <pose_snapshot.h>
 #include <draw_thread.h>
 #include <overrides.h>
 #include <scratch_lock.h>
@@ -152,10 +154,12 @@ bool matrix_rows_selected() {
             const auto ms = [&c](native::JoinReason r) { return double(c.waited_ns[size_t(r)]) / 1e6; };
             using R = native::JoinReason;
             log::write(log::Level::Info,
-                       "draw thread: overlap, %llu jobs, %llu inline; joins: turn %llu (%.1f ms), delete %llu (%.1f ms), "
+                       "draw thread: overlap, %llu jobs, %llu skipped, %llu inline; joins: turn %llu (%.1f ms), delete %llu (%.1f ms), "
                        "run list %llu (%.1f ms), d3d %llu (%.1f ms), scratch %llu (%.1f ms); a scratch join began %.2f ms after its post; "
-                       "%llu deferred frees, %llu deferred calls; emitter gate: %llu jobs, %llu waited %.1f ms; before it %.2f ms a job, after it %.2f ms",
-                       static_cast<unsigned long long>(c.jobs), static_cast<unsigned long long>(c.inline_tails),
+                       "%llu deferred frees, %llu deferred calls; emitter gate: %llu jobs, %llu waited %.1f ms; before it %.2f ms a job, after it %.2f ms; "
+                       "ticks: %llu, %.2f a job, %llu asked to skip but did not fit the frame; boundary joins %llu (%.1f ms)",
+                       static_cast<unsigned long long>(c.jobs), static_cast<unsigned long long>(c.skipped_draws),
+                       static_cast<unsigned long long>(c.inline_tails),
                        joins(R::Turn), ms(R::Turn), joins(R::Delete), ms(R::Delete), joins(R::RunList),
                        ms(R::RunList), joins(R::Direct3D), ms(R::Direct3D), joins(R::Scratch), ms(R::Scratch),
                        c.joins[size_t(R::Scratch)] ? double(c.since_post_ns[size_t(R::Scratch)]) / 1e6 / double(c.joins[size_t(R::Scratch)]) : 0.0,
@@ -163,7 +167,25 @@ bool matrix_rows_selected() {
                        static_cast<unsigned long long>(c.deferred_calls), static_cast<unsigned long long>(c.part2_gates),
                        static_cast<unsigned long long>(c.part2_waits), double(c.part2_wait_ns) / 1e6,
                        c.part2_gates ? double(c.part1_ns) / 1e6 / double(c.part2_gates) : 0.0,
-                       c.part2_gates ? double(c.part2_ns) / 1e6 / double(c.part2_gates) : 0.0);
+                       c.part2_gates ? double(c.part2_ns) / 1e6 / double(c.part2_gates) : 0.0,
+                       static_cast<unsigned long long>(c.ticks), c.jobs ? double(c.ticks) / double(c.jobs) : 0.0,
+                       static_cast<unsigned long long>(c.not_fitting), joins(R::Boundary), ms(R::Boundary));
+        }
+        if (g_overlap_on) {
+            const native::PoseSnapshotCounts pose = native::pose_snapshot_counts();
+            log::write(log::Level::Info, "draw thread: pose copies: %llu posts, %.1f models and %.0f bytes copied a post, %llu registered at the last, %llu refused",
+                       static_cast<unsigned long long>(pose.posts), pose.posts ? double(pose.models) / double(pose.posts) : 0.0,
+                       pose.posts ? double(pose.bytes) / double(pose.posts) : 0.0, static_cast<unsigned long long>(pose.registered),
+                       static_cast<unsigned long long>(pose.refused));
+            const native::ObjectSnapshotCounts snap = native::object_snapshot_counts();
+            log::write(log::Level::Info, "draw thread: object copies: %llu posts, %.1f objects and %.0f bytes copied a post, %llu registered at the last, %llu past the arena",
+                       static_cast<unsigned long long>(snap.posts), snap.posts ? double(snap.copied) / double(snap.posts) : 0.0,
+                       snap.posts ? double(snap.bytes) / double(snap.posts) : 0.0,
+                       static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow));
+            std::string by_class;
+            for (size_t i = 0; i < std::size(native::kSnapshotClasses); ++i)
+                by_class += (i ? ", " : "") + std::to_string(snap.posts ? double(snap.copied_by_class[i]) / double(snap.posts) : 0.0).substr(0, 4);
+            log::write(log::Level::Info, "draw thread: object copies a post by class (vtable order of kSnapshotClasses): %s", by_class.c_str());
         }
         uintptr_t low = 0, high = 0;
         size_t committed = 0;
@@ -664,6 +686,7 @@ int boot(const Options& o) {
 
     // The XDK policy and the game patches, as overrides of the translation.
     bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s
+    bool overlap_decides = false;  // --overlap-skip-draw: the overlap's tail runs the catch-up policy (draw_tick.h)
     XdkCounts xdk_counts;
     std::vector<native::GuestServiceRow> xdk_direct;
     if (!override_xdk(syms, xdk_counts, xdk_direct, err)) return fail(err + " (" + cert + ")");
@@ -687,6 +710,7 @@ int boot(const Options& o) {
         const pacing::DrawTickConfig draw_tick = pacing::draw_tick_config(o);
         pacing::install_draw_tick(draw_tick, game_patches);
         draw_tick_hook = draw_tick.active();
+        overlap_decides = draw_tick.overlap_decides;
         if (!override_game_patches(syms, game_patches, err))
             return fail("lockstep: " + err + " (" + cert + ")");
     }
@@ -819,7 +843,14 @@ int boot(const Options& o) {
         if (!matrix_rows_selected())
             return fail("--draw-thread overlap needs every matrix row: the draw thread's matrix stack is theirs (" +
                         cert + ")");
-        const native::OverlapHooks hooks{&overlap_draw_started, &overlap_front_to_draw, &overlap_front_to_game};
+        const native::OverlapHooks hooks{&overlap_draw_started, &overlap_front_to_draw, &overlap_front_to_game,
+                                         overlap_decides ? &pacing::draw_tick_overlap_decision
+                                                                         : nullptr,
+                                         // Spec M19-D8, adaptive ticks: two vblank periods (30 fps) are the frame the ticks share.
+                                         overlap_decides ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : 0};
+        if (!model_walker_on)
+            return fail("--draw-thread overlap needs the native model walker: it reads the poses' copies (" + cert + ")");
+        if (!native::install_pose_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8 step 3: the poses' copies
         if (!native::install_draw_overlap(native::OverlapAddresses{}, hooks, err)) return fail(err + " (" + cert + ")");
         if (!native::install_scratch_hook(native::kScratchUsers, std::size(native::kScratchUsers),
                                           &overlap_join_for_scratch, err))
@@ -830,9 +861,14 @@ int boot(const Options& o) {
         if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
         native::set_task_delete_hook(&overlap_join_for_delete);
         native::set_draw_gate_hook(&native::draw_part2_gate);   // spec M19-D8 checkpoint 1b
+        if (!native::install_object_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8: the animated objects' copies
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;
         native::page_census_activate_hooks();
+        if (o.overlap_skip_draw)
+            log::write(log::Level::Info, draw_tick_hook
+                           ? "draw thread: overlap skips the draw of a tick catch-up leaves unpresented while the draw runs (spec M19-D5)"
+                           : "draw thread: --overlap-skip-draw on has no effect without --catch-up above 1");
         log::write(log::Level::Info, "draw thread: overlap over 0x00013B24 (the turn's tail), with 0x00013F1C and "
                                      "0x00013F5C; the five late walks, the run lists, 19 scratch users and D3D entries join it");
     }

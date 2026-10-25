@@ -1,0 +1,76 @@
+#pragma once
+// Spec M19-D8 step 2: the animated task objects (class vtable 0x001CD6E8, 0x21C bytes, constructed by 0x000AD4B0) that the
+// update writes (0x000AD7C0) while the overlapped draw thread reads them (its draw method 0x000AD040, the +0xC call of the
+// walk, which reads `this` and stores nothing the update reads). The census's 64 words of them are the structure's snapshot
+// class: the draw has to see each object as it stood when the update ended, so the game thread copies every live object at the
+// post and the walk hands the draw method the copy as `this`.
+//
+// The objects are found without walking the run list (about 12,400 tasks a tick in the stage): the constructor's slot is wrapped to
+// register its `this` (before the constructor runs) and the destructor's to forget it; the post still checks that the object's
+// memory is committed and its vtable is the class's, so an object freed without its destructor (a stage unload) is dropped too), on any thread but the draw thread. An address the allocator hands out again is registered again and found once.
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace native {
+
+// The classes copied (spec M19-D8 step 2). `size` is the _malloc of its creation (Ghidra); `draw` is the walk's +0xC call.
+struct SnapshotClass {
+    uint32_t vtable, size, constructor, destructor, draw;
+    // An object that keeps its records in a second allocation (the draw reads them): the pointer's offset, the offset of the
+    // record count and the record size. The post copies count * element bytes too, and points the object's copy at that copy.
+    uint32_t array_pointer = 0, array_count = 0, array_element = 0;
+    // The draw stores into the object (a state it keeps for the next frame's update): the copy is merged back at the join (below).
+    bool merge_back = false;
+};
+// The animated task objects (0x000B4150: _malloc(0x21C); 0x000AD7C0 writes, 0x000AD040 reads) and the two character task objects
+// (0x000A6980: _malloc(0x1178); the update's 0x00084E80 and its callees write, the draw method 0x00082770 and 0x00081860 read).
+constexpr SnapshotClass kSnapshotClasses[] = {
+    {0x001CD6E8, 0x21C, 0x000AD4B0, 0x000ACFB0, 0x000AD040},
+    {0x001CCFF8, 0x1178, 0x00084200, 0x0007E830, 0x00082770},
+    // The census's other snapshot words (spec M19-D8 step 3): the characters' two 0x1E9C children (constructed by 0x000963E0 and
+    // 0x000969E0 from the character's constructor; draws 0x00096560, 0x00096B60), the 0x4C map-object class that 0x000BA290
+    // creates for its case 5 (constructor 0x000B4FD0, destructor 0x000B5CC0, draw 0x000B5EB0) and the 0xD0 stage-sequence
+    // class (0x0007B8D0 creates it with 0x0007B850; destructor 0x0007AF80, draw 0x0007B750). Each class's destructor is the
+    // function that stores its vtable a second time; vtable + 0xC is the draw (the walk's +0xC call).
+    {0x001CD320, 0x1E9C, 0x000963E0, 0x000964B0, 0x00096560},
+    {0x001CD3A0, 0x1E9C, 0x000969E0, 0x00096AB0, 0x00096B60},
+    {0x001C4D10, 0xC4, 0x00024670, 0x000243F0, 0x00024400},   // 0x00012AE0's _malloc(0xC4); the census's 0x04E4831C (60 of 212 jobs)
+    {0x001CD910, 0x4C, 0x000B4FD0, 0x000B5CC0, 0x000B5EB0, 0x44, 0x48, 0x248},   // 0x000B4FD0: [this+0x44] = _malloc(count * 0x248)
+    {0x001CCE70, 0xD0, 0x0007B850, 0x0007AF80, 0x0007B750},
+    // The classes whose draw stores into the object (see kMergeClasses' note below): copied, and merged back at the join.
+    {0x001CDAE0, 0x1A0, 0x000BD8D0, 0x000BDAE0, 0x000BDFD0, 0, 0, 0, true},
+    {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
+    {0x001CD730, 0x1D4, 0x000ADE90, 0x000AE220, 0x000AE560, 0, 0, 0, true},
+    {0x001CD838, 0x4C, 0x000B0A20, 0x000B1130, 0x000B2D20, 0, 0, 0, true},
+};
+// The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
+// +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
+// functions that store the vtable (the census's mixed and reverse signatures).
+constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
+
+// Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot
+// there. The tests pass classes of their own, with fixture slots.
+bool install_object_snapshot(std::string& error, const SnapshotClass* classes = kSnapshotClasses,
+                             size_t count = sizeof kSnapshotClasses / sizeof kSnapshotClasses[0]);
+// On the game thread with the draw idle (the post): copies the live registered objects into the snapshot, forgets the dead.
+void object_snapshot_post();
+// On the draw thread, for the draw method's call: the copy of `object` taken at the last post, or `object` itself.
+uint32_t object_snapshot_copy_of(uint32_t object);
+// Whether `draw` is the draw method of a class copied (the walk's call target).
+bool object_snapshot_is_draw(uint32_t draw);
+// On the game thread at the join, the draw idle: for each merge_back class object, a word the draw changed in
+// its copy (copy != the copy as made) is stored into the live object when the live word is still the one the copy was made from,
+// so the update's own later store wins. Then the copies are forgotten.
+void object_snapshot_merge();
+// Registered objects, copied by the last post, and live ones past kAnimatedMax (read live).
+struct ObjectSnapshotCounts {
+    uint64_t posts = 0, copied = 0, overflow = 0, registered = 0, bytes = 0;
+    uint64_t merged_words = 0, merge_conflicts = 0;   // the merge's stores, and the words both threads stored
+    uint64_t copied_by_class[16] = {};   // by index in the class list, summed over the posts
+};
+ObjectSnapshotCounts object_snapshot_counts();
+// Forgets everything and puts the slot back (tests, after clear_overrides).
+void clear_object_snapshot();
+
+}  // namespace native

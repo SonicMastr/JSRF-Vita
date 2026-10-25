@@ -239,3 +239,36 @@ TEST_CASE("M18-D1: draw_tick_config takes --game-phase-timers in normal mode onl
     CHECK(host::pacing::draw_tick_config(o).phase_tick == nullptr);
     CHECK_FALSE(host::pacing::draw_tick_config(o).active());
 }
+
+TEST_CASE("M19-D5: with overlap_decides the tail's decision runs the policy and counts, and the hook does neither") {
+    DrawTickConfig config;
+    config.catch_up_ticks = 3;
+    config.overlap_decides = true;
+    host::pacing::set_draw_tick(fake_services(), config);
+    reset_game(10, 0);
+    g_clock_ns = 5'000 * kMs;
+    CHECK_FALSE(host::pacing::draw_tick_overlap_decision());   // the first tick anchors the policy
+    g_clock_ns += 40 * kMs;                                    // 23 ms behind the fixed rate
+    CHECK(host::pacing::draw_tick_overlap_decision());
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);  // no game flag: a tick drawn anyway is presented
+    CHECK(host::pacing::draw_tick_count() == 2);
+    // The hook (on the draw thread, inside a posted tail) neither asks the policy nor counts the tick again.
+    host::pacing::draw_tick_point();
+    CHECK(game_dword(host::pacing::kSkipPresentOffset) == 0);
+    CHECK(host::pacing::draw_tick_count() == 2);
+    // The game's own unpresented tick is never answered with a skip.
+    game_dword(host::pacing::kSkipPresentOffset) = 1;
+    g_clock_ns += 40 * kMs;
+    CHECK_FALSE(host::pacing::draw_tick_overlap_decision());
+    // Without the option the decision is inert.
+    host::pacing::set_draw_tick(fake_services(), DrawTickConfig{});
+    CHECK_FALSE(host::pacing::draw_tick_overlap_decision());
+    // draw_tick_config sets it from --overlap-skip-draw with --draw-thread overlap and --catch-up above 1.
+    host::Options o;
+    o.draw_thread = host::DrawThread::Overlap;
+    o.overlap_skip_draw = true;
+    o.catch_up_ticks = 2;
+    CHECK(host::pacing::draw_tick_config(o).overlap_decides);
+    o.catch_up_ticks = 1;
+    CHECK_FALSE(host::pacing::draw_tick_config(o).overlap_decides);
+}

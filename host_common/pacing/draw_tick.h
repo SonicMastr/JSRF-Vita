@@ -48,6 +48,7 @@ struct DrawTickConfig {
     uint32_t skip_every = 0;                      // skip ticks with tick % n == n - 1; 0 = off
     std::function<void(uint32_t tick)> on_tick;   // called first at every mode-0 tick with game+0x87E0
     uint32_t catch_up_ticks = 1;                  // --catch-up: most game ticks per shown frame; 1 = off
+    bool overlap_decides = false;                 // --overlap-skip-draw: the overlap's tail decides (draw_tick_overlap_decision)
     // --game-phase-timers (spec M18-D1, normal mode only): called first at every mode-0 tick with game+0x87E0, the end
     // of the update phase (pacing/phase_timers.h). A plain function: it runs inside guest code.
     void (*phase_tick)(uint32_t tick) = nullptr;
@@ -63,6 +64,13 @@ uint64_t XCDECL draw_tick_point();
 // How many mode-0 ticks the hook has seen since set_draw_tick (the frame stats' "game <T> ticks/s"). Read from the render
 // thread while the game thread counts, hence atomic.
 uint64_t draw_tick_count();
+// Spec M19-D5, --overlap-skip-draw. Under --draw-thread overlap the hook runs inside the posted tail, on the draw thread
+// and only for ticks that are drawn (the call at 0x00013B33 is after the tail's entry 0x00013B24), so it cannot decide
+// for a tick whose draw is skipped. With `DrawTickConfig::overlap_decides` the tail's override asks here instead, on the
+// game thread, once per mode-0 tick before it joins or posts: this counts the tick and runs the catch-up policy, and
+// the hook itself then does neither. True when the policy asks to leave the tick unpresented. It sets no game flag: a
+// tick drawn anyway is presented.
+bool draw_tick_overlap_decision();
 
 // The hosts' services (xmem, xkrnl, xd3d8).
 DrawTickServices jsrf_draw_tick_services();

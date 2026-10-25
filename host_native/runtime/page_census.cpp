@@ -2,6 +2,7 @@
 
 #include <game/recomp/cpu.h>
 #include <xmem/guest.h>
+#include <xplat/xplat.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -370,6 +371,20 @@ struct WatchKey {
     }
 };
 std::map<WatchKey, uint32_t> g_watch_counts[2];
+// Whether a watched word changed between a job's post and its join (the update's whole stretch beside that job): a word the update
+// rewrites with the value it had never shows the draw anything new, whoever touches it.
+struct WatchValue {
+    uint32_t value = 0;
+    bool valid = false;
+    uint32_t windows = 0, changed = 0;
+};
+std::map<uint32_t, WatchValue> g_watch_values;
+bool g_watch_window_open = false;
+bool watch_readable(uint32_t word) {
+    xplat_vm_region region;
+    const uint8_t* host = xmem::host<const uint8_t>(word);
+    return xplat_vm_query(host, &region) && region.state == XPLAT_VM_COMMITTED && (region.prot & XPLAT_VM_READ) != 0;
+}
 // JSRF_CENSUS_RANGE=<lo>-<hi> (hex guest addresses): a draw-thread load of a dword whose value lies in [lo, hi) is a load of
 // a pointer into the structure; the translated function that made it is a candidate for a draw-thread variant (spec M19-D8).
 [[maybe_unused]] uint32_t g_range_lo = 0;   // (used only by a build that tracks loads)
@@ -506,14 +521,32 @@ void page_census_job_posted(uint32_t frame) {
         page_census_finish();
         return;
     }
-    if (frame >= g_first_frame)
+    if (frame >= g_first_frame) {
         g_census->begin_window();
-    else
+        if (!g_watch_words.empty()) {
+            for (uint32_t word : g_watch_words) {
+                WatchValue& v = g_watch_values[word];
+                v.valid = watch_readable(word);
+                if (v.valid) v.value = *xmem::host<const uint32_t>(word);
+            }
+            g_watch_window_open = true;
+        }
+    } else {
         g_census->end_window();
+    }
 }
 
 void page_census_job_joined() {
     if (g_census) g_census->end_window();
+    if (g_census && g_watch_window_open) {
+        g_watch_window_open = false;
+        for (auto& entry : g_watch_values) {
+            WatchValue& v = entry.second;
+            if (!v.valid || !watch_readable(entry.first)) continue;
+            ++v.windows;
+            if (*xmem::host<const uint32_t>(entry.first) != v.value) ++v.changed;
+        }
+    }
 }
 
 void page_census_mark_draw_thread(bool draw) {
@@ -563,6 +596,8 @@ void page_census_finish() {
         wf = std::fopen(wpath.c_str(), "wb");
 #endif
         if (wf) {
+            for (const auto& e : g_watch_values)
+                std::fprintf(wf, "CHANGED 0x%08X %u %u\n", e.first, e.second.changed, e.second.windows);
             for (unsigned r = 0; r < 2; ++r)
                 for (const auto& e : g_watch_counts[r])
                     std::fprintf(wf, "WATCH 0x%08X %s %s %u %s\n", e.first.word, r == 0 ? "game" : "draw",

@@ -39,6 +39,14 @@ uint64_t draw_tick_count() {
     return g_tick_count.load(std::memory_order_relaxed);
 }
 
+bool draw_tick_overlap_decision() {
+    const uint32_t game = dword(kGameObjectPointer);
+    if (game == 0 || !g_config.overlap_decides) return false;
+    g_tick_count.fetch_add(1, std::memory_order_relaxed);
+    if (g_config.catch_up_ticks <= 1 || g_services.monotonic_ns == nullptr) return false;
+    return g_catch_up.should_skip_present(g_services.monotonic_ns(), dword(game + kSkipPresentOffset) != 0);
+}
+
 uint64_t XCDECL draw_tick_point() {
     const uint64_t stamp = g_services.timestamp();
     const uint32_t game = dword(kGameObjectPointer);
@@ -47,7 +55,7 @@ uint64_t XCDECL draw_tick_point() {
     const uint32_t tick = dword(game + kGameTickOffset);
     // Spec M18-D1: the update phase ends here (--game-phase-timers), before anything else the hook does.
     if (g_config.phase_tick) g_config.phase_tick(tick);
-    g_tick_count.fetch_add(1, std::memory_order_relaxed);
+    if (!g_config.overlap_decides) g_tick_count.fetch_add(1, std::memory_order_relaxed);
     if (g_config.on_tick) g_config.on_tick(tick);
     uint32_t& skip_present = dword(game + kSkipPresentOffset);
     // A tick the game leaves unpresented itself (an event transition) has no Present to stand in for.
@@ -58,7 +66,7 @@ uint64_t XCDECL draw_tick_point() {
     }
     // Logic catch-up (spec M16-D12): the policy sees every tick, the game's own unpresented ones included, and may set
     // the same flag. No wait for a field: the next update should run at once.
-    if (g_config.catch_up_ticks > 1 && g_services.monotonic_ns != nullptr &&
+    if (!g_config.overlap_decides && g_config.catch_up_ticks > 1 && g_services.monotonic_ns != nullptr &&
         g_catch_up.should_skip_present(g_services.monotonic_ns(), skip_present != 0))
         skip_present = 1;
     return stamp;
@@ -86,6 +94,9 @@ DrawTickConfig draw_tick_config(const Options& o, std::function<void(uint32_t ti
     config.catch_up_ticks = o.deterministic ? 1 : o.catch_up_ticks;
     // Spec M18-D1: the phase timers, normal mode only (the command line refuses them with --deterministic; a guard).
     if (o.game_phase_timers && !o.deterministic) config.phase_tick = &phase_draw_tick;
+    // Spec M19-D5: the overlap's tail runs the catch-up policy (it must decide before it joins), normal mode only.
+    config.overlap_decides = o.overlap_skip_draw && o.draw_thread == DrawThread::Overlap && !o.deterministic &&
+                             o.catch_up_ticks > 1;
     return config;
 }
 

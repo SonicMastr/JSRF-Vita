@@ -6,7 +6,7 @@ add_library(native_runtime STATIC runtime/guest_calls.cpp runtime/guest_memory.c
   runtime/guest_service.cpp)   # spec M20-D2: game::guest's service
 target_sources(native_runtime PRIVATE runtime/model_walker_install.cpp)
 target_sources(native_runtime PRIVATE runtime/draw_thread.cpp)   # spec M19: the serial draw thread
-target_sources(native_runtime PRIVATE runtime/scratch_lock.cpp)  # spec M19-D4: the transform scratch's join
+target_sources(native_runtime PRIVATE runtime/scratch_lock.cpp runtime/object_snapshot.cpp runtime/pose_snapshot.cpp)  # spec M19-D4: the transform scratch's join
 target_sources(native_runtime PRIVATE runtime/deferred_free.cpp) # spec M19-D4: the update's frees kept during a job
 target_sources(native_runtime PRIVATE runtime/draw_overlap.cpp)  # spec M19-D2: --draw-thread overlap
 target_sources(native_runtime PRIVATE runtime/page_census.cpp)   # spec M19-D6: --overlap-page-census (a diagnostic)

@@ -194,6 +194,10 @@ struct Options {
     // beside it share, written to <file> (game data: keep it outside the repository). Frames 1171-1441 by default.
     std::filesystem::path overlap_page_census;
     uint32_t overlap_census_first = 1171, overlap_census_last = 1441;
+    // --overlap-skip-draw on|off (spec M19-D5, jsrf-native, with --draw-thread overlap and --catch-up above 1): a tick
+    // that catch-up would leave unpresented and whose predecessor's draw is still running is not drawn at all: no join,
+    // no post, the game thread goes on to the next update.
+    bool overlap_skip_draw = false;
     // --d3d-resident on|off (spec M18-D4.11): draws name a quiet stream-0 vertex buffer where it lies in the guest arena
     // instead of copying it. Only with a renderer that reads resident runs (gxm, null); the parser makes it on by
     // default with gxm on the PS Vita.

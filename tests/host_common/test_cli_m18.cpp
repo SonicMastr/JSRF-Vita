@@ -507,3 +507,20 @@ TEST_CASE("M19-D1: --draw-thread takes off, serial or overlap (normal mode only)
     REQUIRE(o);
     CHECK(o->draw_thread == host::DrawThread::Serial);
 }
+
+TEST_CASE("M19-D5: --overlap-skip-draw takes on or off and needs --draw-thread overlap") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE(o);
+    CHECK_FALSE(o->overlap_skip_draw);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-skip-draw", "on"}, true, err);
+    REQUIRE(o);
+    CHECK(o->overlap_skip_draw);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--overlap-skip-draw", "off"}, true, err);
+    REQUIRE(o);
+    CHECK_FALSE(o->overlap_skip_draw);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--overlap-skip-draw", "on"}, true, err));
+    CHECK(err == "--overlap-skip-draw on needs --draw-thread overlap");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--overlap-skip-draw", "yes"}, true, err));
+    CHECK(err == "--overlap-skip-draw needs on or off");
+}

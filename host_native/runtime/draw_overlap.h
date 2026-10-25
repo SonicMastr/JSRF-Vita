@@ -12,6 +12,10 @@
 //      until the join (xmem::kMatrixCopyTag: the draw keeps the real stack, whose cell variable the render library
 //      caches), and posts the tail with the registers and the frame's four dwords (the saved ESI, EBP and EBX, and the
 //      return address into 0x00013F80);
+//      (Spec M19-D5, --overlap-skip-draw: before step 1, when a job is open, pacing mode is 0 and the catch-up policy asks
+//      to leave this tick unpresented, the tick's draw is skipped: no join, no post, no matrix copy; only step 4 runs.
+//      The open job goes on, the front stays the draw thread's, and the kept state calls and deferred frees of this
+//      tick join the open job's at its join.)
 //   4. it does the turn's end itself (0x00013F5C..0x00013F79): game+0x87E0 and +0x87E4 incremented, so the next
 //      update reads them as after the inline tail (eight functions read +0x87E4); ESI, EBP and EBX popped from the
 //      frame; RET. The loop 0x00013F80 reads nothing the turn returns.
@@ -25,6 +29,10 @@
 // TLS (symbols/fs_accesses.csv: only XAPI reads the KPCR). The kernel places it as HostThreadRole::Draw. Only the game
 // thread writes the D3D front's owner (the hooks below): to the draw thread before a post and back after the join, so
 // the entry check never reads a half-written owner while the draw runs.
+//
+// Spec M19-D8, the gate's condition is "the update is not running": a skipped tick's tail is a tick boundary, so when the draw is
+// parked at its gate (or has finished) the game thread joins the open job there (JoinReason::Boundary: it releases the gate and
+// waits for the tail, about 3 ms, at most once a job) and carries on; a job holds no more ticks than part 1 of its draw takes.
 //
 // Joins come from the game thread only: at the next tail, before a run list changes, and through join_draw_job from
 // the boot's hooks (a task deletion, a scratch user, a D3D entry). The draw thread never waits for the game thread, so no join can deadlock.
@@ -51,14 +59,27 @@ struct OverlapHooks {
     void (*draw_thread_started)() = nullptr;   // on the draw thread, once, before its first job
     void (*front_to_draw)() = nullptr;         // on the game thread, before each post
     void (*front_to_game)() = nullptr;         // on the game thread, after each join
+    // Spec M19-D5, --overlap-skip-draw: on the game thread at the tail of every pacing-mode-0 tick, before any join:
+    // counts the tick and answers whether the catch-up policy asks to leave it unpresented (the hook at 0x00013B33 runs
+    // only inside a posted tail, on the draw thread). Null (the default) never skips a draw.
+    bool (*skip_draw_asked)() = nullptr;
+    // Spec M19-D8, adaptive ticks: with a non-zero budget (the frame's, ns; the boot passes two vblank periods) a tick the policy
+    // asks to skip is skipped only when one more tick fits in the frame: now + the tick's measured cost + the last job's tail
+    // is not past the open job's post + the budget, and the last two jobs each took no longer than the budget (a draw that alone fills
+    // the frame is slowed by a tick beside it: the heavy scene runs one tick a frame). Otherwise the tick joins the open job and posts its own draw, so the logic
+    // yields to the frame rate (one tick in a heavy frame, two in a light one). 0 (the default): every asked tick is skipped.
+    uint64_t frame_budget_ns = 0;
 };
 
-enum class JoinReason : uint8_t { Turn, Delete, Direct3D, Scratch, RunList, Exit, Count };
+enum class JoinReason : uint8_t { Turn, Delete, Direct3D, Scratch, RunList, Exit, Boundary, Count };
 const char* describe(JoinReason reason);
 
 struct OverlapCounts {
     uint64_t jobs = 0;           // tails the draw thread ran
+    uint64_t skipped_draws = 0;  // ticks whose draw was skipped (spec M19-D5): no join, no post
     uint64_t inline_tails = 0;   // tails the game thread ran itself (pacing mode 1, or no draw thread)
+    uint64_t ticks = 0;          // pacing-mode-0 tails seen (drawn or skipped): the logic ticks
+    uint64_t not_fitting = 0;    // ticks the policy asked to skip that did not fit the frame (they joined and posted)
     uint64_t deferred_frees = 0;
     uint64_t deferred_calls = 0;
     // Joins whose copy of the game thread's matrix stack back to the real one was refused (its stack was swapped for

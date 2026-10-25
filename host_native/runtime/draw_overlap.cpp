@@ -7,9 +7,12 @@
 #include <xmem/thread_tag.h>
 #include <xplat/xplat.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <cstring>
 #include <new>
 #include <utility>
@@ -18,8 +21,10 @@
 #include "deferred_free.h"
 #include "guest_calls.h"
 #include "matrix/matrix.h"
+#include "object_snapshot.h"
 #include "overrides.h"
 #include "page_census.h"
+#include "pose_snapshot.h"
 #include "task/task.h"
 
 namespace native {
@@ -35,7 +40,8 @@ using game::recomp::store32;
 constexpr uint32_t kSkipPresent = 0x74;   // set by the update for a tick that presents nothing
 constexpr uint32_t kPacingMode = 0x94;    // non-zero: pacing mode 1, the turn waits for the vblank instead of drawing
 constexpr uint32_t kTicks = 0x87E0;       // incremented at the turn's end (0x00013F5C)
-constexpr uint32_t kFrames = 0x87E4;      // incremented at the turn's end (0x00013F69)
+constexpr uint32_t kFrames = 0x87E4;
+constexpr uint32_t kGameBytes = 0x8800;   // the game object copied for the draw (the debug text reads up to +0x87E4)      // incremented at the turn's end (0x00013F69)
 
 // The frame at 0x00013B24: the turn's three PUSHes (EBX, EBP, ESI at 0x00013A80..0x00013A82) and its return address.
 constexpr uint32_t kFrameBytes = 16;
@@ -101,6 +107,11 @@ struct Overlap {
     bool gate_reached = false;   // the draw thread's: it has passed the gate in this job (reset at the post, the draw idle)
     xplat_semaphore* gate_sem = nullptr;
     uint64_t post_ns = 0;                  // when the open job was posted (the join counts' "since the post")
+    std::atomic<bool> finished{false};     // the draw thread ran the open job to its end (set before `done` is posted)
+    std::atomic<uint64_t> last_tail_ns{3000000};   // the last job's part 2 (the gate to the end), 3 ms until measured
+    uint64_t model_part1_ns = 0, model_part2_ns = 0;   // JSRF_OVERLAP_SLOW: a PC model of the Vita's draw (see install_draw_overlap)
+    std::atomic<uint64_t> job_ns[2] = {0, 0};   // the last two jobs' post-to-end times (the draw thread writes, the game thread reads)
+    uint64_t last_exit_ns = 0;             // the game thread left the last tail at this time: the next tail's tick began then
     uint32_t draw_fs_base = 0;
     uint32_t draw_tib_base = 0;
     OverlapCounts counts;
@@ -142,8 +153,18 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         wait_for(g.posted);
         if (g.stopping) break;
         g.job_start_ns = xplat_monotonic_ns();
+        if (g.model_part1_ns) xplat_sleep_ns(g.model_part1_ns);   // the draw's work before the gate
         run_job(mine);
-        if (g.gate_reached) g.counts.part2_ns += xplat_monotonic_ns() - g.gate_pass_ns;
+        if (g.gate_reached) {
+            const uint64_t tail_ns = xplat_monotonic_ns() - g.gate_pass_ns;
+            g.counts.part2_ns += tail_ns;
+            g.last_tail_ns.store(tail_ns, std::memory_order_relaxed);
+        }
+        // The job's length from its post: a frame whose draw alone outlasts the budget cannot take a second tick beside it, because
+        // the ticks slow the draw (the device's heavy scene: part 1 35 ms alone, 43 ms beside two ticks).
+        g.job_ns[1].store(g.job_ns[0].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g.job_ns[0].store(xplat_monotonic_ns() - g.post_ns, std::memory_order_relaxed);
+        g.finished.store(true, std::memory_order_release);
         xplat_semaphore_post(g.done);
     }
     xplat_semaphore_post(g.exited);
@@ -214,22 +235,9 @@ bool prepare_draw_thread() {
     return true;
 }
 
-// 0x00013B24 (see draw_overlap.h).
-void tail_override(Cpu& c) {
-    if (!g.game) g.game = xkrnl::current_thread_identity();
-    join_draw_job(JoinReason::Turn);
-    const uint32_t game = c.esi;
-    if (load32(game + kPacingMode) != 0 || !prepare_draw_thread() ||
-        !game::matrix::copy_thread_stack(g.addresses.matrix_globals, g.block, game::matrix::kGameStackDepth)) {
-        ++g.counts.inline_tails;
-        g.tail(c);
-        return;
-    }
-    g.job.cpu = c;
-    std::memcpy(g.job.frame, xmem::host<const uint8_t>(c.esp), kFrameBytes);
-    g.job.skip_present = load32(game + kSkipPresent);
-    // 0x00013F5C..0x00013F79: MOV ECX,[ESI+0x87E0]; MOV EAX,[ESI+0x87E4]; INC ECX; INC EAX; the two stores; POP ESI;
-    // POP EBP; POP EBX; RET.
+// 0x00013F5C..0x00013F79 on the game thread, for a tick whose draw is posted or skipped: MOV ECX,[ESI+0x87E0]; MOV
+// EAX,[ESI+0x87E4]; INC ECX; INC EAX; the two stores; POP ESI; POP EBP; POP EBX; RET.
+void end_turn_on_game_thread(Cpu& c, uint32_t game) {
     const uint32_t ticks = load32(game + kTicks) + 1;
     const uint32_t frames = load32(game + kFrames) + 1;
     store32(game + kTicks, ticks);
@@ -241,18 +249,71 @@ void tail_override(Cpu& c) {
     c.ebx = pop(c);
     c.esp += 4;
     c.returns_float = 0;
+}
+
+// 0x00013B24 (see draw_overlap.h).
+void tail_override(Cpu& c) {
+    if (!g.game) g.game = xkrnl::current_thread_identity();
+    const uint32_t game = c.esi;
+    // Spec M19-D5: the draw thread is still on the last tick and catch-up would leave this one unpresented anyway (game+0x74
+    // is set, and stays set: the next turn's PRE clears it). Nothing is posted, so nothing is presented or joined; the
+    // game thread's matrix stack stays the copy it already uses, and the tick's state calls and frees are kept with the
+    // open job's. Not in pacing mode 1, which draws inline.
+    // The hook runs on every mode-0 tick, drawn or not: it keeps the catch-up policy's count of the ticks (draw_tick.h).
+    const uint64_t now = xplat_monotonic_ns();
+    const bool mode0 = load32(game + kPacingMode) == 0;
+    if (mode0) ++g.counts.ticks;
+    const bool asked = g.hooks.skip_draw_asked && mode0 && g.hooks.skip_draw_asked();
+    if (asked && g.open.load(std::memory_order_relaxed)) {
+        // Adaptive ticks (spec M19-D8): the tick that just ended cost now - last_exit; another fits when it would end before the
+        // frame's budget, counted from the open job's post, less the tail the job still has to run.
+        const uint64_t cost = g.last_exit_ns ? now - g.last_exit_ns : 0;
+        const uint64_t slowest_job = std::max(g.job_ns[0].load(std::memory_order_relaxed), g.job_ns[1].load(std::memory_order_relaxed));
+        const bool fits = g.hooks.frame_budget_ns == 0 ||
+                          (slowest_job <= g.hooks.frame_budget_ns &&
+                           now + cost + g.last_tail_ns.load(std::memory_order_relaxed) <= g.post_ns + g.hooks.frame_budget_ns);
+        if (fits) {
+            ++g.counts.skipped_draws;
+            // A tick boundary: the update is idle. Release the draw thread when it is parked at its gate, or has finished.
+            if (g.gate.load(std::memory_order_relaxed) == 1 || g.finished.load(std::memory_order_acquire))
+                join_draw_job(JoinReason::Boundary);
+            end_turn_on_game_thread(c, game);
+            g.last_exit_ns = xplat_monotonic_ns();
+            return;
+        }
+        ++g.counts.not_fitting;
+    }
+    join_draw_job(JoinReason::Turn);
+    if (load32(game + kPacingMode) != 0 || !prepare_draw_thread() ||
+        !game::matrix::copy_thread_stack(g.addresses.matrix_globals, g.block, game::matrix::kGameStackDepth)) {
+        ++g.counts.inline_tails;
+        g.tail(c);
+        g.last_exit_ns = 0;   // the next tick's cost is not measured across an inline tail
+        return;
+    }
+    g.job.cpu = c;
+    std::memcpy(g.job.frame, xmem::host<const uint8_t>(c.esp), kFrameBytes);
+    g.job.skip_present = load32(game + kSkipPresent);
+    // Spec M19-D8: the draw's view of the update's state, taken now, before the turn's end moves the counters (the original's draw ran
+    // before them): the objects and the poses it reads. (The game object itself is not copied: the draw's lists are rooted in it, so
+    // its address is its identity; see the spec's note on the game object's words.)
+    pose_snapshot_post();
+    object_snapshot_post();
+    end_turn_on_game_thread(c, game);
     if (g.hooks.front_to_draw) g.hooks.front_to_draw();
     // From here to the join the game thread works on the matrix stack's copy, which copy_thread_stack (in the test
     // above) has just made the real stack's state; the draw keeps the real one (game/src/matrix/matrix.h).
-    page_census_job_posted(frames - 1);   // spec M19-D6's census: the window of this job opens (the game's frame counter)
+    page_census_job_posted(c.eax - 1);   // spec M19-D6's census: the window of this job opens (the game's frame counter)
     xmem::set_thread_tag(xmem::kMatrixCopyTag);
     begin_deferring_frees();
     g.post_ns = xplat_monotonic_ns();
     g.gate.store(0, std::memory_order_relaxed);
     g.gate_reached = false;
+    g.finished.store(false, std::memory_order_relaxed);
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
     xplat_semaphore_post(g.posted);
+    g.last_exit_ns = xplat_monotonic_ns();
 }
 
 // 0x00013F1C (see draw_overlap.h).
@@ -306,6 +367,7 @@ void draw_part2_gate() {
             ++g.counts.part2_waits;
         }   // else the joiner got there first (the gate is 2)
         g.gate_pass_ns = xplat_monotonic_ns();
+        if (g.model_part2_ns) xplat_sleep_ns(g.model_part2_ns);   // the emitters, the later passes and Present
     }
     page_census_mark_draw_thread(false);   // from here nothing runs beside the draw: not the census's concurrency
 }
@@ -347,6 +409,7 @@ const char* describe(JoinReason reason) {
         case JoinReason::Scratch: return "scratch";
         case JoinReason::RunList: return "run list";
         case JoinReason::Exit: return "exit";
+        case JoinReason::Boundary: return "boundary";
         case JoinReason::Count: break;
     }
     return "?";
@@ -363,6 +426,24 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     if (!end) return false;
     g.addresses = addresses;
     g.hooks = hooks;
+    // Developer model for the PC (the null renderer draws in no time): JSRF_OVERLAP_SLOW=<part1 ms>:<part2 ms> makes each job spend
+    // that long before its emitter gate and after it, as the Vita's heavy scene does (about 36 and 3 ms). Off when unset.
+    std::string slow;
+#if defined(_WIN32)
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, "JSRF_OVERLAP_SLOW") == 0 && value) slow = value;
+        std::free(value);
+    }
+#else
+    if (const char* value = std::getenv("JSRF_OVERLAP_SLOW")) slow = value;
+#endif
+    const size_t colon = slow.find(':');
+    if (colon != std::string::npos) {
+        g.model_part1_ns = std::strtoull(slow.c_str(), nullptr, 10) * 1000000ull;
+        g.model_part2_ns = std::strtoull(slow.c_str() + colon + 1, nullptr, 10) * 1000000ull;
+    }
     g.tail = *tail->slot;
     g.present_decision = *decision->slot;
     g.end = *end->slot;
@@ -404,6 +485,7 @@ bool join_draw_job(JoinReason reason) {
     }
     xmem::set_thread_tag(0);
     if (g.hooks.front_to_game) g.hooks.front_to_game();
+    object_snapshot_merge();   // spec M19-D8: what the draw stored into its copies, before the update's next stores are overwritten
     make_kept_calls();
     g.counts.deferred_frees += flush_deferred_frees();
     ++g.counts.joins[size_t(reason)];

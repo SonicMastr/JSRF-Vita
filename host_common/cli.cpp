@@ -177,6 +177,7 @@ const char* const kUsage =
     "            [--draw-thread off|serial|overlap (jsrf-native only; spec M19: the turn's draw on its own thread)]\n"
     "            [--overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (jsrf-native only, needs --draw-thread serial|overlap\n"
     "             and a JSRF_RECOMP_TRACK_LOADS build; spec M19-D6: writes game data, keep it outside the repository)]\n"
+    "            [--overlap-skip-draw on|off (with --draw-thread overlap and --catch-up above 1; spec M19-D5)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -477,6 +478,15 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             o.overlap_census_first = uint32_t(std::min<uint64_t>(range[0].first, 0xFFFFFFFFull));
             o.overlap_census_last = uint32_t(std::min<uint64_t>(range[0].second, 0xFFFFFFFFull));
+            continue;
+        }
+        if (a == "--overlap-skip-draw") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value != "on" && value != "off") {
+                err = "--overlap-skip-draw needs on or off";
+                return std::nullopt;
+            }
+            o.overlap_skip_draw = value == "on";
             continue;
         }
         if (a == "--d3d-resident") {
@@ -903,6 +913,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (!o.overlap_page_census.empty() && o.draw_thread == DrawThread::Off) {
         err = "--overlap-page-census needs --draw-thread serial or overlap";
+        return std::nullopt;
+    }
+    if (o.overlap_skip_draw && o.draw_thread != DrawThread::Overlap) {
+        err = "--overlap-skip-draw on needs --draw-thread overlap";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {

@@ -6,6 +6,8 @@
 // a fake call policy over hand-built graphs.
 #include <game/recomp/cpu.h>
 
+#include "pose_snapshot.h"
+
 namespace native::model_walker {
 // Calls supplies owned typed helpers, dynamic handlers and direct recursion.
 // Preserve helper mappings and recursive-slot ownership throughout a walk.
@@ -26,6 +28,9 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     [[maybe_unused]] const auto load8 = [&mem](uint32_t a) { return mem.load8(a); };
     [[maybe_unused]] const auto load32 = [&mem](uint32_t a) { return mem.load32(a); };
     [[maybe_unused]] const auto store32 = [&mem](uint32_t a, uint32_t v) { mem.store32(a, v); };
+    // Spec M19-D8 step 3: on the overlapped draw thread the bone records and their three arrays are read as the update left them
+    // (pose_snapshot.h); anywhere else, and with no copy, these return their argument.
+    const auto record = [&](uint32_t cursor) { return pose_snapshot_rebase(load32(cursor)); };
     auto push = [&](uint32_t value) { c.esp-=4; store32(c.esp,value); };
     auto pop = [&]() { const uint32_t value=load32(c.esp); c.esp+=4; return value; };
 
@@ -41,16 +46,16 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
         do {
             // 5E9C7: retain the original loads before any helper; save the scale
             // table in the guest argument slot. Handlers/helpers can alias it.
-            c.eax=load32(c.esi);
-            c.ebx=load32(c.eax+4);
-            c.edi=load32(c.eax+8);
-            c.eax=load32(c.eax+12);
+            c.eax=record(c.esi);
+            c.ebx=pose_snapshot_rebase(load32(c.eax+4));
+            c.edi=pose_snapshot_rebase(load32(c.eax+8));
+            c.eax=pose_snapshot_rebase(load32(c.eax+12));
             store32(c.esp+0x3c,c.eax);
             Calls::template direct<0x1BA9C0,0x5E9DB>(c);
             c.ecx=c.ebp+0x14;
             Calls::template direct<0x1BAAA0,0x5E9E3>(c);
 
-            c.ecx=load32(c.esi);
+            c.ecx=record(c.esi);
             if(load8(c.ecx)&1) {
                 c.eax=load32(c.esi+8);
                 c.edx=load32(c.esi+12);
@@ -67,7 +72,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                 Calls::template direct<0x1BAAA0,0x5EA13>(c);
             }
 
-            c.eax=load32(c.esi);
+            c.eax=record(c.esi);
             if(load8(c.eax)&0x10) {
                 c.ecx=load32(c.esi+8);
                 c.eax=load32(c.esi+4);
@@ -90,7 +95,7 @@ template<class Calls> void walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
                 Calls::template direct<0x1BAC50,0x5EA52>(c);
             }
 
-            c.ecx=load32(c.esi);
+            c.ecx=record(c.esi);
             if(load8(c.ecx)&4) {
                 c.edx=load32(c.esi+12);
                 c.eax=load32(c.esi+8);
