@@ -113,6 +113,10 @@ struct Overlap {
     std::atomic<uint64_t> last_tail_ns{3000000};   // the last job's part 2 (the gate to the end), 3 ms until measured
     uint64_t model_part1_ns = 0, model_part2_ns = 0;   // JSRF_OVERLAP_SLOW: a PC model of the Vita's draw (see install_draw_overlap)
     std::atomic<uint64_t> job_ns[2] = {0, 0};   // the last two jobs' post-to-end times (the draw thread writes, the game thread reads)
+    uint64_t last_finish_ns = 0;           // the draw thread's: when the last job ended
+    std::atomic<bool> read_done{false};    // the draw has made the tick hook call after the tail's first reads (set by the marker)
+    xplat_semaphore* read_sem = nullptr;
+    Function tick_slot = nullptr;          // what the tick hook's slot held
     uint64_t last_exit_ns = 0;             // the game thread left the last tail at this time: the next tail's tick began then
     uint32_t draw_fs_base = 0;
     uint32_t draw_tib_base = 0;
@@ -155,6 +159,10 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         wait_for(g.posted);
         if (g.stopping) break;
         g.job_start_ns = xplat_monotonic_ns();
+        if (g.last_finish_ns) {
+            g.counts.gap_ns += g.job_start_ns - g.last_finish_ns;
+            ++g.counts.gaps;
+        }
         if (g.model_part1_ns) xplat_sleep_ns(g.model_part1_ns);   // the draw's work before the gate
         run_job(mine);
         if (g.gate_reached) {
@@ -166,6 +174,7 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         // the ticks slow the draw (the device's heavy scene: part 1 35 ms alone, 43 ms beside two ticks).
         g.job_ns[1].store(g.job_ns[0].load(std::memory_order_relaxed), std::memory_order_relaxed);
         g.job_ns[0].store(xplat_monotonic_ns() - g.post_ns, std::memory_order_relaxed);
+        g.last_finish_ns = xplat_monotonic_ns();
         g.finished.store(true, std::memory_order_release);
         xplat_semaphore_post(g.done);
     }
@@ -253,6 +262,13 @@ void end_turn_on_game_thread(Cpu& c, uint32_t game) {
     c.returns_float = 0;
 }
 
+// The tick hook's slot (0x0015FA20): on the draw thread the first call of a job says that the tail's first reads are done.
+void tick_marker_override(Cpu& c) {
+    if (xmem::thread_tag() == xmem::kDrawThreadTag && !g.read_done.exchange(true, std::memory_order_acq_rel))
+        xplat_semaphore_post(g.read_sem);
+    g.tick_slot(c);
+}
+
 // 0x00013B24 (see draw_overlap.h).
 void tail_override(Cpu& c) {
     if (!g.game) g.game = xkrnl::current_thread_identity();
@@ -299,6 +315,7 @@ void tail_override(Cpu& c) {
     // Spec M19-D8: the draw's view of the update's state, taken now, before the turn's end moves the counters (the original's draw ran
     // before them): the objects and the poses it reads. (The game object itself is not copied: the draw's lists are rooted in it, so
     // its address is its identity; see the spec's note on the game object's words.)
+    const uint64_t prep_start = xplat_monotonic_ns();
     pose_snapshot_post();
     object_snapshot_post();
     end_turn_on_game_thread(c, game);
@@ -312,9 +329,17 @@ void tail_override(Cpu& c) {
     g.gate.store(0, std::memory_order_relaxed);
     g.gate_reached = false;
     g.finished.store(false, std::memory_order_relaxed);
+    g.read_done.store(false, std::memory_order_relaxed);
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
+    g.counts.post_prep_ns += xplat_monotonic_ns() - prep_start;
     xplat_semaphore_post(g.posted);
+    if (g.tick_slot) {
+        // Wait for the draw's read of game+0x94 (and everything the tail reads before the hook): the update that follows may write it.
+        const uint64_t wait_start = xplat_monotonic_ns();
+        if (!xplat_semaphore_wait_timeout_ns(g.read_sem, 2000000000ull)) ++g.counts.read_timeouts;
+        g.counts.read_wait_ns += xplat_monotonic_ns() - wait_start;
+    }
     g.last_exit_ns = xplat_monotonic_ns();
 }
 
@@ -517,11 +542,18 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
         return false;
     }
     if (scene) g.scene_draw = *scene->slot;
+    const DispatchEntry* marker = addresses.tick_marker ? find_entry(addresses.tick_marker) : nullptr;
+    if (addresses.tick_marker && (!marker || !marker->slot || !*marker->slot)) {
+        error = "native draw overlap requires a slot for the draw tick hook";
+        return false;
+    }
+    if (marker) g.tick_slot = *marker->slot;
     g.posted = xplat_semaphore_create(0);
     g.done = xplat_semaphore_create(0);
     g.started = xplat_semaphore_create(0);
     g.exited = xplat_semaphore_create(0);
     g.gate_sem = xplat_semaphore_create(0);
+    g.read_sem = xplat_semaphore_create(0);
     if (!g.posted || !g.done || !g.started || !g.exited) {
         error = "native draw overlap: no semaphores";
         return false;
@@ -529,7 +561,8 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     if (!override_with_function(addresses.tail, &tail_override) ||
         !override_with_function(addresses.present_decision, &present_decision_override) ||
         !override_with_function(addresses.end, &end_override) ||
-        (scene && !override_with_function(addresses.scene_draw, &scene_draw_override))) {
+        (scene && !override_with_function(addresses.scene_draw, &scene_draw_override)) ||
+        (marker && !override_with_function(addresses.tick_marker, &tick_marker_override))) {
         error = "native draw overlap: no writable translated slot";
         return false;
     }
@@ -547,6 +580,7 @@ bool join_draw_job(JoinReason reason) {
     // The update stops here, so what the draw does from its gate on overlaps nothing: release it, then wait for the job.
     if (g.gate.exchange(2) == 1) xplat_semaphore_post(g.gate_sem);
     wait_for(g.done);
+    const uint64_t epilogue_start = xplat_monotonic_ns();
     g.open.store(false, std::memory_order_relaxed);
     page_census_job_joined();
     // The game thread's matrix stack back to the real one, which it uses again from here.
@@ -555,10 +589,13 @@ bool join_draw_job(JoinReason reason) {
     }
     xmem::set_thread_tag(0);
     if (g.hooks.front_to_game) g.hooks.front_to_game();
+    const uint64_t merge_start = xplat_monotonic_ns();
     object_snapshot_merge();   // spec M19-D8: what the draw stored into its copies, before the update's next stores are overwritten
+    g.counts.merge_ns += xplat_monotonic_ns() - merge_start;
     make_kept_calls();
     g.counts.deferred_frees += flush_deferred_frees();
     ++g.counts.joins[size_t(reason)];
+    g.counts.epilogue_ns += xplat_monotonic_ns() - epilogue_start;
     g.counts.waited_ns[size_t(reason)] += xplat_monotonic_ns() - start;
     g.counts.since_post_ns[size_t(reason)] += start - g.post_ns;
     return true;
@@ -603,7 +640,7 @@ void stop_draw_overlap() {
     xkrnl::set_draw_start_routine(0);
     game::matrix::g_copy_stack_globals = 0;
     xmem::set_thread_tag(0);
-    for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited, g.gate_sem})
+    for (xplat_semaphore* s : {g.posted, g.done, g.started, g.exited, g.gate_sem, g.read_sem})
         if (s) xplat_semaphore_destroy(s);
     g.~Overlap();
     new (&g) Overlap();

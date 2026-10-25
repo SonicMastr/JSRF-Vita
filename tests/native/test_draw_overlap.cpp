@@ -64,9 +64,14 @@ bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M1
 std::atomic<bool> g_hold{false};   // the tail waits here, before the gate, until it is cleared (a job still in part 1)
 uint64_t g_budget_ns = 0;          // OverlapHooks::frame_budget_ns
 uint32_t g_scene_draw_address = 0;
+uint32_t g_marker_address = 0;   // non-zero: the tick hook's slot the tail calls after a pause (spec M19-D8's handshake)
 std::atomic<bool> g_scene_hold{false};
 uint32_t g_scene_game = 0;   // non-zero: the tail reaches the scene draw as 0x00013D79 does
 constexpr uint32_t kSceneDraw = 0x00011600;
+
+void marker_probe(Cpu& c) {   // the tick hook: a bare RET
+    c.esp += 4;
+}
 
 // The tail: records, PUSH EDI as 0x00013B32 does, then reaches the Present decision through its slot.
 void tail_probe(Cpu& c) {
@@ -77,6 +82,11 @@ void tail_probe(Cpu& c) {
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
     while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     while (g_scene_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g_marker_address) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        push(c, 0x00013B38);
+        slot_of(g_marker_address)(c);
+    }
     if (g_scene_game) {
         push(c, 0x00013D7E);
         c.ecx = g_scene_game;
@@ -143,6 +153,7 @@ struct OverlapFixture : NativeFixture {
         REQUIRE(native::override_with_function(kDecision, &decision_probe));
         REQUIRE(native::override_with_function(kEnd, &end_probe));
         REQUIRE(native::override_with_function(kPresent, &present_probe));
+        if (g_marker_address) REQUIRE(native::override_with_function(g_marker_address, &marker_probe));
         REQUIRE(native::override_with_function(kStateCall, &state_probe));
         g_state_calls.clear();
         native::OverlapAddresses addresses;
@@ -152,6 +163,7 @@ struct OverlapFixture : NativeFixture {
         addresses.wrapper_pointer = wrapper_pointer;
         addresses.tls_size = tls_size;
         addresses.matrix_globals = matrices;
+        addresses.tick_marker = g_marker_address;
         addresses.scene_draw = g_scene_draw_address;   // 0: none (the tests of the scene draw name fixture slots)
         if (g_scene_draw_address) {
             const uint32_t scratch = xmem::guest(guest.bytes(0x40));
@@ -521,4 +533,20 @@ TEST_CASE("M19-D8: the native scene draw takes the skip flag the job was posted 
     }
     g_scene_draw_address = 0;
     g_scene_game = 0;
+}
+
+TEST_CASE("M19-D8: after a post the game thread waits for the draw's call of the tick hook, which follows the tail's first reads") {
+    g_marker_address = 0x00011C00;
+    {
+        OverlapFixture f;
+        Cpu& c = f.at_tail();
+        const auto start = std::chrono::steady_clock::now();
+        slot_of(kTail)(c);   // posts; the tail pauses 30 ms before its hook call
+        const auto waited = std::chrono::steady_clock::now() - start;
+        CHECK(waited >= std::chrono::milliseconds(25));
+        CHECK(native::overlap_counts().read_wait_ns >= 25'000'000ull);
+        CHECK(native::overlap_counts().read_timeouts == 0);
+        native::join_draw_job(native::JoinReason::Turn);
+    }
+    g_marker_address = 0;
 }

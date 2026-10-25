@@ -64,6 +64,10 @@ struct OverlapAddresses {
     uint32_t d3d_stream_array = 0x00251D54;     // four dwords it sets to -1
     uint32_t state_flag_a = 0x001FA1D0;         // dwords it sets to 0
     uint32_t state_flag_b = 0x00251D80;
+    // The tail's first instruction reads game+0x94 (the pacing mode) on the draw thread and the next update may write it (0x000127B0):
+    // the draw's call of the draw tick hook, 0x00013B33's target, comes right after that read, so the game thread waits after a post
+    // until the draw thread has made it (spec M19-D8). 0 = no marker (the tests).
+    uint32_t tick_marker = 0x0015FA20;
 };
 
 // The D3D front's handoff, which the boot supplies (the runtime depends on no D3D library).
@@ -104,6 +108,10 @@ struct OverlapCounts {
     uint64_t part2_wait_ns = 0;   // and the time the draw thread waited
     uint64_t part1_ns = 0;        // summed over the jobs that reached the gate: the draw's run up to it (beside the update)
     uint64_t part2_ns = 0;        // and from it to the job's end (the emitters, the passes after them, Present: beside nothing)
+    // Spec M19-D8, where the time between two jobs goes (the draw thread idle): from a job's end to the next job's start, in all and by
+    // the game thread's part of it: the join's epilogue (matrix copy back, the front, the merge, the kept calls and frees) and the post's
+    // preparation (the matrix copy, the snapshots, the front), and the wait for the draw's first read.
+    uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0;
     uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 
