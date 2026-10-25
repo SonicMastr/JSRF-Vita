@@ -843,3 +843,18 @@ pointers into the object's tracks, so the walker's pointer to the object is the 
 rebase); 20+3+2+1 mixed words of the sort/links code (`0xBDE30`, `0xBDFD0`, `0xAE430`, `0xAE560`); 9 of `0xB6760`/`0xB5EB0`; about 40 single words
 read by the draw method `0x81860` and written by `0x80BD0`, `0x84E80`, `0x9CFF0` and the update's note_write; 7+3 reverse words
 (`0xB2D20`, `0xB06E0` write, `0xB1770`, `0xB2270`, `0xB0210` read); the rest single words of `0x13A80`, `0x123E0`, `0x127B0`, `0x24700`.
+
+#### M19-D8: the residue's structures, read in Ghidra (2026-10-25, before building)
+
+- **Animated records** (the 64 words, `AD7C0` writes, `AD040` reads): the task objects of the class with vtable 0x001CD6E8, constructed by
+  `0x000AD4B0` from `0x000B4150` with `_malloc(0x21C)`: **540 bytes, `this` only**. The draw method `0xAD040` is the walk's +0xC call with `this` in ECX
+  and its census shows no draw store to them, so the treatment is a copy of the 0x21C bytes at the post, passed to the call as `this`
+  (the walker's call is ours: `Calls::indirect`).
+- **Poses** (the 80 words of two model objects, `0x5DAB0` and `0x5E480` write, `0x5D3B0` reads): `0x5DAB0(tree node, &bone-record cursor, frame,
+  &channel-record cursor, track)` walks the bone tree and, for each bone, writes through a **bone record of 0x10 bytes** whose three pointers
+  (+4, +8, +0xC) name **three separate arrays**, indexed by the frame: translation `[+4] + frame * 12`, rotation (three shorts) `[+8] + frame * 6`,
+  scale `[+0xC] + frame * 12`; flags in the record's first word. `0x5D3B0(short*, short*, int*, float, int)` is a pure interpolation helper that is
+  handed pointers into the animation tracks, so it needs no variant. The draw side is the model walker `0x5E9B0`, which is ours: it
+  loads each bone record's three array pointers and reads the arrays. A copy at the post is therefore of the bone records and of the three arrays
+  of each animated model (the arrays are other allocations), and the walker's loads of the three pointers are the ones to rebase to the copy; no
+  translated function other than `0x5D3B0` (handed the rebased pointers) is involved. The table is keyed by the model's bone-record base.
