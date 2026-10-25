@@ -613,7 +613,8 @@ with the publish build (expect the vertex-bounds blowup to be gone), then probe 
   175 MB/s) and the join 0.68; 692,253 conflicting words (451 a job). The PC's post is 0.28 ms and its join 0.09. The page copies and the
   per-word publishes that cost 4% on the PC cost most of a frame here, and the view's loads and stores are not free on the A9 either.
 - **Probes (device, frames 1200, 1260, 1320, 1380, 1430 before the TRAP):** frame 1200 shows vertical black bars and white strips
-  across the scene (torn geometry), 1380 is clean, 1430 has lost the title menu and logo. The PC's overlap probes (same frames)
+  across the scene, 1380 is clean, 1430 has lost the title menu and logo. (Correction, D8 checkpoint 1b: the bars at 1200 are the game's own wipe-in of
+  the logo, which the serial run shows too; they were not tearing.) The PC's overlap probes (same frames)
   were intact, so the device's lag and the slow frames make the tearing visible.
 - **Verdict (M19-D5's pass rule).** `--draw-thread overlap` with the view is **not met**: `fast_route213` does not run to its end (a TRAP at
   the stage load, on the PC and the device), a probe shows torn geometry, and the heavy window runs at 4.9 fps against p52's 29.1. The
@@ -747,3 +748,47 @@ overlap with the gather fixed. D8's gate (point 5) is not met by this step; noth
   0x150910, 0x15C600, 0x159330, 0x6AAA0, 0x6AC40, 0x13FF0 and others). Even without the task code the set is 17 functions, above the 15 the
   checkpoint allows, and the range cannot be narrowed to the emitters because their instances are interleaved with those tasks'.
 - **Not measured:** the copy's cost and the variants' tax (no variant was built; the stop rule applies before).
+
+#### M19-D8 checkpoint 1b: the emitters drawn after the update has stopped (2026-10-25; PC)
+
+**Built** (`draw_part2_gate`, `set_draw_gate_hook`, host_native/runtime/draw_overlap.cpp and task_walk_install.cpp): the draw walk's call of
+the emitters' draw method (`0x00064E30`, the +0xC slot of the vtable at 0x001CB040; the walk is ours) goes through a gate on the draw
+thread. The gate holds the draw thread until the game thread has joined the job; every join (the next tail, a run-list, D3D or scratch
+join) releases it first and then waits for the job, so from the gate to Present (the emitters, the passes after them, Present) the
+draw thread runs while the update is idle. A job with no emitter draw never stops. No state moves between threads: the draw thread
+continues on its own matrix stack, so no camera globals are saved or restored; the census found no word the update writes and the
+emitter draw reads outside the emitters' own (the passes after the emitters read 9 shared words, all emitter-owned or one object).
+The D3D front stays single-threaded at every instant (`d3d recorder faults: foreign entries 0` on both routes). The census treats the
+draw thread's accesses after the gate as nobody's (nothing runs beside them).
+
+**Order in serial** (the `ORDER` trace of the walks, title flyover): the draw walk runs the flag passes 0x4, 0x8, 0x10, 0x20, 0x4000
+(twice), 0x40, 0x80, 0x100, 0x200, 0x8000 (twice), 0x400, 0x800, then 0x1000 (the emitters, both sorted passes), then 0x2000 (six tasks,
+`0x14720`) and 0x20000 (one task, `0x4F9A0`), then Present. The emitters are not last, so the gate's rest of the job contains those two
+passes too: nothing is reordered; the later passes just run after the update has stopped.
+
+**Measured (PC, overlap, census builds with TRACK_WRITES and TRACK_LOADS):**
+
+| | before | after the gate |
+|---|---:|---:|
+| overlap-mode census, title heavy window, distinct shared words | 1,519 (snapshot 1,241, scratch 134, reverse 135, mixed 41) | **235** (snapshot 199, scratch 4, reverse 10, mixed 26) |
+| of them in the emitter instances (0x0810xxxx) | 1,004 + 120 | **0** |
+| of them the MMATRIX buffer 0x00231D40-0x002322E0 (reverse, draw 0x14370 against the update's gather 0x163D0) | 104 | **0** |
+| `dogenzaka_stage` frames 24300-24600, distinct shared words | (serial census 3,582) | **275**, all on 0x05F4xxxx-0x05F7xxxx (poses and animated object records) and three stray words |
+| `fast_route213` overlap, 200 s (11,400 frames) and `dogenzaka_stage` to frame 31,801 | | no TRAP, no error, exit 0; the stage load passed |
+
+The remaining words are the poses and the animated object records (checkpoint 2) and a few single words. 414 jobs reached the gate in the title run;
+the update had already stopped for all but one (it waited 0.2 ms once): on the PC, at 60 fps, the draw reaches the emitters after
+the update has ended, so the gate is a guarantee more than a wait.
+
+**Cost, PC.** No variants, no copy, no table: the tax on the draw thread is the gate's two atomic operations a job. The draw job splits
+at the gate into 9.19 ms before it (beside the update) and 7.40 ms after it (beside nothing) of 16.6; a PC overlap run of 24 s holds 59.9 fps
+as before. **Scaled to the Vita** with p52's census (draw thread 29.0 ms, game thread 13.0 ms), by the PC's 55/45 split: about 16 ms
+before the gate and 13 after. The frame is then max(update, 16) + 13 = 29 ms: unchanged against p52's 29.0 while the update stays under 16 ms.
+Risk: with `--catch-up 2` (two updates, about 26 ms, in a frame) the update outlasts the part before the gate and the frame becomes 26 + 13 = 39 ms
+against p52's 29; the gate would then have to release at the end of the update's last emitter write (the late update walk) instead
+of the turn's end. Not built.
+
+**Probes** (sdlgpu, `fast_route213`, frames 1200, 1260, 1320, 1380, 1430, paced; `off` once, overlap twice): the overlap frames show the same
+scenes as `off` with no torn geometry or missing object; they differ in the camera's phase (the paced frame number does not name one game time in
+overlap: overlap against overlap differs by up to 94% of the pixels at frame 1430, where one run is a scene fade ahead of the other). The bars and
+white strips at frame 1200 are the game's wipe-in of the logo and appear in `off` as well.
