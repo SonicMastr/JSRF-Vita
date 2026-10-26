@@ -950,3 +950,23 @@ Rows that are new with the copies on (p73, ms a frame): `object_snapshot_merge` 
 **The census after all of it** (PC, frames 1171-1441, copies on): 24 contested words, 9 that changed in no window and 15 that changed in some (at most 15 of 212): the 7 reverse words of the records class (3 windows), the 3 of the 0x290 class (1), the characters' children's 8 (0), the 0xD0 class's 3 (0), one word of the 0x4C class's pool (1), and the game object's +0x78 and +0x94, which are handled by the wrapper and the handshake above and which the census still lists because both threads touch them. Gate-only is 234 words.
 
 **D8's conclusion (landed 2026-10-25).** The exact copies (`--overlap-copies on`) run the flyover at 30.1-30.5 fps against gate-only's 30.6-30.7 (s45), with 24 contested words left against 234 (9 never change, 15 change in at most 15 of 212 windows); the +0x78 flag race and the +0x94 read, which the gate-only build still has, are closed in both. All three options default to off (`--draw-thread` off, `--overlap-copies` off, `--overlap-skip-draw` off). The next lever is a per-class field list for the characters and the poses' rotation arrays (the only contested pose words), copying those ranges and refreshing the rest of each object in full every few posts.
+
+### M19-D8 on Dogenzaka's stage (2026-10-26; evidence only, no default changed)
+
+The conclusion above rests on the title flyover. The user reported vertex glitches under overlap in play, so the same census ran on `dogenzaka_stage` (frames 24300-25300 of the route; PC, `--renderer null`, 1001 posts).
+
+| Window (PC census) | copies | contested words | changed in some window | most windows changed |
+|---|---|---|---|---|
+| title flyover (D8 step 1) | on | 24 | 15 | 15 of 212 |
+| Dogenzaka stage | off | 282 | 112 | 986 of 1001 |
+| Dogenzaka stage, the classes below copied | on | 47 | 2 | 984 of 1001 |
+
+By class, the stage's changed words (copies off) were mostly the character class's pose and animation blocks (vtables 0x1CCFF8, 0x1CD6E8: 80 words changing in 832-972 windows), the 0x1CDAE0 and 0x1CD730 draw objects, a record class 0x1CA678 and a 0x240-byte child 0x1CD518 that the draw itself stores into. The title had none of them in view. Copied now, with a merge back at the join where the draw stores (`merge_back`, records, a swizzle list): the anim, character, C4, A, H, G, X and Y classes. Not copied: the two 0x1E9C children, D, F, E (no change in the stage census).
+
+The remaining stage words with copies on: 45 never changed; one word at the class created by 0x3FE20 (constructor 0x3F4E0, vtable 0x1CA558, draws 0x402C0 and 0x40300 through 0x3F9E0) changed in 984 of 1001 windows. A copy of that class (0x190 bytes) was tried and crashed the PC run at tick 17181 (not reproduced under cdb), so it is not in the tree.
+
+**A new exactness measure.** The GXM bank's identity set (the keys of every vertex and fragment program the run asks for, `--gxm-identities`) must be equal serial and overlap, because a draw seeing a different object builds a different program key. Serial against overlap differed by 30 + 1 keys with the gate only, 2 + 2 with the copies, 0 + 2 with the Y merge and all classes restored. The two left are fixed-function vertex keys (two texture sets without a matrix) that point at one more source: the family around 0xC25D0 and the 0x3F9E0 pair; the stage is therefore not proven exact.
+
+**Cost.** The object copies a post (stage, by class, in kSnapshotClasses order): 19.1, 1.73, 1.00, 4.04, 12.6, 0.45, 0.40, 0.62. No periodic refresh was built: the changed words change in nearly every window, so a refresh would be a copy a post.
+
+**Device (s46-s52, Razor on, `dogenzaka_stage`, window t24300-25300).** Serial p46cpu: 31.84 fps, game thread 27.02 ms. Overlap p82/p83/p84/p85 (copies on) ran the stage at 47.5-48.1 fps with a draw of 20.3-20.7 ms a tick and the draw-phase idle at 6.7-9.4 ms a core, but every arm that reached the end of the window (p81 to p85) died at tick 20.3-21.1k inside the exit path (coredump, no log line; the terminate handler of p84 on never wrote its line), with the 0x240 child copied (p81 to p84) and not copied (p85). Earlier arms (p80) aborted at strict-bank misses, which new banks fixed. The cause of the crash is unknown; the leg is not a clean stage run, so the numbers above are not a measurement of an exact build. Probe frames (serial, 15 across the stage window; p80 4; p82 2) are in `m22.out/device-probes/d8-s49-*`. The defaults stay off (`--draw-thread`, `--overlap-copies`, `--overlap-skip-draw`).
