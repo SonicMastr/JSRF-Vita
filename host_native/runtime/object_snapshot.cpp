@@ -17,7 +17,6 @@
 #include <utility>
 #include <vector>
 
-#include "fast_copy.h"
 #include "guest_readable.h"
 #include "overrides.h"
 #include "snapshot_gate.h"
@@ -50,6 +49,8 @@ std::vector<std::pair<uint32_t, uint32_t>> g_copies;   // (object, copy), sorted
 std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (object, class index), kept to spare an allocation a post
 struct Merge {
     uint32_t live, copy, pristine, size;
+    uint32_t parent_copy;   // the object's copy, for a record array's entry (0 for an object's): drawn follows the object
+    bool drawn;             // the draw thread called the object's draw method (its copy may have been stored into)
 };
 std::vector<Merge> g_merges;   // the copies the draw may store into (merge_back classes, the game object)
 ObjectSnapshotCounts g_counts;
@@ -196,7 +197,7 @@ void object_snapshot_post() {
             continue;
         }
         const xmem::GuestAddr copy = g_arena + used;
-        fast_copy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
+        std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
         g_copies.emplace_back(object, copy);
         used += size;
         ++g_counts.copied;
@@ -207,21 +208,21 @@ void object_snapshot_post() {
             const uint64_t bytes = uint64_t(game::recomp::load32(object + cls.array_count)) * cls.array_element;
             const uint32_t padded = uint32_t((bytes + 15u) & ~15u);
             if (records && bytes && bytes <= kMaxArrayBytes && readable(records, uint32_t(bytes)) && used + padded <= kArenaBytes) {
-                fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(records), size_t(bytes));
+                std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(records), size_t(bytes));
                 game::recomp::store32(copy + cls.array_pointer, g_arena + used);
                 const uint32_t array_copy = g_arena + used;
                 used += padded;
                 if (cls.merge_back && used + padded <= kArenaBytes) {   // the draw stores into the records too: merged back as the object is
-                    fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(array_copy), size_t(bytes));
-                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes)});
+                    std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(array_copy), size_t(bytes));
+                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, false});
                     used += padded;
                 }
             }
         }
         if (cls.merge_back && used + size <= kArenaBytes) {
             // The copy as made (after the array pointer was aimed at its copy), to tell later what the draw changed.
-            fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
-            g_merges.push_back({object, copy, g_arena + used, cls.size});
+            std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
+            g_merges.push_back({object, copy, g_arena + used, cls.size, 0, false});
             used += size;
         }
     }
@@ -229,7 +230,7 @@ void object_snapshot_post() {
 
 void object_snapshot_merge() {
     for (const Merge& m : g_merges) {
-        if (!readable(m.live, m.size)) continue;   // freed since (the join precedes a deletion, so this is for a stray)
+        if (!m.drawn || !readable(m.live, m.size)) continue;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
         if (std::memcmp(xmem::host<const uint8_t>(m.copy), xmem::host<const uint8_t>(m.pristine), m.size) == 0) continue;   // the draw stored nothing
         const uint32_t* copy = xmem::host<const uint32_t>(m.copy);
         const uint32_t* pristine = xmem::host<const uint32_t>(m.pristine);
@@ -256,7 +257,10 @@ void object_snapshot_merge() {
 
 uint32_t object_snapshot_copy_of(uint32_t object) {
     const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), std::make_pair(object, uint32_t(0)));
-    return it != g_copies.end() && it->first == object ? it->second : object;
+    if (it == g_copies.end() || it->first != object) return object;
+    for (Merge& m : g_merges)   // (a handful: the draw thread's, with the game thread idle)
+        if (m.copy == it->second || m.parent_copy == it->second) m.drawn = true;
+    return it->second;
 }
 
 size_t object_snapshot_draw_wrappers() {

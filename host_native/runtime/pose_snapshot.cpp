@@ -15,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "fast_copy.h"
 #include "guest_readable.h"
 #include "overrides.h"
 #include "spin_lock.h"
@@ -201,7 +200,7 @@ void pose_snapshot_post() {
             if (r.original == original && r.size >= size) return true;   // shared by two models
         const uint32_t padded = (size + 15u) & ~15u;
         if (used + padded > kArenaBytes) return false;
-        fast_copy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(original), size);
+        std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(original), size);
         g_regions.push_back({original, size, g_arena + used});
         used += padded;
         return true;

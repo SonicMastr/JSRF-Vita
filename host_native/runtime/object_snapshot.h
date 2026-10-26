@@ -33,11 +33,8 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     // creates for its case 5 (constructor 0x000B4FD0, destructor 0x000B5CC0, draw 0x000B5EB0) and the 0xD0 stage-sequence
     // class (0x0007B8D0 creates it with 0x0007B850; destructor 0x0007AF80, draw 0x0007B750). Each class's destructor is the
     // function that stores its vtable a second time; vtable + 0xC is the draw (the walk's +0xC call).
-    {0x001CD320, 0x1E9C, 0x000963E0, 0x000964B0, 0x00096560},
-    {0x001CD3A0, 0x1E9C, 0x000969E0, 0x00096AB0, 0x00096B60},
     {0x001C4D10, 0xC4, 0x00024670, 0x000243F0, 0x00024400},   // 0x00012AE0's _malloc(0xC4); the census's 0x04E4831C (60 of 212 jobs)
     {0x001CD910, 0x4C, 0x000B4FD0, 0x000B5CC0, 0x000B5EB0, 0x44, 0x48, 0x248},   // 0x000B4FD0: [this+0x44] = _malloc(count * 0x248)
-    {0x001CCE70, 0xD0, 0x0007B850, 0x0007AF80, 0x0007B750},
     // The classes whose draw stores into the object (see kMergeClasses' note below): copied, and merged back at the join.
     {0x001CDAE0, 0x1A0, 0x000BD8D0, 0x000BDAE0, 0x000BDFD0, 0, 0, 0, true},
     {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
@@ -47,6 +44,12 @@ constexpr SnapshotClass kSnapshotClasses[] = {
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
 // functions that store the vtable (the census's mixed and reverse signatures).
+// Not copied, with the census's evidence (PC, copies off, the 212 job windows of frames 1171-1441, words that differ between a job's post
+// and its join): the characters' two 0x1E9C children, vtables 0x001CD320 and 0x001CD3A0 (constructors 0x000963E0 and 0x000969E0,
+// destructors 0x000964B0 and 0x00096AB0, draws 0x00096560 and 0x00096B60; 24 KB of the 45 KB a post copied), whose eight contested words
+// changed in no window, and the 0xD0 stage-sequence class, vtable 0x001CCE70 (constructor 0x0007B850, destructor 0x0007AF80, draw
+// 0x0007B750), whose three changed in none. The Vita's guest memory copies at about 200 MB/s (s41 to s42: 0.22 ms for 49 KB), so a class
+// whose contested words never change is not worth its bytes.
 constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
 
 // Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot
