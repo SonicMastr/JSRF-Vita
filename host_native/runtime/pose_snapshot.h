@@ -36,6 +36,10 @@ void clear_pose_snapshot();
 
 // True once a post made copies; false otherwise, so the walker's rebase costs one load then.
 extern bool g_pose_snapshot_active;
+struct PoseHit {
+    uint32_t original, size, copy;
+};
+extern PoseHit g_pose_hit[4];   // the block each role last found (the walker asks one model's blocks in turn)
 extern uint32_t g_pose_low, g_pose_span;   // the copied blocks' span (low, high - low)
 uint32_t pose_snapshot_rebase_copy(uint32_t address);
 uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role);   // (without the thread test)
@@ -43,7 +47,10 @@ uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role);   // (
 // `role` (0 the bone record, 1 translation, 2 rotation, 3 scale) picks the block that call last found: a walk asks the same four
 // blocks of one model in turn.
 inline uint32_t pose_snapshot_rebase_draw(uint32_t address, uint32_t role = 0) {
-    return g_pose_snapshot_active && address - g_pose_low < g_pose_span ? pose_snapshot_rebase_copy_draw(address, role) : address;
+    if (!g_pose_snapshot_active || address - g_pose_low >= g_pose_span) return address;
+    const PoseHit& hit = g_pose_hit[role & 3];
+    const uint32_t offset = address - hit.original;
+    return offset < hit.size ? hit.copy + offset : pose_snapshot_rebase_copy_draw(address, role);   // the last block again, or a search
 }
 // On the draw thread: the copy of the address, when it lies in a copied block; else the address.
 inline uint32_t pose_snapshot_rebase(uint32_t address) {

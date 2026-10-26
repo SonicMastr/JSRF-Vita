@@ -23,6 +23,7 @@ namespace native {
 
 bool g_pose_snapshot_active = false;
 uint32_t g_pose_low = 0, g_pose_span = 0;
+PoseHit g_pose_hit[4] = {};
 
 namespace {
 
@@ -243,6 +244,7 @@ void pose_snapshot_post() {
     g_counts.bytes += used;
     g_pose_snapshot_active = !g_regions.empty();
     for (size_t& hit : g_last_hit) hit = 0;
+    for (PoseHit& hit : g_pose_hit) hit = PoseHit{0, 0, 0};
     g_low = 0xFFFFFFFFu;
     g_high = 0;
     for (const Region& r : g_regions) {
@@ -259,12 +261,11 @@ uint32_t pose_snapshot_rebase_copy(uint32_t address) {
 }
 
 uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role) {
-    const Region& last = g_regions[g_last_hit[role & 3]];
-    if (address - last.original < last.size) return last.copy + (address - last.original);
     for (size_t i = 0; i < g_regions.size(); ++i) {
         const uint32_t offset = address - g_regions[i].original;
         if (offset < g_regions[i].size) {
             g_last_hit[role & 3] = i;
+            g_pose_hit[role & 3] = PoseHit{g_regions[i].original, g_regions[i].size, g_regions[i].copy};
             return g_regions[i].copy + offset;
         }
     }

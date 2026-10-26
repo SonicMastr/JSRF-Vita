@@ -68,6 +68,14 @@ struct OverlapAddresses {
     // the draw's call of the draw tick hook, 0x00013B33's target, comes right after that read, so the game thread waits after a post
     // until the draw thread has made it (spec M19-D8). 0 = no marker (the tests).
     uint32_t tick_marker = 0x0015FA20;
+    // The game object's message word +0x78: 0x000129B0 sets it to 1 (a virtual method), the update's start clears it, the game thread never
+    // reads it, and the viewport pass 0x00012C80 reads it on the draw thread. The draw of a tick wants the value its tick ended with, which
+    // the next update's clear has usually overwritten by the time the draw gets there (3 of 212 windows of the heavy flyover). On the draw
+    // thread the wrapper of 0x00012C80 stores the job's value into the word for the call and puts the word back after it (spec M19-D8).
+    // 0 = off (the tests).
+    uint32_t viewport_draw = 0x00012C80;
+    uint32_t viewport_flag_setter = 0x000129B0;
+    uint32_t viewport_flag_offset = 0x78;
 };
 
 // The D3D front's handoff, which the boot supplies (the runtime depends on no D3D library).
@@ -111,7 +119,7 @@ struct OverlapCounts {
     // Spec M19-D8, where the time between two jobs goes (the draw thread idle): from a job's end to the next job's start, in all and by
     // the game thread's part of it: the join's epilogue (matrix copy back, the front, the merge, the kept calls and frees) and the post's
     // preparation (the matrix copy, the snapshots, the front), and the wait for the draw's first read.
-    uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0, pose_post_ns = 0, object_post_ns = 0;
+    uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0, pose_post_ns = 0, object_post_ns = 0, viewport_flag_passes = 0;
     uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 

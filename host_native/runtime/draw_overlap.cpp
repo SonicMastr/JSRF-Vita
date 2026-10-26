@@ -117,6 +117,10 @@ struct Overlap {
     uint64_t last_finish_ns = 0;           // the draw thread's: when the last job ended
     std::atomic<bool> read_done{false};    // the draw has made the tick hook call after the tail's first reads (set by the marker)
     xplat_semaphore* read_sem = nullptr;
+    Function viewport_original = nullptr;  // 0x00012C80's and the flag setter's slots, as they were
+    Function flag_setter_original = nullptr;
+    std::atomic<uint32_t> flag_sets{0};    // calls of the flag setter off the draw thread (the game thread's)
+    uint32_t job_flag = 0;                 // game+0x78 when the job was posted
     Function tick_slot = nullptr;          // what the tick hook's slot held
     uint64_t last_exit_ns = 0;             // the game thread left the last tail at this time: the next tail's tick began then
     uint32_t draw_fs_base = 0;
@@ -263,6 +267,32 @@ void end_turn_on_game_thread(Cpu& c, uint32_t game) {
     c.returns_float = 0;
 }
 
+// 0x000129B0 (the flag setter): counted off the draw thread, then what it did.
+void flag_setter_override(Cpu& c) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) g.flag_sets.fetch_add(1, std::memory_order_relaxed);
+    g.flag_setter_original(c);
+}
+
+// 0x00012C80 (the viewport pass) on the draw thread: the word the update clears at each start holds the value of the tick the job draws
+// while the pass runs. The word is put back as it stood before, unless the update stored it meanwhile (the setter was called: it stores 1),
+// in which case that store stays. Nothing else reads the word, so nothing else sees the value borrowed.
+void viewport_override(Cpu& c) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) {
+        g.viewport_original(c);
+        return;
+    }
+    std::atomic<uint32_t>* word = reinterpret_cast<std::atomic<uint32_t>*>(xmem::host<uint32_t>(c.ecx + g.addresses.viewport_flag_offset));
+    const uint32_t sets_before = g.flag_sets.load(std::memory_order_relaxed);
+    const uint32_t saved = word->exchange(g.job_flag, std::memory_order_acq_rel);
+    g.viewport_original(c);
+    const uint32_t sets_after = g.flag_sets.load(std::memory_order_relaxed);
+    // The update has set the flag since (1) or has not: put back what it had, or 1.
+    uint32_t expected = g.job_flag;
+    const uint32_t restored = sets_after != sets_before ? 1u : saved;
+    word->compare_exchange_strong(expected, restored, std::memory_order_acq_rel);   // a different value there is a later store of the update's
+    ++g.counts.viewport_flag_passes;
+}
+
 // The tick hook's slot (0x0015FA20): on the draw thread the first call of a job says that the tail's first reads are done.
 void tick_marker_override(Cpu& c) {
     if (xmem::thread_tag() == xmem::kDrawThreadTag && !g.read_done.exchange(true, std::memory_order_acq_rel))
@@ -313,6 +343,7 @@ void tail_override(Cpu& c) {
     g.job.cpu = c;
     std::memcpy(g.job.frame, xmem::host<const uint8_t>(c.esp), kFrameBytes);
     g.job.skip_present = load32(game + kSkipPresent);
+    if (g.addresses.viewport_draw) g.job_flag = load32(game + g.addresses.viewport_flag_offset);
     // Spec M19-D8: the draw's view of the update's state (the objects and the poses it reads) is taken from the live state while the draw
     // already runs: the job is posted first and the draw waits at the snapshot gate only if it reaches a copied read before the copies are
     // done. Nothing of the update runs until this tail returns, so the copies see the state the update ended with. (The game object
@@ -561,6 +592,16 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
         return false;
     }
     if (marker) g.tick_slot = *marker->slot;
+    const DispatchEntry* viewport = addresses.viewport_draw ? find_entry(addresses.viewport_draw) : nullptr;
+    const DispatchEntry* setter = addresses.viewport_draw ? find_entry(addresses.viewport_flag_setter) : nullptr;
+    if (addresses.viewport_draw && (!viewport || !viewport->slot || !*viewport->slot || !setter || !setter->slot || !*setter->slot)) {
+        error = "native draw overlap requires slots for the viewport pass and its flag setter";
+        return false;
+    }
+    if (viewport) {
+        g.viewport_original = *viewport->slot;
+        g.flag_setter_original = *setter->slot;
+    }
     g.posted = xplat_semaphore_create(0);
     g.done = xplat_semaphore_create(0);
     g.started = xplat_semaphore_create(0);
@@ -579,7 +620,9 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
         !override_with_function(addresses.present_decision, &present_decision_override) ||
         !override_with_function(addresses.end, &end_override) ||
         (scene && !override_with_function(addresses.scene_draw, &scene_draw_override)) ||
-        (marker && !override_with_function(addresses.tick_marker, &tick_marker_override))) {
+        (marker && !override_with_function(addresses.tick_marker, &tick_marker_override)) ||
+        (viewport && (!override_with_function(addresses.viewport_draw, &viewport_override) ||
+                      !override_with_function(addresses.viewport_flag_setter, &flag_setter_override)))) {
         error = "native draw overlap: no writable translated slot";
         return false;
     }

@@ -64,11 +64,17 @@ bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M1
 std::atomic<bool> g_hold{false};   // the tail waits here, before the gate, until it is cleared (a job still in part 1)
 uint64_t g_budget_ns = 0;          // OverlapHooks::frame_budget_ns
 uint32_t g_scene_draw_address = 0;
+uint32_t g_viewport_address = 0;   // non-zero: the tail calls the viewport pass (its flag word at +0x78, spec M19-D8)
+uint32_t g_viewport_seen = 99;
 uint32_t g_marker_address = 0;   // non-zero: the tick hook's slot the tail calls after a pause (spec M19-D8's handshake)
 std::atomic<bool> g_scene_hold{false};
 uint32_t g_scene_game = 0;   // non-zero: the tail reaches the scene draw as 0x00013D79 does
 constexpr uint32_t kSceneDraw = 0x00011600;
 
+void viewport_probe(Cpu& c) {   // the viewport pass: reads the flag word through ECX, a thiscall with no stack arguments
+    g_viewport_seen = load32(c.ecx + 0x78);
+    c.esp += 4;
+}
 void marker_probe(Cpu& c) {   // the tick hook: a bare RET
     c.esp += 4;
 }
@@ -82,12 +88,17 @@ void tail_probe(Cpu& c) {
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
     while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     while (g_scene_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g_viewport_address) {
+        push(c, 0x00013D7E);
+        c.ecx = g_scene_game;
+        slot_of(g_viewport_address)(c);
+    }
     if (g_marker_address) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         push(c, 0x00013B38);
         slot_of(g_marker_address)(c);
     }
-    if (g_scene_game) {
+    if (g_scene_game && g_scene_draw_address) {
         push(c, 0x00013D7E);
         c.ecx = g_scene_game;
         slot_of(kSceneDraw)(c);   // the native scene draw pops its own return address
@@ -154,6 +165,10 @@ struct OverlapFixture : NativeFixture {
         REQUIRE(native::override_with_function(kEnd, &end_probe));
         REQUIRE(native::override_with_function(kPresent, &present_probe));
         if (g_marker_address) REQUIRE(native::override_with_function(g_marker_address, &marker_probe));
+        if (g_viewport_address) {
+            REQUIRE(native::override_with_function(g_viewport_address, &viewport_probe));
+            REQUIRE(native::override_with_function(g_viewport_address + 0x100, &marker_probe));
+        }
         REQUIRE(native::override_with_function(kStateCall, &state_probe));
         g_state_calls.clear();
         native::OverlapAddresses addresses;
@@ -164,6 +179,8 @@ struct OverlapFixture : NativeFixture {
         addresses.tls_size = tls_size;
         addresses.matrix_globals = matrices;
         addresses.tick_marker = g_marker_address;
+        addresses.viewport_draw = g_viewport_address;
+        addresses.viewport_flag_setter = g_viewport_address ? g_viewport_address + 0x100 : 0;
         addresses.scene_draw = g_scene_draw_address;   // 0: none (the tests of the scene draw name fixture slots)
         if (g_scene_draw_address) {
             const uint32_t scratch = xmem::guest(guest.bytes(0x40));
@@ -549,4 +566,24 @@ TEST_CASE("M19-D8: after a post the game thread waits for the draw's call of the
         native::join_draw_job(native::JoinReason::Turn);
     }
     g_marker_address = 0;
+}
+
+TEST_CASE("M19-D8: the viewport pass on the draw thread sees the flag word of the tick it draws, and the word is put back after it") {
+    g_viewport_address = 0x00011700;
+    {
+        OverlapFixture f;
+        g_scene_game = f.game;
+        g_scene_hold = true;
+        store32(f.game + 0x78, 1);   // set by the tick that is drawn
+        Cpu& c = f.at_tail();
+        slot_of(kTail)(c);   // posted with the flag 1
+        store32(f.game + 0x78, 0);   // the next update's start clears it
+        g_scene_hold = false;
+        native::join_draw_job(native::JoinReason::Turn);
+        CHECK(g_viewport_seen == 1);
+        CHECK(load32(f.game + 0x78) == 0);   // put back as the update left it
+        CHECK(native::overlap_counts().viewport_flag_passes == 1);
+    }
+    g_viewport_address = 0;
+    g_scene_game = 0;
 }

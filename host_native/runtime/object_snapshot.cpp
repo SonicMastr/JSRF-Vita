@@ -237,15 +237,18 @@ void object_snapshot_post() {
 void object_snapshot_merge() {
     for (const Merge& m : g_merges) {
         if (!m.drawn || !readable(m.live, m.size)) continue;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
-        if (std::memcmp(xmem::host<const uint8_t>(m.copy), xmem::host<const uint8_t>(m.pristine), m.size) == 0) continue;   // the draw stored nothing
-        const uint32_t* copy = xmem::host<const uint32_t>(m.copy);
-        const uint32_t* pristine = xmem::host<const uint32_t>(m.pristine);
+        const uint8_t* copy_bytes = xmem::host<const uint8_t>(m.copy);
+        const uint8_t* pristine_bytes = xmem::host<const uint8_t>(m.pristine);
         uint32_t* live = xmem::host<uint32_t>(m.live);
         const uint32_t words = m.size / 4;
-        for (uint32_t i = 0; i < words; i += 2) {
-            // Two words a step: most of an object is what the draw read and did not store.
-            if (copy[i] == pristine[i] && (i + 1 >= words || copy[i + 1] == pristine[i + 1])) continue;
-            for (uint32_t k = i; k < i + 2 && k < words; ++k) {
+        // Guest memory reads at about 100 ns a word on the device (s44), so the copy is compared with the copy as made 64 bytes at a time,
+        // by memcmp's burst loads, and only a 64-byte block that differs is walked word by word (the draw stores a few words of an object).
+        for (uint32_t block = 0; block < words; block += 16) {
+            const uint32_t block_words = std::min<uint32_t>(16, words - block);
+            if (std::memcmp(copy_bytes + 4 * block, pristine_bytes + 4 * block, 4 * block_words) == 0) continue;
+            const uint32_t* copy = reinterpret_cast<const uint32_t*>(copy_bytes);
+            const uint32_t* pristine = reinterpret_cast<const uint32_t*>(pristine_bytes);
+            for (uint32_t k = block; k < block + block_words; ++k) {
                 if (copy[k] != pristine[k] && live[k] == pristine[k]) {
                     live[k] = copy[k];
                     ++g_counts.merged_words;
