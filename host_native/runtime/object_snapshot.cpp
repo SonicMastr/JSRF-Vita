@@ -45,7 +45,11 @@ Function g_draws[kMaxClasses] = {};   // the draw methods' slots: the draw threa
 uint32_t g_used = 0;   // bytes of the arena the current post has used
 xmem::GuestAddr g_arena = 0;   // guest memory: the translated draw methods read the copies
 // The last post's table: object -> copy. Written by the game thread with the draw idle, read by the draw thread while it runs.
-std::vector<std::pair<uint32_t, uint32_t>> g_copies;   // (object, copy), sorted by object: the post's order
+struct CopyEntry {
+    uint32_t object, copy;
+    uint32_t merge_first, merge_end;   // the merge entries of this object (its records', then its own): the range to mark drawn
+};
+std::vector<CopyEntry> g_copies;   // sorted by object: the post's order
 std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (object, class index), kept to spare an allocation a post
 struct Merge {
     uint32_t live, copy, pristine, size;
@@ -198,7 +202,7 @@ void object_snapshot_post() {
         }
         const xmem::GuestAddr copy = g_arena + used;
         std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
-        g_copies.emplace_back(object, copy);
+        g_copies.push_back({object, copy, uint32_t(g_merges.size()), uint32_t(g_merges.size())});
         used += size;
         ++g_counts.copied;
         ++g_counts.copied_by_class[entry.second];
@@ -215,6 +219,7 @@ void object_snapshot_post() {
                 if (cls.merge_back && used + padded <= kArenaBytes) {   // the draw stores into the records too: merged back as the object is
                     std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(array_copy), size_t(bytes));
                     g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, false});
+                    g_copies.back().merge_end = uint32_t(g_merges.size());
                     used += padded;
                 }
             }
@@ -223,6 +228,7 @@ void object_snapshot_post() {
             // The copy as made (after the array pointer was aimed at its copy), to tell later what the draw changed.
             std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
             g_merges.push_back({object, copy, g_arena + used, cls.size, 0, false});
+            g_copies.back().merge_end = uint32_t(g_merges.size());
             used += size;
         }
     }
@@ -256,11 +262,11 @@ void object_snapshot_merge() {
 }
 
 uint32_t object_snapshot_copy_of(uint32_t object) {
-    const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), std::make_pair(object, uint32_t(0)));
-    if (it == g_copies.end() || it->first != object) return object;
-    for (Merge& m : g_merges)   // (a handful: the draw thread's, with the game thread idle)
-        if (m.copy == it->second || m.parent_copy == it->second) m.drawn = true;
-    return it->second;
+    const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), object,
+                                     [](const CopyEntry& entry, uint32_t value) { return entry.object < value; });
+    if (it == g_copies.end() || it->object != object) return object;
+    for (uint32_t i = it->merge_first; i < it->merge_end; ++i) g_merges[i].drawn = true;   // (the draw thread's, with the game thread idle)
+    return it->copy;
 }
 
 size_t object_snapshot_draw_wrappers() {

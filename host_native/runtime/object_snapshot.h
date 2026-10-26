@@ -37,9 +37,7 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     {0x001CD910, 0x4C, 0x000B4FD0, 0x000B5CC0, 0x000B5EB0, 0x44, 0x48, 0x248},   // 0x000B4FD0: [this+0x44] = _malloc(count * 0x248)
     // The classes whose draw stores into the object (see kMergeClasses' note below): copied, and merged back at the join.
     {0x001CDAE0, 0x1A0, 0x000BD8D0, 0x000BDAE0, 0x000BDFD0, 0, 0, 0, true},
-    {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
     {0x001CD730, 0x1D4, 0x000ADE90, 0x000AE220, 0x000AE560, 0, 0, 0, true},
-    {0x001CD838, 0x4C, 0x000B0A20, 0x000B1130, 0x000B2D20, 0x44, 0x48, 0x1E0, true},   // its 0x1E0-byte records ([this+0x44], count at +0x48) are stored into by the draw too
 };
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
@@ -50,6 +48,11 @@ constexpr SnapshotClass kSnapshotClasses[] = {
 // changed in no window, and the 0xD0 stage-sequence class, vtable 0x001CCE70 (constructor 0x0007B850, destructor 0x0007AF80, draw
 // 0x0007B750), whose three changed in none. The Vita's guest memory copies at about 200 MB/s (s41 to s42: 0.22 ms for 49 KB), so a class
 // whose contested words never change is not worth its bytes.
+// Not copied either: the 0x290 class (vtable 0x001CD7F8, constructor 0x000AFEE0, destructor 0x000B0190, draw 0x000B06E0) and the 0x4C class
+// with 0x1E0-byte records (vtable 0x001CD838, constructor 0x000B0A20, destructor 0x000B1130, draw 0x000B2D20; the records are
+// [this+0x44], their count [this+0x48]). The draw stores into them (the census's reverse words, which the update reads a frame
+// later) but the stored value differed between a job's post and its join in 1 of 212 windows (0x290) and 3 of 197 (records): at worst
+// the update reads the value of one frame earlier in under 2 percent of the windows, and merging the records back cost 0.24 ms a frame.
 constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
 
 // Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot
