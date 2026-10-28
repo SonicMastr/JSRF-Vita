@@ -140,6 +140,22 @@ The groups of D0 replace the single generation. Each derived value is recomputed
 the pipeline, the pixel key, the combiner and pixel uniforms, the samplers. The back receives a delta packet (the
 changed groups' bytes) instead of a 1,096-byte snapshot packet per generation.
 
+**The delta snapshot, as built (2026-10-28, ff882ac8).**
+- The front keeps the bytes the back holds. A snapshot packet carries a mask of the 18 blocks (seventeen 64-byte blocks
+  and the 8-byte tail) that differ from them, and those blocks packed (`xd3d8_back/snapshot_delta.h`). The back patches
+  its copy.
+- It needs none of the change signals.
+- Identity: on `fast_route213`, deterministic, 60 s, the parent build (inline) against the delta build (inline, thread,
+  deferred):
+  - frame digests are equal over 3,597 frames, and over deferred's 3,596;
+  - every frame's hash is equal (the header's `host-sha1` aside).
+- The planted test changes one block twice, so the second packet overwrites what the first pointed at, and it is
+  still caught.
+- Saving: 4,483.5 MiB of packets became 4,354.4 MiB over the route, about 37 KiB a frame out of about 1.2 MiB. Most of
+  the ring's bytes are vertex data, so the device saving is small. Not measured on the device.
+- The compare-skip half (the three signals) can save at most about 0.45 ms, by D0: 69% of draws keep the snapshot, at
+  2.2 µs a compare.
+
 **The check mode.** `--d3d-change-check` (a diagnostic) runs the old compare beside the dirty tracking at every draw
 and stops the run, exit code 5, naming the slot and the last writer seen, when the compare finds a difference the
 tracking missed. The identity routes must run to their ends with zero misses before D1 becomes the default. A miss is
