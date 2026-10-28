@@ -8,6 +8,10 @@
 #include <xd3d8_back/index_range.h>
 #include <xkrnl/log.h>
 
+#include <cstdint>
+#include <cstring>
+
+#include "change_census.h"
 #include "draw_state.h"
 #include "frame_builder.h"
 #include "render_states.h"
@@ -33,6 +37,21 @@ struct DrawSetup {
     rhi::PipelineState pipeline;
     FrontSnapshot* snapshot = nullptr;            // this draw's snapshot (draw_state.h begin_draw_snapshot)
 };
+
+// Spec M24-D0: the census's view of a draw's inputs, captured only while the census is on.
+void note_draw_inputs(const Device& d) {
+    ChangeCensus& census = change_census();
+    if (!census.active()) return;
+    DrawInputs in;
+    std::memcpy(in.snapshot, shadows().bytes(kSnapshotBegin, DWORD(kSnapshotBytes)), kSnapshotBytes);
+    in.vertex_shader = d.state.vertex_shader;
+    in.stream_buffer = uint64_t(reinterpret_cast<uintptr_t>(d.state.streams[0].buffer));
+    in.stream_stride = d.state.streams[0].stride;
+    for (int n = 0; n < 4; ++n) in.textures[n] = uint64_t(reinterpret_cast<uintptr_t>(d.state.textures[n]));
+    in.target = d.pass_target.color;
+    in.pixel_shader = d.state.pixel_shader;
+    census.on_draw(in);
+}
 
 void skip(Device& d, SkipReason reason) {
     ++d.stats.skipped[size_t(reason)];
@@ -143,6 +162,7 @@ bool pass_without_depth(const Device& d) {
 bool plan_draw(Device& d, const DrawRequest& r) {
     // First, so that prepare()'s work hides the index list's cache miss (index_range.h, prefetch_index_head).
     if (r.indices != nullptr && r.index_count != 0) prefetch_index_head(r.indices, r.index_count);
+    note_draw_inputs(d);
     DrawSetup s;
     if (!prepare(d, r.primitive, s)) return false;
     const bool indexed = r.indices != nullptr;
@@ -233,6 +253,7 @@ bool plan_draw(Device& d, const DrawRequest& r) {
 }
 
 bool plan_immediate(Device& d) {
+    note_draw_inputs(d);
     DrawSetup s;
     if (!prepare(d, d.immediate.primitive, s)) return false;
     if (s.program) {

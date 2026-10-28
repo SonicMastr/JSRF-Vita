@@ -200,7 +200,7 @@ const char* const kUsage =
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)] [--d3d-copy prefetch|plain]\n"
     "            [--thread-layout default|m18 (PS Vita only; m18 by default) [--game-cpu 0|1 (with m18; 1 by default)]]\n"
     "            [--d3d-resident on|off (--renderer gxm or null)] [--recorder-cpu any|0-3 (PS Vita, --d3d-recorder thread)]\n"
-    "            [--cpu3 auto|on|off (PS Vita, with m18; auto by default)]\n"
+    "            [--cpu3 auto|on|off (PS Vita, with m18; auto by default)] [--d3d-change-census <first>-<last>]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -424,6 +424,17 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         }
         if (a == "--game-phase-timers") { o.game_phase_timers = true; continue; }
         if (a == "--d3d-discard") { o.d3d_discard = true; continue; }
+        if (a == "--d3d-change-census") {
+            std::vector<std::pair<uint64_t, uint64_t>> range;
+            if (i + 1 >= argc || !parse_frame_ranges(argv[++i], range) || range.size() != 1) {
+                err = "--d3d-change-census needs one inclusive frame range, such as 1171-1441";
+                return std::nullopt;
+            }
+            o.d3d_change_census = true;
+            o.d3d_change_census_first = range[0].first;
+            o.d3d_change_census_last = range[0].second;
+            continue;
+        }
         if (a == "--d3d-recorder") {
             const std::string value = i + 1 < argc ? argv[++i] : "";
             d3d_recorder_given = true;

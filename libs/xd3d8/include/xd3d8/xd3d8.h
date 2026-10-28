@@ -131,6 +131,10 @@ uint64_t joined_entries();
 // shadow globals, every return value and Swap's waits are the same, so the guest runs exactly the same code. Set before
 // the guest runs.
 void set_discard_recording(bool discard);
+// Spec M24-D0 (--d3d-change-census <first>-<last>, a diagnostic): for presented frames first..last, count which groups
+// of each draw's inputs changed since the draw before it and the packets the front sent, and log the table after the
+// last frame (change_census.h). It changes no output. Set before the guest runs.
+void set_change_census(uint64_t first_frame, uint64_t last_frame);
 // Spec M18-D0's scene signature: the device's totals as the last Swap left them, published by Swap on the game thread
 // for the render thread: frames presented, draws issued (every kind, as DrawCounters counts them at the call), and the
 // guest bytes the recorded draws read (each draw's vertex range times its stride, plus 2 bytes an index; the same on

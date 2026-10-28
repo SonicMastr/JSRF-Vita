@@ -48,6 +48,41 @@ A counter build (`--d3d-change-census`, a diagnostic, off by default) logs per f
 It runs on the three identity routes (`fast_route213`, `garage_free_roam`, `dogenzaka_stage`). The table it produces
 decides the order of D2-D4 and replaces this section's estimates.
 
+### D0 result (2026-10-27, `jsrf.exe` x86 debug, normal mode, catch-up 1, the build of this step)
+
+The routes are the title (`fast_route213`, frames 1171-1441) and the Dogenzaka hub route (`dogenzaka_from_hub`, frames
+6600-7600). Per frame:
+
+| | title | hub |
+|---|---:|---:|
+| draws | 576.7 | 206.4 |
+| repeat draws (no group changed) | 5.4% | 6.1% |
+| one group changed / two / three or more | 56.2% / 15.2% / 23.1% | 48.5% / 15.5% / 29.9% |
+| draws that change texture 0 / texture 1 | 65.4% / 21.7% | 75.0% / 25.8% |
+| draws that change the stream / the vertex shader | 35.1% / 29.1% | 30.2% / 35.6% |
+| draws that change stage 1's block / stage 0's | 15.4% / 3.8% | 20.7% / 3.4% |
+| draws that change render states 57-145 / 0-56 (combiners) / the pixel shader | 6.0% / 2.1% / 4.7% | 14.6% / 1.9% / 6.8% |
+| snapshot packets (new generations), 1,096 bytes each | 179.8 (202 KiB) | 77.9 (88 KiB) |
+| vertex-constant packets | 1,513.5 (114 KiB) | 758.0 (59 KiB) |
+| transform packets | 641.0 (60 KiB) | 234.0 (22 KiB) |
+| draw packets (with their staged vertex and index bytes) | 574.7 | 204.4 |
+| packets of every type | about 2,940 | about 1,310 |
+
+What it changes in the plan:
+- **D2 as written, the whole repeat draw, buys about 5% of draws.** Most draws are a different object: a new texture
+  in two of three draws, a new mesh in a third. D2 becomes per-group reuse. The vertex-shader decision is reused
+  while the shader is unchanged (71% of draws on the title). The stream's answer is reused while the stream is
+  unchanged (65%). The generation's pipeline and pixel key are already reused (D1 makes that cheaper). The state and
+  call packet split stays, because the pipeline and the pixel key change in about 31% of draws (179.8 of 576.7).
+- **D3 is the largest packet saving.** Setter packets outnumber draws about four to one: 2,155 vertex-constant and
+  transform packets a frame against 577 draws. Batching the setter calls between two draws cuts the title's packets
+  from about 2,940 to about 1,150.
+- **D4 keys its bind memo by texture, not by stage.** Texture 0 changes in 65-75% of draws, but the same textures
+  recur within a frame. So the memo is a small table keyed by the texture header's address and the cache's texture
+  event count, not one entry per stage.
+- **D1's delta packet** replaces 202 KiB a frame of snapshot copies with the changed groups' bytes. Stage 1's block and
+  the render states 57-145 are most of the changes.
+
 ## D1 Change detection without the 1,096-byte compare
 
 The compare exists because no setter sees every change (`draw_snapshot.h`). An audit of the translation (2026-10-27,
@@ -153,16 +188,15 @@ measured on its own: serial for the game thread, and overlap for the draw thread
 **Pass rule:** the front at least 1 ms lighter per step, and at least 4 ms lighter for D1-D4 together, with fps not
 lower.
 
-## Order
+## Order (revised by D0's result)
 
-1. D0, the census.
-2. D1's Ghidra reads: the dirty word's consumer, and the class-4 writers.
-3. D2, the repeat draw. It is likely the largest saving, and it needs D1's groups only for the "no dirty group" test,
-   for which today's compare is a correct stand-in until D1 lands.
-4. D1.
-5. D3.
-6. D4.
-7. D5, if D0 and the cache counters point at misses.
+1. D0, the census (done).
+2. D3, the setter batches: 2,155 packets a frame folded into about 577 batches.
+3. D4, the bind memo keyed by texture, and the stream memo.
+4. D2 as per-group reuse (the vertex-shader decision, the state and call packet split).
+5. D1's Ghidra reads (the dirty word's consumer, the class-4 writers), then D1 with its check mode and the delta
+   snapshot packet.
+6. D5, if the cache counters point at misses.
 
 ## Not in M24
 

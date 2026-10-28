@@ -76,6 +76,12 @@ bool set_up_measurements(const Options& o, std::string& err) {
                    unsigned(thread.placement.vita_cpu_mask), thread.may_spin ? ", idle spin 50 us" : "");
     }
     xd3d8::set_discard_recording(o.d3d_discard);
+    if (o.d3d_change_census) {
+        xd3d8::set_change_census(o.d3d_change_census_first, o.d3d_change_census_last);
+        log::write(log::Level::Info, "d3d change census: frames %llu-%llu (--d3d-change-census, spec M24-D0)",
+                   static_cast<unsigned long long>(o.d3d_change_census_first),
+                   static_cast<unsigned long long>(o.d3d_change_census_last));
+    }
     if (o.d3d_discard)
         log::write(log::Level::Info, "d3d: recording discarded: no draw or texture reaches the renderer "
                                      "(--d3d-discard, spec M18-D1)");

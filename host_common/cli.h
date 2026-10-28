@@ -159,6 +159,11 @@ struct Options {
     // --d3d-discard: xd3d8 records no draw and no texture, nothing the game sees changes (xd3d8::set_discard_recording).
     // For measurement only: refused with --deterministic, --probe-frames and --record-frames.
     bool d3d_discard = false;
+    // --d3d-change-census <first>-<last> (spec M24-D0, a diagnostic, both hosts): count which groups of each draw's inputs
+    // change, and the front's packets, over presented frames first..last, and log the table after the last.
+    bool d3d_change_census = false;
+    uint64_t d3d_change_census_first = 0;
+    uint64_t d3d_change_census_last = 0;
     // --scene-windows <windows>: the scene signature per window (host_common/scene_signature.h); any mode, both hosts.
     std::vector<MeasureWindow> scene_windows;
     // --d3d-recorder inline|deferred|thread (spec M18-D4.5): how xd3d8's recorder runs its back. `deferred`

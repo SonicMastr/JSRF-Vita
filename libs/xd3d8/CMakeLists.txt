@@ -19,6 +19,7 @@ add_library(xd3d8 STATIC
   src/default_state.cpp
   src/draw_state.cpp
   src/draw_snapshot.cpp
+  src/change_census.cpp
   src/frame_builder.cpp
   src/texture_cache.cpp
   src/draw_stats.cpp

@@ -601,3 +601,22 @@ TEST_CASE("M18-D5, the CPU3 amendment: resolve_cpu3 uses CPU3 only where the ker
     CHECK(err == "--cpu3 on: the kernel does not let this application run a thread on CPU3 (a plugin such as CapUnlocker "
                  "lifts its affinity check)");
 }
+
+TEST_CASE("M24-D0: --d3d-change-census takes one inclusive frame range on both hosts") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK_FALSE(o->d3d_change_census);
+    for (const bool vita : {false, true}) {
+        o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-change-census", "1171-1441"}, vita, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->d3d_change_census);
+        CHECK(o->d3d_change_census_first == 1171);
+        CHECK(o->d3d_change_census_last == 1441);
+    }
+    for (const char* bad : {"", "x", "1171", "1171-1441,1500-1600"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-change-census", bad}, false, err));
+        CHECK(err == "--d3d-change-census needs one inclusive frame range, such as 1171-1441");
+    }
+}

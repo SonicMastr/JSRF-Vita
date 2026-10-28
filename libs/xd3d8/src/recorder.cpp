@@ -9,10 +9,15 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "change_census.h"
 #include "device.h"
 #include "kernel_log.h"
 
 namespace xd3d8::detail {
+
+void Recorder::note_census(PacketType type, size_t bytes) {
+    change_census().on_packet(type, bytes);
+}
 
 Recorder::~Recorder() {
     // The thread runs what was published; the device's teardown (destroy_device) has drained already.

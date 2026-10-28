@@ -3,8 +3,10 @@
 #include <xkrnl/log.h>
 
 #include <atomic>
+#include <string>
 #include <utility>
 
+#include "change_census.h"
 #include "default_state.h"
 #include "device.h"
 #include "frame_builder.h"
@@ -45,6 +47,9 @@ void set_swap_observers(SwapBegan began, SwapEnded ended) {
 }
 void set_frame_finished(FrameFinished finished) { g_frame_finished = finished; }
 void set_discard_recording(bool discard) { g_discard_recording = discard; }
+void set_change_census(uint64_t first_frame, uint64_t last_frame) {
+    detail::change_census().set_window(first_frame, last_frame);
+}
 
 DrawTotals published_draw_totals() {
     DrawTotals t;
@@ -127,6 +132,9 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     detail::Device& d = detail::device();
     detail::end_frame();    // a Swap with nothing recorded still presents a frame
     ++d.frames_presented;   // the number ensure_frame() gave this frame's BeginFrame
+    // Spec M24-D0: after its window's last frame the change census logs its lines, once.
+    for (const std::string& line : detail::change_census().on_present(d.frames_presented))
+        xkrnl::log(xkrnl::LogLevel::Info, "%s", line.c_str());
     // Spec M18-D0: the scene signature's totals, once a frame.
     uint64_t draws = 0;
     for (const uint64_t n : d.draws.by_kind) draws += n;

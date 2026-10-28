@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "change_census.h"
 #include "recorder_thread.h"
 #include "texture_cache.h"
 #include "xd3d8/xd3d8.h"
@@ -56,6 +57,7 @@ public:
         // The front is the counts' only writer: plain increments, published once a Swap (publish_counts).
         ++counts_.packets;
         counts_.bytes += bytes;
+        if (g_change_census_on) note_census(Body::kType, bytes);   // spec M24-D0, a diagnostic
         if (mode_ == RecorderMode::Inline) {
             back_.run(packet);
             return;
@@ -239,6 +241,8 @@ private:
     // The last publish_counts's copy, field by field (Counts' order).
     std::atomic<uint64_t> published_[kCountFields] = {};
     bool planted_unstaged_snapshots_ = false;
+    // Counts one packet in the change census, at the frame being recorded (recorder.cpp).
+    void note_census(PacketType type, size_t bytes);
 };
 
 // The `d3d recorder:`, `d3d recorder wakes:` and `d3d recorder faults:` lines (spec M18-D10).
