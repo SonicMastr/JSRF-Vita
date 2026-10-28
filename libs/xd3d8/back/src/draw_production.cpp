@@ -12,7 +12,6 @@
 #include "xd3d8_back/draw_state.h"
 #include "xd3d8_back/fixed_function.h"
 #include "xd3d8_back/index_range.h"
-#include "xd3d8_back/snapshot_delta.h"
 #include "xd3d8_back/vertex_path.h"
 #include "xd3d8_back/vertex_program.h"
 
@@ -118,7 +117,7 @@ void scale_target_coordinates(const DrawStage& target, int stage, rhi::FrameList
 }  // namespace
 
 void BackRecorder::run(SnapshotPacket& p) {
-    apply_snapshot_blocks(snapshot_, p.blocks, p.bytes.bytes);   // spec M24-D1: the blocks that changed
+    std::memcpy(snapshot_, p.bytes.bytes, kSnapshotBytes);
     snapshot_generation_ = p.generation;
     host_inputs_ = p.host_inputs;
     values_ = SnapshotValues{};
