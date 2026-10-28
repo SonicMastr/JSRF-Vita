@@ -619,6 +619,19 @@ TEST_CASE("M19-D13: the Y class has no gate: no update method of it reads what i
     CHECK(native::reverse_class_of(0x000433C0) != native::kReverseClassCount);   // X
 }
 
+// Spec M19-D16: the 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100, and
+// drawn live) is W's pattern: its draw (0x000B06E0) stores +0x130, +0x134 and +0x230, its update (0x000B0210) reads +0x130 and stores
+// +0x230, its late update (0x000B0600) reads +0x130 and clears +0x130 and +0x134.
+TEST_CASE("M19-D16: the 0x290 class is gated after the draw's pass 0x100, drawn live") {
+    const size_t i = native::reverse_class_of(0x000B0210);
+    REQUIRE(i != native::kReverseClassCount);
+    CHECK(native::reverse_class_of(0x000B0600) == i);
+    CHECK(native::kReverseClasses[i].update == 0x000B0210u);
+    CHECK(native::kReverseClasses[i].late_update == 0x000B0600u);
+    CHECK(native::kReverseClasses[i].draw_pass == 0x100u);
+    CHECK(native::kReverseClasses[i].vtable == 0u);   // not a copied class (object_snapshot.h): nothing to merge
+}
+
 TEST_CASE("M19-D13: a join before a class's first method of the tick merges the class there") {
     OverlapFixture f;
     std::string error;

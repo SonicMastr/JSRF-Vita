@@ -184,7 +184,7 @@ bool matrix_rows_selected() {
                        snap.posts ? double(snap.bytes) / double(snap.posts) : 0.0,
                        static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow));
             const native::OverlapCounts oc = native::overlap_counts();
-            log::write(log::Level::Info, "draw thread: reverse gate (the H, G, X, E and W classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
+            log::write(log::Level::Info, "draw thread: reverse gate (the H, G, X, E, W and 0x290 classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
                        static_cast<unsigned long long>(oc.reverse_calls), static_cast<unsigned long long>(oc.reverse_waits),
                        double(oc.reverse_wait_ns) / 1e6, static_cast<unsigned long long>(oc.reverse_timeouts), native::h_draw_pass_mask());
             log::write(log::Level::Info,

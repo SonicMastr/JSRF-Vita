@@ -41,6 +41,12 @@ constexpr ReverseClass kReverseClasses[] = {
     // the class writes. The flags came up between the update and the late update, the late update followed the heap's old bytes
     // (0x3900, a float) and the PC's stage route died there at tick ~22,600 (spec M19-D14).
     {0, 0x000AF860, 0x000AFA90, 0x100},
+    // The 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100 (0x000B9FFA), so drawn in pass 0x100), drawn
+    // live (object_snapshot.h): its draw (0x000B06E0) stores +0x130 (0x000B0713), +0x230 (0x000B09BC) and +0x134 (0x000B09C9); its update
+    // (0x000B0210) reads +0x130 (0x000B03FE) and stores +0x230 (0x000B02F3), which the draw reads (0x000B0808 to 0x000B0917); its late
+    // update (0x000B0600) reads +0x130 (0x000B061D) and clears +0x130 and +0x134 (0x000B06C2, 0x000B06CC). Beside the draw the update read
+    // the flag before the draw set it, and the late update could clear it before the draw set it, moving it a tick (spec M19-D16).
+    {0, 0x000B0210, 0x000B0600, 0x100},
 };
 // Not here: the Y class (vtable 0x001CD518, the character's 0x240-byte child). Its draw (0x000A2960) writes +0x1AC, +0x1B0 and +0x1B4, a
 // fade state kept for its next draw: every load of those three offsets in the translation is in the draw itself (0x000A29D7 to 0x000A3207)

@@ -77,6 +77,7 @@ constexpr SnapshotClass kSnapshotClasses[] = {
 // [this+0x44], their count [this+0x48]). The draw stores into them (the census's reverse words, which the update reads a frame
 // later) but the stored value differed between a job's post and its join in 1 of 212 windows (0x290) and 3 of 197 (records): at worst
 // the update reads the value of one frame earlier in under 2 percent of the windows, and merging the records back cost 0.24 ms a frame.
+// Both are drawn live and gated instead (reverse_classes.h): the records' class is E (spec M19-D10), the 0x290 class since M19-D16.
 constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
 
 // Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot
