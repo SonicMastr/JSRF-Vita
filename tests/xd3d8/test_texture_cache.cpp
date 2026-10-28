@@ -383,3 +383,23 @@ TEST_CASE("M18-D4.2: draws upload through the recorder: a create at CreateTextur
     CHECK(frame.texture_destroys() == std::vector<rhi::TextureId>{1});
     CHECK(rhi::validate(frame).empty());
 }
+
+TEST_CASE("M24-D4: a bound texture whose header gains a linear Size is refused as magenta, though its entry stays") {
+    // The bind's fast path (a clean entry, the same Format) holds only for a swizzled header (Size 0): that is the one
+    // the entry was made for, and refusal_for depends on Format and Size alone.
+    D3dFixture f;
+    create_jsrf_device();
+    D3DTexture* tex = create(64, 64, 1, 0x0C);
+    fill_level(tex, 0, 1);
+    rhi::FrameList& frame = detail::frame();
+    const rhi::TextureId id = detail::textures().bind(tex, frame);
+    REQUIRE(id != 0);
+    CHECK(detail::textures().bind(tex, frame) == id);   // clean, same header: the entry's id, no new upload
+    CHECK(frame.texture_updates().size() == 1);
+    tex->Size = 0x0013F03F;   // a linear 64x320 layout written over the header
+    const rhi::TextureId refused = detail::textures().bind(tex, frame);
+    CHECK(refused != id);
+    CHECK(detail::textures().find(tex) != nullptr);
+    tex->Size = 0;
+    CHECK(detail::textures().bind(tex, frame) == id);
+}

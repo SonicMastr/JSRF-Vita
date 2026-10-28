@@ -120,10 +120,14 @@ void TextureCache::create(const D3DBaseTexture* texture, TextureSink& sink) {
 
 rhi::TextureId TextureCache::bind(D3DBaseTexture* texture, TextureSink& sink) {
     if (!texture) return 0;
+    // Spec M24-D4: a clean entry for a swizzled header (Size 0) that still holds the entry's Format binds its id. That
+    // is what the rest would decide: a swizzled texture is never a render target (color_for), an entry exists only
+    // for a header refusal_for accepted, and refusal_for reads only Format and Size.
+    TextureEntry* found = entries_.find(texture);
+    if (found && !found->dirty && texture->Size == 0 && found->format == texture->Format) return found->id;
     // Spec M8-D3: the NV2A samples whatever is in the texture's memory; when a render target was drawn there, that is
     // the target texture (the character select's portrait is level 0 of the texture it samples).
     if (const RenderTargets::Entry* target = device().render_targets.color_for(*texture)) return target->id;
-    TextureEntry* found = entries_.find(texture);
     if (found && found->format != texture->Format) {
         // The header now describes another texture (rebuilt in place): its old rhi texture goes, a new one comes.
         sink.destroy(found->id);

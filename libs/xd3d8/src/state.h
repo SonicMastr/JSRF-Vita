@@ -23,8 +23,6 @@ struct StreamSlot {
 };
 
 struct StateBlock {
-    std::map<DWORD, DWORD> simple;               // SetRenderState_Simple: NV2A method -> value (notes §2.1)
-    std::map<DWORD, DWORD> complex;              // complex setters: shadow address -> value
     std::array<D3DMATRIX, 10> transforms{};      // D3DTS_VIEW 0, PROJECTION 1, TEXTURE0-3 2-5, WORLD0-3 6-9
     D3DMATERIAL8 material{};
     std::map<DWORD, LightSlot> lights;

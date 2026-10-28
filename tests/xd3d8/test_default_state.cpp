@@ -55,8 +55,6 @@ TEST_CASE("CreateDevice loads render states 57-145 from the dword table, skippin
     CHECK(render_slot(f, 77) == float_bits(-zbias * 0.25f));
     CHECK(render_slot(f, 78) == float_bits(-zbias));
     for (uint32_t s = 79; s <= 81; ++s) CHECK(render_slot(f, s) == 1);
-    // States from 117 on went through their setters, which also record into the state block.
-    CHECK(detail::device().state.complex.at(0x0019E2E0) == 0x00A00000u + 128);   // CULLMODE
 }
 
 TEST_CASE("CreateDevice loads every stage from the byte table, then TEXCOORDINDEX = stage and stage 0's two ops") {

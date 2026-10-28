@@ -122,7 +122,6 @@ TEST_CASE("SetRenderState_Simple writes no shadow slot; the game mirrors those 1
     // 0x001507EC-0x001507FA: MOV ECX,0x4037C (shade mode); MOV EDX,ESI; CALL 0x0018E930. notes §2.1.
     D3DDevice_SetRenderState_Simple(0x4037C, 0x1D01);
     CHECK(f.d3d_globals == before);
-    CHECK(detail::device().state.simple.at(0x4037C) == 0x1D01);   // recorded for M3b
 }
 
 TEST_CASE("texture-stage setters write D3D_g_DeferredTextureState at 0x19DEE0 + Stage*0x80 + Type*4") {

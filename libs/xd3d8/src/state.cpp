@@ -16,10 +16,9 @@ namespace {
 
 using detail::shadows;
 
-// Writes one shadow slot and records it for M3b.
+// Writes one shadow slot. (No host record: nothing read the state block's copy, spec M24's front cost.)
 void write_slot(DWORD slot, DWORD value) {
     shadows().write(slot, value);
-    detail::device().state.complex[slot] = value;
 }
 
 // A complex render state: one D3D_g_ComplexRenderState slot plus dirty bits (notes §2.2).
@@ -142,8 +141,10 @@ void XBOXAPI D3DDevice_SetRenderState_DoNotCullUncompressed(DWORD v) {
 void XFASTCALL D3DDevice_SetRenderState_Simple(DWORD Method, DWORD Value) {
     detail::check_front_entry();
     // The original only appends (Method, Value) to the push buffer (0x0018E930, notes §2.1); the game writes the
-    // matching D3D_g_RenderState mirror itself right after the call. So: record, and write no shadow slot.
-    detail::device().state.simple[Method] = Value;
+    // matching D3D_g_RenderState mirror itself right after the call, and the draw snapshot reads that slot. So this
+    // writes nothing: no shadow slot, and no host record (nothing read one; spec M24's front cost).
+    (void)Method;
+    (void)Value;
 }
 
 void XBOXAPI D3DDevice_SetTextureState_TexCoordIndex(DWORD Stage, DWORD Value) {
