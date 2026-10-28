@@ -94,6 +94,7 @@ public:
     void run(LightEnablePacket& p);
     void run(ViewportPacket& p);
     void run(VertexConstantsPacket& p);
+    void run(StateBatchPacket& p);   // spec M24-D3: each record as its own packet would run
     void run(DeviceParamsPacket& p);
 
     // Executes the packet `header` names, from the ring, and destroys its body; the caller releases it.

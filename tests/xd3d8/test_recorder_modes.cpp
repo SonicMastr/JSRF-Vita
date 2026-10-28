@@ -259,6 +259,50 @@ TEST_CASE("M18-D4.2: both capture copies (--d3d-copy prefetch and plain) give in
     set_capture_copy(CaptureCopy::Prefetch);   // the default, for the tests after this one
 }
 
+namespace {
+
+// Spec M24-D3: runs of SetTransform and SetVertexShaderConstant between draws, each run ending at a draw, a Swap or
+// another packet, with the same matrices and constants changed again after they were sent: the batch must keep each
+// call's bytes, in order. Returns the packets the front sent.
+uint64_t run_setter_runs(D3dFixture&) {
+    create_jsrf_device();
+    for (int frame = 0; frame < 2; ++frame) {
+        for (int object = 0; object < 6; ++object) {
+            D3DMATRIX world{};
+            for (int i = 0; i < 4; ++i) world.m[i][i] = 0.5f + 0.125f * float(object);
+            world.m[3][0] = 0.25f * float(object);
+            D3DDevice_SetTransform(6, g(&world));
+            world.m[3][1] = 1.0f;   // rewritten after the call: the batch holds the call's copy
+            D3DDevice_SetTransform(0, g(&world));
+            float constants[8] = {float(object), 1, 2, 3, 0.5f, 0.25f, float(frame), 1};
+            D3DDevice_SetVertexShaderConstant(4, g_as<float>(constants), 2);
+            constants[0] = -1;      // rewritten after the call
+            D3DDevice_SetVertexShaderConstant(-96, g_as<float>(constants), 1);
+            draw_colored(5, 0xFF000000u | uint32_t(object * 40), float(object));
+        }
+        const D3DMATRIX projection{};
+        D3DDevice_SetTransform(1, g(&projection));   // a run that ends at the Swap
+        D3DDevice_Swap(0);
+    }
+    return detail::device().recorder.counts().packets;
+}
+
+}  // namespace
+
+TEST_CASE("M24-D3: deferred and thread mode batch the setter runs, with inline mode's frames and fewer packets") {
+    uint64_t inline_packets = 0, deferred_packets = 0, thread_packets = 0;
+    const auto inline_frames =
+        frames_of(RecorderMode::Inline, 0, [&](D3dFixture& f) { inline_packets = run_setter_runs(f); });
+    REQUIRE(inline_frames.size() == 2);
+    CHECK(frames_of(RecorderMode::Deferred, 64u << 10, [&](D3dFixture& f) { deferred_packets = run_setter_runs(f); }) ==
+          inline_frames);
+    CHECK(frames_of(RecorderMode::Thread, 64u << 10, [&](D3dFixture& f) { thread_packets = run_setter_runs(f); }) ==
+          inline_frames);
+    // Inline sends each call: 4 setter packets an object. The batched modes send one StateBatch per run instead.
+    CHECK(deferred_packets + 2 * 3 * 6 <= inline_packets);
+    CHECK(thread_packets == deferred_packets);
+}
+
 TEST_CASE("M18-D4.3: in deferred mode frame N's packets run during Swap N+1, and stop_recorder runs the rest") {
     ModeScope scope(RecorderMode::Deferred, 1u << 20);
     D3dFixture f;

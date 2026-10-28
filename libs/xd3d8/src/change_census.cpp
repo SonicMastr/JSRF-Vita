@@ -24,6 +24,7 @@ const char* const kPacketNames[] = {
     "padding", "snapshot", "draw", "immediate", "texture create", "texture upload", "texture destroy",
     "open frame", "begin pass", "end pass", "clear", "present", "transform", "material", "light",
     "light enable", "viewport", "vertex constants", "device params", "viewport constants", "retire", "freeze",
+    "state batch",
 };
 static_assert(sizeof kPacketNames / sizeof kPacketNames[0] == size_t(PacketType::kCount), "one name a packet type");
 

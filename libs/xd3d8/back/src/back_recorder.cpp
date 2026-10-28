@@ -2,6 +2,7 @@
 #include "xd3d8_back/back_recorder.h"
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "xd3d8_back/vertex_program.h"
@@ -148,6 +149,27 @@ void BackRecorder::run(VertexConstantsPacket& p) {
     state_.write_vs_constants(p.first, p.rows.bytes, p.count);
 }
 
+void BackRecorder::run(StateBatchPacket& p) {
+    const uint8_t* at = p.records.bytes;
+    const uint8_t* const end = at + p.records.size;
+    while (at < end) {
+        uint32_t kind = 0;
+        std::memcpy(&kind, at, 4);
+        if (kind == kStateRecordTransform) {
+            uint32_t state = 0;
+            std::memcpy(&state, at + 4, 4);
+            std::memcpy(&state_.transforms[state], at + 8, sizeof(D3DMATRIX));
+            at += 8 + sizeof(D3DMATRIX);
+        } else {
+            uint32_t first = 0, count = 0;
+            std::memcpy(&first, at + 4, 4);
+            std::memcpy(&count, at + 8, 4);
+            state_.write_vs_constants(first, at + 12, count);
+            at += 12 + size_t(count) * 16;
+        }
+    }
+}
+
 void BackRecorder::run(DeviceParamsPacket& p) {
     state_.multisample_type = p.multisample_type;
 }
@@ -185,6 +207,7 @@ void BackRecorder::execute(const PacketHeader& header) {
         case PacketType::LightEnable: run_body<LightEnablePacket>(*this, header); return;
         case PacketType::Viewport: run_body<ViewportPacket>(*this, header); return;
         case PacketType::VertexConstants: run_body<VertexConstantsPacket>(*this, header); return;
+        case PacketType::StateBatch: run_body<StateBatchPacket>(*this, header); return;
         case PacketType::DeviceParams: run_body<DeviceParamsPacket>(*this, header); return;
         case PacketType::Snapshot: run_body<SnapshotPacket>(*this, header); return;
         case PacketType::Draw: run_body<DrawPacket>(*this, header); return;

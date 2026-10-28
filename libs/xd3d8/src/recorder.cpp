@@ -19,6 +19,55 @@ void Recorder::note_census(PacketType type, size_t bytes) {
     change_census().on_packet(type, bytes);
 }
 
+namespace {
+
+void append(std::vector<uint8_t>& out, const void* bytes, size_t size) {
+    const auto* p = static_cast<const uint8_t*>(bytes);
+    out.insert(out.end(), p, p + size);
+}
+
+}  // namespace
+
+void Recorder::send_transform(uint32_t state, const D3DMATRIX& matrix) {
+    if (mode_ == RecorderMode::Inline) {
+        TransformPacket packet;
+        packet.state = state;
+        packet.matrix = matrix;
+        send(packet);
+        return;
+    }
+    const uint32_t kind = kStateRecordTransform;
+    append(batch_, &kind, 4);
+    append(batch_, &state, 4);
+    append(batch_, &matrix, sizeof matrix);
+    if (batch_.size() >= kBatchBytes) flush_batch();
+}
+
+void Recorder::send_vertex_constants(uint32_t first, const uint8_t* rows, uint32_t count) {
+    if (mode_ == RecorderMode::Inline) {
+        VertexConstantsPacket packet;
+        packet.first = first;
+        packet.count = count;
+        packet.rows = View{rows, count * 16};
+        send(packet);
+        return;
+    }
+    const uint32_t kind = kStateRecordVertexConstants;
+    append(batch_, &kind, 4);
+    append(batch_, &first, 4);
+    append(batch_, &count, 4);
+    append(batch_, rows, size_t(count) * 16);
+    if (batch_.size() >= kBatchBytes) flush_batch();
+}
+
+void Recorder::flush_batch() {
+    if (batch_.empty()) return;
+    StateBatchPacket packet;
+    packet.records = View{batch_.data(), uint32_t(batch_.size())};
+    send_now(packet);   // staging copies the records, so the batch's storage is free again at once
+    batch_.clear();
+}
+
 Recorder::~Recorder() {
     // The thread runs what was published; the device's teardown (destroy_device) has drained already.
     if (thread_) {
@@ -83,6 +132,7 @@ void Recorder::wait_until_released(uint64_t position) {
 }
 
 void Recorder::drain() {
+    flush_batch();   // spec M24-D3: what drain waits for includes the pending setter calls
     if (thread_) {
         wait_until_empty();
         return;

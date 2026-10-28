@@ -305,13 +305,10 @@ void XBOXAPI D3DDevice_SetVertexShaderConstant(INT Register, GuestPtr<const floa
         xkrnl::warn_once("D3DDevice_SetVertexShaderConstant", DWORD(Register), "constants outside c[-96..95]; ignored");
         return;
     }
-    // Spec M18-D4.1: only production reads the constants, so they are the back's; the rows go by a view of the
-    // guest's data (16 bytes a register).
-    detail::VertexConstantsPacket packet;
-    packet.first = uint32_t(first);
-    packet.count = ConstantCount;
-    packet.rows = detail::View{reinterpret_cast<const uint8_t*>(pConstantData.get()), uint32_t(ConstantCount * 16)};
-    detail::device().recorder.send(packet);
+    // Spec M18-D4.1: only production reads the constants, so they are the back's; the rows are copied from the guest's
+    // data (16 bytes a register) into the pending state batch (M24-D3), or sent as their own packet in `inline` mode.
+    const auto* rows = reinterpret_cast<const uint8_t*>(pConstantData.get());
+    detail::device().recorder.send_vertex_constants(uint32_t(first), rows, ConstantCount);
 }
 
 HRESULT XBOXAPI D3DDevice_CreatePixelShader(GuestPtr<const BYTE> pPSDef, GuestPtr<DWORD> pHandle) {

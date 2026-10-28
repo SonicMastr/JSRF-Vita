@@ -50,6 +50,7 @@ enum class PacketType : uint16_t {
     ViewportConstants,
     Retire,
     Freeze,
+    StateBatch,
     kCount,
 };
 
@@ -227,6 +228,17 @@ struct VertexConstantsPacket {
     View rows;
 };
 
+// Spec M24-D3: a run of SetTransform and SetVertexShaderConstant calls between two other packets, as one packet (the
+// front sends it before any other packet, so the back sees every call in the original order). `records` is a byte
+// stream of records, each a 4-byte kind and its fields, read with memcpy (no alignment is assumed):
+//   kStateRecordTransform:        uint32 kind, uint32 state, D3DMATRIX (64 bytes), as TransformPacket
+//   kStateRecordVertexConstants:  uint32 kind, uint32 first, uint32 count, count x 16 bytes, as VertexConstantsPacket
+enum : uint32_t { kStateRecordTransform = 1, kStateRecordVertexConstants = 2 };
+struct StateBatchPacket {
+    static constexpr PacketType kType = PacketType::StateBatch;
+    View records;
+};
+
 struct DeviceParamsPacket {
     static constexpr PacketType kType = PacketType::DeviceParams;
     DWORD multisample_type = kMultisampleNone;
@@ -271,6 +283,8 @@ template <typename F>
 void for_each_view(VertexConstantsPacket& p, F&& f) { f(p.rows); }
 template <typename F>
 void for_each_view(FreezePacket& p, F&& f) { f(p.bytes); }
+template <typename F>
+void for_each_view(StateBatchPacket& p, F&& f) { f(p.records); }
 
 // Whether a body owns something the consumer must destroy after the packet ran.
 template <typename P>

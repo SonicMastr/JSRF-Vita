@@ -49,9 +49,23 @@ public:
     CaptureCopy capture_copy_kind() const { return copy_; }
 
     // Hands one packet to the back. It is taken by reference: inline mode runs it where it is, and staging copies it
-    // into the ring once (moving what it owns).
+    // into the ring once (moving what it owns). A pending state batch goes first (spec M24-D3).
     template <typename P>
     void send(P&& packet) {
+        if (!batch_.empty()) flush_batch();
+        send_now(std::forward<P>(packet));
+    }
+
+    // Spec M24-D3: SetTransform's and SetVertexShaderConstant's packets. In `deferred` and `thread` mode they are
+    // appended to a batch, which the next other packet, drain() or a full batch sends first as one StateBatchPacket, so
+    // the back runs every call in the original order with one packet's staging for the run. `inline` mode, the
+    // reference the identity runs compare with, sends each as its own packet, as before.
+    void send_transform(uint32_t state, const D3DMATRIX& matrix);
+    void send_vertex_constants(uint32_t first, const uint8_t* rows, uint32_t count);
+
+private:
+    template <typename P>
+    void send_now(P&& packet) {
         using Body = std::decay_t<P>;
         const size_t bytes = staged_bytes(packet);
         // The front is the counts' only writer: plain increments, published once a Swap (publish_counts).
@@ -74,7 +88,10 @@ public:
         }
         stage(std::forward<P>(packet), bytes);
     }
+    // Sends the pending state batch as one StateBatchPacket and empties it (recorder.cpp).
+    void flush_batch();
 
+public:
     // PLANTED, tests only: deferred mode keeps snapshot packets' views on the live shadows (stage_packet_unstaged).
     void plant_unstaged_snapshots(bool on) { planted_unstaged_snapshots_ = on; }
 
@@ -243,6 +260,10 @@ private:
     bool planted_unstaged_snapshots_ = false;
     // Counts one packet in the change census, at the frame being recorded (recorder.cpp).
     void note_census(PacketType type, size_t bytes);
+    // Spec M24-D3: the pending state batch's records (StateBatchPacket's format), sent when it reaches kBatchBytes.
+    // 8 KiB stays far below a quarter of the smallest ring (64 KiB), the room a staged packet waits for.
+    std::vector<uint8_t> batch_;
+    static constexpr size_t kBatchBytes = 8 * 1024;
 };
 
 // The `d3d recorder:`, `d3d recorder wakes:` and `d3d recorder faults:` lines (spec M18-D10).

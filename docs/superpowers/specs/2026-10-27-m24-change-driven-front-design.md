@@ -149,6 +149,25 @@ as the first did. `DrawStats` are compared in the identity runs.
 - **The check point and handshake run once per batch,** not per packet (`PacketRing`, M18-D4.6). The back's view is
   unchanged, because it runs the batch's records in order.
 
+### D3 as built (2026-10-28)
+
+- `Recorder::send_transform` and `send_vertex_constants` (`libs/xd3d8/src/recorder.{h,cpp}`) append a record to the
+  front's pending batch in `deferred` and `thread` mode. `inline` mode, the reference, sends each call as its own
+  packet as before.
+- `Recorder::send` sends the batch first, as one `StateBatchPacket` (`xd3d8_back/packets.h`, records read with
+  memcpy), before any other packet. So does `drain()`, and so does a batch that reaches 8 KiB. The back's
+  `run(StateBatchPacket&)` applies each record exactly as `run(TransformPacket&)` and `run(VertexConstantsPacket&)`
+  did. Check points are unchanged: they already came once a draw or every 32 packets (M18-D4.6). What the batch saves
+  is the per-packet staging (`begin_raw`, the header, `commit`).
+- Tests:
+  - `tests/xd3d8/test_recorder_modes.cpp`, "M24-D3": a run of setter calls whose source bytes change after each call
+    gives inline mode's frame lists in deferred and thread mode with at least 36 fewer packets. The existing
+    every-packet-type identity tests still pass.
+  - The deterministic title route (`jsrf.exe`, 60 virtual seconds, `--d3d-recorder` inline, thread and deferred): the
+    hash logs are equal, and the frame digests of thread and deferred equal inline's over their 3,596 frames.
+    `inline` records one more frame by the run's end, as the frame lag puts the last Present's frame after it.
+- Device: not yet measured (the user paused device runs, 2026-10-28).
+
 ## D4 The texture bind and the stream
 
 - **`TextureCache::bind`** keeps a per-stage memo: (texture pointer, the cache's texture event count) maps to the

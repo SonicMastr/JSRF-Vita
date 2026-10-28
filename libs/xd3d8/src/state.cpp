@@ -179,10 +179,8 @@ void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
         return;
     }
     s.transforms[State] = matrix;
-    detail::TransformPacket packet;   // spec M18-D4.1: production reads the transforms from the back's copy
-    packet.state = State;
-    packet.matrix = matrix;
-    detail::device().recorder.send(packet);
+    // Spec M18-D4.1: production reads the transforms from the back's copy; batched with the next calls (M24-D3).
+    detail::device().recorder.send_transform(State, matrix);
     shadows().or_dirty(transform_dirty(State));
 }
 
