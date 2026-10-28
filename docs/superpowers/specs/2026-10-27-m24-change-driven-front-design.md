@@ -125,7 +125,14 @@ every store into 0x0019DEE0-0x0019E327) finds 70 writing functions in four class
 - 0x00150830, 0x00150850 and 0x00150870 are class 3, not class 4. Each ORs the word (0x3000, 0x1200, 0x1000) and
   stores one render state (0x0019E254, 0x0019E250, 0x0019E25C). Their neighbours from 0x00150890 on are class 2: they
   call `SetRenderState_Simple` with ECX = 0x40304, 0x40344/0x40348, 0x40300, 0x4035C or 0x40354, then store the slot.
-  The rest of the class-4 list is still to be read.
+- The rest of the named class-4 list also sets a bit beside its stores:
+  - 0x001501F0 stores a stage block's +0x0C and +0x10 and ORs `1 << stage`;
+  - 0x00150950 and both paths of 0x00150970 OR 0x2000 (render states 0x0019E228-0x0019E238);
+  - 0x001510D0 ORs 0x900 beside its stage-3 and render-state stores;
+  - 0x0014FC20 ORs 0x1000.
+
+  No true silent writer was found among them. The audit's "and others" are left to the check mode, which names any
+  writer that slips through.
 - The bits cover only the XDK's lazy state. Simple render states (class 2) set no bit, so D1 needs both signals: the
   Simple call's method and the dirty word.
 
