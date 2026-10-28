@@ -156,6 +156,18 @@ changed groups' bytes) instead of a 1,096-byte snapshot packet per generation.
 - The compare-skip half (the three signals) can save at most about 0.45 ms, by D0: 69% of draws keep the snapshot, at
   2.2 µs a compare.
 
+**The compare skip is not built (2026-10-28).**
+- Our `SetTexture` and `SetVertexShader` OR consumed dirty bits at every call, as the XDK's do (`state.cpp`,
+  `shaders.cpp`: 0x400 | 0x1200, the stage bits). Textures change at 65% of draws and vertex shaders at 29% (D0).
+- So most draws carry a signal and compare anyway: the skip would save about 0.2 ms.
+- Its costs:
+  - clearing the dirty word changes a hashed guest global (a deliberate re-baseline);
+  - under `--draw-thread overlap` the update thread's read-OR-write of the word races the draw's clear, so the skip
+    would be off there;
+  - a missed writer draws with stale state, which only the check mode catches.
+- Telling our own ORs from the game's would need per-bit ownership that a game OR of the same bit defeats.
+- The compare stays (NEON, 2.2 µs a draw). D1 is the delta snapshot alone.
+
 **The check mode.** `--d3d-change-check` (a diagnostic) runs the old compare beside the dirty tracking at every draw
 and stops the run, exit code 5, naming the slot and the last writer seen, when the compare finds a difference the
 tracking missed. The identity routes must run to their ends with zero misses before D1 becomes the default. A miss is
