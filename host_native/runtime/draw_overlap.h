@@ -93,6 +93,9 @@ struct OverlapHooks {
     // the frame is slowed by a tick beside it: the heavy scene runs one tick a frame). Otherwise the tick joins the open job and posts its own draw, so the logic
     // yields to the frame rate (one tick in a heavy frame, two in a light one). 0 (the default): every asked tick is skipped.
     uint64_t frame_budget_ns = 0;
+    // Reports an error of the copies (an exception in a post or a merge, which then stop for the rest of the run: the draw reads the live
+    // objects as the gate-only overlap does). On the game thread. Null: not reported.
+    void (*report)(const char* message) = nullptr;
 };
 
 enum class JoinReason : uint8_t { Turn, Delete, Direct3D, Scratch, RunList, Exit, Boundary, Count };
@@ -120,6 +123,8 @@ struct OverlapCounts {
     // the game thread's part of it: the join's epilogue (matrix copy back, the front, the merge, the kept calls and frees) and the post's
     // preparation (the matrix copy, the snapshots, the front), and the wait for the draw's first read.
     uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0, pose_post_ns = 0, object_post_ns = 0, viewport_flag_passes = 0;
+    // Spec M19-D10: the game thread's waits for the draw to have written what the H class's update methods read.
+    uint64_t reverse_calls = 0, reverse_waits = 0, reverse_wait_ns = 0, reverse_timeouts = 0;
     uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 
@@ -127,6 +132,9 @@ struct OverlapCounts {
 // the run lists' join (game::task::set_run_list_hook: the draw walks them).
 // False, with `error`, when the translation lacks one with a slot and a bare RET.
 bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks& hooks, std::string& error);
+// Spec M19-D10: the hooks for task_walk_install's set_reverse_gate_hook and set_draw_pass_start_hook.
+void reverse_gate_wait(uint32_t method);
+void draw_pass_start(uint32_t pass);
 // Spec M19-D4: a state-only D3D call the update makes every frame (SetRenderState_FogColor from the game's fog setter
 // 0x001504A0) would join the draw each time. Instead, on the game thread while a job is open, the call's arguments are
 // kept and the call returns as its RET n would; at the join, once the front is the game thread's again, each kept call

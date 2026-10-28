@@ -59,6 +59,8 @@ Seen g_seen;
 int g_started = 0, g_to_draw = 0, g_to_game = 0;
 // Spec M19-D8 checkpoint 1b: a tail that reaches the emitter gate (what the walk does before the first emitter's draw).
 bool g_call_gate = false;
+bool g_call_pass_done = false;   // the tail reports the pass g_pass_to_report begun (spec M19-D10), after g_hold
+uint32_t g_pass_to_report = 0x200;
 std::atomic<int> g_before_gate{0}, g_after_gate{0};
 bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M19-D5)
 std::atomic<bool> g_hold{false};   // the tail waits here, before the gate, until it is cleared (a job still in part 1)
@@ -87,6 +89,7 @@ void tail_probe(Cpu& c) {
     g_seen.tail_edi = c.edi;
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
     while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (g_call_pass_done) native::draw_pass_start(g_pass_to_report);
     while (g_scene_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (g_viewport_address) {
         push(c, 0x00013D7E);
@@ -362,6 +365,84 @@ TEST_CASE("M19-D8: the draw thread stops at the emitter gate until the game thre
     CHECK(native::overlap_counts().part2_gates == 2);
     CHECK(native::overlap_counts().part2_waits <= 2);
     g_call_gate = false;
+}
+
+TEST_CASE("M19-D10: the reverse gate holds the game thread until the draw has begun a pass after 0x100, or the job") {
+    OverlapFixture f;
+    // No job open: nothing to wait for.
+    native::reverse_gate_wait(0x000BDE30);
+    CHECK(native::overlap_counts().reverse_waits == 0);
+    // A job whose tail is still before its pass 0x100: the waiter (not the draw thread) blocks until the pass is reported.
+    g_hold = true;
+    g_call_pass_done = true;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    std::atomic<bool> through{false};
+    std::thread waiter([&] {
+        native::reverse_gate_wait(0x000BDE30);
+        through = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK_FALSE(through.load());   // the draw has not begun a pass after 0x100
+    g_hold = false;                // the tail goes on and reports it
+    waiter.join();
+    CHECK(through.load());
+    CHECK(native::overlap_counts().reverse_waits == 1);
+    CHECK(native::overlap_counts().reverse_timeouts == 0);
+    native::join_draw_job(native::JoinReason::Turn);
+    // A job that never reports the pass: the job's end releases the waiter.
+    g_call_pass_done = false;
+    g_hold = true;
+    Cpu& d = f.at_tail();
+    slot_of(kTail)(d);
+    std::atomic<bool> through2{false};
+    std::thread waiter2([&] {
+        native::reverse_gate_wait(0x000BDE30);
+        through2 = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK_FALSE(through2.load());
+    g_hold = false;
+    waiter2.join();
+    CHECK(through2.load());
+    native::join_draw_job(native::JoinReason::Turn);
+    // After the join no job is open: no wait.
+    const uint64_t waits = native::overlap_counts().reverse_waits;
+    native::reverse_gate_wait(0x000BDE30);
+    CHECK(native::overlap_counts().reverse_waits == waits);
+}
+
+TEST_CASE("M19-D10: the E class's methods wait only for a pass after 0x8, the H class's for one after 0x100") {
+    OverlapFixture f;
+    g_hold = true;
+    g_scene_hold = true;
+    g_call_pass_done = true;
+    g_pass_to_report = 0x10;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    std::atomic<bool> e_through{false}, h_through{false};
+    std::thread e_waiter([&] {
+        native::reverse_gate_wait(0x000B1290);
+        e_through = true;
+    });
+    std::thread h_waiter([&] {
+        native::reverse_gate_wait(0x000BDBA0);
+        h_through = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK_FALSE(e_through.load());
+    CHECK_FALSE(h_through.load());
+    g_hold = false;   // the tail reports pass 0x10 begun
+    e_waiter.join();
+    CHECK(e_through.load());
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK_FALSE(h_through.load());   // 0x10 is before the H class's draw is over
+    g_scene_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);   // the job's end releases it
+    h_waiter.join();
+    CHECK(h_through.load());
+    g_call_pass_done = false;
+    g_pass_to_report = 0x200;
 }
 
 TEST_CASE("M19-D5: a tick catch-up leaves unpresented, with a job open, is not drawn: no join, no post, the turn still ends") {

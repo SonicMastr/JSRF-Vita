@@ -3,6 +3,7 @@
 #include <game/recomp/runtime.h>
 #include <xkrnl/functions.h>
 #include <xkrnl/kernel.h>
+#include <xkrnl/log.h>
 #include <xmem/guest.h>
 #include <xmem/thread_tag.h>
 #include <xplat/xplat.h>
@@ -227,7 +228,9 @@ void pose_snapshot_post() {
         const uint32_t bones = m.bones;
         const uint32_t* first = m.first;
         const uint32_t* size = m.size;
-        bool ok = m.layout_ok;
+        // The layout was found some posts ago: its blocks may have been freed since (the game frees a model's arrays with the model).
+        bool ok = m.layout_ok && readable(records, bones * kRecordBytes);
+        for (uint32_t k = 0; ok && k < 3; ++k) ok = size[k] == 0 || readable(first[k], size[k]);
         if (ok) {
             const size_t keep = g_regions.size();
             const uint32_t keep_used = used;
@@ -274,6 +277,12 @@ uint32_t pose_snapshot_rebase_copy_draw(uint32_t address, uint32_t role) {
 
 PoseSnapshotCounts pose_snapshot_counts() {
     return g_counts;
+}
+
+void pose_snapshot_disable() {
+    g_arena = 0;
+    g_regions.clear();
+    g_pose_snapshot_active = false;
 }
 
 bool pose_snapshot_installed() {

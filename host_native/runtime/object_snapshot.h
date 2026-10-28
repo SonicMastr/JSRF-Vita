@@ -22,6 +22,9 @@ struct SnapshotClass {
     uint32_t array_pointer = 0, array_count = 0, array_element = 0;
     // The draw stores into the object (a state it keeps for the next frame's update): the copy is merged back at the join (below).
     bool merge_back = false;
+    // Offsets of fields that hold another copied object's address (a child's parent pointer): the copy's field is aimed at that object's
+    // copy, so a function the draw method calls with it reads the copy too. 0 ends the list.
+    uint32_t swizzle[4] = {0, 0, 0, 0};
 };
 // The animated task objects (0x000B4150: _malloc(0x21C); 0x000AD7C0 writes, 0x000AD040 reads) and the two character task objects
 // (0x000A6980: _malloc(0x1178); the update's 0x00084E80 and its callees write, the draw method 0x00082770 and 0x00081860 read).
@@ -38,6 +41,27 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     // The classes whose draw stores into the object (see kMergeClasses' note below): copied, and merged back at the join.
     {0x001CDAE0, 0x1A0, 0x000BD8D0, 0x000BDAE0, 0x000BDFD0, 0, 0, 0, true},
     {0x001CD730, 0x1D4, 0x000ADE90, 0x000AE220, 0x000AE560, 0, 0, 0, true},
+    // Dogenzaka's stage window (spec M19-D8, PC census t24300-25300): the 0x4C pool class with 0x54-byte records that 0x00044740 creates
+    // (constructor 0x00043C00, destructor 0x000432E0, update 0x000433C0, draw 0x00043EC0; the draw stores into the records too: merged
+    // back), 87 contested words, 34 of them changing in up to 17 of 1001 windows; and the character's 0x240-byte child (constructor
+    // 0x000A4D80, destructor 0x000A2820, update 0x000A28B0, draw 0x000A2960).
+    {0x001CA678, 0x4C, 0x00043C00, 0x000432E0, 0x00043EC0, 0x44, 0x48, 0x54, true},
+    // The 0xD0 stage-sequence class (0x0007B8D0 creates it with 0x0007B850; destructor 0x0007AF80, update 0x0007AF90, draw 0x0007B750): two of
+    // its words change in 8 and 15 of 212 windows of the title flyover, read by the draw (the PC census with copies on, D11).
+    {0x001CCE70, 0xD0, 0x0007B850, 0x0007AF80, 0x0007B750},
+    // The character's 0x240-byte child (merged back: its draw stores into it). It was left out of p85 to p89 for the device's deaths of
+    // d8-s47 to s51, which were the H class's flag race (spec M19-D10), not this copy.
+    {0x001CD518, 0x240, 0x000A4D80, 0x000A2820, 0x000A2960, 0, 0, 0, true},
+    // The 0xCC- and 0xD0-byte children of the 0x000C2xxx family (vtable 0x001CDCB0: slot 0 0x000C2630 refreshes the position from [this+0x78],
+    // update 0x000C2700, late update 0x000C3800; constructor 0x000C23D0, no destructor that stores the vtable, no draw of their own):
+    // their update rewrites fields every tick that pass 0x100 reads through the container's draw (the hub census with copies on: 3 to 5
+    // words changing in 485 of 501 windows, read by 0x000C25D0). Nothing stores into them from the draw (no merge).
+    {0x001CDCB0, 0xCC, 0x000C23D0, 0, 0, 0, 0, 0, false, {0xC8}},   // (0x000C38E4: _malloc(0xCC); its +0xC8 is the next child: the list is walked through the copies)
+    {0x001CDC60, 0xD0, 0x000C2010, 0x000C2030, 0, 0, 0, 0, false, {0xC8}},   // the other child type of the list (0x000C3908: _malloc(0xD0), for types 0x21 and 0x22)
+    // The container of those children (0x4C bytes, created by 0x000C0700; constructor 0x000C3860, destructor 0x000C3970, vtable +0xC the
+    // draw 0x000C3A60, which walks the list from [this+0x44] and calls each child's virtual +0x30 and +0x38: the reads of pass 0x100):
+    // the head pointer is aimed at the first child's copy.
+    {0x001CDD60, 0x4C, 0x000C3860, 0x000C3970, 0x000C3A60, 0, 0, 0, false, {0x44}},
 };
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
@@ -75,13 +99,15 @@ void object_snapshot_merge();
 // Registered objects, copied by the last post, and live ones past kAnimatedMax (read live).
 struct ObjectSnapshotCounts {
     uint64_t posts = 0, copied = 0, overflow = 0, registered = 0, bytes = 0;
-    uint64_t merged_words = 0, merge_conflicts = 0;   // the merge's stores, and the words both threads stored
+    uint64_t merged_words = 0, merge_conflicts = 0, culled_unreadable = 0, culled_vtable = 0, merge_dead = 0;   // dead entries dropped at a post, by how it was told   // the merge's stores, and the words both threads stored
     uint64_t copied_by_class[16] = {};   // by index in the class list, summed over the posts
 };
 ObjectSnapshotCounts object_snapshot_counts();
 // Forgets everything and puts the slot back (tests, after clear_overrides).
 // Whether the install made its arena (the copies are on).
 bool object_snapshot_installed();
+// Stops the copies for the rest of the run (an error in them): the wrappers stay, doing nothing, and the arena stays allocated.
+void object_snapshot_disable();
 void clear_object_snapshot();
 
 }  // namespace native

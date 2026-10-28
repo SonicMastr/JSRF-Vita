@@ -183,6 +183,9 @@ bool matrix_rows_selected() {
                        snap.posts ? double(snap.bytes) / double(snap.posts) : 0.0,
                        static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow));
             const native::OverlapCounts oc = native::overlap_counts();
+            log::write(log::Level::Info, "draw thread: reverse gate (the H and E classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
+                       static_cast<unsigned long long>(oc.reverse_calls), static_cast<unsigned long long>(oc.reverse_waits),
+                       double(oc.reverse_wait_ns) / 1e6, static_cast<unsigned long long>(oc.reverse_timeouts), native::h_draw_pass_mask());
             log::write(log::Level::Info,
                        "draw thread: between two jobs %.3f ms (%llu gaps): the join's epilogue %.3f ms (merge %.3f), the post's preparation %.3f ms, the wait for the draw's first read %.3f ms (%llu timeouts), the copies made beside the draw %.3f ms (poses %.3f, objects %.3f)",
                        oc.gaps ? double(oc.gap_ns) / 1e6 / double(oc.gaps) : 0.0, static_cast<unsigned long long>(oc.gaps),
@@ -190,6 +193,10 @@ bool matrix_rows_selected() {
                        oc.jobs ? double(oc.post_prep_ns) / 1e6 / double(oc.jobs) : 0.0, oc.jobs ? double(oc.read_wait_ns) / 1e6 / double(oc.jobs) : 0.0,
                        static_cast<unsigned long long>(oc.read_timeouts), oc.jobs ? double(oc.copy_ns) / 1e6 / double(oc.jobs) : 0.0,
                        oc.jobs ? double(oc.pose_post_ns) / 1e6 / double(oc.jobs) : 0.0, oc.jobs ? double(oc.object_post_ns) / 1e6 / double(oc.jobs) : 0.0);
+            log::write(log::Level::Info, "draw thread: object registry culled %llu unreadable, %llu by vtable; merged %llu words, %llu conflicts, %llu merges refused (the block no longer the one copied)",
+                       static_cast<unsigned long long>(snap.culled_unreadable), static_cast<unsigned long long>(snap.culled_vtable),
+                       static_cast<unsigned long long>(snap.merged_words), static_cast<unsigned long long>(snap.merge_conflicts),
+                       static_cast<unsigned long long>(snap.merge_dead));
             std::string by_class;
             for (size_t i = 0; i < std::size(native::kSnapshotClasses); ++i)
                 by_class += (i ? ", " : "") + std::to_string(snap.posts ? double(snap.copied_by_class[i]) / double(snap.posts) : 0.0).substr(0, 4);
@@ -862,7 +869,8 @@ int boot(const Options& o) {
                                          overlap_decides ? &pacing::draw_tick_overlap_decision
                                                                          : nullptr,
                                          // Spec M19-D8, adaptive ticks: two vblank periods (30 fps) are the frame the ticks share.
-                                         overlap_decides ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : 0};
+                                         overlap_decides ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : 0,
+                                         [](const char* message) { log::write(log::Level::Error, "%s", message); }};
         if (!model_walker_on)
             return fail("--draw-thread overlap needs the native model walker: it reads the poses' copies (" + cert + ")");
         if (o.overlap_copies && !native::install_pose_snapshot(err)) return fail(err + " (" + cert + ")");   // spec M19-D8 step 3: the poses' copies
@@ -876,8 +884,12 @@ int boot(const Options& o) {
         if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
         native::set_task_delete_hook(&overlap_join_for_delete);
         native::set_draw_gate_hook(&native::draw_part2_gate);   // spec M19-D8 checkpoint 1b
+        native::set_reverse_gate_hook(&native::reverse_gate_wait);   // spec M19-D10: the H class reads what its draw writes
+        native::set_draw_pass_start_hook(&native::draw_pass_start);
         if (o.overlap_copies && !native::install_object_snapshot(err)) return fail(err + " (" + cert + ")");
-        if (o.overlap_copies && native::object_snapshot_draw_wrappers() != std::size(native::kSnapshotClasses))
+        size_t classes_with_draw = 0;
+        for (const native::SnapshotClass& cls : native::kSnapshotClasses) classes_with_draw += cls.draw != 0;
+        if (o.overlap_copies && native::object_snapshot_draw_wrappers() != classes_with_draw)
             return fail("--draw-thread overlap: a copied class's draw method has no slot to wrap (" + cert + ")");   // spec M19-D8: the animated objects' copies
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;

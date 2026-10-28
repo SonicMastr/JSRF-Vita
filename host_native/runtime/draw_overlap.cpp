@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <string>
 #include <cstring>
+#include <exception>
 #include <new>
 #include <utility>
 #include <vector>
@@ -110,6 +111,7 @@ struct Overlap {
     bool gate_reached = false;   // the draw thread's: it has passed the gate in this job (reset at the post, the draw idle)
     xplat_semaphore* gate_sem = nullptr;
     uint64_t post_ns = 0;                  // when the open job was posted (the join counts' "since the post")
+    std::atomic<uint32_t> passes_started{0xFFFFFFFFu};   // spec M19-D10: the passes (flags masks, ORed) the open job's draw has begun; all set once it ends (reset at the post)
     std::atomic<bool> finished{false};     // the draw thread ran the open job to its end (set before `done` is posted)
     std::atomic<uint64_t> last_tail_ns{3000000};   // the last job's part 2 (the gate to the end), 3 ms until measured
     uint64_t model_part1_ns = 0, model_part2_ns = 0;   // JSRF_OVERLAP_SLOW: a PC model of the Vita's draw (see install_draw_overlap)
@@ -181,6 +183,7 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         g.job_ns[0].store(xplat_monotonic_ns() - g.post_ns, std::memory_order_relaxed);
         g.last_finish_ns = xplat_monotonic_ns();
         g.finished.store(true, std::memory_order_release);
+        g.passes_started.store(0xFFFFFFFFu, std::memory_order_release);
         xplat_semaphore_post(g.done);
     }
     xplat_semaphore_post(g.exited);
@@ -300,6 +303,15 @@ void tick_marker_override(Cpu& c) {
     g.tick_slot(c);
 }
 
+// An exception in the copies: said once, with where it was; the copies are off for the rest of the run (the gate-only overlap).
+void copies_failed(const char* where, const char* what) {
+    char text[200];
+    std::snprintf(text, sizeof text, "overlap copies: %s threw (%s); the copies are off from here", where, what);
+    if (g.hooks.report) g.hooks.report(text);
+    object_snapshot_disable();
+    pose_snapshot_disable();
+}
+
 // 0x00013B24 (see draw_overlap.h).
 void tail_override(Cpu& c) {
     if (!g.game) g.game = xkrnl::current_thread_identity();
@@ -363,15 +375,24 @@ void tail_override(Cpu& c) {
     g.gate_reached = false;
     g.finished.store(false, std::memory_order_relaxed);
     g.read_done.store(false, std::memory_order_relaxed);
+    g.passes_started.store(0, std::memory_order_relaxed);
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
     g.counts.post_prep_ns += xplat_monotonic_ns() - prep_start;
     xplat_semaphore_post(g.posted);
     if (copies) {
         const uint64_t copy_start = xplat_monotonic_ns();
-        pose_snapshot_post();
+        try {
+            pose_snapshot_post();
+        } catch (const std::exception& e) {
+            copies_failed("pose post", e.what());
+        }
         const uint64_t pose_done = xplat_monotonic_ns();
-        object_snapshot_post();
+        try {
+            object_snapshot_post();
+        } catch (const std::exception& e) {
+            copies_failed("object post", e.what());
+        }
         const uint64_t object_done = xplat_monotonic_ns();
         snapshot_gate_end();
         g.counts.pose_post_ns += pose_done - copy_start;
@@ -650,7 +671,12 @@ bool join_draw_job(JoinReason reason) {
     xmem::set_thread_tag(0);
     if (g.hooks.front_to_game) g.hooks.front_to_game();
     const uint64_t merge_start = xplat_monotonic_ns();
-    object_snapshot_merge();   // spec M19-D8: what the draw stored into its copies, before the update's next stores are overwritten
+    try {
+        object_snapshot_merge();
+    } catch (const std::exception& e) {
+        copies_failed("merge", e.what());
+    }
+    // (Spec M19-D8: the draw's stores into its copies are merged before the update's next stores are overwritten.)
     g.counts.merge_ns += xplat_monotonic_ns() - merge_start;
     make_kept_calls();
     g.counts.deferred_frees += flush_deferred_frees();
@@ -705,6 +731,43 @@ void stop_draw_overlap() {
         if (s) xplat_semaphore_destroy(s);
     g.~Overlap();
     new (&g) Overlap();
+}
+
+}  // namespace native
+
+namespace native {
+
+// Spec M19-D10. Two classes' update methods read what their draw writes: the H class's draw (0x000BDFD0, in the anim pass 0x100) raises the
+// flags +0x98 and +0x9C of its object and the class's update (0x000BDBA0) and late update (0x000BDE30) read and clear them; the E class's
+// draw (0x000B2D20, pass 0x8) writes records that its update (0x000B1290) and late update (0x000B12D0) load. In serial the update of tick
+// N+1 sees the whole draw of tick N; beside the draw it saw the H flags half written (the PC census, tracked build: the late update's
+// two loads fell between the draw's two stores in 487 of 2,387 ticks, and the branch it then took reads +0x160 as a list head: the crash
+// of the PC's tracked build) and the E records unwritten (11 of 501 windows of the hub route). So the game thread waits, before each of
+// the four methods, until the draw has begun a pass after the class's (0x200 and later for H; 0x10 and later for E) or finished the job.
+// The update has the slack: it ends ahead of the draw.
+void reverse_gate_wait(uint32_t method) {
+    if (xmem::thread_tag() == xmem::kDrawThreadTag || !g.open.load(std::memory_order_relaxed)) return;
+    constexpr uint32_t kAfter100 = 0x200u | 0x8000u | 0x400u | 0x800u | 0x1000u | 0x2000u | 0x20000u;
+    constexpr uint32_t kAfter8 = kAfter100 | 0x10u | 0x20u | 0x4000u | 0x40u | 0x80u | 0x100u;
+    const uint32_t wanted = (method == 0x000B1290u || method == 0x000B12D0u) ? kAfter8 : kAfter100;
+    ++g.counts.reverse_calls;
+    if (g.passes_started.load(std::memory_order_acquire) & wanted) return;
+    const uint64_t start = xplat_monotonic_ns();
+    ++g.counts.reverse_waits;
+    while (!(g.passes_started.load(std::memory_order_acquire) & wanted)) {
+        if (xplat_monotonic_ns() - start > 2000000000ull) {   // never a hang: a draw that waits for the game thread would otherwise deadlock
+            ++g.counts.reverse_timeouts;
+            break;
+        }
+        xplat_sleep_ns(20000);
+    }
+    g.counts.reverse_wait_ns += xplat_monotonic_ns() - start;
+}
+
+void draw_pass_start(uint32_t pass) {
+    // The walk order is 0x4, 0x8, 0x10, 0x20, 0x4000, 0x40, 0x80, 0x100, 0x200, 0x8000, 0x400, 0x800, 0x1000, 0x2000, 0x20000.
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) return;
+    g.passes_started.fetch_or(pass, std::memory_order_release);
 }
 
 }  // namespace native

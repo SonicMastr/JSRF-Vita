@@ -32,6 +32,8 @@ struct PoseSnapshotCounts {
 PoseSnapshotCounts pose_snapshot_counts();
 // Whether the install made its arena (the copies are on).
 bool pose_snapshot_installed();
+// Stops the copies for the rest of the run (an error in them): the wrappers stay, doing nothing, and the arena stays allocated.
+void pose_snapshot_disable();
 void clear_pose_snapshot();
 
 // True once a post made copies; false otherwise, so the walker's rebase costs one load then.

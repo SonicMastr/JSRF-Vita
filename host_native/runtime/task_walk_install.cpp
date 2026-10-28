@@ -10,6 +10,7 @@
 #include "matrix/matrix.h"
 #include "task/task.h"
 
+#include <atomic>
 #include <cstddef>
 #include <xmem/thread_tag.h>
 #include <cstdio>
@@ -61,6 +62,15 @@ game::recomp::Function* g_late_slots[kLateWalkCount] = {};
 game::recomp::Function* g_delete_children_slot = nullptr;
 TaskDeleteHook g_delete_hook = nullptr;
 DrawGateHook g_gate_hook = nullptr;
+ReverseGateHook g_reverse_gate_hook = nullptr;
+DrawPassStartHook g_pass_start_hook = nullptr;
+// The H class's (vtable 0x001CDAE0) update (+4) and late update (+8) methods: both read the flags +0x98 and +0x9C that its draw method
+// 0x000BDFD0 writes (spec M19-D10).
+constexpr uint32_t kHUpdate = 0x000BDBA0, kHLateUpdate = 0x000BDE30, kHDraw = 0x000BDFD0;
+// The E class's (vtable 0x001CD838) update (+4) and late update (+8): they load the records its draw (0x000B2D20) writes in pass 0x8.
+constexpr uint32_t kEUpdate = 0x000B1290, kELateUpdate = 0x000B12D0;
+std::atomic<uint32_t> g_h_draw_passes{0};
+thread_local uint32_t t_draw_pass = 0;
 constexpr uint32_t kEmitterDraw = 0x00064E30;   // the emitter tasks' draw method (the vtable 0x001CB040's +0xC)
 
 constexpr size_t late_walk_index(uint32_t address) {
@@ -108,6 +118,9 @@ struct Calls {
         // Before an emitter draw: the update must be idle before any emitter is drawn (spec M19-D8 checkpoint 1b).
         if (target == kEmitterDraw && g_gate_hook) g_gate_hook();   // the hook is the overlap's (draw thread only) or the serial census's
         // (Spec M19-D8: the copied classes' draw methods get their copy as this from their own slots, object_snapshot.h.)
+        if (target == kHDraw && t_draw_pass) g_h_draw_passes.fetch_or(t_draw_pass, std::memory_order_relaxed);
+        if ((target == kHUpdate || target == kHLateUpdate || target == kEUpdate || target == kELateUpdate) && g_reverse_gate_hook)
+            g_reverse_gate_hook(target);   // (before the return address is pushed: it may wait)
         push_return(c, ret);
         game::recomp::call_indirect_at_site(c, target);
     }
@@ -117,7 +130,22 @@ struct Calls {
     }
 };
 
-void native_draw_walk(Cpu& c) { task_walk::draw_walk<Calls>(c); }
+thread_local int t_draw_walk_depth = 0;
+void native_draw_walk(Cpu& c) {
+    if (!g_pass_start_hook) {
+        task_walk::draw_walk<Calls>(c);
+        return;
+    }
+    const uint32_t pass = game::recomp::load32(c.esp + 4);   // [0], the flags mask: the pass (the return address is at [esp])
+    const bool outermost = t_draw_walk_depth++ == 0;
+    if (outermost) {
+        t_draw_pass = pass;
+        g_pass_start_hook(pass);
+    }
+    task_walk::draw_walk<Calls>(c);
+    --t_draw_walk_depth;
+    if (outermost) t_draw_pass = 0;
+}
 void native_update_walk(Cpu& c) { task_walk::update_walk<Calls>(c); }
 template <size_t I>
 void native_late_walk(Cpu& c) {
@@ -213,5 +241,17 @@ void set_task_delete_hook(TaskDeleteHook hook) {
 
 void set_draw_gate_hook(DrawGateHook hook) {
     g_gate_hook = hook;
+}
+
+void set_reverse_gate_hook(ReverseGateHook hook) {
+    g_reverse_gate_hook = hook;
+}
+
+void set_draw_pass_start_hook(DrawPassStartHook hook) {
+    g_pass_start_hook = hook;
+}
+
+uint32_t h_draw_pass_mask() {
+    return g_h_draw_passes.load(std::memory_order_relaxed);
 }
 }  // namespace native

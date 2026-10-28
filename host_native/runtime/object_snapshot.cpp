@@ -48,6 +48,7 @@ xmem::GuestAddr g_arena = 0;   // guest memory: the translated draw methods read
 struct CopyEntry {
     uint32_t object, copy;
     uint32_t merge_first, merge_end;   // the merge entries of this object (its records', then its own): the range to mark drawn
+    uint32_t cls;                      // its class's index
 };
 std::vector<CopyEntry> g_copies;   // sorted by object: the post's order
 std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (object, class index), kept to spare an allocation a post
@@ -55,6 +56,10 @@ struct Merge {
     uint32_t live, copy, pristine, size;
     uint32_t parent_copy;   // the object's copy, for a record array's entry (0 for an object's): drawn follows the object
     bool drawn;             // the draw thread called the object's draw method (its copy may have been stored into)
+    // What proves at the join that `live` is still the block that was copied (the game thread runs while the draw does, and a freed
+    // block may be another object's by the join): the owning object's vtable word, and for a record array the object's field that
+    // holds the array's address (0 for an object's own entry).
+    uint32_t owner, owner_vtable, pointer_field;
 };
 std::vector<Merge> g_merges;   // the copies the draw may store into (merge_back classes, the game object)
 ObjectSnapshotCounts g_counts;
@@ -135,7 +140,7 @@ bool install_object_snapshot(std::string& error, const SnapshotClass* classes, s
     for (size_t i = 0; i < count; ++i) {
         const DispatchEntry* ctor = find_entry(classes[i].constructor);
         const DispatchEntry* dtor = find_entry(classes[i].destructor);
-        if (!ctor || !ctor->slot || !*ctor->slot || !dtor || !dtor->slot || !*dtor->slot) {
+        if (!ctor || !ctor->slot || !*ctor->slot || (classes[i].destructor && (!dtor || !dtor->slot || !*dtor->slot))) {
             error = "native object snapshot: the translation has no slot at a constructor or a destructor";
             return false;
         }
@@ -152,14 +157,14 @@ bool install_object_snapshot(std::string& error, const SnapshotClass* classes, s
     for (size_t i = 0; i < count; ++i) {
         g_classes[i] = classes[i];
         g_constructors[i] = *find_entry(classes[i].constructor)->slot;
-        g_destructors[i] = *find_entry(classes[i].destructor)->slot;
+        if (classes[i].destructor) g_destructors[i] = *find_entry(classes[i].destructor)->slot;
         const DispatchEntry* draw = find_entry(classes[i].draw);
         if (draw && draw->slot && *draw->slot) {   // (a draw method with no slot is reached through the walk's hook alone)
             g_draws[i] = *draw->slot;
             if (override_with_function(classes[i].draw, kDrawWrappers[i])) ++g_draw_wrappers; else g_draws[i] = nullptr;
         }
         if (!override_with_function(classes[i].constructor, kConstructorWrappers[i]) ||
-            !override_with_function(classes[i].destructor, kDestructorWrappers[i])) {
+            (classes[i].destructor && !override_with_function(classes[i].destructor, kDestructorWrappers[i]))) {
             error = "native object snapshot: no writable translated slot";
             return false;
         }
@@ -178,9 +183,24 @@ void object_snapshot_post() {
     {
         std::lock_guard<SpinLock> guard(g_lock);
         for (size_t k = 0; k < g_registry.size();) {
-            const SnapshotClass& cls = g_classes[g_registry[k].second];
+            const SnapshotClass* cls = &g_classes[g_registry[k].second];
+            // A derived class's constructor runs its base class's: the base's wrapper registered the object last, as the base. The vtable
+            // the object holds now names its class.
+            if (readable(g_registry[k].first, cls->size)) {
+                const uint32_t held = game::recomp::load32(g_registry[k].first);
+                if (held != cls->vtable) {
+                    for (size_t other = 0; other < g_class_count; ++other)
+                        if (g_classes[other].vtable == held && readable(g_registry[k].first, g_classes[other].size)) {
+                            g_registry[k].second = uint32_t(other);
+                            cls = &g_classes[other];
+                            break;
+                        }
+                }
+            }
             // Dead: freed (memory gone, or the allocator wrote its own words over the vtable) or never constructed.
-            if (!readable(g_registry[k].first, cls.size) || game::recomp::load32(g_registry[k].first) != cls.vtable) {
+            const bool unreadable = !readable(g_registry[k].first, cls->size);
+            if (unreadable || game::recomp::load32(g_registry[k].first) != cls->vtable) {
+                ++(unreadable ? g_counts.culled_unreadable : g_counts.culled_vtable);
                 g_registry[k] = g_registry.back();   // dead: forgotten (the entry swapped in is looked at next)
                 g_registry.pop_back();
             } else {
@@ -202,7 +222,7 @@ void object_snapshot_post() {
         }
         const xmem::GuestAddr copy = g_arena + used;
         std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(object), cls.size);
-        g_copies.push_back({object, copy, uint32_t(g_merges.size()), uint32_t(g_merges.size())});
+        g_copies.push_back({object, copy, uint32_t(g_merges.size()), uint32_t(g_merges.size()), entry.second});
         used += size;
         ++g_counts.copied;
         ++g_counts.copied_by_class[entry.second];
@@ -217,26 +237,41 @@ void object_snapshot_post() {
                 const uint32_t array_copy = g_arena + used;
                 used += padded;
                 if (cls.merge_back && used + padded <= kArenaBytes) {   // the draw stores into the records too: merged back as the object is
-                    std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(array_copy), size_t(bytes));
-                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, false});
+                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, false, object, cls.vtable, object + cls.array_pointer});
                     g_copies.back().merge_end = uint32_t(g_merges.size());
                     used += padded;
                 }
             }
         }
         if (cls.merge_back && used + size <= kArenaBytes) {
-            // The copy as made (after the array pointer was aimed at its copy), to tell later what the draw changed.
-            std::memcpy(xmem::host<uint8_t>(g_arena + used), xmem::host<const uint8_t>(copy), cls.size);
-            g_merges.push_back({object, copy, g_arena + used, cls.size, 0, false});
+            // (The copy as made is stored after the pointers are aimed, below: the draw's changes are what differs from it.)
+            g_merges.push_back({object, copy, g_arena + used, cls.size, 0, false, object, cls.vtable, 0});
             g_copies.back().merge_end = uint32_t(g_merges.size());
             used += size;
         }
     }
+    // Fields that name another copied object are aimed at its copy; then the merge entries get the copies as made.
+    for (const CopyEntry& e : g_copies) {
+        for (uint32_t offset : g_classes[e.cls].swizzle) {
+            if (!offset) break;
+            const uint32_t target = game::recomp::load32(e.copy + offset);
+            const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), target,
+                                             [](const CopyEntry& entry, uint32_t value) { return entry.object < value; });
+            if (it != g_copies.end() && it->object == target) game::recomp::store32(e.copy + offset, it->copy);
+        }
+    }
+    for (const Merge& m : g_merges) std::memcpy(xmem::host<uint8_t>(m.pristine), xmem::host<const uint8_t>(m.copy), m.size);
 }
 
 void object_snapshot_merge() {
     for (const Merge& m : g_merges) {
         if (!m.drawn || !readable(m.live, m.size)) continue;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
+        // Freed and reused since the post (a pool reset or a free that no destructor wrapper saw): the draw's words would land in another
+        // object, and the device died of it (d8-s47 to s56: a graffiti list, a pose record's table pointer, an H object's method).
+        if (game::recomp::load32(m.owner) != m.owner_vtable || (m.pointer_field && game::recomp::load32(m.pointer_field) != m.live)) {
+            ++g_counts.merge_dead;
+            continue;
+        }
         const uint8_t* copy_bytes = xmem::host<const uint8_t>(m.copy);
         const uint8_t* pristine_bytes = xmem::host<const uint8_t>(m.pristine);
         uint32_t* live = xmem::host<uint32_t>(m.live);
@@ -284,6 +319,12 @@ bool object_snapshot_is_draw(uint32_t draw) {
 
 ObjectSnapshotCounts object_snapshot_counts() {
     return g_counts;
+}
+
+void object_snapshot_disable() {
+    g_arena = 0;
+    g_copies.clear();
+    g_merges.clear();
 }
 
 bool object_snapshot_installed() {

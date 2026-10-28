@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace native {
@@ -38,4 +39,17 @@ void set_task_delete_hook(TaskDeleteHook hook);
 // draw_part2_gate in draw_overlap.h). Null (the default) calls nothing. Set before guest threads start.
 using DrawGateHook = void (*)();
 void set_draw_gate_hook(DrawGateHook hook);
+
+// Spec M19-D10: a host function the game thread's walks call before a task method that reads words the draw of the open job writes (the
+// draw -> update dependencies, the census's reverse class: the H class's two methods, which read the flags its draw sets, and the E class's
+// (vtable 0x001CD838) two, which read records its draw writes in pass 0x8). Called with the method's address. It waits for the draw to have
+// written them. Null (the default) calls nothing. Set before guest threads start.
+using ReverseGateHook = void (*)(uint32_t method);
+void set_reverse_gate_hook(ReverseGateHook hook);
+// The draw thread's walks call this when an outermost draw walk begins, with its flags mask (the pass: 0x4, 0x8, ... 0x20000).
+using DrawPassStartHook = void (*)(uint32_t pass);
+void set_draw_pass_start_hook(DrawPassStartHook hook);
+// The passes (flags masks, ORed) in which the H class's draw method (0x000BDFD0) ran on the walks since the hook was set (a count of where the
+// reverse gate's pass must lie).
+uint32_t h_draw_pass_mask();
 }  // namespace native
