@@ -71,11 +71,14 @@ struct ImmediateVertex {
 // ---- The draw's state ----
 
 // The 1,096 shadow bytes from 0x0019DEE0 (render_state_ids.h kSnapshotBytes), sent before the first draw after they
-// changed, with the generation the front gave them and the pixel key's host inputs (draw_snapshot.h).
+// changed, with the generation the front gave them and the pixel key's host inputs (draw_snapshot.h). Spec M24-D1: only
+// the blocks that differ from the bytes the back holds travel (snapshot_delta.h): `blocks` names them, one bit each,
+// and `bytes` holds them packed in block order (empty when only the host inputs changed).
 struct SnapshotPacket {
     static constexpr PacketType kType = PacketType::Snapshot;
     uint64_t generation = 0;
     uint32_t host_inputs = 0;
+    uint32_t blocks = 0;
     View bytes;
 };
 

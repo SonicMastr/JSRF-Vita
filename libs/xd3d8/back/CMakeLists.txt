@@ -17,6 +17,7 @@ add_library(xd3d8_back STATIC
   src/back_memory.cpp
   src/back_recorder.cpp
   src/draw_production.cpp
+  src/snapshot_delta.cpp
   src/back_messages.cpp)
 target_include_directories(xd3d8_back PUBLIC include PRIVATE src)
 target_compile_features(xd3d8_back PUBLIC cxx_std_17)

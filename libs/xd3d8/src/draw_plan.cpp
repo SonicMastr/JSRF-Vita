@@ -6,6 +6,7 @@
 #include "draw_plan.h"
 
 #include <xd3d8_back/index_range.h>
+#include <xd3d8_back/snapshot_delta.h>
 #include <xkrnl/log.h>
 
 #include <cstdint>
@@ -120,7 +121,11 @@ void send_snapshot(Device& d, const FrontSnapshot& snapshot) {
     SnapshotPacket p;
     p.generation = snapshot.generation();
     p.host_inputs = snapshot.host_inputs();
-    p.bytes = View{snapshot.bytes(), uint32_t(kSnapshotBytes)};
+    // Spec M24-D1: only the blocks that differ from what the back holds. Its copy and the front's both start zeroed.
+    p.blocks = snapshot_changed_blocks(d.snapshot_back_bytes, snapshot.bytes());
+    const size_t packed = pack_snapshot_blocks(snapshot.bytes(), p.blocks, d.snapshot_delta);
+    apply_snapshot_blocks(d.snapshot_back_bytes, p.blocks, d.snapshot_delta);
+    p.bytes = View{d.snapshot_delta, uint32_t(packed)};
     d.recorder.send(p);
     d.snapshot_sent = snapshot.generation();
 }

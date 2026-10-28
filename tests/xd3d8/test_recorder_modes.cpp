@@ -476,6 +476,10 @@ TEST_CASE("M18-D4.3: PLANTED: a snapshot packet that keeps a pointer into the sh
     auto changing_state = [](D3dFixture& f) {
         create_jsrf_device();
         detail::device().recorder.plant_unstaged_snapshots(true);   // no effect inline: the back runs inside the call
+        // Spec M24-D1: a snapshot packet carries the changed blocks packed at the front of one front buffer. The first
+        // packet is the whole snapshot; the next two are each render state 61's one block, at the same bytes, so the
+        // second overwrites what the first pointed at.
+        draw_colored(5, 0xFFFFFFFF, 2);
         f.set_render_state(61, 0x10);
         draw_colored(5, 0xFFFFFFFF, 0);
         f.set_render_state(61, 0x80);   // the front changes the bytes the first snapshot pointed at

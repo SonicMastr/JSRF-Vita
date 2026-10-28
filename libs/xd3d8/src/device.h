@@ -88,6 +88,10 @@ struct Device {
     TextureCache texture_cache;           // rhi ids of the textures bound so far (spec M3b-D6)
     FrontSnapshot snapshot;               // the previous draw's snapshot, its generation and decisions (draw_snapshot.h)
     uint64_t snapshot_sent = 0;           // the generation of the last snapshot packet the back was sent
+    // Spec M24-D1, the delta snapshot: the guarded bytes the back holds (the sum of the snapshot packets sent; zero, as
+    // the back's, until the first), and the packed blocks of the packet being sent.
+    uint8_t snapshot_back_bytes[kSnapshotBytes] = {};
+    uint8_t snapshot_delta[kSnapshotBytes] = {};
     AllocationSizes allocation_sizes;     // the vertex buffers' sizes, by the arena's block generation (draws.cpp)
     ResidentBuffers resident_buffers;     // which vertex buffers draws name in place (spec M18-D4.11)
     VblankSource vblank;
