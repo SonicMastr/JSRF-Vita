@@ -369,3 +369,21 @@ TEST_CASE("M18-D1: the loop tells the queue it parked a recording, and its idle 
     CHECK(s.acquire_ns[size_t(rhi::FrameQueue::Holder::GpuFence)] >= 30'000'000);
     CHECK(s.acquire_ns[size_t(rhi::FrameQueue::Holder::Executing)] < 30'000'000);
 }
+
+TEST_CASE("the render loop calls the idle hook on every turn, with frames or without (spec M19-D15)") {
+    auto backend = rhi::create_null_backend();
+    rhi::FrameQueue queue(2);
+    queue.push(frame(1));
+    Fake fake;
+    fake.pumps_until_close = 6;   // six turns, then the window closes
+    uint64_t idle_calls = 0, last_now = 0;
+    host::RenderLoopHooks hooks = fake.hooks();
+    hooks.idle = [&](uint64_t now_ns) {
+        ++idle_calls;
+        CHECK(now_ns >= last_now);
+        last_now = now_ns;
+    };
+    const host::LoopResult r = host::run_render_loop(*backend, queue, hooks, 0);
+    CHECK(r.end == host::LoopEnd::WindowClosed);
+    CHECK(idle_calls == 6);
+}

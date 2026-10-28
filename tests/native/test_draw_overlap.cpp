@@ -865,3 +865,25 @@ TEST_CASE("M19-D8: the viewport pass on the draw thread sees the flag word of th
     g_viewport_address = 0;
     g_scene_game = 0;
 }
+
+TEST_CASE("M19-D15: the state line names an open job, and the same job closed after the join") {
+    {
+        OverlapFixture f;
+        g_scene_game = f.game;
+        g_scene_hold = true;   // the draw thread's scene draw waits here: the job stays open
+        Cpu& c = f.at_tail();
+        slot_of(kTail)(c);
+        const std::string open_line = native::overlap_state_line();
+        CHECK(open_line.find("open=1") != std::string::npos);
+        CHECK(open_line.find("finished=0") != std::string::npos);
+        CHECK(open_line.find("jobs=") != std::string::npos);
+        CHECK(open_line.find("passes_started=") != std::string::npos);
+        CHECK(open_line.find("reverse waits=") != std::string::npos);
+        g_scene_hold = false;
+        native::join_draw_job(native::JoinReason::Turn);
+        const std::string closed_line = native::overlap_state_line();
+        CHECK(closed_line.find("open=0") != std::string::npos);
+        CHECK(closed_line.find("finished=1") != std::string::npos);
+    }
+    g_scene_game = 0;
+}

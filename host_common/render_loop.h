@@ -53,6 +53,10 @@ struct RenderLoopHooks {
     // After a frame's storage went back to the queue: at once after its execute, or later when the backend's arena
     // fence passed (spec M17-D5a). May be empty.
     std::function<void(uint64_t frame_number)> frame_recycled;
+    // Spec M19-D15 part 2: on every turn of the loop, after the exit check, whether or not a frame is waiting: the loop wakes about
+    // every frame time even when the game is stuck, so this is where a watch on the game's progress runs (pacing/stall_watch.h).
+    // May be empty.
+    std::function<void(uint64_t now_ns)> idle;
     // Where the loop counts the waits the census reads (RenderLoopCounters); may be null.
     RenderLoopCounters* counters = nullptr;
 };

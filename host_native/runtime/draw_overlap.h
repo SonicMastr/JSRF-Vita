@@ -167,6 +167,10 @@ bool join_draw_job(JoinReason reason);
 // draw never stops. The draw's accesses after the gate are not the census's (nothing runs beside them).
 void draw_part2_gate();
 OverlapCounts overlap_counts();
+// Spec M19-D15 part 2: one line of the overlap's state for the stall watch (host_common/pacing/stall_watch.h): whether a job is open and
+// finished, the part-2 gate, the passes the open job's draw has begun, the counts of jobs and joins, the reverse gate's waits and
+// timeouts. Safe to call from any thread while the others run; it takes no lock.
+std::string overlap_state_line();
 // Joins, stops the draw thread and forgets the overlap (the tests, and the exit). The overrides stay until
 // clear_overrides.
 void stop_draw_overlap();

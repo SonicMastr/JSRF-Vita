@@ -15,7 +15,7 @@ add_library(jsrf_host_common STATIC
   lockstep/cri_glue.cpp patch/xdk_policy.cpp patch/row_choice.cpp pacing/draw_tick.cpp pacing/catch_up.cpp)
 # M18's instruments (spec M18-D1): the measurement windows, the game tick reader and the thread census.
 target_sources(jsrf_host_common PRIVATE measure_windows.cpp pacing/game_tick.cpp thread_census.cpp run_measurements.cpp
-  pacing/phase_timers.cpp audio_stats.cpp scene_signature.cpp thread_layout.cpp)
+  pacing/phase_timers.cpp pacing/stall_watch.cpp audio_stats.cpp scene_signature.cpp thread_layout.cpp)
 # The M17 bank collector (--gxm-identities, plan Task 22): it runs the gxm renderer's portable key derivation, whose
 # headers are in rhi's private source folder, so that folder is on the include path of this target and its users.
 target_sources(jsrf_host_common PRIVATE gxm_identities.cpp)

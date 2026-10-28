@@ -63,6 +63,7 @@
 #include "log.h"
 #include "pacing/draw_tick.h"
 #include "pacing/game_tick.h"
+#include "pacing/stall_watch.h"
 #include "patch/row_choice.h"
 #include "patch/xdk_policy.h"
 #include "platform.h"
@@ -1072,6 +1073,22 @@ int boot(const Options& o) {
         }
     };
     hooks.warn = [](const std::string& line) { log::write(log::Level::Warn, "%s", line.c_str()); };
+    // Spec M19-D15 part 2: the render loop wakes about every frame time even when the game thread and the draw thread are stuck, so it
+    // watches the game's tick counter. The device's s65 hang left no line behind; a counter that stands still for 5 s now logs where
+    // the overlap and the frame queue stand (again after 10 s more, three lines at most). The first load of a stage can take seconds
+    // without a tick on a slow card, so this is a warning to read beside the log, not a verdict.
+    static host::pacing::StallWatch stall_watch(5'000'000'000ull, 10'000'000'000ull);
+    hooks.idle = [](uint64_t now_ns) {
+        if (!stall_watch.update(now_ns, host::pacing::read_game_tick())) return;
+        const rhi::FrameQueue::WaitStats waits = frames.wait_stats();
+        log::write(log::Level::Warn,
+                   "STALL: game tick %u has not moved for %.1f s (report %u of %u); %s; frame queue: dropped %llu, acquire waits %llu (%llu ms), "
+                   "render pop waits %llu, a frame queued for %llu ms",
+                   stall_watch.tick(), double(stall_watch.stalled_ns(now_ns)) / 1e9, stall_watch.reports(), host::pacing::StallWatch::kMaxReports,
+                   native::overlap_state_line().c_str(), static_cast<unsigned long long>(frames.dropped()),
+                   static_cast<unsigned long long>(waits.acquire_waits), static_cast<unsigned long long>(waits.acquire_total_ns() / 1'000'000),
+                   static_cast<unsigned long long>(waits.pop_waits), static_cast<unsigned long long>(frames.queued_for_ns() / 1'000'000));
+    };
     std::function<void(const char*)> heap_logger;   // the Vita logs newlib's heap around a stall
 #if defined(__vita__)
     heap_logger = [](const char* phase) { vita::log_heap(phase); };

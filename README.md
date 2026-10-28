@@ -1073,6 +1073,11 @@ M18 measures the PS Vita's game thread before it changes anything (spec M18-D1).
       phases: update <u>, draw <d>, swap <s> ms a tick; draw-phase idle cpu0 <a>, cpu1 <b>, cpu2 <c> ms; frames <f0>-<f1>, ticks <t0>-<t1>
 
   `update` runs from one Swap's exit to the next draw-tick hook (0x0015FA20, right after the update returns), `draw` from the hook to Swap's entry, `swap` is Swap itself, each a mean over the window's ticks; the idle times are each CPU's idle clock (`sceKernelGetSystemInfo`) during the draw phase, a mean over the window's draw phases, and read `draw-phase idle not on this platform` on a desktop. A window with ticks that reached no Swap (catch-up, or the game's own unpresented ticks) appends `; unpresented ticks <n> (<ms> ms each)`: such an interval runs from one hook to the next and mixes a draw with an update.
+- `jsrf-native`, when the game's tick counter (game+0x87E0) has not moved for 5 s (spec M19-D15 part 2; again after 10 s more, three lines at most; a warning):
+
+      STALL: game tick <k> has not moved for <s> s (report <n> of 3); overlap: open=<0|1> finished=<0|1> gate=<g> gate_reached=<0|1> passes_started=<mask>; jobs=<n> skipped=<n> inline=<n> ticks=<n>; joins turn=<n> d3d=<n> scratch=<n> run-list=<n> boundary=<n>; reverse waits=<n> timeouts=<n>; read timeouts=<n>; last job <ms> ms; frame queue: dropped <n>, acquire waits <n> (<ms> ms), render pop waits <n>, a frame queued for <ms> ms
+
+  The render loop wakes about every frame time even when the game thread and the draw thread are stuck, so it watches the counter. The device's s65 run hung during a stage load and left no line saying where; this line says whether a draw job was open and which pass it had begun, whether the game thread was in a join or a gate, and whether the frame queue was full. A load that goes seconds without a tick on a slow card logs it too: read it beside the file lines.
 - Always, on both hosts, every 600 presented frames and once more when the run ends, totals since the run started (spec M18-D5's audio counters):
 
       audio: late mix ticks <n> (max <ms> ms), underruns <n>, adx wake p50 <a> p99 <b> max <c> ms (<k> wakes)

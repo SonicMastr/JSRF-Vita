@@ -64,6 +64,7 @@ LoopResult run_render_loop(rhi::Backend& backend, rhi::FrameQueue& queue, const 
             result.reason = *reason;
             return result;
         }
+        if (hooks.idle) hooks.idle(hooks.now_ns());
         const uint64_t now = hooks.now_ns();
         const uint64_t deadline_now = hooks.deadline_now_ns ? hooks.deadline_now_ns() : now;
         if (deadline_ns != 0 && deadline_now >= deadline_ns) {

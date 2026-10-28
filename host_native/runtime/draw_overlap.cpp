@@ -749,6 +749,27 @@ OverlapCounts overlap_counts() {
     return g.counts;
 }
 
+std::string overlap_state_line() {
+    // Read from the render thread while the game and draw threads run: the atomics are read as such, the counts are plain 64-bit
+    // words whose torn reads are harmless in a log line, and nothing here takes a lock the others could hold.
+    char text[480];
+    const OverlapCounts& n = g.counts;
+    const int length = std::snprintf(
+        text, sizeof text,
+        "overlap: open=%d finished=%d gate=%d gate_reached=%d passes_started=%08X; jobs=%llu skipped=%llu inline=%llu ticks=%llu; "
+        "joins turn=%llu d3d=%llu scratch=%llu run-list=%llu boundary=%llu; reverse waits=%llu timeouts=%llu; read timeouts=%llu; "
+        "last job %.1f ms",
+        g.open.load() ? 1 : 0, g.finished.load() ? 1 : 0, g.gate.load(), g.gate_reached ? 1 : 0, unsigned(g.passes_started.load()),
+        static_cast<unsigned long long>(n.jobs), static_cast<unsigned long long>(n.skipped_draws),
+        static_cast<unsigned long long>(n.inline_tails), static_cast<unsigned long long>(n.ticks),
+        static_cast<unsigned long long>(n.joins[size_t(JoinReason::Turn)]), static_cast<unsigned long long>(n.joins[size_t(JoinReason::Direct3D)]),
+        static_cast<unsigned long long>(n.joins[size_t(JoinReason::Scratch)]), static_cast<unsigned long long>(n.joins[size_t(JoinReason::RunList)]),
+        static_cast<unsigned long long>(n.joins[size_t(JoinReason::Boundary)]), static_cast<unsigned long long>(n.reverse_waits),
+        static_cast<unsigned long long>(n.reverse_timeouts), static_cast<unsigned long long>(n.read_timeouts),
+        double(g.job_ns[0].load()) / 1e6);
+    return std::string(text, length > 0 ? size_t(length) : 0);
+}
+
 void stop_draw_overlap() {
     join_draw_job(JoinReason::Exit);
     if (g.block) {
