@@ -191,6 +191,7 @@ const char* const kUsage =
     "             and a JSRF_RECOMP_TRACK_LOADS build; spec M19-D6: writes game data, keep it outside the repository)]\n"
     "            [--overlap-copies on|off (with --draw-thread overlap: the post's copies of the objects and poses the draw reads; spec M19-D8)]\n"
     "            [--overlap-skip-draw on|off (with --draw-thread overlap and --catch-up above 1; spec M19-D5)]\n"
+    "            [--overlap-tick-budget <ms> (with --overlap-skip-draw on: the frame budget a tick beside a job is held to, 33 by default, 0 for none; spec M19-D11)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -522,6 +523,17 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                 return std::nullopt;
             }
             o.overlap_skip_draw = value == "on";
+            continue;
+        }
+        if (a == "--overlap-tick-budget") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            char* end = nullptr;
+            const long ms = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != 0 || ms < 0 || ms > 1000) {
+                err = "--overlap-tick-budget needs a number of milliseconds, 0 to 1000";
+                return std::nullopt;
+            }
+            o.overlap_tick_budget_ms = int(ms);
             continue;
         }
         if (a == "--d3d-resident") {
@@ -980,6 +992,10 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (o.overlap_skip_draw && o.draw_thread != DrawThread::Overlap) {
         err = "--overlap-skip-draw on needs --draw-thread overlap";
+        return std::nullopt;
+    }
+    if (o.overlap_tick_budget_ms >= 0 && !o.overlap_skip_draw) {
+        err = "--overlap-tick-budget needs --overlap-skip-draw on";
         return std::nullopt;
     }
     if (o.dump_frame && !o.deterministic) {

@@ -509,6 +509,22 @@ TEST_CASE("M19-D1: --draw-thread takes off, serial or overlap (normal mode only)
     CHECK(o->draw_thread == host::DrawThread::Serial);
 }
 
+TEST_CASE("M19-D11: --overlap-tick-budget takes milliseconds and needs --overlap-skip-draw on") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-skip-draw", "on"}, true, err);
+    REQUIRE(o);
+    CHECK(o->overlap_tick_budget_ms == -1);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-skip-draw", "on", "--overlap-tick-budget", "0"}, true, err);
+    REQUIRE(o);
+    CHECK(o->overlap_tick_budget_ms == 0);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-skip-draw", "on", "--overlap-tick-budget", "80"}, true, err);
+    REQUIRE(o);
+    CHECK(o->overlap_tick_budget_ms == 80);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-tick-budget", "80"}, true, err));
+    CHECK(err == "--overlap-tick-budget needs --overlap-skip-draw on");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--draw-thread", "overlap", "--overlap-skip-draw", "on", "--overlap-tick-budget", "x"}, true, err));
+}
+
 TEST_CASE("M19-D5: --overlap-skip-draw takes on or off and needs --draw-thread overlap") {
     std::string err;
     auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);

@@ -869,7 +869,7 @@ int boot(const Options& o) {
                                          overlap_decides ? &pacing::draw_tick_overlap_decision
                                                                          : nullptr,
                                          // Spec M19-D8, adaptive ticks: two vblank periods (30 fps) are the frame the ticks share.
-                                         overlap_decides ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : 0,
+                                         !overlap_decides ? 0 : o.overlap_tick_budget_ms < 0 ? 2 * pacing::CatchUpPolicy::kTickPeriodNs : uint64_t(o.overlap_tick_budget_ms) * 1000000ull,
                                          [](const char* message) { log::write(log::Level::Error, "%s", message); }};
         if (!model_walker_on)
             return fail("--draw-thread overlap needs the native model walker: it reads the poses' copies (" + cert + ")");

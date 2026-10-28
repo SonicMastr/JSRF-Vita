@@ -211,6 +211,10 @@ struct Options {
     // that catch-up would leave unpresented and whose predecessor's draw is still running is not drawn at all: no join,
     // no post, the game thread goes on to the next update.
     bool overlap_skip_draw = false;
+    // --overlap-tick-budget <ms> (spec M19-D11, with --overlap-skip-draw on): the frame budget the policy holds a tick beside a job to
+    // (a tick joins and posts instead when the job or the tick would run past it). Default: two tick periods, 33.3 ms. 0: no budget, every
+    // tick the catch-up asks to skip runs beside the job, however long the job is (a draw of 70 ms with 33.3 refuses every one).
+    int overlap_tick_budget_ms = -1;
     // --overlap-copies on|off (spec M19-D8, jsrf-native, with --draw-thread overlap): the post copies the objects and the poses the draw
     // reads (object_snapshot.h, pose_snapshot.h). off (the default) is the gate-only overlap, the measurement's control.
     bool overlap_copies = false;   // off until the user decides: on costs about 1.2 fps in the heavy flyover (spec M19-D8, s37-s39)
