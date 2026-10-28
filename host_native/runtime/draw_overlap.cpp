@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "deferred_free.h"
+#include "reverse_classes.h"
 #include "guest_calls.h"
 #include "matrix/matrix.h"
 #include "object_snapshot.h"
@@ -98,8 +99,8 @@ struct Overlap {
     bool stopping = false;
     std::atomic<bool> open{false};
     bool merge_pending = false;   // a join in the middle of a tick closed the job: its merge waits for the next tick boundary (game thread only)
-    bool h_started = false;       // an H method has run in the current tick (the game thread's; reset at each tick's tail)
-    bool h_merged = false;        // the open job's H class entries are merged (reverse_gate_wait); reset at the post (game thread only)
+    bool class_started[kReverseClassCount] = {};   // a method of the class has run in the current tick (the game thread's; reset at each tick's tail)
+    bool class_merged[kReverseClassCount] = {};    // the open job's entries of the class are merged (reverse_gate_wait); reset at the post (game thread only)
     Job job;
     Function deferred[kMaxDeferred] = {};
     uint32_t deferred_arguments[kMaxDeferred] = {};
@@ -319,7 +320,7 @@ void copies_failed(const char* where, const char* what) {
 void tail_override(Cpu& c) {
     if (!g.game) g.game = xkrnl::current_thread_identity();
     const uint32_t game = c.esi;
-    g.h_started = false;   // a new tick follows this tail
+    for (bool& started : g.class_started) started = false;   // a new tick follows this tail
     // Spec M19-D5: the draw thread is still on the last tick and catch-up would leave this one unpresented anyway (game+0x74
     // is set, and stays set: the next turn's PRE clears it). Nothing is posted, so nothing is presented or joined; the
     // game thread's matrix stack stays the copy it already uses, and the tick's state calls and frees are kept with the
@@ -380,7 +381,7 @@ void tail_override(Cpu& c) {
     g.finished.store(false, std::memory_order_relaxed);
     g.read_done.store(false, std::memory_order_relaxed);
     g.passes_started.store(0, std::memory_order_relaxed);
-    g.h_merged = false;
+    for (bool& merged : g.class_merged) merged = false;
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
     g.counts.post_prep_ns += xplat_monotonic_ns() - prep_start;
@@ -659,6 +660,8 @@ bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks&
     return true;
 }
 
+static void merge_reverse_class(size_t index, bool at_gate);
+
 bool join_draw_job(JoinReason reason) {
     if (!g.game || xkrnl::current_thread_identity() != g.game) return false;
     // A tick boundary: the update is idle, so the draw's stores may reach the live objects now. A join anywhere else (a run list change, a
@@ -699,15 +702,8 @@ bool join_draw_job(JoinReason reason) {
         }
     } else {
         g.merge_pending = true;
-        // No H method has run in this tick yet: its flags may take the draw's values now, as at the gate.
-        if (!g.h_started && !g.h_merged) {
-            g.h_merged = true;
-            try {
-                object_snapshot_merge_class(0x001CDAE0u);
-            } catch (const std::exception& e) {
-                copies_failed("merge", e.what());
-            }
-        }
+        // No method of a class has run in this tick yet: its objects may take the draw's values now, as at the gate.
+        for (size_t i = 0; i < kReverseClassCount; ++i) merge_reverse_class(i, false);
     }
     // (Spec M19-D8: the draw's stores into its copies are merged before the update's next stores are overwritten.)
     g.counts.merge_ns += xplat_monotonic_ns() - merge_start;
@@ -770,23 +766,18 @@ void stop_draw_overlap() {
 
 namespace native {
 
-// Spec M19-D10. Two classes' update methods read what their draw writes: the H class's draw (0x000BDFD0, in the anim pass 0x100) raises the
-// flags +0x98 and +0x9C of its object and the class's update (0x000BDBA0) and late update (0x000BDE30) read and clear them; the E class's
-// draw (0x000B2D20, pass 0x8) writes records that its update (0x000B1290) and late update (0x000B12D0) load. In serial the update of tick
-// N+1 sees the whole draw of tick N; beside the draw it saw the H flags half written (the PC census, tracked build: the late update's
-// two loads fell between the draw's two stores in 487 of 2,387 ticks, and the branch it then took reads +0x160 as a list head: the crash
-// of the PC's tracked build) and the E records unwritten (11 of 501 windows of the hub route). So the game thread waits, before each of
-// the four methods, until the draw has begun a pass after the class's (0x200 and later for H; 0x10 and later for E) or finished the job.
-// The update has the slack: it ends ahead of the draw.
-// The H class's draw (pass 0x100) stores the flags its update and late update read (+0x98, +0x9C). The draw works on copies, so those stores
-// reach the live objects only by a merge: once the draw has begun a pass after 0x100 the copies are final, and the merge is made here, before
-// the update's first H method of the tick, as the serial order has the update read the draw's flags. Once for a job (the join leaves the
-// merged entries alone). Not for the E class's methods: its draw stores into live objects.
-void merge_h_class(uint32_t method) {
-    if (g.h_merged || (method != 0x000BDBA0u && method != 0x000BDE30u)) return;
-    g.h_merged = true;
+// Spec M19-D10, D13 (reverse_classes.h). The classes whose update methods read what their draw writes: the game thread waits, before the
+// class's first method of the tick, until the draw has begun a pass after the class's own, or finished the job, and merges a copied class's
+// entries there, once for a job. In serial the update of tick N+1 sees the whole draw of tick N; beside the draw it saw the H flags half
+// written (the PC census, tracked build: the late update's two loads fell between the draw's two stores in 487 of 2,387 ticks, and the
+// branch it then took reads +0x160 as a list head) and the E records unwritten (11 of 501 windows of the hub route), and with the draw on
+// copies it saw the words as they stood before the draw until the join. The update has the slack: it ends ahead of the draw.
+static void merge_reverse_class(size_t index, bool at_gate) {
+    const ReverseClass& cls = kReverseClasses[index];
+    if (!cls.vtable || g.class_merged[index] || (!at_gate && g.class_started[index])) return;
+    g.class_merged[index] = true;
     try {
-        object_snapshot_merge_class(0x001CDAE0u);
+        object_snapshot_merge_class(cls.vtable);
     } catch (const std::exception& e) {
         copies_failed("merge", e.what());
     }
@@ -794,14 +785,14 @@ void merge_h_class(uint32_t method) {
 
 void reverse_gate_wait(uint32_t method) {
     if (xmem::thread_tag() == xmem::kDrawThreadTag) return;
-    if (method == 0x000BDBA0u || method == 0x000BDE30u) g.h_started = true;
+    const size_t index = reverse_class_of(method);
+    if (index == kReverseClassCount) return;
+    g.class_started[index] = true;
     if (!g.open.load(std::memory_order_relaxed)) return;
-    constexpr uint32_t kAfter100 = 0x200u | 0x8000u | 0x400u | 0x800u | 0x1000u | 0x2000u | 0x20000u;
-    constexpr uint32_t kAfter8 = kAfter100 | 0x10u | 0x20u | 0x4000u | 0x40u | 0x80u | 0x100u;
-    const uint32_t wanted = (method == 0x000B1290u || method == 0x000B12D0u) ? kAfter8 : kAfter100;
+    const uint32_t wanted = passes_after(kReverseClasses[index].draw_pass);
     ++g.counts.reverse_calls;
     if (g.passes_started.load(std::memory_order_acquire) & wanted) {
-        merge_h_class(method);
+        merge_reverse_class(index, true);
         return;
     }
     const uint64_t start = xplat_monotonic_ns();
@@ -814,7 +805,7 @@ void reverse_gate_wait(uint32_t method) {
         xplat_sleep_ns(20000);
     }
     g.counts.reverse_wait_ns += xplat_monotonic_ns() - start;
-    merge_h_class(method);
+    merge_reverse_class(index, true);
 }
 
 void draw_pass_start(uint32_t pass) {

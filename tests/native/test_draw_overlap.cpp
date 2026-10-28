@@ -6,6 +6,7 @@
 #include <game/recomp/runtime.h>
 #include <guest_calls.h>
 #include <object_snapshot.h>
+#include <reverse_classes.h>
 #include <recomp_generated.h>
 #include <xmem/thread_tag.h>
 
@@ -452,7 +453,7 @@ TEST_CASE("M19-D10: the E class's methods wait only for a pass after 0x8, the H 
 TEST_CASE("M19-D12: a join in the middle of a tick leaves the merge to the next boundary") {
     OverlapFixture f;
     std::string error;
-    constexpr native::SnapshotClass merged = {0x001CD730, 0x40, 0x00011B00, 0, 0x000AE560, 0, 0, 0, true};   // not the H class; 0x00011B00 (scale_or_fail) stands for the constructor
+    constexpr native::SnapshotClass merged = {0x001CD910, 0x40, 0x00011B00, 0, 0x000B5EB0, 0, 0, 0, true};   // not a reverse class (reverse_classes.h); 0x00011B00 (scale_or_fail) stands for the constructor
     REQUIRE(native::install_object_snapshot(error, &merged, 1));
     const uint32_t object = xmem::guest(f.guest.bytes(0x40));
     store32(object, merged.vtable);
@@ -502,6 +503,103 @@ TEST_CASE("M19-D12: the H class's flags are merged at the gate, before its first
     CHECK(load32(object + 0x10) == 0xBBBB0001u);   // the join does not merge it again
     CHECK(native::object_snapshot_counts().merged_words == 1);
     g_call_pass_done = false;
+    native::clear_object_snapshot();
+}
+
+// Spec M19-D13: each copied class whose update reads what its draw writes is merged at its own gate: the update's first method of the tick waits
+// until the draw has begun a pass after the class's, then merges the class (once for a job), before the join.
+void check_class_merged_at_gate(uint32_t vtable, uint32_t update_method, uint32_t draw_pass) {
+    OverlapFixture f;
+    std::string error;
+    const native::SnapshotClass cls = {vtable, 0x40, 0x00011B00, 0, 0x000AE560, 0, 0, 0, true};   // 0x00011B00 (scale_or_fail) stands for the constructor
+    REQUIRE(native::install_object_snapshot(error, &cls, 1));
+    const uint32_t object = xmem::guest(f.guest.bytes(0x40));
+    store32(object, vtable);
+    for (uint32_t i = 1; i < 16; ++i) store32(object + 4 * i, 0x100 + i);
+    Cpu& registrar = native::thread_cpu();
+    registrar.ecx = object;
+    registrar.esp -= 4;
+    store32(registrar.esp, 0x00012345);
+    slot_of(0x00011B00)(registrar);
+    // The fake tail reports the pass that follows the class's, after g_hold: the gate waits for it.
+    uint32_t next = 0;
+    for (size_t i = 0; i + 1 < sizeof native::kDrawPassOrder / sizeof native::kDrawPassOrder[0]; ++i)
+        if (native::kDrawPassOrder[i] == draw_pass) next = native::kDrawPassOrder[i + 1];
+    REQUIRE(next != 0);
+    g_hold = true;
+    g_call_pass_done = true;
+    g_pass_to_report = next;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    store32(copy + 0x10, 0xAAAA0001);   // the draw's store
+    std::atomic<bool> through{false};
+    std::thread waiter([&] {
+        native::reverse_gate_wait(update_method);
+        through = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK_FALSE(through.load());                      // the draw has not begun a pass after the class's
+    CHECK(load32(object + 0x10) == 0x104u);           // and nothing is merged
+    g_hold = false;
+    waiter.join();
+    CHECK(through.load());
+    CHECK(load32(object + 0x10) == 0xAAAA0001u);      // merged at the gate, before the join
+    store32(object + 0x10, 0xBBBB0001);               // the update's own store
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(load32(object + 0x10) == 0xBBBB0001u);      // the join does not merge it again
+    CHECK(native::object_snapshot_counts().merged_words == 1);
+    g_call_pass_done = false;
+    g_pass_to_report = 0x200;
+    native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D13: the G class's words are merged at its gate, after the draw's pass 0x10") {
+    check_class_merged_at_gate(0x001CD730, 0x000AE290, 0x10);
+}
+
+TEST_CASE("M19-D13: the X class's words are merged at its gate") {
+    check_class_merged_at_gate(0x001CA678, 0x00043370, native::kReverseClasses[2].draw_pass);
+}
+
+TEST_CASE("M19-D13: every gated class's draw pass is one of the walk's passes, and no method is in two classes") {
+    for (size_t i = 0; i < native::kReverseClassCount; ++i) {
+        bool found = false;
+        for (uint32_t p : native::kDrawPassOrder) found = found || p == native::kReverseClasses[i].draw_pass;
+        CHECK(found);
+        CHECK(native::reverse_class_of(native::kReverseClasses[i].update) == i);
+        CHECK(native::reverse_class_of(native::kReverseClasses[i].late_update) == i);
+    }
+}
+
+TEST_CASE("M19-D13: the Y class has no gate: no update method of it reads what its draw writes") {
+    CHECK(native::reverse_class_of(0x000A5070) == native::kReverseClassCount);
+    CHECK(native::reverse_class_of(0x000A28B0) == native::kReverseClassCount);
+    CHECK(native::reverse_class_of(0x000AE290) != native::kReverseClassCount);   // G
+    CHECK(native::reverse_class_of(0x000433C0) != native::kReverseClassCount);   // X
+}
+
+TEST_CASE("M19-D13: a join before a class's first method of the tick merges the class there") {
+    OverlapFixture f;
+    std::string error;
+    const native::SnapshotClass cls = {0x001CD730, 0x40, 0x00011B00, 0, 0x000AE560, 0, 0, 0, true};
+    REQUIRE(native::install_object_snapshot(error, &cls, 1));
+    const uint32_t object = xmem::guest(f.guest.bytes(0x40));
+    store32(object, cls.vtable);
+    for (uint32_t i = 1; i < 16; ++i) store32(object + 4 * i, 0x100 + i);
+    Cpu& registrar = native::thread_cpu();
+    registrar.ecx = object;
+    registrar.esp -= 4;
+    store32(registrar.esp, 0x00012345);
+    slot_of(0x00011B00)(registrar);
+    // No G method ran in this tick: a run-list join (the update is running) may merge the class now.
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    store32(native::object_snapshot_copy_of(object) + 0x10, 0xAAAA0001);
+    native::join_draw_job(native::JoinReason::RunList);
+    CHECK(load32(object + 0x10) == 0xAAAA0001u);
+    native::join_draw_job(native::JoinReason::Turn);
     native::clear_object_snapshot();
 }
 
