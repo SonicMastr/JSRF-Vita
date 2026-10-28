@@ -107,6 +107,28 @@ every store into 0x0019DEE0-0x0019E327) finds 70 writing functions in four class
    writer. A true silent writer keeps its slots under a per-draw compare of just those slots, a few words instead of
    1,096 bytes.
 
+**Ghidra reads, 2026-10-28.**
+- The XDK's state flush is 0x001964A0, called from `CDevice_SetStateVB` (0x00196510) and `CDevice_SetStateUP`. It loads
+  `D3D__DirtyFlags`, runs one lazy setter per set bit:
+  - 0x100 → 0x00195140;
+  - 0x4000 → 0x001952B0;
+  - 0x800 → 0x00197F90, the texture-stage states;
+  - 0x00F → 0x00195420, the four stages' textures;
+  - 0x2000 → 0x00195610;
+  - 0x400 → 0x001957F0;
+  - 0x1000 → 0x00195F80;
+  - 0x200 → 0x001962B0.
+
+  It then stores `flags & 0xC0000070`, so every bit it consumed is cleared at each draw. Class 3 therefore holds, as
+  the "if it clears" branch above: our draw clears the same bits at the same point, the hashed word now differs from
+  today's on purpose, and the baselines are re-taken.
+- 0x00150830, 0x00150850 and 0x00150870 are class 3, not class 4. Each ORs the word (0x3000, 0x1200, 0x1000) and
+  stores one render state (0x0019E254, 0x0019E250, 0x0019E25C). Their neighbours from 0x00150890 on are class 2: they
+  call `SetRenderState_Simple` with ECX = 0x40304, 0x40344/0x40348, 0x40300, 0x4035C or 0x40354, then store the slot.
+  The rest of the class-4 list is still to be read.
+- The bits cover only the XDK's lazy state. Simple render states (class 2) set no bit, so D1 needs both signals: the
+  Simple call's method and the dirty word.
+
 The groups of D0 replace the single generation. Each derived value is recomputed when a group it reads is dirty:
 the pipeline, the pixel key, the combiner and pixel uniforms, the samplers. The back receives a delta packet (the
 changed groups' bytes) instead of a 1,096-byte snapshot packet per generation.
