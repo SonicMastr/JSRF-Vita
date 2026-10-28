@@ -217,8 +217,11 @@ void pose_snapshot_post() {
                 k += load32(records + kRecordBytes * i + 4) + load32(records + kRecordBytes * i + 8) + load32(records + kRecordBytes * i + 12);
             return k;
         };
-        uint32_t key = m.layout_known ? key_of(m.bones) : 0;
-        if (!m.layout_known || key != m.key) {
+        // The cached layout's key reads the last bone's record: it may have been released since the layout was found (a stage unload
+        // decommits the model's pages; the PC's stage route died of this load at tick 17,309, spec M19-D13), so look before reading.
+        const bool cached_readable = m.layout_known && readable(records, m.bones * kRecordBytes);
+        uint32_t key = cached_readable ? key_of(m.bones) : 0;
+        if (!m.layout_known || !cached_readable || key != m.key) {
             m.bones = count_bones(m.tree);
             m.layout_ok = m.bones != 0 && readable(records, m.bones * kRecordBytes);
             for (uint32_t k = 0; m.layout_ok && k < 3; ++k) m.layout_ok = array_block(records, m.bones, 4 + 4 * k, m.first[k], m.size[k]);
