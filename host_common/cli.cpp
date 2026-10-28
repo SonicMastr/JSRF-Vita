@@ -149,6 +149,18 @@ void note_hybrid_only(std::string_view option, std::vector<std::string>& named) 
 
 }  // namespace
 
+bool resolve_cpu3(Options& o, bool kernel_allows_cpu3, std::string& err) {
+    o.cpu3_in_use = false;
+    if (o.cpu3 == Cpu3::Off) return true;
+    if (o.cpu3 == Cpu3::On && !kernel_allows_cpu3) {
+        err = "--cpu3 on: the kernel does not let this application run a thread on CPU3 (a plugin such as CapUnlocker "
+              "lifts its affinity check)";
+        return false;
+    }
+    o.cpu3_in_use = kernel_allows_cpu3;
+    return true;
+}
+
 bool headroom_block_size(uint64_t bytes, uint64_t largest_size, size_t& size) {
     if (bytes > largest_size) return false;
     size = size_t(bytes);
@@ -188,6 +200,7 @@ const char* const kUsage =
     "            [--d3d-ring <KiB> (a power of two from 64 to 16384)] [--d3d-copy prefetch|plain]\n"
     "            [--thread-layout default|m18 (PS Vita only; m18 by default) [--game-cpu 0|1 (with m18; 1 by default)]]\n"
     "            [--d3d-resident on|off (--renderer gxm or null)] [--recorder-cpu any|0-3 (PS Vita, --d3d-recorder thread)]\n"
+    "            [--cpu3 auto|on|off (PS Vita, with m18; auto by default)]\n"
     "       jsrf --check-layout\n";
 
 // Parses the expanded arguments once, so options from a file use the same validation as explicit arguments.
@@ -206,6 +219,7 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     bool game_cpu_given = false;   // --game-cpu needs --thread-layout m18, given before or after it
     bool thread_layout_given = false;   // without it the PS Vita takes m18 (spec M18-D10)
     bool d3d_recorder_given = false;    // without it the PS Vita may take thread (spec M18-D4.5, D10)
+    bool cpu3_given = false;            // without it m18 on the PS Vita takes auto (spec M18-D5, the CPU3 amendment)
     bool d3d_resident_given = false;    // without it gxm on the PS Vita takes on (spec M18-D4.11)
     // Defaults that live next to the executable.
     o.userdata = exe_dir / "userdata";
@@ -507,6 +521,27 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             o.d3d_resident = value == "on";
             d3d_resident_given = true;
+            continue;
+        }
+        if (a == "--cpu3") {
+            // Spec M18-D5, the CPU3 amendment: the timer/DPC thread and the recorder on CPU3 when the kernel allows
+            // it; resolve_cpu3 asks the kernel before boot.
+            if (!gxm_available) {
+                err = "--cpu3 is PS Vita only";
+                return std::nullopt;
+            }
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "auto") {
+                o.cpu3 = Cpu3::Auto;
+            } else if (value == "on") {
+                o.cpu3 = Cpu3::On;
+            } else if (value == "off") {
+                o.cpu3 = Cpu3::Off;
+            } else {
+                err = "--cpu3 needs auto, on or off";
+                return std::nullopt;
+            }
+            cpu3_given = true;
             continue;
         }
         if (a == "--recorder-cpu") {
@@ -858,6 +893,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     if (gxm_available && !game_cpu_given) o.game_cpu = kVitaGameCpu;
     if (game_cpu_given && o.thread_layout != ThreadLayout::M18) {
         err = "--game-cpu needs --thread-layout m18";
+        return std::nullopt;
+    }
+    // Spec M18-D5, the CPU3 amendment (the user, 2026-10-27: "We have 4 cores we can use. We have capunlocker."): under
+    // m18 the PS Vita uses CPU3 whenever the kernel allows it.
+    if (gxm_available && !cpu3_given && o.thread_layout == ThreadLayout::M18) o.cpu3 = Cpu3::Auto;
+    if (cpu3_given && o.cpu3 != Cpu3::Off && o.thread_layout != ThreadLayout::M18) {
+        err = "--cpu3 needs --thread-layout m18";
         return std::nullopt;
     }
     // Spec M18-D4.5: the Vita does not time-slice equal priorities, and at the default layout CRI's ADX server runs at

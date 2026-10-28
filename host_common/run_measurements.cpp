@@ -54,8 +54,8 @@ bool set_up_measurements(const Options& o, std::string& err) {
         // Spec M18-D4.5, D4.6, D5: the recorder at the layout's lowest priority (on the Vita not boosted, plan Task T4.6),
         // spinning before it sleeps only under --thread-layout m18, where nothing else runs at its priority.
         xd3d8::RecorderThreadConfig thread;
-        thread.placement = placement_of(ThreadRole::Recorder, o.thread_layout, o.game_cpu, 0);
-        thread.boosted = recorder_boosted_placement(o.thread_layout);
+        thread.placement = placement_of(ThreadRole::Recorder, o.thread_layout, o.game_cpu, 0, false, o.cpu3_in_use);
+        thread.boosted = recorder_boosted_placement(o.thread_layout, o.cpu3_in_use);
         if (o.recorder_cpu >= 0) {
             // --recorder-cpu (spec M18-D5): one CPU, never boosted. CPU3 is the system's, and the kernel refuses it to
             // an application unless its affinity check has been lifted, so ask before the thread is made.
@@ -66,7 +66,9 @@ bool set_up_measurements(const Options& o, std::string& err) {
             }
             thread.placement = thread.boosted = recorder_pinned_placement(o.recorder_cpu);
         }
-        thread.may_spin = o.thread_layout == ThreadLayout::M18;
+        // Never on CPU3, where the system's network stack runs (spec M18-D5, the CPU3 amendment; m18-mh3 notes).
+        constexpr uint32_t kCpu3Mask = 0x00080000;   // SCE_KERNEL_CPU_MASK_SYSTEM (psp2/kernel/cpu.h)
+        thread.may_spin = o.thread_layout == ThreadLayout::M18 && (thread.placement.vita_cpu_mask & kCpu3Mask) == 0;
         xd3d8::set_recorder_thread(thread);
         log::write(log::Level::Info, "d3d recorder: thread, ring %u KiB, copy %s, priority %d (%d boosted), cpus 0x%08X%s "
                                      "(--d3d-recorder thread, spec M18-D4.5)",

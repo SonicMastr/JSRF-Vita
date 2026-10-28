@@ -143,3 +143,36 @@ TEST_CASE("M19-D5: with --draw-thread overlap the timer/DPC thread shares the ga
         check(ThreadRole::Dpc, ThreadLayout::M18, g, 0, {112, kCpu2, XPLAT_PRIORITY_HIGH});
     }
 }
+
+TEST_CASE("M18-D5, the CPU3 amendment: with CPU3 the timer/DPC thread and the recorder move there, overlap or not") {
+    constexpr uint32_t kCpu3 = 0x80000;   // SCE_KERNEL_CPU_MASK_SYSTEM (psp2/kernel/cpu.h)
+    for (const int g : {0, 1}) {
+        const uint32_t game = g == 0 ? kCpu0 : kCpu1, render = g == 0 ? kCpu1 : kCpu0;
+        for (const bool overlap : {false, true}) {
+            INFO("game cpu " << g << ", overlap " << overlap);
+            const auto at = [&](ThreadRole role, int32_t increment) {
+                return host::placement_of(role, ThreadLayout::M18, g, increment, overlap, true);
+            };
+            // The two rows that move: the DPC thread at its 112, the recorder at its 191 (below the DPC thread).
+            CHECK(at(ThreadRole::Dpc, 0).vita_priority == 112);
+            CHECK(at(ThreadRole::Dpc, 0).vita_cpu_mask == kCpu3);
+            CHECK(at(ThreadRole::Recorder, 0).vita_priority == 191);
+            CHECK(at(ThreadRole::Recorder, 0).vita_cpu_mask == kCpu3);
+            const xplat_placement boosted = host::recorder_boosted_placement(ThreadLayout::M18, true);
+            CHECK(boosted.vita_priority == 191);
+            CHECK(boosted.vita_cpu_mask == kCpu3);
+            // Every other row is m18's (with the overlap's draw thread on CPU2): nothing else is pinned to CPU3.
+            CHECK(at(ThreadRole::Game, 0).vita_cpu_mask == game);
+            CHECK(at(ThreadRole::Game, 0).vita_priority == 96);
+            CHECK(at(ThreadRole::Render, 0).vita_cpu_mask == render);
+            CHECK(at(ThreadRole::Draw, 0).vita_cpu_mask == kCpu2);
+            CHECK(at(ThreadRole::Guest, 0).vita_cpu_mask == 0);
+            CHECK(at(ThreadRole::Tick, 0).vita_cpu_mask == 0);
+            CHECK(at(ThreadRole::Audio, 0).vita_cpu_mask == 0);
+        }
+        // The default layout places nothing, CPU3 or not.
+        check(ThreadRole::Dpc, ThreadLayout::Default, g, 0, {112, 0, XPLAT_PRIORITY_HIGH});
+        CHECK(host::placement_of(ThreadRole::Dpc, ThreadLayout::Default, g, 0, true, true).vita_cpu_mask == 0);
+        CHECK(host::placement_of(ThreadRole::Recorder, ThreadLayout::Default, g, 0, false, true).vita_cpu_mask == 0);
+    }
+}

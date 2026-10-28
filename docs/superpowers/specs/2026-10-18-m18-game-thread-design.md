@@ -401,7 +401,7 @@ Only then is the pipelined draw (D2) reconsidered, using T0b's update/draw split
 | Parallel object draws, or parallel update children | **Rejected** | Each top-level object reads what earlier ones wrote: 177-1,038 words a tick. The big update children read each other's writes. RNG2 is stepped in traversal order [facts §4]. |
 | The GPU reading the guest block in place | **Rejected** | The GPU reads cached memory through the snooped port: the vertex job takes 5.5 times longer (`specs/2026-10-17-m17-native-gxm-renderer-design.md:363-367`). |
 | A guest worker running translated game code | **Not in M18** | It needs a host guest-thread API that does not exist yet [facts §7], and no candidate loop has been shown to pay. |
-| Variable step, float shortcuts, a fourth core | **Rejected** | JSRF uses a fixed 1/60 tick [facts §1]. The exact-arithmetic contract stands (M10, M13-D5, M15-D13). The user steered to cores 0-2 [facts §8]. |
+| Variable step, float shortcuts, a fourth core | **Rejected** (the fourth core reversed by D5's CPU3 amendment, 2026-10-27) | JSRF uses a fixed 1/60 tick [facts §1]. The exact-arithmetic contract stands (M10, M13-D5, M15-D13). The user steered to cores 0-2 [facts §8]. |
 
 Why the pipelined draw is rejected for M18:
 
@@ -1491,11 +1491,43 @@ The eager copy is not a D4a item: it moves work, so it is part of D4.
 | render: created by `main` with this placement (below) | 96, set after SDL and audio start (160 before) | the other of CPU0 and CPU1 | individual |
 | timer/DPC | 112, as today (`libs/xkrnl/src/ke_timer_dpc.cpp:228-236`) | CPU2 | individual |
 | timer/DPC with `--draw-thread overlap` (spec M19-D5) | 72 | the game thread's CPU (the draw thread has CPU2: 96, alone) | individual |
+| timer/DPC with CPU3 (`--cpu3`, the CPU3 amendment below), overlap or not | 112 | CPU3 | individual |
 | libgxm display queue | libgxm's | CPU2 | |
 | every other guest thread: CRI vsync, ADX server, save threads | TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191) | all | common |
 | xkrnl's 1 kHz tick thread | 160 | all | common |
 | SDL audio | 159 | all | common |
 | D3D recorder | 191, the lowest, also while the front waits on it (T4.6: a boost to 128 made the mix clock late); a desktop raises LOW to NORMAL then (D4.6) | all | common |
+| D3D recorder with CPU3 (`--cpu3`) | 191, and it never spins | CPU3 | common |
+
+**The CPU3 amendment (2026-10-27).** The user: "We have 4 cores we can use. We have capunlocker. Make use of the 4th
+core." This reverses the cores-0-2 steering [facts §8] and the "a fourth core" row of the rejected table.
+
+- CPU3's mask bit is VitaSDK's `SCE_KERNEL_CPU_MASK_SYSTEM` (`0x00080000`, `psp2/kernel/cpu.h`). A stock kernel refuses it
+  to an application when the thread is created. CapUnlocker (GrapheneCt, v1.4, a `*KERNEL` taiHEN plugin) makes
+  SceKernelThreadMgr's affinity check return 0 (`main.c`, `isIllegalAffinity_patched`). `xplat_cpu_usable(3)` creates a
+  dormant thread with that mask to ask, and deletes it.
+- `--cpu3 auto|on|off`, PS Vita only, with m18. `auto` is the default there: CPU3 is used when the kernel allows it.
+  `on` requires CPU3 and stops the run (exit code 2) when the kernel refuses. `off` keeps the three-core layout.
+  `resolve_cpu3` (cli.h) decides before boot, and the log names the outcome (`thread layout: CPU3 ...`).
+- Two rows move, overlap or not:
+  - The timer/DPC thread runs at 112 on CPU3. Under overlap it then stops preempting the update on the game thread's
+    CPU, and CPU2 stays the draw thread's alone.
+  - The recorder runs at 191 on CPU3, below the DPC thread, so it no longer takes the idle time of CPU0-2.
+- The recorder never spins on CPU3. MH3's notes say why: the system's network stack runs there, and a busy thread on
+  core 3 stalled an online login for about two minutes [facts §8; `m18-mh3` notes, "Core 3 needs CapUnlocker"].
+- Every other row stays. The common queue's threads keep mask 0 (CPU0-2), because the probe asks only about CPU3's own
+  mask. `--recorder-cpu` still pins the recorder where it says.
+- Kept by the device: an ABA of `--cpu3 auto` against `--cpu3 off` within one session, serial and overlap, on the
+  Razor thread table.
+- **Device result (2026-10-27, `c1cpu`, the Razor sampling build, sessions c3-s62 and c3-s63, ABA in each, catch-up 3):**
+  - The log showed `thread layout: CPU3 in use`. The census put the timer/DPC thread (1.97 ms a frame) and the
+    recorder (2.84 ms) on CPU 3.
+  - Frames 1171-1441, which at catch-up 3 are a light scene (72 draws): 59.9 / 48.0 / 59.9 fps (on / off / on). With
+    CPU3 off the render thread waited 9.56 ms a frame for its frame, and 0.15 / 0.34 ms with it on.
+  - The heavy flyover by ticks (t1350-1620), serial: 13.1 fps at 38.3 ticks/s / 13.5 at 34.1 / 15.3 at 38.3.
+  - The same window under `--draw-thread overlap --overlap-skip-draw on`, at the default tick budget (one tick a job):
+    19.6 / 13.3 / 17.3 fps.
+  - Kept, `auto` by default.
 
 What follows from it:
 

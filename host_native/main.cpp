@@ -3,23 +3,26 @@
 #include <cstdio>
 #include <string>
 
+#include <xplat/xplat.h>
+
 #include "boot.h"
 #include "cli.h"
 #if defined(__vita__)
 #include "log.h"
 #include "vita/render_thread.h"
 #include <psp2/kernel/processmgr.h>
-#include <xplat/xplat.h>
 #endif
 
 namespace {
 int run(int argc, char** argv) {
     std::string err;
 #if defined(__vita__)
-    const auto options = host::parse_vita_cli(argc, argv, "ux0:data/jsrf/jsrf.cfg", err);
+    auto options = host::parse_vita_cli(argc, argv, "ux0:data/jsrf/jsrf.cfg", err);
 #else
-    const auto options = host::parse_cli(argc, argv, host::exe_dir(), err);
+    auto options = host::parse_cli(argc, argv, host::exe_dir(), err);
 #endif
+    // Spec M18-D5, the CPU3 amendment: --cpu3 asks the kernel before any thread is placed (a desktop's choice is off).
+    if (options && !host::resolve_cpu3(*options, xplat_cpu_usable(3) != 0, err)) options.reset();
     if (!options) {
 #if defined(__vita__)
         // Parsing precedes boot's logger; preserve bad config errors for a device with no console (M15-D9).

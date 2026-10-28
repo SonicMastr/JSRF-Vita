@@ -7,6 +7,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "cli.h"
@@ -535,4 +536,68 @@ TEST_CASE("M19-D8: --overlap-copies takes on or off, off by default") {
     CHECK(o->overlap_copies);
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--overlap-copies", "maybe"}, true, err));
     CHECK(err == "--overlap-copies needs on or off");
+}
+
+TEST_CASE("M18-D5, the CPU3 amendment: --cpu3 takes auto, on or off, PS Vita only, with m18; auto by default") {
+    std::string err;
+    // The Vita's default under m18: use CPU3 when the kernel allows it.
+    auto o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->cpu3 == host::Cpu3::Auto);
+    CHECK_FALSE(o->cpu3_in_use);   // nothing is used until resolve_cpu3 has asked the kernel
+    const std::pair<const char*, host::Cpu3> values[] = {
+        {"auto", host::Cpu3::Auto}, {"on", host::Cpu3::On}, {"off", host::Cpu3::Off}};
+    for (const auto& [value, choice] : values) {
+        INFO(value);
+        o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--cpu3", value}, true, err);
+        REQUIRE_MESSAGE(o, err);
+        CHECK(o->cpu3 == choice);
+    }
+    for (const char* bad : {"", "3", "yes", "On"}) {
+        INFO(bad);
+        CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--cpu3", bad}, true, err));
+        CHECK(err == "--cpu3 needs auto, on or off");
+    }
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--cpu3", "auto"}, false, err));
+    CHECK(err == "--cpu3 is PS Vita only");
+    // A desktop never places threads, so its choice is off.
+    o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->cpu3 == host::Cpu3::Off);
+    // The default layout places nothing: it takes no CPU3, and asking for one is refused, given before or after it.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--thread-layout", "default"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->cpu3 == host::Cpu3::Off);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--cpu3", "on", "--thread-layout", "default"},
+                      true, err));
+    CHECK(err == "--cpu3 needs --thread-layout m18");
+    o = parse({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--thread-layout", "default", "--cpu3", "off"}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    // From the Vita's jsrf.cfg, as the device runs take it.
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--cpu3 off\n");
+    o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->cpu3 == host::Cpu3::Off);
+}
+
+TEST_CASE("M18-D5, the CPU3 amendment: resolve_cpu3 uses CPU3 only where the kernel allows it, and on requires it") {
+    std::string err;
+    host::Options o;
+    for (const bool allowed : {false, true}) {
+        INFO("kernel allows CPU3: " << allowed);
+        o.cpu3 = host::Cpu3::Off;
+        o.cpu3_in_use = true;
+        CHECK(host::resolve_cpu3(o, allowed, err));
+        CHECK_FALSE(o.cpu3_in_use);
+        o.cpu3 = host::Cpu3::Auto;
+        CHECK(host::resolve_cpu3(o, allowed, err));
+        CHECK(o.cpu3_in_use == allowed);
+    }
+    o.cpu3 = host::Cpu3::On;
+    CHECK(host::resolve_cpu3(o, true, err));
+    CHECK(o.cpu3_in_use);
+    CHECK_FALSE(host::resolve_cpu3(o, false, err));
+    CHECK_FALSE(o.cpu3_in_use);
+    CHECK(err == "--cpu3 on: the kernel does not let this application run a thread on CPU3 (a plugin such as CapUnlocker "
+                 "lifts its affinity check)");
 }

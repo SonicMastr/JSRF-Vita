@@ -48,6 +48,8 @@ enum class D3dCopy { Prefetch, Plain };
 
 // Spec M19-D1: where the draw phase runs.
 enum class DrawThread : uint8_t { Off, Serial, Overlap };
+// --cpu3's three choices (spec M18-D5, the CPU3 amendment).
+enum class Cpu3 : uint8_t { Off, Auto, On };
 
 struct Options {
     std::filesystem::path xbe, data, userdata, log_file, symbols;
@@ -184,6 +186,12 @@ struct Options {
     // priority; -1 (`any`, the default) for every application CPU. CPU3 is usable only where the kernel lets an
     // application use it, which set_up_measurements checks before the thread starts.
     int recorder_cpu = -1;
+    // --cpu3 auto|on|off (PS Vita, with --thread-layout m18; spec M18-D5, the CPU3 amendment): the timer/DPC thread and
+    // the recorder on CPU3, the system's core, which the kernel lets an application use only when a plugin (CapUnlocker)
+    // lifts its affinity check. `auto`, the parser's PS Vita default under m18, uses CPU3 when the kernel allows it; `on`
+    // requires it; `off` keeps the three-core layout. resolve_cpu3 turns the choice into cpu3_in_use before boot.
+    Cpu3 cpu3 = Cpu3::Off;
+    bool cpu3_in_use = false;
     // --draw-thread off|serial|overlap (spec M19, the pipelined draw), jsrf-native only (jsrf.exe refuses it,
     // host/main.cpp). Each draw job is the frame turn's tail after the update (0x00013B24). serial runs it on a worker
     // that impersonates the game thread while the game thread waits, so every output is off's; overlap runs it on a
@@ -236,6 +244,11 @@ std::optional<Options> parse_cli_with_gxm(int argc, char** argv, const std::file
 // ticks per shown frame here (spec M16-D12), resolved after parsing: 1 when --deterministic, and the value of
 // --catch-up when one was given in jsrf.cfg or on the command line.
 std::optional<Options> parse_vita_cli(int argc, char** argv, const std::filesystem::path& config, std::string& err);
+
+// Spec M18-D5, the CPU3 amendment: sets o.cpu3_in_use from o.cpu3 and whether the kernel lets this application run a
+// thread on CPU3 (`kernel_allows_cpu3`, xplat_cpu_usable(3) on the device). False, with err, for `--cpu3 on` when it
+// does not.
+bool resolve_cpu3(Options& o, bool kernel_allows_cpu3, std::string& err);
 
 // M17-D3: the --gxm-headroom-bytes block as a size_t. False when `bytes` is larger than `largest_size`, the biggest block
 // this build can allocate (SIZE_MAX; 32 bits on the PS Vita, where the option's 64-bit number would otherwise be cut,

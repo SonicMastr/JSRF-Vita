@@ -690,7 +690,14 @@ int boot(const Options& o) {
     if (!set_up_measurements(o, err)) return fail(err);   // spec M18-D1, D10: --d3d-discard, --frame-digest-log
     // Spec M18-D5: the kernel's threads by role, before start_services creates the timer/DPC and tick threads and the
     // entry thread starts the guest (no policy, and so no change, with --thread-layout default).
-    install_thread_layout(o.thread_layout, o.game_cpu, kGameThreadStartRoutine, o.draw_thread == DrawThread::Overlap);
+    install_thread_layout(o.thread_layout, o.game_cpu, kGameThreadStartRoutine, o.draw_thread == DrawThread::Overlap,
+                          o.cpu3_in_use);
+    // Spec M18-D5, the CPU3 amendment: say whether the fourth core is used, and why not when it is not.
+    if (o.thread_layout == ThreadLayout::M18)
+        log::write(log::Level::Info, "thread layout: CPU3 %s",
+                   o.cpu3_in_use       ? "in use: the timer/DPC thread and the D3D recorder (--cpu3)"
+                   : o.cpu3 == Cpu3::Off ? "not used (--cpu3 off)"
+                                         : "not used: the kernel refuses it to this application (no CapUnlocker)");
 
     // The XDK policy and the game patches, as overrides of the translation.
     bool draw_tick_hook = false;   // installed by logic catch-up: the pacing line then adds game ticks/s
