@@ -2,7 +2,6 @@
 #include "object_snapshot.h"
 
 #include "overrides.h"
-#include "reverse_classes.h"
 #include "task_walk.h"
 #include "typed_game_row.h"
 
@@ -63,7 +62,6 @@ game::recomp::Function* g_late_slots[kLateWalkCount] = {};
 game::recomp::Function* g_delete_children_slot = nullptr;
 TaskDeleteHook g_delete_hook = nullptr;
 DrawGateHook g_gate_hook = nullptr;
-ReverseGateHook g_reverse_gate_hook = nullptr;
 DrawPassStartHook g_pass_start_hook = nullptr;
 // The H class's draw method, whose pass is noted for the census (the update and late update methods of the classes that read what their draw
 // writes are in reverse_classes.h; spec M19-D10, D13).
@@ -118,8 +116,6 @@ struct Calls {
         if (target == kEmitterDraw && g_gate_hook) g_gate_hook();   // the hook is the overlap's (draw thread only) or the serial census's
         // (Spec M19-D8: the copied classes' draw methods get their copy as this from their own slots, object_snapshot.h.)
         if (target == kHDraw && t_draw_pass) g_h_draw_passes.fetch_or(t_draw_pass, std::memory_order_relaxed);
-        if (reverse_class_of(target) != kReverseClassCount && g_reverse_gate_hook)
-            g_reverse_gate_hook(target);   // (before the return address is pushed: it may wait)
         push_return(c, ret);
         game::recomp::call_indirect_at_site(c, target);
     }
@@ -242,9 +238,6 @@ void set_draw_gate_hook(DrawGateHook hook) {
     g_gate_hook = hook;
 }
 
-void set_reverse_gate_hook(ReverseGateHook hook) {
-    g_reverse_gate_hook = hook;
-}
 
 void set_draw_pass_start_hook(DrawPassStartHook hook) {
     g_pass_start_hook = hook;

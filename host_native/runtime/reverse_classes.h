@@ -35,6 +35,12 @@ constexpr ReverseClass kReverseClasses[] = {
     {0x001CD730, 0x000AE290, 0x000AE430, 0x10},    // G: +0xE0 and +0xE4 (both methods compare them), +0x184, +0x188 (spec M19-D13)
     {0x001CA678, 0x00043370, 0x000433C0, 0x8},     // X: each record's +0x1C (both methods load it); its draw runs in passes 0x4 and 0x8 (spec M19-D13)
     {0, 0x000B1290, 0x000B12D0, 0x8},              // E: records its draw writes live (spec M19-D10)
+    // W (vtable 0x001CD7B0, 0x20C bytes, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100), drawn live: its draw
+    // (0x000AFD40) raises +0xC0 (0x000AFD6F) and, when the draw goes on, +0xC4 (0x000AFE96); its update (0x000AF860) sees both and sets up the
+    // list its late update (0x000AFA90) follows from +0x1A0 or +0x1DC (0x000AFA31 to 0x000AFA87, 0x000AFAC7 to 0x000AFAE0), a field nothing in
+    // the class writes. The flags came up between the update and the late update, the late update followed the heap's old bytes
+    // (0x3900, a float) and the PC's stage route died there at tick ~22,600 (spec M19-D14).
+    {0, 0x000AF860, 0x000AFA90, 0x100},
 };
 // Not here: the Y class (vtable 0x001CD518, the character's 0x240-byte child). Its draw (0x000A2960) writes +0x1AC, +0x1B0 and +0x1B4, a
 // fade state kept for its next draw: every load of those three offsets in the translation is in the draw itself (0x000A29D7 to 0x000A3207)
@@ -42,7 +48,8 @@ constexpr ReverseClass kReverseClasses[] = {
 // writes and the merge at the tick boundary (before the next post copies it) is already exact (spec M19-D13).
 constexpr size_t kReverseClassCount = sizeof kReverseClasses / sizeof kReverseClasses[0];
 
-// The class an update or late update method belongs to, or kReverseClassCount.
+// The class an update or late update method belongs to, or kReverseClassCount. (The game reaches a method through more than one walk and
+// through forwarding slots, so the gate is installed on the methods themselves: install_reverse_gates, draw_overlap.h.)
 constexpr size_t reverse_class_of(uint32_t method) {
     for (size_t i = 0; i < kReverseClassCount; ++i)
         if (kReverseClasses[i].update == method || kReverseClasses[i].late_update == method) return i;

@@ -99,6 +99,12 @@ struct Overlap {
     bool stopping = false;
     std::atomic<bool> open{false};
     bool merge_pending = false;   // a join in the middle of a tick closed the job: its merge waits for the next tick boundary (game thread only)
+    const ReverseClass* classes = kReverseClasses;   // the gated classes (install_reverse_gates may name another table: the tests)
+    size_t class_count = kReverseClassCount;
+    static constexpr size_t kMaxGated = 2 * kReverseClassCount;
+    uint32_t gate_methods[kMaxGated] = {};            // the wrapped methods and what their slots held
+    Function gate_originals[kMaxGated] = {};
+    size_t gate_used = 0;
     bool class_started[kReverseClassCount] = {};   // a method of the class has run in the current tick (the game thread's; reset at each tick's tail)
     bool class_merged[kReverseClassCount] = {};    // the open job's entries of the class are merged (reverse_gate_wait); reset at the post (game thread only)
     Job job;
@@ -703,7 +709,7 @@ bool join_draw_job(JoinReason reason) {
     } else {
         g.merge_pending = true;
         // No method of a class has run in this tick yet: its objects may take the draw's values now, as at the gate.
-        for (size_t i = 0; i < kReverseClassCount; ++i) merge_reverse_class(i, false);
+        for (size_t i = 0; i < g.class_count; ++i) merge_reverse_class(i, false);
     }
     // (Spec M19-D8: the draw's stores into its copies are merged before the update's next stores are overwritten.)
     g.counts.merge_ns += xplat_monotonic_ns() - merge_start;
@@ -773,7 +779,7 @@ namespace native {
 // branch it then took reads +0x160 as a list head) and the E records unwritten (11 of 501 windows of the hub route), and with the draw on
 // copies it saw the words as they stood before the draw until the join. The update has the slack: it ends ahead of the draw.
 static void merge_reverse_class(size_t index, bool at_gate) {
-    const ReverseClass& cls = kReverseClasses[index];
+    const ReverseClass& cls = g.classes[index];
     if (!cls.vtable || g.class_merged[index] || (!at_gate && g.class_started[index])) return;
     g.class_merged[index] = true;
     try {
@@ -785,11 +791,13 @@ static void merge_reverse_class(size_t index, bool at_gate) {
 
 void reverse_gate_wait(uint32_t method) {
     if (xmem::thread_tag() == xmem::kDrawThreadTag) return;
-    const size_t index = reverse_class_of(method);
-    if (index == kReverseClassCount) return;
+    size_t index = g.class_count;
+    for (size_t i = 0; i < g.class_count; ++i)
+        if (g.classes[i].update == method || g.classes[i].late_update == method) index = i;
+    if (index == g.class_count) return;
     g.class_started[index] = true;
     if (!g.open.load(std::memory_order_relaxed)) return;
-    const uint32_t wanted = passes_after(kReverseClasses[index].draw_pass);
+    const uint32_t wanted = passes_after(g.classes[index].draw_pass);
     ++g.counts.reverse_calls;
     if (g.passes_started.load(std::memory_order_acquire) & wanted) {
         merge_reverse_class(index, true);
@@ -806,6 +814,35 @@ void reverse_gate_wait(uint32_t method) {
     }
     g.counts.reverse_wait_ns += xplat_monotonic_ns() - start;
     merge_reverse_class(index, true);
+}
+
+// A gated method's slot (install_reverse_gates): the gate, then what the slot held.
+template <size_t I>
+void gate_wrapper(Cpu& c) {
+    reverse_gate_wait(g.gate_methods[I]);
+    g.gate_originals[I](c);
+}
+template <size_t... I>
+constexpr std::array<Function, sizeof...(I)> make_gate_wrappers(std::index_sequence<I...>) {
+    return {&gate_wrapper<I>...};
+}
+constexpr auto kGateWrappers = make_gate_wrappers(std::make_index_sequence<Overlap::kMaxGated>{});
+
+size_t install_reverse_gates(const ReverseClass* classes, size_t count) {
+    if (count > kReverseClassCount) return 0;
+    g.classes = classes;
+    g.class_count = count;
+    for (size_t k = 0; k < count; ++k) {
+        for (uint32_t method : {classes[k].update, classes[k].late_update}) {
+            const DispatchEntry* entry = find_entry(method);
+            if (!entry || !entry->slot || !*entry->slot || g.gate_used == Overlap::kMaxGated) continue;
+            const size_t i = g.gate_used;
+            g.gate_methods[i] = method;
+            g.gate_originals[i] = *entry->slot;
+            if (override_with_function(method, kGateWrappers[i])) ++g.gate_used;
+        }
+    }
+    return g.gate_used;
 }
 
 void draw_pass_start(uint32_t pass) {

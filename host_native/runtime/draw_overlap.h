@@ -38,6 +38,8 @@
 // the boot's hooks (a task deletion, a scratch user, a D3D entry). The draw thread never waits for the game thread, so no join can deadlock.
 #include <game/recomp/cpu.h>
 
+#include "reverse_classes.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -132,8 +134,15 @@ struct OverlapCounts {
 // the run lists' join (game::task::set_run_list_hook: the draw walks them).
 // False, with `error`, when the translation lacks one with a slot and a bare RET.
 bool install_draw_overlap(const OverlapAddresses& addresses, const OverlapHooks& hooks, std::string& error);
-// Spec M19-D10: the hooks for task_walk_install's set_reverse_gate_hook and set_draw_pass_start_hook.
+// Spec M19-D10, D13, D14: waits (on the game thread, with a job open) before a method of a reverse class (reverse_classes.h) until the draw has
+// begun a pass after the class's, and merges a copied class there.
 void reverse_gate_wait(uint32_t method);
+// Spec M19-D14: wraps each method of `classes` whose translation has a slot, so that the gate runs on every call, whichever walk makes it. The
+// game updates through two walks (0x00011070 calls +4, 0x000112A0 calls +0x10, whose slot forwards to +4 for most classes) and ends the tick
+// through five (+0x08, +0x14, +0x20, +0x2C, +0x38, the +0x14 one forwarding to +8): a gate in the native walk's call reached only the first
+// of each. Returns how many methods were wrapped (a method with no slot is skipped); at most kReverseClassCount classes.
+size_t install_reverse_gates(const ReverseClass* classes, size_t count);
+// The hook for task_walk_install's set_draw_pass_start_hook.
 void draw_pass_start(uint32_t pass);
 // Spec M19-D4: a state-only D3D call the update makes every frame (SetRenderState_FogColor from the game's fog setter
 // 0x001504A0) would join the draw each time. Instead, on the game thread while a job is open, the call's arguments are

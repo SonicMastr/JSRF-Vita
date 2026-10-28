@@ -573,6 +573,45 @@ TEST_CASE("M19-D13: every gated class's draw pass is one of the walk's passes, a
     }
 }
 
+// Spec M19-D14: a class's methods are gated in their own slots, so every walk that calls them waits: the game updates through two walks and ends
+// the tick through five, and a gate in the native walk's call reached one of each (the PC's stage route died in the other).
+TEST_CASE("M19-D14: the gate is in the method's slot: a call that no native walk makes waits for the draw's pass too") {
+    OverlapFixture f;
+    // scale_or_fail (0x00011B00, cdecl int(int a): a * 1000) as the update method and absolute (0x00011F00) as the late update method.
+    const native::ReverseClass table[] = {{0, 0x00011B00, 0x00011F00, 0x100}};
+    CHECK(native::install_reverse_gates(table, 1) == 2);
+    g_hold = true;
+    g_scene_hold = true;
+    g_call_pass_done = true;
+    g_pass_to_report = 0x100;   // the class's own pass: not enough
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    std::atomic<bool> through{false};
+    std::atomic<uint32_t> result{0};
+    const uint32_t stack = xmem::guest(f.guest.bytes(0x100));
+    std::thread caller([&] {
+        Cpu cpu = native::thread_cpu();
+        cpu.esp = stack + 0xF0;
+        store32(cpu.esp, 0x00012345);   // the return address
+        store32(cpu.esp + 4, 7);        // a
+        slot_of(0x00011B00)(cpu);
+        result = cpu.eax;
+        through = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK_FALSE(through.load());   // the draw has not begun a pass after 0x100
+    g_hold = false;                // the tail reports 0x100: still not after it
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK_FALSE(through.load());
+    g_scene_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);   // the job's end releases it
+    caller.join();
+    CHECK(through.load());
+    CHECK(result.load() == 7000u);   // and the method itself ran
+    g_call_pass_done = false;
+    g_pass_to_report = 0x200;
+}
+
 TEST_CASE("M19-D13: the Y class has no gate: no update method of it reads what its draw writes") {
     CHECK(native::reverse_class_of(0x000A5070) == native::kReverseClassCount);
     CHECK(native::reverse_class_of(0x000A28B0) == native::kReverseClassCount);

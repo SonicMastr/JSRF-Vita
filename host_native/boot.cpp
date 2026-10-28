@@ -183,7 +183,7 @@ bool matrix_rows_selected() {
                        snap.posts ? double(snap.bytes) / double(snap.posts) : 0.0,
                        static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow));
             const native::OverlapCounts oc = native::overlap_counts();
-            log::write(log::Level::Info, "draw thread: reverse gate (the H and E classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
+            log::write(log::Level::Info, "draw thread: reverse gate (the H, G, X, E and W classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
                        static_cast<unsigned long long>(oc.reverse_calls), static_cast<unsigned long long>(oc.reverse_waits),
                        double(oc.reverse_wait_ns) / 1e6, static_cast<unsigned long long>(oc.reverse_timeouts), native::h_draw_pass_mask());
             log::write(log::Level::Info,
@@ -884,7 +884,9 @@ int boot(const Options& o) {
         if (!native::install_deferred_calls(deferred, std::size(deferred), err)) return fail(err + " (" + cert + ")");
         native::set_task_delete_hook(&overlap_join_for_delete);
         native::set_draw_gate_hook(&native::draw_part2_gate);   // spec M19-D8 checkpoint 1b
-        native::set_reverse_gate_hook(&native::reverse_gate_wait);   // spec M19-D10: the H class reads what its draw writes
+        // Spec M19-D10, D13, D14: the classes whose update methods read what their draw writes wait for it, on every call of the method.
+        const size_t gated = native::install_reverse_gates(native::kReverseClasses, native::kReverseClassCount);
+        log::write(log::Level::Info, "draw thread: reverse gates on %u methods of %u classes", unsigned(gated), unsigned(native::kReverseClassCount));
         native::set_draw_pass_start_hook(&native::draw_pass_start);
         if (o.overlap_copies && !native::install_object_snapshot(err)) return fail(err + " (" + cert + ")");
         size_t classes_with_draw = 0;
