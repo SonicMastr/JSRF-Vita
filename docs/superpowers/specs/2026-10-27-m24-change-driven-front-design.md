@@ -282,3 +282,27 @@ lower.
 - Vertex buffers in an uncached guest region reached through the 32-bit wrap of `base + guest address`, which would
   remove the resident mirror's copy. It is a separate memory spec.
 - Any change to the back's or the renderer's output.
+
+## Status, 2026-10-28
+
+Built and pushed, each exact: equal frame digests and hashes against its parent build, on `fast_route213` in inline,
+thread and deferred mode.
+
+| Step | Commit | What it does | Expected saving |
+|---|---|---|---|
+| D0 | 50cc126f | the census | none (a diagnostic) |
+| D3 | 2cb26b0c | setter runs travel as one `StateBatchPacket` | about 0.5 ms |
+| D1 (delta) | ff882ac8 | snapshot packets carry only the changed blocks | about 37 KiB a frame of copying |
+| D4 | 222760b5 | a clean swizzled texture binds its entry at once; the setters keep no unread host maps | about 0.1-0.2 ms |
+
+Not built:
+- **D1's compare skip.** About 0.2 ms; see "The compare skip is not built".
+- **D2's packet split.** `DrawPacket` is about 200 bytes. The state half (`PipelineState`, about 20 bytes;
+  `ProgramKey`, about 30; the binds, the FVF, the target) would save about 100 bytes a draw, about 57 KiB a frame:
+  0.05-0.1 ms.
+- **D4's stream memo.** `stream_zero` was not in the profile's top rows.
+- **D5.**
+
+M24 does not reach its 4 ms pass rule; the expected total is about 1 ms. What is left of the front's 8.9 ms is per-draw
+work for draws that really differ (D0: textures change at 65% of draws). `plan_draw`'s 2.4 ms cannot be split further
+without a device profile. The next device session should measure D3 + D1 + D4 together against 50cc126f, in one ABA.
