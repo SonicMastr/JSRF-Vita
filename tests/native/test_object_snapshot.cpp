@@ -145,6 +145,36 @@ TEST_CASE("M19-D8: a merge does not write into a block that was freed and reused
     native::clear_object_snapshot();
 }
 
+TEST_CASE("M19-D12: merging one class merges its entries once, and the join leaves them alone") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    constexpr native::SnapshotClass merged = {0x001CDAE0, 0x40, kFixtureConstructor, kFixtureDestructor, 0x000BDFD0, 0, 0, 0, true};
+    REQUIRE(native::install_object_snapshot(error, &merged, 1));
+    const uint32_t object = xmem::guest(guest.bytes(0x40));
+    store32(object, merged.vtable);
+    for (uint32_t i = 1; i < 16; ++i) store32(object + 4 * i, 0x100 + i);
+    construct(c, object);
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    store32(copy + 0x10, 0xAAAA0001);   // the draw's store
+    native::object_snapshot_merge_class(0x001CD730);   // another class: nothing to merge
+    CHECK(load32(object + 0x10) == 0x104u);
+    native::object_snapshot_merge_class(merged.vtable);
+    CHECK(load32(object + 0x10) == 0xAAAA0001u);
+    CHECK(native::object_snapshot_counts().merged_words == 1);
+    store32(object + 0x10, 0xBBBB0001);   // the update's next store
+    native::object_snapshot_merge_class(merged.vtable);   // already done: the draw's word does not land again
+    native::object_snapshot_merge();                       // the join: nor here
+    CHECK(load32(object + 0x10) == 0xBBBB0001u);
+    CHECK(native::object_snapshot_counts().merged_words == 1);
+    CHECK(native::object_snapshot_counts().merge_conflicts == 0);
+    native::clear_object_snapshot();
+}
+
 TEST_CASE("M19-D8: the snapshot gate holds the draw thread's first read until the game thread has made the copies") {
     REQUIRE(native::install_snapshot_gate());
     native::snapshot_gate_wait();   // nothing pending: returns at once

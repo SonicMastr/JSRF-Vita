@@ -60,6 +60,7 @@ struct Merge {
     // block may be another object's by the join): the owning object's vtable word, and for a record array the object's field that
     // holds the array's address (0 for an object's own entry).
     uint32_t owner, owner_vtable, pointer_field;
+    bool done = false;   // merged already (object_snapshot_merge_class): the join leaves it
 };
 std::vector<Merge> g_merges;   // the copies the draw may store into (merge_back classes, the game object)
 ObjectSnapshotCounts g_counts;
@@ -263,36 +264,47 @@ void object_snapshot_post() {
     for (const Merge& m : g_merges) std::memcpy(xmem::host<uint8_t>(m.pristine), xmem::host<const uint8_t>(m.copy), m.size);
 }
 
-void object_snapshot_merge() {
-    for (const Merge& m : g_merges) {
-        if (!m.drawn || !readable(m.live, m.size)) continue;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
-        // Freed and reused since the post (a pool reset or a free that no destructor wrapper saw): the draw's words would land in another
-        // object, and the device died of it (d8-s47 to s56: a graffiti list, a pose record's table pointer, an H object's method).
-        if (game::recomp::load32(m.owner) != m.owner_vtable || (m.pointer_field && game::recomp::load32(m.pointer_field) != m.live)) {
-            ++g_counts.merge_dead;
-            continue;
-        }
-        const uint8_t* copy_bytes = xmem::host<const uint8_t>(m.copy);
-        const uint8_t* pristine_bytes = xmem::host<const uint8_t>(m.pristine);
-        uint32_t* live = xmem::host<uint32_t>(m.live);
-        const uint32_t words = m.size / 4;
-        // Guest memory reads at about 100 ns a word on the device (s44), so the copy is compared with the copy as made 64 bytes at a time,
-        // by memcmp's burst loads, and only a 64-byte block that differs is walked word by word (the draw stores a few words of an object).
-        for (uint32_t block = 0; block < words; block += 16) {
-            const uint32_t block_words = std::min<uint32_t>(16, words - block);
-            if (std::memcmp(copy_bytes + 4 * block, pristine_bytes + 4 * block, 4 * block_words) == 0) continue;
-            const uint32_t* copy = reinterpret_cast<const uint32_t*>(copy_bytes);
-            const uint32_t* pristine = reinterpret_cast<const uint32_t*>(pristine_bytes);
-            for (uint32_t k = block; k < block + block_words; ++k) {
-                if (copy[k] != pristine[k] && live[k] == pristine[k]) {
-                    live[k] = copy[k];
-                    ++g_counts.merged_words;
-                } else if (copy[k] != pristine[k]) {
-                    ++g_counts.merge_conflicts;   // the update stored it as well: its value stays
-                }
+// Applies one entry's draw stores to the live block: only the words the draw changed from the copy as made, and only where the live word
+// still holds the value it had at the post (the update stored it as well otherwise: its value stays).
+static void merge_entry(Merge& m) {
+    m.done = true;
+    if (!m.drawn || !readable(m.live, m.size)) return;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
+    // Freed and reused since the post (a pool reset or a free that no destructor wrapper saw): the draw's words would land in another
+    // object, and the device died of it (d8-s47 to s56: a graffiti list, a pose record's table pointer, an H object's method).
+    if (game::recomp::load32(m.owner) != m.owner_vtable || (m.pointer_field && game::recomp::load32(m.pointer_field) != m.live)) {
+        ++g_counts.merge_dead;
+        return;
+    }
+    const uint8_t* copy_bytes = xmem::host<const uint8_t>(m.copy);
+    const uint8_t* pristine_bytes = xmem::host<const uint8_t>(m.pristine);
+    uint32_t* live = xmem::host<uint32_t>(m.live);
+    const uint32_t words = m.size / 4;
+    // Guest memory reads at about 100 ns a word on the device (s44), so the copy is compared with the copy as made 64 bytes at a time,
+    // by memcmp's burst loads, and only a 64-byte block that differs is walked word by word (the draw stores a few words of an object).
+    for (uint32_t block = 0; block < words; block += 16) {
+        const uint32_t block_words = std::min<uint32_t>(16, words - block);
+        if (std::memcmp(copy_bytes + 4 * block, pristine_bytes + 4 * block, 4 * block_words) == 0) continue;
+        const uint32_t* copy = reinterpret_cast<const uint32_t*>(copy_bytes);
+        const uint32_t* pristine = reinterpret_cast<const uint32_t*>(pristine_bytes);
+        for (uint32_t k = block; k < block + block_words; ++k) {
+            if (copy[k] != pristine[k] && live[k] == pristine[k]) {
+                live[k] = copy[k];
+                ++g_counts.merged_words;
+            } else if (copy[k] != pristine[k]) {
+                ++g_counts.merge_conflicts;   // the update stored it as well: its value stays
             }
         }
     }
+}
+
+void object_snapshot_merge_class(uint32_t vtable) {
+    for (Merge& m : g_merges)
+        if (!m.done && m.owner_vtable == vtable) merge_entry(m);
+}
+
+void object_snapshot_merge() {
+    for (Merge& m : g_merges)
+        if (!m.done) merge_entry(m);
     g_merges.clear();
     g_copies.clear();
     g_counts.bytes += g_used;

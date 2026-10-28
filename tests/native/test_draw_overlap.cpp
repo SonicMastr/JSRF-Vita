@@ -5,6 +5,7 @@
 #include <draw_overlap.h>
 #include <game/recomp/runtime.h>
 #include <guest_calls.h>
+#include <object_snapshot.h>
 #include <recomp_generated.h>
 #include <xmem/thread_tag.h>
 
@@ -443,6 +444,65 @@ TEST_CASE("M19-D10: the E class's methods wait only for a pass after 0x8, the H 
     CHECK(h_through.load());
     g_call_pass_done = false;
     g_pass_to_report = 0x200;
+}
+
+// Spec M19-D12: a join in the middle of a tick (a run list change, a Direct3D entry, a scratch user, a deletion) must not merge the draw's
+// stores into live objects: the update is running, and an object's words would change between two of its methods (the H class's flags
+// between its update and its late update killed the PC's idle title). The merge waits for the next tick boundary.
+TEST_CASE("M19-D12: a join in the middle of a tick leaves the merge to the next boundary") {
+    OverlapFixture f;
+    std::string error;
+    constexpr native::SnapshotClass merged = {0x001CD730, 0x40, 0x00011B00, 0, 0x000AE560, 0, 0, 0, true};   // not the H class; 0x00011B00 (scale_or_fail) stands for the constructor
+    REQUIRE(native::install_object_snapshot(error, &merged, 1));
+    const uint32_t object = xmem::guest(f.guest.bytes(0x40));
+    store32(object, merged.vtable);
+    for (uint32_t i = 1; i < 16; ++i) store32(object + 4 * i, 0x100 + i);
+    Cpu& registrar = native::thread_cpu();
+    registrar.ecx = object;
+    registrar.esp -= 4;
+    store32(registrar.esp, 0x00012345);
+    slot_of(0x00011B00)(registrar);
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);   // the post: the copy is made
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    store32(copy + 0x10, 0xAAAA0001);   // the draw's store
+    native::join_draw_job(native::JoinReason::RunList);
+    CHECK(load32(object + 0x10) == 0x104u);   // the update is running: not merged
+    native::join_draw_job(native::JoinReason::Turn);   // the next tick's tail: the boundary
+    CHECK(load32(object + 0x10) == 0xAAAA0001u);
+    CHECK(native::object_snapshot_counts().merged_words == 1);
+    native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D12: the H class's flags are merged at the gate, before its first method of the tick") {
+    OverlapFixture f;
+    std::string error;
+    constexpr native::SnapshotClass h = {0x001CDAE0, 0x40, 0x00011B00, 0, 0x000BDFD0, 0, 0, 0, true};
+    REQUIRE(native::install_object_snapshot(error, &h, 1));
+    const uint32_t object = xmem::guest(f.guest.bytes(0x40));
+    store32(object, h.vtable);
+    for (uint32_t i = 1; i < 16; ++i) store32(object + 4 * i, 0x100 + i);
+    Cpu& registrar = native::thread_cpu();
+    registrar.ecx = object;
+    registrar.esp -= 4;
+    store32(registrar.esp, 0x00012345);
+    slot_of(0x00011B00)(registrar);
+    g_call_pass_done = true;   // the fake tail reports a pass after 0x100
+    g_pass_to_report = 0x200;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    store32(copy + 0x10, 0xAAAA0001);   // the H draw's flag store
+    native::reverse_gate_wait(0x000BDBA0);   // the update's first H method: waits for the draw's pass, then merges
+    CHECK(load32(object + 0x10) == 0xAAAA0001u);   // before the join
+    store32(object + 0x10, 0xBBBB0001);            // the update's own store
+    native::join_draw_job(native::JoinReason::Turn);
+    CHECK(load32(object + 0x10) == 0xBBBB0001u);   // the join does not merge it again
+    CHECK(native::object_snapshot_counts().merged_words == 1);
+    g_call_pass_done = false;
+    native::clear_object_snapshot();
 }
 
 TEST_CASE("M19-D5: a tick catch-up leaves unpresented, with a job open, is not drawn: no join, no post, the turn still ends") {

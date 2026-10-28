@@ -96,6 +96,10 @@ size_t object_snapshot_draw_wrappers();
 // its copy (copy != the copy as made) is stored into the live object when the live word is still the one the copy was made from,
 // so the update's own later store wins. Then the copies are forgotten.
 void object_snapshot_merge();
+// Merges the entries of one class (its vtable) now, once: the update's first method of a class whose draw stores what the update reads
+// (the H class, vtable 0x001CDAE0) calls it after the draw's pass for the class is done, so the update reads what the serial order
+// has it read. The join leaves the entries done.
+void object_snapshot_merge_class(uint32_t vtable);
 // Registered objects, copied by the last post, and live ones past kAnimatedMax (read live).
 struct ObjectSnapshotCounts {
     uint64_t posts = 0, copied = 0, overflow = 0, registered = 0, bytes = 0;
