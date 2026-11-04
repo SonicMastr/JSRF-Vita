@@ -872,6 +872,23 @@ TEST_CASE("recomp: FILD and FISTP of 64-bit integers") {
     CHECK(call.memory.at<int64_t>(kData + 8) == (int64_t(1) << 41) + 6);
 }
 
+TEST_CASE("recomp: FILD of a 64-bit integer converts exactly, whether or not it fits 32 bits") {
+    // x87_fild_i64 takes the cheap signed 32-bit conversion when the value fits and the 64-bit one (the Vita's soft
+    // __aeabi_l2d) otherwise; every value must give the 64-bit conversion's own result, bit for bit.
+    const int64_t values[] = {0, 1, -1, 42, -42, INT32_MAX, INT32_MIN, int64_t(INT32_MAX) + 1, int64_t(INT32_MIN) - 1,
+                              (int64_t(1) << 53) - 1, (int64_t(1) << 53) + 1, (int64_t(1) << 62) + 12345, INT64_MAX, INT64_MIN};
+    for (const int64_t value : values) {
+        const double expected = double(value);
+        const double got = rc::x87_fild_i64(value);
+        CHECK(std::memcmp(&expected, &got, sizeof expected) == 0);
+    }
+    // Through the translation: a small negative value takes the 32-bit path inside the generated code.
+    Call small({kData});
+    small.memory.at<int64_t>(kData) = -1234567;
+    gen::f_00012600(small.c);
+    CHECK(small.memory.at<int64_t>(kData + 8) == -2469134);
+}
+
 TEST_CASE("recomp: FISTP rounds by the control word FLDCW loaded") {
     Call chop({kData});
     chop.memory.at<uint16_t>(kData + 0x10) = 0x0E7F;   // round toward zero

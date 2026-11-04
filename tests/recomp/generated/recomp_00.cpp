@@ -1025,7 +1025,7 @@ void f_00012600(Cpu& JSRF_RC_RESTRICT c) {
         }
         // 00012604: fild qword ptr [eax]
         {
-            x0 = double(int64_t(mem.load64(eax)));
+            x0 = x87_fild_i64(int64_t(mem.load64(eax)));
         }
         // 00012606: fadd st(0)
         {

@@ -125,7 +125,7 @@ def mem_value(e, insn, op, integer=False):
     addr = e.address(insn, op)
     if integer:
         return {2: f"double(int16_t(mem.load16({addr})))", 4: f"double(int32_t(mem.load32({addr})))",
-                8: f"double(int64_t(mem.load64({addr})))"}[op.size]
+                8: f"x87_fild_i64(int64_t(mem.load64({addr})))"}[op.size]
     # A denormal single or double sets the status word's DE (game/recomp/ops.h x87_f32).
     return {4: f"x87_f32(c, mem.load32({addr}))", 8: f"x87_f64(c, mem.load64({addr}))", 10: f"load_f80({addr})"}[op.size]
 

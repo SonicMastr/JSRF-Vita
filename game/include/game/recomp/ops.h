@@ -136,6 +136,16 @@ inline int64_t x87_to_int<64>(double v, uint16_t control) {
     return int64_t(r);
 }
 
+// FILD m64: the integer as a double. A value that fits 32 bits (almost every one the game loads) converts with the
+// signed 32-bit conversion, which is exact and one instruction; the rest take the 64-bit conversion, which GCC compiles
+// to the soft __aeabi_l2d on the Vita. Both give the same double for every value (the narrow one is exact, and the
+// 64-bit one rounds to nearest even above 2^53, as the x87 does at 53-bit precision), so this changes only the cost.
+// Measured on the title: __aeabi_l2d was 6,079 calls a tick, nearly all from f_00015520 (spec M22, s70).
+inline double x87_fild_i64(int64_t value) {
+    const int32_t narrow = int32_t(value);
+    return narrow == value ? double(narrow) : double(value);
+}
+
 // FCOM/FUCOM/FTST: the condition bits in the status word for ST0 against `b`: C3 C2 C0 = 000 greater, 001 less,
 // 100 equal, 111 unordered (C0 is bit 8, C2 bit 10, C3 bit 14).
 inline uint16_t x87_compare(double a, double b) {
