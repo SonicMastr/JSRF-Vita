@@ -1,6 +1,6 @@
 # M25: per-object loops on a second core (fork-join), exact by construction
 
-Status: design, 2026-11-04. Evidence: spec M22 "Session s68-s72" and the s73-s78 sessions below. Scratch tools (not
+Status: implemented on the PC 2026-11-04 (rulings at the end); the device A/B is pending. Evidence: spec M22 "Session s68-s72" and the s73-s78 sessions below. Scratch tools (not
 committed): `m24.out/s74` (device task-method timers and the guest-stack sampler), `m24.out/s78` (the instance census).
 
 ## Why
@@ -91,3 +91,71 @@ first build.
 
 Kept when the device's Razor game-thread time drops by at least 1.5 ms on the title (the update classes' combined
 ~3.6 ms over two cores) with the deterministic and frame-digest checks clean; the draw side is judged on its own.
+
+## Rulings (implementation, 2026-11-04)
+
+- **R1, D1 without a translator change.** The thread-private globals are reached only by decompiled code (the 41
+  MMATRIX rows, the math library, `rng`; spec M19-D4's scan of the translation and M19's list for `0x00264BB4`), so no
+  `TRANSLATION_FORMAT` change is needed: the split refuses to start unless every `matrix::`, `math::` and
+  `collision::add_` row is the selected one (boot). The private block is the whole writable block of the two libraries,
+  `0x00264B80`-`0x00264C13` (`game/src/split/split.h` lists it dword by dword): the geometry result, the saved angle
+  table, `kResult` and the seven dwords after it, `rotate_axis`'s cosine, `look_at`'s scratch and the stack globals.
+  `stack_global` takes a third tag (`xmem::kSplitWorkerTag` = 3) beside the overlap's; the math functions store
+  through `split::module_store`, which on the worker writes its copy and sets the dword's bit in a 64-bit mask.
+- **R2, the merge rule.** The worker's half is the later half in serial order, so the serial run's final value of
+  anything both halves write is the worker's last write. The merge copies: the matrix cells from the shallowest to the
+  deepest the worker reached (`load_identity` notes the cell it writes, `push`/`push_identity`/`pop` the cell they move
+  to; a pushed cell is written whole, and a cell below the start is unchanged by the game half, so the worker's copy is
+  the serial value either way), the current cell at the worker's depth, the scratch matrix if the worker built in it,
+  each module dword whose bit is set, and each list's staged chain (its first item where the list's last link points,
+  then the list's last link becomes the chain's). A worker that ran no task copies no cell. Unit tests run the same six
+  tasks serially and split, with the worker shallower and deeper than the game half, and compare 704 KB of guest
+  memory byte for byte (`tests/game/test_split.cpp`).
+- **R3, D2 covers all seven appends.** `0x000AD7C0` appends to three lists, through `0x000162A0`, `0x00016320` and
+  `0x00016240` (the last link at `+0x08` is `0x00016240`'s, not `add_entry`'s), so the six appends that were still
+  translated are decompiled as rows (`collision::add_node_to_list_0..2`, `add_record_to_list_3`,
+  `add_entry_to_list_5`, `add_entry_to_list_6`); on the worker each goes to a staged chain per list.
+- **R4, which instances qualify (D3).** A split class is a table row: its update method and a predicate on the task's
+  own fields. `0x000AD7C0`'s state at `+0xF4` selects its jump table's case (`0x000AD861`, table `0x000ADBB8`): states
+  1, 2, 3, 5, and 4 while its counter `+0xF8` is below `0x258`, touch only the task, the D1/D2 state and the lists.
+  State 0 calls `0x000AD2D0`, state 6 kills tasks through its parent's table (`0x000B4090` → `0x00011BE0`,
+  `0x00011C20`), and state 4's counter passing `0x258` calls `0x000BA800` (an effect through virtual calls): those tasks
+  end a run. A run is the consecutive siblings that qualify, have no children and are not killed; at least 6 (shorter
+  runs stay serial; the walk is not offered their remaining tasks again), at most 256; first half `n / 2` on the game
+  thread.
+- **R5, the worker's identity and stack.** The worker is a host thread the kernel never sees (no impersonation: the
+  game thread keeps running as itself). `adopt_thread_cpu` gives it a `thread_cpu()` (the guest-call service reads
+  it), loaded at each fork with the game thread's registers, ESP on its own 128 KB guest stack below a copy of the game
+  stack's top 0x100 bytes, and `fs:[0]` on its own TIB dword (a copy of the game thread's exception list). Its guest
+  block (module copy, TIB, matrix block of 16 cells, stack) lies in the image area at the first 64 KB boundary after
+  the XBE (`split_block_address`, committed by the boot), so no arena allocation moves and the guest layout is the one
+  a run without the split has. At the join the game thread's registers become the worker's except ESP and the fs:
+  bases; a register pointing into the worker's stack moves to the same place under the game thread's ESP; the x87
+  sticky flags are both halves' union.
+- **R6, the backstop.** On the worker these stop the run (`game::unreachable`, exit code 6, a line naming it):
+  `run_adapter` (every kernel import and XDK replacement, Direct3D included), the guest service's XDK rows,
+  `game::kernel`'s services (the heap's critical section, virtual memory), the task manager's mutators (construct,
+  destroy, attach, append, kill, schedule, register, set_value), the random-number generator, saving, restoring,
+  creating or destroying the matrix stack or the angle table, `look_at` (its rotation matrix `*0x0022E600` is shared),
+  `transform_points` into the transform scratch `0x00231D40`, and an append to a world other than `0x0022FCE8`. The
+  join also stops the run when a premise broke: the game half left the matrix stack at another depth, a half moved its
+  ESP or left an exception frame open, or a task of the run changed its sibling link, gained children or was killed.
+- **R7, deterministic mode.** The second half runs after the first on the game thread, with the worker's tag, on the
+  worker's registers, guest stack and TIB dword (loaded into the game thread's `thread_cpu()` for the half and put back
+  after), then the same merge. `integration_split_updates` compares `--split-updates on` with `off` on
+  `fast_route213.txt` frame for frame.
+- **R8, placement.** `host::ThreadRole::Split`: CPU2, at 96 with CPU3 in use (the timer/DPC thread is on CPU3 then) and
+  at 120 without it (below the DPC thread's 112); unplaced on a desktop. `--split-updates on` cannot be combined with
+  `--draw-thread overlap` (both take the matrix library's per-thread redirect).
+- **R9, the PC numbers (2026-11-04).** `fast_route213.txt`, 60 virtual seconds, deterministic: 1,644 runs split,
+  11,097 tasks (5,754 on the worker), 411 runs of the class shorter than 6 left serial; the hash log equals
+  `--split-updates off`'s for all 3,599 frames, with the second half on the worker's guest stack. Runs are short:
+  6.75 tasks on average, so the 29 instances a tick come in about four runs, each a fork and a join. The same route in
+  normal mode with the real worker (90 s) split the same 1,644 runs, ran to its end, and the game thread waited
+  994.8 ms in all at the joins (0.6 ms a join on the PC debug build, mostly the semaphore wake-up); the join's cost on
+  the Cortex-A9 decides the pass rule. Every-call A/B of the seven appends over 90 s of the route: 104,719
+  comparisons, no difference.
+- **Not proven on the PC.** The race check of D4's second bullet (a census against the split path) is not built; the
+  deterministic compare proves the merge and the private state, not the absence of races between the halves beside
+  each other, which rests on the s78 census and the backstop. The device's frame-digest identity and the pass rule's
+  timing are the main session's.
