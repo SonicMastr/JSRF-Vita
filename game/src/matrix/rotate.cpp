@@ -10,6 +10,7 @@
 #include "matrix/fast_path.h"
 #include "matrix/matrix.h"
 #include "matrix/rows.h"
+#include "split/split.h"
 
 namespace game::matrix {
 namespace {
@@ -41,7 +42,9 @@ void turn(int32_t angle) {
     fast_path::turn<Float4Unchecked, P, Q>(current(), e.cos, e.sin);
 }
 
+// Every use builds in it (rotate_axis, rotate_quaternion): the split worker notes it for the merge (spec M25-D1).
 Matrix& scratch_matrix() {
+    if (split::on_worker()) split::note_scratch();
     return *xmem::host<Matrix>(stack_global<xmem::GuestAddr>(kScratchMatrix));
 }
 
@@ -85,7 +88,7 @@ void rotate_xyz(const int32_t* angles) {
 void rotate_axis(const AxisAngle* axis) {
     // In the original's order: the angle, then the cosine is stored, then K, then v (0x001BAC78-0x001BACA3).
     const AngleEntry& e = angle_entry(axis->angle);
-    global<float>(kRotationCos) = e.cos;
+    split::module_store(kRotationCos, e.cos);   // the split worker's own copy on it (spec M25-D1)
     const Float4 k = Float4::load(xmem::host<float>(global<xmem::GuestAddr>(kOneVectorPointer)));
     const Float4 v = Float4::load(&axis->x);
     const Float4 t = (k - Float4::splat(e.cos)) * v;
@@ -96,7 +99,7 @@ void rotate_axis(const AxisAngle* axis) {
     set_row(s, 1, Float4::splat(v.lane<1>()) * t);
     set_row(s, 2, Float4::splat(v.lane<2>()) * t);
 
-    const float c = global<float>(kRotationCos);
+    const float c = split::module_load<float>(kRotationCos);
     const float sx = s.m[3][0], sy = s.m[3][1], sz = s.m[3][2];
     const float a[3][3] = {{s.m[0][0] + c, s.m[0][1] + sz, s.m[0][2] - sy},
                            {s.m[1][0] - sz, s.m[1][1] + c, s.m[1][2] + sx},

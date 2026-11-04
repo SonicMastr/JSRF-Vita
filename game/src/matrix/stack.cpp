@@ -6,6 +6,7 @@
 
 #include "game/global.h"
 #include "matrix/matrix.h"
+#include "split/split.h"
 #include "xapi/virtual_memory.h"
 
 namespace game::matrix {
@@ -32,7 +33,10 @@ constexpr uint32_t kOutOfMemory = 0x8007000E;   // E_OUTOFMEMORY
 
 }  // namespace
 
+// Spec M25-D1: on the split worker the cells load_identity, push, push_identity and pop reach are noted for the merge
+// (split.h).
 void load_identity() {
+    if (split::on_worker()) split::note_cell(current_cell().address());
     current() = kIdentity;
 }
 
@@ -55,18 +59,21 @@ void push() {
     GuestPtr<Matrix>& cell = current_cell();
     const Matrix* from = cell.get();
     cell = GuestPtr<Matrix>::at(cell.address() + sizeof(Matrix));
+    if (split::on_worker()) split::note_cell(cell.address());
     *cell = *from;
 }
 
 void push_identity() {
     GuestPtr<Matrix>& cell = current_cell();
     cell = GuestPtr<Matrix>::at(cell.address() + sizeof(Matrix));
+    if (split::on_worker()) split::note_cell(cell.address());
     *cell = kIdentity;
 }
 
 void pop() {
     GuestPtr<Matrix>& cell = current_cell();
     cell = GuestPtr<Matrix>::at(cell.address() - sizeof(Matrix));
+    if (split::on_worker()) split::note_cell(cell.address());
 }
 
 // Rows 0 to 2 become identity's; row 3 (the translation) is kept.
@@ -141,6 +148,7 @@ xmem::GuestAddr to_own_stack(xmem::GuestAddr saved) {
 
 // Fills the 12 bytes at 0x00264BF8 and returns their address, which a caller later hands to restore_stack.
 SavedStack* save_stack() {
+    split::refuse_on_worker("matrix::save_stack (0x001BB750)");
     SavedStack& saved = stack_global<SavedStack>(kSavedStack);
     saved.current_cell = to_game_stack(stack_global<xmem::GuestAddr>(kCurrentCellPointer));
     saved.tag = kSavedTag;
@@ -150,6 +158,7 @@ SavedStack* save_stack() {
 
 // CMP WORD [EAX+2],0 first (E_UNEXPECTED), then CMP BYTE [EAX+1],2 (E_FAIL); byte 0 is not checked.
 uint32_t restore_stack(const SavedStack* saved) {
+    split::refuse_on_worker("matrix::restore_stack (0x001BB780)");
     if ((saved->tag >> 16) != 0) return kUnexpected;
     if (((saved->tag >> 8) & 0xFF) != 2) return kFail;
     stack_global<xmem::GuestAddr>(kCurrentCellPointer) = to_own_stack(saved->current_cell);
@@ -161,6 +170,7 @@ uint32_t restore_stack(const SavedStack* saved) {
 // and a spare one, then the stack, whose matrices start as identity (REP STOSD of zeros, then 1.0 at +0x00, +0x14,
 // +0x28 and +0x3C). The sizes wrap as the original's 32-bit arithmetic does. The globals change only on success.
 uint32_t create_stack(uint32_t depth) {
+    split::refuse_on_worker("matrix::create_stack (0x001BB690)");
     const uint32_t matrices = (depth + 1) & ~1u;
     const xmem::GuestAddr block = xapi::virtual_alloc(0, (matrices + 2) << 6, xapi::kMemCommit | xapi::kMemReserve,
                                                       xapi::kPageReadWrite);
@@ -177,6 +187,7 @@ uint32_t create_stack(uint32_t depth) {
 // 0x001BB720: VirtualFree(block, 0, MEM_RELEASE) when there is a block, then the block, the scratch matrix and the
 // current-cell pointer are cleared (the current cell is not). EAX is VirtualFree's result, or the 0 just read.
 uint32_t destroy_stack() {
+    split::refuse_on_worker("matrix::destroy_stack (0x001BB720)");
     uint32_t result = 0;
     const xmem::GuestAddr block = stack_global<xmem::GuestAddr>(kStackBlock);
     if (block != 0) {

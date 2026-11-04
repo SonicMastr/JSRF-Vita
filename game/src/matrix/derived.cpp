@@ -9,6 +9,7 @@
 #include "math/math.h"
 #include "matrix/matrix.h"
 #include "matrix/rows.h"
+#include "split/split.h"
 
 namespace game::matrix {
 namespace {
@@ -79,6 +80,8 @@ Matrix& rotation_matrix() {
 //     Y with c = r2*h, s = r2*dx.
 // A non-zero roll then rotates about Z: [cos -sin 0 / sin cos 0 / 0 0 1], from the angle table.
 void look_at(const Vector3* eye, const Vector3* target, int32_t roll) {
+    // Its rotation matrix (*0x0022E600) and its scratch globals are written and read back by every caller's thread.
+    split::refuse_on_worker("matrix::look_at (0x001BAF70)");
     // Row 3 is updated and stored first; the eye and the target are then read again from memory, as the original does
     // (it matters only if one of them lies in row 3).
     Matrix& current_m = current();

@@ -9,14 +9,16 @@
 #include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
+#include "split/split.h"
 
 namespace game::math {
 namespace {
 
 constexpr xmem::GuestAddr kIntegerScale = 0x001E0EC4;   // the float 0x0014CCD0 multiplies by
 
+// The result dword (the split worker's own copy on it, spec M25-D1).
 float return_result(float value) {
-    global<float>(kResult) = value;
+    split::module_store(kResult, value);
     return value;
 }
 

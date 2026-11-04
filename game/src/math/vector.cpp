@@ -8,6 +8,7 @@
 #include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
+#include "split/split.h"
 #include "math/vector_fast_path.h"
 
 namespace game::math {
@@ -19,9 +20,10 @@ float squared_length(float x, float y, float z) {
     return fast_path::squared_length<float>(x, y, z);
 }
 
-// Stores `value` in the result dword and returns it, as the original does (MOVSS [0x00264BB4]; FLD [0x00264BB4]).
+// Stores `value` in the result dword and returns it, as the original does (MOVSS [0x00264BB4]; FLD [0x00264BB4]). The
+// split worker stores its own copy (spec M25-D1, split.h).
 float return_result(float value) {
-    global<float>(kResult) = value;
+    split::module_store(kResult, value);
     return value;
 }
 
@@ -62,7 +64,7 @@ float normalize_and_length(Vector3* out, const Vector3* v) {
     const float squared = squared_length(v->x, v->y, v->z);
     const float len = sse_sqrt(squared);
     const float r = rsqrt_estimate(squared);
-    global<float>(kResult) = len;
+    split::module_store(kResult, len);
     const Vector3 n = fast_path::scaled<float>(*v, r);
     *out = n;
     return len;

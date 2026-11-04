@@ -8,6 +8,7 @@
 #include "game/float4.h"
 #include "game/global.h"
 #include "math/math.h"
+#include "split/split.h"
 
 namespace game::math {
 namespace {
@@ -48,8 +49,9 @@ Vector3 along(const Vector3& d, float t, const Vector3& p) {
     return Vector3{d.x * t + p.x, d.y * t + p.y, d.z * t + p.z};
 }
 
+// The geometry result dword (the split worker's own copy on it, spec M25-D1).
 float return_geometry_result(float value) {
-    global<float>(kGeometryResult) = value;
+    split::module_store(kGeometryResult, value);
     return value;
 }
 
@@ -160,7 +162,7 @@ uint32_t point_in_triangle(const Triangle* t, const Vector3* p) {
 // null) p moved onto the plane, n * distance + p; returned as its absolute value (FLD; FABS).
 float distance_to_plane(Vector3* projected, const Vector3* p, const Triangle* plane) {
     const float distance = plane->d - dot3(plane->normal, *p);
-    global<float>(kGeometryResult) = distance;
+    split::module_store(kGeometryResult, distance);
     if (projected) *projected = along(plane->normal, distance, *p);
     return std::fabs(distance);
 }

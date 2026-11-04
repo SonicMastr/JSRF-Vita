@@ -11,6 +11,7 @@
 #include "matrix/fast_path.h"
 #include "matrix/matrix.h"
 #include "matrix/rows.h"
+#include "split/split.h"
 
 namespace game::matrix {
 namespace {
@@ -100,12 +101,17 @@ void transform_vector(Vector3* out, const Vector3* in) {
 // batch->in, in + in_stride, .... The original's loop tests the count after the first point (DEC EDX; JNE), so a count
 // of 0 would run 2^32 times and fault; this loop does the same. Its one caller (0x000163D0) passes the count its object
 // holds at +0x5C without checking it.
+constexpr xmem::GuestAddr kTransformScratchBegin = 0x00231D40, kTransformScratchEnd = 0x002322E0;
 void transform_points(const PointBatch* batch, uint32_t count) {
     // All four fields are read once, before the loop, as the original loads them into registers (0x001BABA3-0x001BABAB),
     // so outputs that overlap the batch do not change it mid-loop.
     xmem::GuestAddr out = batch->out;
     xmem::GuestAddr in = batch->in;
     const uint32_t out_stride = batch->out_stride, in_stride = batch->in_stride;
+    // The shared transform scratch 0x00231D40-0x002322E0 (17 functions write it and read it back, spec M19's list) is
+    // the game thread's: the split worker may not fill it (spec M25-D1).
+    if (split::on_worker() && out >= kTransformScratchBegin && out < kTransformScratchEnd)
+        split::unsupported("matrix::transform_points into the transform scratch 0x00231D40");
     const Matrix& m = current();
     do {
         // Each point reads its input and the matrix after the previous point's store, as the original does: an output

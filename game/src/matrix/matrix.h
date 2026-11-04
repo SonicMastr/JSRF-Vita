@@ -24,6 +24,7 @@
 #include <cstdint>
 
 #include "game/global.h"
+#include "split/split.h"
 #include "vector3.h"
 
 namespace game::matrix {
@@ -65,10 +66,17 @@ constexpr xmem::GuestAddr kStackGlobalsEnd = 0x00264C14;
 constexpr uint32_t kStackGlobalsBytes = kStackGlobalsEnd - kStackGlobalsBegin;
 // The game's depth: 0x0005F350 creates the stack with PUSH 0x10 (0x0005F373).
 constexpr uint32_t kGameStackDepth = 16;
+// Spec M25-D1: the split worker (xmem::kSplitWorkerTag) reaches its own copy of the math and matrix libraries' block,
+// which these globals end (game/src/split/split.h).
 inline xmem::GuestAddr g_copy_stack_globals = 0;
+static_assert(kStackGlobalsBegin == split::kStackGlobalsBegin && kStackGlobalsEnd == split::kModuleEnd,
+              "the stack globals end the split worker's module block");
 inline xmem::GuestAddr stack_global_address(xmem::GuestAddr original) {
-    if (xmem::thread_tag() != xmem::kMatrixCopyTag) return original;
-    return g_copy_stack_globals + (original - kStackGlobalsBegin);
+    const uint32_t tag = xmem::thread_tag();
+    if (tag < xmem::kMatrixCopyTag) return original;   // the game thread (0) and the draw thread (1)
+    if (tag == xmem::kMatrixCopyTag) return g_copy_stack_globals + (original - kStackGlobalsBegin);
+    if (tag == xmem::kSplitWorkerTag) return split::g_worker.module + (original - split::kModuleBegin);
+    return original;
 }
 template <typename T>
 T& stack_global(xmem::GuestAddr original) {

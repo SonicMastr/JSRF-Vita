@@ -3,13 +3,21 @@
 #include "collision/collision.h"
 #include "crt/malloc.h"
 #include "game/global.h"
+#include "split/split.h"
 
 namespace game::collision {
 namespace {
 
 // MOV EDX,[ECX+offset]; MOV [EDX],item: the item goes where the list's last link points. Then its next link (at
-// `next`) = 0 and the world's last link = the next link's address, in this order, as every append does.
+// `next`) = 0 and the world's last link = the next link's address, in this order, as every append does. On the split
+// worker (spec M25-D2) the item goes on the worker's staged chain for list `list`, which the merge splices onto the
+// world's list; the world is not touched.
 void append_item(World* self, uint32_t list, xmem::GuestAddr item, xmem::GuestAddr next) {
+    if (split::on_worker()) {
+        split::stage_append(xmem::guest(self), list, item, next);
+        global<xmem::GuestAddr>(next) = 0;
+        return;
+    }
     xmem::GuestAddr& last_link = *xmem::host<xmem::GuestAddr>(xmem::guest(self) + kListLastLinkOffsets[list]);
     global<xmem::GuestAddr>(last_link) = item;
     global<xmem::GuestAddr>(next) = 0;

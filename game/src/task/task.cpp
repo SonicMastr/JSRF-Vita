@@ -3,6 +3,7 @@
 // this code (it reads the field, not a copy).
 #include "game/global.h"
 #include "game/kernel.h"
+#include "split/split.h"
 #include "task/task.h"
 
 namespace game::task {
@@ -24,6 +25,7 @@ TaskManager& manager() {
 // written. The four tree links are cleared, +8 and +4 stored, and the task attached; +0x14, +0x0C and the manager's
 // count (MOV ECX,[EAX+0x87E8]; INC ECX; MOV [EAX+0x87E8],ECX) come last.
 Task* construct(Task* self, Task* parent, int32_t id, uint32_t flags) {
+    split::refuse_on_worker("task::construct (0x00012100)");   // the task manager and the tree are shared (spec M25-D3)
     self->vtable = kTaskVtable;
     register_task(&manager(), id, self);
     self->parent = GuestPtr<Task>();
@@ -45,6 +47,7 @@ Task* construct(Task* self, Task* parent, int32_t id, uint32_t flags) {
 // task, in the manager's first_root (the next read again, MOV EDX,[ECX+0x30]). DEC [manager+0x87E8] on every path,
 // which leaves the manager's address in EAX.
 xmem::GuestAddr destroy(Task* self) {
+    split::refuse_on_worker("task::destroy (0x00011000)");   // the task manager and the tree are shared (spec M25-D3)
     Task* const previous = self->previous.get();
     Task* const next = self->next.get();
     self->vtable = kTaskVtable;
@@ -62,6 +65,7 @@ xmem::GuestAddr destroy(Task* self) {
 
 // MOV EAX,first; follows +0x30 while it is set; then last->next = this, this->previous = last, this->parent = parent.
 void append_sibling(Task* self, Task* first, Task* parent) {
+    split::refuse_on_worker("task::append_sibling (0x00011B60)");   // the task manager and the tree are shared (spec M25-D3)
     Task* last = first;
     while (last->next) last = last->next.get();
     last->next = pointer_to(self);
@@ -73,6 +77,7 @@ void append_sibling(Task* self, Task* first, Task* parent) {
 // task is the manager's slot 0 (0x000128C0 with id 0): the original reads its +0x28 unchecked, so an empty slot 0
 // while the root list is not empty would fault there.
 void attach(Task* self, Task* parent) {
+    split::refuse_on_worker("task::attach (0x00012020)");   // the task manager and the tree are shared (spec M25-D3)
     if (parent != nullptr) {
         if ((parent->flags & kFlagsChildrenNotScheduled) != 0) self->flags |= kFlagNotScheduled;
         if (parent->first_child) {

@@ -8,6 +8,7 @@
 #include "game/global.h"
 #include "game/x87.h"
 #include "math/math.h"
+#include "split/split.h"
 
 namespace game::math {
 namespace {
@@ -27,9 +28,10 @@ xmem::GuestAddr entry_of(int32_t angle) {
     return global<xmem::GuestAddr>(kAngleTable) + ((uint32_t(angle) & 0xFFFF) >> 4) * 8;
 }
 
-// FISTP [0x00264BB4]; MOV EAX,[0x00264BB4]: the angle is stored, then returned.
+// FISTP [0x00264BB4]; MOV EAX,[0x00264BB4]: the angle is stored, then returned (the split worker's copy on it, spec
+// M25-D1).
 int32_t return_angle(int32_t angle) {
-    global<int32_t>(kResult) = angle;
+    split::module_store(kResult, angle);
     return angle;
 }
 
@@ -46,7 +48,7 @@ float cos_of(int32_t angle) {
 // MOVSS of the sine, RCPSS of the cosine (spec M10-D1), MULSS.
 float tan_of(int32_t angle) {
     const float t = sin_of(angle) * reciprocal_estimate(cos_of(angle));
-    global<float>(kResult) = t;
+    split::module_store(kResult, t);
     return t;
 }
 
@@ -70,6 +72,7 @@ int32_t atan2_angle(float y, float x) {
 
 // Fills the 12 bytes at 0x00264BA8 (the tag, the table's address and the dword at 0x00264BD4) and returns them.
 AngleTableState* save_angle_table() {
+    split::refuse_on_worker("math::save_angle_table (0x0014CAF0)");
     AngleTableState& saved = global<AngleTableState>(kSavedTable);
     saved.table = global<xmem::GuestAddr>(kAngleTable);
     saved.tag = kSavedTag;
@@ -80,6 +83,7 @@ AngleTableState* save_angle_table() {
 // CMP WORD [EAX+2],0 (E_UNEXPECTED), CMP BYTE [EAX+1],2 (E_FAIL), then a null table is E_INVALIDARG. Only the table's
 // address is put back; the third dword is not.
 uint32_t restore_angle_table(const AngleTableState* saved) {
+    split::refuse_on_worker("math::restore_angle_table (0x0014CB20)");
     if ((saved->tag >> 16) != 0) return kUnexpected;
     if (((saved->tag >> 8) & 0xFF) != 2) return kFail;
     if (saved->table == 0) return kInvalidArgument;

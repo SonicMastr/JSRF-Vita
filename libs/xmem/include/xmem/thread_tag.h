@@ -1,6 +1,7 @@
 #pragma once
-// A per-thread value read in one instruction (spec M19-D4). The overlapped draw thread runs decompiled code beside the
-// game thread, and a few guest structures must exist once per thread there (the matrix stack, game/src/matrix): the
+// A per-thread value read in one instruction (spec M19-D4, M25-D1). The overlapped draw thread and the split worker run
+// decompiled code beside the game thread, and a few guest structures must exist once per thread there (the matrix stack,
+// game/src/matrix; the math library's result dwords and the collision lists, game/src/split): the
 // code that reaches them asks which thread it runs on, at every access, so the question must cost almost nothing.
 //
 // On the PS Vita the tag is TPIDRURW (CP15 c13, c0, 2): zero-initialized, saved and restored with each thread, and free
@@ -16,6 +17,10 @@ constexpr uint32_t kDrawThreadTag = 1;
 // The game thread's tag while an overlapped draw job is open: it then reaches the matrix stack's copy
 // (game/src/matrix/matrix.h), and the draw thread the real one.
 constexpr uint32_t kMatrixCopyTag = 2;
+// Spec M25-D1: the split worker, while it runs the second half of a run of update tasks (and the game thread itself
+// for that half in deterministic mode). It reaches its own copy of the math and matrix libraries' globals
+// (game/src/split/split.h), and host replacements refuse it.
+constexpr uint32_t kSplitWorkerTag = 3;
 
 #if defined(__vita__) && defined(__arm__) && defined(__GNUC__)
 inline uint32_t thread_tag() {

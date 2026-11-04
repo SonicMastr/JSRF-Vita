@@ -7,6 +7,7 @@
 #include "game/global.h"
 #include "game/x87.h"
 #include "math/math.h"
+#include "split/split.h"
 #include "xapi/virtual_memory.h"
 
 namespace game::math {
@@ -49,6 +50,7 @@ float snap(float value) {
 // exact value rounded once to a float. Then FSINCOS of it, each result stored as a float and snapped. The table's
 // address is stored only when it is complete.
 uint32_t build_angle_table() {
+    split::refuse_on_worker("math::build_angle_table (0x0014C910)");
     const xmem::GuestAddr table = xapi::virtual_alloc(0, kTableBytes, xapi::kMemCommit | xapi::kMemReserve,
                                                       xapi::kPageReadWrite);
     if (table == 0) return kOutOfMemory;
@@ -77,6 +79,7 @@ uint32_t create_angle_table() {
 
 // 0x0014CAD0: VirtualFree(table, 0, MEM_RELEASE), whatever the table's address, then the address is cleared.
 uint32_t free_angle_table() {
+    split::refuse_on_worker("math::free_angle_table (0x0014CAD0)");
     const uint32_t freed = xapi::virtual_free(global<xmem::GuestAddr>(kAngleTable), 0, xapi::kMemRelease);
     global<xmem::GuestAddr>(kAngleTable) = 0;
     return freed;

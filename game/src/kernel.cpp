@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "split/split.h"
+
 namespace game::kernel {
 namespace {
 
@@ -15,9 +17,15 @@ const Services* g_services = nullptr;
     std::abort();
 }
 
-// The installed service `member`, or a stop naming it.
+// The installed service `member`, or a stop naming it. The split worker never reaches the kernel (spec M25-D3: it has
+// no Xbox identity, and a kernel call's order with the game thread's would not be the serial run's): a stop there too.
 template <typename Member>
 Member require(Member Services::*member, const char* name) {
+    if (split::on_worker()) {
+        char message[128];
+        std::snprintf(message, sizeof message, "the kernel service %s", name);
+        split::unsupported(message);
+    }
     if (!g_services || !(g_services->*member)) {
         char message[128];   // fatal copies or logs it before it unwinds (the tests' fatal throws)
         std::snprintf(message, sizeof message, "kernel service %s is not installed (spec M11-D2)", name);
