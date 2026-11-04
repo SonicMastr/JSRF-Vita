@@ -2,9 +2,18 @@
 // JSRF_ROW(convention, address, function, original's first bytes, footprint, lockstep-only reason) per
 // function. The hybrid host's table expands it into replacements (game/hybrid/src/rows/collision.cpp), the
 // native host into adapters over the translation (host_native/runtime/game_overrides.cpp).
-// add_entry's two siblings (0x000162E0, 0x00016320) differ from it only in the last link's offset, at its
-// third byte (MOV EDX,[ECX+0x20]).
+// The seven list appends (0x00016200-0x00016320) differ from one another at their second or third byte, the last
+// link's offset (MOV EDX,[ECX] for 0x00016200, then MOV EDX,[ECX+0x04] ... [ECX+0x28]).
+JSRF_ROW(THISCALL, 0x00016200, collision::add_node_to_list_0, "8B118B442404", footprints::collision_node_added_0, nullptr)
+JSRF_ROW(THISCALL, 0x00016220, collision::add_node_to_list_1, "8B51048B4424", footprints::collision_node_added_1, nullptr)
+JSRF_ROW(THISCALL, 0x00016240, collision::add_node_to_list_2, "8B51088B4424", footprints::collision_node_added_2, nullptr)
+JSRF_ROW(THISCALL, 0x00016260, collision::add_record_to_list_3, "8B510C8B4424", footprints::collision_record_added,
+         nullptr)
 JSRF_ROW(THISCALL, 0x000162A0, collision::add_entry, "8B51208B4424", footprints::collision_entry_added, nullptr)
+JSRF_ROW(THISCALL, 0x000162E0, collision::add_entry_to_list_5, "8B51248B4424", footprints::collision_entry_added_5,
+         nullptr)
+JSRF_ROW(THISCALL, 0x00016320, collision::add_entry_to_list_6, "8B51288B4424", footprints::collision_entry_added_6,
+         nullptr)
 // It frees, through the CRT's heap (spec M11-D3).
 JSRF_ROW(STDCALL, 0x00019760, collision::free_block, "8B44240450E8", nullptr, kKernelCalls)
 // The collision tree (game/src/collision/tree.cpp, plan M18 T6.1), bottom-up: the box helpers, the point-set move, the

@@ -243,6 +243,24 @@ TEST_CASE("support footprints: the collision world, the drawing objects, frames,
     check_region(entry, 1, 0x00239000, 0x24);
     check_region(entry, 2, 0x00238020, 4);
 
+    // The other six appends (spec M25-D2): each list's own last link, and the bytes of the item each writes.
+    c::World& world = f.at<c::World>(c::kWorld);
+    world.node_list_last_links[0] = 0x00238100;
+    world.node_list_last_links[2] = 0x00238108;
+    world.node_list_last_links[3] = 0x0023810C;
+    world.third_list_last_link = 0x00238128;
+    const game::Footprint node = footprint_of("collision::add_node_to_list_0", c::kWorld, {0x00239000});
+    CHECK(node.count == 3);
+    check_region(node, 1, 0x00239004, 4);
+    check_region(node, 2, 0x00238100, 4);
+    check_region(footprint_of("collision::add_node_to_list_2", c::kWorld, {0x00239000}), 2, 0x00238108, 4);
+    const game::Footprint record = footprint_of("collision::add_record_to_list_3", c::kWorld, {0x00239000, 7});
+    check_region(record, 1, 0x00239004, 0x40);
+    check_region(record, 2, 0x0023810C, 4);
+    const game::Footprint sixth = footprint_of("collision::add_entry_to_list_6", c::kWorld, {0x00239000});
+    check_region(sixth, 1, 0x00239000, 0x24);
+    check_region(sixth, 2, 0x00238128, 4);
+
     check_region(footprint_of("draw::construct_draw_object", 0x00239000, {}), 0, 0x00239000, 0x74);
     check_region(footprint_of("draw::transform_volume", 0, {0x00239000, 0x0023A000}), 0, 0x00239000, 0x90);
     check_region(footprint_of("motion::advance_frame", 0, {0x00239000, 0x0023A000, 0, 0}), 0, 0x0023A000, 4);

@@ -170,11 +170,52 @@ void sort_node_appended(const FootprintCall& call, Footprint& out) {
     out.add(last_link, 4);
 }
 
-void collision_entry_added(const FootprintCall& call, Footprint& out) {
+namespace {
+
+// One append: the world, `item_bytes` of the item from `item_offset`, and the dword the list's last link (the world's
+// dword at `last_link_offset`) points at.
+void collision_item_added(const FootprintCall& call, Footprint& out, uint32_t last_link_offset, uint32_t item_offset,
+                          uint32_t item_bytes) {
     out.add(call.ecx, sizeof(collision::World));
     if (call.stack_count < 1) return;
-    out.add(call.stack[0], sizeof(collision::Entry));
-    out.add(xmem::host<collision::World>(call.ecx)->first_list_last_link, 4);
+    out.add(call.stack[0] + item_offset, item_bytes);
+    uint32_t last_link;
+    std::memcpy(&last_link, xmem::host<uint8_t>(call.ecx + last_link_offset), 4);
+    out.add(last_link, 4);
+}
+
+constexpr uint32_t kNodeNext = uint32_t(offsetof(collision::Node, next));
+constexpr uint32_t kRecordValue = uint32_t(offsetof(collision::Record, value));
+constexpr uint32_t kRecordBytes = uint32_t(sizeof(collision::Record)) - kRecordValue;   // +0x04..+0x44
+
+}  // namespace
+
+void collision_entry_added(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[4], 0, sizeof(collision::Entry));
+}
+
+void collision_node_added_0(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[0], kNodeNext, 4);
+}
+
+void collision_node_added_1(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[1], kNodeNext, 4);
+}
+
+void collision_node_added_2(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[2], kNodeNext, 4);
+}
+
+void collision_record_added(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[3], kRecordValue, kRecordBytes);
+}
+
+void collision_entry_added_5(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[5], 0, sizeof(collision::Entry));
+}
+
+void collision_entry_added_6(const FootprintCall& call, Footprint& out) {
+    collision_item_added(call, out, collision::kListLastLinkOffsets[6], 0, sizeof(collision::Entry));
 }
 
 namespace {

@@ -43,12 +43,44 @@ static_assert(offsetof(Entry, own_first) == 0x0C && offsetof(Entry, own_last_lin
                   offsetof(Entry, next) == 0x20 && sizeof(Entry) == 0x24,
               "the fields 0x000162A0 writes: the last at +0x20");
 
-struct World {
-    uint8_t unknown_0x00[0x20];
-    xmem::GuestAddr first_list_last_link;   // +0x20: the last link of the list headed at +0x2C
-    uint8_t unknown_0x24[0x10AC - 0x24];
+// What 0x00016200, 0x00016220 and 0x00016240 put on their lists: a node whose next link is at +4 (the only field they
+// write). The game embeds these in larger objects (0x000AD7C0 passes `object + 0x10C`).
+struct Node {
+    uint32_t unknown_0x00;
+    xmem::GuestAddr next;   // +0x04
 };
-static_assert(offsetof(World, first_list_last_link) == 0x20, "0x000162A0's list (0x000161B0 pairs it with +0x2C)");
+static_assert(offsetof(Node, next) == 4 && sizeof(Node) == 8, "the field 0x00016200 writes: +4");
+
+// What 0x00016260 puts on its list: a record that keeps its second argument at +4, has eight dwords +0x20..+0x3C
+// cleared, and links the next record at +0x40.
+struct Record {
+    uint32_t unknown_0x00;
+    uint32_t value;                 // +0x04: the second argument
+    uint8_t unknown_0x08[0x18];
+    uint32_t cleared[8];            // +0x20..+0x3C
+    xmem::GuestAddr next;           // +0x40
+};
+static_assert(offsetof(Record, value) == 4 && offsetof(Record, cleared) == 0x20 && offsetof(Record, next) == 0x40 &&
+                  sizeof(Record) == 0x44,
+              "the fields 0x00016260 writes");
+
+// The world's seven lists, each a head and a last link, as 0x000161B0 pairs them (+0x00..+0x0C with the heads
+// +0x10..+0x1C, +0x20..+0x28 with +0x2C..+0x34). One append function each, in this order: 0x00016200, 0x00016220,
+// 0x00016240, 0x00016260, 0x000162A0, 0x000162E0, 0x00016320.
+constexpr uint32_t kListCount = 7;
+constexpr uint32_t kListLastLinkOffsets[kListCount] = {0x00, 0x04, 0x08, 0x0C, 0x20, 0x24, 0x28};
+
+struct World {
+    xmem::GuestAddr node_list_last_links[4];   // +0x00..+0x0C: the lists headed at +0x10..+0x1C
+    uint8_t unknown_0x10[0x10];                // the four heads
+    xmem::GuestAddr first_list_last_link;      // +0x20: the last link of the list headed at +0x2C (0x000162A0)
+    xmem::GuestAddr second_list_last_link;     // +0x24: of the list headed at +0x30 (0x000162E0)
+    xmem::GuestAddr third_list_last_link;      // +0x28: of the list headed at +0x34 (0x00016320)
+    uint8_t unknown_0x2C[0x10AC - 0x2C];
+};
+static_assert(offsetof(World, node_list_last_links) == 0x00 && offsetof(World, first_list_last_link) == 0x20 &&
+                  offsetof(World, second_list_last_link) == 0x24 && offsetof(World, third_list_last_link) == 0x28,
+              "the last links 0x000161B0 pairs with the heads +0x10..+0x1C and +0x2C..+0x34");
 static_assert(sizeof(World) == 0x10AC, "the extent the constructor 0x00016040 writes: its last field is +0x10A8");
 
 // --- The collision tree (tree.cpp) ---
@@ -111,9 +143,24 @@ void move_tree(TreeNode* node);
 // stack argument by the root and jumps to 0x0001D7B0.
 void move_tree_at(const Tree* tree);
 
+// The seven appends (thiscall; every caller loads ECX with 0x0022FCE8). Each writes the new item's address where the
+// list's last link points (the last item's next link, or the head), clears the item's next link and makes the last link
+// point at it. On spec M25's split worker the item goes on the worker's staged chain instead (game/src/split/split.h).
+//
+// 0x00016200, 0x00016220, 0x00016240 (RET 4): append `node` to the list at +0x10, +0x14 or +0x18. EAX is the address of
+// its next link (ADD EAX,4).
+xmem::GuestAddr add_node_to_list_0(World* self, Node* node);
+xmem::GuestAddr add_node_to_list_1(World* self, Node* node);
+xmem::GuestAddr add_node_to_list_2(World* self, Node* node);
+// 0x00016260 (RET 8): appends `record` to the list at +0x1C, stores `value` at its +4 and clears +0x20..+0x3C. EAX is the
+// address of its next link (ADD EAX,0x40).
+xmem::GuestAddr add_record_to_list_3(World* self, Record* record, uint32_t value);
 // 0x000162A0, thiscall (RET 4): appends `entry` to the world's list at +0x2C and gives it an empty list of its own and
 // cleared counters. Returns the entry (EAX), which 19 callers return in turn.
 Entry* add_entry(World* self, Entry* entry);
+// 0x000162E0 and 0x00016320 (RET 4): add_entry for the lists at +0x30 and +0x34 (the last link at +0x24 or +0x28).
+Entry* add_entry_to_list_5(World* self, Entry* entry);
+Entry* add_entry_to_list_6(World* self, Entry* entry);
 // 0x00019760, a thiscall on the world (callers load ECX with 0x0022FCE8) that never reads ECX: bound as stdcall
 // (RET 4). Frees `block` (the CRT's free, through its thunk 0x0004A900).
 void free_block(xmem::GuestAddr block);

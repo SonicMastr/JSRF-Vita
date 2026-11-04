@@ -1,14 +1,14 @@
 # The collision world
 
-The global object at 0x0022FCE8 (survey §3.2, group 7): its constructor 0x00016040 allocates nine pools and sets up two 256-bucket hash tables; 0x000161B0 resets its seven entry lists. This area holds two of its methods (spec M12) and the collision tree's walk with its helpers (plan M18 T6.1).
+The global object at 0x0022FCE8 (survey §3.2, group 7): its constructor 0x00016040 allocates nine pools and sets up two 256-bucket hash tables; 0x000161B0 resets its seven entry lists. This area holds its seven list appends and its block release (spec M12, M25-D2) and the collision tree's walk with its helpers (plan M18 T6.1).
 
 | File | Functions |
 |---|---|
-| `collision.h` | `World` (the fields used, padded to the 0x10AC bytes the constructor writes), `Entry`, `Box`, `PointSet`, `TreeNode`, `Tree`, the declarations |
-| `world.cpp` | `add_entry` 0x000162A0, `free_block` 0x00019760 |
+| `collision.h` | `World` (the fields used, padded to the 0x10AC bytes the constructor writes), `Node`, `Record`, `Entry`, `Box`, `PointSet`, `TreeNode`, `Tree`, the declarations |
+| `world.cpp` | `add_node_to_list_0` 0x00016200, `add_node_to_list_1` 0x00016220, `add_node_to_list_2` 0x00016240, `add_record_to_list_3` 0x00016260, `add_entry` 0x000162A0, `add_entry_to_list_5` 0x000162E0, `add_entry_to_list_6` 0x00016320, `free_block` 0x00019760 |
 | `tree.cpp` | `box_of_points` 0x00017CC0, `box_of_two_points` 0x00017A50, `box_of_three_points` 0x00017BC0, `move_point_set` 0x0001B3A0, `move_tree` 0x0001D7B0, `move_tree_at` 0x0001D940 |
 
-- An entry list is a singly linked list with a last link (the address of the dword the next entry's address goes into). `add_entry` appends to the list headed at +0x2C (last link +0x20) and gives the entry an empty list of its own (+0x0C, +0x10) and three cleared counters. Every one of its 70 callers loads ECX with 0x0022FCE8.
+- An entry list is a singly linked list with a last link (the address of the dword the next entry's address goes into). The world has seven, one append each (0x000161B0 pairs the last links +0x00..+0x0C with the heads +0x10..+0x1C, and +0x20..+0x28 with +0x2C..+0x34). The three node appends link at the node's +4 and return the next link's address; the record append (0x00016260) also stores its second argument at +4 and clears +0x20..+0x3C, linking at +0x40; `add_entry` and its twins link at +0x20 and give the entry an empty list of its own (+0x0C, +0x10) and three cleared counters, returning the entry. Every one of `add_entry`'s 70 callers loads ECX with 0x0022FCE8.
 - `free_block` is a method of the world (all 41 callers load ECX with 0x0022FCE8) that never reads ECX: it frees through the CRT's `free` (the thunk 0x0004A900). It binds as stdcall, and its row is lockstep-only (spec M11-D3).
 
 - The collision tree (plan M18 T6.1): `move_tree_at` (0x0001D940) takes an object whose first dword is a tree's root and walks it with `move_tree` (0x0001D7B0). For each node and its next siblings, `move_tree` pushes the matrix stack, applies the node's translation, angles and scale, moves its point set (`move_point_set`, 0x0001B3A0), walks its children, and pops: children before the next sibling. `move_point_set` flips the set's buffer index to `(index - 1) & 1`, moves the set's points by the current matrix into the buffer it selects (`matrix::transform_point`, which copies the translation for a null input), and bounds them into the set's box with `box_of_points` (0x00017CC0). The box helpers copy the first point's bits into both corners, then grow the box by `math::min_float(corner, point)` and `math::max_float(corner, point)` per axis; that operand order decides ties of signed zeros and NaNs. 0x0001D950 builds the trees (its nodes from +0x70 of a block whose first dword is the root).
@@ -26,4 +26,4 @@ Every-call A/B (`--ab-every 1`) of the tree's six rows, in deterministic mode fr
 
 ## Not decompiled here
 
-`add_entry`'s twins for the lists at +0x30 and +0x34 (0x000162E0, 0x00016320), the four list appends at 0x00016200-0x00016260, the constructor, the reset, the tree's builder 0x0001D950 and the world's other methods (0x00016360-0x0001D950): no batch has taken them yet.
+The constructor, the reset, the tree's builder 0x0001D950 and the world's other methods (0x00016360-0x0001D950): no batch has taken them yet.

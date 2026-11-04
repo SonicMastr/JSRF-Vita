@@ -1,5 +1,5 @@
-// The collision world's entry list (0x000162A0) and block release (0x00019760), on guest memory at the world's own
-// address (0x0022FCE8) and a process heap on the fake kernel.
+// The collision world's seven list appends (0x00016200-0x00016320) and block release (0x00019760), on guest memory at
+// the world's own address (0x0022FCE8) and a process heap on the fake kernel.
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -44,6 +44,71 @@ TEST_CASE("collision: add_entry appends the entry to the world's list at +0x2C a
     CHECK(world.first_list_last_link == kSecond + 0x20);
     CHECK(second->own_last_link == kSecond + 0x0C);
     CHECK(f.dword(c::kWorld + 0x24) == 0u);         // the other lists' last links are not touched
+}
+
+TEST_CASE("collision: add_entry's twins append to the lists at +0x30 and +0x34 (last links +0x24, +0x28)") {
+    namespace c = game::collision;
+    GuestMemory f(0x0022F000, 0x00240000);
+    constexpr xmem::GuestAddr kHead5 = c::kWorld + 0x30, kHead6 = c::kWorld + 0x34;
+    constexpr xmem::GuestAddr kA = 0x00238000, kB = 0x00238100, kC = 0x00238200;
+    c::World& world = f.at<c::World>(c::kWorld);
+    world.first_list_last_link = c::kWorld + 0x2C;
+    world.second_list_last_link = kHead5;
+    world.third_list_last_link = kHead6;
+    for (xmem::GuestAddr a : {kA, kB, kC}) std::memset(&f.at<uint8_t>(a), 0xAA, 0x30);
+
+    c::Entry* a = &f.at<c::Entry>(kA);
+    CHECK(c::add_entry_to_list_5(&world, a) == a);
+    CHECK(f.dword(kHead5) == kA);
+    CHECK(world.second_list_last_link == kA + 0x20);
+    CHECK(a->own_last_link == kA + 0x0C);
+    CHECK(a->value_0x1C == 0u);
+    CHECK(f.dword(kA + 0x08) == 0xAAAAAAAAu);
+
+    c::Entry* b = &f.at<c::Entry>(kB);
+    c::Entry* cc = &f.at<c::Entry>(kC);
+    CHECK(c::add_entry_to_list_6(&world, b) == b);
+    CHECK(c::add_entry_to_list_6(&world, cc) == cc);
+    CHECK(f.dword(kHead6) == kB);
+    CHECK(b->next.address() == kC);
+    CHECK(cc->next.address() == 0u);
+    CHECK(world.third_list_last_link == kC + 0x20);
+    CHECK(world.second_list_last_link == kA + 0x20);   // each list keeps its own last link
+    CHECK(world.first_list_last_link == c::kWorld + 0x2C);
+}
+
+TEST_CASE("collision: the node appends link at +4 and return the next link's address; the record append clears its "
+          "block") {
+    namespace c = game::collision;
+    GuestMemory f(0x0022F000, 0x00240000);
+    constexpr xmem::GuestAddr kN0 = 0x00238000, kN1 = 0x00238010, kN2 = 0x00238020, kN3 = 0x00238030;
+    constexpr xmem::GuestAddr kR = 0x00238100;
+    c::World& world = f.at<c::World>(c::kWorld);
+    for (uint32_t i = 0; i < 4; ++i) world.node_list_last_links[i] = c::kWorld + 0x10 + 4 * i;   // empty lists
+    std::memset(&f.at<uint8_t>(kN0), 0xAA, 0x200);
+
+    CHECK(c::add_node_to_list_0(&world, &f.at<c::Node>(kN0)) == kN0 + 4);
+    CHECK(c::add_node_to_list_1(&world, &f.at<c::Node>(kN1)) == kN1 + 4);
+    CHECK(c::add_node_to_list_2(&world, &f.at<c::Node>(kN2)) == kN2 + 4);
+    CHECK(c::add_node_to_list_2(&world, &f.at<c::Node>(kN3)) == kN3 + 4);
+    CHECK(f.dword(c::kWorld + 0x10) == kN0);
+    CHECK(f.dword(c::kWorld + 0x14) == kN1);
+    CHECK(f.dword(c::kWorld + 0x18) == kN2);
+    CHECK(f.dword(kN2 + 4) == kN3);                       // the second node of list 2 follows the first
+    CHECK(f.dword(kN3 + 4) == 0u);
+    CHECK(world.node_list_last_links[0] == kN0 + 4);
+    CHECK(world.node_list_last_links[2] == kN3 + 4);
+    CHECK(f.dword(kN0) == 0xAAAAAAAAu);                   // +0 is not written
+
+    CHECK(c::add_record_to_list_3(&world, &f.at<c::Record>(kR), 0x12345678u) == kR + 0x40);
+    CHECK(f.dword(c::kWorld + 0x1C) == kR);
+    CHECK(f.dword(kR + 4) == 0x12345678u);
+    for (uint32_t off = 0x20; off <= 0x40; off += 4) CHECK(f.dword(kR + off) == 0u);
+    CHECK(f.dword(kR) == 0xAAAAAAAAu);                    // +0, +0x08..+0x1F and +0x44 are not written
+    CHECK(f.dword(kR + 0x08) == 0xAAAAAAAAu);
+    CHECK(f.dword(kR + 0x1C) == 0xAAAAAAAAu);
+    CHECK(f.dword(kR + 0x44) == 0xAAAAAAAAu);
+    CHECK(world.node_list_last_links[3] == kR + 0x40);
 }
 
 TEST_CASE("collision: free_block frees the block through the CRT's free") {

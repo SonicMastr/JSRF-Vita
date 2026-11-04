@@ -44,6 +44,16 @@ void sort_node_appended(const FootprintCall& call, Footprint& out);
 // 0x000162A0 (ECX: the world; stack: the entry): the world, the entry, and the dword its first list's last_link
 // points at.
 void collision_entry_added(const FootprintCall& call, Footprint& out);
+// The other six appends (ECX: the world; stack: the item): the world, the item's bytes the append writes, and the
+// dword the list's last link points at. 0x00016200/0x00016220/0x00016240: the node's next link (+4, 4 bytes);
+// 0x00016260: its value and block (+0x04..+0x44, one region); 0x000162E0/0x00016320: the whole entry, as
+// collision_entry_added.
+void collision_node_added_0(const FootprintCall& call, Footprint& out);
+void collision_node_added_1(const FootprintCall& call, Footprint& out);
+void collision_node_added_2(const FootprintCall& call, Footprint& out);
+void collision_record_added(const FootprintCall& call, Footprint& out);
+void collision_entry_added_5(const FootprintCall& call, Footprint& out);
+void collision_entry_added_6(const FootprintCall& call, Footprint& out);
 // 0x0001B3A0 (stack: the point set): the set's box and buffer index (+0x00-+0x1B) and the buffer the flipped index
 // selects (count x 12 bytes). Nothing for a null set.
 void collision_point_set_moved(const FootprintCall& call, Footprint& out);
