@@ -202,6 +202,10 @@ struct Options {
     // that impersonates the game thread while the game thread waits, so every output is off's; overlap runs it on a
     // draw thread of its own while the game thread goes on to the next update (normal mode only).
     DrawThread draw_thread = DrawThread::Off;
+    // --split-updates on|off (spec M25-D3, jsrf-native only; jsrf.exe refuses it, host/main.cpp): a run of update tasks
+    // of a split class (host_native/runtime/split_updates.h) runs its second half on a worker beside the game thread,
+    // merged so guest memory is the serial run's. In deterministic mode both halves run on the game thread, in order.
+    bool split_updates = false;
     // --overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (spec M19-D6, jsrf-native only, needs
     // --draw-thread serial or overlap and a build with JSRF_RECOMP_TRACK_LOADS): the guest pages the draw and the update
     // beside it share, written to <file> (game data: keep it outside the repository). Frames 1171-1441 by default.

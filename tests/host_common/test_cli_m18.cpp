@@ -636,3 +636,26 @@ TEST_CASE("M24-D0: --d3d-change-census takes one inclusive frame range on both h
         CHECK(err == "--d3d-change-census needs one inclusive frame range, such as 1171-1441");
     }
 }
+
+TEST_CASE("M25-D3: --split-updates takes on or off (off by default), with --deterministic too, not with the overlap") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE(o);
+    CHECK_FALSE(o->split_updates);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "on"}, false, err);
+    REQUIRE(o);
+    CHECK(o->split_updates);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "off"}, false, err);
+    REQUIRE(o);
+    CHECK_FALSE(o->split_updates);
+    // Spec M25-D4: deterministic mode runs both halves on the game thread, in order, so the split is exact there.
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--split-updates", "on"}, false, err);
+    REQUIRE(o);
+    CHECK(o->split_updates);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "yes"}, false, err));
+    CHECK(err == "--split-updates needs on or off");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--split-updates"}, false, err));
+    CHECK(err == "--split-updates needs on or off");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "on", "--draw-thread", "overlap"}, true, err));
+    CHECK(err == "--split-updates on cannot be combined with --draw-thread overlap");
+}

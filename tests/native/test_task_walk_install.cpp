@@ -305,6 +305,7 @@ struct ReferenceCalls {
         game::recomp::call_indirect(c, load32(cell));
     }
     static void deleting(Cpu&) {}
+    static bool split(Cpu&) { return false; }
 };
 
 // Guest memory for a walk: the matrix stack, the task manager and its pointer, 0.0f at 0x001C43D0, and tasks (0x100

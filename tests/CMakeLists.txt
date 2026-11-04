@@ -181,6 +181,7 @@ target_sources(jsrf_tests PRIVATE native/test_draw_thread.cpp native/test_scratc
 target_sources(jsrf_tests PRIVATE native/test_page_census.cpp)   # spec M19-D6: the overlap page census
 target_sources(jsrf_tests PRIVATE native/test_attachment_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_task_walk.cpp native/test_task_walk_install.cpp)
+target_sources(jsrf_tests PRIVATE native/test_split_updates.cpp)   # spec M25-D3, D4
 target_sources(jsrf_tests PRIVATE native/test_billboard_group.cpp native/test_billboard_group_install.cpp)
 target_link_libraries(jsrf_tests PRIVATE native_runtime recomp_fixtures)
 
@@ -418,6 +419,11 @@ if(JSRF_BUILD_HOST)
   # new_game.txt, frame for frame. A warm-up boot and two deterministic runs of 60 virtual seconds: 125 + 2 x 275.
   add_test(NAME integration_draw_thread COMMAND jsrf_integration_tests "--test-case=draw thread:*")
   set_tests_properties(integration_draw_thread PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
+  # Spec M25-D4: jsrf-native with --split-updates on against its own run with it off, on fast_route213.txt (the heavy
+  # scene's runs of the split class), frame for frame. A warm-up boot and two deterministic runs of 60 virtual seconds:
+  # 125 + 2 x 275.
+  add_test(NAME integration_split_updates COMMAND jsrf_integration_tests "--test-case=split updates:*")
+  set_tests_properties(integration_split_updates PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

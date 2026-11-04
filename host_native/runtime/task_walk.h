@@ -48,7 +48,9 @@
 //                                     it: x86 CALL reads its operand before the push, as the generated macro does
 //                                     since M18 T5.3 (a cell that aliases the return slot reads its old dword);
 //   Calls::deleting(c)                a late walk is about to delete a killed task (spec M19-D4): host work only,
-//                                     no guest-visible change.
+//                                     no guest-visible change;
+//   Calls::split(c)                   the update walk is about to update a task (spec M25-D3): true when it ran a split
+//                                     run of siblings from there (split_updates.h), false (nothing done) otherwise.
 #include <game/recomp/cpu.h>
 #include <game/recomp/ops.h>
 
@@ -317,6 +319,22 @@ void draw_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
     c.esp += 4 + 0x1C;
 }
 
+// 0x00011070's update of one task that is not killed (ESI the task, EAX its flags): 11077..11091. Spec M25's split runs
+// it for each task of a split run's halves (split_updates.h), on whichever thread runs the half.
+template <class Calls>
+JSRF_TASK_WALK_INLINE void update_task(game::recomp::Cpu& c) {
+    const game::recomp::DirectMemory mem;
+    Calls::template direct<0x001BA8A0, 0x00011083>(c);   // matrix::load_identity
+    // 11083..11087: MOV EAX,[ESI]; MOV ECX,ESI; CALL [EAX+4]: the update method.
+    c.eax = mem.load32(c.esi);
+    c.ecx = c.esi;
+    Calls::indirect(c, 0x0001108A, c.eax + 4);
+    // 1108A..11091: MOV ECX,[ESI+0x28]; TEST ECX,ECX; JE 11096; CALL 0x00011070: the children, read after the method,
+    // through this function's own slot.
+    c.ecx = mem.load32(c.esi + 0x28);
+    if (c.ecx != 0) Calls::template slot<kUpdateWalk, 0x00011096>(c);
+}
+
 // 0x00011070. ECX: the first task of a sibling list.
 template <class Calls>
 void update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
@@ -334,15 +352,10 @@ void update_walk(game::recomp::Cpu& JSRF_RC_RESTRICT c) {
             // skipped. EAX keeps the flags.
             c.eax = mem.load32(c.esi + 4);
             if ((c.eax & 0x80000000u) != 0) continue;
-            Calls::template direct<0x001BA8A0, 0x00011083>(c);   // matrix::load_identity
-            // 11083..11087: MOV EAX,[ESI]; MOV ECX,ESI; CALL [EAX+4]: the update method.
-            c.eax = mem.load32(c.esi);
-            c.ecx = c.esi;
-            Calls::indirect(c, 0x0001108A, c.eax + 4);
-            // 1108A..11091: MOV ECX,[ESI+0x28]; TEST ECX,ECX; JE 11096; CALL 0x00011070: the children, read after
-            // the method, through this function's own slot.
-            c.ecx = mem.load32(c.esi + 0x28);
-            if (c.ecx != 0) Calls::template slot<kUpdateWalk, 0x00011096>(c);
+            // Spec M25-D3: a run of siblings starting here may be split over two cores. Calls::split then leaves the
+            // Cpu as this loop leaves it after the run's last task (ESI that task), whose next sibling it reads next.
+            if (Calls::split(c)) continue;
+            update_task<Calls>(c);
         } while ((c.esi = mem.load32(c.esi + 0x30)) != 0);   // 11096..1109B: the next sibling
     }
     // 1109D..1109E: POP ESI; RET.

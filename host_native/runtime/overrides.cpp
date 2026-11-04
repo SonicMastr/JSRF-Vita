@@ -1,6 +1,7 @@
 #include "overrides.h"
 
 #include <game/recomp/runtime.h>
+#include <xmem/thread_tag.h>
 
 #include <array>
 #include <cstdio>
@@ -9,6 +10,8 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+
+#include "split/split.h"
 
 namespace native {
 namespace {
@@ -113,6 +116,14 @@ bool install(uint32_t address, Override o, game::recomp::Function specialized = 
 }  // namespace
 
 void run_adapter(Cpu& c, xkrnl::NativeEntry entry) {
+    // Spec M25-D3: the split worker runs no host replacement (a kernel import, an XDK function: D3D, DSOUND, XAPI): it has
+    // no Xbox identity, and the call's order with the game thread's would not be the serial run's.
+    if (xmem::thread_tag() == xmem::kSplitWorkerTag) {
+        char what[96];
+        std::snprintf(what, sizeof what, "a kernel or XDK function called from 0x%08X",
+                      unsigned(game::recomp::load32(c.esp)));
+        game::split::unsupported(what);
+    }
     // The guest stack as the hybrid host's guest->host switch leaves it (libs/xkrnl/src/x86/stack_switch.cpp,
     // xkrnl_guest_entry_common), so the two hosts' runs hash alike (spec M14-D10): the game reads stack it never wrote
     // (MSVC's `push ecx` reserves a local; 0x0006EA90 copies a part-filled stack buffer into the heap), and what it

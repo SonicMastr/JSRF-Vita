@@ -60,6 +60,10 @@ uint32_t g_adopt_parent = 0, g_adopt_child = 0;  // the +4 method of g_adopt_par
 uint32_t g_relink_task = 0, g_relink_next = 0;    // the draw method of g_relink_task makes g_relink_next its run_next
 std::vector<uint32_t> g_deleted;
 int g_deleting = 0;   // Calls::deleting, spec M19-D4's join point
+// Calls::split (spec M25-D3): at g_split_from it takes the run to g_split_to, leaving ESI there and EAX kSplitEax.
+uint32_t g_split_from = 0, g_split_to = 0;
+std::vector<uint32_t> g_split_offers;   // the tasks Calls::split was offered
+constexpr uint32_t kSplitEax = 0x5D117E57;
 
 struct FakeCalls;
 void walk_update(Cpu& c);
@@ -125,6 +129,13 @@ struct FakeCalls {
         }
     }
     static void deleting(Cpu&) { ++g_deleting; }
+    static bool split(Cpu& c) {
+        g_split_offers.push_back(c.esi);
+        if (c.esi != g_split_from) return false;
+        c.esi = g_split_to;
+        c.eax = kSplitEax;
+        return true;
+    }
 };
 void walk_draw(Cpu& c) { native::task_walk::draw_walk<FakeCalls>(c); }
 void walk_update(Cpu& c) { native::task_walk::update_walk<FakeCalls>(c); }
@@ -143,6 +154,8 @@ struct Memory {
         g_relink_task = g_relink_next = 0;
         g_deleted.clear();
         g_deleting = 0;
+        g_split_from = g_split_to = 0;
+        g_split_offers.clear();
         store32(kManagerPointer, kManager);
         store32(kZero, 0);
         store32(kEntryEsp, kCallerReturn);
@@ -473,6 +486,29 @@ TEST_CASE("task update walk: depth first, killed tasks and their children skippe
     visit(c2, 1);
     visit(r3, 0);
     CHECK(at == g_events.size());
+}
+
+TEST_CASE("M25-D3: the update walk offers each task it would update to the split, and goes on after a split run") {
+    Memory m;
+    const uint32_t r1 = Memory::add_task(1, 0);
+    const uint32_t r2 = Memory::add_task(2, 0x80000000u);   // killed: never offered
+    const uint32_t r3 = Memory::add_task(3, 0);
+    const uint32_t r4 = Memory::add_task(4, 0);
+    const uint32_t r5 = Memory::add_task(5, 0);
+    const uint32_t r6 = Memory::add_task(6, 0);
+    Memory::link(0x30, {r1, r2, r3, r4, r5, r6});
+    g_split_from = r3;   // the split takes r3 to r5
+    g_split_to = r5;
+    Cpu c = Memory::entry(r1);
+    const Cpu before = c;
+    walk_update(c);
+    check_saved(c, before, 0);
+    CHECK(g_split_offers == std::vector<uint32_t>{r1, r3, r6});
+    // r1 and r6 are updated by the walk; r3-r5 are the split's, and the walk read r5's next sibling after it.
+    REQUIRE(g_events.size() == 4);
+    CHECK(g_events[0].esi == r1);
+    CHECK(g_events[2].esi == r6);
+    CHECK(g_events[3].target == method(6, 4));
 }
 
 TEST_CASE("task update walk: a null list saves and restores ESI only") {

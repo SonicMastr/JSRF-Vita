@@ -3,12 +3,16 @@
 #include <game/guest.h>
 #include <game/recomp/cpu.h>
 
+#include <xmem/thread_tag.h>
+
 #include <atomic>
+#include <cstdio>
 #include <unordered_map>
 
 #include "game_overrides.h"
 #include "guest_calls.h"
 #include "overrides.h"
+#include "split/split.h"
 
 namespace native {
 namespace {
@@ -100,6 +104,12 @@ const Entry* direct_entry(const game::guest::Call& k) {
 
 game::guest::Returned run_direct(const void* context, const game::guest::Call& k) {
     const Entry* e = static_cast<const Entry*>(context);
+    // Spec M25-D3: as run_adapter, the split worker runs no XDK replacement.
+    if (e->row.host_library && xmem::thread_tag() == xmem::kSplitWorkerTag) {
+        char what[64];
+        std::snprintf(what, sizeof what, "the XDK function at 0x%08X", unsigned(e->row.address));
+        game::split::unsupported(what);
+    }
     xkrnl::GuestFrame f;
     e->row.direct(k.ecx, k.edx, k.args, f);
     bump(g_direct);

@@ -176,6 +176,16 @@ Cpu& thread_cpu() {
     return t_state.cpu;
 }
 
+Cpu& adopt_thread_cpu(uint32_t esp, uint32_t fs_base, uint32_t tib_base) {
+    prepare_float_environment();
+    t_state.cpu = Cpu{};
+    t_state.cpu.esp = esp;
+    t_state.cpu.fs_base = fs_base;
+    t_state.cpu.tib_base = tib_base;
+    t_state.ready = true;
+    return t_state.cpu;
+}
+
 #if defined(__vita__) && defined(__arm__)
 namespace {
 // (TPIDRURO, Cpu address) pairs packed in one 64-bit word each, so a reader never sees half of a pair another thread

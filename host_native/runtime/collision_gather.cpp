@@ -4,6 +4,7 @@
 #include "collision_gather.h"
 
 #include <game/recomp/ops.h>
+#include <xmem/thread_tag.h>
 
 #include <cstring>
 
@@ -507,7 +508,9 @@ void grid(Cpu& c, const Bindings& binding) {
 }  // namespace
 
 bool run(Cpu& c, const Bindings& binding) {
-    if (!qualified(c, binding.guest_bytes)) {
+    // Spec M25-D1: the body reads the matrix stack's cell pointer (0x00264C04) itself, which is the game thread's; on the
+    // split worker the translation runs instead, whose matrix calls reach the worker's own stack (matrix::stack_global).
+    if (!qualified(c, binding.guest_bytes) || xmem::thread_tag() == xmem::kSplitWorkerTag) {
         binding.original(c);
         return false;
     }

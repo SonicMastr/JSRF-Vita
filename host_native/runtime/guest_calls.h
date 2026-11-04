@@ -45,6 +45,10 @@ void clear_externals();
 // The calling thread's registers, created on its first use (see above). Stops the process on a thread that has no
 // guest stack: one the kernel did not create or adopt.
 game::recomp::Cpu& thread_cpu();
+// Spec M25-D3: makes the calling host thread, which the kernel neither created nor adopted, one that runs guest code:
+// thread_cpu() (and thread_cpu_fast()) become a Cpu with ESP `esp` and the fs: bases given, and the thread's
+// floating-point environment is prepared (M15-D13). The thread must never enter the kernel: it has no Xbox identity.
+game::recomp::Cpu& adopt_thread_cpu(uint32_t esp, uint32_t fs_base, uint32_t tib_base);
 // thread_cpu() without the C++ thread_local on the PS Vita, where every thread_local access goes through emulated TLS
 // (__emutls_get_address and pthreads: about 3 us, measured as 1 ms a frame on the title's game thread, 2026-10-21): a
 // small table keyed by the thread's TPIDRURO register, which the system keeps per thread. Elsewhere thread_cpu().

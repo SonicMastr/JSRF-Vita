@@ -1,4 +1,6 @@
 #pragma once
+#include <game/recomp/cpu.h>
+
 #include <cstdint>
 #include <string>
 
@@ -28,6 +30,13 @@ struct TaskWalks {
 // three). A second call with a body installed reports it installed. The selected rows and the null write hook must
 // stay as they are until clear_overrides, which puts the translations back.
 bool install_task_walks(TaskWalks& installed, std::string& error);
+
+// Spec M25-D3: the installed update walk's update of one task (task_walk::update_task over this file's call policy),
+// which split_updates.h runs for each task of a split run's halves. ESI the task, EAX its flags (not killed).
+void update_one_task(game::recomp::Cpu& c);
+// Spec M25-D3: whether the update walk offers each sibling to split_update_run (split_updates.h). Off by default; set
+// before guest threads start.
+void set_split_updates(bool on);
 
 // Spec M19-D4: a host function the late walks call before they delete a killed task (the join with an overlapped draw
 // job). Null (the default) calls nothing. Set before guest threads start.

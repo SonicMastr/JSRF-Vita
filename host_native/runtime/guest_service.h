@@ -25,6 +25,7 @@ struct GuestServiceRow {
     xkrnl::WordInvoker direct = nullptr;
     xkrnl::CallConv convention = xkrnl::CallConv::None;
     uint32_t stack_bytes = 0;   // the row's stack argument bytes (its call shape)
+    bool host_library = false;  // an XDK replacement (not a decompiled game row): the split worker may not run it
 };
 
 // Installs game::guest's service with `rows` as the registry (replacing an earlier one).

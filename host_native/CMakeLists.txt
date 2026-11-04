@@ -19,6 +19,7 @@ set_source_files_properties(runtime/collision_gather.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Os>")
 target_sources(native_runtime PRIVATE runtime/attachment_install.cpp)
 target_sources(native_runtime PRIVATE runtime/task_walk_install.cpp)
+target_sources(native_runtime PRIVATE runtime/split_updates.cpp)   # spec M25: --split-updates
 target_sources(native_runtime PRIVATE runtime/billboard_group_install.cpp)
 # The bridges between translated code and host functions: the compile-time game-row bridges (runtime/typed_game_row.h,
 # spec M18-D7 T5.1), one for each decompiled row, instantiated in game_overrides.cpp and in every hot path that

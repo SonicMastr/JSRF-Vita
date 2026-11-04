@@ -75,7 +75,8 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
         switch (role) {
             case ThreadRole::Game:
             case ThreadRole::Guest:
-            case ThreadRole::Draw: return make(sdl_vita_priority(level), 0, level);
+            case ThreadRole::Draw:
+            case ThreadRole::Split: return make(sdl_vita_priority(level), 0, level);
             case ThreadRole::Render: return make(160, 0, XPLAT_PRIORITY_NORMAL);
             case ThreadRole::Dpc: return make(112, 0, XPLAT_PRIORITY_HIGH);
             case ThreadRole::Tick: return make(160, 0, XPLAT_PRIORITY_NORMAL);
@@ -109,6 +110,12 @@ xplat_placement placement_of(ThreadRole role, ThreadLayout layout, int game_cpu,
             // run (draw thread at 120 sharing CPU2 with the DPC thread at 112) lost 5.5 ms a frame to the DPC thread's
             // preemptions and left core 2 at 97%. Only libgxm's display queue (64, 0.3 ms) is above it now.
             return make(96, cpu_mask(2), XPLAT_PRIORITY_NORMAL);
+        case ThreadRole::Split:
+            // Spec M25-D3: the split worker runs the second half of an update run while the game thread runs the first,
+            // on CPU2, idle about 40 ms a frame on the title (s77). With CPU3 the timer/DPC thread is not there, so it
+            // takes the game thread's class (96); without CPU3 it stays below the DPC thread (112), whose vblank
+            // callback and mix clock must not wait for a half.
+            return make(cpu3 ? 96 : 120, cpu_mask(2), XPLAT_PRIORITY_NORMAL);
         case ThreadRole::Guest: {
             // The common queue: TIME_CRITICAL 129, HIGH 140, NORMAL 160, LOW 180 (LOW was 191, the recorder's).
             const int priority = level == XPLAT_PRIORITY_TIME_CRITICAL ? 129

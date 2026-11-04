@@ -244,3 +244,49 @@ TEST_CASE("draw thread: jsrf-native with --draw-thread serial matches the hybrid
     }
     compare_hosts(xbe, native, L"", "draw_thread_serial", L" --draw-thread serial");
 }
+
+TEST_CASE("split updates: jsrf-native with --split-updates on leaves the hash log it leaves off (M25-D4)") {
+    // Spec M25-D4: deterministic mode runs the split's second half after its first, on the game thread, with the
+    // worker's tag, registers and guest stack, private state, staged appends and the merge: everything but the second
+    // core. The route is fast_route213.txt, whose heavy scene (frames 1171-1441) has the split class's runs; the run must
+    // split some and match the run without the split frame for frame.
+    const std::string xbe = xbe_from_env();
+    if (xbe.empty()) {
+        MESSAGE("JSRF_XBE not set; skipping");
+        return;
+    }
+    const fs::path native = native_exe();
+    if (native.empty() || !fs::exists(native)) {
+        MESSAGE("no jsrf-native.exe (set JSRF_NATIVE_EXE, or build an x64 preset with -Xbe); skipping");
+        return;
+    }
+    const std::wstring script =
+        L"--input-script " + quote_path(script_path("fast_route213.txt")) + L" --renderer null";
+    RunOptions o;
+    o.exe = native;
+    o.run_for = kNativeVirtualSeconds;
+    const DeterministicRun off = deterministic_run(xbe, "jsrf_split_off", script, o);
+    bool ok = check_run(off, kModeLine, true);
+    const DeterministicRun on = deterministic_run(
+        xbe, "jsrf_split_on", script + L" --split-updates on --hash-compare " + quote_path(off.hashes), o);
+    ok = check_run(on, kModeLine, true) && ok;
+    CHECK(on.log_text.find("lockstep: diverged") == std::string::npos);
+    std::string err;
+    const std::optional<host::lockstep::HashLog> log = host::lockstep::parse_hash_log(read_all(on.hashes), err);
+    REQUIRE_MESSAGE(log, on.hashes.string(), ": ", err);
+    CHECK_MESSAGE(log->frames.size() >= kCompareFrames, "the split run ends at frame ", log->frames.size());
+    ok = ok && log->frames.size() >= kCompareFrames;
+    // The exit line: "split updates: <runs> runs, <tasks> tasks (<n> on the worker); ...".
+    const size_t at = on.log_text.find("split updates: ", on.log_text.find("split updates: on"));
+    unsigned long long runs = 0;
+    const bool counted =
+        at != std::string::npos && sscanf_s(on.log_text.c_str() + at, "split updates: %llu runs", &runs) == 1;
+    CHECK_MESSAGE(counted, "no split updates line in ", on.log.string());
+    CHECK_MESSAGE(runs > 0, "no run was split: ", on.log.string());
+    if (counted) MESSAGE("split runs: ", runs);
+    ok = ok && runs > 0;
+    if (ok) {
+        std::error_code ec;
+        for (const fs::path& p : {off.log, off.hashes, on.log, on.hashes}) fs::remove(p, ec);
+    }
+}

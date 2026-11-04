@@ -176,3 +176,15 @@ TEST_CASE("M18-D5, the CPU3 amendment: with CPU3 the timer/DPC thread and the re
         CHECK(host::placement_of(ThreadRole::Recorder, ThreadLayout::Default, g, 0, false, true).vita_cpu_mask == 0);
     }
 }
+
+TEST_CASE("M25-D3: the split worker is pinned to CPU2: at 96 with CPU3 in use, below the DPC thread's 112 without it") {
+    for (const int g : {0, 1}) {
+        INFO("game cpu " << g);
+        const xplat_placement with_cpu3 = host::placement_of(ThreadRole::Split, ThreadLayout::M18, g, 0, false, true);
+        CHECK(with_cpu3.vita_priority == 96);
+        CHECK(with_cpu3.vita_cpu_mask == kCpu2);
+        check(ThreadRole::Split, ThreadLayout::M18, g, 0, {120, kCpu2, XPLAT_PRIORITY_NORMAL});
+        // The default layout (every desktop) places nothing: the guests' NORMAL as xplat maps it.
+        check(ThreadRole::Split, ThreadLayout::Default, g, 0, {160, 0, XPLAT_PRIORITY_NORMAL});
+    }
+}

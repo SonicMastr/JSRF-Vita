@@ -21,6 +21,7 @@
 #include <object_snapshot.h>
 #include <pose_snapshot.h>
 #include <draw_thread.h>
+#include <split_updates.h>
 #include <overrides.h>
 #include <scratch_lock.h>
 #include <rhi/rhi.h>
@@ -149,6 +150,16 @@ bool matrix_rows_selected() {
         if (g_draw_thread_on)
             log::write(log::Level::Info, "draw thread: serial, %llu jobs",
                        static_cast<unsigned long long>(native::draw_jobs()));
+        if (native::split_updates_on()) {
+            // Spec M25-D3: how often the native update walk split a run, and how long the game thread waited.
+            const native::SplitCounts s = native::split_counts();
+            log::write(log::Level::Info,
+                       "split updates: %llu runs, %llu tasks (%llu on the worker); %llu short runs and %llu refused "
+                       "ran serially; the game thread waited %.1f ms",
+                       static_cast<unsigned long long>(s.runs), static_cast<unsigned long long>(s.tasks),
+                       static_cast<unsigned long long>(s.worker_tasks), static_cast<unsigned long long>(s.short_runs),
+                       static_cast<unsigned long long>(s.refused), double(s.waited_ns) / 1e6);
+        }
         if (g_overlap_on) {
             const native::OverlapCounts c = native::overlap_counts();
             const auto joins = [&c](native::JoinReason r) { return static_cast<unsigned long long>(c.joins[size_t(r)]); };
@@ -390,7 +401,7 @@ bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<
             // Spec M20-D3: decompiled code's calls of it run it from dwords, while its slot holds this adapter.
             direct.push_back(native::GuestServiceRow{x.address, game::recomp::find_function(x.address),
                                                      row->second.direct, row->second.conv,
-                                                     row->second.shape.stack_bytes});
+                                                     row->second.shape.stack_bytes, true});
         } else if (outcome == patch::XdkOutcome::Trapped) {
             // A function nothing translated reaches has no entry to override; nothing can call it either.
             native::override_with_trap(x.address, x.name.c_str());
@@ -838,6 +849,35 @@ int boot(const Options& o) {
                        "native task late walks: %d of 0x00011DA0, 0x00011E40, 0x00011EE0, 0x00011F80",
                        task_walks.late_update_others);
         }
+    }
+    if (o.split_updates) {
+        // Spec M25-D3: the update walk's runs of split classes over the game thread and a worker. The worker's state is
+        // the decompiled rows' (game/src/split/split.h): the matrix stack, the math library's result dwords, the
+        // collision world's appends; a translated one would reach the game thread's. Its guest block lies in the image
+        // area after the XBE, which no allocation hands out, so the guest layout is the one a run without it has.
+        if (!task_walks.update) return fail("--split-updates on needs the native update walk (" + cert + ")");
+        for (const native::GameOverride& row : native::game_overrides()) {
+            const bool needed = std::strncmp(row.name, "matrix::", 8) == 0 || std::strncmp(row.name, "math::", 6) == 0 ||
+                                std::strncmp(row.name, "collision::add_", 15) == 0;
+            if (needed && !native::game_row_matches(row.address, row.entry, row.shape))
+                return fail(std::string("--split-updates on needs the decompiled row ") + row.name +
+                            ": the split worker's private state is the decompiled rows' (" + cert + ")");
+        }
+        const uint32_t block = native::split_block_address(img.base + img.size_of_image, native::kImageEnd);
+        if (block == 0 || !memory.commit_image(block, native::kSplitBlockBytes))
+            return fail("--split-updates on: no room for the worker's guest block after the XBE image");
+        native::SplitConfig split;
+        split.block = block;
+        split.deterministic = o.deterministic;
+        split.host_stack_bytes = kernel_config.host_thread_stack_bytes;
+        split.placement = placement_of(ThreadRole::Split, o.thread_layout, o.game_cpu, 0, false, o.cpu3_in_use);
+        if (!native::start_split_updates(split, &native::update_one_task, err)) return fail(err);
+        native::set_split_updates(true);
+        log::write(log::Level::Info, "split updates: on, %u class(es), runs of %u to %u tasks; %s; the worker's block at 0x%08X",
+                   unsigned(std::size(native::kSplitClasses)), unsigned(native::kSplitMinimumRun),
+                   unsigned(native::kSplitMaximumRun),
+                   o.deterministic ? "both halves on the game thread (deterministic mode)" : "the second half on a worker",
+                   unsigned(block));
     }
     bool billboard_group_on = false;
     if (!native::install_billboard_group(billboard_group_on, err)) return fail(err + " (" + cert + ")");

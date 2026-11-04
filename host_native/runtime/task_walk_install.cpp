@@ -2,6 +2,7 @@
 #include "object_snapshot.h"
 
 #include "overrides.h"
+#include "split_updates.h"
 #include "task_walk.h"
 #include "typed_game_row.h"
 
@@ -61,6 +62,7 @@ game::recomp::Function* g_update_slot = nullptr;
 game::recomp::Function* g_late_slots[kLateWalkCount] = {};
 game::recomp::Function* g_delete_children_slot = nullptr;
 TaskDeleteHook g_delete_hook = nullptr;
+bool g_split = false;   // spec M25-D3: --split-updates on
 DrawGateHook g_gate_hook = nullptr;
 DrawPassStartHook g_pass_start_hook = nullptr;
 // The H class's draw method, whose pass is noted for the census (the update and late update methods of the classes that read what their draw
@@ -122,6 +124,10 @@ struct Calls {
     // Spec M19-D4: the join before a late walk deletes a task, when the draw thread may be running.
     static void deleting(Cpu&) {
         if (g_delete_hook) g_delete_hook();
+    }
+    // Spec M25-D3: a split run of siblings from ESI, when the split is on.
+    static bool split(Cpu& c) {
+        return g_split && split_update_run(c);
     }
 };
 
@@ -228,6 +234,14 @@ bool install_task_walks(TaskWalks& installed, std::string& error) {
         }
     }
     return true;
+}
+
+void update_one_task(Cpu& c) {
+    task_walk::update_task<Calls>(c);
+}
+
+void set_split_updates(bool on) {
+    g_split = on;
 }
 
 void set_task_delete_hook(TaskDeleteHook hook) {

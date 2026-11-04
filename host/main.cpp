@@ -38,6 +38,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "jsrf: --draw-thread is jsrf-native's (spec M19: it moves the draw phase of the translation)\n");
         return 2;
     }
+    if (opts->split_updates) {
+        std::fprintf(stderr, "jsrf: --split-updates is jsrf-native's (spec M25: it splits the native update walk)\n");
+        return 2;
+    }
     if (!opts->replay_dir.empty()) {
         std::fprintf(stderr, "jsrf: --replay-dir is jsrf-native's (it replays recorded frames without loading the game)\n");
         return 2;
