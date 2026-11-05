@@ -411,8 +411,21 @@ inline void crt_ftol(double st0, uint32_t esp, uint32_t ret, uint32_t ebp, uint1
 // The direction flag picks the step; the count is ECX, which ends at 0. Overlapping copies move one element at a
 // time, as the original does, so a forward copy onto itself (rep movsd with EDI = ESI + 4: a fill) behaves alike.
 
+// Spec M26-D6: the part of a string store's destination inside the D3D shadow region goes to the shadow-store hook,
+// after the stores, whatever function ran it. `first` is EDI before the instruction, `count` its ECX.
 template <int Size>
-inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
+inline void report_string_store(uint32_t first, uint32_t count, uint32_t direction) {
+    if (!g_shadow_store_hook || count == 0) return;
+    const uint64_t bytes = uint64_t(count) * Size;
+    // Backward, the elements go from `first` down: the lowest is count - 1 elements below it.
+    const uint64_t low = direction ? uint64_t(first) + Size - bytes : uint64_t(first);
+    const uint64_t begin = low > kShadowRegionBegin ? low : kShadowRegionBegin;
+    const uint64_t end = low + bytes < kShadowRegionEnd ? low + bytes : kShadowRegionEnd;
+    if (begin < end) g_shadow_store_hook(uint32_t(begin), uint32_t(end - begin));
+}
+
+template <int Size>
+inline void rep_movs_elements(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
     const int32_t step = direction ? -Size : Size;
     const uint32_t count = ecx;
     if (count != 0 && step > 0 && (edi + count * Size <= esi || esi + count * Size <= edi)) {
@@ -437,7 +450,14 @@ inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direc
 }
 
 template <int Size>
-inline void rep_stos(uint32_t eax, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
+inline void rep_movs(uint32_t& esi, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
+    const uint32_t first = edi, count = ecx;
+    rep_movs_elements<Size>(esi, edi, ecx, direction);
+    report_string_store<Size>(first, count, direction);
+}
+
+template <int Size>
+inline void rep_stos_elements(uint32_t eax, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
     // M13-D3/D11: a forward repeated-byte fill has the same bytes as memset.
     // Keep tracked writes on the element loop: callbacks observe old bytes
     // and may change the guest base or disable tracking between elements.
@@ -461,6 +481,13 @@ inline void rep_stos(uint32_t eax, uint32_t& edi, uint32_t& ecx, uint32_t direct
         std::memcpy(host(edi), &eax, Size);
         edi += uint32_t(step);
     }
+}
+
+template <int Size>
+inline void rep_stos(uint32_t eax, uint32_t& edi, uint32_t& ecx, uint32_t direction) {
+    const uint32_t first = edi, count = ecx;
+    rep_stos_elements<Size>(eax, edi, ecx, direction);
+    report_string_store<Size>(first, count, direction);
 }
 
 }  // namespace game::recomp

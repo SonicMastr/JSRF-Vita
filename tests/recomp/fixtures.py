@@ -300,4 +300,18 @@ FIXTURES = [
     {"name": "call_below_stack", "address": 0x00013C00,
      "code": "C74424FC40380100 FF5424FC C3",
      "asm": ["mov dword ptr [esp - 4], 0x13840", "call dword ptr [esp - 4]", "ret"]},
+    # --- the D3D shadow region (spec M26-D6) ---
+    # cdecl void(uint32_t v): stores v into the region by its address (the dirty flags 0x0019DED8), through a register
+    # loaded with an address in it (0x001564B0's sampler pointer, 0x0019DF20, plus 4), and its low byte into the
+    # region's last byte; then v outside the region. The function names the region, so its stores report to the
+    # shadow-store hook: the three inside, not the fourth.
+    {"name": "shadow_stores", "address": 0x00013D00,
+     "code": "8B442404 A3D8DE1900 BE20DF1900 894604 A23FE31900 A300000300 C3",
+     "asm": ["mov eax, dword ptr [esp + 4]", "mov dword ptr [0x19ded8], eax", "mov esi, 0x19df20",
+             "mov dword ptr [esi + 4], eax", "mov byte ptr [0x19e33f], al", "mov dword ptr [0x30000], eax", "ret"]},
+    # void(): REP STOSD of eight zero dwords from 0x0019E330, across the region's end at 0x0019E340: the hook hears of
+    # the 16 bytes inside it.
+    {"name": "shadow_fill", "address": 0x00013D40,
+     "code": "BF30E31900 B908000000 33C0 F3AB C3",
+     "asm": ["mov edi, 0x19e330", "mov ecx, 8", "xor eax, eax", "rep stosd dword ptr es:[edi], eax", "ret"]},
 ]

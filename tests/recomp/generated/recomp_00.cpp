@@ -2800,4 +2800,75 @@ void f_00013C00(Cpu& JSRF_RC_RESTRICT c) {
         }
 }
 
+void f_00013D00(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const ShadowMemory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013D00:
+        // 00013D00: mov eax, dword ptr [esp + 4]
+        {
+            eax = mem.load32(uint32_t(esp + 0x00000004u));
+        }
+        // 00013D04: mov dword ptr [0x19ded8], eax
+        {
+            mem.store32(0x0019DED8u, eax);
+        }
+        // 00013D09: mov esi, 0x19df20
+        {
+            esi = 0x0019DF20u;
+        }
+        // 00013D0E: mov dword ptr [esi + 4], eax
+        {
+            mem.store32(uint32_t(esi + 0x00000004u), eax);
+        }
+        // 00013D11: mov byte ptr [0x19e33f], al
+        {
+            mem.store8(0x0019E33Fu, uint8_t(uint32_t(uint8_t(eax))));
+        }
+        // 00013D16: mov dword ptr [0x30000], eax
+        {
+            mem.store32(0x00030000u, eax);
+        }
+        // 00013D1B: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
+void f_00013D40(Cpu& JSRF_RC_RESTRICT c) {
+    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;
+    const ShadowMemory mem;
+    uint16_t fsw = c.x87_status;
+    L_00013D40:
+        // 00013D40: mov edi, 0x19e330
+        {
+            edi = 0x0019E330u;
+        }
+        // 00013D45: mov ecx, 8
+        {
+            ecx = 0x00000008u;
+        }
+        // 00013D4A: xor eax, eax
+        {
+            const uint32_t a1 = eax;
+            const uint32_t b2 = eax;
+            const uint32_t r3 = a1 ^ b2;
+            eax = r3;
+        }
+        // 00013D4C: rep stosd dword ptr es:[edi], eax
+        {
+            rep_stos<4>(eax, edi, ecx, c.direction);
+        }
+        // 00013D4E: ret
+        {
+            c.returns_float = 0u;
+            esp += 4u;
+            c.eax = eax; c.ecx = ecx; c.edx = edx; c.ebx = ebx; c.esp = esp; c.ebp = ebp; c.esi = esi; c.edi = edi;
+            return;
+        }
+}
+
 }  // namespace game::recomp::fixtures

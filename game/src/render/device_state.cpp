@@ -3,6 +3,7 @@
 // 0x00150170-0x001501E0 and 0x001542A0-0x00154355.
 #include "game/global.h"
 #include "game/guest.h"
+#include "game/recomp/cpu.h"
 #include "render/render.h"
 
 namespace game::render {
@@ -11,6 +12,13 @@ namespace {
 
 constexpr xmem::GuestAddr kSetTexture = 0x0018DF10;     // D3DDevice_SetTexture(stage, texture)
 constexpr xmem::GuestAddr kGetTransform = 0x0018CD70;   // D3DDevice_GetTransform(type, out)
+
+// A store into D3D's shadow region, which the D3D front's own core must hear of in program order, as the translation's
+// stores there do (spec M26-D6: game/recomp/cpu.h ShadowAccess).
+void store_shadow(xmem::GuestAddr address, uint32_t value) {
+    global<uint32_t>(address) = value;
+    if (recomp::g_shadow_store_hook) recomp::g_shadow_store_hook(address, 4);
+}
 
 }  // namespace
 
@@ -40,10 +48,10 @@ uint32_t set_stage_addressing(xmem::GuestAddr /*self*/, uint32_t stage, uint32_t
     }
     const xmem::GuestAddr shadow = kSamplerShadows + (stage << 7);
     const uint32_t dirty = global<uint32_t>(kSamplerDirtyMask);
-    global<uint32_t>(shadow) = value;
-    global<uint32_t>(shadow + 4) = value;
-    global<uint32_t>(shadow + 8) = value;
-    global<uint32_t>(kSamplerDirtyMask) = dirty | (1u << (stage & 31));
+    store_shadow(shadow, value);
+    store_shadow(shadow + 4, value);
+    store_shadow(shadow + 8, value);
+    store_shadow(kSamplerDirtyMask, dirty | (1u << (stage & 31)));
     return 0;
 }
 

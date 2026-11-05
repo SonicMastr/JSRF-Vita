@@ -1262,3 +1262,66 @@ TEST_CASE("recomp: a start inside another function's instruction keeps the trans
     CHECK(inner.c.eax == 7u);
     CHECK(inner.popped(0) == 0);
 }
+
+namespace {
+
+// Spec M26-D6: what the shadow-store hook heard, while a test installs it.
+std::vector<std::pair<uint32_t, uint32_t>> g_shadow_stores;
+void note_shadow_store(uint32_t address, uint32_t size) {
+    g_shadow_stores.emplace_back(address, size);
+}
+
+// A call whose guest memory reaches past the D3D shadow region (0x0019DCE0-0x0019E340).
+struct ShadowCall {
+    test_support::GuestMemory memory{kLow, 0x001A0000};
+    rc::Cpu c;
+    explicit ShadowCall(std::initializer_list<uint32_t> args) {
+        c.esp = kStackTop;
+        const uint32_t* first = args.begin();
+        for (size_t i = args.size(); i > 0; --i) push(first[i - 1]);
+        push(kReturn);
+    }
+    void push(uint32_t v) {
+        c.esp -= 4;
+        memory.at<uint32_t>(c.esp) = v;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("recomp: a function that names the shadow region reports each store into it, however its address is formed") {
+    // shadow_stores: [0x0019DED8] = v by its address, [ESI + 4] = v with ESI = 0x0019DF20, the low byte at the region's
+    // last byte 0x0019E33F, then v at 0x00030000, outside the region.
+    ShadowCall call({0x11223344u});
+    g_shadow_stores.clear();
+    rc::g_shadow_store_hook = &note_shadow_store;
+    gen::f_00013D00(call.c);
+    rc::g_shadow_store_hook = nullptr;
+    CHECK(g_shadow_stores == std::vector<std::pair<uint32_t, uint32_t>>{{0x0019DED8u, 4u}, {0x0019DF24u, 4u},
+                                                                         {0x0019E33Fu, 1u}});
+    CHECK(call.memory.at<uint32_t>(0x0019DED8) == 0x11223344u);
+    CHECK(call.memory.at<uint32_t>(0x0019DF24) == 0x11223344u);
+    CHECK(call.memory.at<uint8_t>(0x0019E33F) == 0x44u);
+    CHECK(call.memory.at<uint32_t>(0x00030000) == 0x11223344u);
+
+    // With no hook the stores are only stores.
+    ShadowCall quiet({0x55667788u});
+    g_shadow_stores.clear();
+    gen::f_00013D00(quiet.c);
+    CHECK(g_shadow_stores.empty());
+    CHECK(quiet.memory.at<uint32_t>(0x0019DED8) == 0x55667788u);
+}
+
+TEST_CASE("recomp: a string store across the shadow region's end reports the part inside it") {
+    // shadow_fill: REP STOSD of eight zero dwords from 0x0019E330: 16 bytes inside the region, 16 past its end.
+    ShadowCall call({});
+    for (uint32_t a = 0x0019E330; a < 0x0019E350; a += 4) call.memory.at<uint32_t>(a) = 0xFFFFFFFFu;
+    g_shadow_stores.clear();
+    rc::g_shadow_store_hook = &note_shadow_store;
+    gen::f_00013D40(call.c);
+    rc::g_shadow_store_hook = nullptr;
+    CHECK(g_shadow_stores == std::vector<std::pair<uint32_t, uint32_t>>{{0x0019E330u, 16u}});
+    for (uint32_t a = 0x0019E330; a < 0x0019E350; a += 4) CHECK(call.memory.at<uint32_t>(a) == 0u);
+    CHECK(call.c.ecx == 0u);
+    CHECK(call.c.edi == 0x0019E350u);
+}

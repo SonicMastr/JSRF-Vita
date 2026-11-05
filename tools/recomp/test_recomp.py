@@ -116,9 +116,13 @@ class CommittedTranslation(unittest.TestCase):
         self.assertEqual(text.count("(Cpu& c) {"), 0)
         functions = text.count("(Cpu& JSRF_RC_RESTRICT c) {")
         self.assertGreater(functions, 0)
-        self.assertEqual(text.count("(Cpu& JSRF_RC_RESTRICT c) {\n    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, "
-                                    "esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;\n    const Memory mem;\n"),
-                         functions)
+        # Each declares its Memory, or ShadowMemory (Memory with each store into the D3D shadow region reported, spec
+        # M26-D6) when it names that region: the two fixtures shadow_stores and shadow_fill.
+        head = ("(Cpu& JSRF_RC_RESTRICT c) {{\n    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, "
+                "esp = c.esp, ebp = c.ebp, esi = c.esi, edi = c.edi;\n    const {}Memory mem;\n")
+        self.assertEqual(text.count(head.format("")) + text.count(head.format("Shadow")), functions)
+        self.assertEqual(text.count(head.format("Shadow")), 2)
+        self.assertIn("using ShadowMemory = ::game::recomp::ShadowAccess<Memory>;", header)
         # No access bypasses it: every load and store of a width the emitter writes is a member call.
         bare = re.findall(r"(?<![A-Za-z0-9_.])(?:load|store)(?:8|16|32|64|128|_f32|_f64)\(", text)
         self.assertEqual(bare, [])
@@ -181,8 +185,19 @@ class Translation(unittest.TestCase):
 
     def test_every_fixture_translates(self):
         self.assertEqual(self.t.failures, {})
-        # 63 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
-        self.assertEqual(len(self.bodies), 64)
+        # 65 fixture entries, and outside_case: a jump table's row outside its function, a function of its own.
+        self.assertEqual(len(self.bodies), 66)
+
+    def test_a_function_that_names_the_shadow_region_reports_its_stores(self):
+        # Spec M26-D6: a function with an operand in the D3D shadow region (0x0019DCE0-0x0019E340), as a displacement
+        # or an immediate, reaches memory through ShadowMemory, whose stores report to the runtime's hook; every other
+        # function keeps Memory, at no cost.
+        for address in (0x00013D00, 0x00013D40):
+            self.assertIn("    const ShadowMemory mem;\n", body(self.bodies, address))
+        self.assertIn("    const Memory mem;\n", body(self.bodies, 0x00012C00))
+        self.assertEqual(sum(text.count("const ShadowMemory mem;") for text in self.bodies.values()), 2)
+        import emit as em
+        self.assertEqual(em.SHADOW_REGION, (0x0019DCE0, 0x0019E340))
 
     def test_a_start_inside_another_functions_instruction_is_demoted(self):
         # overlapped: 0x00013701 lies inside the MOV at 0x00013700, as Ghidra's FUN_00100000 lies inside

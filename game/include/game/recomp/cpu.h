@@ -278,6 +278,42 @@ class DirectMemory {
 };
 #undef JSRF_RC_ACCESS
 
+// --- Stores into the D3D shadow region (spec M26-D6) ---------------------------------------------------------------
+// The D3D globals the game stores into directly, the XDK's inline shadows (docs/superpowers/notes/2026-10-02-m3a-surface.md
+// §2): 0x0019DCE0 up to 0x0019E340. With the D3D front on its own core (--d3d-front deferred|thread) every store into
+// the region must reach the front's copy of it in program order, so the native host installs this hook, which appends a
+// store record to the front's log. Null otherwise: then a store is only a store.
+constexpr uint32_t kShadowRegionBegin = 0x0019DCE0;
+constexpr uint32_t kShadowRegionEnd = 0x0019E340;
+using ShadowStoreHook = void (*)(uint32_t address, uint32_t size);
+inline ShadowStoreHook g_shadow_store_hook = nullptr;
+
+// Whether `size` bytes at `address` overlap the region (in 64 bits: an address near 2^32 must not wrap).
+inline bool overlaps_shadow_region(uint32_t address, uint32_t size) {
+    return address < kShadowRegionEnd && uint64_t(address) + size > kShadowRegionBegin;
+}
+
+// A function that names an address in the region (an operand's displacement or an immediate) reaches guest memory
+// through this (tools/recomp/emit.py, `const ShadowMemory mem;`): every store also tells the hook when it lands in the
+// region, however its address was formed (0x001564B0 steps a register from 0x0019DF20). The test costs one load and a
+// branch per store, in the 38 wrapper functions that touch the region; every other function keeps Memory.
+template <class Base>
+class ShadowAccess : public Base {
+  public:
+    void store8(uint32_t a, uint8_t v) const { Base::store8(a, v); note(a, 1); }
+    void store16(uint32_t a, uint16_t v) const { Base::store16(a, v); note(a, 2); }
+    void store32(uint32_t a, uint32_t v) const { Base::store32(a, v); note(a, 4); }
+    void store64(uint32_t a, uint64_t v) const { Base::store64(a, v); note(a, 8); }
+    void store_f32(uint32_t a, float v) const { Base::store_f32(a, v); note(a, 4); }
+    void store_f64(uint32_t a, double v) const { Base::store_f64(a, v); note(a, 8); }
+    void store128(uint32_t a, const Xmm& v) const { Base::store128(a, v); note(a, 16); }
+
+  private:
+    static void note(uint32_t a, uint32_t size) {
+        if (g_shadow_store_hook && overlaps_shadow_region(a, size)) g_shadow_store_hook(a, size);
+    }
+};
+
 // Every backward jump of a translation (a loop) passes this (tools/recomp/emit.py goto_label, spec M16-D9). The x86
 // code reads guest memory on every iteration, and another guest thread may write it: CRI's idle-counter thread
 // 0x0013B180 counts until a flag another thread sets. With the base in a local a loop whose body has no call has

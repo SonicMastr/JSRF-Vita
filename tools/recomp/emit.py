@@ -31,6 +31,29 @@ def hexu(v):
     return f"0x{v & 0xFFFFFFFF:08X}u"
 
 
+# The D3D globals the game stores into directly, the XDK's inline shadows (docs/superpowers/notes/2026-10-02-m3a-surface.md
+# §2; game/recomp/cpu.h kShadowRegionBegin..kShadowRegionEnd). Spec M26-D6.
+SHADOW_REGION = (0x0019DCE0, 0x0019E340)
+
+
+def names_shadow_region(insns):
+    """Whether any instruction names an address in the shadow region, as a memory operand's displacement or as an
+    immediate (0x001564B0 loads 0x0019DF20 into ESI and stores through it). Such a function reaches guest memory through
+    ShadowMemory, whose stores tell the runtime when they land in the region (spec M26-D6)."""
+    lo, hi = SHADOW_REGION
+    for insn in insns.values():
+        for op in insn.operands:
+            if op.type == OP_MEM:
+                value = op.mem.disp & 0xFFFFFFFF
+            elif op.type == OP_IMM:
+                value = op.imm & 0xFFFFFFFF
+            else:
+                continue
+            if lo <= value < hi:
+                return True
+    return False
+
+
 class Untranslatable(Exception):
     pass
 
@@ -297,7 +320,9 @@ class FunctionEmitter:
         head = [f"void {name}(Cpu& JSRF_RC_RESTRICT c) {{",
                 "    uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, ebx = c.ebx, esp = c.esp, ebp = c.ebp, "
                 "esi = c.esi, edi = c.edi;",
-                "    const Memory mem;"]   # guest memory, as the build reaches it (game/recomp/cpu.h, spec M16-D9)
+                # guest memory, as the build reaches it (game/recomp/cpu.h, spec M16-D9); with each store into the D3D
+                # shadow region reported when the function names the region (spec M26-D6)
+                "    const ShadowMemory mem;" if names_shadow_region(self.flow.insns) else "    const Memory mem;"]
         flags = [f for f in (sem.CF, sem.PF, sem.ZF, sem.SF, sem.OF) if f in self.flags_used | self.flow.flags_in]
         if flags:
             head.append("    bool " + ", ".join(f"{f} = false" for f in flags) + ";")
