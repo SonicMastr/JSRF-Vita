@@ -277,7 +277,8 @@ TEST_CASE("split updates: jsrf-native with --split-updates on leaves the hash lo
     CHECK_MESSAGE(log->frames.size() >= kCompareFrames, "the split run ends at frame ", log->frames.size());
     ok = ok && log->frames.size() >= kCompareFrames;
     // The exit line: "split updates: <runs> runs, <tasks> tasks (<n> on the worker); ...".
-    const size_t at = on.log_text.find("split updates: ", on.log_text.find("split updates: on"));
+    const size_t start = on.log_text.find("split updates: on");   // the boot's line; the exit line comes after it
+    const size_t at = start == std::string::npos ? start : on.log_text.find("split updates: ", start + 1);
     unsigned long long runs = 0;
     const bool counted =
         at != std::string::npos && sscanf_s(on.log_text.c_str() + at, "split updates: %llu runs", &runs) == 1;
