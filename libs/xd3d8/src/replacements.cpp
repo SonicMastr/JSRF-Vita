@@ -47,8 +47,8 @@ const std::vector<xkrnl::XdkReplacement>& replacements() {
         detail::logged_row<&D3DDevice_Clear, xkrnl::CallConv::Stdcall, detail::CaptureClear, detail::NoEffect>("D3DDevice_Clear"),
         detail::sync_row<&D3DDevice_Swap, xkrnl::CallConv::Stdcall>("D3DDevice_Swap"),
         detail::sync_row<&D3DDevice_SetVerticalBlankCallback, xkrnl::CallConv::Stdcall>("D3DDevice_SetVerticalBlankCallback"),
-        detail::game_row<&D3DDevice_BlockUntilVerticalBlank, xkrnl::CallConv::Stdcall>("D3DDevice_BlockUntilVerticalBlank"),
-        detail::game_row<&d3d__FUN_0018D660, xkrnl::CallConv::Stdcall>("d3d__FUN_0018D660"),
+        detail::sync_row<&D3DDevice_BlockUntilVerticalBlank, xkrnl::CallConv::Stdcall>("D3DDevice_BlockUntilVerticalBlank"),
+        detail::sync_row<&d3d__FUN_0018D660, xkrnl::CallConv::Stdcall>("d3d__FUN_0018D660"),
         // Resources
         detail::sync_row<&D3DDevice_CreateTexture, xkrnl::CallConv::Stdcall>("D3DDevice_CreateTexture"),
         detail::sync_row<&D3DDevice_CreateVolumeTexture, xkrnl::CallConv::Stdcall>("D3DDevice_CreateVolumeTexture"),

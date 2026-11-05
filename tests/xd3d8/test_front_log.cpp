@@ -98,8 +98,8 @@ TEST_CASE("M26-D2: every D3D row has a front entry, in the classes the spec name
         ++classes[r.front_class];
     }
     CHECK(classes[xkrnl::FrontClass::None] == 0);
-    CHECK(classes[xkrnl::FrontClass::Sync] == 36);
-    CHECK(classes[xkrnl::FrontClass::Game] == 34);
+    CHECK(classes[xkrnl::FrontClass::Sync] == 38);
+    CHECK(classes[xkrnl::FrontClass::Game] == 32);
     CHECK(classes[xkrnl::FrontClass::Logged] == 22);
     // The draws and the setters a draw reads are logged; what returns or waits is sync; the shadow-only setters are
     // game rows, except the two multisample modes, which re-run SetRenderTarget.
@@ -108,11 +108,11 @@ TEST_CASE("M26-D2: every D3D row has a front entry, in the classes the spec name
         CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Logged, name);
     for (const char* name : {"D3DDevice_Swap", "D3DDevice_CreateTexture", "D3DVertexBuffer_Lock", "D3DResource_Release",
                              "D3DDevice_GetTransform", "D3DDevice_SetRenderTarget",
-                             "D3DDevice_SetRenderState_MultiSampleMode", "D3DDevice_DeleteVertexShader"})
+                             "D3DDevice_SetRenderState_MultiSampleMode", "D3DDevice_DeleteVertexShader",
+                             "D3DDevice_BlockUntilVerticalBlank", "d3d__FUN_0018D660"})
         CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Sync, name);
     for (const char* name : {"D3DDevice_SetRenderState_CullMode", "D3DDevice_SetRenderState_ZBias",
-                             "D3DDevice_SetTextureState_TexCoordIndex", "D3DDevice_SetRenderState_Simple",
-                             "D3DDevice_BlockUntilVerticalBlank", "d3d__FUN_0018D660"})
+                             "D3DDevice_SetTextureState_TexCoordIndex", "D3DDevice_SetRenderState_Simple"})
         CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Game, name);
 }
 

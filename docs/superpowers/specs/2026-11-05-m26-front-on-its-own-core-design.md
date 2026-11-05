@@ -41,14 +41,14 @@ Every D3D row has one class, in one table that an exact-table test checks (`test
   `HRESULT` rows logged return `S_OK`, which is all they return). The front runs the row's adapter from the record later.
 - **sync**: the game thread drains the log (waits until the front has run every logged call, D5), then runs the row
   itself, as `inline` does. A row is sync when the game reads something it returns or writes (`Get*`, `Create*`,
-  `Lock*`, `D3DResource_Release`, `Register`, `GetDesc`, `GetTile`), when it presents (`Swap`), or when it changes
+  `Lock*`, `D3DResource_Release`, `Register`, `GetDesc`, `GetTile`), when it presents or waits (`Swap`,
+  `BlockUntilVerticalBlank`, the raster status: a wait moves the virtual clock in deterministic mode, and front work
+  run after it would read a later time, which changed frame digests when they were game rows), or when it changes
   resources or targets (`Reset`, `SetRenderTarget`, `CopyRects`, `SetTile`, the shader creations and deletions,
   `SetVerticalBlankCallback`, `SetGammaRamp`).
 - **game**: rows whose whole effect is guest memory the game reads (the complex render-state setters but the two
   multisample modes, which re-run `SetRenderTarget`; the texture-state setters; `SetRenderState_Simple`): they run on the
-  game thread at the call, and their shadow writes reach the front as store records (D4). The vblank wait
-  (`BlockUntilVerticalBlank`) and the raster status are game rows too: they read the vblank source and no front state
-  (spec M18-D4.1's exempt rows), so a wait there needs no drain.
+  game thread at the call, and their shadow writes reach the front as store records (D4).
 
 A logged row's call becomes sync for that one call when its effects would free memory (D4).
 

@@ -3,8 +3,9 @@
 // mode. In inline mode (no log) every one runs the row's adapter, as before.
 //   sync_row:   drain the log, then the row on the game thread (run_sync).
 //   game_row:   the row on the game thread at the call; its shadow writes reach the front as store records.
-//               The vblank wait and the raster status are game rows too: they read the vblank source, no front state
-//               (spec M18-D4.1's exempt rows), so waiting there needs no drain.
+//               (The vblank wait and the raster status stay sync rows: a wait moves the virtual clock in
+//               deterministic mode, and front work run after it read a later time than inline's: the frame digests of
+//               integration_front_deferred differed.)
 //   logged_row: the row's guest writes at the call (Effect), the call and its captured bytes (Capture) into the log,
 //               and the return: the front runs the row's adapter from the record later.
 #include <xkrnl/adapter.h>
