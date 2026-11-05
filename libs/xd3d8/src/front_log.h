@@ -41,6 +41,7 @@ struct FrontCounts {
     uint64_t calls = 0;                      // logged calls
     uint64_t call_bytes = 0;                 // their records' bytes
     uint64_t stores = 0;                     // store records
+    uint64_t coalesced_stores = 0;           // stores added to the last store record instead
     uint64_t game_rows = 0;                  // game rows run at the call
     uint64_t syncs[size_t(SyncReason::Count)] = {};
     uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
@@ -111,6 +112,7 @@ private:
     // Room for a record of `bytes` at the write position, with a wrap record first when it would cross the ring's
     // end: waits for (thread) or runs (deferred) the front until there is. Returns the offset to write the record at.
     uint32_t reserve(uint32_t bytes);
+    bool extend_store(uint32_t low, uint32_t n);
     // Makes the records written so far visible to the front; `force` wakes it at once.
     void publish_records(bool force);
     // Runs the records from the front's position up to `end` (on the thread that runs the front).
@@ -127,6 +129,8 @@ private:
     uint64_t write_ = 0;         // the game thread's position
     uint64_t room_end_ = 0;      // the write position the front's last-read progress leaves room up to
     uint32_t unpublished_ = 0;   // records written since the last check point (thread mode)
+    bool open_store_ = false;    // the last record is a store the front cannot have read (extend_store)
+    uint32_t open_store_at_ = 0;
     uint64_t run_ = 0;           // the front's position (deferred: the game thread's own; thread: the front thread's)
     Bindings mirror_;
     SyncTally sync_tallies_[kSyncTallies];

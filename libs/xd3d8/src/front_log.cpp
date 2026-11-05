@@ -40,9 +40,9 @@ struct Header {
 static_assert(sizeof(Header) == 24, "the record header is 24 bytes");
 
 constexpr uint32_t kRegionBytes = kD3DGlobalsEnd - kD3DGlobalsBase;
-// Publications: a check point (a release store and a full fence, a dmb each on the Cortex-A9) for every 32nd record
+// Publications: a check point (a release store and a full fence, a dmb each on the Cortex-A9) for every 64th record
 // and at every drain, not for each of the ~10,000 records a heavy tick writes.
-constexpr uint32_t kPublishEvery = 32;
+constexpr uint32_t kPublishEvery = 64;
 
 uint32_t round8(uint64_t n) {
     return uint32_t((n + 7) & ~uint64_t(7));
@@ -150,6 +150,7 @@ uint32_t FrontLog::reserve(uint32_t bytes) {
     // which the front thread writes after its records, is read again only when that room runs out (a read of it at
     // every record moved the line between the two cores: reserve was 1.96 ms a frame of the game thread, s83).
     if (write_ + need > room_end_) {
+        open_store_ = false;   // a wait publishes, or runs the log
         room_end_ = (mode_ == FrontMode::Thread ? handshake_->progress() : run_) + capacity_;
         if (write_ + need > room_end_) {
             const uint64_t start = xplat_monotonic_ns();
@@ -177,6 +178,7 @@ void FrontLog::publish_records(bool force) {
     if (mode_ != FrontMode::Thread) return;
     if (!force && ++unpublished_ < kPublishEvery) return;
     unpublished_ = 0;
+    open_store_ = false;   // the front may read it from here on
     handshake_->front_check_point(write_, force);
 }
 
@@ -189,6 +191,7 @@ void FrontLog::append_store(uint32_t address, uint32_t size) {
     const uint64_t high = std::min<uint64_t>(uint64_t(address) + size, kSnapshotEnd);
     if (low >= high) return;
     const uint32_t n = uint32_t(high - low);
+    if (open_store_ && extend_store(uint32_t(low), n)) return;
     const uint32_t bytes = kHeaderBytes + round8(n);
     const uint32_t at = reserve(bytes);
     const Header h{kStore, 0, bytes, uint32_t(low), n, 0};
@@ -197,10 +200,40 @@ void FrontLog::append_store(uint32_t address, uint32_t size) {
     write_ += bytes;
     ++counts_.stores;
     publish_records(false);
+    // The record is the log's last and unpublished: a store that continues it, or lands inside it, may extend it.
+    open_store_ = mode_ == FrontMode::Thread ? unpublished_ != 0 : true;
+    open_store_at_ = at;
+}
+
+// Spec M26: a store record the front cannot have read yet (the last one written, before any publication or drain) takes
+// a store inside its range (the bytes are copied again) or right after it (the record grows, when the ring has the room
+// after it): a run of slot writes, SetPixelShader's 57 render states or a wrapper's stage block, becomes one record. No
+// call lies between, so the front needs no value the record no longer holds. False when neither applies.
+bool FrontLog::extend_store(uint32_t low, uint32_t n) {
+    Header h;
+    std::memcpy(&h, host_ + open_store_at_, sizeof h);
+    const uint32_t begin = h.ecx, end = h.ecx + h.edx;
+    if (low >= begin && low + n <= end) {
+        std::memcpy(host_ + open_store_at_ + kHeaderBytes + (low - begin), g_shadows.base() + (low - kD3DGlobalsBase), n);
+        ++counts_.coalesced_stores;
+        return true;
+    }
+    if (low != end) return false;
+    const uint32_t grown = kHeaderBytes + round8(uint64_t(h.edx) + n);
+    const uint32_t extra = grown - h.bytes;
+    if (open_store_at_ + grown > capacity_ || write_ + extra > room_end_) return false;
+    std::memcpy(host_ + open_store_at_ + kHeaderBytes + h.edx, g_shadows.base() + (low - kD3DGlobalsBase), n);
+    h.edx += n;
+    h.bytes = grown;
+    std::memcpy(host_ + open_store_at_, &h, sizeof h);
+    write_ += extra;
+    ++counts_.coalesced_stores;
+    return true;
 }
 
 void FrontLog::append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx, const uint32_t* args, uint32_t words,
                            const uint32_t* capture, uint32_t bytes) {
+    open_store_ = false;
     const uint32_t at = reserve(bytes);
     uint8_t* record = host_ + at;
     const Header h{kCall, uint16_t(words), bytes, ecx, edx, uint64_t(reinterpret_cast<uintptr_t>(entry))};
@@ -253,6 +286,7 @@ void FrontLog::run_records(uint64_t end) {
 }
 
 void FrontLog::drain() {
+    open_store_ = false;
     const uint64_t start = xplat_monotonic_ns();
     ++counts_.drains;
     if (mode_ == FrontMode::Thread) {
@@ -398,13 +432,13 @@ std::string front_log_line() {
     using detail::SyncReason;
     char line[520];
     std::snprintf(line, sizeof line,
-                  "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 ", game rows %" PRIu64
+                  "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 " (and %" PRIu64 " joined to one), game rows %" PRIu64
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
                   " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 ", misplaced %" PRIu64
                   "/%" PRIu64 " (entries on the front thread/runs not replaying), mirror mismatches %" PRIu64
                   ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
-                  double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
+                  double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.coalesced_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
                   double(c.room_ns) / 1e6, detail::g_log->records_run(), c.misplaced_entries,
