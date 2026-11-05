@@ -288,7 +288,11 @@ constexpr uint32_t kShadowRegionEnd = 0x0019E340;
 using ShadowStoreHook = void (*)(uint32_t address, uint32_t size);
 inline ShadowStoreHook g_shadow_store_hook = nullptr;
 
-// Whether `size` bytes at `address` overlap the region (in 64 bits: an address near 2^32 must not wrap).
+// Whether `size` bytes at `address` overlap the region (in 64 bits: an address near 2^32 must not wrap). Always inlined:
+// it runs after every store of the wrapper functions while the hook is set (GCC at -Os kept it out of line).
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
 inline bool overlaps_shadow_region(uint32_t address, uint32_t size) {
     return address < kShadowRegionEnd && uint64_t(address) + size > kShadowRegionBegin;
 }

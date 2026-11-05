@@ -68,7 +68,11 @@ public:
     void append_store(uint32_t address, uint32_t size);
     // The bytes of a call record with `words` stack argument dwords and `capture[i]` bytes copied for argument i; 0 when
     // that is over a quarter of the log, which the caller then runs as a sync call.
-    uint32_t call_bytes(uint32_t words, const uint32_t* capture) const;
+    uint32_t call_bytes(uint32_t words, const uint32_t* capture) const {
+        uint64_t bytes = kHeaderBytes + ((4ull * (1 + words) + 7) & ~7ull);
+        for (uint32_t i = 0; i < words; ++i) bytes += (uint64_t(capture[i]) + 7) & ~7ull;
+        return bytes > capacity_ / 4 ? 0 : uint32_t(bytes);
+    }
     // A call record of `bytes` (call_bytes): `entry` run with ECX, EDX and the `words` stack argument dwords `args`;
     // `capture[i]` bytes of the guest memory argument i points at are copied into the record, and the argument made to
     // point at the copy (0: the argument as it is).
@@ -77,6 +81,10 @@ public:
     // Runs `entry` on the game thread after a drain, as inline mode runs it, then brings the mirror and the front's
     // view of the region up to what it left.
     void run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReason why);
+    // run_sync's two halves, around a call made another way (a word invoker's, front_rows.h): the drain and the counts
+    // (`entry` names the row in the sync tallies), then the mirror's and the front view's update.
+    void begin_sync(xkrnl::NativeEntry entry, SyncReason why);
+    void end_sync();
     // Waits until the front has run every record logged so far (thread), or runs them here (deferred).
     void drain();
     void count_game_row() { ++counts_.game_rows; }

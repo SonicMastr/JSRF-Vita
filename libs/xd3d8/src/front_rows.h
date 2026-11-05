@@ -223,10 +223,65 @@ struct LoggedEntry {
     }
 };
 
+// ---- The same three, as word invokers (spec M20-D3): decompiled code's calls through the guest-call registry, with
+// ECX, EDX and the stack argument dwords given instead of read from the guest stack ----
+template <auto F, xkrnl::CallConv C>
+struct SyncWords {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, xkrnl::GuestFrame& f) {
+        constexpr xkrnl::WordInvoker plain = xkrnl::word_invoker<F, C>();
+        FrontLog* log = owner_front_log();
+        if (!log) {
+            plain(ecx, edx, words, f);
+            return;
+        }
+        log->begin_sync(xkrnl::adapter<F, C>(), SyncReason::Row);
+        plain(ecx, edx, words, f);
+        log->end_sync();
+    }
+};
+
+template <auto F, xkrnl::CallConv C>
+struct GameWords {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, xkrnl::GuestFrame& f) {
+        if (FrontLog* log = owner_front_log()) log->count_game_row();
+        xkrnl::word_invoker<F, C>()(ecx, edx, words, f);
+    }
+};
+
+template <auto F, xkrnl::CallConv C, class Capture, class Effect>
+struct LoggedWords {
+    static constexpr uint32_t kWords = LoggedEntry<F, C, Capture, Effect>::kWords;
+
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, xkrnl::GuestFrame& f) {
+        constexpr xkrnl::WordInvoker plain = xkrnl::word_invoker<F, C>();
+        FrontLog* log = owner_front_log();
+        if (!log) {
+            plain(ecx, edx, words, f);
+            return;
+        }
+        uint32_t args[kWords ? kWords : 1] = {};
+        std::memcpy(args, words, kWords * 4);
+        SyncReason why = Effect::sync(log->mirror(), args);
+        uint32_t capture[kWords ? kWords : 1] = {};
+        Capture::bytes(args, capture);
+        const uint32_t bytes = why == kNoSync ? log->call_bytes(kWords, capture) : 0;
+        if (why == kNoSync && bytes == 0) why = SyncReason::Oversize;
+        if (why != kNoSync) {
+            log->begin_sync(xkrnl::adapter<F, C>(), why);
+            plain(ecx, edx, words, f);
+            log->end_sync();
+            return;
+        }
+        Effect::apply(log->mirror(), args);
+        log->append_call(xkrnl::adapter<F, C>(), ecx, edx, args, kWords, capture, bytes);
+    }
+};
+
 template <auto F, xkrnl::CallConv C>
 xkrnl::XdkReplacement sync_row(const char* name) {
     xkrnl::XdkReplacement row = xkrnl::xdk_row<F, C>(name);
     row.front = &SyncEntry<F, C>::call;
+    row.front_direct = &SyncWords<F, C>::call;
     row.front_class = xkrnl::FrontClass::Sync;
     return row;
 }
@@ -235,6 +290,7 @@ template <auto F, xkrnl::CallConv C>
 xkrnl::XdkReplacement game_row(const char* name) {
     xkrnl::XdkReplacement row = xkrnl::xdk_row<F, C>(name);
     row.front = &GameEntry<F, C>::call;
+    row.front_direct = &GameWords<F, C>::call;
     row.front_class = xkrnl::FrontClass::Game;
     return row;
 }
@@ -243,6 +299,7 @@ template <auto F, xkrnl::CallConv C, class Capture = NoCapture, class Effect = N
 xkrnl::XdkReplacement logged_row(const char* name) {
     xkrnl::XdkReplacement row = xkrnl::xdk_row<F, C>(name);
     row.front = &LoggedEntry<F, C, Capture, Effect>::call;
+    row.front_direct = &LoggedWords<F, C, Capture, Effect>::call;
     row.front_class = xkrnl::FrontClass::Logged;
     return row;
 }

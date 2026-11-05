@@ -66,7 +66,9 @@ bool on_owner_thread() {
 std::atomic<uint64_t> g_foreign_stores{0};
 
 void append_owner_store(uint32_t address, uint32_t size) {
-    if (!g_active) return;
+    // The snapshot's range first: most stores (the dirty ORs, the stream and index shadows) lie outside it and need
+    // nothing (append_store).
+    if (address >= kSnapshotEnd || uint64_t(address) + size <= kSnapshotBegin || !g_active) return;
     if (on_owner_thread())
         g_active->append_store(address, size);
     else
@@ -90,9 +92,12 @@ FrontLog::FrontLog(FrontMode mode, xmem::GuestAddr block, uint32_t bytes, const 
     if (!game_sem_ || !front_sem_) fail("cannot create the front thread's semaphores");
     // Handshake's "front" is the log's producer, the game thread; its "back" the front thread. A check point that is not
     // forced wakes a sleeping front thread once a sixteenth of the log is unread.
+    // The front thread spins up to 200 us for its next records before it sleeps (with may_spin: CPU2 at 96, where only
+    // the split worker runs at its level): each sleep costs the game thread a post, a system call (0.46 ms a frame at
+    // 50 us, devkit session s84).
     handshake_ = std::make_unique<Handshake>(Waker{&FrontLog::post, &FrontLog::wait, game_sem_},
                                              Waker{&FrontLog::post, &FrontLog::wait, front_sem_},
-                                             Handshake::Config{1000, 50, uint64_t(capacity_ / 16)});
+                                             Handshake::Config{1000, 200, uint64_t(capacity_ / 16)});
     // The stack the front code had on the game thread is the launcher's; 512 KiB covers its deepest path (a draw's
     // texture bind and upload) with room to spare.
     thread_ = xplat_thread_create_placed(&FrontLog::thread_main, this, 512u << 10, "d3d front", config.placement);
@@ -192,12 +197,6 @@ void FrontLog::append_store(uint32_t address, uint32_t size) {
     write_ += bytes;
     ++counts_.stores;
     publish_records(false);
-}
-
-uint32_t FrontLog::call_bytes(uint32_t words, const uint32_t* capture) const {
-    uint64_t bytes = kHeaderBytes + round8(4ull * (1 + words));
-    for (uint32_t i = 0; i < words; ++i) bytes += round8(capture[i]);
-    return bytes > capacity_ / 4 ? 0 : uint32_t(bytes);
 }
 
 void FrontLog::append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx, const uint32_t* args, uint32_t words,
@@ -304,6 +303,12 @@ bool check_mirror(const Bindings& mirror, const Bindings& front, xkrnl::NativeEn
 }
 
 void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReason why) {
+    begin_sync(entry, why);
+    entry(f);
+    end_sync();
+}
+
+void FrontLog::begin_sync(xkrnl::NativeEntry entry, SyncReason why) {
     drain();
     if (Device* d = current_device())
         if (!check_mirror(mirror_, d->state, entry, counts_.mirror_mismatches < 20)) ++counts_.mirror_mismatches;
@@ -316,7 +321,9 @@ void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReas
         t.count.store(t.count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         break;
     }
-    entry(f);
+}
+
+void FrontLog::end_sync() {
     // The call may have moved the front's bindings, and wrote the game's region through the game's view (logged). The
     // mirror takes the front's bindings, and the front's view the region: the store records the call logged, which the
     // front runs after this, write the same bytes again.

@@ -28,6 +28,7 @@ struct XdkReplacement {
     // Spec M26-D2: the adapter the native host installs in place of `native` when the D3D front has its own core, and
     // what it does (null and None for every row that is not D3D's).
     NativeEntry front = nullptr;
+    WordInvoker front_direct = nullptr;   // the same as a word invoker, for the guest-call registry
     FrontClass front_class = FrontClass::None;
 };
 

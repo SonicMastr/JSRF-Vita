@@ -375,9 +375,11 @@ void vertex_constant_sink(int32_t first_register, xmem::GuestAddr data, uint32_t
     xd3d8::D3DDevice_SetVertexShaderConstant(first_register, xmem::GuestPtr<const float>::at(data), count);
 }
 
-void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xdk_direct) {
+void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xdk_direct, bool front) {
     constexpr uint32_t kSetVertexShaderConstant = 0x001905F0;
     game::render::g_vertex_constant_sink = nullptr;
+    // Spec M26: with the front on its own core the call must go through its front entry, which the registry reaches.
+    if (front) return;
     for (const native::GuestServiceRow& row : xdk_direct)
         if (row.address == kSetVertexShaderConstant && row.direct) game::render::g_vertex_constant_sink = &vertex_constant_sink;
 }
@@ -426,7 +428,7 @@ bool install_xgraphc_drains(const symbols::SymbolDb& syms, size_t& count, std::s
 }
 
 // `front` (spec M26, --d3d-front deferred|thread): each D3D row's front entry goes in its slot instead of its adapter,
-// and the row stays out of the direct registry, so decompiled code's calls of it reach the front entry through the slot.
+// and its front word invoker in the direct registry, so decompiled code's calls of it reach the front too.
 bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<native::GuestServiceRow>& direct,
                   bool front, std::string& err) {
     const std::map<std::string, xkrnl::XdkReplacement> rows = xdk_replacements();
@@ -447,10 +449,10 @@ bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<
             }
             ++used;
             ++counts.registered;
-            if (front_entry) continue;
             // Spec M20-D3: decompiled code's calls of it run it from dwords, while its slot holds this adapter.
             direct.push_back(native::GuestServiceRow{x.address, game::recomp::find_function(x.address),
-                                                     row->second.direct, row->second.conv,
+                                                     front_entry ? row->second.front_direct : row->second.direct,
+                                                     row->second.conv,
                                                      row->second.shape.stack_bytes, true});
         } else if (outcome == patch::XdkOutcome::Trapped) {
             // A function nothing translated reaches has no entry to override; nothing can call it either.
@@ -815,7 +817,7 @@ int boot(const Options& o) {
     // Their virtual calls, callbacks, XDK calls and calls of code not yet decompiled: directly to a selected row or
     // XDK replacement, otherwise the translation (spec M20-D2, D3).
     native::install_guest_service_for_game_rows(xdk_direct);
-    install_vertex_constant_sink(xdk_direct);
+    install_vertex_constant_sink(xdk_direct, o.d3d_front != D3dFront::Inline);
     bool model_walker_on = false;
     if (!native::install_model_walker(model_walker_on, err)) return fail(err + " (" + cert + ")");
     if (model_walker_on) {
