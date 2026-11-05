@@ -297,22 +297,31 @@ inline bool overlaps_shadow_region(uint32_t address, uint32_t size) {
 // through this (tools/recomp/emit.py, `const ShadowMemory mem;`): every store also tells the hook when it lands in the
 // region, however its address was formed (0x001564B0 steps a register from 0x0019DF20). The test costs one load and a
 // branch per store, in the 38 wrapper functions that touch the region; every other function keeps Memory.
+// Each access is inlined, as DirectMemory's are: GCC at -Os kept these members out of line, a call per store in the
+// wrapper functions (0.38 ms a frame on the title's heavy window, s81's census). With no hook a store costs one load
+// and a branch more than Memory's.
+#if defined(__GNUC__)
+#define JSRF_RC_SHADOW_ACCESS __attribute__((always_inline)) inline
+#else
+#define JSRF_RC_SHADOW_ACCESS inline
+#endif
 template <class Base>
 class ShadowAccess : public Base {
   public:
-    void store8(uint32_t a, uint8_t v) const { Base::store8(a, v); note(a, 1); }
-    void store16(uint32_t a, uint16_t v) const { Base::store16(a, v); note(a, 2); }
-    void store32(uint32_t a, uint32_t v) const { Base::store32(a, v); note(a, 4); }
-    void store64(uint32_t a, uint64_t v) const { Base::store64(a, v); note(a, 8); }
-    void store_f32(uint32_t a, float v) const { Base::store_f32(a, v); note(a, 4); }
-    void store_f64(uint32_t a, double v) const { Base::store_f64(a, v); note(a, 8); }
-    void store128(uint32_t a, const Xmm& v) const { Base::store128(a, v); note(a, 16); }
+    JSRF_RC_SHADOW_ACCESS void store8(uint32_t a, uint8_t v) const { Base::store8(a, v); note(a, 1); }
+    JSRF_RC_SHADOW_ACCESS void store16(uint32_t a, uint16_t v) const { Base::store16(a, v); note(a, 2); }
+    JSRF_RC_SHADOW_ACCESS void store32(uint32_t a, uint32_t v) const { Base::store32(a, v); note(a, 4); }
+    JSRF_RC_SHADOW_ACCESS void store64(uint32_t a, uint64_t v) const { Base::store64(a, v); note(a, 8); }
+    JSRF_RC_SHADOW_ACCESS void store_f32(uint32_t a, float v) const { Base::store_f32(a, v); note(a, 4); }
+    JSRF_RC_SHADOW_ACCESS void store_f64(uint32_t a, double v) const { Base::store_f64(a, v); note(a, 8); }
+    JSRF_RC_SHADOW_ACCESS void store128(uint32_t a, const Xmm& v) const { Base::store128(a, v); note(a, 16); }
 
   private:
-    static void note(uint32_t a, uint32_t size) {
-        if (g_shadow_store_hook && overlaps_shadow_region(a, size)) g_shadow_store_hook(a, size);
+    JSRF_RC_SHADOW_ACCESS static void note(uint32_t a, uint32_t size) {
+        if (g_shadow_store_hook != nullptr && overlaps_shadow_region(a, size)) g_shadow_store_hook(a, size);
     }
 };
+#undef JSRF_RC_SHADOW_ACCESS
 
 // Every backward jump of a translation (a loop) passes this (tools/recomp/emit.py goto_label, spec M16-D9). The x86
 // code reads guest memory on every iteration, and another guest thread may write it: CRI's idle-counter thread
