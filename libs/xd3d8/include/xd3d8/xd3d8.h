@@ -95,7 +95,7 @@ struct FrontLogConfig {
     uint32_t block = 0;    // the log: the guest address of `bytes` of committed guest memory nothing else uses
     uint32_t bytes = 0;    // a power of two, at least 64 KiB
     xplat_placement placement{0, 0, XPLAT_PRIORITY_NORMAL};   // the front thread's
-    bool may_spin = false;                                    // the front thread spins up to 50 us before it sleeps
+    bool may_spin = false;                                    // the front thread spins up to 200 us before it sleeps
 };
 // Set before CreateDevice, which starts the log.
 void set_front_log(const FrontLogConfig& config);

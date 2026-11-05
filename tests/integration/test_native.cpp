@@ -292,7 +292,7 @@ TEST_CASE("split updates: jsrf-native with --split-updates on leaves the hash lo
     }
 }
 
-TEST_CASE("d3d front: jsrf-native with --d3d-front deferred leaves the hash log and frames inline leaves (M26-D7)") {
+TEST_CASE("d3d front: jsrf-native with --d3d-front deferred and thread leaves the hash log and frames inline leaves (M26-D7)") {
     // Spec M26-D7: deferred mode logs every D3D call, with its captured bytes and the guest writes made at the call,
     // and runs the log on the game thread at each drain (each sync row, each Swap). A record that is not self-contained,
     // or a guest write that belongs at the call and was left to the log, changes the hash log or a frame's digest.
@@ -334,6 +334,30 @@ TEST_CASE("d3d front: jsrf-native with --d3d-front deferred leaves the hash log 
     CHECK_MESSAGE(!a.empty(), "no frame digests in ", inline_digests.string());
     CHECK_MESSAGE(a == b, "the frame digests differ: ", inline_digests.string(), " ", deferred_digests.string());
     ok = ok && !a.empty() && a == b;
+    // Spec M26-D7's race test: the front on its own thread with --deterministic moves no virtual time, so its frames
+    // must be inline's too.
+    const fs::path thread_digests = unique_temp_path("jsrf_front_thread_digests").replace_extension(".txt");
+    const DeterministicRun threaded = deterministic_run(
+        xbe, "jsrf_front_thread",
+        script + L" --d3d-front thread --frame-digest-log " + quote_path(thread_digests) + L" --hash-compare " +
+            quote_path(in.hashes),
+        o);
+    ok = check_run(threaded, kModeLine, true) && ok;
+    CHECK(threaded.log_text.find("lockstep: diverged") == std::string::npos);
+    const std::string t = read_all(thread_digests);
+    CHECK_MESSAGE(a == t, "the frame digests differ: ", inline_digests.string(), " ", thread_digests.string());
+    ok = ok && a == t;
+    // The d3d front line's checks, in both runs: no record run outside a replay, no drain after which the game thread's
+    // mirror was not the front's bindings, no store into the D3D globals from another thread.
+    for (const DeterministicRun* run : {&deferred, &threaded}) {
+        const size_t line = run->log_text.rfind("d3d front: ");
+        REQUIRE_MESSAGE(line != std::string::npos, "no d3d front line in ", run->log.string());
+        const std::string text = run->log_text.substr(line, run->log_text.find('\n', line) - line);
+        for (const char* check : {" (0 outside a replay)", "mirror mismatches 0,", "stores off the game thread 0;"}) {
+            CHECK_MESSAGE(text.find(check) != std::string::npos, "the d3d front line lacks '", check, "': ", text);
+            ok = ok && text.find(check) != std::string::npos;
+        }
+    }
     const size_t at = deferred.log_text.rfind("d3d front: deferred, calls ");
     unsigned long long calls = 0;
     const bool counted =
@@ -344,7 +368,8 @@ TEST_CASE("d3d front: jsrf-native with --d3d-front deferred leaves the hash log 
     ok = ok && calls > 0;
     if (ok) {
         std::error_code ec;
-        for (const fs::path& p : {in.log, in.hashes, deferred.log, deferred.hashes, inline_digests, deferred_digests})
+        for (const fs::path& p : {in.log, in.hashes, deferred.log, deferred.hashes, inline_digests, deferred_digests,
+                                  threaded.log, threaded.hashes, thread_digests})
             fs::remove(p, ec);
     }
 }

@@ -14,6 +14,8 @@
 
 #include "d3d_fixture.h"
 #include "device.h"
+#include "front_log.h"
+#include "shadows.h"
 #include "surfaces.h"
 
 using namespace xd3d8;
@@ -178,4 +180,105 @@ TEST_CASE("M26-D4: a logged row whose reference drop destroys the resource runs 
     CHECK(detail::device().state.textures[0] == nullptr);
     const std::string line = front_log_line();   // published at Swap: only the line's shape here
     CHECK(line.find("(row/destroys/game buffer/oversize)") != std::string::npos);
+}
+
+namespace {
+
+// A deferred log of 64 KiB in the fixture's guest block, and a device.
+FrontLogConfig deferred_log(D3dFixture& f) {
+    FrontLogConfig config;
+    config.mode = xd3d8::FrontMode::Deferred;
+    config.bytes = 64u << 10;
+    config.block = xmem::guest(f.block.bytes(config.bytes, 4096));
+    return config;
+}
+
+detail::FrontCounts published_counts() {
+    detail::FrontLog* log = detail::active_front_log();
+    REQUIRE(log != nullptr);
+    log->publish();
+    return log->published();
+}
+
+}  // namespace
+
+TEST_CASE("M26: a log that wraps and runs out of room keeps every call, in order") {
+    // 2,000 SetTransform records of 104 bytes (header, stack, the 64-byte matrix) in a 64 KiB log: it wraps three times
+    // and the game thread waits for room (deferred mode runs the log then). The front's WORLD matrix is the last one's.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    D3DMATRIX* matrix = &test_support::GuestBlock::current()->object<D3DMATRIX>();
+    for (int n = 0; n < 2000; ++n) {
+        for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = float(n * 16 + i);
+        call("D3DDevice_SetTransform", {6, xmem::guest(matrix)}, true);
+    }
+    const detail::FrontCounts counts = published_counts();
+    CHECK(counts.room_waits > 0);
+    front_drain();
+    const D3DMATRIX& world = detail::device().state.transforms[6];
+    for (int i = 0; i < 16; ++i) CHECK(world.m[i / 4][i % 4] == float(1999 * 16 + i));
+}
+
+TEST_CASE("M26: stores in a row join one record, and the front's copy holds every byte") {
+    // Three adjacent render-state slots stored one after another, then one inside them again: one record, three joins.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    const detail::FrontCounts before = published_counts();
+    for (uint32_t s = 0x30; s < 0x33; ++s) {
+        f.set_render_state(s, 0x100 + s);
+        front_shadow_store(0x0019E0E0 + s * 4, 4);
+    }
+    f.set_render_state(0x31, 0x777);
+    front_shadow_store(0x0019E0E0 + 0x31 * 4, 4);
+    const detail::FrontCounts after = published_counts();
+    CHECK(after.stores - before.stores == 1);
+    CHECK(after.coalesced_stores - before.coalesced_stores == 3);
+    front_drain();
+    const uint8_t* front = detail::g_front_shadows.base();
+    auto front_slot = [front](uint32_t s) {
+        uint32_t v;
+        std::memcpy(&v, front + (0x0019E0E0 + s * 4 - kD3DGlobalsBase), 4);
+        return v;
+    };
+    CHECK(front_slot(0x30) == 0x130u);
+    CHECK(front_slot(0x31) == 0x777u);
+    CHECK(front_slot(0x32) == 0x132u);
+}
+
+TEST_CASE("M26: decompiled code's calls through the registry's word invokers are logged as the slot's are") {
+    // front_direct, the registry's path: SetTransform from dwords with no guest stack. It is logged (the front's matrix
+    // moves only at the drain) and its bytes are the call's.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    D3DMATRIX* matrix = &test_support::GuestBlock::current()->object<D3DMATRIX>();
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = float(100 + i);
+    const xkrnl::XdkReplacement& r = row("D3DDevice_SetTransform");
+    REQUIRE(r.front_direct != nullptr);
+    const uint32_t words[2] = {6, xmem::guest(matrix)};
+    xkrnl::GuestFrame frame;
+    r.front_direct(0, 0, words, frame);
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = -1.0f;
+    CHECK(detail::device().state.transforms[6].m[0][0] != 100.0f);
+    front_drain();
+    CHECK(detail::device().state.transforms[6].m[0][0] == 100.0f);
+    CHECK(detail::device().state.transforms[6].m[3][3] == 115.0f);
+}
+
+TEST_CASE("M26-D7 PLANTED: a record that keeps a pointer instead of the bytes reads what the game wrote after the call") {
+    // The planted log keeps SetTransform's matrix pointer: the drain then reads the -1s the game wrote after the call,
+    // where the real log keeps the call's bytes. This is what the deferred identity test catches.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    D3DMATRIX* matrix = &test_support::GuestBlock::current()->object<D3DMATRIX>();
+    detail::g_planted_uncaptured = true;
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = float(i + 1);
+    call("D3DDevice_SetTransform", {6, xmem::guest(matrix)}, true);
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = -1.0f;
+    front_drain();
+    detail::g_planted_uncaptured = false;
+    CHECK(detail::device().state.transforms[6].m[0][0] == -1.0f);
 }

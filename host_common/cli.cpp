@@ -194,7 +194,7 @@ const char* const kUsage =
     "            [--overlap-tick-budget <ms> (with --overlap-skip-draw on: the frame budget a tick beside a job is held to, 33 by default, 0 for none; spec M19-D11)]\n"
     "            [--split-updates on|off (jsrf-native only; spec M25: a run of update tasks over two cores, off by default)]\n"
     "            [--d3d-front inline|deferred|thread (jsrf-native only; spec M26: the D3D front on its own core; deferred needs\n"
-    "             --deterministic, thread normal mode)]\n"
+    "             --deterministic; thread with it is the race test)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"

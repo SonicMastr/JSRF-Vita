@@ -425,7 +425,7 @@ if(JSRF_BUILD_HOST)
   add_test(NAME integration_split_updates COMMAND jsrf_integration_tests "--test-case=split updates:*")
   set_tests_properties(integration_split_updates PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
   add_test(NAME integration_front_deferred COMMAND jsrf_integration_tests "--test-case=d3d front:*")
-  set_tests_properties(integration_front_deferred PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
+  set_tests_properties(integration_front_deferred PROPERTIES TIMEOUT 1500 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

@@ -210,7 +210,8 @@ struct Options {
     bool split_updates = false;
     // --d3d-front inline|deferred|thread (spec M26, jsrf-native only; jsrf.exe refuses it, host/main.cpp): the game
     // thread logs each D3D call and the front runs the log, on the game thread at each drain (deferred, deterministic
-    // runs only: the identity test) or on a front thread of its own (thread, normal mode only).
+    // runs only: the identity test) or on a front thread of its own (thread; with --deterministic too, the race test:
+    // its frames must be inline's).
     D3dFront d3d_front = D3dFront::Inline;
     // --overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (spec M19-D6, jsrf-native only, needs
     // --draw-thread serial or overlap and a build with JSRF_RECOMP_TRACK_LOADS): the guest pages the draw and the update

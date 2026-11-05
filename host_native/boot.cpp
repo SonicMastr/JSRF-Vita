@@ -411,6 +411,9 @@ bool install_xgraphc_drains(const symbols::SymbolDb& syms, size_t& count, std::s
     count = 0;
     for (const symbols::XdkSym& x : syms.xdk()) {
         if (x.library != "XGRAPHC" || x.redirect) continue;
+        // XGCompressRect's seven DXT helpers (0x00182C97-0x00183E10) touch no resource header and run once per block:
+        // only their entry, XGCompressRect, drains (the whole-branch review, 2026-11-05).
+        if (x.address >= 0x00182C97 && x.address <= 0x00183E10) continue;
         const game::recomp::Function translation = game::recomp::find_function(x.address);
         if (!translation) continue;
         if (count == kMaxXgraphcDrains) {
@@ -909,12 +912,16 @@ int boot(const Options& o) {
         // collision world's appends; a translated one would reach the game thread's. Its guest block lies in the image
         // area after the XBE, which no allocation hands out, so the guest layout is the one a run without it has.
         if (!task_walks.update) return fail("--split-updates on needs the native update walk (" + cert + ")");
+        // The rows that hold the worker's private state, and the rows that stop the run when the worker reaches them
+        // (split::refuse_on_worker: the random-number generator and the task manager's mutators); a translated one
+        // would run on the worker unchecked, beside the game thread (the whole-branch review, 2026-11-05).
         for (const native::GameOverride& row : native::game_overrides()) {
             const bool needed = std::strncmp(row.name, "matrix::", 8) == 0 || std::strncmp(row.name, "math::", 6) == 0 ||
-                                std::strncmp(row.name, "collision::add_", 15) == 0;
+                                std::strncmp(row.name, "collision::add_", 15) == 0 ||
+                                std::strncmp(row.name, "rng_", 4) == 0 || std::strncmp(row.name, "task::", 6) == 0;
             if (needed && !native::game_row_matches(row.address, row.entry, row.shape))
                 return fail(std::string("--split-updates on needs the decompiled row ") + row.name +
-                            ": the split worker's private state is the decompiled rows' (" + cert + ")");
+                            ": the split worker's private state and its stops are the decompiled rows' (" + cert + ")");
         }
         const uint32_t block = native::split_block_address(img.base + img.size_of_image, native::kImageEnd);
         if (block == 0 || !memory.commit_image(block, native::kSplitBlockBytes))
@@ -945,9 +952,11 @@ int boot(const Options& o) {
         front.mode = o.d3d_front == D3dFront::Thread ? xd3d8::FrontMode::Thread : xd3d8::FrontMode::Deferred;
         front.block = log_at;
         front.bytes = kFrontLogBytes;
-        // The split worker's place (CPU2 with --thread-layout m18): the front runs in the draw phase, the worker in the
-        // update phase, and each sleeps while the other runs.
+        // The split worker's CPU (CPU2 with --thread-layout m18): the front runs in the draw phase, the worker in the
+        // update phase. Four levels below it on the Vita, so that a worker posted while the front still spins after a
+        // Swap's drain preempts it: the Vita does not time-slice equal priorities on one CPU.
         front.placement = placement_of(ThreadRole::Split, o.thread_layout, o.game_cpu, 0, false, o.cpu3_in_use);
+        if (front.placement.vita_priority != 0) front.placement.vita_priority += 4;
         front.may_spin = o.thread_layout == ThreadLayout::M18;
         xd3d8::set_front_log(front);
         // The translation's stores into the D3D shadow region become store records (spec M26-D6).

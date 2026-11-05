@@ -18,6 +18,7 @@ namespace xd3d8 {
 namespace detail {
 
 bool g_deferred_running = false;
+bool g_planted_uncaptured = false;
 
 namespace {
 
@@ -244,7 +245,7 @@ void FrontLog::append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx,
     uint32_t copy_at = kHeaderBytes + round8(4ull * (1 + words));
     for (uint32_t i = 0; i < words; ++i) {
         uint32_t value = args[i];
-        if (capture[i] != 0 && value != 0) {
+        if (capture[i] != 0 && value != 0 && !g_planted_uncaptured) {
             std::memcpy(record + copy_at, xmem::host<const uint8_t>(value), capture[i]);
             value = block_ + at + copy_at;
             copy_at += round8(capture[i]);
@@ -344,6 +345,7 @@ void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReas
 
 void FrontLog::begin_sync(xkrnl::NativeEntry entry, SyncReason why) {
     drain();
+    sync_write_ = write_;
     if (Device* d = current_device())
         if (!check_mirror(mirror_, d->state, entry, counts_.mirror_mismatches < 20)) ++counts_.mirror_mismatches;
     ++counts_.syncs[size_t(why)];
@@ -358,6 +360,10 @@ void FrontLog::begin_sync(xkrnl::NativeEntry entry, SyncReason why) {
 }
 
 void FrontLog::end_sync() {
+    // The body may have logged store records (SetRenderTarget, Reset and the multisample modes write the region), and a
+    // check point or a room wait may have published them: the front would then apply them while the copy below writes
+    // the same view. Drain them first (sync rows are a few a frame), so the front is idle during the copy.
+    if (write_ != sync_write_) drain();
     // The call may have moved the front's bindings, and wrote the game's region through the game's view (logged). The
     // mirror takes the front's bindings, and the front's view the region: the store records the call logged, which the
     // front runs after this, write the same bytes again.
@@ -434,14 +440,14 @@ std::string front_log_line() {
     std::snprintf(line, sizeof line,
                   "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 " (and %" PRIu64 " joined to one), game rows %" PRIu64
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
-                  " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 ", misplaced %" PRIu64
-                  "/%" PRIu64 " (entries on the front thread/runs not replaying), mirror mismatches %" PRIu64
+                  " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 " (%" PRIu64
+                  " outside a replay), mirror mismatches %" PRIu64
                   ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
                   double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.coalesced_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
-                  double(c.room_ns) / 1e6, detail::g_log->records_run(), c.misplaced_entries,
+                  double(c.room_ns) / 1e6, detail::g_log->records_run(),
                   detail::g_log->unreplaying_runs(), c.mirror_mismatches,
                   detail::g_foreign_stores.load(std::memory_order_relaxed));
     std::string out = line;

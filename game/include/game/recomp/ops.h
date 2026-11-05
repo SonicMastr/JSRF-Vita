@@ -139,7 +139,8 @@ inline int64_t x87_to_int<64>(double v, uint16_t control) {
 // FILD m64: the integer as a double. A value that fits 32 bits (almost every one the game loads) converts with the
 // signed 32-bit conversion, which is exact and one instruction; the rest take the 64-bit conversion, which GCC compiles
 // to the soft __aeabi_l2d on the Vita. Both give the same double for every value (the narrow one is exact, and the
-// 64-bit one rounds to nearest even above 2^53, as the x87 does at 53-bit precision), so this changes only the cost.
+// 64-bit one rounds to nearest even above 2^53, where the x87's FILD is exact: the translation's documented rounding of
+// such a value to a double, spec M13-D5), so this changes only the cost.
 // Measured on the title: __aeabi_l2d was 6,079 calls a tick, nearly all from f_00015520 (spec M22, s70).
 inline double x87_fild_i64(int64_t value) {
     const int32_t narrow = int32_t(value);

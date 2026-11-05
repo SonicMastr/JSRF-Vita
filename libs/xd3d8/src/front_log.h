@@ -46,9 +46,6 @@ struct FrontCounts {
     uint64_t syncs[size_t(SyncReason::Count)] = {};
     uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
     uint64_t room_waits = 0, room_ns = 0;    // waits for room in the log
-    // Checks that must stay 0 (spec M26-D4): a logged row entered on the front thread (the game thread's entry run
-    // where the front runs), and a record run where front_replaying() is false (the front making guest writes again).
-    uint64_t misplaced_entries = 0;
     uint64_t mirror_mismatches = 0;          // drains after which the mirror was not the front's bindings
 };
 
@@ -89,7 +86,8 @@ public:
     // Waits until the front has run every record logged so far (thread), or runs them here (deferred).
     void drain();
     void count_game_row() { ++counts_.game_rows; }
-    void count_misplaced_entry() { ++counts_.misplaced_entries; }
+    // Must stay 0 (spec M26-D4): records the front ran while front_replaying() was false, where it would make the
+    // game's guest writes a second time.
     uint64_t unreplaying_runs() const { return unreplaying_runs_.load(std::memory_order_relaxed); }
     // The sync calls by the adapter they ran: a sync call is a drain, a pause of the pipeline, so the line names the
     // rows that make them. The game thread fills the slots; any thread reads them (each field its own atomic).
@@ -129,6 +127,7 @@ private:
     uint64_t write_ = 0;         // the game thread's position
     uint64_t room_end_ = 0;      // the write position the front's last-read progress leaves room up to
     uint32_t unpublished_ = 0;   // records written since the last check point (thread mode)
+    uint64_t sync_write_ = 0;    // the write position at begin_sync (end_sync drains what the body logged)
     bool open_store_ = false;    // the last record is a store the front cannot have read (extend_store)
     uint32_t open_store_at_ = 0;
     uint64_t run_ = 0;           // the front's position (deferred: the game thread's own; thread: the front thread's)
@@ -153,6 +152,9 @@ FrontLog* active_front_log();
 // drain. A logged row's body then moves the front's state only: its guest writes were made at the call (spec M26-D4).
 // Inline: the setters ask at every call.
 extern bool g_deferred_running;
+// PLANTED, tests only (spec M26-D7): a call record keeps each captured argument's pointer instead of copying its bytes,
+// so the front reads them when it runs the record. tests/xd3d8/test_front_log.cpp shows the comparison then fails.
+extern bool g_planted_uncaptured;
 inline bool front_replaying() {
     if (g_front_log_stack_high != 0) return on_front_log_thread();
     return g_deferred_running;

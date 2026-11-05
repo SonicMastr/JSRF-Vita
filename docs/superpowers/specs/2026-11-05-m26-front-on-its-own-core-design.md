@@ -42,11 +42,11 @@ broke the bindings (devkit session s82: a GXM bank miss in the heavy scene; on t
 
 ## M26-D2 Row classes
 
-Every D3D row has one class, in one table that an exact-table test checks (`tests/xd3d8/test_front_classes.cpp`):
+Every D3D row has one class (`libs/xd3d8/src/replacements.cpp`; `tests/xd3d8/test_front_log.cpp` checks the counts, 38 sync, 32 game and 22 logged, and the class of each row named below):
 
 - **logged**: the game thread runs the row's guest effects (D4), copies its captured bytes (D3) and the call into the
-  log, and returns at once with the result the row always returns (void rows leave EAX as the adapter does; the
-  `HRESULT` rows logged return `S_OK`, which is all they return). The front runs the row's adapter from the record later.
+  log, and returns at once (every logged row returns nothing, which a static_assert holds: EAX is left as the adapter
+  leaves it). The front runs the row's adapter from the record later.
 - **sync**: the game thread drains the log (waits until the front has run every logged call, D5), then runs the row
   itself, as `inline` does. A row is sync when the game reads something it returns or writes (`Get*`, `Create*`,
   `Lock*`, `D3DResource_Release`, `Register`, `GetDesc`, `GetTile`), when it presents or waits (`Swap`,
@@ -89,8 +89,9 @@ sync call: the drain runs every earlier call while the resource still exists, th
 
 A drain waits until the front has run every record logged so far (`thread`) or runs them (`deferred`). The game thread
 drains before every sync row, before the XGRAPHC header setters (`XGSetTextureHeader` and its siblings, which run
-translated and rewrite headers the front may still read), and at every kernel wait the game makes from the D3D's own
-waits. Entries run on the front thread while records are pending and on the game thread after a drain;
+translated and rewrite headers the front may still read; XGCompressRect's seven DXT helpers are left out, the entry
+drains), and again after a sync row's body when the body logged records (`end_sync`, so the front is idle while the region
+is copied into its view). Entries run on the front thread while records are pending and on the game thread after a drain;
 `check_front_entry` accepts the thread that holds the front, which a drain hands back.
 
 ## M26-D6 The game's own stores into the shadow region
@@ -107,8 +108,8 @@ game's region happens on the game thread.
 
 - `deferred` against `inline` on `fast_route213.txt` (deterministic, scrubbed): the hash log and `--frame-digest-log`
   equal for every frame (`integration_front_deferred`).
-- A planted record that keeps a pointer instead of its captured bytes must make that comparison fail (the planted test
-  for D3, as M18's `deferred` mode has).
+- A planted record that keeps a pointer instead of its captured bytes reads what the game wrote after the call
+  (`detail::g_planted_uncaptured`, the planted case in `tests/xd3d8/test_front_log.cpp`).
 - `thread` with `--deterministic` against inline: every frame digest equal (the race test; normal mode adds the other
   guest threads, so PC normal-mode runs check the `d3d front:` line's mirror mismatches, 0 at every drain).
 - `thread` on the device: the probe images of every leg are identical (dHash 0) to `inline`'s.
@@ -138,3 +139,14 @@ check found 0 mirror mismatches. The probes at frames 1900 and 2300 differ from 
 character's pose, as two inline sessions differ from each other: that scene's animation follows real time in normal
 mode, so frame N's pose moves with the frame rate; frame 900 is identical, and exactness rests on the deterministic
 digests (deferred and thread against inline).
+
+## Rulings (the whole-branch review, 2026-11-05)
+
+- `--split-updates on` requires the random-number and task-manager rows too: their worker stops live only in the
+  decompiled rows (`split::refuse_on_worker`).
+- The front thread takes the split worker's CPU four levels below it, so a worker posted while the front spins after a
+  Swap's drain preempts it.
+- Unguarded premises, recorded rather than enforced: resource headers change only through D3D's rows or the XGRAPHC
+  setters (drained), and vertex and texture memory only after a Lock (sync); a store into the region through a pointer a
+  flagged function received from another function is missed (in this XBE only 0x001564B0, flagged, forms one, and the
+  D3D functions that do are all replaced).
