@@ -382,8 +382,10 @@ void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xd
         if (row.address == kSetVertexShaderConstant && row.direct) game::render::g_vertex_constant_sink = &vertex_constant_sink;
 }
 
-// Spec M26: the call log's size (a power of two): a heavy tick logs about 1 MiB, mostly index lists.
-constexpr uint32_t kFrontLogBytes = 4u << 20;
+// Spec M26: the call log's size (a power of two). It holds the front thread's lag, not a tick: a heavy tick logs about
+// 210 KiB (fast_route213 on the PC). 1 MiB fits the Vita's image area after the split worker's block (the image area
+// ends at 0x00400000 there, guest_memory.h kVitaLayout, and the log starts at 0x002C0000).
+constexpr uint32_t kFrontLogBytes = 1u << 20;
 
 // Spec M26-D5: the XGRAPHC functions run translated, and the header setters among them rewrite resource headers a
 // logged call may still read; each drains the log first. A fixed set of thunks, one per function, each calling the
@@ -934,7 +936,8 @@ int boot(const Options& o) {
         const uint32_t log_at = split_at == 0 ? 0 : (split_at + native::kSplitBlockBytes + 0xFFFFu) & ~0xFFFFu;
         if (log_at == 0 || uint64_t(log_at) + kFrontLogBytes > native::kImageEnd ||
             !memory.commit_image(log_at, kFrontLogBytes))
-            return fail("--d3d-front: no room for the log after the XBE image");
+            return fail("--d3d-front: no room for the log's " + std::to_string(kFrontLogBytes >> 10) +
+                        " KiB after the XBE image (the image area ends at " + symbols::hex8(native::kImageEnd) + ")");
         xd3d8::FrontLogConfig front;
         front.mode = o.d3d_front == D3dFront::Thread ? xd3d8::FrontMode::Thread : xd3d8::FrontMode::Deferred;
         front.block = log_at;
