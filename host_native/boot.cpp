@@ -382,10 +382,11 @@ void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xd
         if (row.address == kSetVertexShaderConstant && row.direct) game::render::g_vertex_constant_sink = &vertex_constant_sink;
 }
 
-// Spec M26: the call log's size (a power of two). It holds the front thread's lag, not a tick: a heavy tick logs about
-// 210 KiB (fast_route213 on the PC). 1 MiB fits the Vita's image area after the split worker's block (the image area
-// ends at 0x00400000 there, guest_memory.h kVitaLayout, and the log starts at 0x002C0000).
-constexpr uint32_t kFrontLogBytes = 1u << 20;
+// Spec M26: the call log's size (a power of two). It holds the front thread's lag, not a tick (a heavy tick logs about
+// 1.2 MiB on the device, mostly index lists), and it is small so that it stays in the cache the two cores share: a
+// 1 MiB ring that every record passes through missed on nearly every line written (devkit session s83). A front thread
+// that falls more than the ring behind makes the game thread wait (the room waits of the d3d front line).
+constexpr uint32_t kFrontLogBytes = 128u << 10;
 
 // Spec M26-D5: the XGRAPHC functions run translated, and the header setters among them rewrite resource headers a
 // logged call may still read; each drains the log first. A fixed set of thunks, one per function, each calling the

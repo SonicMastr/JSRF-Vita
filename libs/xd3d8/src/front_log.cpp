@@ -141,17 +141,23 @@ uint32_t FrontLog::reserve(uint32_t bytes) {
     uint32_t at = uint32_t(write_ & (capacity_ - 1));
     const uint32_t to_end = capacity_ - at;
     const uint64_t need = bytes > to_end ? uint64_t(to_end) + bytes : bytes;   // a wrap record first
-    const uint64_t progress = mode_ == FrontMode::Thread ? handshake_->progress() : run_;
-    if (capacity_ - (write_ - progress) < need) {
-        const uint64_t start = xplat_monotonic_ns();
-        ++counts_.room_waits;
-        if (mode_ == FrontMode::Thread) {
-            handshake_->front_check_point(write_, true);
-            handshake_->front_wait_until(write_ + need - capacity_);
-        } else {
-            drain();
+    // The front's progress only grows, so the room it left last time we read it is still there: the progress line,
+    // which the front thread writes after its records, is read again only when that room runs out (a read of it at
+    // every record moved the line between the two cores: reserve was 1.96 ms a frame of the game thread, s83).
+    if (write_ + need > room_end_) {
+        room_end_ = (mode_ == FrontMode::Thread ? handshake_->progress() : run_) + capacity_;
+        if (write_ + need > room_end_) {
+            const uint64_t start = xplat_monotonic_ns();
+            ++counts_.room_waits;
+            if (mode_ == FrontMode::Thread) {
+                handshake_->front_check_point(write_, true);
+                handshake_->front_wait_until(write_ + need - capacity_);
+            } else {
+                drain();
+            }
+            counts_.room_ns += xplat_monotonic_ns() - start;
+            room_end_ = (mode_ == FrontMode::Thread ? handshake_->progress() : run_) + capacity_;
         }
-        counts_.room_ns += xplat_monotonic_ns() - start;
     }
     if (bytes > to_end) {
         const Header wrap{kWrap, 0, to_end, 0, 0, 0};
@@ -170,8 +176,12 @@ void FrontLog::publish_records(bool force) {
 }
 
 void FrontLog::append_store(uint32_t address, uint32_t size) {
-    const uint64_t low = std::max<uint64_t>(address, kD3DGlobalsBase);
-    const uint64_t high = std::min<uint64_t>(uint64_t(address) + size, kD3DGlobalsEnd);
+    // Only the part the front reads: the draw snapshot's range (texture-stage and render-state slots, which render_state
+    // and the stage reads also lie in). The dirty flags, the stream and index shadows and the rest the front only
+    // writes (or_dirty's own read-modify-write), so the game's values of them need not reach its copy; most stores were
+    // the setters' dirty ORs.
+    const uint64_t low = std::max<uint64_t>(address, kSnapshotBegin);
+    const uint64_t high = std::min<uint64_t>(uint64_t(address) + size, kSnapshotEnd);
     if (low >= high) return;
     const uint32_t n = uint32_t(high - low);
     const uint32_t bytes = kHeaderBytes + round8(n);

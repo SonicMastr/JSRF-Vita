@@ -117,6 +117,7 @@ private:
     uint8_t* host_;              // block_'s host address
     uint32_t capacity_;
     uint64_t write_ = 0;         // the game thread's position
+    uint64_t room_end_ = 0;      // the write position the front's last-read progress leaves room up to
     uint32_t unpublished_ = 0;   // records written since the last check point (thread mode)
     uint64_t run_ = 0;           // the front's position (deferred: the game thread's own; thread: the front thread's)
     Bindings mirror_;
