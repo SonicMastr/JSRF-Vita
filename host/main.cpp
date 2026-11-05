@@ -42,6 +42,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "jsrf: --split-updates is jsrf-native's (spec M25: it splits the native update walk)\n");
         return 2;
     }
+    if (opts->d3d_front != host::D3dFront::Inline) {
+        std::fprintf(stderr, "jsrf: --d3d-front is jsrf-native's (spec M26: it installs the D3D rows' front entries)\n");
+        return 2;
+    }
     if (!opts->replay_dir.empty()) {
         std::fprintf(stderr, "jsrf: --replay-dir is jsrf-native's (it replays recorded frames without loading the game)\n");
         return 2;

@@ -9,6 +9,7 @@
 #include <xmem/guest.h>
 #include <xplat/xplat.h>
 
+#include <string>
 #include <vector>
 
 #include "xd3d8/d3d_types.h"
@@ -81,6 +82,33 @@ void set_recorder_thread(const RecorderThreadConfig& config);
 // (xd3d8_back/capture_copy.h): CaptureCopy::Prefetch, the default, or CaptureCopy::Plain (memcpy). Set before
 // CreateDevice, which applies it.
 void set_capture_copy(CaptureCopy copy);
+// Spec M26 (--d3d-front): where the Direct3D front runs.
+//   Inline:   inside each call, on the game thread (today's behaviour; the default).
+//   Deferred: the game thread logs each call and runs the log itself at every drain (a sync row, Swap); deterministic
+//             runs only, the identity test of the log's records.
+//   Thread:   a front thread runs the log as it fills, while the game thread goes on.
+// Deferred and Thread need the native host: every D3D row's `front` entry installed in place of its adapter, and the
+// translation's shadow-store hook set to front_shadow_store.
+enum class FrontMode { Inline, Deferred, Thread };
+struct FrontLogConfig {
+    FrontMode mode = FrontMode::Inline;
+    uint32_t block = 0;    // the log: the guest address of `bytes` of committed guest memory nothing else uses
+    uint32_t bytes = 0;    // a power of two, at least 64 KiB
+    xplat_placement placement{0, 0, XPLAT_PRIORITY_NORMAL};   // the front thread's
+    bool may_spin = false;                                    // the front thread spins up to 50 us before it sleeps
+};
+// Set before CreateDevice, which starts the log.
+void set_front_log(const FrontLogConfig& config);
+FrontMode front_mode();
+// The translation's shadow-store hook in Deferred and Thread mode (game::recomp::g_shadow_store_hook): a store of `size`
+// bytes the game made at `address`, which overlaps the shadow region, becomes a store record. The game thread only.
+void front_shadow_store(uint32_t address, uint32_t size);
+// Runs (Deferred) or waits for (Thread) every call logged so far: the host's drain before game code that rewrites
+// memory the front may still read (the XGRAPHC header setters). Nothing in Inline mode or before CreateDevice.
+void front_drain();
+// `d3d front: <mode>, calls <n> (<MiB> MiB), stores <n>, game rows <n>, syncs <row>/<destroys>/<game buffer>/<oversize>,
+// drains <n> (<ms> ms), room waits <n> (<ms> ms)`, from the counts the last Swap published; empty in Inline mode.
+std::string front_log_line();
 // Spec M18-D4.1: what each replacement row does, checked by driving every row (tests/xd3d8/test_row_classes.cpp).
 //   FrontOnly:      front state only; no path through the call sends a packet.
 //   FrontAndPacket: front state, and on some path one or more packets for the back.

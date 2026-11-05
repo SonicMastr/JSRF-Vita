@@ -21,6 +21,8 @@ void destroy_resource(D3DResource* resource);
 // more ((Common & 0x78FFFF) == 0, as SetTexture 0x0018DF10 tests).
 void add_internal_ref(D3DResource* resource);
 void drop_internal_ref(D3DResource* resource);
+// Whether drop_internal_ref(resource) would destroy the resource or its parent texture (spec M26-D4).
+bool drop_destroys(const D3DResource* resource);
 
 // Width and height of a surface: Size for linear surfaces, the log2 fields of Format otherwise (notes §C).
 void surface_extent(const D3DSurface& s, DWORD& width, DWORD& height);

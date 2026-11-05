@@ -43,6 +43,8 @@ struct RenderStall {
 
 // --d3d-recorder's three modes (xd3d8::RecorderMode, spec M18-D4.5).
 enum class D3dRecorder { Inline, Deferred, Thread };
+// --d3d-front (spec M26): where the Direct3D front runs.
+enum class D3dFront { Inline, Deferred, Thread };
 // --d3d-copy's two copies (xd3d8::CaptureCopy, spec M18-D4.2).
 enum class D3dCopy { Prefetch, Plain };
 
@@ -206,6 +208,10 @@ struct Options {
     // of a split class (host_native/runtime/split_updates.h) runs its second half on a worker beside the game thread,
     // merged so guest memory is the serial run's. In deterministic mode both halves run on the game thread, in order.
     bool split_updates = false;
+    // --d3d-front inline|deferred|thread (spec M26, jsrf-native only; jsrf.exe refuses it, host/main.cpp): the game
+    // thread logs each D3D call and the front runs the log, on the game thread at each drain (deferred, deterministic
+    // runs only: the identity test) or on a front thread of its own (thread, normal mode only).
+    D3dFront d3d_front = D3dFront::Inline;
     // --overlap-page-census <file> [--overlap-page-census-frames <first>-<last>] (spec M19-D6, jsrf-native only, needs
     // --draw-thread serial or overlap and a build with JSRF_RECOMP_TRACK_LOADS): the guest pages the draw and the update
     // beside it share, written to <file> (game data: keep it outside the repository). Frames 1171-1441 by default.

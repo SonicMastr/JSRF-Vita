@@ -9,6 +9,7 @@
 #include "change_census.h"
 #include "default_state.h"
 #include "device.h"
+#include "front_log.h"
 #include "frame_builder.h"
 #include "shadows.h"
 #include "xd3d8/xd3d8.h"
@@ -149,6 +150,7 @@ DWORD XBOXAPI D3DDevice_Swap(DWORD) {
     d.recorder.send(present);
     d.recorder.after_present();
     d.recorder.publish_counts();   // spec M18-D10: what the recorder's lines read on any thread
+    if (detail::FrontLog* log = detail::active_front_log()) log->publish();   // spec M26: the `d3d front:` line's
     d.resident_buffers.publish();
     if (g_services.frame_presented) g_services.frame_presented(d.frames_presented);   // spec M4b-D8
     // M3b-D9: every 600th presented frame, the draws since the last line, then the counters restart.

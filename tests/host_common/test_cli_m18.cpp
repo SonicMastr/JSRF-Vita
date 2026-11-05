@@ -659,3 +659,27 @@ TEST_CASE("M25-D3: --split-updates takes on or off (off by default), with --dete
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "on", "--draw-thread", "overlap"}, true, err));
     CHECK(err == "--split-updates on cannot be combined with --draw-thread overlap");
 }
+
+TEST_CASE("M26-D1: --d3d-front takes inline, deferred (deterministic only) or thread (normal mode only)") {
+    std::string err;
+    auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
+    REQUIRE(o);
+    CHECK(o->d3d_front == host::D3dFront::Inline);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "thread"}, false, err);
+    REQUIRE(o);
+    CHECK(o->d3d_front == host::D3dFront::Thread);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--d3d-front", "deferred"}, false, err);
+    REQUIRE(o);
+    CHECK(o->d3d_front == host::D3dFront::Deferred);
+    o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "inline"}, false, err);
+    REQUIRE(o);
+    CHECK(o->d3d_front == host::D3dFront::Inline);
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "on"}, false, err));
+    CHECK(err == "--d3d-front needs inline, deferred or thread");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "deferred"}, false, err));
+    CHECK(err == "--d3d-front deferred needs --deterministic");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--deterministic", "--d3d-front", "thread"}, false, err));
+    CHECK(err == "--d3d-front thread needs normal mode (it cannot be combined with --deterministic)");
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "thread", "--draw-thread", "serial"}, true, err));
+    CHECK(err == "--d3d-front deferred|thread cannot be combined with --draw-thread serial|overlap");
+}

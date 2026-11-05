@@ -1,5 +1,6 @@
 #include "boot.h"
 
+#include <game/recomp/cpu.h>
 #include <game/recomp/runtime.h>
 #include <game/x87.h>
 #include <game/render_sink.h>
@@ -37,6 +38,7 @@
 #include <xplat/xplat.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -49,6 +51,7 @@
 #include <new>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frame_recorder.h"
@@ -379,8 +382,50 @@ void install_vertex_constant_sink(const std::vector<native::GuestServiceRow>& xd
         if (row.address == kSetVertexShaderConstant && row.direct) game::render::g_vertex_constant_sink = &vertex_constant_sink;
 }
 
+// Spec M26: the call log's size (a power of two): a heavy tick logs about 1 MiB, mostly index lists.
+constexpr uint32_t kFrontLogBytes = 4u << 20;
+
+// Spec M26-D5: the XGRAPHC functions run translated, and the header setters among them rewrite resource headers a
+// logged call may still read; each drains the log first. A fixed set of thunks, one per function, each calling the
+// translation it replaced.
+constexpr size_t kMaxXgraphcDrains = 32;
+game::recomp::Function g_xgraphc_translations[kMaxXgraphcDrains] = {};
+template <size_t I>
+void xgraphc_drain(game::recomp::Cpu& c) {
+    xd3d8::front_drain();
+    g_xgraphc_translations[I](c);
+}
+template <size_t... I>
+constexpr std::array<game::recomp::Function, sizeof...(I)> xgraphc_thunks(std::index_sequence<I...>) {
+    return {&xgraphc_drain<I>...};
+}
+
+bool install_xgraphc_drains(const symbols::SymbolDb& syms, size_t& count, std::string& err) {
+    static constexpr std::array<game::recomp::Function, kMaxXgraphcDrains> thunks =
+        xgraphc_thunks(std::make_index_sequence<kMaxXgraphcDrains>{});
+    count = 0;
+    for (const symbols::XdkSym& x : syms.xdk()) {
+        if (x.library != "XGRAPHC" || x.redirect) continue;
+        const game::recomp::Function translation = game::recomp::find_function(x.address);
+        if (!translation) continue;
+        if (count == kMaxXgraphcDrains) {
+            err = "--d3d-front: more XGRAPHC functions than drain thunks";
+            return false;
+        }
+        g_xgraphc_translations[count] = translation;
+        if (!native::override_with_function(x.address, thunks[count])) {
+            err = "--d3d-front: cannot override " + x.name;
+            return false;
+        }
+        ++count;
+    }
+    return true;
+}
+
+// `front` (spec M26, --d3d-front deferred|thread): each D3D row's front entry goes in its slot instead of its adapter,
+// and the row stays out of the direct registry, so decompiled code's calls of it reach the front entry through the slot.
 bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<native::GuestServiceRow>& direct,
-                  std::string& err) {
+                  bool front, std::string& err) {
     const std::map<std::string, xkrnl::XdkReplacement> rows = xdk_replacements();
     size_t used = 0;
     for (const symbols::XdkSym& x : syms.xdk()) {
@@ -392,12 +437,14 @@ bool override_xdk(const symbols::SymbolDb& syms, XdkCounts& counts, std::vector<
                 err = "XDK replacement " + x.name + " at " + symbols::hex8(x.address) + " " + err;
                 return false;
             }
-            if (!native::override_with_adapter(x.address, row->second.native)) {
+            const bool front_entry = front && row->second.front != nullptr;
+            if (!native::override_with_adapter(x.address, front_entry ? row->second.front : row->second.native)) {
                 err = "XDK replacement " + x.name + ": no translated function at " + symbols::hex8(x.address);
                 return false;
             }
             ++used;
             ++counts.registered;
+            if (front_entry) continue;
             // Spec M20-D3: decompiled code's calls of it run it from dwords, while its slot holds this adapter.
             direct.push_back(native::GuestServiceRow{x.address, game::recomp::find_function(x.address),
                                                      row->second.direct, row->second.conv,
@@ -723,7 +770,8 @@ int boot(const Options& o) {
     bool overlap_decides = false;  // --overlap-skip-draw: the overlap's tail runs the catch-up policy (draw_tick.h)
     XdkCounts xdk_counts;
     std::vector<native::GuestServiceRow> xdk_direct;
-    if (!override_xdk(syms, xdk_counts, xdk_direct, err)) return fail(err + " (" + cert + ")");
+    if (!override_xdk(syms, xdk_counts, xdk_direct, o.d3d_front != D3dFront::Inline, err))
+        return fail(err + " (" + cert + ")");
     {
         std::optional<lockstep::CriGlueServices> glue = lockstep::jsrf_cri_glue_services(syms, err);
         if (!glue) return fail("lockstep: " + err);
@@ -878,6 +926,31 @@ int boot(const Options& o) {
                    unsigned(native::kSplitMaximumRun),
                    o.deterministic ? "both halves on the game thread (deterministic mode)" : "the second half on a worker",
                    unsigned(block));
+    }
+    if (o.d3d_front != D3dFront::Inline) {
+        // Spec M26: the log lies in the image area after the XBE, past the split worker's block (used or not), which no
+        // allocation hands out, so the guest layout is the one a run without it has.
+        const uint32_t split_at = native::split_block_address(img.base + img.size_of_image, native::kImageEnd);
+        const uint32_t log_at = split_at == 0 ? 0 : (split_at + native::kSplitBlockBytes + 0xFFFFu) & ~0xFFFFu;
+        if (log_at == 0 || uint64_t(log_at) + kFrontLogBytes > native::kImageEnd ||
+            !memory.commit_image(log_at, kFrontLogBytes))
+            return fail("--d3d-front: no room for the log after the XBE image");
+        xd3d8::FrontLogConfig front;
+        front.mode = o.d3d_front == D3dFront::Thread ? xd3d8::FrontMode::Thread : xd3d8::FrontMode::Deferred;
+        front.block = log_at;
+        front.bytes = kFrontLogBytes;
+        // The split worker's place (CPU2 with --thread-layout m18): the front runs in the draw phase, the worker in the
+        // update phase, and each sleeps while the other runs.
+        front.placement = placement_of(ThreadRole::Split, o.thread_layout, o.game_cpu, 0, false, o.cpu3_in_use);
+        front.may_spin = o.thread_layout == ThreadLayout::M18;
+        xd3d8::set_front_log(front);
+        // The translation's stores into the D3D shadow region become store records (spec M26-D6).
+        game::recomp::g_shadow_store_hook = &xd3d8::front_shadow_store;
+        size_t drains = 0;
+        if (!install_xgraphc_drains(syms, drains, err)) return fail(err + " (" + cert + ")");
+        log::write(log::Level::Info, "d3d front: %s; the log's %u KiB at 0x%08X; %zu XGRAPHC functions drain it first",
+                   o.d3d_front == D3dFront::Thread ? "thread" : "deferred", unsigned(kFrontLogBytes >> 10),
+                   unsigned(log_at), drains);
     }
     bool billboard_group_on = false;
     if (!native::install_billboard_group(billboard_group_on, err)) return fail(err + " (" + cert + ")");

@@ -99,6 +99,17 @@ void add_internal_ref(D3DResource* resource) {
     resource->Common += kCommonInternalRefOne;
 }
 
+// Whether drop_internal_ref(resource) would destroy something: the resource, or the parent texture of a surface level
+// (spec M26-D4: such a drop makes its call a sync call). The same tests drop_internal_ref makes, in its order.
+bool drop_destroys(const D3DResource* resource) {
+    if (common_internal_refs(resource->Common) != 1) return false;
+    if (D3DResource* parent = surface_parent(const_cast<D3DResource*>(resource))) {
+        const DWORD after = parent->Common - kCommonInternalRefOne;
+        if ((after & (kCommonInternalRefMask | kCommonRefCountMask)) == 0) return true;
+    }
+    return common_refcount(resource->Common) == 0 && (resource->Common & kCommonD3DCreated) != 0;
+}
+
 // FUN_00192A10: on the 1 -> 0 transition the Parent loses its internal reference and is destroyed when nothing holds it
 // ((Common & 0x78FFFF) == 0); then the resource itself is destroyed if the game holds no reference, else it just loses
 // the count.

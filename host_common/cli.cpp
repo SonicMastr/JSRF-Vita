@@ -193,6 +193,8 @@ const char* const kUsage =
     "            [--overlap-skip-draw on|off (with --draw-thread overlap and --catch-up above 1; spec M19-D5)]\n"
     "            [--overlap-tick-budget <ms> (with --overlap-skip-draw on: the frame budget a tick beside a job is held to, 33 by default, 0 for none; spec M19-D11)]\n"
     "            [--split-updates on|off (jsrf-native only; spec M25: a run of update tasks over two cores, off by default)]\n"
+    "            [--d3d-front inline|deferred|thread (jsrf-native only; spec M26: the D3D front on its own core; deferred needs\n"
+    "             --deterministic, thread normal mode)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
     "             [--replay-draws <n>[,<n>...]] [--replay-describe]]\n"
     "            [--catch-up <1-4>] [--skip-draw-every <n>] [--tick-hash-log <file>] [--tick-dump <tick> --dump-dir <folder>]\n"
@@ -506,6 +508,20 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
             }
             o.overlap_census_first = uint32_t(std::min<uint64_t>(range[0].first, 0xFFFFFFFFull));
             o.overlap_census_last = uint32_t(std::min<uint64_t>(range[0].second, 0xFFFFFFFFull));
+            continue;
+        }
+        if (a == "--d3d-front") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value == "inline") {
+                o.d3d_front = D3dFront::Inline;
+            } else if (value == "deferred") {
+                o.d3d_front = D3dFront::Deferred;
+            } else if (value == "thread") {
+                o.d3d_front = D3dFront::Thread;
+            } else {
+                err = "--d3d-front needs inline, deferred or thread";
+                return std::nullopt;
+            }
             continue;
         }
         if (a == "--split-updates") {
@@ -998,6 +1014,20 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     // Spec M25-D3: the split worker's matrix stack and the overlap's copy both take the matrix library's per-thread
     // redirect, which serves one of them at a time.
+    // Spec M26-D1: deferred runs the log on the game thread at fixed points, the identity test; thread has a thread of
+    // its own, whose timing a deterministic run cannot have.
+    if (o.d3d_front == D3dFront::Deferred && !o.deterministic) {
+        err = "--d3d-front deferred needs --deterministic";
+        return std::nullopt;
+    }
+    if (o.d3d_front == D3dFront::Thread && o.deterministic) {
+        err = "--d3d-front thread needs normal mode (it cannot be combined with --deterministic)";
+        return std::nullopt;
+    }
+    if (o.d3d_front != D3dFront::Inline && o.draw_thread != DrawThread::Off) {
+        err = "--d3d-front deferred|thread cannot be combined with --draw-thread serial|overlap";
+        return std::nullopt;
+    }
     if (o.split_updates && o.draw_thread == DrawThread::Overlap) {
         err = "--split-updates on cannot be combined with --draw-thread overlap";
         return std::nullopt;

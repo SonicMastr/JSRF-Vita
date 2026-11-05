@@ -291,3 +291,60 @@ TEST_CASE("split updates: jsrf-native with --split-updates on leaves the hash lo
         for (const fs::path& p : {off.log, off.hashes, on.log, on.hashes}) fs::remove(p, ec);
     }
 }
+
+TEST_CASE("d3d front: jsrf-native with --d3d-front deferred leaves the hash log and frames inline leaves (M26-D7)") {
+    // Spec M26-D7: deferred mode logs every D3D call, with its captured bytes and the guest writes made at the call,
+    // and runs the log on the game thread at each drain (each sync row, each Swap). A record that is not self-contained,
+    // or a guest write that belongs at the call and was left to the log, changes the hash log or a frame's digest.
+    const std::string xbe = xbe_from_env();
+    if (xbe.empty()) {
+        MESSAGE("JSRF_XBE not set; skipping");
+        return;
+    }
+    const fs::path native = native_exe();
+    if (native.empty() || !fs::exists(native)) {
+        MESSAGE("no jsrf-native.exe (set JSRF_NATIVE_EXE, or build an x64 preset with -Xbe); skipping");
+        return;
+    }
+    const fs::path inline_digests = unique_temp_path("jsrf_front_inline_digests").replace_extension(".txt");
+    const fs::path deferred_digests = unique_temp_path("jsrf_front_deferred_digests").replace_extension(".txt");
+    const std::wstring script =
+        L"--input-script " + quote_path(script_path("fast_route213.txt")) + L" --renderer null";
+    RunOptions o;
+    o.exe = native;
+    o.run_for = kNativeVirtualSeconds;
+    const DeterministicRun in =
+        deterministic_run(xbe, "jsrf_front_inline", script + L" --frame-digest-log " + quote_path(inline_digests), o);
+    bool ok = check_run(in, kModeLine, true);
+    const DeterministicRun deferred = deterministic_run(
+        xbe, "jsrf_front_deferred",
+        script + L" --d3d-front deferred --frame-digest-log " + quote_path(deferred_digests) + L" --hash-compare " +
+            quote_path(in.hashes),
+        o);
+    ok = check_run(deferred, kModeLine, true) && ok;
+    CHECK(deferred.log_text.find("lockstep: diverged") == std::string::npos);
+    std::string err;
+    const std::optional<host::lockstep::HashLog> log =
+        host::lockstep::parse_hash_log(read_all(deferred.hashes), err);
+    REQUIRE_MESSAGE(log, deferred.hashes.string(), ": ", err);
+    CHECK_MESSAGE(log->frames.size() >= kCompareFrames, "the deferred run ends at frame ", log->frames.size());
+    ok = ok && log->frames.size() >= kCompareFrames;
+    // Every frame's digest equal, and the run did log calls ("d3d front: deferred, calls <n> ...").
+    const std::string a = read_all(inline_digests), b = read_all(deferred_digests);
+    CHECK_MESSAGE(!a.empty(), "no frame digests in ", inline_digests.string());
+    CHECK_MESSAGE(a == b, "the frame digests differ: ", inline_digests.string(), " ", deferred_digests.string());
+    ok = ok && !a.empty() && a == b;
+    const size_t at = deferred.log_text.rfind("d3d front: deferred, calls ");
+    unsigned long long calls = 0;
+    const bool counted =
+        at != std::string::npos && sscanf_s(deferred.log_text.c_str() + at, "d3d front: deferred, calls %llu", &calls) == 1;
+    CHECK_MESSAGE(counted, "no d3d front line in ", deferred.log.string());
+    CHECK_MESSAGE(calls > 0, "no call was logged: ", deferred.log.string());
+    if (counted) MESSAGE("logged calls: ", calls);
+    ok = ok && calls > 0;
+    if (ok) {
+        std::error_code ec;
+        for (const fs::path& p : {in.log, in.hashes, deferred.log, deferred.hashes, inline_digests, deferred_digests})
+            fs::remove(p, ec);
+    }
+}

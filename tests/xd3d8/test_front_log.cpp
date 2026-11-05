@@ -1,0 +1,181 @@
+// Spec M26: the Direct3D front on its own core. The rows' classes (D2), and the deferred log against inline calls: the
+// same shadow region, reference counts and front state once drained, captured bytes that the game may change after the
+// call (D3), the guest writes made at the call (D4) and the sync calls (a destroying drop).
+#include <doctest/doctest.h>
+
+#include <xkrnl/adapter.h>
+#include <xkrnl/xdk_replacement.h>
+
+#include <cstring>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "d3d_fixture.h"
+#include "device.h"
+#include "surfaces.h"
+
+using namespace xd3d8;
+
+namespace {
+
+const xkrnl::XdkReplacement& row(const char* name) {
+    for (const xkrnl::XdkReplacement& r : replacements())
+        if (std::string(r.name) == name) return r;
+    FAIL("no row ", name);
+    static xkrnl::XdkReplacement none{};
+    return none;
+}
+
+// Calls a row the way translated code does: its arguments and a return address on a guest stack, then the entry
+// installed in the row's slot (`front` with --d3d-front, `native` without). Returns ESP's change (the popped bytes).
+uint32_t call(const char* name, std::initializer_list<uint32_t> args, bool front) {
+    const xkrnl::XdkReplacement& r = row(name);
+    auto* stack = static_cast<uint32_t*>(test_support::GuestBlock::current()->bytes(256, 16));
+    uint32_t* top = stack + 64 - 1 - args.size();
+    top[0] = 0xDEADBEEF;   // the return address
+    size_t i = 1;
+    for (uint32_t a : args) top[i++] = a;
+    xkrnl::GuestFrame f;
+    f.esp = xmem::guest(top);
+    (front ? r.front : r.native)(f);
+    return f.esp - xmem::guest(top);
+}
+
+// Restores inline mode when a test ends, so the next test's CreateDevice starts no log.
+struct FrontModeGuard {
+    explicit FrontModeGuard(const FrontLogConfig& c) { set_front_log(c); }
+    ~FrontModeGuard() { set_front_log(FrontLogConfig{}); }
+};
+
+// What the comparison reads once the log is drained.
+struct Outcome {
+    std::vector<uint8_t> shadows;
+    DWORD texture_common = 0;
+    D3DMATRIX world{};
+    DWORD vertex_shader = 0;
+    D3DBaseTexture* stage0 = nullptr;
+};
+
+// One sequence of calls, inline (`front` false) or through the front entries with the given mode. The matrix the
+// SetTransform call passes is overwritten right after the call, as a game's stack temporary is.
+Outcome run_sequence(D3dFixture& f, bool front) {
+    create_jsrf_device();
+    D3DTexture* texture = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(4, 4, 1, 0, 0x06, 0, out(texture)) == kS_OK);   // A8R8G8B8, the game keeps it
+    const uint32_t tex = xmem::guest(texture);
+
+    call("D3DDevice_SetTexture", {0, tex}, front);
+    D3DMATRIX* matrix = &test_support::GuestBlock::current()->object<D3DMATRIX>();
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = float(i + 1);
+    CHECK(call("D3DDevice_SetTransform", {6, xmem::guest(matrix)}, front) == 4 + 8);
+    for (int i = 0; i < 16; ++i) matrix->m[i / 4][i % 4] = -1.0f;   // the game's next use of its temporary
+    call("D3DDevice_SetVertexShader", {0x142}, front);
+    call("D3DDevice_SetRenderState_CullMode", {0x900}, front);
+    // A game store into the region, as translated code makes it: the store, then the hook (game/recomp/cpu.h).
+    f.set_render_state(0x2A, 0x77);
+    if (front) front_shadow_store(0x0019E0E0 + 0x2A * 4, 4);
+    call("D3DDevice_SetTexture", {0, 0}, front);
+    front_drain();
+
+    Outcome o;
+    o.shadows = f.d3d_globals;
+    o.texture_common = texture->Common;
+    const detail::StateBlock& s = detail::device().state;
+    o.world = s.transforms[6];
+    o.vertex_shader = s.vertex_shader;
+    o.stage0 = s.textures[0];
+    return o;
+}
+
+}  // namespace
+
+TEST_CASE("M26-D2: every D3D row has a front entry, in the classes the spec names") {
+    std::map<xkrnl::FrontClass, int> classes;
+    for (const xkrnl::XdkReplacement& r : replacements()) {
+        CHECK_MESSAGE(r.front != nullptr, r.name);
+        ++classes[r.front_class];
+    }
+    CHECK(classes[xkrnl::FrontClass::None] == 0);
+    CHECK(classes[xkrnl::FrontClass::Sync] == 36);
+    CHECK(classes[xkrnl::FrontClass::Game] == 34);
+    CHECK(classes[xkrnl::FrontClass::Logged] == 22);
+    // The draws and the setters a draw reads are logged; what returns or waits is sync; the shadow-only setters are
+    // game rows, except the two multisample modes, which re-run SetRenderTarget.
+    for (const char* name : {"D3DDevice_DrawIndexedVertices", "D3DDevice_SetTexture", "D3DDevice_SetTransform",
+                             "D3DDevice_SetVertexShaderConstant", "D3DDevice_Clear", "D3DDevice_End"})
+        CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Logged, name);
+    for (const char* name : {"D3DDevice_Swap", "D3DDevice_CreateTexture", "D3DVertexBuffer_Lock", "D3DResource_Release",
+                             "D3DDevice_GetTransform", "D3DDevice_SetRenderTarget",
+                             "D3DDevice_SetRenderState_MultiSampleMode", "D3DDevice_DeleteVertexShader"})
+        CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Sync, name);
+    for (const char* name : {"D3DDevice_SetRenderState_CullMode", "D3DDevice_SetRenderState_ZBias",
+                             "D3DDevice_SetTextureState_TexCoordIndex", "D3DDevice_SetRenderState_Simple",
+                             "D3DDevice_BlockUntilVerticalBlank", "d3d__FUN_0018D660"})
+        CHECK_MESSAGE(row(name).front_class == xkrnl::FrontClass::Game, name);
+}
+
+TEST_CASE("M26-D3, D4: a drained deferred log leaves what inline calls leave, with the bytes of each call") {
+    Outcome inline_run;
+    {
+        D3dFixture f;
+        inline_run = run_sequence(f, false);
+    }
+    D3dFixture f;
+    FrontLogConfig config;
+    config.mode = xd3d8::FrontMode::Deferred;
+    config.bytes = 64u << 10;
+    config.block = xmem::guest(f.block.bytes(config.bytes, 4096));
+    FrontModeGuard mode(config);
+    const Outcome deferred = run_sequence(f, true);
+    CHECK(deferred.shadows == inline_run.shadows);
+    CHECK(deferred.texture_common == inline_run.texture_common);
+    CHECK(std::memcmp(&deferred.world, &inline_run.world, sizeof deferred.world) == 0);
+    CHECK(deferred.world.m[0][0] == 1.0f);   // the bytes at the call, not the -1s written after it
+    CHECK(deferred.vertex_shader == 0x142);
+    CHECK(deferred.stage0 == nullptr);
+    CHECK(front_log_line().find("d3d front: deferred, calls ") == 0);
+}
+
+TEST_CASE("M26-D4: before the drain the front has not moved, while the game's guest writes are made at the call") {
+    D3dFixture f;
+    FrontLogConfig config;
+    config.mode = xd3d8::FrontMode::Deferred;
+    config.bytes = 64u << 10;
+    config.block = xmem::guest(f.block.bytes(config.bytes, 4096));
+    FrontModeGuard mode(config);
+    create_jsrf_device();
+    D3DTexture* texture = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(4, 4, 1, 0, 0x06, 0, out(texture)) == kS_OK);
+    const DWORD before = texture->Common;
+    f.clear_dirty();
+    call("D3DDevice_SetTexture", {0, xmem::guest(texture)}, true);
+    // The internal reference and the dirty bits are the game's to see at once; the bound texture is the front's.
+    CHECK(texture->Common == before + kCommonInternalRefOne);
+    CHECK((f.shadow(0x0019DED8) & 0x4800) == 0x4800);
+    CHECK(detail::device().state.textures[0] == nullptr);
+    front_drain();
+    CHECK(detail::device().state.textures[0] == reinterpret_cast<D3DBaseTexture*>(texture));
+    CHECK(texture->Common == before + kCommonInternalRefOne);   // the front's run took no second reference
+}
+
+TEST_CASE("M26-D4: a logged row whose reference drop destroys the resource runs whole after a drain") {
+    D3dFixture f;
+    FrontLogConfig config;
+    config.mode = xd3d8::FrontMode::Deferred;
+    config.bytes = 64u << 10;
+    config.block = xmem::guest(f.block.bytes(config.bytes, 4096));
+    FrontModeGuard mode(config);
+    create_jsrf_device();
+    D3DTexture* texture = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(4, 4, 1, 0, 0x06, 0, out(texture)) == kS_OK);
+    call("D3DDevice_SetTexture", {0, xmem::guest(texture)}, true);
+    call("D3DResource_Release", {xmem::guest(texture)}, true);   // the game's reference goes; D3D's keeps it
+    CHECK(detail::drop_destroys(reinterpret_cast<D3DResource*>(texture)));
+    call("D3DDevice_SetTexture", {0, 0}, true);
+    // Run at once on the game thread, after the log drained: the front's binding is gone without a further drain.
+    CHECK(detail::device().state.textures[0] == nullptr);
+    const std::string line = front_log_line();   // published at Swap: only the line's shape here
+    CHECK(line.find("(row/destroys/game buffer/oversize)") != std::string::npos);
+}

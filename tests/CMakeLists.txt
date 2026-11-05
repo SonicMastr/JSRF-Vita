@@ -294,7 +294,7 @@ target_sources(jsrf_tests PRIVATE host_common/test_measure_windows.cpp host_comm
   host_common/test_phase_timers.cpp host_common/test_stall_watch.cpp xd3d8/test_discard.cpp xkrnl/test_latency.cpp host_common/test_audio_stats.cpp
   host_common/test_scene_signature.cpp xd3d8/test_draw_totals.cpp host_common/test_frame_digest.cpp
   xd3d8/test_shadow_view.cpp xd3d8/test_back_state.cpp xd3d8/test_packets.cpp
-  xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp xd3d8/test_recorder_modes.cpp xd3d8/test_row_classes.cpp
+  xd3d8/test_draw_plan.cpp xd3d8/test_back_messages.cpp xd3d8/test_recorder_modes.cpp xd3d8/test_row_classes.cpp xd3d8/test_front_log.cpp
   host_common/test_thread_layout.cpp xd3d8/test_back_memory.cpp)
 target_link_libraries(jsrf_tests PRIVATE jsrf_host_common)
 target_include_directories(jsrf_tests PRIVATE host_common)
@@ -424,6 +424,8 @@ if(JSRF_BUILD_HOST)
   # 125 + 2 x 275.
   add_test(NAME integration_split_updates COMMAND jsrf_integration_tests "--test-case=split updates:*")
   set_tests_properties(integration_split_updates PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
+  add_test(NAME integration_front_deferred COMMAND jsrf_integration_tests "--test-case=d3d front:*")
+  set_tests_properties(integration_front_deferred PROPERTIES TIMEOUT 900 RESOURCE_LOCK jsrf_boot)
 endif()
 
 if(JSRF_BUILD_HOST)

@@ -45,7 +45,9 @@
 #include <string>
 #include <type_traits>
 
+#include "bindings.h"
 #include "device.h"
+#include "front_log.h"
 #include "guest_ptr.h"
 #include "shadows.h"
 #include "vertex_program.h"
@@ -336,13 +338,11 @@ void XBOXAPI D3DDevice_DeletePixelShader(DWORD Handle) {
     }
 }
 
-void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
-    detail::check_front_entry();
-    detail::StateBlock& s = detail::device().state;
+void detail::bind_pixel_shader(Bindings& s, bool guest, DWORD Handle) {
     s.pixel_shader = Handle;
     const detail::PixelShaderRecord* rec = detail::pixel_shader(Handle);
     if (!rec) {
-        detail::shadows().or_dirty(0x4800 | (s.pixel_shader_flags ? 0x2000 : 0));   // 0x00199BFC-0x00199C1F
+        if (guest) detail::shadows().or_dirty(0x4800 | (s.pixel_shader_flags ? 0x2000 : 0));   // 0x00199BFC-0x00199C1F
         return;
     }
     auto definition_dword = [rec](DWORD offset) {
@@ -351,6 +351,7 @@ void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
         return v;
     };
     s.pixel_shader_flags = definition_dword(0x24) | definition_dword(0x20);   // device+0x374 (0x00199C5B-0x00199C65)
+    if (!guest) return;
     detail::shadows().or_dirty(0x4000);
     // 0x00199D84-0x00199D9E: the definition first 0x39 dwords become D3D_g_RenderState[0..0x38], which the game can
     // read back through GetRenderState (0x001507C0), and [0x0019E2B4] gets the dword at offset 0xD8 (notes §2.2).
@@ -358,14 +359,17 @@ void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
     detail::shadows().write(0x0019E2B4, definition_dword(0xD8));
 }
 
-void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
+void XBOXAPI D3DDevice_SetPixelShader(DWORD Handle) {
     detail::check_front_entry();
-    detail::StateBlock& s = detail::device().state;
-    if (Register >= 16 || ConstantCount > 16 - Register) {
-        xkrnl::warn_once("D3DDevice_SetPixelShaderConstant", Register, "constants past c15; ignored");
-        return;
-    }
-    std::memcpy(s.ps_constants[Register], pConstantData.get(), ConstantCount * 16);
+    detail::bind_pixel_shader(detail::device().state, !detail::front_replaying(), Handle);
+}
+
+bool detail::pixel_constants_in_range(DWORD Register, DWORD ConstantCount) {
+    return Register < 16 && ConstantCount <= 16 - Register;
+}
+
+void detail::write_pixel_constant_states(const Bindings& s, DWORD Register, const float* constants,
+                                         DWORD ConstantCount) {
     const detail::PixelShaderRecord* shader = detail::pixel_shader(s.pixel_shader);
     if (!shader) {
         // The original reads [device+0x370]+8 unconditionally (0x00199DBA-0x00199DC0) and would fault.
@@ -373,9 +377,21 @@ void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const flo
                          "no pixel shader is set; the render-state slots are not updated");
         return;
     }
-    const float* constants = pConstantData.get();   // ConstantCount registers of four floats
     for (DWORD k = 0; k < ConstantCount; ++k)
         detail::mirror_constant_into_render_state(*shader, Register + k, constants + k * 4);
+}
+
+void XBOXAPI D3DDevice_SetPixelShaderConstant(DWORD Register, GuestPtr<const float> pConstantData, DWORD ConstantCount) {
+    detail::check_front_entry();
+    detail::StateBlock& s = detail::device().state;
+    if (!detail::pixel_constants_in_range(Register, ConstantCount)) {
+        xkrnl::warn_once("D3DDevice_SetPixelShaderConstant", Register, "constants past c15; ignored");
+        return;
+    }
+    std::memcpy(s.ps_constants[Register], pConstantData.get(), ConstantCount * 16);
+    // ConstantCount registers of four floats, into the render-state slots the shader maps them to: a write the game
+    // can read, which the game thread made at the call when the front runs on its own core (spec M26-D4).
+    if (!detail::front_replaying()) detail::write_pixel_constant_states(s, Register, pConstantData.get(), ConstantCount);
 }
 
 }  // namespace xd3d8

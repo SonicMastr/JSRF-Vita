@@ -24,6 +24,10 @@ class Shadows {
 public:
     // `base` is the host address of guest address kD3DGlobalsBase. Until attached, every access aborts.
     void attach(uint8_t* base) { base_ = base; }
+    uint8_t* base() const { return base_; }
+    // Spec M26-D4: called after every write while set (the game's view in --d3d-front deferred and thread mode, whose
+    // writes become the front's store records); null otherwise.
+    void set_on_write(void (*on_write)(DWORD address, DWORD size)) { on_write_ = on_write; }
     static bool in_region(DWORD address) { return in_region(address, 4); }
     // Whether `size` bytes from `address` lie inside kD3DGlobalsBase..kD3DGlobalsEnd. Written so that no sum can wrap
     // past 2^32 (an address near 0xFFFFFFFF must not look small).
@@ -36,7 +40,10 @@ public:
         std::memcpy(&v, checked(address, 4), 4);
         return v;
     }
-    void write(DWORD address, DWORD value) { std::memcpy(checked(address, 4), &value, 4); }
+    void write(DWORD address, DWORD value) {
+        std::memcpy(checked(address, 4), &value, 4);
+        if (on_write_) on_write_(address, 4);
+    }
     void or_dirty(DWORD bits) {
         if (bits) write(kDirtyFlags, read(kDirtyFlags) | bits);
     }
@@ -51,9 +58,33 @@ private:
     // Logs the bad access and aborts (shadows.cpp).
     [[noreturn]] static void fail(DWORD address);
     uint8_t* base_ = nullptr;
+    void (*on_write_)(DWORD address, DWORD size) = nullptr;
 };
 
-extern Shadows g_shadows;   // shadows.cpp; reach it through shadows()
-inline Shadows& shadows() { return g_shadows; }
+// The views (shadows.cpp; reach them through shadows()). g_shadows is the game's: the region in the XBE image, which
+// the game reads and writes itself. Spec M26-D4: with the front on its own core (--d3d-front deferred, thread) the front
+// works on g_front_shadows, a host copy that the log's store records bring up to each call's point.
+extern Shadows g_shadows;
+extern Shadows g_front_shadows;
+// The view of a thread other than thread mode's front thread: &g_shadows, except while the game thread runs the log in
+// deferred mode, when it is &g_front_shadows.
+extern Shadows* g_game_thread_view;
+// Thread mode: the front thread's host stack, [low, high); 0, 0 in the other modes.
+extern uintptr_t g_front_log_stack_low;
+extern uintptr_t g_front_log_stack_high;
+
+// Whether the calling thread is the front thread of --d3d-front thread: the address of a local inside its host stack,
+// as check_front_entry tells the front (two compares, no thread-local storage).
+inline bool on_front_log_thread() {
+    const char probe = 0;
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
+    return here >= g_front_log_stack_low && here < g_front_log_stack_high;
+}
+
+// The calling thread's view: the front's copy on thread mode's front thread, else the game thread's view.
+inline Shadows& shadows() {
+    if (g_front_log_stack_high != 0 && on_front_log_thread()) return g_front_shadows;
+    return *g_game_thread_view;
+}
 
 }  // namespace xd3d8::detail

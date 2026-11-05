@@ -11,6 +11,7 @@
 #include <new>
 
 #include "default_state.h"
+#include "front_log.h"
 #include "guest_ptr.h"
 #include "shaders.h"
 #include "surfaces.h"
@@ -102,6 +103,9 @@ void restore_front(const FrontOwner& owner) {
 namespace detail {
 
 void note_foreign_entry() {
+    // Spec M26: the front thread of --d3d-front thread runs the log's calls, the front's own work, while the game thread
+    // stays the owner the fast check compares with.
+    if (g_front_log_stack_high != 0 && on_front_log_thread()) return;
     if (g_foreign_entry_hook && g_foreign_entry_hook()) {
         g_joined_entries.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -117,6 +121,7 @@ void device_missing() {
 }
 
 void destroy_device() {
+    stop_front_log();   // spec M26: the front thread runs what is logged, then stops
     if (g_device_created) {
         g_device.vblank.stop();
         release_bound_resources(g_device);
@@ -219,6 +224,7 @@ HRESULT XBOXAPI Direct3D_CreateDevice(UINT, DWORD, DWORD, DWORD, GuestPtr<D3DPRE
     xkrnl::log(xkrnl::LogLevel::Info, "d3d: CreateDevice %ux%u, %u back buffers, interval %s", w, h,
                p->BackBufferCount, p->FullScreen_PresentationInterval == kPresentIntervalOne ? "ONE" : "IMMEDIATE");
     *ppDevice = d.token;   // the token's guest address (spec M14-D3)
+    detail::start_front_log();   // spec M26: deferred and thread mode log the calls from here on
     return kS_OK;
 }
 

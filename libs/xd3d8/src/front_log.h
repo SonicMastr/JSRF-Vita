@@ -1,0 +1,145 @@
+#pragma once
+// Spec M26: the Direct3D front on its own core. In --d3d-front deferred and thread mode the game thread does at each
+// D3D call only what the Xbox's D3D did at the call (copy the bytes it put in the push buffer, and the writes to guest
+// memory the game can read), and hands the call over as a record in a log in guest memory; the front runs the calls
+// from the log later: in deferred mode on the game thread at each drain (the identity test), in thread mode on a front
+// thread of its own as the log fills.
+//
+// The log is a ring of records, each a multiple of 8 bytes and never across the ring's end:
+//   - a call: the row's adapter, ECX and EDX, then the stack as the adapter reads it (a return-address word, then the
+//     stack argument dwords, with each captured argument pointing at its copy), then the copies;
+//   - a store: a write to the D3D shadow region (the game's own, or a call's made on the game thread), whose bytes the
+//     front copies into its view of the region (shadows.h g_front_shadows);
+//   - a wrap: the rest of the ring up to its end is unused, the next record is at its start.
+// Positions are byte counts since the start, so the ring offset is the position modulo the capacity (a power of two).
+#include <xd3d8_back/handshake.h>
+#include <xkrnl/adapter.h>
+#include <xplat/xplat.h>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "shadows.h"
+#include "state.h"
+#include "xd3d8/xd3d8.h"
+
+namespace xd3d8::detail {
+
+// Why a call ran on the game thread after a drain (the `d3d front:` line's sync counts).
+enum class SyncReason : uint8_t {
+    Row,           // a sync row (D2)
+    Destroys,      // a logged row whose reference drop destroys a resource (D4)
+    GameBuffer,    // a draw from a vertex buffer the game built itself, whose memory it may rewrite without a Lock
+    Oversize,      // a record over a quarter of the log
+    Count
+};
+
+// The `d3d front:` line's counts, the game thread's (published at each Swap's drain for other threads to read).
+struct FrontCounts {
+    uint64_t calls = 0;                      // logged calls
+    uint64_t call_bytes = 0;                 // their records' bytes
+    uint64_t stores = 0;                     // store records
+    uint64_t game_rows = 0;                  // game rows run at the call
+    uint64_t syncs[size_t(SyncReason::Count)] = {};
+    uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
+    uint64_t room_waits = 0, room_ns = 0;    // waits for room in the log
+};
+
+class FrontLog {
+public:
+    // `block` is the guest address of `bytes` (a power of two) of committed guest memory nothing else uses.
+    FrontLog(FrontMode mode, xmem::GuestAddr block, uint32_t bytes, const FrontLogConfig& config);
+    ~FrontLog();
+    FrontLog(const FrontLog&) = delete;
+    FrontLog& operator=(const FrontLog&) = delete;
+
+    FrontMode mode() const { return mode_; }
+
+    // ---- The game thread ----
+    // The bindings as the calls logged so far leave them (spec M26-D4): what the game thread's writes depend on.
+    Bindings& mirror() { return mirror_; }
+    // A store record of `size` bytes at `address` in the shadow region, copied from the game's region now.
+    void append_store(uint32_t address, uint32_t size);
+    // The bytes of a call record with `words` stack argument dwords and `capture[i]` bytes copied for argument i; 0 when
+    // that is over a quarter of the log, which the caller then runs as a sync call.
+    uint32_t call_bytes(uint32_t words, const uint32_t* capture) const;
+    // A call record of `bytes` (call_bytes): `entry` run with ECX, EDX and the `words` stack argument dwords `args`;
+    // `capture[i]` bytes of the guest memory argument i points at are copied into the record, and the argument made to
+    // point at the copy (0: the argument as it is).
+    void append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx, const uint32_t* args, uint32_t words,
+                     const uint32_t* capture, uint32_t bytes);
+    // Runs `entry` on the game thread after a drain, as inline mode runs it, then brings the mirror and the front's
+    // view of the region up to what it left.
+    void run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReason why);
+    // Waits until the front has run every record logged so far (thread), or runs them here (deferred).
+    void drain();
+    void count_game_row() { ++counts_.game_rows; }
+    // The sync calls by the adapter they ran: a sync call is a drain, a pause of the pipeline, so the line names the
+    // rows that make them. The game thread fills the slots; any thread reads them (each field its own atomic).
+    struct SyncTally {
+        std::atomic<uintptr_t> entry{0};
+        std::atomic<uint64_t> count{0};
+    };
+    static constexpr size_t kSyncTallies = 24;
+    const SyncTally* sync_tallies() const { return sync_tallies_; }
+
+    // The counts as of the last publish (any thread), and the publish (the game thread, at each Swap's drain).
+    FrontCounts published() const;
+    void publish();
+    // The front thread's own counts: records run and the times it slept (any thread; relaxed).
+    uint64_t records_run() const { return records_run_.load(std::memory_order_relaxed); }
+
+private:
+    static constexpr uint32_t kHeaderBytes = 24;
+
+    // Room for a record of `bytes` at the write position, with a wrap record first when it would cross the ring's
+    // end: waits for (thread) or runs (deferred) the front until there is. Returns the offset to write the record at.
+    uint32_t reserve(uint32_t bytes);
+    // Makes the records written so far visible to the front; `force` wakes it at once.
+    void publish_records(bool force);
+    // Runs the records from the front's position up to `end` (on the thread that runs the front).
+    void run_records(uint64_t end);
+    // The front thread's loop.
+    static int thread_main(void* self);
+    static void post(void* sem);
+    static bool wait(void* sem, uint32_t timeout_us);
+
+    FrontMode mode_;
+    xmem::GuestAddr block_;
+    uint8_t* host_;              // block_'s host address
+    uint32_t capacity_;
+    uint64_t write_ = 0;         // the game thread's position
+    uint32_t unpublished_ = 0;   // records written since the last check point (thread mode)
+    uint64_t run_ = 0;           // the front's position (deferred: the game thread's own; thread: the front thread's)
+    Bindings mirror_;
+    SyncTally sync_tallies_[kSyncTallies];
+    FrontCounts counts_;
+    std::atomic<uint64_t> published_[sizeof(FrontCounts) / sizeof(uint64_t)] = {};
+    std::atomic<uint64_t> records_run_{0};
+    // Thread mode.
+    xplat_semaphore* game_sem_ = nullptr;
+    xplat_semaphore* front_sem_ = nullptr;
+    std::unique_ptr<Handshake> handshake_;
+    xplat_thread* thread_ = nullptr;
+    bool may_spin_ = false;
+    std::atomic<bool> thread_ready_{false};
+};
+
+// The log in deferred and thread mode once the device exists; null in inline mode and before (front_log.cpp).
+FrontLog* active_front_log();
+// Whether the calling thread is running the log: the front thread in thread mode, the game thread inside a deferred
+// drain. A logged row's body then moves the front's state only: its guest writes were made at the call (spec M26-D4).
+// Inline: the setters ask at every call.
+extern bool g_deferred_running;
+inline bool front_replaying() {
+    if (g_front_log_stack_high != 0) return on_front_log_thread();
+    return g_deferred_running;
+}
+// Direct3D_CreateDevice's end: the log starts (deferred, thread) with the device's bindings and shadow region.
+void start_front_log();
+// Teardown (destroy_device): the front thread stops after the records logged.
+void stop_front_log();
+
+}  // namespace xd3d8::detail

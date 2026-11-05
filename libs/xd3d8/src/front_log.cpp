@@ -1,0 +1,348 @@
+// Spec M26: the call log (front_log.h).
+#include "front_log.h"
+
+#include <xkrnl/log.h>
+#include <xmem/guest.h>
+
+#include <algorithm>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "device.h"
+
+namespace xd3d8 {
+namespace detail {
+
+bool g_deferred_running = false;
+
+namespace {
+
+FrontLogConfig g_config;           // set_front_log
+std::unique_ptr<FrontLog> g_log;   // start_front_log, in deferred and thread mode
+FrontLog* g_active = nullptr;      // g_log once it runs
+std::vector<uint8_t> g_front_region;   // g_front_shadows' bytes
+
+enum RecordKind : uint16_t { kCall = 1, kStore = 2, kWrap = 3 };
+
+// A record's first 24 bytes (a wrap record has only the first 8: the ring's end may be 8 bytes away).
+struct Header {
+    uint16_t kind;
+    uint16_t words;     // a call's stack argument dwords
+    uint32_t bytes;     // the whole record, a multiple of 8
+    uint32_t ecx;       // a call's ECX; a store's address
+    uint32_t edx;       // a call's EDX; a store's size
+    uint64_t entry;     // a call's adapter, as an integer
+};
+static_assert(sizeof(Header) == 24, "the record header is 24 bytes");
+
+constexpr uint32_t kRegionBytes = kD3DGlobalsEnd - kD3DGlobalsBase;
+// Publications: a check point (a release store and a full fence, a dmb each on the Cortex-A9) for every 32nd record
+// and at every drain, not for each of the ~10,000 records a heavy tick writes.
+constexpr uint32_t kPublishEvery = 32;
+
+uint32_t round8(uint64_t n) {
+    return uint32_t((n + 7) & ~uint64_t(7));
+}
+
+[[noreturn]] void fail(const char* what) {
+    std::fprintf(stderr, "xd3d8 front log: %s\n", what);
+    std::fflush(stderr);
+    std::abort();
+}
+
+// The game's view writes (a row run on the game thread, a logged row's guest writes): each one a store record.
+void on_game_write(DWORD address, DWORD size) {
+    if (g_active) g_active->append_store(address, size);
+}
+
+}  // namespace
+
+FrontLog::FrontLog(FrontMode mode, xmem::GuestAddr block, uint32_t bytes, const FrontLogConfig& config)
+    : mode_(mode), block_(block), capacity_(bytes), may_spin_(config.may_spin) {
+    if (bytes < (64u << 10) || (bytes & (bytes - 1)) != 0) fail("the log's size must be a power of two of 64 KiB or more");
+    host_ = xmem::host<uint8_t>(block);
+    if (mode_ != FrontMode::Thread) return;
+    game_sem_ = xplat_semaphore_create(0);
+    front_sem_ = xplat_semaphore_create(0);
+    if (!game_sem_ || !front_sem_) fail("cannot create the front thread's semaphores");
+    // Handshake's "front" is the log's producer, the game thread; its "back" the front thread. A check point that is not
+    // forced wakes a sleeping front thread once a sixteenth of the log is unread.
+    handshake_ = std::make_unique<Handshake>(Waker{&FrontLog::post, &FrontLog::wait, game_sem_},
+                                             Waker{&FrontLog::post, &FrontLog::wait, front_sem_},
+                                             Handshake::Config{1000, 50, uint64_t(capacity_ / 16)});
+    // The stack the front code had on the game thread is the launcher's; 512 KiB covers its deepest path (a draw's
+    // texture bind and upload) with room to spare.
+    thread_ = xplat_thread_create_placed(&FrontLog::thread_main, this, 512u << 10, "d3d front", config.placement);
+    if (!thread_) fail("cannot create the front thread");
+    // Its stack range is how shadows() and front_replaying() tell it (shadows.h): set before anything is logged.
+    while (!thread_ready_.load(std::memory_order_acquire)) xplat_sleep_ns(100000);
+}
+
+FrontLog::~FrontLog() {
+    if (handshake_) {
+        drain();
+        handshake_->stop();
+        xplat_thread_join(thread_);
+        g_front_log_stack_low = g_front_log_stack_high = 0;
+        xplat_semaphore_destroy(game_sem_);
+        xplat_semaphore_destroy(front_sem_);
+    }
+}
+
+void FrontLog::post(void* sem) {
+    xplat_semaphore_post(static_cast<xplat_semaphore*>(sem));
+}
+
+bool FrontLog::wait(void* sem, uint32_t timeout_us) {
+    return xplat_semaphore_wait_timeout_ns(static_cast<xplat_semaphore*>(sem), uint64_t(timeout_us) * 1000) != 0;
+}
+
+int FrontLog::thread_main(void* p) {
+    FrontLog* self = static_cast<FrontLog*>(p);
+    uintptr_t low = 0, high = 0;
+    if (!xplat_thread_host_stack_range(&low, &high)) fail("the front thread cannot tell its host stack");
+    g_front_log_stack_low = low;
+    g_front_log_stack_high = high;
+    self->thread_ready_.store(true, std::memory_order_release);
+    uint64_t seen = 0;
+    for (;;) {
+        seen = self->handshake_->back_wait_for(seen, self->may_spin_);
+        if (self->run_ < seen)
+            self->run_records(seen);
+        else if (self->handshake_->stopped())
+            return 0;
+    }
+}
+
+uint32_t FrontLog::reserve(uint32_t bytes) {
+    uint32_t at = uint32_t(write_ & (capacity_ - 1));
+    const uint32_t to_end = capacity_ - at;
+    const uint64_t need = bytes > to_end ? uint64_t(to_end) + bytes : bytes;   // a wrap record first
+    const uint64_t progress = mode_ == FrontMode::Thread ? handshake_->progress() : run_;
+    if (capacity_ - (write_ - progress) < need) {
+        const uint64_t start = xplat_monotonic_ns();
+        ++counts_.room_waits;
+        if (mode_ == FrontMode::Thread) {
+            handshake_->front_check_point(write_, true);
+            handshake_->front_wait_until(write_ + need - capacity_);
+        } else {
+            drain();
+        }
+        counts_.room_ns += xplat_monotonic_ns() - start;
+    }
+    if (bytes > to_end) {
+        const Header wrap{kWrap, 0, to_end, 0, 0, 0};
+        std::memcpy(host_ + at, &wrap, 8);
+        write_ += to_end;
+        at = 0;
+    }
+    return at;
+}
+
+void FrontLog::publish_records(bool force) {
+    if (mode_ != FrontMode::Thread) return;
+    if (!force && ++unpublished_ < kPublishEvery) return;
+    unpublished_ = 0;
+    handshake_->front_check_point(write_, force);
+}
+
+void FrontLog::append_store(uint32_t address, uint32_t size) {
+    const uint64_t low = std::max<uint64_t>(address, kD3DGlobalsBase);
+    const uint64_t high = std::min<uint64_t>(uint64_t(address) + size, kD3DGlobalsEnd);
+    if (low >= high) return;
+    const uint32_t n = uint32_t(high - low);
+    const uint32_t bytes = kHeaderBytes + round8(n);
+    const uint32_t at = reserve(bytes);
+    const Header h{kStore, 0, bytes, uint32_t(low), n, 0};
+    std::memcpy(host_ + at, &h, sizeof h);
+    std::memcpy(host_ + at + kHeaderBytes, g_shadows.base() + (low - kD3DGlobalsBase), n);
+    write_ += bytes;
+    ++counts_.stores;
+    publish_records(false);
+}
+
+uint32_t FrontLog::call_bytes(uint32_t words, const uint32_t* capture) const {
+    uint64_t bytes = kHeaderBytes + round8(4ull * (1 + words));
+    for (uint32_t i = 0; i < words; ++i) bytes += round8(capture[i]);
+    return bytes > capacity_ / 4 ? 0 : uint32_t(bytes);
+}
+
+void FrontLog::append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx, const uint32_t* args, uint32_t words,
+                           const uint32_t* capture, uint32_t bytes) {
+    const uint32_t at = reserve(bytes);
+    uint8_t* record = host_ + at;
+    const Header h{kCall, uint16_t(words), bytes, ecx, edx, uint64_t(reinterpret_cast<uintptr_t>(entry))};
+    std::memcpy(record, &h, sizeof h);
+    // The stack the adapter reads: a return-address word (the adapter skips it), then the arguments.
+    const uint32_t zero = 0;
+    std::memcpy(record + kHeaderBytes, &zero, 4);
+    uint32_t copy_at = kHeaderBytes + round8(4ull * (1 + words));
+    for (uint32_t i = 0; i < words; ++i) {
+        uint32_t value = args[i];
+        if (capture[i] != 0 && value != 0) {
+            std::memcpy(record + copy_at, xmem::host<const uint8_t>(value), capture[i]);
+            value = block_ + at + copy_at;
+            copy_at += round8(capture[i]);
+        }
+        std::memcpy(record + kHeaderBytes + 4 * (1 + i), &value, 4);
+    }
+    write_ += bytes;
+    ++counts_.calls;
+    counts_.call_bytes += bytes;
+    publish_records(false);
+}
+
+void FrontLog::run_records(uint64_t end) {
+    while (run_ < end) {
+        const uint32_t at = uint32_t(run_ & (capacity_ - 1));
+        Header h{};
+        std::memcpy(&h, host_ + at, 8);
+        if (h.kind == kCall) {
+            std::memcpy(&h, host_ + at, sizeof h);
+            xkrnl::GuestFrame f;
+            f.ecx = h.ecx;
+            f.edx = h.edx;
+            f.esp = block_ + at + kHeaderBytes;
+            reinterpret_cast<xkrnl::NativeEntry>(static_cast<uintptr_t>(h.entry))(f);
+        } else if (h.kind == kStore) {
+            std::memcpy(&h, host_ + at, sizeof h);
+            std::memcpy(g_front_shadows.base() + (h.ecx - kD3DGlobalsBase), host_ + at + kHeaderBytes, h.edx);
+        } else if (h.kind != kWrap) {
+            fail("a damaged record");
+        }
+        run_ += h.bytes;
+        records_run_.store(records_run_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        // A game thread waiting on the log sees each record's end (it may wait for room, not for all of them).
+        if (handshake_ && handshake_->front_waiting()) handshake_->back_published(run_);
+    }
+    if (handshake_) handshake_->back_published(run_);
+}
+
+void FrontLog::drain() {
+    const uint64_t start = xplat_monotonic_ns();
+    ++counts_.drains;
+    if (mode_ == FrontMode::Thread) {
+        handshake_->front_check_point(write_, true);
+        unpublished_ = 0;
+        if (handshake_->progress() < write_) handshake_->front_wait_until(write_);
+    } else {
+        // The game thread runs the log as the front: the front's view of the region, and the logged rows' bodies
+        // moving the front's state only.
+        g_deferred_running = true;
+        g_game_thread_view = &g_front_shadows;
+        run_records(write_);
+        g_game_thread_view = &g_shadows;
+        g_deferred_running = false;
+    }
+    counts_.drain_ns += xplat_monotonic_ns() - start;
+}
+
+void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReason why) {
+    drain();
+    ++counts_.syncs[size_t(why)];
+    const uintptr_t key = reinterpret_cast<uintptr_t>(entry);
+    for (SyncTally& t : sync_tallies_) {
+        const uintptr_t held = t.entry.load(std::memory_order_relaxed);
+        if (held != key && held != 0) continue;
+        if (held == 0) t.entry.store(key, std::memory_order_relaxed);
+        t.count.store(t.count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        break;
+    }
+    entry(f);
+    // The call may have moved the front's bindings, and wrote the game's region through the game's view (logged). The
+    // mirror takes the front's bindings, and the front's view the region: the store records the call logged, which the
+    // front runs after this, write the same bytes again.
+    if (Device* d = current_device()) static_cast<Bindings&>(mirror_) = static_cast<const Bindings&>(d->state);
+    std::memcpy(g_front_shadows.base(), g_shadows.base(), kRegionBytes);
+}
+
+void FrontLog::publish() {
+    const uint64_t* fields = reinterpret_cast<const uint64_t*>(&counts_);
+    for (size_t i = 0; i < std::size(published_); ++i) published_[i].store(fields[i], std::memory_order_relaxed);
+}
+
+FrontCounts FrontLog::published() const {
+    FrontCounts c;
+    uint64_t* fields = reinterpret_cast<uint64_t*>(&c);
+    for (size_t i = 0; i < std::size(published_); ++i) fields[i] = published_[i].load(std::memory_order_relaxed);
+    return c;
+}
+
+FrontLog* active_front_log() {
+    return g_active;
+}
+
+void start_front_log() {
+    if (g_config.mode == FrontMode::Inline || g_log) return;
+    // The front's view starts as the region the device made, the mirror as its bindings.
+    g_front_region.assign(g_shadows.base(), g_shadows.base() + kRegionBytes);
+    g_front_shadows.attach(g_front_region.data());
+    g_log = std::make_unique<FrontLog>(g_config.mode, g_config.block, g_config.bytes, g_config);
+    static_cast<Bindings&>(g_log->mirror()) = static_cast<const Bindings&>(device().state);
+    g_shadows.set_on_write(&on_game_write);
+    g_active = g_log.get();
+    xkrnl::log(xkrnl::LogLevel::Info, "d3d front: %s, a log of %u KiB at 0x%08X (spec M26)",
+               g_config.mode == FrontMode::Thread ? "thread" : "deferred", unsigned(g_config.bytes >> 10),
+               unsigned(g_config.block));
+}
+
+void stop_front_log() {
+    g_shadows.set_on_write(nullptr);
+    g_active = nullptr;
+    g_log.reset();
+}
+
+}  // namespace detail
+
+void set_front_log(const FrontLogConfig& config) {
+    detail::g_config = config;
+}
+
+FrontMode front_mode() {
+    return detail::g_config.mode;
+}
+
+void front_shadow_store(uint32_t address, uint32_t size) {
+    if (detail::g_active) detail::g_active->append_store(address, size);
+}
+
+void front_drain() {
+    // The log has one producer, the game thread (the device's owner): another thread's call (a loader's header setter)
+    // waits for nothing, as in inline mode, where it would run beside the game thread's D3D calls too.
+    if (detail::g_active && detail::on_front_thread()) detail::g_active->drain();
+}
+
+std::string front_log_line() {
+    if (!detail::g_log) return {};
+    const detail::FrontCounts c = detail::g_log->published();
+    using detail::SyncReason;
+    char line[400];
+    std::snprintf(line, sizeof line,
+                  "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 ", game rows %" PRIu64
+                  ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
+                  " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64,
+                  detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
+                  double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
+                  c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
+                  c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
+                  double(c.room_ns) / 1e6, detail::g_log->records_run());
+    std::string out = line;
+    // The rows that made the most sync calls (each is a drain).
+    std::vector<std::pair<uint64_t, std::string>> rows;
+    const detail::FrontLog::SyncTally* tallies = detail::g_log->sync_tallies();
+    for (size_t i = 0; i < detail::FrontLog::kSyncTallies; ++i) {
+        const uintptr_t entry = tallies[i].entry.load(std::memory_order_relaxed);
+        for (const xkrnl::XdkReplacement& r : replacements())
+            if (entry != 0 && reinterpret_cast<uintptr_t>(r.native) == entry)
+                rows.emplace_back(tallies[i].count.load(std::memory_order_relaxed), r.name);
+    }
+    std::sort(rows.rbegin(), rows.rend());
+    out += "; sync rows:";
+    for (size_t i = 0; i < rows.size() && i < 6; ++i) out += " " + rows[i].second + " " + std::to_string(rows[i].first);
+    return out;
+}
+
+}  // namespace xd3d8

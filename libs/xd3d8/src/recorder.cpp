@@ -285,6 +285,8 @@ void log_recorder_lines(const Device& d) {
     xkrnl::log(xkrnl::LogLevel::Info, "%s", format_recorder_wakes_line(d).c_str());
     xkrnl::log(xkrnl::LogLevel::Info, "%s", format_recorder_faults_line(d).c_str());
     xkrnl::log(xkrnl::LogLevel::Info, "%s", format_resident_line(d).c_str());
+    const std::string front = front_log_line();   // spec M26; empty in inline mode
+    if (!front.empty()) xkrnl::log(xkrnl::LogLevel::Info, "%s", front.c_str());
 }
 
 void Recorder::create(rhi::TextureId id, const rhi::TextureDesc& desc) {

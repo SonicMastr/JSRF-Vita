@@ -6,6 +6,8 @@
 #include <cstring>
 
 #include "device.h"
+#include "bindings.h"
+#include "front_log.h"
 #include "guest_ptr.h"
 #include "shadows.h"
 #include "surfaces.h"
@@ -27,13 +29,6 @@ void set_complex(DWORD slot, DWORD value, DWORD dirty) {
     shadows().or_dirty(dirty);
 }
 
-// The dirty bits SetTransform ORs per transform state: the byte table at 0x0019A108, read from the XBE (notes §2.2).
-DWORD transform_dirty(DWORD state) {
-    if (state == 0) return 0x1200;
-    if (state >= 2 && state <= 5) return 0x400;
-    return 0x200;   // PROJECTION (1) and the world matrices (6-9)
-}
-
 DWORD float_bits(float f) {
     DWORD v;
     std::memcpy(&v, &f, sizeof v);
@@ -45,6 +40,13 @@ DWORD float_bits(float f) {
 constexpr DWORD render_state_slot(DWORD state) { return detail::kRenderStateBase + state * 4; }
 
 }  // namespace
+
+// The dirty bits SetTransform ORs per transform state: the byte table at 0x0019A108, read from the XBE (notes §2.2).
+DWORD detail::transform_dirty(DWORD state) {
+    if (state == 0) return 0x1200;
+    if (state >= 2 && state <= 5) return 0x400;
+    return 0x200;   // PROJECTION (1) and the world matrices (6-9)
+}
 
 void XBOXAPI D3DDevice_SetRenderState_PSTextureModes(DWORD v) {
     detail::check_front_entry(); set_complex(0x0019E2B4, v, 0x4000); }
@@ -182,7 +184,7 @@ void detail::set_transform(DWORD State, const D3DMATRIX& matrix) {
     s.transforms[State] = matrix;
     // Spec M18-D4.1: production reads the transforms from the back's copy; batched with the next calls (M24-D3).
     detail::device().recorder.send_transform(State, matrix);
-    shadows().or_dirty(transform_dirty(State));
+    shadows().or_dirty(detail::transform_dirty(State));
 }
 
 void XBOXAPI D3DDevice_SetTransform(DWORD State, GuestPtr<const D3DMATRIX> pMatrix) {
@@ -265,10 +267,7 @@ void XBOXAPI D3DDevice_GetGammaRamp(GuestPtr<D3DGAMMARAMP> pRamp) {
     *pRamp = detail::device().state.gamma;
 }
 
-void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture) {
-    detail::check_front_entry();
-    D3DBaseTexture* pTexture = texture.get();
-    detail::StateBlock& s = detail::device().state;
+void detail::bind_texture(Bindings& s, bool guest, DWORD Stage, D3DBaseTexture* pTexture) {
     if (Stage >= s.textures.size()) {
         xkrnl::warn_once("D3DDevice_SetTexture", Stage, "stage past 3; ignored");
         return;
@@ -279,23 +278,28 @@ void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture)
     if (pTexture && pTexture == old) return;
     // 0x0018DF10: the old texture loses D3D's reference first (and is destroyed if that was its last), then the new
     // one gains one.
-    if (old) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(old));
+    if (old && guest) detail::drop_internal_ref(reinterpret_cast<D3DResource*>(old));
     s.textures[Stage] = pTexture;
     if (!pTexture) {
         // 0x0018DF59-0x0018DF9B: device+0xC[Stage] = -1 and 0x4800, unconditionally (also NULL -> NULL).
         s.texture_format_bits[Stage] = 0xFFFFFFFFu;
-        shadows().or_dirty(0x4800);
+        if (guest) shadows().or_dirty(0x4800);
         return;
     }
-    detail::add_internal_ref(reinterpret_cast<D3DResource*>(pTexture));
+    if (guest) detail::add_internal_ref(reinterpret_cast<D3DResource*>(pTexture));
     // 0x0018E02B-0x0018E07A: 0x4000 only when Format & 0xF4 differs from the stage's last texture, and then 0x800 as
     // well when the OLD texture was NULL (the TEST EAX,EAX at 0x0018E04E is on the local saved at 0x0018DF2D, not on
     // device+0x370).
     const DWORD format_bits = pTexture->Format & 0xF4;
     if (format_bits != s.texture_format_bits[Stage]) {
         s.texture_format_bits[Stage] = format_bits;
-        shadows().or_dirty(old ? 0x4000 : 0x4800);
+        if (guest) shadows().or_dirty(old ? 0x4000 : 0x4800);
     }
+}
+
+void XBOXAPI D3DDevice_SetTexture(DWORD Stage, GuestPtr<D3DBaseTexture> texture) {
+    detail::check_front_entry();
+    detail::bind_texture(detail::device().state, !detail::front_replaying(), Stage, texture.get());
 }
 
 HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot pp) {
@@ -307,10 +311,7 @@ HRESULT XBOXAPI D3DDevice_GetTexture2(DWORD Stage, GuestSlot pp) {
     return kS_OK;
 }
 
-void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer, UINT Stride) {
-    detail::check_front_entry();
-    D3DVertexBuffer* pVB = buffer.get();
-    detail::StateBlock& s = detail::device().state;
+void detail::bind_stream(Bindings& s, bool guest, UINT n, D3DVertexBuffer* pVB, UINT Stride) {
     if (n >= s.streams.size()) {
         xkrnl::warn_once("D3DDevice_SetStreamSource", n, "stream past 15; ignored");
         return;
@@ -318,29 +319,38 @@ void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer,
     detail::StreamSlot& slot = s.streams[n];
     const bool same_stride = slot.stride == Stride;
     if (pVB != slot.buffer) {
-        if (pVB) detail::add_internal_ref(pVB);
-        if (slot.buffer) detail::drop_internal_ref(slot.buffer);
+        if (pVB && guest) detail::add_internal_ref(pVB);
+        if (slot.buffer && guest) detail::drop_internal_ref(slot.buffer);
         slot.buffer = pVB;
     }
     slot.stride = Stride;
+    if (!guest) return;
     // D3D_g_Stream (0x001900D0): Stride at +0, the buffer at +8, 12 bytes per stream.
     shadows().write(detail::kStreamShadow + n * detail::kStreamStride, Stride);
-    shadows().write(detail::kStreamShadow + n * detail::kStreamStride + 8, buffer.address());
+    shadows().write(detail::kStreamShadow + n * detail::kStreamStride + 8, pVB ? detail::guest_address(pVB) : 0);
     shadows().or_dirty(same_stride ? 0x40 : 0x70);
+}
+
+void XBOXAPI D3DDevice_SetStreamSource(UINT n, GuestPtr<D3DVertexBuffer> buffer, UINT Stride) {
+    detail::check_front_entry();
+    detail::bind_stream(detail::device().state, !detail::front_replaying(), n, buffer.get(), Stride);
+}
+
+void detail::bind_indices(Bindings& s, bool guest, D3DIndexBuffer* pIB) {
+    if (pIB != s.indices) {
+        if (pIB && guest) detail::add_internal_ref(pIB);
+        if (s.indices && guest) detail::drop_internal_ref(s.indices);
+        s.indices = pIB;
+    }
+    // The game reads this right after (0x00155F1A) and passes it, plus start*2, back to DrawIndexedVertices (notes §A).
+    if (guest) shadows().write(detail::kIndexDataShadow, pIB ? pIB->Data : 0);
 }
 
 void XBOXAPI D3DDevice_SetIndices(GuestPtr<D3DIndexBuffer> buffer, UINT BaseVertexIndex) {
     detail::check_front_entry();
-    D3DIndexBuffer* pIB = buffer.get();
     detail::StateBlock& s = detail::device().state;
-    if (pIB != s.indices) {
-        if (pIB) detail::add_internal_ref(pIB);
-        if (s.indices) detail::drop_internal_ref(s.indices);
-        s.indices = pIB;
-    }
+    detail::bind_indices(s, !detail::front_replaying(), buffer.get());
     s.base_vertex = BaseVertexIndex;
-    // The game reads this right after (0x00155F1A) and passes it, plus start*2, back to DrawIndexedVertices (notes §A).
-    shadows().write(detail::kIndexDataShadow, pIB ? pIB->Data : 0);
 }
 
 void XBOXAPI D3DDevice_SetShaderConstantMode(DWORD Mode) {

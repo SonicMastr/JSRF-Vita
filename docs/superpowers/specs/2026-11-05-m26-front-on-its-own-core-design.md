@@ -1,0 +1,109 @@
+# M26: the Direct3D front on its own core (the call log)
+
+Status: design, 2026-11-05. Follows spec M18-D4 (the recorder: the front decides, the back produces), M23 (the front's
+decisions behind the packet: 0.5 ms, not merged) and M25 (fork-join of update loops: about 0.5 ms on the device).
+
+## Why
+
+On the title's heavy window the game thread (CPU1) is CPU-bound at about 40.5 ms a tick: update about 12, draw about
+28, while CPU2 idles about 24 ms of every draw phase (the 30-frame `phases:` lines of s80). The Direct3D front is the
+largest single owner on that thread: 6.81 ms a frame (`game/front`, Razor census of s80 off-b), plus the adapters that
+reach it (`run_adapter` 0.55). M23 moved only the front's *decisions* and saved 0.5 ms, because the rest of the front's
+time is its per-call machinery and its first loads, which stay wherever the front runs. M26 moves the whole front, so
+that its machinery and its loads run on another core. The game thread keeps only what the Xbox's D3D did at the call:
+copy the bytes that go into the push buffer, and update the globals the game can read.
+
+## Where the front's time is (s80 off-b, ms a frame)
+
+`plan_draw` 1.79 (67% of it the first load of the index list), `snapshot_blocks_equal` 0.55, `TextureCache::bind`
+0.31, `index_range_blocks` 0.29, `stream_zero` 0.28, the recorder's ring and check point about 0.7, the state entries
+(`SetVertexShaderConstant`, `SetTransform` with its batch, `SetTexture`, `SetStreamSource`, `SetIndices`,
+`DrawIndexedVertices`) about 1.2, the rest small. About 5,000 D3D calls a tick, nearly all of them `Set*` and draws.
+
+## M26-D1 Modes
+
+`--d3d-front inline|deferred|thread` (jsrf-native only; `inline`, today's behaviour, is the default).
+
+- `inline`: every D3D row runs at its call, on the game thread.
+- `deferred` (needs `--deterministic`): calls are logged as in `thread`, and the game thread runs the log itself at
+  every drain (D2) and at the end of each `D3DDevice_Swap`'s drain. It is the identity test: a record that is not
+  self-contained (a pointer the game changes after the call, a guest write that should have stayed on the game thread)
+  changes the hash log or the frame digests against `inline`.
+- `thread`: a front thread runs the log as it fills. Placement: CPU2 at 96 with CPU3 in use, else the common queue
+  (`ThreadRole::Front`); unplaced on a desktop.
+
+## M26-D2 Row classes
+
+Every D3D row has one class, in one table that an exact-table test checks (`tests/xd3d8/test_front_classes.cpp`):
+
+- **logged**: the game thread runs the row's guest effects (D4), copies its captured bytes (D3) and the call into the
+  log, and returns at once with the result the row always returns (void rows leave EAX as the adapter does; the
+  `HRESULT` rows logged return `S_OK`, which is all they return). The front runs the row's adapter from the record later.
+- **sync**: the game thread drains the log (waits until the front has run every logged call, D5), then runs the row
+  itself, as `inline` does. A row is sync when the game reads something it returns or writes (`Get*`, `Create*`,
+  `Lock*`, `D3DResource_Release`, `Register`, `GetDesc`, `GetTile`), when it presents (`Swap`), or when it changes
+  resources or targets (`Reset`, `SetRenderTarget`, `CopyRects`, `SetTile`, the shader creations and deletions,
+  `SetVerticalBlankCallback`, `SetGammaRamp`).
+- **game**: rows whose whole effect is guest memory the game reads (the complex render-state setters but the two
+  multisample modes, which re-run `SetRenderTarget`; the texture-state setters; `SetRenderState_Simple`): they run on the
+  game thread at the call, and their shadow writes reach the front as store records (D4). The vblank wait
+  (`BlockUntilVerticalBlank`) and the raster status are game rows too: they read the vblank source and no front state
+  (spec M18-D4.1's exempt rows), so a wait there needs no drain.
+
+A logged row's call becomes sync for that one call when its effects would free memory (D4).
+
+## M26-D3 Captured bytes
+
+A pointer argument whose bytes the Xbox's D3D copied into the push buffer at the call is copied into the log at the
+call, and the front's record points at the copy: `SetTransform` (64), `SetMaterial` (68), `SetLight` (104),
+`SetViewport` (24), `SetVertexShaderConstant` and `SetPixelShaderConstant` (16 a register), `Clear`'s rectangles (16
+each), `DrawIndexedVertices`' indices (2 each), `DrawVerticesUP`'s vertices and `DrawIndexedVerticesUP`'s indices and
+the vertex range they name. Everything else the front reads in guest memory changes only after a sync row: resource
+headers (D3D's `Register`, and the XGRAPHC header setters, which become drains, D5), vertex buffers (`Lock`) and
+texture memory (`LockRect`, `LockBox`). The Xbox's own rule is the same one: a `Lock` waits for the GPU, and a game may
+not change what the GPU still reads without one (spec M18-D4.11).
+
+## M26-D4 Guest effects stay on the game thread
+
+The front writes three kinds of guest memory the game can read: the D3D globals the game reads directly (the shadow
+region `0x0019DCE0`-`0x0019E340`, notes 2026-10-02 §2), the resources' `Common` words (internal reference counts) and,
+through a resource's destruction, freed memory. In `deferred` and `thread` mode each logged row's effects on them run
+on the game thread at the call, from a binding mirror the game thread keeps (each stream's buffer and stride, the index
+buffer, each stage's texture and format bits: exactly what the effects depend on). The front works on its own copy of
+the shadow region (`Shadows` takes a base per view), and every write to the game's region in program order (a row's
+effect, a game row, and the game's own stores, D6) is appended to the log as a store record, so the front's copy holds
+at each call what the game's region held at that call. The front's part of a logged row writes no guest memory.
+
+A drop of an internal reference that would destroy the resource (or its parent level's texture) turns the call into a
+sync call: the drain runs every earlier call while the resource still exists, then the row runs whole.
+
+## M26-D5 Drains
+
+A drain waits until the front has run every record logged so far (`thread`) or runs them (`deferred`). The game thread
+drains before every sync row, before the XGRAPHC header setters (`XGSetTextureHeader` and its siblings, which run
+translated and rewrite headers the front may still read), and at every kernel wait the game makes from the D3D's own
+waits. Entries run on the front thread while records are pending and on the game thread after a drain;
+`check_front_entry` accepts the thread that holds the front, which a drain hands back.
+
+## M26-D6 The game's own stores into the shadow region
+
+The game stores into the region from about 38 wrapper functions (0x0014FC20-0x00151670, 0x00155EF0-0x00155FE0,
+0x001564B0) and from the decompiled rows of the same functions (`render::set_stage_addressing`). The translator emits a
+store whose constant address or displacement lies in the region through `JSRF_RC_SHADOW_STORE32`, which stores and, in
+`deferred` and `thread` mode, appends a store record (`TRANSLATION_FORMAT` 11). The decompiled rows call the same hook.
+`0x001564B0` forms its sampler pointers in a register (`MOV ESI, 0x0019DF20`); its stores are found by its address
+register's constant origin, and the translator emits them through the hook too. A load needs nothing: every write to the
+game's region happens on the game thread.
+
+## M26-D7 Exactness
+
+- `deferred` against `inline` on `fast_route213.txt` (deterministic, scrubbed): the hash log and `--frame-digest-log`
+  equal for every frame (`integration_front_deferred`).
+- A planted record that keeps a pointer instead of its captured bytes must make that comparison fail (the planted test
+  for D3, as M18's `deferred` mode has).
+- `thread` on the device: the probe images of every leg are identical (dHash 0) to `inline`'s.
+
+## Pass rule
+
+Kept when the device's Razor game-thread time on the title's heavy window drops by at least 3 ms against `inline` in an
+ABA, with the exactness checks clean.
