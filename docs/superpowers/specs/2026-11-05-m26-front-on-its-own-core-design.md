@@ -130,6 +130,8 @@ the steady 30-frame `phases:` lines.
 | s83 (m26c) | 40.71 | 43.09 | 29.5 → 32.0 | exact, but the log cost more than the front saved |
 | s84 (m26d) | 41.27 | 39.79 | 29.8 → 28.1 | cached room, snapshot-range stores, a 128 KiB log |
 | s85 (m26e) | 41.00, 40.94 | 37.68 | 29.5 → 25.8 | word invokers, inlined hooks, a 200 us spin |
+| s86 (m26e) | 41.10, 39.92 | 37.74; 37.17 with `--split-updates on` | 29.5 → 25.8 | the same arm again, and M25 on top |
+| s87 (m26f) | 41.19, 40.53 | 37.32 with `--split-updates on` | 29.5 → 26.2 | joined store records (71% fewer on the PC): no change on the device |
 
 s85 passes the pass rule (3.32 ms). The front thread takes about 21 ms a frame of CPU2 (spin included); the drain
 check found 0 mirror mismatches. The probes at frames 1900 and 2300 differ from inline's only in the talking
