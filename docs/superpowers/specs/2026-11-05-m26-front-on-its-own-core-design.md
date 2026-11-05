@@ -29,8 +29,16 @@ copy the bytes that go into the push buffer, and update the globals the game can
   every drain (D2) and at the end of each `D3DDevice_Swap`'s drain. It is the identity test: a record that is not
   self-contained (a pointer the game changes after the call, a guest write that should have stayed on the game thread)
   changes the hash log or the frame digests against `inline`.
-- `thread`: a front thread runs the log as it fills. Placement: CPU2 at 96 with CPU3 in use, else the common queue
-  (`ThreadRole::Front`); unplaced on a desktop.
+- `thread`: a front thread runs the log as it fills. Placement: the split worker's (CPU2 at 96 with CPU3 in use);
+  unplaced on a desktop. It may run with `--deterministic` too: the front thread is a host thread that moves no virtual
+  time, so its frames must be inline's (the race test of D7).
+
+The log has one producer, the device's owner (the game thread, by `check_front_entry`'s stack range). A D3D call from
+another thread runs as inline mode runs it and never touches the log, nor does a store into the shadow region made on
+another thread (counted in the `d3d front:` line). Other guest threads do call the vblank wait, which the entry check
+exempts: as a sync row on such a thread it drained the log and copied the mirror beside the game thread's appends, which
+broke the bindings (devkit session s82: a GXM bank miss in the heavy scene; on the PC, mirror mismatches and
+`drop_internal_ref` warnings in normal mode only).
 
 ## M26-D2 Row classes
 
@@ -101,6 +109,8 @@ game's region happens on the game thread.
   equal for every frame (`integration_front_deferred`).
 - A planted record that keeps a pointer instead of its captured bytes must make that comparison fail (the planted test
   for D3, as M18's `deferred` mode has).
+- `thread` with `--deterministic` against inline: every frame digest equal (the race test; normal mode adds the other
+  guest threads, so PC normal-mode runs check the `d3d front:` line's mirror mismatches, 0 at every drain).
 - `thread` on the device: the probe images of every leg are identical (dHash 0) to `inline`'s.
 
 ## Pass rule

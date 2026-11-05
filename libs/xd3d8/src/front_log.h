@@ -45,6 +45,10 @@ struct FrontCounts {
     uint64_t syncs[size_t(SyncReason::Count)] = {};
     uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
     uint64_t room_waits = 0, room_ns = 0;    // waits for room in the log
+    // Checks that must stay 0 (spec M26-D4): a logged row entered on the front thread (the game thread's entry run
+    // where the front runs), and a record run where front_replaying() is false (the front making guest writes again).
+    uint64_t misplaced_entries = 0;
+    uint64_t mirror_mismatches = 0;          // drains after which the mirror was not the front's bindings
 };
 
 class FrontLog {
@@ -76,6 +80,8 @@ public:
     // Waits until the front has run every record logged so far (thread), or runs them here (deferred).
     void drain();
     void count_game_row() { ++counts_.game_rows; }
+    void count_misplaced_entry() { ++counts_.misplaced_entries; }
+    uint64_t unreplaying_runs() const { return unreplaying_runs_.load(std::memory_order_relaxed); }
     // The sync calls by the adapter they ran: a sync call is a drain, a pause of the pipeline, so the line names the
     // rows that make them. The game thread fills the slots; any thread reads them (each field its own atomic).
     struct SyncTally {
@@ -118,6 +124,7 @@ private:
     FrontCounts counts_;
     std::atomic<uint64_t> published_[sizeof(FrontCounts) / sizeof(uint64_t)] = {};
     std::atomic<uint64_t> records_run_{0};
+    std::atomic<uint64_t> unreplaying_runs_{0};
     // Thread mode.
     xplat_semaphore* game_sem_ = nullptr;
     xplat_semaphore* front_sem_ = nullptr;

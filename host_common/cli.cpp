@@ -1014,14 +1014,11 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     // Spec M25-D3: the split worker's matrix stack and the overlap's copy both take the matrix library's per-thread
     // redirect, which serves one of them at a time.
-    // Spec M26-D1: deferred runs the log on the game thread at fixed points, the identity test; thread has a thread of
-    // its own, whose timing a deterministic run cannot have.
+    // Spec M26-D1: deferred runs the log on the game thread at fixed points, the identity test. Thread may run with
+    // --deterministic too: the front thread is a host thread that moves no virtual time, so its frames must still be
+    // inline's (the race test, M26-D7).
     if (o.d3d_front == D3dFront::Deferred && !o.deterministic) {
         err = "--d3d-front deferred needs --deterministic";
-        return std::nullopt;
-    }
-    if (o.d3d_front == D3dFront::Thread && o.deterministic) {
-        err = "--d3d-front thread needs normal mode (it cannot be combined with --deterministic)";
         return std::nullopt;
     }
     if (o.d3d_front != D3dFront::Inline && o.draw_thread != DrawThread::Off) {

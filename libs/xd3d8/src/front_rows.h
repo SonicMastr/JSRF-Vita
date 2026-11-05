@@ -16,11 +16,25 @@
 #include <cstring>
 
 #include "bindings.h"
+#include "device.h"
 #include "front_log.h"
 #include "shadows.h"
 #include "surfaces.h"
 
 namespace xd3d8::detail {
+
+// The log's producer is the device's owner, the game thread (check_front_entry's stack range, device.h). A D3D call
+// from any other thread runs as inline mode runs it, and never touches the log: the vblank wait and the raster status
+// are exempt from the entry check (other guest threads call BlockUntilVerticalBlank), and such a call made a drain
+// and the mirror's copy from a second thread, beside the game thread's appends (the mirror mismatches of
+// 2026-11-05; devkit session s82's bank miss).
+inline FrontLog* owner_front_log() {
+    FrontLog* log = active_front_log();
+    if (!log || g_front_stack_high == 0) return log;
+    const char probe = 0;
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
+    return here >= g_front_stack_low && here < g_front_stack_high ? log : nullptr;
+}
 
 template <typename T>
 T* guest_arg(uint32_t address) {
@@ -163,7 +177,7 @@ template <auto F, xkrnl::CallConv C>
 struct SyncEntry {
     static void call(xkrnl::GuestFrame& f) {
         constexpr xkrnl::NativeEntry plain = xkrnl::adapter<F, C>();
-        if (FrontLog* log = active_front_log())
+        if (FrontLog* log = owner_front_log())
             log->run_sync(f, plain, SyncReason::Row);
         else
             plain(f);
@@ -173,7 +187,7 @@ struct SyncEntry {
 template <auto F, xkrnl::CallConv C>
 struct GameEntry {
     static void call(xkrnl::GuestFrame& f) {
-        if (FrontLog* log = active_front_log()) log->count_game_row();
+        if (FrontLog* log = owner_front_log()) log->count_game_row();
         xkrnl::adapter<F, C>()(f);
     }
 };
@@ -186,7 +200,7 @@ struct LoggedEntry {
 
     static void call(xkrnl::GuestFrame& f) {
         constexpr xkrnl::NativeEntry plain = xkrnl::adapter<F, C>();
-        FrontLog* log = active_front_log();
+        FrontLog* log = owner_front_log();
         if (!log) {
             plain(f);
             return;

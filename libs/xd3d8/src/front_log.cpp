@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "device.h"
+#include "guest_ptr.h"
 
 namespace xd3d8 {
 namespace detail {
@@ -53,9 +54,28 @@ uint32_t round8(uint64_t n) {
     std::abort();
 }
 
+// Whether the calling thread is the device's owner, the log's one producer (check_front_entry's stack range). A store
+// from another thread is counted and not logged: inline mode has the same race with the front (its entry check counts
+// such a thread's D3D calls as foreign).
+bool on_owner_thread() {
+    if (g_front_stack_high == 0) return true;
+    const char probe = 0;
+    const uintptr_t here = reinterpret_cast<uintptr_t>(&probe);
+    return here >= g_front_stack_low && here < g_front_stack_high;
+}
+std::atomic<uint64_t> g_foreign_stores{0};
+
+void append_owner_store(uint32_t address, uint32_t size) {
+    if (!g_active) return;
+    if (on_owner_thread())
+        g_active->append_store(address, size);
+    else
+        g_foreign_stores.fetch_add(1, std::memory_order_relaxed);
+}
+
 // The game's view writes (a row run on the game thread, a logged row's guest writes): each one a store record.
 void on_game_write(DWORD address, DWORD size) {
-    if (g_active) g_active->append_store(address, size);
+    append_owner_store(address, size);
 }
 
 }  // namespace
@@ -206,6 +226,8 @@ void FrontLog::run_records(uint64_t end) {
             f.ecx = h.ecx;
             f.edx = h.edx;
             f.esp = block_ + at + kHeaderBytes;
+            if (!front_replaying())
+                unreplaying_runs_.store(unreplaying_runs_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
             reinterpret_cast<xkrnl::NativeEntry>(static_cast<uintptr_t>(h.entry))(f);
         } else if (h.kind == kStore) {
             std::memcpy(&h, host_ + at, sizeof h);
@@ -240,8 +262,41 @@ void FrontLog::drain() {
     counts_.drain_ns += xplat_monotonic_ns() - start;
 }
 
+// Spec M26-D4's invariant, checked at every drain: once the front has run every call, the game thread's mirror is the
+// front's bindings. The first field that differs is logged (a diagnostic of a call one side saw and the other did not).
+bool check_mirror(const Bindings& mirror, const Bindings& front, xkrnl::NativeEntry entry, bool report) {
+    const char* field = nullptr;
+    uint32_t index = 0, mine = 0, theirs = 0;
+    for (uint32_t i = 0; i < 4 && !field; ++i)
+        if (mirror.textures[i] != front.textures[i]) {
+            field = "texture", index = i, mine = guest_address(mirror.textures[i]), theirs = guest_address(front.textures[i]);
+        } else if (mirror.texture_format_bits[i] != front.texture_format_bits[i]) {
+            field = "format bits", index = i, mine = mirror.texture_format_bits[i], theirs = front.texture_format_bits[i];
+        }
+    for (uint32_t i = 0; i < 16 && !field; ++i)
+        if (mirror.streams[i].buffer != front.streams[i].buffer || mirror.streams[i].stride != front.streams[i].stride) {
+            field = "stream", index = i, mine = guest_address(mirror.streams[i].buffer), theirs = guest_address(front.streams[i].buffer);
+        }
+    if (!field && mirror.indices != front.indices)
+        field = "indices", mine = guest_address(mirror.indices), theirs = guest_address(front.indices);
+    if (!field && mirror.pixel_shader != front.pixel_shader)
+        field = "pixel shader", mine = mirror.pixel_shader, theirs = front.pixel_shader;
+    if (!field && mirror.pixel_shader_flags != front.pixel_shader_flags)
+        field = "pixel shader flags", mine = mirror.pixel_shader_flags, theirs = front.pixel_shader_flags;
+    if (!field) return true;
+    if (!report) return false;
+    const char* row = "?";
+    for (const xkrnl::XdkReplacement& r : replacements())
+        if (r.native == entry) row = r.name;
+    xkrnl::log(xkrnl::LogLevel::Warn, "d3d front: the mirror's %s %u is 0x%08X, the front's 0x%08X, at the drain before %s",
+               field, unsigned(index), unsigned(mine), unsigned(theirs), row);
+    return false;
+}
+
 void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReason why) {
     drain();
+    if (Device* d = current_device())
+        if (!check_mirror(mirror_, d->state, entry, counts_.mirror_mismatches < 20)) ++counts_.mirror_mismatches;
     ++counts_.syncs[size_t(why)];
     const uintptr_t key = reinterpret_cast<uintptr_t>(entry);
     for (SyncTally& t : sync_tallies_) {
@@ -284,9 +339,14 @@ void start_front_log() {
     static_cast<Bindings&>(g_log->mirror()) = static_cast<const Bindings&>(device().state);
     g_shadows.set_on_write(&on_game_write);
     g_active = g_log.get();
-    xkrnl::log(xkrnl::LogLevel::Info, "d3d front: %s, a log of %u KiB at 0x%08X (spec M26)",
+    uintptr_t game_low = 0, game_high = 0;
+    xplat_thread_host_stack_range(&game_low, &game_high);
+    xkrnl::log(xkrnl::LogLevel::Info,
+               "d3d front: %s, a log of %u KiB at 0x%08X (spec M26); front thread stack 0x%llX-0x%llX, game thread "
+               "stack 0x%llX-0x%llX",
                g_config.mode == FrontMode::Thread ? "thread" : "deferred", unsigned(g_config.bytes >> 10),
-               unsigned(g_config.block));
+               unsigned(g_config.block), (unsigned long long)g_front_log_stack_low,
+               (unsigned long long)g_front_log_stack_high, (unsigned long long)game_low, (unsigned long long)game_high);
 }
 
 void stop_front_log() {
@@ -306,7 +366,7 @@ FrontMode front_mode() {
 }
 
 void front_shadow_store(uint32_t address, uint32_t size) {
-    if (detail::g_active) detail::g_active->append_store(address, size);
+    detail::append_owner_store(address, size);
 }
 
 void front_drain() {
@@ -319,16 +379,20 @@ std::string front_log_line() {
     if (!detail::g_log) return {};
     const detail::FrontCounts c = detail::g_log->published();
     using detail::SyncReason;
-    char line[400];
+    char line[520];
     std::snprintf(line, sizeof line,
                   "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 ", game rows %" PRIu64
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
-                  " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64,
+                  " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 ", misplaced %" PRIu64
+                  "/%" PRIu64 " (entries on the front thread/runs not replaying), mirror mismatches %" PRIu64
+                  ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
                   double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
-                  double(c.room_ns) / 1e6, detail::g_log->records_run());
+                  double(c.room_ns) / 1e6, detail::g_log->records_run(), c.misplaced_entries,
+                  detail::g_log->unreplaying_runs(), c.mirror_mismatches,
+                  detail::g_foreign_stores.load(std::memory_order_relaxed));
     std::string out = line;
     // The rows that made the most sync calls (each is a drain).
     std::vector<std::pair<uint64_t, std::string>> rows;
