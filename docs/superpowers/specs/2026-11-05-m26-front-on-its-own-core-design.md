@@ -1,6 +1,6 @@
 # M26: the Direct3D front on its own core (the call log)
 
-Status: design, 2026-11-05. Follows spec M18-D4 (the recorder: the front decides, the back produces), M23 (the front's
+Status: implemented 2026-11-05 on claude/wt-cpu3 (off by default); the device ABA passes (s85, below). Follows spec M18-D4 (the recorder: the front decides, the back produces), M23 (the front's
 decisions behind the packet: 0.5 ms, not merged) and M25 (fork-join of update loops: about 0.5 ms on the device).
 
 ## Why
@@ -117,3 +117,22 @@ game's region happens on the game thread.
 
 Kept when the device's Razor game-thread time on the title's heavy window drops by at least 3 ms against `inline` in an
 ABA, with the exactness checks clean.
+
+## Device results (2026-11-05, title heavy window t1413-1683, fast_route213, catch-up 1, Razor CPU)
+
+ABA on one SELF per session (inline, `--d3d-front thread`, inline). Game thread = Razor's scheduled ms a frame; draw =
+the steady 30-frame `phases:` lines.
+
+| Session (arm) | Inline game thread | Thread game thread | Draw inline → thread | What changed |
+|---|---:|---:|---:|---|
+| s81 (m26) | 42.1 | (boot failed) | | the 4 MiB log did not fit the Vita's image area (ends 0x00400000) |
+| s82 (m26b) | | (GXM bank miss) | | other guest threads' vblank waits drained the log beside the game thread |
+| s83 (m26c) | 40.71 | 43.09 | 29.5 → 32.0 | exact, but the log cost more than the front saved |
+| s84 (m26d) | 41.27 | 39.79 | 29.8 → 28.1 | cached room, snapshot-range stores, a 128 KiB log |
+| s85 (m26e) | 41.00, 40.94 | 37.68 | 29.5 → 25.8 | word invokers, inlined hooks, a 200 us spin |
+
+s85 passes the pass rule (3.32 ms). The front thread takes about 21 ms a frame of CPU2 (spin included); the drain
+check found 0 mirror mismatches. The probes at frames 1900 and 2300 differ from inline's only in the talking
+character's pose, as two inline sessions differ from each other: that scene's animation follows real time in normal
+mode, so frame N's pose moves with the frame rate; frame 900 is identical, and exactness rests on the deterministic
+digests (deferred and thread against inline).
