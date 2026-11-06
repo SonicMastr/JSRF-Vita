@@ -124,6 +124,19 @@ bool TextureAlphaBlocks::all_levels_opaque(const TextureDesc& desc) const {
     return true;
 }
 
+namespace {
+// Whether any of blocks [first, last] of a row (bit c of word c / 64) is set.
+bool any_block(const uint64_t* row, uint32_t first, uint32_t last) {
+    for (uint32_t word = first / 64; word <= last / 64; ++word) {
+        const uint32_t low = word == first / 64 ? first % 64 : 0;
+        const uint32_t high = word == last / 64 ? last % 64 : 63;
+        const uint64_t mask = (high == 63 ? ~uint64_t(0) : (uint64_t(1) << (high + 1)) - 1) & (~uint64_t(0) << low);
+        if (row[word] & mask) return true;
+    }
+    return false;
+}
+}  // namespace
+
 bool TextureAlphaBlocks::region_opaque(const TextureDesc& desc, const Sampler& sampler, const UvBox& box) const {
     // Every declared level, as all_opaque requires: the LOD a pixel selects is not known here.
     if (!region_possible(desc)) return false;
@@ -134,12 +147,14 @@ bool TextureAlphaBlocks::region_opaque(const TextureDesc& desc, const Sampler& s
         const uint32_t width = std::max(1u, desc.width >> mip), height = std::max(1u, desc.height >> mip);
         const TexelRuns across = texel_runs(box.u0, box.u1, width, sampler.u);
         const TexelRuns down = texel_runs(box.v0, box.v1, height, sampler.v);
+        // A row's blocks [first, last] are tested 64 at a time: a draw over a whole 512x512 level reads 128 rows of two
+        // words, not 16,384 blocks one by one (the render thread spent about 6 ms a frame block by block, s116).
         for (int y = 0; y < down.count; ++y)
             for (int64_t row = down.first[y] / 4; row <= down.last[y] / 4; ++row)
                 for (int x = 0; x < across.count; ++x)
-                    for (int64_t column = across.first[x] / 4; column <= across.last[x] / 4; ++column)
-                        if (level.bits[size_t(row) * level.words + size_t(column) / 64] >> (column % 64) & 1)
-                            return false;
+                    if (any_block(&level.bits[size_t(row) * level.words], uint32_t(across.first[x] / 4),
+                                  uint32_t(across.last[x] / 4)))
+                        return false;
     }
     return true;
 }

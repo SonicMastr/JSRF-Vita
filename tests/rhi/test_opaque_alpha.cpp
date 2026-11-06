@@ -180,6 +180,29 @@ TEST_CASE("Opaque alpha (M27-D3): a region is opaque when every texel a bilinear
     CHECK_FALSE(blocks.region_opaque(target, clamped(), {0, 0, 0.25f, 0.25f}));
 }
 
+// A row of a 512-wide level holds 128 blocks, two 64-bit words: the region test reads them a word at a time.
+TEST_CASE("Opaque alpha (M27-D3): a row's blocks are tested across the 64-block word boundary") {
+    const TextureDesc desc{TextureFormat::RGBA8, 512, 4, 1, TextureUsage::Sampled};
+    for (const uint32_t texel : {252u, 256u}) {   // block 63 (the first word's last bit), block 64 (the second's first)
+        std::vector<uint8_t> level(size_t(512) * 4 * 4, 255);
+        level[size_t(texel) * 4 + 3] = 0;
+        TextureAlphaBlocks blocks;
+        blocks.update(desc, 0, level.data(), level.size());
+        const uint32_t block = texel / 4;
+        // u over blocks [block - 3, block - 1] and [block + 1, block + 3] (texel centres 4 * b + 2, a footprint of
+        // two texels with the margin) miss it; one that reaches block `block` finds it.
+        const auto box = [](uint32_t first_block, uint32_t last_block) {
+            return UvBox{float(first_block * 4 + 2) / 512, 0, float(last_block * 4 + 2) / 512, 1};
+        };
+        INFO("texel " << texel);
+        CHECK(blocks.region_opaque(desc, clamped(), box(block - 3, block - 1)));
+        CHECK(blocks.region_opaque(desc, clamped(), box(block + 1, block + 3)));
+        CHECK_FALSE(blocks.region_opaque(desc, clamped(), box(block - 3, block)));
+        CHECK_FALSE(blocks.region_opaque(desc, clamped(), box(block, block + 3)));
+        CHECK_FALSE(blocks.region_opaque(desc, clamped(), box(0, 127)));
+    }
+}
+
 TEST_CASE("Opaque alpha (M27-D3): every level must be opaque in the region, and an upload replaces a level's map") {
     const TextureDesc desc{TextureFormat::RGBA8, 8, 8, 2, TextureUsage::Sampled};
     TextureAlphaBlocks blocks;
