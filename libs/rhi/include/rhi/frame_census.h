@@ -109,6 +109,17 @@ struct FrameCensusCulling {
 // `opaque` otherwise. `flush_all` counts a masked draw followed, in the same pass, by an opaque or blended one;
 // `sorted_flush_all` is what a pass would count drawn opaque, then masked, then blended: one when it holds both masked
 // and blended draws. A no_fragment draw neither starts nor ends a switch.
+// Spec M27-D1: the vertices each vertex program family shades (FrameCensusShading's "as drawn" count) and its draws, by
+// the family and lowering of the renderer's vertex key: `fixed` for the fixed-function and pre-transformed programs,
+// `nv2a_strict` and `nv2a_bounded` for the NV2A programs by the lowering the draw selected (M16-D3a). The GPU's vertex
+// time is these counts times each program's cost, and an NV2A program costs tens of times a fixed-function one.
+struct FrameCensusVertexFamily {
+    uint64_t draws = 0, shaded = 0;
+};
+struct FrameCensusVertexFamilies {
+    FrameCensusVertexFamily fixed, nv2a_strict, nv2a_bounded;
+};
+
 struct FrameCensusPassTypes {
     uint64_t opaque = 0, masked = 0, blended = 0, no_fragment = 0;
     uint64_t flush_all = 0, sorted_flush_all = 0;
@@ -128,6 +139,7 @@ struct FrameCensusWindowStats {
     FrameCensusShadingKinds shading{};
     FrameCensusCulling culling;
     FrameCensusPassTypes pass_types;
+    FrameCensusVertexFamilies vertex_families;
 };
 struct FrameCensusSceneStats {
     uint64_t total_passes = 0;
@@ -171,6 +183,7 @@ struct FrameCensusStats {
     FrameCensusShadingKinds shading{};
     FrameCensusCulling culling;
     FrameCensusPassTypes pass_types;
+    FrameCensusVertexFamilies vertex_families;
 };
 class FrameCensus {
 public:

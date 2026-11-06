@@ -386,7 +386,7 @@ private:
         vertex_ids_.emplace(key, id);
         ++stats.vertex_keys;
         if (key.family == gxm::m17::Family::FixedVertex) ++stats.fixed_keys;
-        else if (key.lowering == gxm::m17::Lowering::Bounded) ++stats.nv2a_bounded_keys;
+        else if (key.lowering != gxm::m17::Lowering::Strict) ++stats.nv2a_bounded_keys;   // bounded or native
         else ++stats.nv2a_strict_keys;
         return id;
     }
@@ -569,6 +569,25 @@ void json_culling(std::ostream& out, const FrameCensusCulling& c) {
         << ",\"shaded\":" << c.shaded << ",\"outside_shaded\":" << c.outside_shaded << '}';
 }
 
+void add_vertex_families(FrameCensusVertexFamilies& into, const FrameCensusVertexFamilies& from) {
+    for (auto [to, add] : {std::pair{&into.fixed, &from.fixed}, std::pair{&into.nv2a_strict, &from.nv2a_strict},
+                           std::pair{&into.nv2a_bounded, &from.nv2a_bounded}}) {
+        to->draws += add->draws;
+        to->shaded += add->shaded;
+    }
+}
+
+void json_vertex_families(std::ostream& out, const FrameCensusVertexFamilies& f) {
+    const auto family = [&out](const char* name, const FrameCensusVertexFamily& v, bool last) {
+        out << '"' << name << "\":{\"draws\":" << v.draws << ",\"shaded\":" << v.shaded << '}' << (last ? "" : ",");
+    };
+    out << '{';
+    family("fixed", f.fixed, false);
+    family("nv2a_strict", f.nv2a_strict, false);
+    family("nv2a_bounded", f.nv2a_bounded, true);
+    out << '}';
+}
+
 void add_shading_kinds(FrameCensusShadingKinds& into, const FrameCensusShadingKinds& from) {
     for (size_t k = 0; k < into.size(); ++k) {
         into[k].draws += from[k].draws;
@@ -734,6 +753,8 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     bool first_draw_of_frame = true;
     FrameCensusShadingKinds frame_shading{};
     FrameCensusCulling frame_culling;
+    FrameCensusVertexFamilies frame_families;
+    std::vector<uint64_t> draw_shaded;   // each draw's shaded vertices, for the families once its key is derived
     NativeVertexFallback lowered;   // reused by every NV2A draw of the frame
     // Each draw's pass (the i-th Draw command after the n-th BeginPass) and pass type, for the switch count.
     std::vector<uint32_t> draw_pass;
@@ -750,6 +771,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         if (!add_shading(frame, draw, frame_shading, drawn)) {
             err = "RHI census: a draw's indices run past its index range"; state.complete = false; return false;
         }
+        draw_shaded.push_back(drawn);
         if (draw.prim == Prim::TriangleList || draw.prim == Prim::TriangleStrip) {
             bool known = false;
             const bool outside = outside_clip_volume(frame, draw, lowered, known);
@@ -899,6 +921,14 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
             }
             full_fragment += state.planner.fragment_block(draw_keys.fragment, draw).bytes;
             draw_types.push_back(pass_type(draw, draw_keys.fragment));
+            {
+                const auto& vertex_key = draw_keys.vertex;
+                FrameCensusVertexFamily& family = vertex_key.family == gxm::m17::Family::FixedVertex ?
+                    frame_families.fixed : vertex_key.lowering != gxm::m17::Lowering::Strict ?
+                    frame_families.nv2a_bounded : frame_families.nv2a_strict;
+                ++family.draws;
+                family.shaded += draw_shaded.at(draw_index);
+            }
             state.patched.note_draw(draw_index, layout, gxm::blend_key(draw.pipeline), stats.patched);
             ++draw_index;
         }
@@ -946,6 +976,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
     add_mix(stats.overall_mix, frame_mix);
     add_shading_kinds(stats.shading, frame_shading);
     add_culling(stats.culling, frame_culling);
+    add_vertex_families(stats.vertex_families, frame_families);
     FrameCensusPassTypes frame_pass_types;
     if (draw_types.size() == draw_pass.size()) count_pass_types(draw_types, draw_pass, frame_pass_types);
     add_pass_types(stats.pass_types, frame_pass_types);
@@ -962,6 +993,7 @@ bool FrameCensus::observe(const FrameList& frame, std::string& err) {
         add_shading_kinds(window.shading, frame_shading);
         add_culling(window.culling, frame_culling);
         add_pass_types(window.pass_types, frame_pass_types);
+        add_vertex_families(window.vertex_families, frame_families);
     }
     if (stats.vertex_pair_model_complete) {
         state.generic_pairs.finish(std::move(generic_frame_pairs));
@@ -1084,12 +1116,14 @@ void FrameCensus::write_json(std::ostream& out) const {
         out << ",\"shading\":"; json_shading(out, window.shading);
         out << ",\"culling\":"; json_culling(out, window.culling);
         out << ",\"pass_types\":"; json_pass_types(out, window.pass_types);
+        out << ",\"vertex_families\":"; json_vertex_families(out, window.vertex_families);
         out << '}';
     }
     out << ']';
     out << ",\"shading\":"; json_shading(out, n.shading);
     out << ",\"culling\":"; json_culling(out, n.culling);
     out << ",\"pass_types\":"; json_pass_types(out, n.pass_types);
+    out << ",\"vertex_families\":"; json_vertex_families(out, n.vertex_families);
     out << ",\"vertex_programs\":[";
     bool first = true;
     for (const auto& entry : s.shaders) {

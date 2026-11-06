@@ -808,6 +808,36 @@ TEST_CASE("RHI census counts the vertices the SGX's reuse FIFO shades, as drawn 
     CHECK(report.str().find("\"shading\":{\"indexed_list\":{\"draws\":1") != std::string::npos);
 }
 
+// Spec M27-D1: the vertex shading each program family does. The GPU's vertex time is the vertices it shades times the
+// program's cost, and an NV2A program costs tens of times a fixed-function one, so the census splits the shaded
+// vertices (the reuse FIFO's count, as drawn) by the family and lowering the renderer's key names.
+TEST_CASE("RHI census splits the shaded vertices by vertex program family and lowering") {
+    using namespace rhi;
+    FrameCensus census(4096, {{1, 1}});
+    std::string err;
+    const auto statics = static_program();
+    FrameList frame; frame.begin_frame(1); frame.begin_pass({}, {});
+    frame.draw(position_draw(frame, VertexMode::FixedFunction, Prim::TriangleList, 3));
+    frame.draw(position_draw(frame, VertexMode::PreTransformed, Prim::TriangleStrip, 4));
+    frame.draw(nv2a_draw(frame, statics, 1, 6));            // its attributes are not proved bounded: strict
+    frame.end_pass(); frame.present();
+    REQUIRE_MESSAGE(census.observe(frame, err), err);
+
+    const FrameCensusVertexFamilies& families = census.stats().vertex_families;
+    CHECK(families.fixed.draws == 2);
+    CHECK(families.fixed.shaded == 3 + 4);
+    CHECK(families.nv2a_strict.draws == 1);
+    CHECK(families.nv2a_strict.shaded == 6);
+    CHECK(families.nv2a_bounded.draws == 0);
+    CHECK(families.nv2a_bounded.shaded == 0);
+    const FrameCensusVertexFamilies& window = census.windows().at(0).vertex_families;
+    CHECK(window.fixed.shaded == 7);
+    CHECK(window.nv2a_strict.shaded == 6);
+    std::ostringstream report; census.write_json(report);
+    CHECK(report.str().find("\"vertex_families\":{\"fixed\":{\"draws\":2,\"shaded\":7},\"nv2a_strict\":{\"draws\":1,"
+                            "\"shaded\":6},\"nv2a_bounded\":{\"draws\":0,\"shaded\":0}}") != std::string::npos);
+}
+
 // Spec M18-D4.16: the census's culling test. A draw whose every vertex lies outside one plane of the clip volume
 // (x > w, x < -w, y > w, y < -w, z < 0, z > w) draws no pixel, but the GPU shades its vertices before it culls the
 // triangles (the SDK's GPU checklist: culling after shading). The census counts such draws and the vertices they shade.
