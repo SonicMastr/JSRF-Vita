@@ -32,7 +32,7 @@ TEST_CASE("M17-D22 (Vita build): --renderer gxm parses and the options reach Gpu
     options = parse_as_vita({"jsrf", "--xbe", "d.xbe", "--renderer", "gxm", "--gxm-strict-bank", "--gxm-gles2-compat",
                              "--gxm-bank", "ux0:data/b.bin", "--gxm-miss-file", "ux0:data/m.txt",
                              "--gxm-quantize-lod-bias=on", "--gxm-half-chains=on", "--gxm-drop-depth-store=on",
-                             "--gxm-alpha-one-targets=on", "--gxm-native-vertex-math=on", "--cache-opaque-scan=on",
+                             "--gxm-alpha-one-targets=on", "--gxm-native-vertex-math=off", "--cache-opaque-scan=on",
                              "--gxm-display-queue", "4",
                              "--gxm-headroom-bytes", "8388608"}, err);
     REQUIRE_MESSAGE(bool(options), err);
@@ -46,7 +46,7 @@ TEST_CASE("M17-D22 (Vita build): --renderer gxm parses and the options reach Gpu
     CHECK(gpu.gxm_half_chains);
     CHECK(gpu.gxm_drop_depth_store);
     CHECK(gpu.gxm_alpha_one_targets);
-    CHECK(gpu.gxm_native_vertex_math);   // spec M27-D2
+    CHECK_FALSE(gpu.gxm_native_vertex_math);   // spec M27-D2: on by default, so the test passes =off
     CHECK(gpu.cache_opaque_scan);
     CHECK(gpu.gxm_display_queue == 4u);
     CHECK(options->gxm_headroom_bytes == 8388608u);

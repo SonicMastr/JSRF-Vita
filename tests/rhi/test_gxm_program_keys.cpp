@@ -207,10 +207,12 @@ TEST_CASE("GXM program keys: native vertex math keys the native program for a bo
     CHECK(deriver.table().vertex(ids.vertex) == keys.vertex);
     REQUIRE(ids.strict_fallback != 0);
     CHECK(deriver.table().vertex(ids.strict_fallback) == *keys.strict_fallback);
-    // The compat twins are native too: the switch changes the arithmetic, compat only the compile.
+    // --gxm-gles2-compat removes the documented differences from GLES2 (M17-D1), and native arithmetic is one: compat
+    // keys the bounded program, whose bits are GLES2's bounded program's (the M27 review).
     const DrawKeys twins = deriver.derive(frame, bounded, true);
-    CHECK(twins.vertex.lowering == Lowering::Native);
+    CHECK(twins.vertex.lowering == Lowering::Bounded);
     CHECK(twins.vertex.gles2_arithmetic);
+    CHECK(deriver.table().vertex(deriver.derive_ids(frame, bounded, true).vertex).lowering == Lowering::Bounded);
     // Not qualified: strict, no fallback.
     const DrawKeys strict = deriver.derive(frame, nv2a_combiner_draw(draw_data(both, false)), false);
     CHECK(strict.vertex.lowering == Lowering::Strict);
@@ -468,6 +470,17 @@ TEST_CASE("GXM program keys: a draw that samples only opaque texels of a texture
     DrawCall wrapped = corner;
     wrapped.textures[0].sampler.u = wrapped.textures[0].sampler.v = AddressMode::Wrap;
     CHECK(deriver.derive(frame, wrapped, false).fragment.certified_alpha == CompareFunc::Greater);
+    // Under --gxm-gles2-compat a texture bound at two stages is sampled with the later stage's addressing at both
+    // (M17-D1), which the stage's own sampler does not show: compat certifies whole opaque textures only.
+    CHECK(deriver.derive(frame, corner, true).fragment.certified_alpha == CompareFunc::Greater);
+    // A UV far from the origin (|u| above 64) is not certified by region: one texel of margin no longer bounds the
+    // interpolation's rounding there.
+    DrawCall far = corner;
+    StageVertex shifted[3];
+    std::memcpy(shifted, frame.bytes(corner.vertices), sizeof shifted);
+    for (StageVertex& v : shifted) { v.uv[0][0] += 100; v.uv[1][0] += 100; }
+    far.vertices = frame.append(shifted, sizeof shifted);
+    CHECK(deriver.derive(frame, far, false).fragment.certified_alpha == CompareFunc::Greater);
 }
 
 // Spec M27-D3: a resident run's summary is kept until resident_epoch() moves, so the render thread scans a run drawn every

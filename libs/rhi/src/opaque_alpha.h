@@ -70,7 +70,8 @@ private:
 // M17-D20: how many draws the certificate held for. A renderer calls note() once per draw with the certificate's own
 // decision, before it chooses a program, so the count depends only on the draws and not on the program the renderer
 // then selects (a cold or saturated GLES2 variant still counts). Two renderers over the same deterministic input
-// therefore report equal counts, which M17-D17 compares.
+// report equal counts as long as both run the whole-texture certificate; the GXM renderer's region certificate (spec
+// M27-D3) certifies more draws, so its count is the larger.
 class OpaqueCounter {
 public:
     uint64_t certified() const { return certified_; }

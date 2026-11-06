@@ -141,6 +141,9 @@ bool TextureAlphaBlocks::region_opaque(const TextureDesc& desc, const Sampler& s
     // Every declared level, as all_opaque requires: the LOD a pixel selects is not known here.
     if (!region_possible(desc)) return false;
     if (!(box.u0 <= box.u1) || !(box.v0 <= box.v1)) return false;   // also a NaN
+    // The footprint's one texel of margin covers the GPU's interpolation error only near the texture: at |u| = 64 a float
+    // ulp of u is 2^-17, 1/128 of a texel of a 1024 level; at 4096 it would be a quarter texel (the M27 review).
+    if (std::max({std::fabs(box.u0), std::fabs(box.u1), std::fabs(box.v0), std::fabs(box.v1)}) > 64.0f) return false;
     for (uint32_t mip = 0; mip < desc.mip_levels; ++mip) {
         const Level& level = levels_[mip];
         if (!level.any) continue;

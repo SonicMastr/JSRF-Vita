@@ -354,7 +354,7 @@ SamplerWords KeyDeriver::sampler_words(const DrawCall& draw, int stage, bool com
     return draw_sampler_words(draw, stage, compat, texture ? &texture->desc : nullptr);
 }
 
-bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) const {
+bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw, bool compat) const {
     // The conditions of gles2_backend.cpp's `opaque`, in its order: cheap material test first, the vertex scan last.
     for (int i = 0; i < draw.layout.count; ++i)
         if (draw.layout.attributes[i].slot == AttribSlot::PointSize) return false;
@@ -368,7 +368,9 @@ bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) c
         const Texture* texture = find(id);
         if (!texture) return false;
         if (texture->alpha.all_opaque(texture->desc)) continue;
-        if (!texture->blocks.region_possible(texture->desc)) return false;
+        // Under compat a texture bound at two stages is sampled with the later stage's addressing at both (M17-D1,
+        // draw_sampler_words), which the stage's own sampler does not show: compat certifies whole textures only.
+        if (compat || !texture->blocks.region_possible(texture->desc)) return false;
         regional[stage] = texture;
     }
     if (!regional[0] && !regional[1]) return detail::opaque_stage_vertices(frame.arena(), draw);
@@ -426,7 +428,7 @@ VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const
         if (draw.vertex_data) {
             key.xvs = draw.vertex_data->shader().microcode();
             key.lowering = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded ?
-                bounded_lowering() : Lowering::Strict;
+                bounded_lowering(compat) : Lowering::Strict;
         }
         // M17-D1 "vertex arithmetic": compat draws with the twin compiled as GLES2 compiles its NV2A pairs.
         key.gles2_arithmetic = compat;
@@ -455,7 +457,7 @@ FragmentProgramKey KeyDeriver::fragment_key(const FrameList& frame, const DrawCa
     } else {
         key.family = Family::Stage;
         key.stage = gles2::make_stage_key(draw.program);
-        key.certified_alpha = alpha_certified(frame, draw) ? CompareFunc::Always : draw.program.alpha_test;
+        key.certified_alpha = alpha_certified(frame, draw, compat) ? CompareFunc::Always : draw.program.alpha_test;
         key.stage.values.back() = uint8_t(key.certified_alpha);
         gles2::StageProgramKey probe = key.stage;
         gles2::set_direct_reads(probe, 0x0F);
@@ -558,7 +560,7 @@ DrawKeyIds KeyDeriver::derive_ids(const FrameList& frame, const DrawCall& draw, 
         ProgramMemo& memo = program_memo(draw.vertex_data->shader_snapshot());
         const bool points = draw.prim == Prim::PointList;
         const bool bounded = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded;
-        ids.vertex = nv2a_key_id(memo, bounded ? bounded_lowering() : Lowering::Strict, points, compat);
+        ids.vertex = nv2a_key_id(memo, bounded ? bounded_lowering(compat) : Lowering::Strict, points, compat);
         if (bounded) ids.strict_fallback = nv2a_key_id(memo, Lowering::Strict, points, compat);
         if (draw.program.combiners) {
             if (memo.unit_w < 0) memo.unit_w = gles2::unwritten_texture_w(memo.snapshot->program());

@@ -843,6 +843,16 @@ class Builder:
                 key = bytearray(bytes.fromhex(entry['key_hex']))
                 key[1] = 2
                 add(bytes(key), 'native-twin', 'native twin of a bounded program')
+        # A stage key's compare is the draw's alpha test (Greater for every material the certificate covers) or Always
+        # where the certificate held, which since the region certificate (spec M27-D3) depends on the draw's UVs and
+        # camera: a draw may key the one a collected run never keyed, so the bank holds both. Stage key bytes: family,
+        # certified_alpha, ..., and its last byte the compare again (program_keys.cpp encode_key).
+        for entry in list(entries.values()):
+            if entry['family'] == 'stage':
+                key = bytearray(bytes.fromhex(entry['key_hex']))
+                if len(key) > 2 and key[1] in (4, 7) and key[-1] == key[1]:
+                    key[1] = key[-1] = 7 if key[1] == 4 else 4
+                    add(bytes(key), 'compare-twin', 'the other certified compare of a stage program')
         for entry in list(entries.values()):
             if entry['family'] == 'nv2a-vertex' and entry['lowering'] in ('bounded', 'native'):
                 key = bytearray(bytes.fromhex(entry['key_hex']))

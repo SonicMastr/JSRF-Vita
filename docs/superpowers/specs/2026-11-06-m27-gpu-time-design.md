@@ -65,6 +65,9 @@ treat Native as Bounded (the padded block). The bank builder adds the native twi
 `native-twin`) and the strict twin of every bounded or native key, and compiles native programs as bounded ones
 (`-O3 -nofastmath`; fast math measured one to six cycles dearer), held to the same parallel-mode, branch-free rule.
 
+*Compat.* `--gxm-gles2-compat` removes the differences from GLES2 (M17-D1), so a compat draw keys the bounded program
+whatever the option says (the M27 review).
+
 *Estimate.* psp2shaderperf over the d415 bank's 276 bounded programs: 100,201 cycles as built, 41,985 with changes 1 and
 2. The device result decides.
 
@@ -99,7 +102,27 @@ box; and `KeyDeriver::alpha_certified` certifies a draw whose every non-opaque t
 can read at every declared level: the bilinear pair of u x size - 0.5 with one texel of margin, wrapped, clamped, or the
 whole texture for a mirrored coordinate outside [0, 1]. With every vertex's w positive (the certificate's own condition),
 a pixel's perspective-correct UV is a convex combination of its vertices', so the box holds every UV the draw samples. The
-certificate is exact: a certified draw cannot have discarded a pixel.
+margin covers the interpolation's rounding only near the texture, so a box with |u| or |v| above 64 is not certified (a
+float ulp of u there is 2^-17, 1/128 of a texel of a 1024 level). Under `--gxm-gles2-compat` a texture bound at two
+stages is sampled with the later stage's addressing at both (M17-D1), so compat certifies whole opaque textures only.
+
+*Run summaries (s114, s116).* The per-draw scan cost the render thread 61 ms a frame on the heavy title (execute 27.7 to
+88.7 ms). What the certificate needs from a vertex run does not depend on the draw's transform (`detail::RunSummary`:
+the bounds, the diffuse verdict, the position box and the UV boxes, `summarize_stage_run`), so the key deriver keeps it
+for a resident run until `resident_epoch()` moves, keyed by the run and its layout's attributes; an arena run's is made
+afresh. Per draw, `summary_certifies` checks the material, the biases, the transform's bounds and w at the position
+box's eight corners in double precision: w is affine in the position, so its least value over the box is at a corner,
+and the margin's magnitude term is convex, so its greatest is at one too (stricter than the per-vertex test: the
+census's certified draws went from 169.3 to 167.1 a frame). The region test then read every block of a level one by one
+(about 6 ms a frame more); it reads a row's blocks 64 at a time (s117: execute 27.2 to 29.3 ms a frame).
+
+*Bank.* The certificate makes a stage key's compare depend on the draw's UVs and camera, so a draw may key Always where
+every collected run keyed Greater, or the reverse; the bank builder adds the other compare of every Greater or Always
+stage key (origin `compare-twin`).
+
+*Result (s117, g5 = 15421c1c against g1b, serial + front, heavy window).* GPU active 18.6 to 14.0 ms a frame (vertex
+jobs 32.3 to 22.1, fragment jobs 37.8 to 30.1 ms summed over the cores, with D2); deterministic probes of the
+certificate's builds equal the builds before it pixel for pixel (s114, s116).
 
 PC census (fast_route213 heavy window, a frame): 169.3 of the 540.5 masked draws become opaque; 27.9 flush-alls appear (an
 opaque draw after a masked one in the same pass; 0 if each pass drew its opaque draws first).
@@ -121,4 +144,11 @@ puts the update's stores after the job's draws and before the next job's, so the
 while the game thread has given the front away, and marked when it comes back (`detail::front_owner_changes`, called by
 `take_front` and `restore_front`): the game thread's next call carries them, before the next job is posted. A store from
 any other thread is still foreign. The PC run: 1,417 stores held, 0 off the game thread; the front line names the held
-count (`stores held across a draw job <n>`).
+count (`stores held across a draw job <n>`). What is held is marks, not bytes: as for every marked store, the front reads
+the chunk's bytes when the next call carries it, so a job that itself marks a chunk the update writes (state 82 shares
+one with 83, 87 one with 86) picks up the update's value in the middle of the job, as it did before D4.
+
+*Overlap is not GPU- or core-bound now (s117, s118).* Under overlap + front the heavy window runs at 43.4 ms a frame with
+the GPU active 14.0 ms and the render thread busy 31 ms; CPU1 (game thread 20.4 + front 20.1 ms) has 1.6 ms idle, but
+moving the front to CPU3 and the recorder to CPU1 (scratch g5c) left the frame at 43.8 ms: the frame is set by the chain
+between the game, draw and front threads, not by one core.

@@ -1013,7 +1013,8 @@ pixel count are added to (a) and (b). A failure is investigated draw by draw wit
 
 The certificate (`opaque_stage_material`, both textures opaque at every declared level, `opaque_stage_vertices`) moves
 unchanged from `libs/rhi/src/gles2/opaque_alpha.{h,cpp}` to backend-neutral RHI code (`libs/rhi/src/opaque_alpha.*`,
-`rhi::detail`), with `tests/rhi/test_opaque_alpha.cpp`. Both renderers run it on the same draws; a certified draw uses
+`rhi::detail`), with `tests/rhi/test_opaque_alpha.cpp`. Both renderers run it on the same draws (amended 2026-11-06: the
+GXM renderer also certifies a draw by the region of its textures it samples, spec M27-D3, so its count is the larger); a certified draw uses
 the stage program whose alpha compare is Always instead of Greater (no discard), which is part of the stage key. Its
 cost (7.6 ms a frame instrumented on GLES2) counts toward each renderer's render thread and is reported on its own
 scope; caching it by vertex-buffer identity is M17-D12 lever 5, measured on both renderers.

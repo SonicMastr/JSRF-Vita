@@ -340,6 +340,19 @@ class CollectTests(BankTestCase):
         keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
         self.assertEqual(keys, {native.hex(), nv2a_key(8).hex()})
 
+    def test_a_stage_key_the_certificate_can_flip_brings_its_other_compare(self):
+        # Spec M27-D3: the region certificate makes a stage key's compare depend on the draw's UVs and camera, so a draw
+        # may key Always where every collected run keyed Greater, or the reverse: the bank holds both.
+        def stage(compare, tag):
+            return bytes([3, compare]) + bytes([tag]) * 7 + bytes([compare])
+        write_identity(self.ids, stage(4, 1))   # Greater
+        write_identity(self.ids, stage(7, 2))   # Always
+        write_identity(self.ids, stage(6, 3))   # GreaterEqual: the certificate never covers it
+        self.builder().collect([self.ids], None)
+        keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'stage'}
+        self.assertEqual(keys, {stage(4, 1).hex(), stage(7, 1).hex(), stage(7, 2).hex(), stage(4, 2).hex(),
+                                stage(6, 3).hex()})
+
     def test_a_native_vertex_program_is_compiled_as_a_bounded_one(self):
         entry = {'family': 'nv2a-vertex', 'lowering': 'native'}
         self.assertEqual(gb.Builder.options_for(entry, 3), ['-O3', '-nofastmath'])

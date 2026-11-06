@@ -375,6 +375,28 @@ TEST_CASE("NV2A Cg: a native relative-addressed program clamps a0 once, at its A
     CHECK_FALSE(contains(native, "nv_constant_bounded"));
 }
 
+TEST_CASE("NV2A Cg: a native program with several relative reads clamps a0 to the rows they all read") {
+    // arl a0, v15 ; mov oD0, c[a0 + 0] ; mov oD1, c[a0 + 10] (register 106, row 107) ; mov oPos, v0 (END).
+    xt::Fields arl;
+    arl.mac = xt::kMacArl; arl.a_mux = xt::kMuxInput; arl.input = 15;
+    xt::Fields first;
+    first.mac = xt::kMacMov; first.a_mux = xt::kMuxConstant; first.relative = 1;
+    first.constant = 96; first.out_mask = 15; first.out_address = xt::output_address(3);
+    xt::Fields second = first;
+    second.constant = 106; second.out_address = xt::output_address(4);
+    xt::Fields position;
+    position.mac = xt::kMacMov; position.a_mux = xt::kMuxInput;
+    position.out_mask = 15; position.out_address = 0; position.final = 1;
+    const auto shader = snapshot_of(xt::program({xt::encode(arl), xt::encode(first), xt::encode(second),
+                                                 xt::encode(position)}), true);
+    const std::string native = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Native, false);
+    REQUIRE_FALSE(native.empty());
+    // Rows 97 and 107: a0 is held to [-97, 193 - 107 = 86], so both reads stay in [0, 193].
+    CHECK(contains(native, "nv_a0i = int(clamp(nv_a0f, -97.0, 86.0));\n"));
+    CHECK(contains(native, "nv_constants[nv_a0i + 97]"));
+    CHECK(contains(native, "nv_constants[nv_a0i + 107]"));
+}
+
 TEST_CASE("NV2A Cg: the GLSL dialect has no native lowering") {
     const auto shader = snapshot_of(xt::vs144_like_program());
     xshader::VertexGlsl glsl;

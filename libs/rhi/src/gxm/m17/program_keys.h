@@ -1,4 +1,6 @@
 #pragma once
+#include <iterator>
+#include <algorithm>
 // M17 native GXM renderer: program keys and their derivation from a draw (spec M17-D10; plan Task 12). Portable code.
 //
 // A key names one program of the offline bank: every input that changes the program's source and nothing else. The PC
@@ -111,7 +113,8 @@ public:
     // derive()'s keys, interned in table(): table().keys(derive_ids(...)) equals derive(...) for every draw.
     DrawKeyIds derive_ids(const FrameList& frame, const DrawCall& draw, bool compat);
     // Spec M27-D2 (--gxm-native-vertex-math): a draw the bounded lowering qualifies for keys Lowering::Native instead of
-    // Lowering::Bounded (its fallback stays the strict program). Off by default.
+    // Lowering::Bounded (its fallback stays the strict program), except under compat, whose draws keep GLES2's bounded
+    // bits (M17-D1). The deriver's default is off; the renderer sets it from GpuOptions, whose default is on.
     void set_native_vertex_math(bool on) { native_vertex_math_ = on; }
     bool native_vertex_math() const { return native_vertex_math_; }
     const KeyTable& table() const { return table_; }
@@ -192,7 +195,7 @@ private:
     VertexProgramKey vertex_key(const DrawCall& draw, bool compat) const;
     // `unit_w` is unwritten_texture_w of an NV2A combiner draw's program (0 for any other draw).
     FragmentProgramKey fragment_key(const FrameList& frame, const DrawCall& draw, bool compat, uint8_t unit_w) const;
-    bool alpha_certified(const FrameList& frame, const DrawCall& draw) const;
+    bool alpha_certified(const FrameList& frame, const DrawCall& draw, bool compat) const;
     SamplerWords sampler_words(const DrawCall& draw, int stage, bool compat) const;
     ProgramMemo& program_memo(const std::shared_ptr<const VertexProgramSnapshot>& snapshot);
     KeyId nv2a_key_id(ProgramMemo& memo, Lowering lowering, bool points, bool compat);
@@ -228,8 +231,11 @@ private:
     mutable uint64_t summary_epoch_ = 0;
     mutable detail::RunSummary arena_summary_;
     bool native_vertex_math_ = false;   // set_native_vertex_math
-    // The lowering a bounded-qualified NV2A draw keys: Native under --gxm-native-vertex-math, Bounded otherwise.
-    Lowering bounded_lowering() const { return native_vertex_math_ ? Lowering::Native : Lowering::Bounded; }
+    // The lowering a bounded-qualified NV2A draw keys: Native under --gxm-native-vertex-math (not with compat, which
+    // removes the differences from GLES2, M17-D1), Bounded otherwise.
+    Lowering bounded_lowering(bool compat) const {
+        return native_vertex_math_ && !compat ? Lowering::Native : Lowering::Bounded;
+    }
     std::array<ProgramMemo, kProgramMemoEntries> programs_;
     std::array<const VertexProgramSnapshot*, kProgramMemoEntries> program_addresses_{};   // programs_[i].snapshot.get()
     size_t last_program_ = 0;

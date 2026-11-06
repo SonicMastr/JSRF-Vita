@@ -182,7 +182,7 @@ const char* const kUsage =
     "             [--gxm-quantize-lod-bias=on|off] [--gxm-half-chains=on|off] [--gxm-drop-depth-store=on|off]\n"
     "             [--gxm-alpha-one-targets=on|off] [--gxm-display-queue <3|4>]\n"
     "             [--gxm-scope-windows <first>-<last>[,<first>-<last>...]] [--gxm-gpu-live <0-3>] [--gxm-resident-mirror=on|off]\n"
-    "             [--gxm-validate=on|off]]\n"
+    "             [--gxm-validate=on|off] [--gxm-native-vertex-math=on|off]]\n"
     "            [--gxm-headroom-bytes <n> (Vita native host, any renderer)] [--cache-opaque-scan=on|off (--renderer gles2 or gxm)]\n"
     "            [--gxm-identities <folder> (requires --renderer null; writes game data, keep it outside the repository)]\n"
     "            [--render-stall <frame>:<milliseconds>] [--recording-budget <0-8>] [--recording-arena <MiB>] (jsrf-native only)\n"
