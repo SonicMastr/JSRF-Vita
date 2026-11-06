@@ -104,3 +104,21 @@ certificate is exact: a certified draw cannot have discarded a pixel.
 PC census (fast_route213 heavy window, a frame): 169.3 of the 540.5 masked draws become opaque; 27.9 flush-alls appear (an
 opaque draw after a masked one in the same pass; 0 if each pass drew its opaque draws first).
 
+
+## M27-D4: overlap's update stores reach the front before the next job (found checking D2 under overlap)
+
+The user's condition on D2 was that overlap mode render without vertex desync. s115 (g3, overlap + front thread, 30-frame
+probe bursts on the title's heavy scene and the Dogenzaka stage, native vertex math on and off) rendered cleanly: the
+frame-to-frame change is smooth in all four bursts, and the bank, recorder, replay, mirror and fast-lock checks read 0.
+One counter did not: "stores off the game thread" 5,000-6,900 a run, with native vertex math on or off.
+
+A PC run of overlap + front (60 s of fast_route213, `--renderer null`) reproduced it (1,450), and a scratch diagnostic
+named the store: every one is `D3D_g_RenderState[83]` (0x0019E22C, FOGTABLEMODE; the update's inlined render-state
+writer 0x00150970 writes the fog states 83-86, M18 facts note), on the game thread. Under overlap the game thread hands
+the front to the draw thread before it posts a job and runs the next update meanwhile, so its fog stores were made while
+it was not the front's owner: counted, not logged, and the front drew with the previous fog until a sync row. Serial order
+puts the update's stores after the job's draws and before the next job's, so they are now held, by 8-byte snapshot chunk,
+while the game thread has given the front away, and marked when it comes back (`detail::front_owner_changes`, called by
+`take_front` and `restore_front`): the game thread's next call carries them, before the next job is posted. A store from
+any other thread is still foreign. The PC run: 1,417 stores held, 0 off the game thread; the front line names the held
+count (`stores held across a draw job <n>`).

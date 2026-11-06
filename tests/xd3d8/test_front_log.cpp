@@ -6,10 +6,12 @@
 #include <xkrnl/adapter.h>
 #include <xkrnl/xdk_replacement.h>
 
+#include <atomic>
 #include <cstring>
 #include <initializer_list>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "d3d_fixture.h"
@@ -249,6 +251,52 @@ TEST_CASE("M26: the game's stores between two calls reach the front as one recor
     CHECK(front_slot(0x30) == 0x130u);
     CHECK(front_slot(0x31) == 0x777u);
     CHECK(front_slot(0x32) == 0x132u);
+}
+
+// Spec M27-D4 (found in s115): under --draw-thread overlap the game thread hands the front to the draw thread before it
+// posts a job and runs the next update meanwhile, whose render-state writer (0x00150970: the fog states 83-86) stores
+// into the snapshot. Serial order puts that store after the job's draws and before the next job's, so the game thread's
+// stores are held while another thread owns the front and marked when the front comes back: the next call carries them.
+// A store from a third thread is still a foreign one.
+TEST_CASE("M27-D4: the game thread's stores while another thread owns the front reach it when the front comes back") {
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    // The line's counters are the process's, so the test reads them before and after.
+    const auto counter = [](const char* name) {
+        const std::string line = front_log_line();
+        const size_t at = line.find(name);
+        REQUIRE(at != std::string::npos);
+        return std::stoull(line.substr(at + std::strlen(name)));
+    };
+    const uint64_t held_before = counter("stores held across a draw job ");
+    const uint64_t foreign_before = counter("stores off the game thread ");
+    // The draw thread names itself (overlap_draw_started) and stays alive: the front is known by its stack range, which a
+    // thread started after it ended could take over.
+    FrontOwner draw;
+    std::atomic<int> stage{0};
+    std::thread draw_thread([&] {
+        draw = this_thread_as_front();
+        stage = 1;
+        while (stage.load() != 2) std::this_thread::yield();
+    });
+    while (stage.load() != 1) std::this_thread::yield();
+    const FrontOwner game = take_front();                           // overlap_front_to_draw: the game thread gives it away
+    restore_front(draw);
+    const uint32_t fog_start = 0x0019E0E0 + 84 * 4;
+    f.set_render_state(84, 0x3F000000);
+    front_shadow_store(fog_start, 4);                               // the update's store: held, not foreign
+    std::thread([&] { front_shadow_store(0x0019E0E0 + 0x40 * 4, 4); }).join();   // a third thread's: foreign
+    CHECK(counter("stores held across a draw job ") == held_before + 1);
+    CHECK(counter("stores off the game thread ") == foreign_before + 1);
+    stage = 2;
+    draw_thread.join();
+    restore_front(game);                                            // overlap_front_to_game, after the join
+    call("D3DDevice_SetVertexShader", {0x142}, true);
+    front_drain();
+    uint32_t v;
+    std::memcpy(&v, detail::g_front_shadows.base() + (fog_start - kD3DGlobalsBase), 4);
+    CHECK(v == 0x3F000000u);
 }
 
 TEST_CASE("M26: a store with no call after it reaches the front at a drain") {

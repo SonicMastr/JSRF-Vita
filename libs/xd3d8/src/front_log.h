@@ -218,6 +218,11 @@ extern bool g_deferred_running;
 // PLANTED, tests only (spec M26-D7): a call record keeps each captured argument's pointer instead of copying its bytes,
 // so the front reads them when it runs the record. tests/xd3d8/test_front_log.cpp shows the comparison then fails.
 extern bool g_planted_uncaptured;
+// Spec M27-D4: take_front and restore_front tell the log the front moves from thread `from` to thread `to` (thread ids,
+// xplat_thread_current_id). A thread that gives the front to another has its snapshot stores held, not counted as
+// foreign; when the front comes back to it, they are marked, so its next call carries them (overlap's update, whose
+// stores serial order puts before the next job's draws).
+void front_owner_changes(uint64_t from, uint64_t to);
 inline bool front_replaying() {
     if (g_front_log_stack_high != 0) return on_front_log_thread();
     return g_deferred_running;

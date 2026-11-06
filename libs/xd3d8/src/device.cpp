@@ -74,6 +74,7 @@ FrontOwner take_front() {
         detail::g_front_stack_low = low;
         detail::g_front_stack_high = high;
     }
+    detail::front_owner_changes(previous.thread_id, xplat_thread_current_id());   // spec M27-D4
     detail::g_front_thread_id.store(xplat_thread_current_id(), std::memory_order_relaxed);
     return previous;
 }
@@ -94,6 +95,7 @@ uint64_t joined_entries() {
 }
 
 void restore_front(const FrontOwner& owner) {
+    detail::front_owner_changes(detail::g_front_thread_id.load(std::memory_order_relaxed), owner.thread_id);   // M27-D4
     detail::g_front_stack_low = owner.stack_low;
     detail::g_front_stack_high = owner.stack_high;
     detail::g_front_thread_id.store(owner.thread_id, std::memory_order_relaxed);

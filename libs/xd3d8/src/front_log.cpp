@@ -71,15 +71,51 @@ bool on_owner_thread() {
 }
 std::atomic<uint64_t> g_foreign_stores{0};
 
+// Spec M27-D4: the snapshot stores of the thread that gave the front away (front_owner_changes), held by 8-byte chunk
+// of the snapshot (the log's own store granule) until the front comes back to it. Only that thread reads and writes
+// them: it holds while another thread owns the front and marks them once it owns the front again.
+constexpr uint32_t kHeldChunks = uint32_t((kSnapshotBytes + 7) / 8);
+std::atomic<uint64_t> g_holding_thread{0};   // 0: no thread's stores are held
+uint32_t g_held[(kHeldChunks + 31) / 32] = {};
+std::atomic<uint64_t> g_held_stores{0};
+
+void hold_store(uint32_t address, uint32_t size) {
+    const uint32_t first = (std::max(address, kSnapshotBegin) - kSnapshotBegin) / 8;
+    const uint32_t last = uint32_t((std::min<uint64_t>(uint64_t(address) + size, kSnapshotEnd) - 1 - kSnapshotBegin) / 8);
+    for (uint32_t chunk = first; chunk <= last; ++chunk) g_held[chunk / 32] |= 1u << (chunk % 32);
+    g_held_stores.fetch_add(1, std::memory_order_relaxed);
+}
+
 void append_owner_store(uint32_t address, uint32_t size) {
     // The snapshot's range first: most stores (the dirty ORs, the stream and index shadows) lie outside it and need
     // nothing (append_store).
     if (address >= kSnapshotEnd || uint64_t(address) + size <= kSnapshotBegin || !g_active) return;
     if (on_owner_thread())
         g_active->mark_store(address, size);
+    else if (g_holding_thread.load(std::memory_order_relaxed) == xplat_thread_current_id())
+        hold_store(address, size);
     else
         g_foreign_stores.fetch_add(1, std::memory_order_relaxed);
 }
+
+}  // namespace
+
+void front_owner_changes(uint64_t from, uint64_t to) {
+    const uint64_t self = xplat_thread_current_id();
+    if (to == self && g_holding_thread.load(std::memory_order_relaxed) == self) {
+        // The front is this thread's again: its held stores are marked now, so its next call carries them (with the
+        // bytes as they are then, as every marked store is).
+        for (uint32_t chunk = 0; chunk < kHeldChunks; ++chunk)
+            if (g_held[chunk / 32] >> (chunk % 32) & 1) {
+                if (g_active) g_active->mark_store(kSnapshotBegin + chunk * 8, 8);
+                g_held[chunk / 32] &= ~(1u << (chunk % 32));
+            }
+        g_holding_thread.store(0, std::memory_order_relaxed);
+    }
+    if (from == self && to != self) g_holding_thread.store(self, std::memory_order_relaxed);
+}
+
+namespace {
 
 // The game's view writes (a row run on the game thread, a logged row's guest writes): each one a store record.
 void on_game_write(DWORD address, DWORD size) {
@@ -542,14 +578,14 @@ std::string front_log_line() {
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
                   " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 " (%" PRIu64
                   " outside a replay), mirror mismatches %" PRIu64 ", fast locks %" PRIu64 " (%.2f ms), fast-lock faults %" PRIu64
-                  ", stores off the game thread %" PRIu64,
+                  ", stores held across a draw job %" PRIu64 ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
                   double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.game_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
                   double(c.room_ns) / 1e6, detail::g_log->records_run(),
                   detail::g_log->unreplaying_runs(), c.mirror_mismatches, c.fast_locks, double(c.fast_lock_ns) / 1e6,
-                  detail::g_log->fast_lock_faults(), detail::g_foreign_stores.load(std::memory_order_relaxed));
+                  detail::g_log->fast_lock_faults(), detail::g_held_stores.load(std::memory_order_relaxed), detail::g_foreign_stores.load(std::memory_order_relaxed));
     std::string out = line;
     // The rows that made the most sync calls (each is a drain).
     struct Row {
