@@ -199,6 +199,34 @@ private:
 
     AddressMap<TextureId, Texture> textures_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     KeyTable table_;
+    // Spec M27-D3: the region certificate's run summaries (alpha_certified). A resident run's is kept until
+    // resident_epoch() moves; an arena run's is made into arena_summary_ for the draw at hand.
+    struct RunKey {
+        const uint8_t* bytes = nullptr;
+        uint32_t size = 0;
+        uint16_t stride = 0;
+        uint8_t count = 0;
+        uint32_t attributes[8] = {};
+        bool operator==(const RunKey& other) const {
+            return bytes == other.bytes && size == other.size && stride == other.stride && count == other.count &&
+                   std::equal(std::begin(attributes), std::end(attributes), std::begin(other.attributes));
+        }
+    };
+    struct RunKeyHash {
+        size_t operator()(const RunKey& key) const {
+            uint64_t hash = uint64_t(reinterpret_cast<uintptr_t>(key.bytes)) * 0x9E3779B97F4A7C15ull;
+            hash ^= (uint64_t(key.size) << 32 | uint64_t(key.stride) << 8 | key.count) + (hash << 6) + (hash >> 2);
+            for (const uint32_t word : key.attributes) hash ^= word + 0x9E3779B9u + (hash << 6) + (hash >> 2);
+            return size_t(hash);
+        }
+    };
+    struct CachedSummary { bool valid = false; detail::RunSummary summary; };
+    static constexpr size_t kMaxRunSummaries = 8192;   // a bound on the map: past it, it starts again
+    static RunKey run_key(const DrawCall& draw);
+    const detail::RunSummary* run_summary(const FrameList& frame, const DrawCall& draw) const;
+    mutable std::unordered_map<RunKey, CachedSummary, RunKeyHash> summaries_;
+    mutable uint64_t summary_epoch_ = 0;
+    mutable detail::RunSummary arena_summary_;
     bool native_vertex_math_ = false;   // set_native_vertex_math
     // The lowering a bounded-qualified NV2A draw keys: Native under --gxm-native-vertex-math, Bounded otherwise.
     Lowering bounded_lowering() const { return native_vertex_math_ ? Lowering::Native : Lowering::Bounded; }

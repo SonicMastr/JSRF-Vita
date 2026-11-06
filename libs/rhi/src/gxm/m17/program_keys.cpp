@@ -372,13 +372,49 @@ bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) c
         regional[stage] = texture;
     }
     if (!regional[0] && !regional[1]) return detail::opaque_stage_vertices(frame.arena(), draw);
-    detail::UvBox boxes[2];
-    if (!detail::opaque_stage_vertices(frame.arena(), draw, boxes)) return false;
+    // The run's summary: kept for a resident run until resident_epoch() moves (its bytes cannot change before), made
+    // afresh for an arena run. The per-draw half (summary_certifies) is a box-corner test, so a resident run drawn every
+    // frame costs one scan, not one a draw (spec M27-D3: the per-draw scan cost the render thread 61 ms a frame, s114).
+    const detail::RunSummary* summary = run_summary(frame, draw);
+    if (!summary || !detail::summary_certifies(*summary, draw)) return false;
     for (int stage = 0; stage < 2; ++stage)
         if (regional[stage] &&
-            !regional[stage]->blocks.region_opaque(regional[stage]->desc, draw.textures[stage].sampler, boxes[stage]))
+            !regional[stage]->blocks.region_opaque(regional[stage]->desc, draw.textures[stage].sampler,
+                                                   summary->boxes[stage]))
             return false;
     return true;
+}
+
+const detail::RunSummary* KeyDeriver::run_summary(const FrameList& frame, const DrawCall& draw) const {
+    if (!draw.vertices.resident) {
+        if (!detail::summarize_stage_run(frame.arena(), draw, arena_summary_)) return nullptr;
+        return &arena_summary_;
+    }
+    const uint64_t epoch = resident_epoch();
+    if (epoch != summary_epoch_ || summaries_.size() > kMaxRunSummaries) {
+        summaries_.clear();
+        summary_epoch_ = epoch;
+    }
+    const RunKey key = run_key(draw);
+    const auto found = summaries_.find(key);
+    if (found != summaries_.end()) return found->second.valid ? &found->second.summary : nullptr;
+    CachedSummary& entry = summaries_[key];
+    entry.valid = detail::summarize_stage_run(frame.arena(), draw, entry.summary);
+    return entry.valid ? &entry.summary : nullptr;
+}
+
+KeyDeriver::RunKey KeyDeriver::run_key(const DrawCall& draw) {
+    // The run and every layout field the summary reads: its position, diffuse and UV attributes' types and offsets.
+    RunKey key;
+    key.bytes = draw.vertices.resident;
+    key.size = draw.vertices.size;
+    key.stride = draw.layout.stride;
+    key.count = draw.layout.count;
+    for (uint8_t i = 0; i < draw.layout.count && i < 8; ++i) {
+        const VertexAttribute& attribute = draw.layout.attributes[i];
+        key.attributes[i] = uint32_t(attribute.slot) | uint32_t(attribute.type) << 8 | uint32_t(attribute.offset) << 16;
+    }
+    return key;
 }
 
 VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const {

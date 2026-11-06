@@ -386,4 +386,74 @@ bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw, UvBox b
     fold_boxes();
     return true;
 }
+
+bool summarize_stage_run(const ArenaView& arena, const DrawCall& draw, RunSummary& out) {
+    const auto& layout = draw.layout;
+    if (!layout.stride || layout.count > 8 || !draw.vertices.size || draw.vertices.size % layout.stride) return false;
+    if (draw.vertices.resident ? !in_resident_memory(draw.vertices.resident, draw.vertices.size)
+                               : draw.vertices.offset > arena.size() ||
+                                     draw.vertices.size > arena.size() - draw.vertices.offset)
+        return false;
+    const VertexAttribute* attributes[9]{};
+    for (uint8_t i = 0; i < layout.count; ++i) {
+        const auto& attribute = layout.attributes[i];
+        const size_t slot = size_t(attribute.slot), size = attribute_size(attribute.type);
+        if (slot >= 9 || attributes[slot] || !size || attribute.offset > layout.stride ||
+            size > size_t(layout.stride - attribute.offset)) return false;
+        attributes[slot] = &attribute;
+    }
+    const auto* position = attributes[size_t(AttribSlot::Position)];
+    const auto* diffuse = attributes[size_t(AttribSlot::Diffuse)];
+    if (!position || (position->type != AttribType::Float3 && position->type != AttribType::Float4) ||
+        (diffuse && diffuse->type != AttribType::UByte4Norm)) return false;
+    const VertexAttribute* uvs[2] = {attributes[size_t(AttribSlot::Tex0)], attributes[size_t(AttribSlot::Tex1)]};
+    for (const auto* uv : uvs)
+        if (uv && uv->type != AttribType::Float2 && uv->type != AttribType::Float3 && uv->type != AttribType::Float4)
+            return false;
+    const uint8_t* begin = draw.vertices.resident ? draw.vertices.resident : arena.data() + draw.vertices.offset;
+    RunSummary summary;
+    bool first = true;
+    for (size_t offset = 0; offset < draw.vertices.size; offset += layout.stride) {
+        const uint8_t* vertex = begin + offset;
+        if (diffuse && vertex[diffuse->offset + 3] != 255) return false;
+        for (size_t component = 0; component < 3; ++component) {
+            const float value = read_float(vertex + position->offset + component * 4);
+            if (!bounded(value, 1000000)) return false;
+            summary.low[component] = first ? value : std::min(summary.low[component], value);
+            summary.high[component] = first ? value : std::max(summary.high[component], value);
+        }
+        for (size_t stage = 0; stage < 2; ++stage) {
+            if (!uvs[stage]) continue;
+            const float u = read_float(vertex + uvs[stage]->offset), v = read_float(vertex + uvs[stage]->offset + 4);
+            if (!bounded(u, 4096) || !bounded(v, 4096)) return false;
+            UvBox& box = summary.boxes[stage];
+            if (first) box = {u, v, u, v};
+            box.u0 = std::min(box.u0, u); box.u1 = std::max(box.u1, u);
+            box.v0 = std::min(box.v0, v); box.v1 = std::max(box.v1, v);
+        }
+        first = false;
+    }
+    out = summary;
+    return true;
+}
+
+bool summary_certifies(const RunSummary& summary, const DrawCall& draw) {
+    if (!opaque_stage_material(draw)) return false;
+    for (size_t stage = 0; stage < 2; ++stage)
+        if (!bounded(draw.textures[stage].sampler.lod_bias, 16)) return false;
+    const float* transform = draw.vertex_uniforms.world_view_proj;
+    for (size_t i = 0; i < 16; ++i) if (!bounded(transform[i], 1000000)) return false;
+    double least_w = 0, greatest_magnitude = 0;
+    for (int corner = 0; corner < 8; ++corner) {
+        double w = transform[15], magnitude = std::fabs(double(transform[15]));
+        for (int axis = 0; axis < 3; ++axis) {
+            const double x = (corner >> axis & 1) ? summary.high[axis] : summary.low[axis];
+            const double term = x * transform[axis * 4 + 3];
+            w += term; magnitude += std::fabs(term);
+        }
+        least_w = corner ? std::min(least_w, w) : w;
+        greatest_magnitude = std::max(greatest_magnitude, magnitude);
+    }
+    return least_w > (greatest_magnitude + 1.0) / 256.0;
+}
 }

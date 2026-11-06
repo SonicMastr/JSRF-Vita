@@ -254,6 +254,38 @@ TEST_CASE("Opaque alpha (M27-D3): the vertex scan gives each stage's UV box") {
     CHECK(boxes[1].u0 == 0); CHECK(boxes[1].u1 == 0); CHECK(boxes[1].v0 == 0); CHECK(boxes[1].v1 == 0);
 }
 
+// Spec M27-D3: the run summary, which a renderer keeps for a resident run, gives the scan's answer per draw from the
+// position box's corners: w is affine in the position, so its least value over the box is at a corner, and the margin's
+// magnitude term is convex, so its greatest is at one too.
+TEST_CASE("Opaque alpha (M27-D3): a run summary certifies what the vertex scan certifies, from its box's corners") {
+    Scene scene;
+    RunSummary summary;
+    REQUIRE(summarize_stage_run(scene.arena, scene.draw, summary));
+    CHECK(summary.low[0] == -1); CHECK(summary.high[0] == 1); CHECK(summary.low[1] == -1); CHECK(summary.high[1] == 1);
+    CHECK(summary.boxes[0].u1 == 1); CHECK(summary.boxes[0].v1 == 1);
+    CHECK(summary_certifies(summary, scene.draw));
+    CHECK(opaque_stage_vertices(scene.arena, scene.draw));
+    // The draw's transform decides per draw: negative or cancelling w fails both.
+    DrawCall flipped = scene.draw;
+    flipped.vertex_uniforms.world_view_proj[15] = -1;
+    CHECK_FALSE(summary_certifies(summary, flipped));
+    CHECK_FALSE(opaque_stage_vertices(scene.arena, flipped));
+    DrawCall cancelling = scene.draw;
+    cancelling.vertex_uniforms.world_view_proj[3] = 1;   // w = x + 1: zero at x = -1
+    CHECK_FALSE(summary_certifies(summary, cancelling));
+    // So does a material the certificate does not cover.
+    DrawCall lit = scene.draw;
+    lit.program.lighting = true;
+    CHECK_FALSE(summary_certifies(summary, lit));
+    // A vertex the run cannot certify whatever the transform (a translucent colour, a NaN UV) fails the summary.
+    Scene translucent;
+    translucent.arena[1 + 2 * sizeof(Vertex) + 15] = 254;
+    CHECK_FALSE(summarize_stage_run(translucent.arena, translucent.draw, summary));
+    Scene nan_uv;
+    nan_uv.set_float(16, std::numeric_limits<float>::quiet_NaN());
+    CHECK_FALSE(summarize_stage_run(nan_uv.arena, nan_uv.draw, summary));
+}
+
 // M17-D20: both renderers count every draw for which the certificate holds, before either chooses a program, so the
 // counts of two renderers over the same draws are equal whatever program each then selects.
 TEST_CASE("certificate decisions are counted before program selection") {

@@ -25,6 +25,21 @@ struct UvBox { float u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
 // fixed program's default UV, (0, 0)) when it holds.
 bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw, UvBox boxes[2]);
 
+// Spec M27-D3: what the certificate needs from a vertex run, which does not depend on the draw's transform: every
+// position finite within 1e6 and every UV within 4096 (the scan's bounds), every diffuse alpha 255 (or no diffuse), the
+// position box and each stage's UV box. A renderer keeps it for a resident run, whose bytes do not change until
+// resident_epoch() moves, so a run drawn every frame is scanned once. summarize_stage_run checks the draw's layout as
+// opaque_stage_vertices does.
+struct RunSummary {
+    float low[3] = {}, high[3] = {};
+    UvBox boxes[2];
+};
+bool summarize_stage_run(const ArenaView& arena, const DrawCall& draw, RunSummary& out);
+// The rest of the certificate, per draw: the material, the LOD biases and the transform's bounds, and every vertex's w
+// positive with the scan's margin, (|w terms| + 1) / 256, checked at the box's eight corners in double precision (the
+// least w and the greatest magnitude over the box are at corners).
+bool summary_certifies(const RunSummary& summary, const DrawCall& draw);
+
 // Spec M27-D3: the region certificate's texture half. For each level of a texture, which of its 4x4 blocks hold a texel
 // that is not opaque, by opaque_texture_level's rule applied block by block (RGBA8: alpha below 255; BC1: a three-colour
 // block with a selector 3; BC2: an explicit alpha below 15). A draw whose UV box reads only opaque blocks at every level

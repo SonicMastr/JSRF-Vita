@@ -470,6 +470,42 @@ TEST_CASE("GXM program keys: a draw that samples only opaque texels of a texture
     CHECK(deriver.derive(frame, wrapped, false).fragment.certified_alpha == CompareFunc::Greater);
 }
 
+// Spec M27-D3: a resident run's summary is kept until resident_epoch() moves, so the render thread scans a run drawn every
+// frame once; the recorder notes a write before the game changes resident bytes, which starts the summaries again.
+TEST_CASE("GXM program keys: the region certificate keeps a resident run's summary until the resident epoch moves") {
+    FrameList textures;
+    textures.begin_frame(1);
+    TextureDesc desc{TextureFormat::RGBA8, 8, 8, 1, TextureUsage::Sampled};
+    std::vector<uint8_t> texels(8 * 8 * 4, 255);
+    texels[(7 * 8 + 7) * 4 + 3] = 0;
+    for (TextureId id : {1u, 2u}) {
+        textures.create_texture(id, desc);
+        textures.update_texture(id, 0, texels.data(), texels.size());
+    }
+    textures.present();
+    KeyDeriver deriver;
+    deriver.apply_texture_commands(textures);
+
+    StageVertex memory[3] = {{{-1, -1, 0}, {20, 40, 60, 255}, {{0, 0}, {0, 0}}},
+                             {{1, -1, 0}, {60, 40, 20, 255}, {{0.25f, 0}, {0.25f, 0}}},
+                             {{0, 1, 0}, {40, 20, 60, 255}, {{0.1f, 0.25f}, {0.1f, 0.25f}}}};
+    set_resident_memory(memory, sizeof memory);
+    FrameList frame;
+    DrawCall draw = opaque_stage_draw(frame);
+    for (auto& binding : draw.textures) binding.sampler.u = binding.sampler.v = AddressMode::Clamp;
+    draw.vertices = resident_range(memory, sizeof memory);
+    CHECK(deriver.derive(frame, draw, false).fragment.certified_alpha == CompareFunc::Always);
+    // A transform whose w is negative fails per draw, from the kept summary.
+    DrawCall behind = draw;
+    behind.vertex_uniforms.world_view_proj[15] = -1;
+    CHECK(deriver.derive(frame, behind, false).fragment.certified_alpha == CompareFunc::Greater);
+    // The game writes the buffer (the recorder notes it first): a UV now reaches the cut-out, and the next draw sees it.
+    memory[2].uv[0][0] = memory[2].uv[0][1] = 1;
+    note_resident_write();
+    CHECK(deriver.derive(frame, draw, false).fragment.certified_alpha == CompareFunc::Greater);
+    set_resident_memory(nullptr, 0);
+}
+
 TEST_CASE("GXM program keys: compat changes the read bits of a partial-chain texture") {
     auto compiled = snapshot(program_words(true), false);
     FrameList frame;
