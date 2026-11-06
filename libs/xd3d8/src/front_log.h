@@ -138,7 +138,18 @@ private:
 
     // Room for a record of `bytes` at the write position, with a wrap record first when it would cross the ring's
     // end: waits for (thread) or runs (deferred) the front until there is. Returns the offset to write the record at.
-    uint32_t reserve(uint32_t bytes);
+    // The common case (room, no wrap) is inline: out of line, the slow path's register saves were most of reserve's
+    // 0.29 ms a frame (s98). It also hints the ring 256 bytes ahead for writing: the game thread's stores to fresh ring
+    // lines, which the front's core held last, were about 40% of append_call's samples (s98).
+    uint32_t reserve(uint32_t bytes) {
+        const uint32_t at = uint32_t(write_ & (capacity_ - 1));
+        if (bytes > capacity_ - at || write_ + bytes > room_end_) return reserve_slow(bytes);
+#if defined(__GNUC__)
+        __builtin_prefetch(host_ + ((at + 256) & (capacity_ - 1)), 1);
+#endif
+        return at;
+    }
+    uint32_t reserve_slow(uint32_t bytes);
     // Makes the records written so far visible to the front; `force` wakes it at once.
     void publish_records(bool force);
     // Runs the records from the front's position up to `end` (on the thread that runs the front).

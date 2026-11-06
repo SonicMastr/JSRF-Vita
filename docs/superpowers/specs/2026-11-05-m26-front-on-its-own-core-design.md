@@ -189,3 +189,13 @@ Device result, s97 (ABA against main 2d559828, `--d3d-front thread`): the store 
 steady phase lines. The first version (s96) was 0.4 ms a tick slower: its flush walked the mask a bit at a time before
 nearly every call, and its marking divided 64-bit chunk numbers, a library call on the Vita's 32-bit ARM. The mask is
 now 32-bit words, scanned a run at a time.
+
+## The game thread's record writes (2026-11-05)
+
+s98's instruction samples split `append_call` (0.97 ms a frame): about 40% in the stores of the record's header and
+arguments to ring lines the front's core held last, about 30% in call overhead; `reserve` (0.29 ms) was nearly all its
+prologue and epilogue, which save nine registers for the slow path. `reserve`'s common case (room, no wrap) is now inline
+in `front_log.h` and hints the ring 256 bytes ahead for writing (`__builtin_prefetch(..., 1)`), the wait and the wrap
+`reserve_slow`. s99 (ABA): the logging functions 1.57 ms a frame against 1.66 and 1.77 in the base legs, the draw phase
+within the base legs' drift. The prefetch did not remove the store stalls; the record writes stay the game thread's
+largest logging cost.

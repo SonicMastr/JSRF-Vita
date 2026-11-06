@@ -148,7 +148,7 @@ int FrontLog::thread_main(void* p) {
     }
 }
 
-uint32_t FrontLog::reserve(uint32_t bytes) {
+uint32_t FrontLog::reserve_slow(uint32_t bytes) {
     uint32_t at = uint32_t(write_ & (capacity_ - 1));
     const uint32_t to_end = capacity_ - at;
     const uint64_t need = bytes > to_end ? uint64_t(to_end) + bytes : bytes;   // a wrap record first
