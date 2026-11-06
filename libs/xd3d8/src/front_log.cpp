@@ -5,6 +5,10 @@
 #include <xmem/guest.h>
 
 #include <algorithm>
+#include <iterator>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -72,7 +76,7 @@ void append_owner_store(uint32_t address, uint32_t size) {
     // nothing (append_store).
     if (address >= kSnapshotEnd || uint64_t(address) + size <= kSnapshotBegin || !g_active) return;
     if (on_owner_thread())
-        g_active->append_store(address, size);
+        g_active->mark_store(address, size);
     else
         g_foreign_stores.fetch_add(1, std::memory_order_relaxed);
 }
@@ -152,8 +156,7 @@ uint32_t FrontLog::reserve(uint32_t bytes) {
     // which the front thread writes after its records, is read again only when that room runs out (a read of it at
     // every record moved the line between the two cores: reserve was 1.96 ms a frame of the game thread, s83).
     if (write_ + need > room_end_) {
-        open_store_ = false;   // a wait publishes, or runs the log
-        room_end_ = (mode_ == FrontMode::Thread ? handshake_->progress() : run_) + capacity_;
+            room_end_ = (mode_ == FrontMode::Thread ? handshake_->progress() : run_) + capacity_;
         if (write_ + need > room_end_) {
             const uint64_t start = xplat_monotonic_ns();
             ++counts_.room_waits;
@@ -180,11 +183,10 @@ void FrontLog::publish_records(bool force) {
     if (mode_ != FrontMode::Thread) return;
     if (!force && ++unpublished_ < kPublishEvery) return;
     unpublished_ = 0;
-    open_store_ = false;   // the front may read it from here on
     handshake_->front_check_point(write_, force);
 }
 
-void FrontLog::append_store(uint32_t address, uint32_t size) {
+void FrontLog::mark_store(uint32_t address, uint32_t size) {
     // Only the part the front reads: the draw snapshot's range (texture-stage and render-state slots, which render_state
     // and the stage reads also lie in). The dirty flags, the stream and index shadows and the rest the front only
     // writes (or_dirty's own read-modify-write), so the game's values of them need not reach its copy; most stores were
@@ -192,50 +194,76 @@ void FrontLog::append_store(uint32_t address, uint32_t size) {
     const uint64_t low = std::max<uint64_t>(address, kSnapshotBegin);
     const uint64_t high = std::min<uint64_t>(uint64_t(address) + size, kSnapshotEnd);
     if (low >= high) return;
-    const uint32_t n = uint32_t(high - low);
-    if (open_store_ && extend_store(uint32_t(low), n)) return;
-    const uint32_t bytes = kHeaderBytes + round8(n);
-    const uint32_t at = reserve(bytes);
-    const Header h{kStore, 0, bytes, uint32_t(low), n, 0};
-    std::memcpy(host_ + at, &h, sizeof h);
-    std::memcpy(host_ + at + kHeaderBytes, g_shadows.base() + (low - kD3DGlobalsBase), n);
-    write_ += bytes;
-    ++counts_.stores;
-    publish_records(false);
-    // The record is the log's last and unpublished: a store that continues it, or lands inside it, may extend it.
-    open_store_ = mode_ == FrontMode::Thread ? unpublished_ != 0 : true;
-    open_store_at_ = at;
+    // The front needs the bytes only as they are when it runs the next call: the store marks its 8-byte chunks, and
+    // the next call record is preceded by one store record per run of marked chunks (flush_stores). s95 put the
+    // per-store records and their joining at 0.75 ms a frame of the game thread, for about 4,250 stores a frame.
+    // 32-bit arithmetic throughout: a 64-bit division here was a library call on the Vita's 32-bit ARM.
+    const uint32_t first = uint32_t(low - kSnapshotBegin) / kStoreChunk;
+    const uint32_t last = uint32_t(high - kSnapshotBegin - 1) / kStoreChunk;
+    for (uint32_t c = first; c <= last; ++c) dirty_[c / 32] |= 1u << (c % 32);
+    any_dirty_ = true;
+    ++counts_.game_stores;
 }
 
-// Spec M26: a store record the front cannot have read yet (the last one written, before any publication or drain) takes
-// a store inside its range (the bytes are copied again) or right after it (the record grows, when the ring has the room
-// after it): a run of slot writes, SetPixelShader's 57 render states or a wrapper's stage block, becomes one record. No
-// call lies between, so the front needs no value the record no longer holds. False when neither applies.
-bool FrontLog::extend_store(uint32_t low, uint32_t n) {
-    Header h;
-    std::memcpy(&h, host_ + open_store_at_, sizeof h);
-    const uint32_t begin = h.ecx, end = h.ecx + h.edx;
-    if (low >= begin && low + n <= end) {
-        std::memcpy(host_ + open_store_at_ + kHeaderBytes + (low - begin), g_shadows.base() + (low - kD3DGlobalsBase), n);
-        ++counts_.coalesced_stores;
-        return true;
+namespace {
+
+// The index of the lowest set bit of a non-zero word.
+inline uint32_t lowest_set_bit(uint32_t bits) {
+#if defined(_MSC_VER)
+    unsigned long index;
+    _BitScanForward(&index, bits);
+    return uint32_t(index);
+#else
+    return uint32_t(__builtin_ctz(bits));
+#endif
+}
+
+}  // namespace
+
+void FrontLog::flush_stores() {
+    any_dirty_ = false;
+    constexpr uint32_t kWords = uint32_t(std::size(dirty_));
+    uint32_t c = 0;
+    while (c < kStoreChunks) {
+        // The next marked chunk at or after c, then the next unmarked one after it: a run, a few steps each.
+        uint32_t w = c / 32;
+        uint32_t bits = dirty_[w] & (~0u << (c % 32));
+        while (bits == 0) {
+            if (++w == kWords) {
+                c = kStoreChunks;
+                break;
+            }
+            bits = dirty_[w];
+        }
+        if (c == kStoreChunks) break;
+        const uint32_t start = w * 32 + lowest_set_bit(bits);
+        w = start / 32;
+        uint32_t clear = ~dirty_[w] & (~0u << (start % 32));
+        while (clear == 0 && ++w < kWords) clear = ~dirty_[w];
+        const uint32_t end = std::min(clear == 0 ? kWords * 32 : w * 32 + lowest_set_bit(clear), kStoreChunks);
+        const uint32_t low = kSnapshotBegin + start * kStoreChunk;
+        const uint32_t n = std::min<uint32_t>(end * kStoreChunk, uint32_t(kSnapshotBytes)) - start * kStoreChunk;
+        const uint32_t bytes = kHeaderBytes + round8(n);
+        const uint32_t at = reserve(bytes);
+        const Header h{kStore, 0, bytes, low, n, 0};
+        std::memcpy(host_ + at, &h, sizeof h);
+        std::memcpy(host_ + at + kHeaderBytes, g_shadows.base() + (low - kD3DGlobalsBase), n);
+        write_ += bytes;
+        ++counts_.stores;
+        publish_records(false);
+        c = end;
     }
-    if (low != end) return false;
-    const uint32_t grown = kHeaderBytes + round8(uint64_t(h.edx) + n);
-    const uint32_t extra = grown - h.bytes;
-    if (open_store_at_ + grown > capacity_ || write_ + extra > room_end_) return false;
-    std::memcpy(host_ + open_store_at_ + kHeaderBytes + h.edx, g_shadows.base() + (low - kD3DGlobalsBase), n);
-    h.edx += n;
-    h.bytes = grown;
-    std::memcpy(host_ + open_store_at_, &h, sizeof h);
-    write_ += extra;
-    ++counts_.coalesced_stores;
-    return true;
+    for (uint32_t& word : dirty_) word = 0;
+}
+
+void FrontLog::drop_marked_stores() {
+    for (uint32_t& w : dirty_) w = 0;
+    any_dirty_ = false;
 }
 
 void FrontLog::append_call(xkrnl::NativeEntry entry, uint32_t ecx, uint32_t edx, const uint32_t* args, uint32_t words,
                            const uint32_t* capture, uint32_t bytes) {
-    open_store_ = false;
+    if (any_dirty_) flush_stores();   // the stores made since the last call, ahead of this one
     const uint32_t at = reserve(bytes);
     uint8_t* record = host_ + at;
     const Header h{kCall, uint16_t(words), bytes, ecx, edx, uint64_t(reinterpret_cast<uintptr_t>(entry))};
@@ -288,7 +316,6 @@ void FrontLog::run_records(uint64_t end) {
 }
 
 void FrontLog::drain() {
-    open_store_ = false;
     const uint64_t start = xplat_monotonic_ns();
     ++counts_.drains;
     if (mode_ == FrontMode::Thread) {
@@ -378,11 +405,11 @@ void FrontLog::end_sync() {
         front_frees_ = d->resident_buffers.frees;
     }
     std::memcpy(g_front_shadows.base(), g_shadows.base(), kRegionBytes);
+    drop_marked_stores();   // the copy above holds them
 }
 
 void FrontLog::wait_for_front(uint64_t end) {
     if (end <= (mode_ == FrontMode::Thread ? handshake_->progress() : run_)) return;
-    open_store_ = false;
     if (mode_ == FrontMode::Thread) {
         // Everything written so far becomes visible (the front may be asleep with records it has not seen), then the
         // wait ends as soon as the front's progress passes `end`.
@@ -499,7 +526,10 @@ void front_shadow_store(uint32_t address, uint32_t size) {
 void front_drain() {
     // The log has one producer, the game thread (the device's owner): another thread's call (a loader's header setter)
     // waits for nothing, as in inline mode, where it would run beside the game thread's D3D calls too.
-    if (detail::g_active && detail::on_front_thread()) detail::g_active->drain();
+    if (detail::g_active && detail::on_front_thread()) {
+        detail::g_active->flush_stores();   // the stores no call has carried yet: the front sees everything
+        detail::g_active->drain();
+    }
 }
 
 std::string front_log_line() {
@@ -508,13 +538,13 @@ std::string front_log_line() {
     using detail::SyncReason;
     char line[640];
     std::snprintf(line, sizeof line,
-                  "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 " (and %" PRIu64 " joined to one), game rows %" PRIu64
+                  "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 " (from %" PRIu64 " game stores), game rows %" PRIu64
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
                   " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 " (%" PRIu64
                   " outside a replay), mirror mismatches %" PRIu64 ", fast locks %" PRIu64 " (%.2f ms), fast-lock faults %" PRIu64
                   ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
-                  double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.coalesced_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
+                  double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.game_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
                   double(c.room_ns) / 1e6, detail::g_log->records_run(),

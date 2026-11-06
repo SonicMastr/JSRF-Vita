@@ -172,3 +172,20 @@ frames), 0 faults; the game thread's waits fell from 420 to 267 ms over those 60
 to 61 ms, the front's backlog meeting it there), and the draw phase fell about 0.55 ms a tick in every steady phase line
 (update + draw 35.89-38.03 against 36.46-38.72 in both base legs). Razor's scheduled time for the game thread did not
 move: the game thread's waits spin, so they count as scheduled.
+
+## Stores carried by the next call (2026-11-05)
+
+The game's stores into the snapshot range were one store record each, joined while the record was the log's last
+(`extend_store`): about 4,250 stores and 850 records a frame, 0.75 ms of the game thread (s95: `append_store`,
+`extend_store`, `front_shadow_store`). The front needs the region's bytes only as they are when it runs the next call, so
+a store now marks its 8-byte chunks (137 chunks, a 3-word mask) and the next call record is preceded by one store record
+per run of marked chunks, copied from the game's region then (`FrontLog::mark_store`, `flush_stores`). A sync row copies
+the whole region into the front's view at its end and clears the marks; `front_drain()` flushes them first. Several
+stores to one slot between two calls become one copy of its last value, which is all the next call can read.
+
+Device result, s97 (ABA against main 2d559828, `--d3d-front thread`): the store path's functions fell from about 1.03 to
+0.72 ms a frame (`flush_stores` 0.18, `front_shadow_store` 0.21, `reserve` 0.31 against `extend_store` 0.34,
+`append_store` 0.27, `front_shadow_store` 0.13, `reserve` 0.28), and the draw phase about 0.15-0.25 ms a tick in the
+steady phase lines. The first version (s96) was 0.4 ms a tick slower: its flush walked the mask a bit at a time before
+nearly every call, and its marking divided 64-bit chunk numbers, a library call on the Vita's 32-bit ARM. The mask is
+now 32-bit words, scanned a run at a time.

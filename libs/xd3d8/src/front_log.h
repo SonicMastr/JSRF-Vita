@@ -42,7 +42,7 @@ struct FrontCounts {
     uint64_t calls = 0;                      // logged calls
     uint64_t call_bytes = 0;                 // their records' bytes
     uint64_t stores = 0;                     // store records
-    uint64_t coalesced_stores = 0;           // stores added to the last store record instead
+    uint64_t game_stores = 0;                // the game's stores into the snapshot range they carry
     uint64_t game_rows = 0;                  // game rows run at the call
     uint64_t syncs[size_t(SyncReason::Count)] = {};
     uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
@@ -64,8 +64,11 @@ public:
     // ---- The game thread ----
     // The bindings as the calls logged so far leave them (spec M26-D4): what the game thread's writes depend on.
     Bindings& mirror() { return mirror_; }
-    // A store record of `size` bytes at `address` in the shadow region, copied from the game's region now.
-    void append_store(uint32_t address, uint32_t size);
+    // A store of `size` bytes at `address` in the shadow region: marked, and copied from the game's region into a store
+    // record ahead of the next call record (flush_stores).
+    void mark_store(uint32_t address, uint32_t size);
+    // Before a drain the front must see whole (front_drain): the marked stores' records.
+    void flush_stores();
     // The bytes of a call record with `words` stack argument dwords and `capture[i]` bytes copied for argument i; 0 when
     // that is over a quarter of the log, which the caller then runs as a sync call.
     uint32_t call_bytes(uint32_t words, const uint32_t* capture) const {
@@ -136,7 +139,6 @@ private:
     // Room for a record of `bytes` at the write position, with a wrap record first when it would cross the ring's
     // end: waits for (thread) or runs (deferred) the front until there is. Returns the offset to write the record at.
     uint32_t reserve(uint32_t bytes);
-    bool extend_store(uint32_t low, uint32_t n);
     // Makes the records written so far visible to the front; `force` wakes it at once.
     void publish_records(bool force);
     // Runs the records from the front's position up to `end` (on the thread that runs the front).
@@ -157,8 +159,12 @@ private:
     uint64_t room_end_ = 0;      // the write position the front's last-read progress leaves room up to
     uint32_t unpublished_ = 0;   // records written since the last check point (thread mode)
     uint64_t sync_write_ = 0;    // the write position at begin_sync (end_sync drains what the body logged)
-    bool open_store_ = false;    // the last record is a store the front cannot have read (extend_store)
-    uint32_t open_store_at_ = 0;
+    // The snapshot range's 8-byte chunks the game stored since the last call record or sync (mark_store).
+    static constexpr uint32_t kStoreChunk = 8;
+    static constexpr uint32_t kStoreChunks = uint32_t((kSnapshotBytes + kStoreChunk - 1) / kStoreChunk);
+    uint32_t dirty_[(kStoreChunks + 31) / 32] = {};
+    bool any_dirty_ = false;
+    void drop_marked_stores();
     uint64_t run_ = 0;           // the front's position (deferred: the game thread's own; thread: the front thread's)
     Bindings mirror_;
     SyncTally sync_tallies_[kSyncTallies];

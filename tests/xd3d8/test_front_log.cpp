@@ -220,8 +220,9 @@ TEST_CASE("M26: a log that wraps and runs out of room keeps every call, in order
     for (int i = 0; i < 16; ++i) CHECK(world.m[i / 4][i % 4] == float(1999 * 16 + i));
 }
 
-TEST_CASE("M26: stores in a row join one record, and the front's copy holds every byte") {
-    // Three adjacent render-state slots stored one after another, then one inside them again: one record, three joins.
+TEST_CASE("M26: the game's stores between two calls reach the front as one record per run, with their last bytes") {
+    // Three adjacent render-state slots stored one after another, then one of them again: the stores only mark the
+    // slots, and the next call's record is preceded by one store record holding the run's bytes as they are then.
     D3dFixture f;
     FrontModeGuard mode(deferred_log(f));
     create_jsrf_device();
@@ -232,9 +233,12 @@ TEST_CASE("M26: stores in a row join one record, and the front's copy holds ever
     }
     f.set_render_state(0x31, 0x777);
     front_shadow_store(0x0019E0E0 + 0x31 * 4, 4);
+    const detail::FrontCounts marked = published_counts();
+    CHECK(marked.stores - before.stores == 0);        // no record yet
+    CHECK(marked.game_stores - before.game_stores == 4);
+    call("D3DDevice_SetVertexShader", {0x142}, true);
     const detail::FrontCounts after = published_counts();
-    CHECK(after.stores - before.stores == 1);
-    CHECK(after.coalesced_stores - before.coalesced_stores == 3);
+    CHECK(after.stores - before.stores == 1);          // one record, ahead of the call's
     front_drain();
     const uint8_t* front = detail::g_front_shadows.base();
     auto front_slot = [front](uint32_t s) {
@@ -245,6 +249,18 @@ TEST_CASE("M26: stores in a row join one record, and the front's copy holds ever
     CHECK(front_slot(0x30) == 0x130u);
     CHECK(front_slot(0x31) == 0x777u);
     CHECK(front_slot(0x32) == 0x132u);
+}
+
+TEST_CASE("M26: a store with no call after it reaches the front at a drain") {
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    f.set_render_state(0x40, 0x4242);
+    front_shadow_store(0x0019E0E0 + 0x40 * 4, 4);
+    front_drain();
+    uint32_t v;
+    std::memcpy(&v, detail::g_front_shadows.base() + (0x0019E0E0 + 0x40 * 4 - kD3DGlobalsBase), 4);
+    CHECK(v == 0x4242u);
 }
 
 TEST_CASE("M26: decompiled code's calls through the registry's word invokers are logged as the slot's are") {
@@ -370,4 +386,36 @@ TEST_CASE("M26 lock: a buffer with no Lock in the last two frames, or after a fr
     CHECK(log->published().fast_locks == 1);
     front_drain();
     CHECK(log->fast_lock_faults() == 0);
+}
+
+TEST_CASE("M26: marked stores flush as runs across the mask's words, the range's last chunk included") {
+    // Chunks are 8 bytes from 0x0019DEE0 (the snapshot's start), 32 to a mask word: chunks 30-33 cross a word, chunk 40
+    // stands alone, and the range's last dword (0x0019E324, chunk 136) ends it. Three runs, three records.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    const uint32_t addresses[] = {0x0019DEE0 + 30 * 8, 0x0019DEE0 + 31 * 8 + 4, 0x0019DEE0 + 33 * 8,
+                                  0x0019DEE0 + 40 * 8, 0x0019E324};
+    uint32_t value = 0x5100;
+    // The game's view of the region (what a translated store writes, then reports to the hook).
+    auto store = [](uint32_t a, uint32_t v) {
+        std::memcpy(detail::g_shadows.base() + (a - kD3DGlobalsBase), &v, 4);
+        front_shadow_store(a, 4);
+    };
+    for (uint32_t a : addresses) store(a, ++value);
+    store(0x0019DEE0 + 32 * 8, 0x5200);   // inside the first run
+    const detail::FrontCounts before = published_counts();
+    call("D3DDevice_SetVertexShader", {0x142}, true);
+    const detail::FrontCounts after = published_counts();
+    CHECK(after.stores - before.stores == 3);
+    front_drain();
+    value = 0x5100;
+    for (uint32_t a : addresses) {
+        uint32_t v;
+        std::memcpy(&v, detail::g_front_shadows.base() + (a - kD3DGlobalsBase), 4);
+        CHECK(v == ++value);
+    }
+    uint32_t v;
+    std::memcpy(&v, detail::g_front_shadows.base() + (0x0019DEE0 + 32 * 8 - kD3DGlobalsBase), 4);
+    CHECK(v == 0x5200u);
 }
