@@ -94,6 +94,7 @@ public:
     struct SyncTally {
         std::atomic<uintptr_t> entry{0};
         std::atomic<uint64_t> count{0};
+        std::atomic<uint64_t> drain_ns{0};   // the game thread's time in this row's drains (the wait for the front)
     };
     static constexpr size_t kSyncTallies = 24;
     const SyncTally* sync_tallies() const { return sync_tallies_; }

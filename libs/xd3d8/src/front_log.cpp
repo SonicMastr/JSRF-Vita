@@ -344,7 +344,9 @@ void FrontLog::run_sync(xkrnl::GuestFrame& f, xkrnl::NativeEntry entry, SyncReas
 }
 
 void FrontLog::begin_sync(xkrnl::NativeEntry entry, SyncReason why) {
+    const uint64_t drained_ns = counts_.drain_ns;
     drain();
+    const uint64_t waited_ns = counts_.drain_ns - drained_ns;
     sync_write_ = write_;
     if (Device* d = current_device())
         if (!check_mirror(mirror_, d->state, entry, counts_.mirror_mismatches < 20)) ++counts_.mirror_mismatches;
@@ -355,6 +357,7 @@ void FrontLog::begin_sync(xkrnl::NativeEntry entry, SyncReason why) {
         if (held != key && held != 0) continue;
         if (held == 0) t.entry.store(key, std::memory_order_relaxed);
         t.count.store(t.count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        t.drain_ns.store(t.drain_ns.load(std::memory_order_relaxed) + waited_ns, std::memory_order_relaxed);
         break;
     }
 }
@@ -452,17 +455,29 @@ std::string front_log_line() {
                   detail::g_foreign_stores.load(std::memory_order_relaxed));
     std::string out = line;
     // The rows that made the most sync calls (each is a drain).
-    std::vector<std::pair<uint64_t, std::string>> rows;
+    struct Row {
+        uint64_t count, drain_ns;
+        std::string name;
+    };
+    std::vector<Row> rows;
     const detail::FrontLog::SyncTally* tallies = detail::g_log->sync_tallies();
     for (size_t i = 0; i < detail::FrontLog::kSyncTallies; ++i) {
         const uintptr_t entry = tallies[i].entry.load(std::memory_order_relaxed);
         for (const xkrnl::XdkReplacement& r : replacements())
             if (entry != 0 && reinterpret_cast<uintptr_t>(r.native) == entry)
-                rows.emplace_back(tallies[i].count.load(std::memory_order_relaxed), r.name);
+                rows.push_back({tallies[i].count.load(std::memory_order_relaxed),
+                                tallies[i].drain_ns.load(std::memory_order_relaxed), r.name});
     }
-    std::sort(rows.rbegin(), rows.rend());
-    out += "; sync rows:";
-    for (size_t i = 0; i < rows.size() && i < 6; ++i) out += " " + rows[i].second + " " + std::to_string(rows[i].first);
+    // By the time the game thread waited in them, the most first: the line names where the pipeline pauses.
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return a.drain_ns != b.drain_ns ? a.drain_ns > b.drain_ns : a.count > b.count;
+    });
+    out += "; sync rows (calls, drain time):";
+    char time[32];
+    for (size_t i = 0; i < rows.size() && i < 8; ++i) {
+        std::snprintf(time, sizeof time, " (%.2f ms)", double(rows[i].drain_ns) / 1e6);
+        out += " " + rows[i].name + " " + std::to_string(rows[i].count) + time;
+    }
     return out;
 }
 

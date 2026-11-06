@@ -282,3 +282,18 @@ TEST_CASE("M26-D7 PLANTED: a record that keeps a pointer instead of the bytes re
     detail::g_planted_uncaptured = false;
     CHECK(detail::device().state.transforms[6].m[0][0] == -1.0f);
 }
+
+TEST_CASE("M26: the d3d front line gives each sync row's calls and the game thread's time in their drains") {
+    // A sync row (CreateTexture) through the slot: one sync call, its drain timed. The line reads "<row> <calls> (<ms>
+    // ms)", so a device session shows which rows the game thread waits at.
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    uint32_t* slot = &test_support::GuestBlock::current()->object<uint32_t>();
+    call("D3DDevice_CreateTexture", {4, 4, 1, 0, 0x06, 0, xmem::guest(slot)}, true);
+    REQUIRE(*slot != 0);
+    const std::string line = front_log_line();
+    const size_t at = line.find("D3DDevice_CreateTexture 1 (");
+    REQUIRE_MESSAGE(at != std::string::npos, line);
+    CHECK(line.find(" ms)", at) != std::string::npos);
+}
