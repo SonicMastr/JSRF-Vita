@@ -165,6 +165,7 @@ private:
     struct Texture {
         TextureDesc desc;
         detail::TextureAlphaLevels alpha;
+        detail::TextureAlphaBlocks blocks;   // spec M27-D3: the region certificate's block maps
     };
     // The NV2A programs drawn lately, one entry per program snapshot (K1). The entry holds the snapshot itself, so its
     // address cannot be reused by another program while the entry exists, and remembers what derive() would otherwise

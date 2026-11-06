@@ -435,6 +435,41 @@ TEST_CASE("GXM program keys: the certified alpha compare is Always only when the
     CHECK(deriver.derive(frame, other_material, false).fragment.certified_alpha == CompareFunc::GreaterEqual);
 }
 
+// Spec M27-D3: a draw whose UVs reach only the opaque blocks of a texture with cut-outs is certified as well.
+TEST_CASE("GXM program keys: a draw that samples only opaque texels of a texture with cut-outs is certified") {
+    FrameList textures;
+    textures.begin_frame(1);
+    TextureDesc desc{TextureFormat::RGBA8, 8, 8, 1, TextureUsage::Sampled};
+    std::vector<uint8_t> texels(8 * 8 * 4, 255);
+    texels[(7 * 8 + 7) * 4 + 3] = 0;   // texel (7, 7): block (1, 1) holds a cut-out
+    for (TextureId id : {1u, 2u}) {
+        textures.create_texture(id, desc);
+        textures.update_texture(id, 0, texels.data(), texels.size());
+    }
+    textures.present();
+    KeyDeriver deriver;
+    deriver.apply_texture_commands(textures);
+
+    FrameList frame;
+    DrawCall whole = opaque_stage_draw(frame);   // UVs over [0, 1]: reaches the cut-out
+    whole.textures[0].sampler.u = whole.textures[0].sampler.v = AddressMode::Clamp;
+    whole.textures[1].sampler = whole.textures[0].sampler;
+    CHECK(deriver.derive(frame, whole, false).fragment.certified_alpha == CompareFunc::Greater);
+
+    DrawCall corner = whole;
+    const StageVertex vertices[3] = {{{-1, -1, 0}, {20, 40, 60, 255}, {{0, 0}, {0, 0}}},
+                                     {{1, -1, 0}, {60, 40, 20, 255}, {{0.25f, 0}, {0.25f, 0}}},
+                                     {{0, 1, 0}, {40, 20, 60, 255}, {{0.1f, 0.25f}, {0.1f, 0.25f}}}};
+    corner.vertices = frame.append(vertices, sizeof vertices);
+    const DrawKeys keys = deriver.derive(frame, corner, false);
+    CHECK(keys.fragment.certified_alpha == CompareFunc::Always);
+    CHECK(keys.fragment.stage.values.back() == uint8_t(CompareFunc::Always));
+    // With wrap addressing the same UVs read the far edge's texels as well: not certified.
+    DrawCall wrapped = corner;
+    wrapped.textures[0].sampler.u = wrapped.textures[0].sampler.v = AddressMode::Wrap;
+    CHECK(deriver.derive(frame, wrapped, false).fragment.certified_alpha == CompareFunc::Greater);
+}
+
 TEST_CASE("GXM program keys: compat changes the read bits of a partial-chain texture") {
     auto compiled = snapshot(program_words(true), false);
     FrameList frame;

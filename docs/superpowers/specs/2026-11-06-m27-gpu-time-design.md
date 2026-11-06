@@ -70,5 +70,29 @@ treat Native as Bounded (the padded block). The bank builder adds the native twi
 
 ### Result
 
-Pending (device session s109: the same GPU-timing SELF with the option off and on, GPU live metrics on the heavy window,
-probe images compared within the session).
+s111 (2026-11-06, g1b = 3bc1da0e GPU-timing SELF, bank g1, serial + front thread, heavy window 1171-1441, off/on/off in one
+session): GPU active 18.61 / **16.05** / 18.63 ms a frame, vertex jobs 32.35 / **22.15** / 32.35 ms summed over the cores,
+fragment jobs unchanged (37.8), submission to fragment end 18.32 / **15.73** / 18.34 ms. The frame rate is unchanged
+(27.0 fps: the game thread bounds serial mode; overlap stayed at 22.5 fps). Free-running probes cannot be compared (the
+flyover's timing drifts between runs, s112); deterministic probes decide the exactness question (s113).
+
+## M27-D3: the region certificate (alpha-tested draws that never discard)
+
+Every draw of the heavy window keeps the game's alpha test (GREATER 0, M18-D4.17), so every one is a punch-through
+primitive for the ISP, and hidden-surface removal cannot defer its shading. The scratch ablation g1x (s110: every stage
+fragment key certified Always, wrong pixels at cut-outs) measured what that costs: fragment jobs 37.8 to 16.2 ms a frame
+summed over the cores, GPU active 18.6 to 13.1 ms, shaded pixels 2.34 to 1.63 million a frame.
+
+The M17-D20 certificate drops the discard only when both stage textures are opaque at every level. A texture with
+cut-outs (a fence, a sign, foliage) is opaque in most of its area, and most draws sample only part of their texture.
+`detail::TextureAlphaBlocks` keeps, for each level, a bitmap of the 4x4 blocks that hold a texel which is not opaque (the
+whole-level rule of `opaque_texture_level` applied block by block); `opaque_stage_vertices` also returns each stage's UV
+box; and `KeyDeriver::alpha_certified` certifies a draw whose every non-opaque texture is opaque over the texels its box
+can read at every declared level: the bilinear pair of u x size - 0.5 with one texel of margin, wrapped, clamped, or the
+whole texture for a mirrored coordinate outside [0, 1]. With every vertex's w positive (the certificate's own condition),
+a pixel's perspective-correct UV is a convex combination of its vertices', so the box holds every UV the draw samples. The
+certificate is exact: a certified draw cannot have discarded a pixel.
+
+PC census (fast_route213 heavy window, a frame): 169.3 of the 540.5 masked draws become opaque; 27.9 flush-alls appear (an
+opaque draw after a masked one in the same pass; 0 if each pass drew its opaque draws first).
+

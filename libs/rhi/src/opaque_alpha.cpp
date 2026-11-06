@@ -9,23 +9,31 @@ namespace rhi::detail {
 void OpaqueCounter::note(bool certificate_holds) {
     if (certificate_holds) ++certified_;
 }
-bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
-                          const uint8_t* bytes, size_t size) {
+namespace {
+// Calls on_transparent(column, row) for every 4x4 block of the level that holds a texel which is not opaque (in block
+// order for a compressed level, in texel order for RGBA8, so a block may be named more than once). False, naming
+// none, when the bytes are not a level of this size in a format the rule reads.
+template <class OnTransparent>
+bool for_each_transparent_block(TextureFormat format, uint32_t width, uint32_t height, const uint8_t* bytes,
+                                size_t size, OnTransparent&& on_transparent) {
     if (!bytes || !width || !height) return false;
     if (format == TextureFormat::RGBA8) {
         const uint64_t texels = uint64_t(width) * height;
         if (texels > size / 4 || texels * 4 != size) return false;
-        for (size_t i = 3; i < size; i += 4) if (bytes[i] != 255) return false;
+        for (size_t i = 3, texel = 0; i < size; i += 4, ++texel)
+            if (bytes[i] != 255) on_transparent(uint32_t(texel % width) / 4, uint32_t(texel / width) / 4);
         return true;
     }
     const size_t block_size = format == TextureFormat::BC1 ? 8 : 16;
     if (format != TextureFormat::BC1 && format != TextureFormat::BC2) return false;
-    const uint64_t blocks = ((uint64_t(width) + 3) / 4) * ((uint64_t(height) + 3) / 4);
+    const uint64_t columns = (uint64_t(width) + 3) / 4;
+    const uint64_t blocks = columns * ((uint64_t(height) + 3) / 4);
     if (blocks > size / block_size || blocks * block_size != size) return false;
-    for (size_t offset = 0; offset < size; offset += block_size) {
+    for (size_t offset = 0, block = 0; offset < size; offset += block_size, ++block) {
+        bool transparent = false;
         if (format == TextureFormat::BC2) {
             // BC2/DXT3 explicit alpha: eight bytes contain sixteen 4-bit alphas.
-            for (size_t i = 0; i < 8; ++i) if (bytes[offset+i] != 255) return false;
+            for (size_t i = 0; i < 8; ++i) transparent = transparent || bytes[offset+i] != 255;
         } else {
             // BC1/DXT1: selector 3 is transparent only when color0 <= color1.
             // Include unused texels in edge blocks; over-rejection is safe.
@@ -34,8 +42,104 @@ bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
             if (first <= second)
                 for (size_t i = 4; i < 8; ++i)
                     for (unsigned shift = 0; shift < 8; shift += 2)
-                        if (((bytes[offset+i] >> shift) & 3) == 3) return false;
+                        transparent = transparent || ((bytes[offset+i] >> shift) & 3) == 3;
         }
+        if (transparent) on_transparent(uint32_t(block % columns), uint32_t(block / columns));
+    }
+    return true;
+}
+
+// The texels [first, last] (inclusive, at most two runs) a sample of a coordinate in [low, high] can read along an axis
+// of `size` texels: the bilinear pair of u * size - 0.5 with one texel of margin each side, then the address mode.
+struct TexelRuns { int64_t first[2], last[2]; int count = 0; };
+TexelRuns texel_runs(float low, float high, uint32_t size, AddressMode mode) {
+    TexelRuns runs;
+    const int64_t texels = int64_t(size);
+    const int64_t begin = int64_t(std::floor(double(low) * texels - 1.5));
+    const int64_t end = int64_t(std::floor(double(high) * texels + 0.5)) + 1;
+    const auto whole = [&] { runs.first[0] = 0; runs.last[0] = texels - 1; runs.count = 1; return runs; };
+    switch (mode) {
+    case AddressMode::Clamp:
+        runs.first[0] = std::min(std::max<int64_t>(begin, 0), texels - 1);
+        runs.last[0] = std::min(std::max<int64_t>(end, 0), texels - 1);
+        runs.count = 1;
+        return runs;
+    case AddressMode::Mirror:
+        if (begin < 0 || end > texels - 1) return whole();   // the mirrored texels lie in the texture: take it whole
+        runs.first[0] = begin; runs.last[0] = end; runs.count = 1;
+        return runs;
+    case AddressMode::Wrap: {
+        if (end - begin + 1 >= texels) return whole();
+        const int64_t start = ((begin % texels) + texels) % texels, stop = start + (end - begin);
+        runs.first[0] = start; runs.last[0] = std::min(stop, texels - 1); runs.count = 1;
+        if (stop > texels - 1) { runs.first[1] = 0; runs.last[1] = stop - texels; runs.count = 2; }
+        return runs;
+    }
+    }
+    return whole();
+}
+}  // namespace
+
+bool opaque_texture_level(TextureFormat format, uint32_t width, uint32_t height,
+                          const uint8_t* bytes, size_t size) {
+    bool transparent = false;
+    return for_each_transparent_block(format, width, height, bytes, size,
+                                      [&](uint32_t, uint32_t) { transparent = true; }) && !transparent;
+}
+
+void TextureAlphaBlocks::update(const TextureDesc& desc, uint32_t mip, const uint8_t* bytes, size_t size) {
+    if (mip >= 32 || desc.usage != TextureUsage::Sampled || mip >= desc.mip_levels) return;
+    if (levels_.size() <= mip) levels_.resize(mip + 1);
+    Level& level = levels_[mip];
+    level = {};   // a replacement upload withdraws the previous map first
+    const uint32_t width = std::max(1u, desc.width >> mip), height = std::max(1u, desc.height >> mip);
+    Level map;
+    map.columns = (width + 3) / 4;
+    map.rows = (height + 3) / 4;
+    map.words = (map.columns + 63) / 64;
+    map.bits.assign(size_t(map.rows) * map.words, 0);
+    const bool read = for_each_transparent_block(desc.format, width, height, bytes, size,
+                                                 [&](uint32_t column, uint32_t row) {
+        map.bits[size_t(row) * map.words + column / 64] |= uint64_t(1) << (column % 64);
+        map.any = true;
+    });
+    if (!read) return;
+    map.mapped = true;
+    if (!map.any) map.bits.clear();   // an opaque level needs no map
+    level = std::move(map);
+}
+
+bool TextureAlphaBlocks::region_possible(const TextureDesc& desc) const {
+    if (desc.usage != TextureUsage::Sampled || !desc.mip_levels || desc.mip_levels > 32 || !desc.width ||
+        !desc.height || levels_.size() < desc.mip_levels) return false;
+    for (uint32_t mip = 0; mip < desc.mip_levels; ++mip)
+        if (!levels_[mip].mapped) return false;
+    return true;
+}
+
+bool TextureAlphaBlocks::all_levels_opaque(const TextureDesc& desc) const {
+    if (!region_possible(desc)) return false;
+    for (uint32_t mip = 0; mip < desc.mip_levels; ++mip)
+        if (levels_[mip].any) return false;
+    return true;
+}
+
+bool TextureAlphaBlocks::region_opaque(const TextureDesc& desc, const Sampler& sampler, const UvBox& box) const {
+    // Every declared level, as all_opaque requires: the LOD a pixel selects is not known here.
+    if (!region_possible(desc)) return false;
+    if (!(box.u0 <= box.u1) || !(box.v0 <= box.v1)) return false;   // also a NaN
+    for (uint32_t mip = 0; mip < desc.mip_levels; ++mip) {
+        const Level& level = levels_[mip];
+        if (!level.any) continue;
+        const uint32_t width = std::max(1u, desc.width >> mip), height = std::max(1u, desc.height >> mip);
+        const TexelRuns across = texel_runs(box.u0, box.u1, width, sampler.u);
+        const TexelRuns down = texel_runs(box.v0, box.v1, height, sampler.v);
+        for (int y = 0; y < down.count; ++y)
+            for (int64_t row = down.first[y] / 4; row <= down.last[y] / 4; ++row)
+                for (int x = 0; x < across.count; ++x)
+                    for (int64_t column = across.first[x] / 4; column <= across.last[x] / 4; ++column)
+                        if (level.bits[size_t(row) * level.words + size_t(column) / 64] >> (column % 64) & 1)
+                            return false;
     }
     return true;
 }
@@ -197,6 +301,10 @@ bool packed_vertices(const uint8_t* begin, size_t size, const float* transform) 
 }
 }
 bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
+    return opaque_stage_vertices(arena, draw, nullptr);
+}
+
+bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw, UvBox boxes[2]) {
     if (!opaque_stage_material(draw)) return false;
     const auto& layout = draw.layout;
     if (!layout.stride || layout.count > 8 || !draw.vertices.size || draw.vertices.size % layout.stride) return false;
@@ -228,11 +336,33 @@ bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
     const uint8_t* begin = draw.vertices.resident ? draw.vertices.resident : arena.data() + draw.vertices.offset;
     const auto* uv0 = attributes[size_t(AttribSlot::Tex0)];
     const auto* uv1 = attributes[size_t(AttribSlot::Tex1)];
+    // Spec M27-D3: each stage's UV box, folded over every vertex once the scan has held (a stage without UVs: (0, 0)).
+    const auto fold_boxes = [&] {
+        if (!boxes) return;
+        for (size_t stage = 0; stage < 2; ++stage) {
+            const auto* uv = attributes[size_t(AttribSlot::Tex0) + stage];
+            UvBox box;
+            if (uv) {
+                box = {read_float(begin + uv->offset), read_float(begin + uv->offset + 4), 0, 0};
+                box.u1 = box.u0; box.v1 = box.v0;
+                for (size_t offset = layout.stride; offset < draw.vertices.size; offset += layout.stride) {
+                    const float u = read_float(begin + offset + uv->offset);
+                    const float v = read_float(begin + offset + uv->offset + 4);
+                    box.u0 = std::min(box.u0, u); box.u1 = std::max(box.u1, u);
+                    box.v0 = std::min(box.v0, v); box.v1 = std::max(box.v1, v);
+                }
+            }
+            boxes[stage] = box;
+        }
+    };
     if (layout.stride == 28 && layout.count == 3 && !diffuse &&
         position->type == AttribType::Float3 && position->offset == 0 &&
         uv0 && uv0->type == AttribType::Float2 && uv0->offset == 12 &&
-        uv1 && uv1->type == AttribType::Float2 && uv1->offset == 20)
-        return packed_vertices(begin,draw.vertices.size,transform);
+        uv1 && uv1->type == AttribType::Float2 && uv1->offset == 20) {
+        if (!packed_vertices(begin,draw.vertices.size,transform)) return false;
+        fold_boxes();
+        return true;
+    }
     for (size_t offset = 0; offset < draw.vertices.size; offset += layout.stride) {
         const uint8_t* vertex = begin + offset;
         if (diffuse && vertex[diffuse->offset+3] != 255) return false;
@@ -253,6 +383,7 @@ bool opaque_stage_vertices(const ArenaView& arena, const DrawCall& draw) {
                     if (!bounded(read_float(vertex+uv->offset+component*4),4096)) return false;
         }
     }
+    fold_boxes();
     return true;
 }
 }

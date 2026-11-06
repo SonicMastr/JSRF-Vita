@@ -303,6 +303,7 @@ void KeyDeriver::update(const FrameList& frame, const TextureUpdate& update) {
     Texture* found = textures_.find(update.id);
     if (!found) return;
     found->alpha.update(found->desc, update.mip, frame.texture_bytes(update), update.data.size);
+    found->blocks.update(found->desc, update.mip, frame.texture_bytes(update), update.data.size);   // M27-D3
 }
 
 void KeyDeriver::destroy(TextureId id) { textures_.erase(id); }
@@ -358,13 +359,26 @@ bool KeyDeriver::alpha_certified(const FrameList& frame, const DrawCall& draw) c
     for (int i = 0; i < draw.layout.count; ++i)
         if (draw.layout.attributes[i].slot == AttribSlot::PointSize) return false;
     if (!detail::opaque_stage_material(draw)) return false;
+    // A texture opaque at every level certifies whatever the draw samples; one with cut-outs only the region its UVs
+    // reach (spec M27-D3), which the vertex scan's UV boxes bound.
+    const Texture* regional[2] = {};
     for (int stage = 0; stage < 2; ++stage) {
         const TextureId id = draw.textures[stage].texture;
         if (id == 0) continue;   // the 1x1 opaque white texture
         const Texture* texture = find(id);
-        if (!texture || !texture->alpha.all_opaque(texture->desc)) return false;
+        if (!texture) return false;
+        if (texture->alpha.all_opaque(texture->desc)) continue;
+        if (!texture->blocks.region_possible(texture->desc)) return false;
+        regional[stage] = texture;
     }
-    return detail::opaque_stage_vertices(frame.arena(), draw);
+    if (!regional[0] && !regional[1]) return detail::opaque_stage_vertices(frame.arena(), draw);
+    detail::UvBox boxes[2];
+    if (!detail::opaque_stage_vertices(frame.arena(), draw, boxes)) return false;
+    for (int stage = 0; stage < 2; ++stage)
+        if (regional[stage] &&
+            !regional[stage]->blocks.region_opaque(regional[stage]->desc, draw.textures[stage].sampler, boxes[stage]))
+            return false;
+    return true;
 }
 
 VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const {

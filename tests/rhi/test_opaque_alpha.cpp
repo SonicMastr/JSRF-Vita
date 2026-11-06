@@ -133,6 +133,127 @@ TEST_CASE("Opaque alpha: packed coordinate classifications match the generic pad
     }
 }
 
+// ---- Spec M27-D3: the region certificate. A texture with cut-outs is still opaque where a draw samples it. ----
+namespace {
+// An 8x8 RGBA8 level, every texel opaque but those listed (x, y), whose alpha is 0.
+std::vector<uint8_t> rgba8_level(uint32_t size, std::initializer_list<std::pair<uint32_t, uint32_t>> transparent) {
+    std::vector<uint8_t> bytes(size_t(size) * size * 4, 255);
+    for (const auto& [x, y] : transparent) bytes[(size_t(y) * size + x) * 4 + 3] = 0;
+    return bytes;
+}
+Sampler clamped() { Sampler s; s.u = s.v = AddressMode::Clamp; return s; }
+}  // namespace
+
+TEST_CASE("Opaque alpha (M27-D3): a region is opaque when every texel a bilinear sample there can read is") {
+    // 8x8, one transparent texel at (7, 7): block (1, 1) of the 2x2 blocks of 4x4 texels.
+    const TextureDesc desc{TextureFormat::RGBA8, 8, 8, 1, TextureUsage::Sampled};
+    TextureAlphaBlocks blocks;
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));   // nothing uploaded
+    const auto level = rgba8_level(8, {{7, 7}});
+    blocks.update(desc, 0, level.data(), level.size());
+    CHECK_FALSE(blocks.all_levels_opaque(desc));
+    CHECK(blocks.region_possible(desc));
+    // u, v in [0, 0.25]: texels -2..3 with the filter footprint and a texel of margin, clamped to 0..3: block 0.
+    CHECK(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));
+    // Block (1, 0) and (0, 1) are opaque too; only a region reaching block (1, 1) fails.
+    CHECK(blocks.region_opaque(desc, clamped(), {0.6f, 0, 0.7f, 0.25f}));
+    CHECK(blocks.region_opaque(desc, clamped(), {0, 0.6f, 0.25f, 0.7f}));
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0.6f, 0.6f, 0.7f, 0.7f}));
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0, 0, 1, 1}));
+    // The footprint: u, v at 0.45 reach texels 4 and 5 (0.45 * 8 - 0.5 + 1 = 4.1), the next block.
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0.45f, 0.45f, 0.45f, 0.45f}));
+    // Wrap: a region at the low edge also reads the high edge's texels, so [0, 0.25] reads block (1, 1).
+    Sampler wrap;
+    CHECK_FALSE(blocks.region_opaque(desc, wrap, {0, 0, 0.25f, 0.25f}));
+    CHECK(blocks.region_opaque(desc, wrap, {0.2f, 0.2f, 0.25f, 0.25f}));
+    // Wrap far from the origin is the same texels: u + 3.
+    CHECK(blocks.region_opaque(desc, wrap, {3.2f, 0.2f, 3.25f, 0.25f}));
+    // A wrapped span of a whole texture reads every texel: with v over blocks 0 and 1, block (1, 1) too.
+    CHECK(blocks.region_opaque(desc, wrap, {0.2f, 0.6f, 0.25f, 0.7f}));
+    CHECK_FALSE(blocks.region_opaque(desc, wrap, {0.2f, 0.6f, 1.3f, 0.7f}));
+    // Mirror inside [0, 1] reads its own texels; outside, the certificate takes the whole texture.
+    Sampler mirror; mirror.u = mirror.v = AddressMode::Mirror;
+    CHECK(blocks.region_opaque(desc, mirror, {0.2f, 0.6f, 0.25f, 0.7f}));
+    CHECK_FALSE(blocks.region_opaque(desc, mirror, {-0.25f, 0.6f, 0.25f, 0.7f}));
+    // A target is never certified.
+    TextureDesc target = desc; target.usage = TextureUsage::ColorTarget;
+    CHECK_FALSE(blocks.region_opaque(target, clamped(), {0, 0, 0.25f, 0.25f}));
+}
+
+TEST_CASE("Opaque alpha (M27-D3): every level must be opaque in the region, and an upload replaces a level's map") {
+    const TextureDesc desc{TextureFormat::RGBA8, 8, 8, 2, TextureUsage::Sampled};
+    TextureAlphaBlocks blocks;
+    const auto level0 = rgba8_level(8, {{7, 7}});
+    blocks.update(desc, 0, level0.data(), level0.size());
+    CHECK_FALSE(blocks.region_possible(desc));                                  // level 1 never uploaded
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));
+    const auto level1 = rgba8_level(4, {{3, 3}});                               // its one block holds a cut-out
+    blocks.update(desc, 1, level1.data(), level1.size());
+    CHECK(blocks.region_possible(desc));
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));
+    const auto opaque1 = rgba8_level(4, {});
+    blocks.update(desc, 1, opaque1.data(), opaque1.size());
+    CHECK(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));
+    const auto opaque0 = rgba8_level(8, {});
+    blocks.update(desc, 0, opaque0.data(), opaque0.size());
+    CHECK(blocks.all_levels_opaque(desc));
+    blocks.update(desc, 0, level0.data(), level0.size() - 1);                  // a level the map cannot read
+    CHECK_FALSE(blocks.region_possible(desc));
+}
+
+TEST_CASE("Opaque alpha (M27-D3): compressed levels are mapped block by block, with the whole-level rule's tests") {
+    // 8x8 BC1: four 8-byte blocks; block 3 (the bottom right) has color0 <= color1 and a selector 3: transparent.
+    const TextureDesc desc{TextureFormat::BC1, 8, 8, 1, TextureUsage::Sampled};
+    std::vector<uint8_t> bytes(32, 0);
+    for (int b = 0; b < 3; ++b) bytes[size_t(b) * 8] = 1;   // color0 > color1: four-colour blocks, never transparent
+    bytes[3 * 8 + 4] = 3;                                    // block 3, texel 0: selector 3
+    TextureAlphaBlocks blocks;
+    blocks.update(desc, 0, bytes.data(), bytes.size());
+    CHECK(blocks.region_opaque(desc, clamped(), {0, 0, 0.25f, 0.25f}));
+    CHECK_FALSE(blocks.region_opaque(desc, clamped(), {0.6f, 0.6f, 0.7f, 0.7f}));
+    CHECK_FALSE(opaque_texture_level(TextureFormat::BC1, 8, 8, bytes.data(), bytes.size()));
+    bytes[3 * 8] = 1;
+    CHECK(opaque_texture_level(TextureFormat::BC1, 8, 8, bytes.data(), bytes.size()));
+    blocks.update(desc, 0, bytes.data(), bytes.size());
+    CHECK(blocks.all_levels_opaque(desc));
+    // BC2: any 4-bit alpha below 15 makes its block transparent.
+    const TextureDesc bc2{TextureFormat::BC2, 8, 4, 1, TextureUsage::Sampled};
+    std::vector<uint8_t> explicit_alpha(32, 255);
+    explicit_alpha[16 + 2] = 0xF0;                           // block 1, a texel of alpha 0
+    blocks.update(bc2, 0, explicit_alpha.data(), explicit_alpha.size());
+    CHECK(blocks.region_opaque(bc2, clamped(), {0, 0, 0.1f, 1}));
+    CHECK_FALSE(blocks.region_opaque(bc2, clamped(), {0.9f, 0, 1, 1}));
+}
+
+TEST_CASE("Opaque alpha (M27-D3): the vertex scan gives each stage's UV box") {
+    Scene scene;
+    UvBox boxes[2];
+    REQUIRE(opaque_stage_vertices(scene.arena, scene.draw, boxes));
+    CHECK(boxes[0].u0 == 0); CHECK(boxes[0].v0 == 0); CHECK(boxes[0].u1 == 1); CHECK(boxes[0].v1 == 1);
+    scene.set_float(2 * sizeof(Vertex) + 24, 0.75f);   // vertex 2's UV1.x
+    REQUIRE(opaque_stage_vertices(scene.arena, scene.draw, boxes));
+    CHECK(boxes[1].u1 == 1); CHECK(boxes[1].u0 == 0);
+    scene.set_float(1 * sizeof(Vertex) + 24, 0.5f);    // vertex 1's UV1.x: now 0.5..0.75 but vertex 0 has 0
+    REQUIRE(opaque_stage_vertices(scene.arena, scene.draw, boxes));
+    CHECK(boxes[1].u0 == 0); CHECK(boxes[1].u1 == 0.75f);
+    CHECK(boxes[0].u1 == 1);
+    // The packed 28-byte record gives the same boxes.
+    const float packed[3][7] = {{-1, -1, 0, 0.25f, 0.5f, 0.125f, 0.25f}, {1, -1, 0, 0.75f, 0.5f, 0.5f, 0.25f},
+                                {0, 1, 0, 0.5f, 0.625f, 0.25f, 0.375f}};
+    scene.draw.layout = {28, 3, {{AttribSlot::Position, AttribType::Float3, 0},
+                                 {AttribSlot::Tex0, AttribType::Float2, 12}, {AttribSlot::Tex1, AttribType::Float2, 20}}};
+    scene.arena.resize(sizeof packed + 1);
+    std::memcpy(scene.arena.data() + 1, packed, sizeof packed);
+    scene.draw.vertices = {1, sizeof packed};
+    REQUIRE(opaque_stage_vertices(scene.arena, scene.draw, boxes));
+    CHECK(boxes[0].u0 == 0.25f); CHECK(boxes[0].u1 == 0.75f); CHECK(boxes[0].v0 == 0.5f); CHECK(boxes[0].v1 == 0.625f);
+    CHECK(boxes[1].u0 == 0.125f); CHECK(boxes[1].u1 == 0.5f); CHECK(boxes[1].v0 == 0.25f); CHECK(boxes[1].v1 == 0.375f);
+    // A stage without a UV attribute samples the fixed program's default (0, 0).
+    scene.draw.layout.count = 2;
+    REQUIRE(opaque_stage_vertices(scene.arena, scene.draw, boxes));
+    CHECK(boxes[1].u0 == 0); CHECK(boxes[1].u1 == 0); CHECK(boxes[1].v0 == 0); CHECK(boxes[1].v1 == 0);
+}
+
 // M17-D20: both renderers count every draw for which the certificate holds, before either chooses a program, so the
 // counts of two renderers over the same draws are equal whatever program each then selects.
 TEST_CASE("certificate decisions are counted before program selection") {
