@@ -1036,7 +1036,7 @@ class RealEmitterTests(unittest.TestCase):
         out = self.root / 'bank.bin'
         b.pack(out)
         summary = b.check(out)       # the Python reader, then gxm_emit_tool --check-bank (BankView)
-        self.assertEqual(summary['entries'], 9)
+        self.assertEqual(summary['entries'], 10)   # the synthetic keys, the strict twin and the bounded key's native twin
         self.assertTrue(summary['bankview'])
         # A bank for another build identity is refused by BankView with its message.
         data = bytearray(out.read_bytes())
