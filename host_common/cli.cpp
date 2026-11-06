@@ -192,7 +192,8 @@ const char* const kUsage =
     "            [--overlap-copies on|off (with --draw-thread overlap: the post's copies of the objects and poses the draw reads; spec M19-D8)]\n"
     "            [--overlap-skip-draw on|off (with --draw-thread overlap and --catch-up above 1; spec M19-D5)]\n"
     "            [--overlap-tick-budget <ms> (with --overlap-skip-draw on: the frame budget a tick beside a job is held to, 33 by default, 0 for none; spec M19-D11)]\n"
-    "            [--split-updates on|off (jsrf-native only; spec M25: a run of update tasks over two cores, off by default)]\n"
+    "            [--split-updates on|off (jsrf-native only, on needs --deterministic; spec M25: a run of update tasks over\n"
+    "             two cores, withdrawn from normal mode by ruling R10)]\n"
     "            [--d3d-front inline|deferred|thread (jsrf-native only; spec M26: the D3D front on its own core; deferred needs\n"
     "             --deterministic; thread with it is the race test)]\n"
     "            [--replay-dir <folder> (jsrf-native only; replays recorded frames under --renderer, needs no --xbe)\n"
@@ -1027,6 +1028,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
     }
     if (o.split_updates && o.draw_thread == DrawThread::Overlap) {
         err = "--split-updates on cannot be combined with --draw-thread overlap";
+        return std::nullopt;
+    }
+    // Spec M25 ruling R10: the split class's tasks all write and read back two fields of one shared object, so two halves
+    // running at once race on it (the title's buses flickered, s93); deterministic mode runs the halves in order.
+    if (o.split_updates && !o.deterministic) {
+        err = "--split-updates on needs --deterministic: in normal mode the split class's tasks race on a shared "
+              "object (spec M25 R10)";
         return std::nullopt;
     }
     if (!o.overlap_page_census.empty() && o.draw_thread == DrawThread::Off) {

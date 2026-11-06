@@ -637,14 +637,15 @@ TEST_CASE("M24-D0: --d3d-change-census takes one inclusive frame range on both h
     }
 }
 
-TEST_CASE("M25-D3: --split-updates takes on or off (off by default), with --deterministic too, not with the overlap") {
+TEST_CASE("M25-D3: --split-updates takes on (deterministic mode only) or off (the default), not with the overlap") {
     std::string err;
     auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);
     REQUIRE(o);
     CHECK_FALSE(o->split_updates);
-    o = parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "on"}, false, err);
-    REQUIRE(o);
-    CHECK(o->split_updates);
+    // Spec M25 ruling R10: concurrently the split class races on a shared object (s93), so normal mode refuses it.
+    CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "on"}, false, err));
+    CHECK(err == "--split-updates on needs --deterministic: in normal mode the split class's tasks race on a shared "
+                 "object (spec M25 R10)");
     o = parse({"jsrf", "--xbe", "d.xbe", "--split-updates", "off"}, false, err);
     REQUIRE(o);
     CHECK_FALSE(o->split_updates);

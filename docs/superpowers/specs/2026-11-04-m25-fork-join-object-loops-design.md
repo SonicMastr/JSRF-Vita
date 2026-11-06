@@ -159,3 +159,21 @@ Kept when the device's Razor game-thread time drops by at least 1.5 ms on the ti
   deterministic compare proves the merge and the private state, not the absence of races between the halves beside
   each other, which rests on the s78 census and the backstop. The device's frame-digest identity and the pass rule's
   timing are the main session's.
+
+## R10: withdrawn from normal mode (2026-11-05)
+
+On the devkit the title's buses flickered with `--split-updates on` (seen by the user; session s93's 40 consecutive
+flyover probes: every frame differs from inline around the buses, while `--d3d-front thread` alone matches inline in
+all 40). The buses are `0x000AD7C0` tasks. Every task of the class writes and then reads back fields `+0x20` and `+0x24`
+of one shared render-library object (vtable `0x001E1798`, constructor `0x0015F190`, a reference count at `+0x4C`); in
+the PC run it lies at `0x05D07790`. Run serially, in either order, each task reads its own write, so the deterministic
+tests could not see it: the worker's half first (no divergence), the game's real current matrix or the 16 KB below its
+ESP poisoned during the worker's half (none), an extra item on every collision list (none). With the worker truly
+concurrent in a deterministic run, the hash log diverged at frame 1109 (tick 1250, the third split run) in the worker's
+first task, every time; with the worker thread running after the game half, it did not. A translation built with load
+and write tracking named the only bytes both halves wrote and read during that run: `0x05D077B0`-`0x05D077B7`.
+
+The census of D2 sampled ticks 1413-1683, where these writes did not occur, so whether a class is safe rests on a sample
+that can miss shared state. The split saved about 0.4 ms a frame (s86, s87). `--split-updates on` now needs
+`--deterministic` (exit code 2 otherwise), where the halves run in order and the machinery stays tested; no class runs
+concurrently.

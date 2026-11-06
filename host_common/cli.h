@@ -204,7 +204,8 @@ struct Options {
     // that impersonates the game thread while the game thread waits, so every output is off's; overlap runs it on a
     // draw thread of its own while the game thread goes on to the next update (normal mode only).
     DrawThread draw_thread = DrawThread::Off;
-    // --split-updates on|off (spec M25-D3, jsrf-native only; jsrf.exe refuses it, host/main.cpp): a run of update tasks
+    // --split-updates on|off (spec M25-D3, jsrf-native only; jsrf.exe refuses it, host/main.cpp; on needs --deterministic
+    // since ruling R10: concurrently the class's tasks race on a shared object): a run of update tasks
     // of a split class (host_native/runtime/split_updates.h) runs its second half on a worker beside the game thread,
     // merged so guest memory is the serial run's. In deterministic mode both halves run on the game thread, in order.
     bool split_updates = false;
