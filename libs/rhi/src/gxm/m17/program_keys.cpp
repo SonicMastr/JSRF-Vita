@@ -297,7 +297,7 @@ bool has_whole_mip_chain(const TextureDesc& desc) {
 // ---------------------------------------------------------------------------------------------------------------
 // The deriver's texture state.
 
-void KeyDeriver::create(const TextureCreate& create) { textures_[create.id] = Texture{create.desc, {}}; }
+void KeyDeriver::create(const TextureCreate& create) { textures_[create.id] = Texture{create.desc, {}, {}}; }
 
 void KeyDeriver::update(const FrameList& frame, const TextureUpdate& update) {
     Texture* found = textures_.find(update.id);
