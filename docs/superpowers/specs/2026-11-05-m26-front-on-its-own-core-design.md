@@ -150,3 +150,25 @@ digests (deferred and thread against inline).
   setters (drained), and vertex and texture memory only after a Lock (sync); a store into the region through a pointer a
   flagged function received from another function is missed (in this XBE only 0x001564B0, flagged, forms one, and the
   D3D functions that do are all replaced).
+
+## The fast D3DVertexBuffer_Lock (2026-11-05)
+
+The `d3d front:` line's per-row drain time (s94) put `D3DVertexBuffer_Lock` at 0.54 ms a frame of the game thread's
+waits, three quarters of all its drains: each Lock drained the whole log. A Lock needs two things done before the game
+writes the buffer: the front has read it for every draw logged before (it reads stream 0 where it lies,
+`EffectStreamDraw`), and the front's plan for the write (`prepare_buffer_write`: a freeze of runs named in place, a wait
+for the GPU) has run. The plan is empty when the same buffer was locked in this front frame or the one before, since no
+draw since may name it in place (`ResidentBuffers::may_name`), and no buffer memory was freed since (a new buffer at the
+same address starts with no history; `ResidentBuffers::frees`). The game thread knows both: the front frame and the
+frees as of the last sync row (Swap, the only call that moves the frame, is one), and its own history of each buffer's
+Locks. Then the Lock (`front_rows.h` `LockEntry`, `LockWords`) waits only until the front has run the last draw logged
+from that buffer (a 512-slot direct-mapped table of read positions; an evicted slot's position joins a floor every fast
+Lock waits for), puts the front's bookkeeping in the log as a record, and returns the pointer. The front counts a
+bookkeeping record whose plan was not empty as a fast-lock fault, which must read 0 (the `d3d front:` line;
+`integration_front_deferred` checks it). Other Locks stay sync rows.
+
+Device result, s95 (ABA, `--d3d-front thread`, the title's heavy window): every Lock took the fast path (2,296 in 600
+frames), 0 faults; the game thread's waits fell from 420 to 267 ms over those 600 frames (the Swap's drain grew from 44
+to 61 ms, the front's backlog meeting it there), and the draw phase fell about 0.55 ms a tick in every steady phase line
+(update + draw 35.89-38.03 against 36.46-38.72 in both base legs). Razor's scheduled time for the game thread did not
+move: the game thread's waits spin, so they count as scheduled.

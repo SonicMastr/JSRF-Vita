@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "front_rows.h"
+#include "resources.h"
 
 namespace xd3d8 {
 
@@ -60,7 +61,8 @@ const std::vector<xkrnl::XdkReplacement>& replacements() {
         detail::sync_row<&D3DTexture_LockRect, xkrnl::CallConv::Stdcall>("D3DTexture_LockRect"),
         detail::sync_row<&D3DSurface_LockRect, xkrnl::CallConv::Stdcall>("D3DSurface_LockRect"),
         detail::sync_row<&D3DVolumeTexture_LockBox, xkrnl::CallConv::Stdcall>("D3DVolumeTexture_LockBox"),
-        detail::sync_row<&D3DVertexBuffer_Lock, xkrnl::CallConv::Stdcall>("D3DVertexBuffer_Lock"),
+        detail::lock_row<&D3DVertexBuffer_Lock, &detail::vertex_buffer_lock_logged, xkrnl::CallConv::Stdcall>(
+            "D3DVertexBuffer_Lock"),
         detail::sync_row<&D3DSurface_GetDesc, xkrnl::CallConv::Stdcall>("D3DSurface_GetDesc"),
         detail::sync_row<&Get2DSurfaceDesc, xkrnl::CallConv::Stdcall>("Get2DSurfaceDesc"),
         // Tiles, targets, copies

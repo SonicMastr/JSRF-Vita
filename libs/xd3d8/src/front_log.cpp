@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "device.h"
+#include "resident_buffers.h"
 #include "guest_ptr.h"
 
 namespace xd3d8 {
@@ -370,8 +371,74 @@ void FrontLog::end_sync() {
     // The call may have moved the front's bindings, and wrote the game's region through the game's view (logged). The
     // mirror takes the front's bindings, and the front's view the region: the store records the call logged, which the
     // front runs after this, write the same bytes again.
-    if (Device* d = current_device()) static_cast<Bindings&>(mirror_) = static_cast<const Bindings&>(d->state);
+    if (Device* d = current_device()) {
+        static_cast<Bindings&>(mirror_) = static_cast<const Bindings&>(d->state);
+        // The fast Lock's view of the front, read while it is idle: the frame Swap moved and the frees a destroy made.
+        front_frame_ = d->frames_presented;
+        front_frees_ = d->resident_buffers.frees;
+    }
     std::memcpy(g_front_shadows.base(), g_shadows.base(), kRegionBytes);
+}
+
+void FrontLog::wait_for_front(uint64_t end) {
+    if (end <= (mode_ == FrontMode::Thread ? handshake_->progress() : run_)) return;
+    open_store_ = false;
+    if (mode_ == FrontMode::Thread) {
+        // Everything written so far becomes visible (the front may be asleep with records it has not seen), then the
+        // wait ends as soon as the front's progress passes `end`.
+        handshake_->front_check_point(write_, true);
+        unpublished_ = 0;
+        handshake_->front_wait_until(end);
+    } else {
+        g_deferred_running = true;
+        g_game_thread_view = &g_front_shadows;
+        run_records(end);
+        g_game_thread_view = &g_shadows;
+        g_deferred_running = false;
+    }
+}
+
+void FrontLog::note_stream_read(uint32_t data) {
+    // Fibonacci hashing of the 16-byte-aligned address into 512 slots.
+    ReadSlot& slot = read_slots_[((data >> 4) * 2654435761u) >> 23];
+    if (slot.data != data && slot.data != 0) evicted_end_ = std::max(evicted_end_, slot.end);
+    slot.data = data;
+    slot.end = write_;
+}
+
+bool FrontLog::vertex_lock_without_drain(uint32_t data) {
+    const auto mark = locks_.find(data);
+    if (mark == locks_.end() || front_frame_ >= mark->second.frame + ResidentBuffers::kQuietFrames ||
+        mark->second.frees != front_frees_)
+        return false;
+    const ReadSlot& slot = read_slots_[((data >> 4) * 2654435761u) >> 23];
+    const uint64_t end = std::max(slot.data == data ? slot.end : 0, evicted_end_);
+    const uint64_t start = xplat_monotonic_ns();
+    wait_for_front(end);
+    ++counts_.fast_locks;
+    counts_.fast_lock_ns += xplat_monotonic_ns() - start;
+    return true;
+}
+
+void FrontLog::note_vertex_lock(uint32_t data) {
+    locks_[data] = LockMark{front_frame_, front_frees_};
+}
+
+namespace {
+
+// The fast Lock's record, run by the front in order: the bookkeeping D3DVertexBuffer_Lock's body does (the buffer counts
+// as locked in this frame), whose plan must be empty (FrontLog::vertex_lock_without_drain).
+void run_lock_record(xkrnl::GuestFrame& f) {
+    const uint32_t data = *xmem::host<const uint32_t>(f.esp + 4);
+    if (Device* d = current_device())
+        if (prepare_buffer_write(*d, data, false) && g_log) g_log->count_fast_lock_fault();
+}
+
+}  // namespace
+
+void FrontLog::append_lock_record(uint32_t data) {
+    const uint32_t capture[1] = {0};
+    append_call(&run_lock_record, 0, 0, &data, 1, capture, call_bytes(1, capture));
 }
 
 void FrontLog::publish() {
@@ -439,20 +506,20 @@ std::string front_log_line() {
     if (!detail::g_log) return {};
     const detail::FrontCounts c = detail::g_log->published();
     using detail::SyncReason;
-    char line[520];
+    char line[640];
     std::snprintf(line, sizeof line,
                   "d3d front: %s, calls %" PRIu64 " (%.2f MiB), stores %" PRIu64 " (and %" PRIu64 " joined to one), game rows %" PRIu64
                   ", syncs %" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " (row/destroys/game buffer/oversize), drains %" PRIu64
                   " (%.2f ms), room waits %" PRIu64 " (%.2f ms), records run %" PRIu64 " (%" PRIu64
-                  " outside a replay), mirror mismatches %" PRIu64
+                  " outside a replay), mirror mismatches %" PRIu64 ", fast locks %" PRIu64 " (%.2f ms), fast-lock faults %" PRIu64
                   ", stores off the game thread %" PRIu64,
                   detail::g_config.mode == FrontMode::Thread ? "thread" : "deferred", c.calls,
                   double(c.call_bytes) / (1024.0 * 1024.0), c.stores, c.coalesced_stores, c.game_rows, c.syncs[size_t(SyncReason::Row)],
                   c.syncs[size_t(SyncReason::Destroys)], c.syncs[size_t(SyncReason::GameBuffer)],
                   c.syncs[size_t(SyncReason::Oversize)], c.drains, double(c.drain_ns) / 1e6, c.room_waits,
                   double(c.room_ns) / 1e6, detail::g_log->records_run(),
-                  detail::g_log->unreplaying_runs(), c.mirror_mismatches,
-                  detail::g_foreign_stores.load(std::memory_order_relaxed));
+                  detail::g_log->unreplaying_runs(), c.mirror_mismatches, c.fast_locks, double(c.fast_lock_ns) / 1e6,
+                  detail::g_log->fast_lock_faults(), detail::g_foreign_stores.load(std::memory_order_relaxed));
     std::string out = line;
     // The rows that made the most sync calls (each is a drain).
     struct Row {

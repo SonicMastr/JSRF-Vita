@@ -109,6 +109,8 @@ constexpr SyncReason kNoSync = SyncReason::Count;
 struct NoEffect {
     static SyncReason sync(const Bindings&, const uint32_t*) { return kNoSync; }
     static void apply(Bindings&, const uint32_t*) {}
+    // After the call's record is in the log.
+    static void logged(FrontLog&) {}
 };
 // A dirty-flag OR the row makes whatever its arguments (SetMaterial, SetLight, LightEnable 0x1000; SetViewport 0x100;
 // SetShaderConstantMode 0x1600; SetVertexShader 0x70 | 0x400 | 0x1200).
@@ -123,7 +125,7 @@ struct EffectTransform : NoEffect {
     }
 };
 // SetTexture(Stage, pTexture).
-struct EffectTexture {
+struct EffectTexture : NoEffect {
     static SyncReason sync(const Bindings& b, const uint32_t* a) {
         if (a[0] >= b.textures.size()) return kNoSync;
         D3DBaseTexture* old = b.textures[a[0]];
@@ -134,7 +136,7 @@ struct EffectTexture {
     static void apply(Bindings& b, const uint32_t* a) { bind_texture(b, true, a[0], guest_arg<D3DBaseTexture>(a[1])); }
 };
 // SetStreamSource(StreamNumber, pStreamData, Stride).
-struct EffectStream {
+struct EffectStream : NoEffect {
     static SyncReason sync(const Bindings& b, const uint32_t* a) {
         if (a[0] >= b.streams.size()) return kNoSync;
         D3DVertexBuffer* old = b.streams[a[0]].buffer;
@@ -144,7 +146,7 @@ struct EffectStream {
     static void apply(Bindings& b, const uint32_t* a) { bind_stream(b, true, a[0], guest_arg<D3DVertexBuffer>(a[1]), a[2]); }
 };
 // SetIndices(pIndexData, BaseVertexIndex).
-struct EffectIndices {
+struct EffectIndices : NoEffect {
     static SyncReason sync(const Bindings& b, const uint32_t* a) {
         if (b.indices && b.indices != guest_arg<D3DIndexBuffer>(a[0]) && drop_destroys(b.indices))
             return SyncReason::Destroys;
@@ -169,6 +171,10 @@ struct EffectStreamDraw : NoEffect {
     static SyncReason sync(const Bindings& b, const uint32_t*) {
         const D3DVertexBuffer* buffer = b.streams[0].buffer;
         return buffer && (buffer->Common & kCommonD3DCreated) == 0 ? SyncReason::GameBuffer : kNoSync;
+    }
+    // The front reads the buffer when it runs this record: a Lock of it waits for the record (vertex_lock_without_drain).
+    static void logged(FrontLog& log) {
+        if (const D3DVertexBuffer* buffer = log.mirror().streams[0].buffer) log.note_stream_read(buffer->Data);
     }
 };
 
@@ -219,6 +225,7 @@ struct LoggedEntry {
         // The guest writes first, where the original made them inside the call, then the record.
         Effect::apply(log->mirror(), args);
         log->append_call(plain, f.ecx, f.edx, args, kWords, capture, bytes);
+        Effect::logged(*log);
         f.esp += 4 + kShape.popped();   // the return address, and the arguments the callee pops
     }
 };
@@ -274,6 +281,49 @@ struct LoggedWords {
         }
         Effect::apply(log->mirror(), args);
         log->append_call(xkrnl::adapter<F, C>(), ecx, edx, args, kWords, capture, bytes);
+        Effect::logged(*log);
+    }
+};
+
+// ---- D3DVertexBuffer_Lock (spec M26, front_log.h vertex_lock_without_drain): the fast path when the front's plan for
+// the write is empty, the sync row otherwise. `Fast` is the game thread's part of a fast Lock (the bookkeeping record,
+// the out-pointer, S_OK), called through the same adapter as the row, so the registers and the stack come out alike. ----
+template <auto F, auto Fast, xkrnl::CallConv C>
+struct LockEntry {
+    static void call(xkrnl::GuestFrame& f) {
+        FrontLog* log = owner_front_log();
+        if (!log) {
+            xkrnl::adapter<F, C>()(f);
+            return;
+        }
+        const uint32_t buffer = *xmem::host<const uint32_t>(f.esp + 4);   // pVB, above the return address
+        const uint32_t data = guest_arg<D3DVertexBuffer>(buffer)->Data;
+        if (log->vertex_lock_without_drain(data)) {
+            xkrnl::adapter<Fast, C>()(f);
+            return;
+        }
+        log->run_sync(f, xkrnl::adapter<F, C>(), SyncReason::Row);
+        log->note_vertex_lock(data);
+    }
+};
+
+template <auto F, auto Fast, xkrnl::CallConv C>
+struct LockWords {
+    static void call(uint32_t ecx, uint32_t edx, const uint32_t* words, xkrnl::GuestFrame& f) {
+        FrontLog* log = owner_front_log();
+        if (!log) {
+            xkrnl::word_invoker<F, C>()(ecx, edx, words, f);
+            return;
+        }
+        const uint32_t data = guest_arg<D3DVertexBuffer>(words[0])->Data;
+        if (log->vertex_lock_without_drain(data)) {
+            xkrnl::word_invoker<Fast, C>()(ecx, edx, words, f);
+            return;
+        }
+        log->begin_sync(xkrnl::adapter<F, C>(), SyncReason::Row);
+        xkrnl::word_invoker<F, C>()(ecx, edx, words, f);
+        log->end_sync();
+        log->note_vertex_lock(data);
     }
 };
 
@@ -282,6 +332,16 @@ xkrnl::XdkReplacement sync_row(const char* name) {
     xkrnl::XdkReplacement row = xkrnl::xdk_row<F, C>(name);
     row.front = &SyncEntry<F, C>::call;
     row.front_direct = &SyncWords<F, C>::call;
+    row.front_class = xkrnl::FrontClass::Sync;
+    return row;
+}
+
+// A sync row whose call may skip the drain (LockEntry); its class stays Sync.
+template <auto F, auto Fast, xkrnl::CallConv C>
+xkrnl::XdkReplacement lock_row(const char* name) {
+    xkrnl::XdkReplacement row = xkrnl::xdk_row<F, C>(name);
+    row.front = &LockEntry<F, Fast, C>::call;
+    row.front_direct = &LockWords<F, Fast, C>::call;
     row.front_class = xkrnl::FrontClass::Sync;
     return row;
 }

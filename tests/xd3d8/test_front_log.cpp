@@ -297,3 +297,77 @@ TEST_CASE("M26: the d3d front line gives each sync row's calls and the game thre
     REQUIRE_MESSAGE(at != std::string::npos, line);
     CHECK(line.find(" ms)", at) != std::string::npos);
 }
+
+namespace {
+
+uint64_t published_drains(detail::FrontLog* log) {
+    log->publish();
+    return log->published().drains;
+}
+
+}  // namespace
+
+TEST_CASE("M26 lock: a buffer locked this frame or the last locks again without a drain, after its draws ran") {
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    D3DVertexBuffer* vb = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(256, 0, 0x42, 0, out(vb)) == kS_OK);
+    uint32_t* slot = &test_support::GuestBlock::current()->object<uint32_t>();
+    detail::FrontLog* log = detail::active_front_log();
+    REQUIRE(log != nullptr);
+    // The first Lock has no history on the game thread: the sync call, a drain.
+    const uint64_t first = published_drains(log);
+    CHECK(call("D3DVertexBuffer_Lock", {xmem::guest(vb), 0, 0, xmem::guest(slot), 0}, true) == 4 + 20);
+    CHECK(published_drains(log) == first + 1);
+    CHECK(*slot == vb->Data);
+    // A logged draw from it, then a second Lock in the same frame: no drain, but the draw's record has run (deferred:
+    // the game thread ran the log up to it), so the front read the buffer before the game writes it.
+    call("D3DDevice_SetStreamSource", {0, xmem::guest(vb), 16}, true);
+    call("D3DDevice_DrawVertices", {5, 0, 3}, true);
+    const uint64_t logged = log->records_run();
+    CHECK(call("D3DVertexBuffer_Lock", {xmem::guest(vb), 16, 0, xmem::guest(slot), 0}, true) == 4 + 20);
+    CHECK(published_drains(log) == first + 1);
+    CHECK(log->records_run() > logged);
+    CHECK(*slot == vb->Data + 16);
+    CHECK(log->published().fast_locks == 1);
+    // The front records the Lock in order, and finds nothing named in place to freeze or wait for.
+    front_drain();
+    CHECK(log->fast_lock_faults() == 0);
+}
+
+TEST_CASE("M26 lock: a buffer with no Lock in the last two frames, or after a free, locks through the drain") {
+    D3dFixture f;
+    FrontModeGuard mode(deferred_log(f));
+    create_jsrf_device();
+    D3DVertexBuffer* vb = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(256, 0, 0x42, 0, out(vb)) == kS_OK);
+    uint32_t* slot = &test_support::GuestBlock::current()->object<uint32_t>();
+    detail::FrontLog* log = detail::active_front_log();
+    REQUIRE(log != nullptr);
+    call("D3DVertexBuffer_Lock", {xmem::guest(vb), 0, 0, xmem::guest(slot), 0}, true);
+    // Two Swaps: draws in the frame after could name it in place, so the Lock needs the front's plan.
+    call("D3DDevice_Swap", {0}, true);
+    call("D3DDevice_Swap", {0}, true);
+    const uint64_t before = published_drains(log);
+    call("D3DVertexBuffer_Lock", {xmem::guest(vb), 0, 0, xmem::guest(slot), 0}, true);
+    CHECK(published_drains(log) == before + 1);
+    CHECK(log->published().fast_locks == 0);
+    // One Swap: within the window again, the fast path; then a resource freed (a texture the game releases), after
+    // which the game thread's history no longer holds.
+    call("D3DDevice_Swap", {0}, true);
+    call("D3DVertexBuffer_Lock", {xmem::guest(vb), 0, 0, xmem::guest(slot), 0}, true);
+    log->publish();
+    CHECK(log->published().fast_locks == 1);
+    D3DTexture* texture = nullptr;
+    REQUIRE(D3DDevice_CreateTexture(4, 4, 1, 0, 0x06, 0, out(texture)) == kS_OK);
+    D3DVertexBuffer* other = nullptr;
+    REQUIRE(D3DDevice_CreateVertexBuffer(64, 0, 0x42, 0, out(other)) == kS_OK);
+    call("D3DResource_Release", {xmem::guest(other)}, true);   // the last reference: destroyed, its memory freed
+    const uint64_t freed = published_drains(log);
+    call("D3DVertexBuffer_Lock", {xmem::guest(vb), 0, 0, xmem::guest(slot), 0}, true);
+    CHECK(published_drains(log) > freed);
+    CHECK(log->published().fast_locks == 1);
+    front_drain();
+    CHECK(log->fast_lock_faults() == 0);
+}

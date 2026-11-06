@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include "shadows.h"
 #include "state.h"
@@ -47,6 +48,7 @@ struct FrontCounts {
     uint64_t drains = 0, drain_ns = 0;       // drains, and the game thread's time in them
     uint64_t room_waits = 0, room_ns = 0;    // waits for room in the log
     uint64_t mirror_mismatches = 0;          // drains after which the mirror was not the front's bindings
+    uint64_t fast_locks = 0, fast_lock_ns = 0;   // Locks without a drain, and the time they waited for their draws
 };
 
 class FrontLog {
@@ -86,6 +88,29 @@ public:
     // Waits until the front has run every record logged so far (thread), or runs them here (deferred).
     void drain();
     void count_game_row() { ++counts_.game_rows; }
+
+    // ---- D3DVertexBuffer_Lock without a drain ----
+    // A Lock is a sync row because the game writes the buffer next: the front must first have read it for every draw
+    // logged before (it reads stream 0 where it lies, EffectStreamDraw), and the front's plan for the write (a freeze of
+    // runs named in place, a wait for the GPU, resident_buffers.h) must run before the game writes. s94 put the Lock's
+    // drains at 0.54 ms a frame of the game thread, three quarters of all drains. The plan is empty when the same buffer
+    // was locked in this front frame or the one before (no draw since may name it in place: ResidentBuffers::may_name)
+    // and no buffer memory was freed since (a new buffer at the same address starts with no history). Then the Lock
+    // waits only until the front has run the last draw logged from the buffer, and the front's bookkeeping goes into the
+    // log as a record.
+    // After a logged draw from stream 0's buffer whose memory starts at `data`: the log position the front must reach.
+    void note_stream_read(uint32_t data);
+    // True when a Lock of the buffer at `data` may take the fast path; it has then waited for (thread) or run (deferred)
+    // the draws logged from it. False: the Lock runs as a sync row.
+    bool vertex_lock_without_drain(uint32_t data);
+    // After every Lock of the buffer at `data`, either path: the game thread's history of it.
+    void note_vertex_lock(uint32_t data);
+    // The fast path's bookkeeping record: the front runs prepare_buffer_write for `data` in order.
+    void append_lock_record(uint32_t data);
+    // Must stay 0: fast-path Locks whose bookkeeping found a plan (a freeze or an earlier named frame) the game thread
+    // did not wait for. Any thread.
+    uint64_t fast_lock_faults() const { return fast_lock_faults_.load(std::memory_order_relaxed); }
+    void count_fast_lock_fault() { fast_lock_faults_.fetch_add(1, std::memory_order_relaxed); }
     // Must stay 0 (spec M26-D4): records the front ran while front_replaying() was false, where it would make the
     // game's guest writes a second time.
     uint64_t unreplaying_runs() const { return unreplaying_runs_.load(std::memory_order_relaxed); }
@@ -116,6 +141,9 @@ private:
     void publish_records(bool force);
     // Runs the records from the front's position up to `end` (on the thread that runs the front).
     void run_records(uint64_t end);
+    // The game thread: the front has run every record before `end` once this returns (thread mode waits, deferred mode
+    // runs them here, as drain does for the whole log).
+    void wait_for_front(uint64_t end);
     // The front thread's loop.
     static int thread_main(void* self);
     static void post(void* sem);
@@ -138,6 +166,23 @@ private:
     std::atomic<uint64_t> published_[sizeof(FrontCounts) / sizeof(uint64_t)] = {};
     std::atomic<uint64_t> records_run_{0};
     std::atomic<uint64_t> unreplaying_runs_{0};
+    std::atomic<uint64_t> fast_lock_faults_{0};
+    // The fast Lock's state, the game thread's. The read positions are a direct-mapped table: a buffer whose slot
+    // another took passes its position to evicted_end_, which every fast Lock then waits for too (never too little).
+    struct ReadSlot {
+        uint32_t data = 0;
+        uint64_t end = 0;
+    };
+    static constexpr uint32_t kReadSlots = 512;
+    ReadSlot read_slots_[kReadSlots];
+    uint64_t evicted_end_ = 0;
+    struct LockMark {
+        uint64_t frame = 0;   // the front frame (frames_presented) at the Lock
+        uint64_t frees = 0;   // ResidentBuffers::frees then
+    };
+    std::unordered_map<uint32_t, LockMark> locks_;
+    uint64_t front_frame_ = 0;   // frames_presented and frees as of the last sync (the front was idle)
+    uint64_t front_frees_ = 0;
     // Thread mode.
     xplat_semaphore* game_sem_ = nullptr;
     xplat_semaphore* front_sem_ = nullptr;

@@ -77,6 +77,9 @@ public:
     size_t record_count() const { return entries_.size(); }
 
     ResidentCounts counts;
+    // Writes that freed a buffer's memory (prepare_buffer_write with `freed`), enabled or not: a Lock's fast path holds
+    // only while none happened since the game thread's last look (spec M26, front_log.h vertex_lock_without_drain).
+    uint64_t frees = 0;
     // Copies `counts` where other threads read them (published): at every Swap. The front's thread only.
     void publish();
     // The counts as of the last publish. Any thread; each field is its own relaxed atomic.
@@ -125,6 +128,8 @@ bool resident_vertices_enabled();
 
 // Runs before_write's plan on the device: the freeze packet, the drain and the frame queue's wait, and tells rhi that
 // resident bytes are about to change (rhi::note_resident_write). The front's thread only.
-void prepare_buffer_write(Device& d, uint32_t data, bool freed);
+// True when the write had a plan (a freeze, or an earlier frame that named the buffer): a Lock through the front log's fast
+// path must never have one (spec M26).
+bool prepare_buffer_write(Device& d, uint32_t data, bool freed);
 
 }  // namespace xd3d8::detail

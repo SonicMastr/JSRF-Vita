@@ -11,6 +11,7 @@
 
 #include "device.h"
 #include "formats.h"
+#include "front_log.h"
 #include "guest_ptr.h"
 #include "surfaces.h"
 #include "texture_cache.h"
@@ -342,6 +343,20 @@ HRESULT XBOXAPI D3DVertexBuffer_Lock(GuestPtr<D3DVertexBuffer> pVB, UINT OffsetT
     *ppbData = pVB->Data + OffsetToLock;   // a guest address; (Data | 0x80000000) + offset in the original
     return kS_OK;
 }
+
+namespace detail {
+
+// The game thread's part of a Lock without a drain (front_rows.h LockEntry, after vertex_lock_without_drain): the front's
+// bookkeeping goes into the log, and the pointer the sync Lock returns.
+HRESULT XBOXAPI vertex_buffer_lock_logged(GuestPtr<D3DVertexBuffer> pVB, UINT OffsetToLock, UINT, GuestSlot ppbData, DWORD) {
+    FrontLog* log = active_front_log();
+    log->append_lock_record(pVB->Data);
+    log->note_vertex_lock(pVB->Data);
+    *ppbData = pVB->Data + OffsetToLock;   // as D3DVertexBuffer_Lock returns it
+    return kS_OK;
+}
+
+}  // namespace detail
 
 HRESULT XBOXAPI D3DSurface_GetDesc(GuestPtr<D3DSurface> pSurface, GuestPtr<D3DSURFACE_DESC> pDesc) {
     detail::check_front_entry();

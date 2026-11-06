@@ -353,7 +353,8 @@ TEST_CASE("d3d front: jsrf-native with --d3d-front deferred and thread leaves th
         const size_t line = run->log_text.rfind("d3d front: ");
         REQUIRE_MESSAGE(line != std::string::npos, "no d3d front line in ", run->log.string());
         const std::string text = run->log_text.substr(line, run->log_text.find('\n', line) - line);
-        for (const char* check : {" (0 outside a replay)", "mirror mismatches 0,", "stores off the game thread 0;"}) {
+        for (const char* check : {" (0 outside a replay)", "mirror mismatches 0,", "fast-lock faults 0,",
+                                  "stores off the game thread 0;"}) {
             CHECK_MESSAGE(text.find(check) != std::string::npos, "the d3d front line lacks '", check, "': ", text);
             ok = ok && text.find(check) != std::string::npos;
         }

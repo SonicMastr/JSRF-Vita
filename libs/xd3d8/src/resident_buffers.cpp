@@ -108,10 +108,11 @@ std::string format_resident_line(const Device& d) {
     return line;
 }
 
-void prepare_buffer_write(Device& d, uint32_t data, bool freed) {
+bool prepare_buffer_write(Device& d, uint32_t data, bool freed) {
     ResidentBuffers& buffers = d.resident_buffers;
+    if (freed) ++buffers.frees;
     const ResidentBuffers::WritePlan plan = buffers.before_write(data, d.frames_presented, freed);
-    if (!plan.named()) return;
+    if (!plan.named()) return false;
     if (plan.freeze) {
         // Staged (deferred and thread mode) or run (inline) before this returns, so the copy holds the bytes as the
         // draws earlier in this frame named them.
@@ -130,7 +131,7 @@ void prepare_buffer_write(Device& d, uint32_t data, bool freed) {
         if (plan.earlier_frame + 2 <= frame && frames_recycled_through(plan.earlier_frame + 1)) {
             ++buffers.counts.lock_skips;
             rhi::note_resident_write();
-            return;
+            return true;
         }
         // Otherwise every packet sent so far runs (the freeze among them), so every earlier frame has been pushed; then
         // every pushed frame is recycled, which the frame queue does only once the GPU is done with it (M17-D5a).
@@ -142,6 +143,7 @@ void prepare_buffer_write(Device& d, uint32_t data, bool freed) {
     }
     // A renderer that keeps what it learnt from resident bytes starts again (the gxm bounds scans).
     rhi::note_resident_write();
+    return true;
 }
 
 }  // namespace xd3d8::detail
