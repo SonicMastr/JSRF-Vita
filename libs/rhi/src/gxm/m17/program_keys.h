@@ -110,6 +110,10 @@ public:
     DrawKeys derive(const FrameList& frame, const DrawCall& draw, bool compat) const;
     // derive()'s keys, interned in table(): table().keys(derive_ids(...)) equals derive(...) for every draw.
     DrawKeyIds derive_ids(const FrameList& frame, const DrawCall& draw, bool compat);
+    // Spec M27-D2 (--gxm-native-vertex-math): a draw the bounded lowering qualifies for keys Lowering::Native instead of
+    // Lowering::Bounded (its fallback stays the strict program). Off by default.
+    void set_native_vertex_math(bool on) { native_vertex_math_ = on; }
+    bool native_vertex_math() const { return native_vertex_math_; }
     const KeyTable& table() const { return table_; }
     KeyTable& table() { return table_; }
     // Lets go of the remembered programs nothing else holds any more (the game deleted the shader and no queued frame
@@ -171,7 +175,7 @@ private:
     // 18-19 NV2A programs a route (spikes note "Census, full model"), the XBE has 124.
     struct ProgramMemo {
         std::shared_ptr<const VertexProgramSnapshot> snapshot;
-        KeyId keys[2][2][2] = {};   // [Lowering][points][gles2_arithmetic], 0 until first asked
+        KeyId keys[3][2][2] = {};   // [Lowering: strict, bounded, native][points][gles2_arithmetic], 0 until first asked
         int unit_w = -1;         // unwritten_texture_w of the program, -1 until first asked
         uint64_t last_use = 0;
     };
@@ -194,6 +198,9 @@ private:
 
     AddressMap<TextureId, Texture> textures_;   // no division per lookup on the Cortex-A9 (rhi/address_map.h)
     KeyTable table_;
+    bool native_vertex_math_ = false;   // set_native_vertex_math
+    // The lowering a bounded-qualified NV2A draw keys: Native under --gxm-native-vertex-math, Bounded otherwise.
+    Lowering bounded_lowering() const { return native_vertex_math_ ? Lowering::Native : Lowering::Bounded; }
     std::array<ProgramMemo, kProgramMemoEntries> programs_;
     std::array<const VertexProgramSnapshot*, kProgramMemoEntries> program_addresses_{};   // programs_[i].snapshot.get()
     size_t last_program_ = 0;

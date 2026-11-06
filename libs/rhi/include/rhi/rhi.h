@@ -417,6 +417,9 @@ struct GpuOptions {
     // Spec M22-D1 (--gxm-validate): the gxm renderer runs validate() on every frame. Off by default: it cost 1.1 ms a frame of
     // the render thread, and the frames the recorder makes pass it.
     bool gxm_validate = false;
+    // Spec M27-D2 (--gxm-native-vertex-math): an NV2A draw the bounded lowering qualifies for draws with the native-
+    // arithmetic program (xshader::VertexArithmetic::Native: the USSE's products and dots, last bits not the NV2A's).
+    bool gxm_native_vertex_math = false;
     // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
     // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
     std::function<uint64_t()> frame_queued_for_ns;

@@ -9,8 +9,9 @@ std::string hex_text(const char* kind, const std::vector<uint8_t>& bytes) {
     return std::string(kind) + ' ' + key_hex(bytes);
 }
 
+// A bounded or native (spec M27-D2) NV2A key: one with a strict fallback.
 bool is_bounded(const VertexProgramKey& key) {
-    return key.family == Family::Nv2aVertex && key.lowering == Lowering::Bounded;
+    return key.family == Family::Nv2aVertex && key.lowering != Lowering::Strict;
 }
 
 }  // namespace

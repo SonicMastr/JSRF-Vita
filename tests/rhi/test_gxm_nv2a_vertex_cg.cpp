@@ -343,6 +343,48 @@ TEST_CASE("NV2A Cg: the strict program holds no bounded product and the bounded 
     CHECK(declared_slots(strict) == declared_slots(bounded));
 }
 
+// Spec M27-D2: the native lowering. Same bound tracking and helper choices as the bounded one, but a product of finite
+// factors is a plain multiply (no zero select), a DP3, DP4 or DPH whose products are all finite is the USSE's dot, and a
+// relative read indexes the buffer with a0 clamped once at its ARL.
+TEST_CASE("NV2A Cg: the native program multiplies plainly and sums a finite dot product with dot()") {
+    const auto shader = snapshot_of(xt::vs144_like_program());
+    const std::string bounded = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
+    const std::string native = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Native, false);
+    REQUIRE_FALSE(native.empty());
+    CHECK(contains(bounded, "return product == 0.0 ? 0.0 : product;"));
+    CHECK_FALSE(contains(native, "product == 0.0"));
+    CHECK(contains(native, "float nv_mulf(float left, float right) {\n    return left * right;\n}"));
+    CHECK(contains(native, "float4 nv_mulf4(float4 left, float4 right) {\n    return left * right;\n}"));
+    CHECK(contains(native, "float nv_dot = dot(nv_a, nv_b);\n"));
+    CHECK_FALSE(contains(native, "nv_dot = nv_dot + "));
+    CHECK(contains(bounded, "nv_dot = nv_dot + "));
+    // The same bindings, so the uniform planner's bounded block serves it.
+    CHECK(declared_slots(native) == declared_slots(bounded));
+}
+
+TEST_CASE("NV2A Cg: a native relative-addressed program clamps a0 once, at its ARL, to the rows it reads") {
+    const auto shader = snapshot_of(relative_words(), true);
+    const std::string native = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Native, false);
+    REQUIRE_FALSE(native.empty());
+    // The one relative read is register 96, row 97 of the padded buffer: a0 is held to [-97, 96], so 97 + a0 stays
+    // in [0, 193], and every a0 for which the read lands on a register is unchanged.
+    CHECK(contains(native, "#pragma memory_buffer BUFFER[0]\nuniform float4 nv_constants[194] : BUFFER[0];\n"));
+    CHECK(contains(native, "int nv_a0i = 0;\n"));
+    CHECK(contains(native, "nv_a0i = int(clamp(nv_a0f, -97.0, 96.0));\n"));
+    CHECK(contains(native, "nv_constants[nv_a0i + 97]"));
+    CHECK_FALSE(contains(native, "nv_constant_bounded"));
+}
+
+TEST_CASE("NV2A Cg: the GLSL dialect has no native lowering") {
+    const auto shader = snapshot_of(xt::vs144_like_program());
+    xshader::VertexGlsl glsl;
+    xshader::VertexGlslLimits limits;
+    limits.arithmetic = xshader::VertexArithmetic::Native;
+    std::string reason;
+    CHECK_FALSE(xshader::build_glsl_vertex(shader->program(), limits, glsl, reason));
+    CHECK(reason == "native vertex arithmetic is Cg only (spec M27-D2)");
+}
+
 // ---- psp2cgc compile checks (skipped, with a message, without JSRF_PSP2CGC) ----
 
 namespace {
@@ -378,11 +420,14 @@ TEST_CASE("NV2A Cg: psp2cgc compiles the fixture programs in both lowerings") {
         const std::string label = "fixture " + std::to_string(index);
         const std::string strict = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Strict, false);
         const std::string bounded = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, false);
+        const std::string native = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Native, false);
         REQUIRE_MESSAGE(!strict.empty(), label);
         REQUIRE_MESSAGE(!bounded.empty(), label);
+        REQUIRE_MESSAGE(!native.empty(), label);
         compile_all((label + " strict -O3 -nofastmath").c_str(), strict, kStrictOptionsO3);
         compile_all((label + " strict M16 options").c_str(), strict, kStrictOptionsM16);
         compile_all((label + " bounded -O3 -nofastmath").c_str(), bounded, kBoundedOptions);
+        compile_all((label + " native -O3 -nofastmath").c_str(), native, kBoundedOptions);
         ++index;
     }
     CHECK(index > 20);
@@ -399,11 +444,13 @@ TEST_CASE("NV2A Cg: psp2cgc compiles a relative-addressed program and a point va
         for (const auto& shader : {relative, statics}) {
             const std::string strict = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Strict, points);
             const std::string bounded = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Bounded, points);
+            const std::string native = build_nv2a_vertex_cg(*shader, xshader::VertexArithmetic::Native, points);
             const char* kind = shader == relative ? (points ? "relative points" : "relative")
                                                   : (points ? "static points" : "static");
             compile_all((std::string(kind) + " strict -O3 -nofastmath").c_str(), strict, kStrictOptionsO3);
             compile_all((std::string(kind) + " strict M16 options").c_str(), strict, kStrictOptionsM16);
             compile_all((std::string(kind) + " bounded -O3 -nofastmath").c_str(), bounded, kBoundedOptions);
+            compile_all((std::string(kind) + " native -O3 -nofastmath").c_str(), native, kBoundedOptions);
         }
     }
 }
@@ -535,13 +582,14 @@ TEST_CASE("NV2A Cg: the strict programs are byte-identical to the pre-bounded-ta
     for (const auto& row : pinned) CHECK_MESSAGE(seen.count(row.first) == 1, "pinned digest without a program: " << row.first);
 }
 
-TEST_CASE("NV2A Cg: the bounded programs hold no branching statement") {
+TEST_CASE("NV2A Cg: the bounded and native programs hold no branching statement") {
     // The source-level half of the branch-free rule (the compiled half is the psp2shaderperf test below, which needs
-    // the SDK): no if, else, loop or switch in any bounded program, helpers and wrapper included.
+    // the SDK): no if, else, loop or switch in any bounded or native program, helpers and wrapper included.
     const std::regex control(R"(\b(if|else|for|while|do|switch)\b)");
     for (const FixtureProgram& program : fixture_programs()) {
-        for (bool points : {false, true}) {
-            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, xshader::VertexArithmetic::Bounded, points);
+        for (bool points : {false, true})
+        for (const auto arithmetic : {xshader::VertexArithmetic::Bounded, xshader::VertexArithmetic::Native}) {
+            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, arithmetic, points);
             REQUIRE_FALSE(cg.empty());
             std::smatch found;
             CHECK_MESSAGE(!std::regex_search(cg, found, control),
@@ -550,17 +598,19 @@ TEST_CASE("NV2A Cg: the bounded programs hold no branching statement") {
     }
 }
 
-TEST_CASE("NV2A Cg: psp2shaderperf finds no branch and parallel mode in the bounded fixture programs") {
+TEST_CASE("NV2A Cg: psp2shaderperf finds no branch and parallel mode in the bounded and native fixture programs") {
     if (test_support::psp2cgc_path().empty()) {
         MESSAGE("JSRF_PSP2CGC is not set: psp2shaderperf branch checks skipped");
         return;
     }
-    double total_cycles = 0.0;
+    double total_cycles = 0.0, native_cycles = 0.0;
     size_t analysed = 0;
     for (const FixtureProgram& program : fixture_programs()) {
-        for (bool points : {false, true}) {
-            const std::string label = program.label + (points ? " points" : "");
-            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, xshader::VertexArithmetic::Bounded, points);
+        for (bool points : {false, true})
+        for (const auto arithmetic : {xshader::VertexArithmetic::Bounded, xshader::VertexArithmetic::Native}) {
+            const bool native = arithmetic == xshader::VertexArithmetic::Native;
+            const std::string label = program.label + (points ? " points" : "") + (native ? " native" : " bounded");
+            const std::string cg = build_nv2a_vertex_cg(*program.snapshot, arithmetic, points);
             REQUIRE_FALSE(cg.empty());
             const auto compiled = test_support::compile_cg(cg, "sce_vp_psp2", kBoundedOptions, true);
             INFO(label << "\n" << compiled.output << "\n" << compiled.perf << "\n" << cg);
@@ -574,25 +624,29 @@ TEST_CASE("NV2A Cg: psp2shaderperf finds no branch and parallel mode in the boun
             CHECK_MESSAGE(perf.branches == 0, label << ": " << perf.branches << " br instruction(s)");
             CHECK_MESSAGE(perf.mode == "parallel", label << ": " << perf.mode << " mode");
             MESSAGE(label << ": " << perf.cycles << " cycles, " << perf.mode << " mode, " << perf.branches << " br");
-            total_cycles += perf.cycles;
+            (native ? native_cycles : total_cycles) += perf.cycles;
             ++analysed;
         }
     }
-    MESSAGE(analysed << " bounded fixture programs, " << total_cycles << " cycles in all");
+    MESSAGE(analysed << " fixture programs, bounded " << total_cycles << " cycles in all, native " << native_cycles);
+    // The point of the native lowering (spec M27-D2): fewer cycles than the bounded one over the same programs.
+    CHECK(native_cycles < total_cycles);
 }
 
-TEST_CASE("NV2A Cg: no NaN test compares a float with itself, in either lowering") {
+TEST_CASE("NV2A Cg: no NaN test compares a float with itself, in any lowering") {
     // The SGX takes an infinity for a NaN in `x != x` and `x == x` (an infinity minus itself is a NaN; the GXM device
     // fixtures, apps/gxm_smoke nv2a_vertex_checks.cpp), so every NaN test of the native Cg is nv_isnan, an integer
     // compare of the bits (glsl_vertex.cpp kCgNanTest). The GLSL keeps `x != x` (test_glsl_digests.cpp pins it).
     const std::regex self_compare(R"(([A-Za-z_][A-Za-z0-9_.]*) *(!=|==) *\1\b)");
     for (const FixtureProgram& program : fixture_programs()) {
-        for (const auto arithmetic : {xshader::VertexArithmetic::Strict, xshader::VertexArithmetic::Bounded}) {
+        for (const auto arithmetic : {xshader::VertexArithmetic::Strict, xshader::VertexArithmetic::Bounded,
+                                      xshader::VertexArithmetic::Native}) {
             for (bool points : {false, true}) {
                 const std::string cg = build_nv2a_vertex_cg(*program.snapshot, arithmetic, points);
                 REQUIRE_FALSE(cg.empty());
                 const std::string label = program.label + (points ? " points" : "") +
-                                          (arithmetic == xshader::VertexArithmetic::Bounded ? " bounded" : " strict");
+                                          (arithmetic == xshader::VertexArithmetic::Bounded ? " bounded" :
+                                           arithmetic == xshader::VertexArithmetic::Native ? " native" : " strict");
                 std::smatch found;
                 CHECK_MESSAGE(!std::regex_search(cg, found, self_compare), label << ": '" << found.str() << "'");
                 if (cg.find("nv_isnan(") != std::string::npos)

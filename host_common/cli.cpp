@@ -691,7 +691,8 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
                                 name == "--gxm-drop-depth-store"  ? &o.gxm_drop_depth_store :
                                 name == "--gxm-alpha-one-targets" ? &o.gxm_alpha_one_targets :
                                 name == "--gxm-resident-mirror"   ? &o.gxm_resident_mirror :
-                                name == "--gxm-validate"          ? &o.gxm_validate : nullptr;
+                                name == "--gxm-validate"          ? &o.gxm_validate :
+                                name == "--gxm-native-vertex-math" ? &o.gxm_native_vertex_math : nullptr;
             if (lever) {
                 if (!parse_on_off(a, name, *lever)) {
                     err = std::string(name) + " needs =on or =off";

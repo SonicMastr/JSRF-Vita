@@ -187,6 +187,40 @@ TEST_CASE("GXM program keys: a bounded draw also yields the strict fallback key"
     CHECK(points.strict_fallback->points);
 }
 
+// Spec M27-D2: with --gxm-native-vertex-math on, a draw the bounded lowering qualifies for keys the native program
+// instead, whose fallback is still the strict program; a draw that did not qualify keys the strict program as before.
+TEST_CASE("GXM program keys: native vertex math keys the native program for a bounded draw only") {
+    const auto words = program_words(false);
+    auto both = snapshot(words, true);
+    FrameList frame;
+    KeyDeriver deriver;
+    CHECK_FALSE(deriver.native_vertex_math());
+    deriver.set_native_vertex_math(true);
+    CHECK(deriver.native_vertex_math());
+    DrawCall bounded = nv2a_combiner_draw(draw_data(both, true));
+    const DrawKeys keys = deriver.derive(frame, bounded, false);
+    CHECK(keys.vertex.lowering == Lowering::Native);
+    CHECK(keys.vertex.xvs == words);
+    REQUIRE(keys.strict_fallback.has_value());
+    CHECK(keys.strict_fallback->lowering == Lowering::Strict);
+    const DrawKeyIds ids = deriver.derive_ids(frame, bounded, false);
+    CHECK(deriver.table().vertex(ids.vertex) == keys.vertex);
+    REQUIRE(ids.strict_fallback != 0);
+    CHECK(deriver.table().vertex(ids.strict_fallback) == *keys.strict_fallback);
+    // The compat twins are native too: the switch changes the arithmetic, compat only the compile.
+    const DrawKeys twins = deriver.derive(frame, bounded, true);
+    CHECK(twins.vertex.lowering == Lowering::Native);
+    CHECK(twins.vertex.gles2_arithmetic);
+    // Not qualified: strict, no fallback.
+    const DrawKeys strict = deriver.derive(frame, nv2a_combiner_draw(draw_data(both, false)), false);
+    CHECK(strict.vertex.lowering == Lowering::Strict);
+    CHECK_FALSE(strict.strict_fallback.has_value());
+    // Off again: the bounded program.
+    deriver.set_native_vertex_math(false);
+    CHECK(deriver.derive(frame, bounded, false).vertex.lowering == Lowering::Bounded);
+    CHECK(deriver.table().vertex(deriver.derive_ids(frame, bounded, false).vertex).lowering == Lowering::Bounded);
+}
+
 TEST_CASE("GXM program keys: a deferred draw is decided from its own arena bytes, as GLES2 decides it") {
     // VertexDrawData::create_deferred leaves the bounded/strict choice to the consumer (the FVL render-thread proof);
     // GLES2 resolves it from the draw's arena range before choosing its pair (gles2/programs.cpp). The GXM keys must

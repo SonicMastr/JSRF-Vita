@@ -228,6 +228,7 @@ public:
         target_view_ = std::make_unique<TargetView>(*targets_, device_);
         DrawEmitterConfig emitter_config;
         emitter_config.compat = options_.gxm_gles2_compat;
+        deriver_.set_native_vertex_math(options_.gxm_native_vertex_math);   // spec M27-D2
         emitter_ = std::make_unique<DrawEmitter>(device_, *cache_, *arena_, stats_, emitter_config,
                                                  [this](const std::string& line) { log(line); });
         emitter_->set_color_targets(target_view_.get());

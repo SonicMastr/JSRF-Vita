@@ -144,9 +144,11 @@ Emitted emit_key(const Bytes& bytes) {
         } else {
             std::string reason;
             const auto snapshot = snapshot_of(key.xvs);
-            out.source = build_nv2a_vertex_cg(*snapshot,
-                key.lowering == Lowering::Bounded ? xshader::VertexArithmetic::Bounded : xshader::VertexArithmetic::Strict,
-                key.points, reason);
+            // The key's lowering is the emitter's arithmetic (Native: spec M27-D2).
+            const xshader::VertexArithmetic arithmetic =
+                key.lowering == Lowering::Native ? xshader::VertexArithmetic::Native :
+                key.lowering == Lowering::Bounded ? xshader::VertexArithmetic::Bounded : xshader::VertexArithmetic::Strict;
+            out.source = build_nv2a_vertex_cg(*snapshot, arithmetic, key.points, reason);
             if (out.source.empty()) fail("NV2A vertex Cg: " + (reason.empty() ? std::string("empty") : reason));
         }
         if (out.source.empty()) fail("the emitter wrote nothing for this key");

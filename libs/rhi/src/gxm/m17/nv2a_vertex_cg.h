@@ -2,7 +2,7 @@
 // M17 native GXM renderer: the Cg source of an NV2A vertex program (spec M17-D9, D6; plan Task 19). Portable code.
 //
 // The program has two parts. The NV2A body, `nv2a_vertex`, is xshader::build_cg_vertex: the decoded instructions with
-// the strict or bounded arithmetic, its constants declared as a user buffer (xshader/cg_vertex.h). The wrapper added
+// the strict, bounded or native (spec M27-D2) arithmetic, its constants declared as a user buffer (xshader/cg_vertex.h). The wrapper added
 // here is `main`, which feeds the body its inputs, converts the window coordinates the body produces into clip space,
 // and writes the varyings the combiner and stage fragment programs read.
 //
@@ -12,7 +12,7 @@
 //               program does not depend on the layout and one program serves every vertex declaration.
 //   constants   static: `#pragma register_buffer BUFFER[0]`, then `uniform float4 nv_constant_<slot> : BUFFER[0]` in
 //               ascending slot order; relative: `#pragma memory_buffer BUFFER[0]`, then
-//               `uniform float4 nv_constants[192] : BUFFER[0]`, or for the bounded lowering `nv_constants[194]`, a
+//               `uniform float4 nv_constants[192] : BUFFER[0]`, or for the bounded and native lowerings `nv_constants[194]`, a
 //               zero row, the 192 registers and a zero row. The bytes are UniformPlanner::nv2a_constants.
 //   default     four float4 scalars, written by name after every sceGxmBeginScene and program change (M17-D6):
 //   uniforms    `nv_target` (width, height, depth scale of the bound target), `nv_texture_scale01` and

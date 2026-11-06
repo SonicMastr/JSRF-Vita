@@ -135,7 +135,8 @@ std::string build_nv2a_vertex_cg(const VertexProgramSnapshot& snapshot, xshader:
     if (!xshader::build_cg_vertex(snapshot.program(), limits, body, reason)) return {};
 
     std::string source = std::move(body.source);
-    if (arithmetic != xshader::VertexArithmetic::Bounded) source += kStrictTailDeclarations;
+    // The native lowering (spec M27-D2) shares the bounded one's branch-free window tail.
+    if (arithmetic == xshader::VertexArithmetic::Strict) source += kStrictTailDeclarations;
     else source += body.position_w_may_be_nan ? kBoundedTailDeclarations : kBoundedTailDeclarationsNotNaN;
     source += main_signature(body, points);
     source += main_body(body, points);

@@ -300,7 +300,8 @@ class CollectTests(BankTestCase):
         write_identity(self.ids, combiner_key(2), fvl=0)
         self.builder().collect([self.ids], xbe)
         keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
-        self.assertEqual(keys, {nv2a_key(9, lowering=1).hex(), nv2a_key(9).hex()})
+        # The bounded program's native twin joins it (spec M27-D2).
+        self.assertEqual(keys, {nv2a_key(9, lowering=1).hex(), nv2a_key(9).hex(), nv2a_key(9, lowering=2).hex()})
         self.assertEqual(len([e for e in self.manifest()['entries'] if e['family'] == 'combiner']), 1)
 
     def test_merges_folders_dedups_and_adds_synthetic_programs(self):
@@ -318,13 +319,31 @@ class CollectTests(BankTestCase):
         self.assertEqual(manifest['identity'], IDENTITY)
         self.assertEqual(manifest['compiler']['sha256'], gb.PINNED_COMPILER_SHA256)
 
-    def test_a_bounded_key_brings_its_strict_twin(self):
+    def test_a_bounded_key_brings_its_strict_and_native_twins(self):
+        # Spec M17-D11: the strict twin is the fallback; spec M27-D2: the native twin is what a run with
+        # --gxm-native-vertex-math draws for the same bounded-qualified draw.
         self.tools.identity_value['fast_vertex_lowering'] = 1
         bounded = nv2a_key(7, lowering=1, points=1)
         write_identity(self.ids, bounded, fvl=1)
         self.builder().collect([self.ids], None)
+        entries = {e['key_hex']: e for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
+        native = nv2a_key(7, lowering=2, points=1)
+        self.assertEqual(set(entries), {bounded.hex(), nv2a_key(7, lowering=0, points=1).hex(), native.hex()})
+        self.assertEqual(entries[native.hex()]['lowering'], 'native')
+        self.assertEqual(entries[native.hex()]['origins'], ['native-twin'])
+
+    def test_a_native_key_brings_its_strict_twin(self):
+        self.tools.identity_value['fast_vertex_lowering'] = 1
+        native = nv2a_key(8, lowering=2)
+        write_identity(self.ids, native, fvl=1)
+        self.builder().collect([self.ids], None)
         keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
-        self.assertEqual(keys, {bounded.hex(), nv2a_key(7, lowering=0, points=1).hex()})
+        self.assertEqual(keys, {native.hex(), nv2a_key(8).hex()})
+
+    def test_a_native_vertex_program_is_compiled_as_a_bounded_one(self):
+        entry = {'family': 'nv2a-vertex', 'lowering': 'native'}
+        self.assertEqual(gb.Builder.options_for(entry, 3), ['-O3', '-nofastmath'])
+        self.assertEqual(gb.Builder.requested_level(entry, 1), 3)
 
     def test_xbe_scan_keys_join_the_set(self):
         self.tools.xvs_scan = [nv2a_key(9), nv2a_key(9, points=1)]
@@ -376,12 +395,17 @@ class MissFileTests(BankTestCase):
         self.builder().collect([], None, [misses])
         self.assertEqual(len([e for e in self.manifest()['entries'] if e['family'] == 'stage']), 1)
 
-    def test_a_bounded_miss_brings_its_strict_twin(self):
+    def test_a_bounded_miss_brings_its_strict_and_native_twins(self):
         self.tools.identity_value['fast_vertex_lowering'] = 1
         misses = self.write_misses('vertex ' + nv2a_key(7, lowering=1).hex())
         self.builder().collect([], None, [misses])
         keys = {e['key_hex'] for e in self.manifest()['entries'] if e['family'] == 'nv2a-vertex'}
-        self.assertEqual(keys, {nv2a_key(7, lowering=1).hex(), nv2a_key(7).hex()})
+        self.assertEqual(keys, {nv2a_key(7, lowering=1).hex(), nv2a_key(7).hex(), nv2a_key(7, lowering=2).hex()})
+
+    def test_a_native_miss_is_refused_by_a_build_without_the_lowering(self):
+        misses = self.write_misses('vertex ' + nv2a_key(7, lowering=2).hex())
+        with self.assertRaisesRegex(gb.BankError, 'fast-vertex-lowering'):
+            self.builder().collect([], None, [misses])
 
     def test_a_bounded_miss_is_refused_by_a_build_without_the_lowering(self):
         misses = self.write_misses('vertex ' + nv2a_key(7, lowering=1).hex())

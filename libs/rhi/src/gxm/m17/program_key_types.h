@@ -20,7 +20,9 @@ namespace rhi::gxm::m17 {
 enum class Family : uint8_t { Nv2aVertex = 0, FixedVertex = 1, Combiner = 2, Stage = 3 };
 
 // The NV2A vertex arithmetic the program was lowered with (xshader::VertexArithmetic).
-enum class Lowering : uint8_t { Strict = 0, Bounded = 1 };
+// Native (spec M27-D2): the bounded lowering's selection with the USSE's own arithmetic (xshader VertexArithmetic::Native),
+// keyed instead of Bounded when --gxm-native-vertex-math is on.
+enum class Lowering : uint8_t { Strict = 0, Bounded = 1, Native = 2 };
 
 struct VertexProgramKey {
     Family family = Family::Nv2aVertex;     // Nv2aVertex or FixedVertex

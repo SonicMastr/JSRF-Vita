@@ -760,9 +760,10 @@ class Builder:
                      'description': description, 'profile': 'sce_vp_psp2' if key[0] < 2 else 'sce_fp_psp2'}
             if family == 'nv2a-vertex':
                 # u8 family, u8 lowering, u8 points, u8 gles2_arithmetic, u32 word count (program_keys.h, format 4).
-                if len(key) < 8 or key[1] > 1 or key[2] > 1 or key[3] > 1:
+                # Lowering 0 strict, 1 bounded, 2 native (spec M27-D2).
+                if len(key) < 8 or key[1] > 2 or key[2] > 1 or key[3] > 1:
                     raise BankError('NV2A vertex key %s is malformed' % entry_id)
-                entry['lowering'] = 'bounded' if key[1] else 'strict'
+                entry['lowering'] = ('strict', 'bounded', 'native')[key[1]]
                 entry['points'] = bool(key[2])
                 entry['gles2_arithmetic'] = bool(key[3])
             if family == 'fixed-vertex':
@@ -806,8 +807,8 @@ class Builder:
             if not miss_file.is_file():
                 raise BankError('miss file %s does not exist' % miss_file)
             for number, key in parse_miss_file(miss_file.read_text(encoding='utf-8'), miss_file.name):
-                if family_of_key(key) == 'nv2a-vertex' and len(key) > 1 and key[1] == 1 and                         not identity['fast_vertex_lowering']:
-                    raise BankError('%s:%d is a bounded NV2A key, collected with fast-vertex-lowering 1; this build '
+                if family_of_key(key) == 'nv2a-vertex' and len(key) > 1 and key[1] in (1, 2) and                         not identity['fast_vertex_lowering']:
+                    raise BankError('%s:%d is a bounded or native NV2A key, collected with fast-vertex-lowering 1; this build '
                                     '(gxm_emit_tool) has 0, and a bank must be built with the value of the build that '
                                     'uses it' % (miss_file.name, number))
                 add(key, 'misses:' + miss_file.name, 'missed on the device')
@@ -834,12 +835,19 @@ class Builder:
             if outside:
                 self.log('collect: warning: %d NV2A identity key(s) are not in the XBE scan: %s'
                          % (len(outside), ', '.join(outside[:5])))
-        # A bounded program is drawn with its strict twin when the bank lacks it (spec M17-D11): the bank holds both.
+        # A bounded-qualified draw keys the native program under --gxm-native-vertex-math (spec M27-D2), a run option, so
+        # the bank holds the native twin of every bounded program; and a bounded or native program is drawn with its
+        # strict twin when the bank lacks it (spec M17-D11): the bank holds that too.
         for entry in list(entries.values()):
             if entry['family'] == 'nv2a-vertex' and entry['lowering'] == 'bounded':
                 key = bytearray(bytes.fromhex(entry['key_hex']))
+                key[1] = 2
+                add(bytes(key), 'native-twin', 'native twin of a bounded program')
+        for entry in list(entries.values()):
+            if entry['family'] == 'nv2a-vertex' and entry['lowering'] in ('bounded', 'native'):
+                key = bytearray(bytes.fromhex(entry['key_hex']))
                 key[1] = 0
-                add(bytes(key), 'strict-twin', 'strict twin of a bounded program')
+                add(bytes(key), 'strict-twin', 'strict twin of a bounded or native program')
         for index, (name, path, profile) in enumerate(self.tools.synthetic_list()):
             entries['s-' + name] = {'id': 's-' + name, 'family': 'synthetic', 'name': name, 'index': index,
                                     'source': path, 'profile': profile, 'origins': ['repository'],
@@ -916,7 +924,8 @@ class Builder:
     # -- compile --
     @staticmethod
     def options_for(entry, level):
-        # Every NV2A vertex program, strict and bounded, is compiled with fast math off (spec M17-D9 "Compile"). psp2cgc's
+        # Every NV2A vertex program, strict, bounded and native, is compiled with fast math off (spec M17-D9 "Compile";
+        # for the native lowering, M27-D2, it measured one to six cycles cheaper than fast math on the game's programs). psp2cgc's
         # default fast math reassociates sums (a DP4's left-to-right p0+p1+p2+p3 compiled to p0+(p1+(p3+p2))), and the
         # NV2A order is part of what both lowerings reproduce (spec M16-D3a; the GLES2 path compiles every NV2A pair,
         # bounded ones included, with fast math off).

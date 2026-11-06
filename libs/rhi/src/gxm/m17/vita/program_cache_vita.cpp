@@ -241,7 +241,7 @@ const ProgramCache::VertexSlot& ProgramCache::vertex_for(KeyId vertex, KeyId inp
             slot.program = patch_vertex(program, inputs_.at(inputs), "vertex", slot.error);
             if (slot.program) {
                 ++vertex_live_;
-                slot.program->bounded_nv2a = key.family == Family::Nv2aVertex && key.lowering == Lowering::Bounded;
+                slot.program->bounded_nv2a = key.family == Family::Nv2aVertex && key.lowering != Lowering::Strict;
             }
         }
     }

@@ -203,7 +203,8 @@ std::string describe_key(const rhi::gxm::m17::VertexProgramKey& key) {
     std::string text;
     if (key.family == Family::Nv2aVertex) {
         text = "NV2A vertex program, " + std::to_string(key.xvs.size()) + " words, " +
-               (key.lowering == Lowering::Bounded ? "bounded" : "strict") + " lowering";
+               (key.lowering == Lowering::Native ? "native" : key.lowering == Lowering::Bounded ? "bounded" : "strict") +
+               " lowering";
         if (key.points) text += ", point list";
         if (key.gles2_arithmetic) text += ", GLES2 arithmetic (--gxm-gles2-compat)";
         return text;

@@ -685,7 +685,8 @@ TEST_CASE("M17-D22: --renderer gxm is a bad command line on a PC build") {
 TEST_CASE("M17-D22: every --gxm-* option needs --renderer gxm") {
     // The switches take no value, the levers take =on or =off (M17-D12 levers 1-4), --gxm-display-queue takes 3 or 4.
     const char* const flags[] = {"--gxm-strict-bank", "--gxm-gles2-compat", "--gxm-quantize-lod-bias=on",
-                                 "--gxm-half-chains=off", "--gxm-drop-depth-store=on", "--gxm-alpha-one-targets=off"};
+                                 "--gxm-half-chains=off", "--gxm-drop-depth-store=on", "--gxm-alpha-one-targets=off",
+                                 "--gxm-native-vertex-math=on"};
     for (const char* flag : flags) {
         const std::string name = std::string(flag).substr(0, std::string(flag).find('='));
         std::string err;
@@ -706,7 +707,7 @@ TEST_CASE("M17-D22: every --gxm-* option needs --renderer gxm") {
 
 TEST_CASE("M17-D22: the four levers take =on or =off and nothing else") {
     for (const char* lever : {"--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
-                              "--gxm-alpha-one-targets"}) {
+                              "--gxm-alpha-one-targets", "--gxm-native-vertex-math"}) {
         const std::string expected = std::string(lever) + " needs =on or =off";
         std::string err;
         CHECK_FALSE(parse_args({"jsrf", "--xbe", "d.xbe", lever}, err));

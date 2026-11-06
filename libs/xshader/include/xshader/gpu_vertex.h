@@ -14,7 +14,17 @@ namespace xshader {
 // may be infinite or NaN (RCP/RSQ/EXP/LOG/LIT results, intermediates whose
 // bound exceeds 2^127) keep the strict helpers. The caller selects the strict
 // program for every draw whose bindings fail the check.
-enum class VertexArithmetic : uint8_t { Strict, Bounded };
+// Native (spec M27-D2, Cg only): the bounded lowering's bound tracking and
+// helper choices, with the USSE's own arithmetic where Bounded keeps NV2A
+// bits: a product of finite factors is a plain multiply (no zero select, so
+// a zero product may be -0), a DP3, DP4 or DPH whose products are all finite
+// is dot() (the hardware's sum, not the NV2A's left-to-right one), and a
+// relative read indexes the constant buffer with a0 clamped once at its ARL
+// to the rows the program reads (so an a0 that sends some read of the program
+// outside the buffer reads a clamped row where Bounded reads a zero one).
+// Positions and colours may differ from the NV2A's in the last bits; values
+// the bounds do not prove finite keep the strict helpers, as in Bounded.
+enum class VertexArithmetic : uint8_t { Strict, Bounded, Native };
 
 // Bounded bindings are finite with |x| <= 2^24. The game's 29 captured draws
 // peak below 2^24 for constants (the D24 depth scale 16777215) and below 2^6

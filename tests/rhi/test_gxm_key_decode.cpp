@@ -63,6 +63,8 @@ TEST_CASE("GXM key decode: NV2A vertex keys round-trip") {
     check_round_trip(nv2a_key(Lowering::Strict, true, {0x80000000u, 0}));
     check_round_trip(nv2a_key(Lowering::Bounded, true, std::vector<uint32_t>(136, 0x12345678u)));
     check_round_trip(nv2a_key(Lowering::Strict, false, {}));   // no words: a draw without vertex data
+    check_round_trip(nv2a_key(Lowering::Native, false, {7, 8, 9, 10}));   // spec M27-D2
+    check_round_trip(nv2a_key(Lowering::Native, true, {11}));
     // The GLES2-arithmetic twin of --gxm-gles2-compat (M17-D1).
     VertexProgramKey twin = nv2a_key(Lowering::Bounded, true, {7, 8, 9});
     twin.gles2_arithmetic = true;
@@ -174,7 +176,7 @@ TEST_CASE("GXM key decode: bytes the encoding cannot produce are refused") {
         return bytes;
     };
     // NV2A: u8 family, u8 lowering, u8 points, u8 gles2_arithmetic, u32 word count.
-    CHECK_FALSE(decode_key(with(nv2a, 1, 2), vertex));    // lowering
+    CHECK_FALSE(decode_key(with(nv2a, 1, 3), vertex));    // lowering: Strict 0, Bounded 1, Native 2 (spec M27-D2)
     CHECK_FALSE(decode_key(with(nv2a, 2, 2), vertex));    // points
     CHECK_FALSE(decode_key(with(nv2a, 3, 2), vertex));    // gles2_arithmetic
     CHECK_FALSE(decode_key(with(nv2a, 4, 4), vertex));    // a word count that does not match the bytes
@@ -195,7 +197,7 @@ TEST_CASE("GXM key decode: bytes the encoding cannot produce are refused") {
     CHECK_FALSE(decode_key(with(combiner, 0, 1), fragment));
     // The output is left alone when decoding fails.
     VertexProgramKey untouched = nv2a_key(Lowering::Bounded, true, {42});
-    CHECK_FALSE(decode_key(with(nv2a, 1, 2), untouched));
+    CHECK_FALSE(decode_key(with(nv2a, 1, 3), untouched));
     CHECK(untouched == nv2a_key(Lowering::Bounded, true, {42}));
 }
 

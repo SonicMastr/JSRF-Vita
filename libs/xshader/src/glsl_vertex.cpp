@@ -5,6 +5,7 @@
 #include "nv2a_ops.h"
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -167,9 +168,21 @@ bool add_source(const Source& source, const Instruction& ins, const VertexGpuLim
 // c[-96..95] lands on a zero row once its index is clamped to the buffer (kPaddedConstantHelper). The strict Cg, the
 // GLSL and the M16 diagnostic bank (cg_constant_buffer false) keep the 192-entry array.
 bool padded_constants(const VertexGpuLimits& limits, bool relative_constants, Dialect dialect) {
-    return dialect == Dialect::Cg && limits.cg_constant_buffer && limits.arithmetic == VertexArithmetic::Bounded &&
+    return dialect == Dialect::Cg && limits.cg_constant_buffer && limits.arithmetic != VertexArithmetic::Strict &&
            relative_constants;
 }
+
+// Spec M27-D2: the native lowering's relative reads. a0 is clamped once at each ARL to [-lowest row, 193 - highest
+// row] of the padded buffer's rows the program reads relatively, so every read `nv_constants[nv_a0i + row]` stays in
+// the buffer without a clamp of its own, and an a0 for which every read lands on a register (or a zero row) is
+// unchanged. `rows` is false when the program makes no relative read.
+struct NativeIndex {
+    bool rows = false;
+    int lowest = 0, highest = 0;
+    float clamp_low() const { return -float(lowest); }
+    float clamp_high() const { return 193.0f - float(highest); }
+    int initial() const { return std::min(std::max(0, -lowest), 193 - highest); }   // a0 starts at 0
+};
 
 std::string source_expr(const Source& source, const Instruction& ins, const VertexGpuLimits& limits,
                         bool relative_constants, Dialect dialect) {
@@ -184,7 +197,9 @@ std::string source_expr(const Source& source, const Instruction& ins, const Vert
     case RegType::Constant: {
         // A padded buffer holds register K at row K + 1 (padded_constants); the +1 is folded into the literal.
         const int row = ins.constant_index + 96 + (padded ? 1 : 0);
-        if (ins.relative && limits.arithmetic == VertexArithmetic::Bounded)
+        if (ins.relative && limits.arithmetic == VertexArithmetic::Native)
+            result = "nv_constants[nv_a0i + " + std::to_string(row) + "]";   // a0 clamped at its ARL (NativeIndex)
+        else if (ins.relative && limits.arithmetic == VertexArithmetic::Bounded)
             result = "nv_constant_bounded(nv_a0f + " + std::to_string(row) + ".0)";
         else if (ins.relative)
             result = "nv_constant_at(nv_a0 + " + std::to_string(ins.constant_index + 96) + ")";
@@ -351,7 +366,8 @@ Term sum(const Term& left, const Term& right, OperationCounts& counts) {
 // (`needed`, NV2A mask order); other nv_mac lanes keep their zero and are
 // never read. Returns each lane's bound.
 Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTracker& tracker,
-                        uint8_t needed, Dialect dialect, bool padded, OperationCounts& counts) {
+                        uint8_t needed, Dialect dialect, bool padded, const NativeIndex* native,
+                        OperationCounts& counts) {
     const auto operand = [&](const char* name, const Source& source, unsigned lane) {
         return Term{std::string(name) + "." + kComponents[lane], tracker.lane(source, lane)};
     };
@@ -378,6 +394,12 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         // row, and a0 + K + 1 rounded for |a0| >= 2^24 is still outside [1, 192]. A NaN keeps its -1000 above.
         else if (padded) code += "nv_a0f = floor(nv_a.x);\n";
         else code += "nv_a0f = clamp(floor(nv_a.x), -1000.0, 1000.0);\n";
+        if (native && native->rows) {
+            char clamp[96];
+            std::snprintf(clamp, sizeof clamp, "nv_a0i = int(clamp(nv_a0f, %.1f, %.1f));\n", native->clamp_low(),
+                          native->clamp_high());
+            code += clamp;
+        }
         return result;
     case MacOp::Dst: {
         const auto y = product(operand("nv_a", ins.a, 1), operand("nv_b", ins.b, 1), counts);
@@ -393,6 +415,10 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
         bool vector_products = dialect == Dialect::Cg;
         for (unsigned lane = 0; lane < count; ++lane)
             vector_products = vector_products && finite(tracker.lane(ins.a, lane)) && finite(tracker.lane(ins.b, lane));
+        // Native (spec M27-D2): such a dot product is the USSE's dot(). The bounds and counts below are worked out as
+        // for the scalar sums, whose text is then dropped.
+        const bool hardware_dot = native && vector_products;
+        const size_t scalar_start = code.size();
         if (vector_products) code += "float4 nv_prod = nv_mulf4(nv_a, nv_b);\n";
         const auto lane_product = [&](unsigned lane) {
             Term term = product(operand("nv_a", ins.a, lane), operand("nv_b", ins.b, lane), counts);
@@ -416,6 +442,12 @@ Bound4 emit_mac_bounded(std::string& code, const Instruction& ins, const BoundTr
             dot = sum(dot, addend, counts);
             code += "nv_dot = " + dot.text + ";\n";
             dot.text = "nv_dot";
+        }
+        if (hardware_dot) {
+            code.resize(scalar_start);
+            const char* lanes = count == 4 ? "" : ".xyz";
+            code += std::string("float nv_dot = dot(nv_a") + lanes + ", nv_b" + lanes + ")" +
+                    (ins.mac == MacOp::Dph ? " + nv_b.w" : "") + ";\n";
         }
         code += std::string("nv_mac = ") + vector_type(dialect) + "(nv_dot);\n";
         result.fill(all_finite ? finite_bound(largest + 2) : dot.bound);
@@ -487,7 +519,7 @@ Bound4 ilu_bounds(const Instruction& ins, const BoundTracker& tracker) {
 
 void emit_instruction(std::string& code, const Instruction& ins, const VertexGpuLimits& limits,
                       bool relative_constants, Dialect dialect, OperationCounts& counts,
-                      BoundTracker* tracker) {
+                      BoundTracker* tracker, const NativeIndex* native) {
     const bool mac = ins.mac != MacOp::Nop, ilu = ins.ilu != IluOp::Nop;
     append_template(code,"{\nvec4 nv_mac = vec4(0.0);\nvec4 nv_ilu = vec4(0.0);\n",dialect);
     // Facts §4 dual issue: snapshot all used sources before either destination.
@@ -503,7 +535,7 @@ void emit_instruction(std::string& code, const Instruction& ins, const VertexGpu
         if (ins.output != Output::None && !ins.output_from_ilu)
             needed |= ins.output == Output::Fog ? 8 : ins.output_mask;
         mac_bounds = emit_mac_bounded(code, ins, *tracker, needed, dialect,
-                                      padded_constants(limits, relative_constants, dialect), counts);
+                                      padded_constants(limits, relative_constants, dialect), native, counts);
     } else if (mac) {
         emit_mac(code, ins.mac, dialect, counts);
     }
@@ -597,6 +629,16 @@ constexpr const char* kBoundedHelper = R"(float nv_mulf(float left, float right)
 constexpr const char* kBoundedVectorHelper = R"(float4 nv_mulf4(float4 left, float4 right) {
     float4 product = left * right;
     return product == 0.0 ? float4(0.0) : product;
+}
+)";
+// Native programs (spec M27-D2): the same products without the zero select, so psp2cgc may fuse a product into a MAD or
+// a DOT, and a zero product keeps the sign IEEE gives it.
+constexpr const char* kNativeHelper = R"(float nv_mulf(float left, float right) {
+    return left * right;
+}
+)";
+constexpr const char* kNativeVectorHelper = R"(float4 nv_mulf4(float4 left, float4 right) {
+    return left * right;
 }
 )";
 // Bounded programs with relative constants: nv_constant_at without branches.
@@ -849,6 +891,10 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
         if (ins.final) { ended = true; break; }
     }
     if (!ended) { reason = "vertex program has no END"; return false; }
+    // Spec M27-D2: the native lowering exists only for the Cg dialect with the constant buffer (the GXM renderer's).
+    if (limits.arithmetic == VertexArithmetic::Native && (dialect != Dialect::Cg || !limits.cg_constant_buffer)) {
+        reason = "native vertex arithmetic is Cg only (spec M27-D2)"; return false;
+    }
     VertexGpuSource result;
     result.relative_constants = bindings.relative_constants;
     result.auxiliary_outputs = limits.auxiliary_outputs;
@@ -900,16 +946,22 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
             result.source += std::string("uniform ")+vector_type(dialect)+" nv_constant_" + std::to_string(slot) +
                              (constant_buffer ? " : BUFFER[0];\n" : ";\n");
     }
-    const bool bounded = limits.arithmetic == VertexArithmetic::Bounded;
+    // The bounded and native lowerings share the bound tracking (M27-D2); `native` only changes the arithmetic.
+    const bool bounded = limits.arithmetic != VertexArithmetic::Strict;
+    const bool native = limits.arithmetic == VertexArithmetic::Native;
     // Bounded native Cg is held to M17-D9's "no data-dependent branch" (kBranchFreeArithmeticHelpers). The GLSL
     // dialects and the strict Cg keep their helpers, byte for byte.
     const bool branch_free = bounded && dialect == Dialect::Cg;
     if (dialect == Dialect::Cg) result.source += kCgNanTest;   // before every helper that tests for NaN
     append_template(result.source,branch_free ? kBranchFreeArithmeticHelpers : kArithmeticHelpers,dialect);
     result.arithmetic = limits.arithmetic;
-    if (bounded) append_template(result.source,kBoundedHelper,dialect);
-    if (branch_free) result.source += kBoundedVectorHelper;
-    if (padded_constants(limits, result.relative_constants, dialect)) result.source += kPaddedConstantHelper;
+    if (native) result.source += kNativeHelper;
+    else if (bounded) append_template(result.source,kBoundedHelper,dialect);
+    if (native) result.source += kNativeVectorHelper;
+    else if (branch_free) result.source += kBoundedVectorHelper;
+    // A native program indexes the buffer directly (NativeIndex), so it has no read helper.
+    if (native) {}
+    else if (padded_constants(limits, result.relative_constants, dialect)) result.source += kPaddedConstantHelper;
     else if (bounded && result.relative_constants) append_template(result.source,kBoundedConstantHelper,dialect);
     if (used_ilu[unsigned(IluOp::Exp)]) append_template(result.source,branch_free ? kBranchFreeExpHelper : kExpHelper,dialect);
     if (used_ilu[unsigned(IluOp::Log)]) append_template(result.source,branch_free ? kBranchFreeLogHelper : kLogHelper,dialect);
@@ -918,13 +970,32 @@ bool build_gpu_vertex(const Program& program, const VertexGpuLimits& limits, Ver
     // Bounded programs keep a0.x as an integer-valued float (|a0| <= 1000 is
     // exact), avoiding int arithmetic and conversions per relative read.
     if (bounded) result.source += "float nv_a0f = 0.0;\n";
+    // The native lowering's relative rows (NativeIndex): the padded rows of every constant a relative instruction
+    // reads, by the same sources emit_instruction reads.
+    NativeIndex native_index;
+    if (native) {
+        for (size_t i = 0; i < count; ++i) {
+            const Instruction& ins = program.code[i];
+            if (!ins.relative) continue;
+            const bool reads = (ins.mac != MacOp::Nop && ins.a.type == RegType::Constant) ||
+                               (detail::mac_reads_b(ins.mac) && ins.b.type == RegType::Constant) ||
+                               ((detail::mac_reads_c(ins.mac) || ins.ilu != IluOp::Nop) &&
+                                ins.c.type == RegType::Constant);
+            if (!reads) continue;
+            const int row = ins.constant_index + 96 + 1;
+            native_index.lowest = native_index.rows ? std::min(native_index.lowest, row) : row;
+            native_index.highest = native_index.rows ? std::max(native_index.highest, row) : row;
+            native_index.rows = true;
+        }
+        if (native_index.rows) result.source += "int nv_a0i = " + std::to_string(native_index.initial()) + ";\n";
+    }
     for (unsigned i = 0; i < 12; ++i)
         result.source += std::string(vector_type(dialect))+" " + reg_name(i) + " = "+vector_type(dialect)+"(0.0);\n";
     OperationCounts counts;
     BoundTracker tracker;
     for (size_t i = 0; i < count; ++i)
         emit_instruction(result.source, program.code[i], limits, result.relative_constants, dialect, counts,
-                         bounded ? &tracker : nullptr);
+                         bounded ? &tracker : nullptr, native ? &native_index : nullptr);
     result.bounded_operations = counts.bounded;
     result.strict_operations = counts.strict;
     // r12 is oPos (facts section 4): what the bounds say of the w the program leaves there.

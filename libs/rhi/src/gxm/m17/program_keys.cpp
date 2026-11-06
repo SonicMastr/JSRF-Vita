@@ -182,7 +182,7 @@ bool decode_nv2a(Reader& in, VertexProgramKey& key) {
     if (in.remaining() < 7) return false;   // lowering, points, gles2_arithmetic, word count
     bool ok = true;
     const uint8_t lowering = in.u8();
-    if (lowering > uint8_t(Lowering::Bounded)) return false;
+    if (lowering > uint8_t(Lowering::Native)) return false;
     key.lowering = Lowering(lowering);
     key.points = in.flag(ok);
     key.gles2_arithmetic = in.flag(ok);
@@ -376,7 +376,7 @@ VertexProgramKey KeyDeriver::vertex_key(const DrawCall& draw, bool compat) const
         if (draw.vertex_data) {
             key.xvs = draw.vertex_data->shader().microcode();
             key.lowering = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded ?
-                Lowering::Bounded : Lowering::Strict;
+                bounded_lowering() : Lowering::Strict;
         }
         // M17-D1 "vertex arithmetic": compat draws with the twin compiled as GLES2 compiles its NV2A pairs.
         key.gles2_arithmetic = compat;
@@ -437,7 +437,7 @@ DrawKeys KeyDeriver::derive(const FrameList& frame, const DrawCall& draw, bool c
     resolve_deferred(frame, draw);
     DrawKeys keys;
     keys.vertex = vertex_key(draw, compat);
-    if (keys.vertex.family == Family::Nv2aVertex && keys.vertex.lowering == Lowering::Bounded) {
+    if (keys.vertex.family == Family::Nv2aVertex && keys.vertex.lowering != Lowering::Strict) {
         keys.strict_fallback = keys.vertex;
         keys.strict_fallback->lowering = Lowering::Strict;
     }
@@ -508,7 +508,7 @@ DrawKeyIds KeyDeriver::derive_ids(const FrameList& frame, const DrawCall& draw, 
         ProgramMemo& memo = program_memo(draw.vertex_data->shader_snapshot());
         const bool points = draw.prim == Prim::PointList;
         const bool bounded = draw.vertex_data->lowering().arithmetic == xshader::VertexArithmetic::Bounded;
-        ids.vertex = nv2a_key_id(memo, bounded ? Lowering::Bounded : Lowering::Strict, points, compat);
+        ids.vertex = nv2a_key_id(memo, bounded ? bounded_lowering() : Lowering::Strict, points, compat);
         if (bounded) ids.strict_fallback = nv2a_key_id(memo, Lowering::Strict, points, compat);
         if (draw.program.combiners) {
             if (memo.unit_w < 0) memo.unit_w = gles2::unwritten_texture_w(memo.snapshot->program());
