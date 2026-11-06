@@ -419,7 +419,8 @@ struct GpuOptions {
     bool gxm_validate = false;
     // Spec M27-D2 (--gxm-native-vertex-math): an NV2A draw the bounded lowering qualifies for draws with the native-
     // arithmetic program (xshader::VertexArithmetic::Native: the USSE's products and dots, last bits not the NV2A's).
-    bool gxm_native_vertex_math = false;
+    // On by default (spec M27-D2, the user's ruling of 2026-11-06).
+    bool gxm_native_vertex_math = true;
     // The gxm backend's GPU-limit signal (spec M18-D1): how long the run's FrameQueue has held a frame the render thread
     // has not popped (FrameQueue::queued_for_ns), read at the end of each GPU wait inside execute(). Empty: never.
     std::function<uint64_t()> frame_queued_for_ns;

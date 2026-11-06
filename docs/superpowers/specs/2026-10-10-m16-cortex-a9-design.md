@@ -463,6 +463,10 @@ the specified rendering checks.
 
 ### M16-D3a: bounded NV2A vertex arithmetic (opt-in)
 
+*Amended 2026-11-06 (spec M27-D2, the user's ruling):* the GXM renderer draws a bounded-qualified NV2A draw with the
+native lowering by default (`--gxm-native-vertex-math`, the USSE's products and dot products: the bounds proof stays, the
+NV2A's last bits do not); `=off` keeps the exactness below.
+
 The strict GLSL lowering keeps every NV2A product and sum rule in helpers
 whatever the data. `xshader::VertexArithmetic::Bounded` is a second lowering
 that is exact only for draws whose bound inputs and constants are finite with

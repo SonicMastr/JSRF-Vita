@@ -121,7 +121,8 @@ struct Options {
     // recorder produces frames that pass it (the null renderer and the tests check that), and it cost the render thread 1.1 ms a frame.
     bool gxm_validate = false;
     // --gxm-native-vertex-math=on|off (spec M27-D2): bounded-qualified NV2A draws use the native-arithmetic program.
-    bool gxm_native_vertex_math = false;
+    // On by default since 2026-11-06 (the user's ruling on the device result, spec M27-D2).
+    bool gxm_native_vertex_math = true;
     // --gxm-headroom-bytes <n>: the Vita native host holds an ordinary cached block of n bytes after its guest block,
     // whatever renderer draws (M17-D3). The only --gxm-* option that does not need --renderer gxm.
     uint64_t gxm_headroom_bytes = 0;

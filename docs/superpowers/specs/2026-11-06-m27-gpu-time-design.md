@@ -74,7 +74,15 @@ s111 (2026-11-06, g1b = 3bc1da0e GPU-timing SELF, bank g1, serial + front thread
 session): GPU active 18.61 / **16.05** / 18.63 ms a frame, vertex jobs 32.35 / **22.15** / 32.35 ms summed over the cores,
 fragment jobs unchanged (37.8), submission to fragment end 18.32 / **15.73** / 18.34 ms. The frame rate is unchanged
 (27.0 fps: the game thread bounds serial mode; overlap stayed at 22.5 fps). Free-running probes cannot be compared (the
-flyover's timing drifts between runs, s112); deterministic probes decide the exactness question (s113).
+flyover's timing drifts between runs, s112). s113, deterministic probes (`--deterministic`, the same content at a
+frame): frame 1300 differs in 10 of 307,200 pixels, frame 1400 in 22, single edge pixels of NV2A-drawn objects (the bus,
+characters), max channel difference 77 and 161.
+
+*Ruling (the user, 2026-11-06):* "It should become the default, but we need to make sure overlap mode renders
+correctly without vertex desync." `--gxm-native-vertex-math` defaults to on; this amends M16-D3a for the GXM renderer:
+a bounded-qualified NV2A draw keeps its bounds proof but not the NV2A's last bits (`=off` restores them). The overlap
+check: consecutive-frame probe bursts under `--draw-thread overlap` (normal mode only, so a visual check, not a pixel
+compare), on the title's heavy scene and the Dogenzaka stage.
 
 ## M27-D3: the region certificate (alpha-tested draws that never discard)
 
