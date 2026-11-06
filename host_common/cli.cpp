@@ -1022,8 +1022,13 @@ static std::optional<Options> parse_arguments(int argc, char** argv, const std::
         err = "--d3d-front deferred needs --deterministic";
         return std::nullopt;
     }
-    if (o.d3d_front != D3dFront::Inline && o.draw_thread != DrawThread::Off) {
-        err = "--d3d-front deferred|thread cannot be combined with --draw-thread serial|overlap";
+    // Spec M26 with M19: the front thread beside the overlapped draw thread, which produces the log while a job runs (the
+    // front owner moves at each post and join). Serial gains nothing (the game thread waits for the draw), and deferred
+    // needs --deterministic, which the draw thread refuses.
+    if (o.d3d_front != D3dFront::Inline && o.draw_thread != DrawThread::Off &&
+        !(o.d3d_front == D3dFront::Thread && o.draw_thread == DrawThread::Overlap)) {
+        err = "--d3d-front thread combines with --draw-thread overlap only (serial: the game thread waits for the draw "
+              "anyway)";
         return std::nullopt;
     }
     if (o.split_updates && o.draw_thread == DrawThread::Overlap) {

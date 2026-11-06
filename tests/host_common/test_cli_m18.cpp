@@ -684,5 +684,12 @@ TEST_CASE("M26-D1: --d3d-front takes inline, deferred (deterministic only) or th
     REQUIRE(o);
     CHECK(o->d3d_front == host::D3dFront::Thread);
     CHECK_FALSE(parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "thread", "--draw-thread", "serial"}, true, err));
-    CHECK(err == "--d3d-front deferred|thread cannot be combined with --draw-thread serial|overlap");
+    CHECK(err == "--d3d-front thread combines with --draw-thread overlap only (serial: the game thread waits for the "
+                 "draw anyway)");
+    // Spec M26 with M19: the front on its own core beside the overlapped draw thread, which produces the log while a job
+    // runs (the front owner moves at each post and join).
+    o = parse({"jsrf", "--xbe", "d.xbe", "--d3d-front", "thread", "--draw-thread", "overlap"}, true, err);
+    REQUIRE(o);
+    CHECK(o->d3d_front == host::D3dFront::Thread);
+    CHECK(o->draw_thread == host::DrawThread::Overlap);
 }

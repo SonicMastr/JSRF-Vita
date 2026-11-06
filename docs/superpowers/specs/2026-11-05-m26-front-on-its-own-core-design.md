@@ -199,3 +199,21 @@ in `front_log.h` and hints the ring 256 bytes ahead for writing (`__builtin_pref
 `reserve_slow`. s99 (ABA): the logging functions 1.57 ms a frame against 1.66 and 1.77 in the base legs, the draw phase
 within the base legs' drift. The prefetch did not remove the store stalls; the record writes stay the game thread's
 largest logging cost.
+
+## With the overlapped draw thread (M19; 2026-11-06)
+
+`--d3d-front thread` now combines with `--draw-thread overlap`. Overlap already moves the D3D front's owner between the
+game thread and the draw thread at each post and join (`take_front`, `restore_front`), and the log's single producer is
+that owner (`owner_front_log`), so the draw thread produces the log while a job runs and the game thread between jobs;
+the post and join hand the producer's state over. The update's deferred calls (overlap's `install_deferred_calls`) are
+made by the draw thread as owner, and the update's own stores into the region during a job are counted as stores off the
+game thread (as many as the deferred calls). Serial draw-thread mode stays refused (the game thread waits for the draw),
+as does deferred (it needs `--deterministic`, which the draw thread refuses).
+
+Where the front runs: the draw thread has CPU2 and the recorder CPU3, so the front goes beside the game thread, four
+levels below it (the update leaves about 20 ms a frame idle). On the recorder's CPU (s102) the front and the recorder, two
+consecutive stages of every frame, ran one after the other: the title fell from 22.6 to 20.3 fps. Beside the game thread
+(s103, ABA on the title's heavy window, `--overlap-copies on --overlap-skip-draw on --overlap-tick-budget 0`, catch-up 3):
+22.7 fps over the capture against 21.8 and 21.5, steady lines 23.0-23.4 against 22.2-22.7, the draw thread 24.5 ms a frame
+against 30.0 and 30.8, about 35 ticks a second. PC (title and Dogenzaka stage, 8,495 and 28,294 jobs): mirror mismatches,
+fast-lock faults and records outside a replay 0.
