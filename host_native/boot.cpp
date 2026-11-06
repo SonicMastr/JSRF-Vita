@@ -958,14 +958,16 @@ int boot(const Options& o) {
         front.placement = placement_of(ThreadRole::Split, o.thread_layout, o.game_cpu, 0, false, o.cpu3_in_use);
         if (front.placement.vita_priority != 0) front.placement.vita_priority += 4;
         // With --draw-thread overlap the draw thread has CPU2 to itself (spec M19, the overlap layout), and the recorder
-        // CPU3: the front goes to the game thread's CPU, where the update leaves about 20 ms a frame idle (s102), four
-        // levels below the game thread so the update keeps its place. On the recorder's CPU (s102's first arm) the front
-        // and the recorder, consecutive stages of every frame, ran one after the other and the title fell to 20.3 fps.
+        // CPU3: the front goes to the game thread's CPU, where the update leaves room (s102), four levels above the game
+        // thread. The update is off the critical path under overlap, the draw thread is not, and below the game thread
+        // the front kept the draw thread's fast Locks waiting 2.85 ms a frame (s104; 0.32 above it, s105). On the
+        // recorder's CPU (s102's first arm) the front and the recorder, consecutive stages of every frame, ran one after
+        // the other and the title fell to 20.3 fps.
         if (o.draw_thread == DrawThread::Overlap) {
             const xplat_placement game = placement_of(ThreadRole::Game, o.thread_layout, o.game_cpu, 0, true,
                                                       o.cpu3_in_use);
             front.placement.vita_cpu_mask = game.vita_cpu_mask;
-            if (game.vita_priority != 0) front.placement.vita_priority = game.vita_priority + 4;
+            if (game.vita_priority != 0) front.placement.vita_priority = game.vita_priority - 4;
         }
         front.may_spin = o.thread_layout == ThreadLayout::M18;
         xd3d8::set_front_log(front);

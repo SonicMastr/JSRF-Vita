@@ -211,7 +211,8 @@ game thread (as many as the deferred calls). Serial draw-thread mode stays refus
 as does deferred (it needs `--deterministic`, which the draw thread refuses).
 
 Where the front runs: the draw thread has CPU2 and the recorder CPU3, so the front goes beside the game thread, four
-levels below it (the update leaves about 20 ms a frame idle). On the recorder's CPU (s102) the front and the recorder, two
+levels above it (s105: below it, the front was held off by the update and the draw thread's fast Locks waited 33.2 s in
+the 240 s title leg, 2.85 ms a frame; above it 3.8 s, and the title ran 22.9-23.9 fps against 22.7-23.2). On the recorder's CPU (s102) the front and the recorder, two
 consecutive stages of every frame, ran one after the other: the title fell from 22.6 to 20.3 fps. Beside the game thread
 (s103, ABA on the title's heavy window, `--overlap-copies on --overlap-skip-draw on --overlap-tick-budget 0`, catch-up 3):
 22.7 fps over the capture against 21.8 and 21.5, steady lines 23.0-23.4 against 22.2-22.7, the draw thread 24.5 ms a frame
