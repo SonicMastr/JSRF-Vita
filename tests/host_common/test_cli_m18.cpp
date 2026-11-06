@@ -477,6 +477,20 @@ TEST_CASE("M18-D4.13: --gxm-resident-mirror=off and --gxm-gpu-live come from jsr
     CHECK(err.find("--gxm-resident-mirror needs =on or =off") != std::string::npos);
 }
 
+TEST_CASE("M27-D2: --gxm-native-vertex-math=on comes from jsrf.cfg as the Vita reads it") {
+    // The device run s109 (2026-11-06) put "--gxm-native-vertex-math=on" in jsrf.cfg and the reader took it for an option
+    // with a separate value, as it had --gxm-resident-mirror (above).
+    std::string err;
+    const ConfigFile cfg("--xbe d.xbe\n--renderer gxm\n--gxm-native-vertex-math=on\n--gxm-gpu-live 1\n"
+                         "--gxm-scope-windows 1171-1441\n");
+    auto o = parse({"jsrf", "--options", cfg.path.string()}, true, err);
+    REQUIRE_MESSAGE(o, err);
+    CHECK(o->gxm_native_vertex_math);
+    const ConfigFile bare("--xbe d.xbe\n--renderer gxm\n--gxm-native-vertex-math\n");
+    CHECK_FALSE(parse({"jsrf", "--options", bare.path.string()}, true, err));
+    CHECK(err.find("--gxm-native-vertex-math needs =on or =off") != std::string::npos);
+}
+
 TEST_CASE("M19-D1: --draw-thread takes off, serial or overlap (normal mode only); anything else is refused") {
     std::string err;
     auto o = parse({"jsrf", "--xbe", "d.xbe"}, false, err);

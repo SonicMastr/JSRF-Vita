@@ -76,11 +76,12 @@ constexpr std::string_view kHybridOnlyOptions[] = {"--check-layout",  "--ab",   
                                                    "--tick-hash-log", "--tick-dump"};
 
 // The options that take =on or =off in their own token (spec M17-D22): the four gxm levers (M17-D12 levers 1-4),
-// --cache-opaque-scan (lever 5) and --gxm-resident-mirror (M18-D4.13). The value is part of the token, so none of them
-// has a separate value argument; a lever missing here is read from an option file as one that needs a value.
+// --cache-opaque-scan (lever 5), --gxm-resident-mirror (M18-D4.13), --gxm-validate (M22-D1) and
+// --gxm-native-vertex-math (M27-D2). The value is part of the token, so none of them has a separate value argument; a
+// lever missing here is read from an option file as one that needs a value.
 constexpr std::string_view kOnOffOptions[] = {"--gxm-quantize-lod-bias", "--gxm-half-chains", "--gxm-drop-depth-store",
                                               "--gxm-alpha-one-targets", "--cache-opaque-scan", "--gxm-resident-mirror",
-                                              "--gxm-validate"};
+                                              "--gxm-validate", "--gxm-native-vertex-math"};
 
 // "--gxm-half-chains=on" -> "--gxm-half-chains": the option's name, without a =value.
 std::string_view option_name(std::string_view option) { return option.substr(0, option.find('=')); }
