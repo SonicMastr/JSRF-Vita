@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "deferred_free.h"
+#include "early_visibility.h"
 #include "reverse_classes.h"
 #include "guest_calls.h"
 #include "matrix/matrix.h"
@@ -123,6 +124,7 @@ struct Overlap {
     uint64_t post_ns = 0;                  // when the open job was posted (the join counts' "since the post")
     uint64_t last_gate_release_ns = 0;     // when the game thread's last waited reverse gate let it go since the post; 0: none
     std::atomic<uint32_t> passes_started{0xFFFFFFFFu};   // spec M19-D10: the passes (flags masks, ORed) the open job's draw has begun; all set once it ends (reset at the post)
+    std::atomic<uint32_t> visibility_published{0xFFFFFFFFu};   // spec M19-D17: the classes (bit i: classes[i]) whose visibility calls the open job made early; all set once it ends
     std::atomic<bool> finished{false};     // the draw thread ran the open job to its end (set before `done` is posted)
     std::atomic<uint64_t> last_tail_ns{3000000};   // the last job's part 2 (the gate to the end), 3 ms until measured
     uint64_t model_part1_ns = 0, model_part2_ns = 0;   // JSRF_OVERLAP_SLOW: a PC model of the Vita's draw (see install_draw_overlap)
@@ -183,6 +185,7 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         }
         if (g.model_part1_ns) xplat_sleep_ns(g.model_part1_ns);   // the draw's work before the gate
         run_job(mine);
+        early_visibility_job_end();
         ++g.counts.job_runs;
         g.counts.job_run_ns += xplat_monotonic_ns() - g.job_start_ns;
         if (g.gate_reached) {
@@ -197,6 +200,7 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         g.last_finish_ns = xplat_monotonic_ns();
         g.finished.store(true, std::memory_order_release);
         g.passes_started.store(0xFFFFFFFFu, std::memory_order_release);
+        g.visibility_published.store(0xFFFFFFFFu, std::memory_order_release);
         xplat_semaphore_post(g.done);
     }
     xplat_semaphore_post(g.exited);
@@ -297,6 +301,8 @@ void viewport_override(Cpu& c) {
         g.viewport_original(c);
         return;
     }
+    // Spec M19-D17: the visibility calls of the reverse classes this pass will make, made first; their gates open here.
+    if (const uint32_t called = early_visibility_prewalk(c)) draw_visibility_published(called);
     std::atomic<uint32_t>* word = reinterpret_cast<std::atomic<uint32_t>*>(xmem::host<uint32_t>(c.ecx + g.addresses.viewport_flag_offset));
     const uint32_t sets_before = g.flag_sets.load(std::memory_order_relaxed);
     const uint32_t saved = word->exchange(g.job_flag, std::memory_order_acq_rel);
@@ -395,6 +401,7 @@ void tail_override(Cpu& c) {
     g.finished.store(false, std::memory_order_relaxed);
     g.read_done.store(false, std::memory_order_relaxed);
     g.passes_started.store(0, std::memory_order_relaxed);
+    g.visibility_published.store(0, std::memory_order_relaxed);
     for (bool& merged : g.class_merged) merged = false;
     g.open.store(true, std::memory_order_relaxed);
     ++g.counts.jobs;
@@ -826,15 +833,24 @@ void reverse_gate_wait(uint32_t method) {
     if (index == g.class_count) return;
     g.class_started[index] = true;
     if (!g.open.load(std::memory_order_relaxed)) return;
-    const uint32_t wanted = passes_after(g.classes[index].draw_pass);
+    const ReverseClass& cls = g.classes[index];
+    const uint32_t wanted = passes_after(cls.draw_pass);
+    // Spec M19-D17: a class whose visibility calls the draw made early is released by them, unless this is a late update that rewrites
+    // what the pass's rendering call reads live (G's cloth step).
+    const uint32_t early = cls.visibility.draw && !(method == cls.late_update && cls.visibility.late_waits) ? 1u << index : 0u;
+    const auto open_now = [&] {
+        return (g.passes_started.load(std::memory_order_acquire) & wanted) != 0 ||
+               (g.visibility_published.load(std::memory_order_acquire) & early) != 0;
+    };
     ++g.counts.reverse_calls;
-    if (g.passes_started.load(std::memory_order_acquire) & wanted) {
+    if (open_now()) {
+        if (early && !(g.passes_started.load(std::memory_order_acquire) & wanted)) ++g.counts.class_early[index];
         merge_reverse_class(index, true);
         return;
     }
     const uint64_t start = xplat_monotonic_ns();
     ++g.counts.reverse_waits;
-    while (!(g.passes_started.load(std::memory_order_acquire) & wanted)) {
+    while (!open_now()) {
         if (xplat_monotonic_ns() - start > 2000000000ull) {   // never a hang: a draw that waits for the game thread would otherwise deadlock
             ++g.counts.reverse_timeouts;
             break;
@@ -876,6 +892,11 @@ size_t install_reverse_gates(const ReverseClass* classes, size_t count) {
         }
     }
     return g.gate_used;
+}
+
+void draw_visibility_published(uint32_t classes) {
+    if (xmem::thread_tag() != xmem::kDrawThreadTag) return;
+    g.visibility_published.fetch_or(classes, std::memory_order_release);
 }
 
 void draw_pass_start(uint32_t pass) {

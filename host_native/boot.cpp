@@ -18,6 +18,7 @@
 #include <task_walk_install.h>
 #include <billboard_group_install.h>
 #include <draw_overlap.h>
+#include <early_visibility.h>
 #include <page_census.h>
 #include <object_snapshot.h>
 #include <pose_snapshot.h>
@@ -220,6 +221,27 @@ bool matrix_rows_selected() {
                     std::snprintf(part, sizeof part, "%s0x%X %.2f", passes.empty() ? "" : ", ", unsigned(native::kDrawPassOrder[i]),
                                   double(oc.pass_start_ns[i]) / 1e6 / double(oc.pass_starts[i]));
                     passes += part;
+                }
+                if (native::early_visibility_installed()) {
+                    // Spec M19-D17: the pre-walks, the pass's checks and every count that says the early words were not the pass's.
+                    const native::EarlyVisibilityCounts ev = native::early_visibility_counts();
+                    std::string early, arguments;
+                    for (size_t i = 0; i < native::kReverseClassCount; ++i) {
+                        char part[64];
+                        std::snprintf(part, sizeof part, "%s%s %llu", i ? ", " : "", kClassNames[i], static_cast<unsigned long long>(oc.class_early[i]));
+                        early += part;
+                        std::snprintf(part, sizeof part, "%s%s 0x%llX", i ? ", " : "", kClassNames[i], static_cast<unsigned long long>(ev.arguments[i]));
+                        arguments += part;
+                    }
+                    log::write(log::Level::Info,
+                               "draw thread: early visibility: %llu viewport passes pre-walked, %llu calls; the pass's own calls %llu checked, "
+                               "%llu differed, %llu out of order, %llu unmatched; %llu never reached; %llu later-view calls; gates let through "
+                               "early by class: %s; draw arguments by class: %s",
+                               static_cast<unsigned long long>(ev.prewalks), static_cast<unsigned long long>(ev.calls),
+                               static_cast<unsigned long long>(ev.checked), static_cast<unsigned long long>(ev.differed),
+                               static_cast<unsigned long long>(ev.out_of_order), static_cast<unsigned long long>(ev.unmatched),
+                               static_cast<unsigned long long>(ev.not_reached), static_cast<unsigned long long>(ev.later_views),
+                               early.c_str(), arguments.c_str());
                 }
                 log::write(log::Level::Info, "draw thread: reverse gate by class: %s; from the last waited gate to the post %.2f ms (%llu posts)",
                            by_class.c_str(), oc.gated_posts ? double(oc.gate_to_post_ns) / 1e6 / double(oc.gated_posts) : 0.0,
@@ -1061,6 +1083,13 @@ int boot(const Options& o) {
         for (const native::SnapshotClass& cls : native::kSnapshotClasses) classes_with_draw += cls.draw != 0;
         if (o.overlap_copies && native::object_snapshot_draw_wrappers() != classes_with_draw)
             return fail("--draw-thread overlap: a copied class's draw method has no slot to wrap (" + cert + ")");   // spec M19-D8: the animated objects' copies
+        // Spec M19-D17: the map objects' visibility calls made at each viewport pass's start, over the copies' draw wrappers (the classes'
+        // update methods then run beside the pass's rendering, which reads the copies).
+        if (o.overlap_copies) {
+            if (!native::install_early_visibility(native::kReverseClasses, native::kReverseClassCount, err))
+                return fail(err + " (" + cert + ")");
+            log::write(log::Level::Info, "draw thread: early visibility on the H, G, W and 0x290 classes' draws (spec M19-D17)");
+        }
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;
         native::page_census_activate_hooks();

@@ -9,6 +9,7 @@ target_sources(native_runtime PRIVATE runtime/draw_thread.cpp)   # spec M19: the
 target_sources(native_runtime PRIVATE runtime/scratch_lock.cpp runtime/object_snapshot.cpp runtime/pose_snapshot.cpp runtime/snapshot_gate.cpp)  # spec M19-D4: the transform scratch's join
 target_sources(native_runtime PRIVATE runtime/deferred_free.cpp) # spec M19-D4: the update's frees kept during a job
 target_sources(native_runtime PRIVATE runtime/draw_overlap.cpp)  # spec M19-D2: --draw-thread overlap
+target_sources(native_runtime PRIVATE runtime/early_visibility.cpp)   # spec M19-D17: the reverse classes' visibility calls made early
 target_sources(native_runtime PRIVATE runtime/page_census.cpp)   # spec M19-D6: --overlap-page-census (a diagnostic)
 target_sources(native_runtime PRIVATE runtime/material_record_install.cpp)
 target_sources(native_runtime PRIVATE runtime/collision_gather.cpp runtime/collision_gather_install.cpp)

@@ -129,6 +129,8 @@ struct OverlapCounts {
     uint64_t reverse_calls = 0, reverse_waits = 0, reverse_wait_ns = 0, reverse_timeouts = 0;
     // The same waits by class, in kReverseClasses' order.
     uint64_t class_waits[kReverseClassCount] = {}, class_wait_ns[kReverseClassCount] = {};
+    // Spec M19-D17: gate calls let through without a wait by the class's early visibility calls, the draw's pass not yet begun.
+    uint64_t class_early[kReverseClassCount] = {};
     // Where a job's time goes, for the gate's cost: each pass's start after the job's start (kDrawPassOrder's order), summed over the jobs
     // that began it, and the jobs' run from start to end. A class's wait ends at the start of the first pass after its own.
     uint64_t pass_starts[kDrawPassCount] = {}, pass_start_ns[kDrawPassCount] = {};
@@ -153,6 +155,10 @@ void reverse_gate_wait(uint32_t method);
 size_t install_reverse_gates(const ReverseClass* classes, size_t count);
 // The hook for task_walk_install's set_draw_pass_start_hook.
 void draw_pass_start(uint32_t pass);
+// Spec M19-D17, on the draw thread: the open job has made the visibility calls (early_visibility.h) of `classes` (bit i: the gated
+// table's class i), so their methods' gates open (a late update with VisibilityCall::late_waits still waits for the pass). The viewport
+// pass's wrapper calls it after the pre-walk. Off the draw thread: nothing.
+void draw_visibility_published(uint32_t classes);
 // Spec M19-D4: a state-only D3D call the update makes every frame (SetRenderState_FogColor from the game's fog setter
 // 0x001504A0) would join the draw each time. Instead, on the game thread while a job is open, the call's arguments are
 // kept and the call returns as its RET n would; at the join, once the front is the game thread's again, each kept call

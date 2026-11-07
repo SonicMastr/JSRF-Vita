@@ -62,6 +62,12 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     // draw 0x000C3A60, which walks the list from [this+0x44] and calls each child's virtual +0x30 and +0x38: the reads of pass 0x100):
     // the head pointer is aimed at the first child's copy.
     {0x001CDD60, 0x4C, 0x000C3860, 0x000C3970, 0x000C3A60, 0, 0, 0, false, {0x44}},
+    // Spec M19-D17: the W and 0x290 map-object classes (0x000B9E70's 0x20C- and 0x290-byte rows, 0x000BA0F9 and 0x000B9FD4), merged back
+    // like H and G. Their update methods now run beside their pass's rendering call, and each late update stores words that call reads
+    // (W's +0x4C and +0xCC, the 0x290 class's +0x190 and +0x194; reverse_classes.h). Constructor and destructor are the two functions
+    // that store the vtable (0x000AF0D2 and 0x000AF7AD; 0x000AFF1D and 0x000B01AD).
+    {0x001CD7B0, 0x20C, 0x000AF090, 0x000AF790, 0x000AFD40, 0, 0, 0, true},
+    {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
 };
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
@@ -72,12 +78,11 @@ constexpr SnapshotClass kSnapshotClasses[] = {
 // changed in no window, and the 0xD0 stage-sequence class, vtable 0x001CCE70 (constructor 0x0007B850, destructor 0x0007AF80, draw
 // 0x0007B750), whose three changed in none. The Vita's guest memory copies at about 200 MB/s (s41 to s42: 0.22 ms for 49 KB), so a class
 // whose contested words never change is not worth its bytes.
-// Not copied either: the 0x290 class (vtable 0x001CD7F8, constructor 0x000AFEE0, destructor 0x000B0190, draw 0x000B06E0) and the 0x4C class
-// with 0x1E0-byte records (vtable 0x001CD838, constructor 0x000B0A20, destructor 0x000B1130, draw 0x000B2D20; the records are
-// [this+0x44], their count [this+0x48]). The draw stores into them (the census's reverse words, which the update reads a frame
-// later) but the stored value differed between a job's post and its join in 1 of 212 windows (0x290) and 3 of 197 (records): at worst
-// the update reads the value of one frame earlier in under 2 percent of the windows, and merging the records back cost 0.24 ms a frame.
-// Both are drawn live and gated instead (reverse_classes.h): the records' class is E (spec M19-D10), the 0x290 class since M19-D16.
+// Not copied either: the 0x4C class with 0x1E0-byte records (vtable 0x001CD838, constructor 0x000B0A20, destructor 0x000B1130, draw
+// 0x000B2D20; the records are [this+0x44], their count [this+0x48]). The draw stores into them (the census's reverse words, which the
+// update reads a frame later) but the stored value differed between a job's post and its join in 3 of 197 windows, and merging the
+// records back cost 0.24 ms a frame. It is drawn live and gated instead (reverse_classes.h): the records' class is E (spec M19-D10). The
+// 0x290 class was left live and gated the same way (1 of 212 windows; M19-D16) until M19-D17 copied it (above).
 constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
 
 // Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot

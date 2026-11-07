@@ -32,30 +32,54 @@ constexpr uint32_t passes_after(uint32_t pass) {
     return mask;
 }
 
+// Spec M19-D17: the classes of 0x000B9E70's map objects draw in two calls of one sorted pass (0x000110A0's two walks): the first walk's
+// call computes only whether and how far the object is seen, with the matrix stack and 0x000B9B50 (the model's sphere through the
+// current matrix and the device's +0x9C test, which reads the frustum globals the view's camera set), and stores five words of the
+// object; the sorted walk's call renders. Those five words are all the update methods read of the draw, so the draw thread computes
+// them at the start of each view's viewport pass (early_visibility.h), before the pass's other draws, and the gate opens there.
+struct VisibilityCall {
+    uint32_t draw;          // the class's draw method (the vtable's +0xC), whose slot early_visibility.h wraps; 0: none (the gate waits for the pass)
+    uint32_t argument;      // its first walk's argument in draw_pass (the table at 0x001EB880): the call that only computes visibility
+    uint32_t size;          // the object's bytes (the _malloc of its creation), copied for the check of the draw's own call
+    uint32_t words[5];      // the words that call stores (every call of the draw stores the first, 1, when the region bit is set)
+    bool late_waits;        // the late update rewrites what the pass's rendering call reads live: it still waits for the pass
+};
+
 struct ReverseClass {
     uint32_t vtable;        // the copied class's vtable (SnapshotClass::vtable); 0: the class is drawn live, nothing to merge
     uint32_t update;        // the vtable's +4, called by the update walk
     uint32_t late_update;   // the vtable's +8, called by the late walks
     uint32_t draw_pass;     // the pass whose draw writes the words the two methods read
+    VisibilityCall visibility = {};   // spec M19-D17; none: the methods wait for a pass after draw_pass
 };
 
 constexpr ReverseClass kReverseClasses[] = {
-    {0x001CDAE0, 0x000BDBA0, 0x000BDE30, 0x100},   // H: the flags +0x98, +0x9C (spec M19-D10)
-    {0x001CD730, 0x000AE290, 0x000AE430, 0x10},    // G: +0xE0 and +0xE4 (both methods compare them), +0x184, +0x188 (spec M19-D13)
+    // H: the flags +0x98, +0x9C (spec M19-D10). The draw 0x000BDFD0: case 7 (0x000BE04D..) stores +0x98, +0x9C, +0x140, +0x144 (through
+    // 0x000B9B50's second argument) and +0x10; case 8 renders the model at +0xA0. The late update 0x000BDE30 reads the flags and the collision
+    // records at +0x160, starts effects (task creations: joins) and clears the flags: nothing the rendering reads.
+    {0x001CDAE0, 0x000BDBA0, 0x000BDE30, 0x100, {0x000BDFD0, 7, 0x1A0, {0x98, 0x9C, 0x140, 0x144, 0x10}, false}},
+    // G: +0xE0 and +0xE4 (both methods compare them), +0x184, +0x188 (spec M19-D13). The draw 0x000AE560: argument 2 stores +0xE0, +0xE4,
+    // +0x184, +0x188 and +0x10 (0x000AE58C..0x000AE651); argument 3 renders the cloth at +0xF4 (0x00015F90). The update 0x000AE290 in its
+    // running state reads the flags and adds a record to the tick's collision list (0x0022FCE8, which only the update reads). The late
+    // update 0x000AE430 steps the cloth (0x00015520 on +0xF4: its points at [+0x84], which the rendering reads live), so it keeps the gate.
+    {0x001CD730, 0x000AE290, 0x000AE430, 0x10, {0x000AE560, 2, 0x1D4, {0xE0, 0xE4, 0x184, 0x188, 0x10}, true}},
     {0x001CA678, 0x00043370, 0x000433C0, 0x8},     // X: each record's +0x1C (both methods load it); its draw runs in passes 0x4 and 0x8 (spec M19-D13)
     {0, 0x000B1290, 0x000B12D0, 0x8},              // E: records its draw writes live (spec M19-D10)
-    // W (vtable 0x001CD7B0, 0x20C bytes, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100), drawn live: its draw
+    // W (vtable 0x001CD7B0, 0x20C bytes, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100): its draw
     // (0x000AFD40) raises +0xC0 (0x000AFD6F) and, when the draw goes on, +0xC4 (0x000AFE96); its update (0x000AF860) sees both and sets up the
     // list its late update (0x000AFA90) follows from +0x1A0 or +0x1DC (0x000AFA31 to 0x000AFA87, 0x000AFAC7 to 0x000AFAE0), a field nothing in
     // the class writes. The flags came up between the update and the late update, the late update followed the heap's old bytes
-    // (0x3900, a float) and the PC's stage route died there at tick ~22,600 (spec M19-D14).
-    {0, 0x000AF860, 0x000AFA90, 0x100},
-    // The 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100 (0x000B9FFA), so drawn in pass 0x100), drawn
-    // live (object_snapshot.h): its draw (0x000B06E0) stores +0x130 (0x000B0713), +0x230 (0x000B09BC) and +0x134 (0x000B09C9); its update
-    // (0x000B0210) reads +0x130 (0x000B03FE) and stores +0x230 (0x000B02F3), which the draw reads (0x000B0808 to 0x000B0917); its late
-    // update (0x000B0600) reads +0x130 (0x000B061D) and clears +0x130 and +0x134 (0x000B06C2, 0x000B06CC). Beside the draw the update read
-    // the flag before the draw set it, and the late update could clear it before the draw set it, moving it a tick (spec M19-D16).
-    {0, 0x000B0210, 0x000B0600, 0x100},
+    // (0x3900, a float) and the PC's stage route died there at tick ~22,600 (spec M19-D14). Since M19-D17 it is copied (object_snapshot.h):
+    // its late update stores +0x4C (10) and +0xCC, which the rendering call (argument 8) reads. Argument 7 stores +0xC0, +0xC4, +0x184, +0x188
+    // and +0x10.
+    {0x001CD7B0, 0x000AF860, 0x000AFA90, 0x100, {0x000AFD40, 7, 0x20C, {0xC0, 0xC4, 0x184, 0x188, 0x10}, false}},
+    // The 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100 (0x000B9FFA), so drawn in pass 0x100): its draw
+    // (0x000B06E0) stores +0x130 (0x000B0713), +0x230 (0x000B09BC) and +0x134 (0x000B09C9); its update (0x000B0210) reads +0x130 (0x000B03FE)
+    // and stores +0x230 (0x000B02F3), which the draw reads (0x000B0808 to 0x000B0917); its late update (0x000B0600) reads +0x130 (0x000B061D)
+    // and clears +0x130 and +0x134 (0x000B06C2, 0x000B06CC). Beside the draw the update read the flag before the draw set it, and the late
+    // update could clear it before the draw set it, moving it a tick (spec M19-D16). Since M19-D17 it is copied: the late update also stores
+    // +0x190 and +0x194, the rendering call's argument and model index. Argument 7 stores +0x130, +0x134, +0x230, +0x234 and +0x10.
+    {0x001CD7F8, 0x000B0210, 0x000B0600, 0x100, {0x000B06E0, 7, 0x290, {0x130, 0x134, 0x230, 0x234, 0x10}, false}},
 };
 // Not here: the Y class (vtable 0x001CD518, the character's 0x240-byte child). Its draw (0x000A2960) writes +0x1AC, +0x1B0 and +0x1B4, a
 // fade state kept for its next draw: every load of those three offsets in the translation is in the draw itself (0x000A29D7 to 0x000A3207)

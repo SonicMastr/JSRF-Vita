@@ -177,7 +177,8 @@ target_sources(jsrf_tests PRIVATE native/test_model_walker_install.cpp native/te
 target_sources(jsrf_tests PRIVATE native/test_material_record_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_collision_gather.cpp)
 target_sources(jsrf_tests PRIVATE native/test_draw_thread.cpp native/test_scratch_lock.cpp native/test_deferred_free.cpp
-                                  native/test_draw_overlap.cpp native/test_object_snapshot.cpp native/test_pose_snapshot.cpp)
+                                  native/test_draw_overlap.cpp native/test_object_snapshot.cpp native/test_pose_snapshot.cpp
+                                  native/test_early_visibility.cpp)   # spec M19-D17
 target_sources(jsrf_tests PRIVATE native/test_page_census.cpp)   # spec M19-D6: the overlap page census
 target_sources(jsrf_tests PRIVATE native/test_attachment_install.cpp)
 target_sources(jsrf_tests PRIVATE native/test_task_walk.cpp native/test_task_walk_install.cpp)

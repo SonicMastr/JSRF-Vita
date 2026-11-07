@@ -62,6 +62,7 @@ int g_started = 0, g_to_draw = 0, g_to_game = 0;
 // Spec M19-D8 checkpoint 1b: a tail that reaches the emitter gate (what the walk does before the first emitter's draw).
 bool g_call_gate = false;
 bool g_call_pass_done = false;   // the tail reports the pass g_pass_to_report begun (spec M19-D10), after g_hold
+uint32_t g_publish = 0;          // the tail publishes these classes' visibility (spec M19-D17) before g_hold
 uint32_t g_pass_to_report = 0x200;
 std::atomic<int> g_before_gate{0}, g_after_gate{0};
 bool g_skip_asked = false;   // what the catch-up policy's hook answers (spec M19-D5)
@@ -90,6 +91,7 @@ void tail_probe(Cpu& c) {
     g_seen.tail_esi = c.esi;
     g_seen.tail_edi = c.edi;
     std::memcpy(g_seen.tail_frame, xmem::host<const uint8_t>(c.esp), 16);
+    if (g_publish) native::draw_visibility_published(g_publish);
     while (g_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (g_call_pass_done) native::draw_pass_start(g_pass_to_report);
     while (g_scene_hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -652,14 +654,62 @@ TEST_CASE("M19-D13: the Y class has no gate: no update method of it reads what i
 // Spec M19-D16: the 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100, and
 // drawn live) is W's pattern: its draw (0x000B06E0) stores +0x130, +0x134 and +0x230, its update (0x000B0210) reads +0x130 and stores
 // +0x230, its late update (0x000B0600) reads +0x130 and clears +0x130 and +0x134.
-TEST_CASE("M19-D16: the 0x290 class is gated after the draw's pass 0x100, drawn live") {
+TEST_CASE("M19-D16: the 0x290 class is gated after the draw's pass 0x100, copied since M19-D17") {
     const size_t i = native::reverse_class_of(0x000B0210);
     REQUIRE(i != native::kReverseClassCount);
     CHECK(native::reverse_class_of(0x000B0600) == i);
     CHECK(native::kReverseClasses[i].update == 0x000B0210u);
     CHECK(native::kReverseClasses[i].late_update == 0x000B0600u);
     CHECK(native::kReverseClasses[i].draw_pass == 0x100u);
-    CHECK(native::kReverseClasses[i].vtable == 0u);   // not a copied class (object_snapshot.h): nothing to merge
+    CHECK(native::kReverseClasses[i].vtable == 0x001CD7F8u);   // copied (object_snapshot.h) since M19-D17: merged at its gate
+}
+
+// Spec M19-D17: a class whose visibility calls the draw made early (early_visibility.h) is let through by them before its pass: its update
+// at once, its late update too unless the late update rewrites what the pass's rendering call reads live (VisibilityCall::late_waits).
+TEST_CASE("M19-D17: the published visibility opens the update's gate before the pass; a late update that must wait still waits") {
+    OverlapFixture f;
+    // scale_or_fail (0x00011B00) as the update, absolute (0x00011F00) as the late update; the draw slot is only named.
+    const native::ReverseClass table[] = {{0, 0x00011B00, 0x00011F00, 0x100, {0x00012200, 7, 0x40, {0x20, 0x24, 0x28, 0x2C, 0x10}, true}}};
+    CHECK(native::install_reverse_gates(table, 1) == 2);
+    g_hold = true;
+    g_scene_hold = true;
+    g_publish = 1;
+    Cpu& c = f.at_tail();
+    slot_of(kTail)(c);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));   // the draw thread publishes, then holds
+    native::reverse_gate_wait(0x00011B00);
+    CHECK(native::overlap_counts().reverse_waits == 0);
+    CHECK(native::overlap_counts().class_early[0] == 1);
+    std::atomic<bool> through{false};
+    std::thread late([&] {
+        native::reverse_gate_wait(0x00011F00);
+        through = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK_FALSE(through.load());   // the late update waits for a pass after 0x100
+    g_hold = false;
+    g_scene_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);   // the job's end releases it
+    late.join();
+    CHECK(through.load());
+    CHECK(native::overlap_counts().reverse_waits == 1);
+    g_publish = 0;
+}
+
+TEST_CASE("M19-D17: without the late update's flag the published visibility lets the late update through too") {
+    OverlapFixture f;
+    const native::ReverseClass loose[] = {{0, 0x00011B00, 0x00011F00, 0x100, {0x00012200, 7, 0x40, {0x20, 0x24, 0x28, 0x2C, 0x10}, false}}};
+    CHECK(native::install_reverse_gates(loose, 1) == 2);
+    g_hold = true;
+    g_publish = 1;
+    Cpu& d = f.at_tail();
+    slot_of(kTail)(d);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    native::reverse_gate_wait(0x00011F00);
+    CHECK(native::overlap_counts().reverse_waits == 0);
+    g_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);
+    g_publish = 0;
 }
 
 TEST_CASE("M19-D13: a join before a class's first method of the tick merges the class there") {
