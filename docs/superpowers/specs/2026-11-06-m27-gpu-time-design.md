@@ -152,3 +152,17 @@ one with 83, 87 one with 86) picks up the update's value in the middle of the jo
 the GPU active 14.0 ms and the render thread busy 31 ms; CPU1 (game thread 20.4 + front 20.1 ms) has 1.6 ms idle, but
 moving the front to CPU3 and the recorder to CPU1 (scratch g5c) left the frame at 43.8 ms: the frame is set by the chain
 between the game, draw and front threads, not by one core.
+
+*The chain, from Razor CPU captures (s119, s120; a sampling build of 28e4eb01, heavy ticks 1413-1683, overlap + front,
+catch-up 3; times from the capture's ThreadBar and SyscallBar tables over its steady frames).* Frames alternate about
+37 and 48 ms (1.5 ticks a frame), 42.9 ms on average; serial + front runs 38.2 ms with the game thread busy throughout.
+Under overlap the draw thread runs 25 ms a frame and waits 16.4 ms a frame for a semaphore the game thread posts; the
+game thread runs 21 ms, and for 13 ms a frame it is ready but CPU1 runs the front, which boot.cpp places there four
+levels above it, spinning up to 200 us for records before each sleep (about 5 ms a frame of the front's 19). Neither
+change helps: without the spin the frame was 42.5 ms, and without the spin four levels below the game thread 44.4 ms,
+against 42.8 and 43.0 for the build itself (A-B-C-A, s120). The game thread's freed time went into the M19-D10 reverse
+gate's polls (5.0, 9.2, 20.5 ms a frame) and into longer turn joins (63.6, 80.1, 96.9 s a run): the update's gated
+methods wait for the draw's pass and the draw waits for the update's post, so the two threads' work (21 and 26 ms) adds
+up nearly in series, and overlap (23 fps) is slower than serial (26.4 fps) on this scene. The placement stays as it is;
+the lever is the reverse gate. In these builds the render thread also spends about 5 ms a frame in sceRazorCpuSync and
+sceGxmPadHeartbeat (display_vita.cpp), which only a Razor build makes.
