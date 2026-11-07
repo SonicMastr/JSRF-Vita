@@ -166,3 +166,16 @@ methods wait for the draw's pass and the draw waits for the update's post, so th
 up nearly in series, and overlap (23 fps) is slower than serial (26.4 fps) on this scene. The placement stays as it is;
 the lever is the reverse gate. In these builds the render thread also spends about 5 ms a frame in sceRazorCpuSync and
 sceGxmPadHeartbeat (display_vita.cpp), which only a Razor build makes.
+
+*The reverse gate by class (s121 to s124; ad9c232c's exit lines; GPU-timing builds, overlap + front, catch-up 3, window
+1081-1231, A-B-A).* On the heavy title every gate wait is a class drawn in pass 0x100: the H class (127 waits in the
+window, 5.8 ms each), and with H's row removed the 0x290 class took the same waits (s122). The gate opens when pass 0x200
+begins, about 25 ms into a 32.6 ms job, and the update then runs 19.6 ms more before it posts the next job: 25 + 19.6 is
+the frame. The pass order is the table at 0x001EB880 (`FUN_00012c80` walks it once a camera): each row a mask and one or
+two draw parameters, pass 0x100 with 7 and 8. Parameter 7 is the H and 0x290 draws' visibility test (`FUN_000b9b50`, a
+model's sphere through the matrix stack and the renderer object's +0x9C), parameter 8 their rendering, so the pass draws
+and cannot be moved whole. Upper bounds, none of them exact: without the three pass-0x100 rows (H, W, 0x290; W and 0x290
+are drawn live, so their D14/D16 races return) 23.51 fps against 23.05 and 23.13 (s123); with the overlap front's spin
+off as well 26.19 against 23.09 and 23.02 (s124), CPU1 then idle 0.84 ms a frame (game thread 21.5, front 14.1). Each of
+the two alone gained nothing (s120, s123): they hide each other. Over the whole route the G class's gate also waits about
+10,600 times (24 s), in the gameplay scenes, not the title.
