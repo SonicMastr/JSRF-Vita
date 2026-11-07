@@ -12,6 +12,15 @@ namespace native {
 // The draw walk's passes (flags masks) in the order 0x000110A0 runs them.
 constexpr uint32_t kDrawPassOrder[] = {0x4, 0x8, 0x10, 0x20, 0x4000, 0x40, 0x80, 0x100, 0x200, 0x8000, 0x400, 0x800, 0x1000, 0x2000, 0x20000};
 
+constexpr size_t kDrawPassCount = sizeof kDrawPassOrder / sizeof kDrawPassOrder[0];
+
+// `pass`'s place in kDrawPassOrder, or kDrawPassCount for a mask that is not one of its passes.
+constexpr size_t draw_pass_index(uint32_t pass) {
+    for (size_t i = 0; i < kDrawPassCount; ++i)
+        if (kDrawPassOrder[i] == pass) return i;
+    return kDrawPassCount;
+}
+
 // The passes that run after `pass`.
 constexpr uint32_t passes_after(uint32_t pass) {
     uint32_t mask = 0;

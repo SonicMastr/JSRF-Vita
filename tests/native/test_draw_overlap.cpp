@@ -391,12 +391,30 @@ TEST_CASE("M19-D10: the reverse gate holds the game thread until the draw has be
     CHECK(through.load());
     CHECK(native::overlap_counts().reverse_waits == 1);
     CHECK(native::overlap_counts().reverse_timeouts == 0);
+    // The wait is the H class's (0x000BDE30 is its late update), and it lasted the 80 ms the tail held.
+    const size_t h = native::reverse_class_of(0x000BDE30);
+    CHECK(native::overlap_counts().class_waits[h] == 1);
+    CHECK(native::overlap_counts().class_wait_ns[h] >= 60000000ull);
+    for (size_t i = 0; i < native::kReverseClassCount; ++i)
+        if (i != h) CHECK(native::overlap_counts().class_waits[i] == 0);
     native::join_draw_job(native::JoinReason::Turn);
+    // The job reported pass 0x200 once, about 80 ms after its start, and ran no shorter than that.
+    const size_t p200 = native::draw_pass_index(0x200);
+    REQUIRE(p200 < native::kDrawPassCount);
+    CHECK(native::overlap_counts().pass_starts[p200] == 1);
+    CHECK(native::overlap_counts().pass_start_ns[p200] >= 60000000ull);
+    CHECK(native::overlap_counts().pass_starts[native::draw_pass_index(0x100)] == 0);
+    CHECK(native::overlap_counts().job_runs == 1);
+    CHECK(native::overlap_counts().job_run_ns >= native::overlap_counts().pass_start_ns[p200]);
+    // No post has followed the gate yet: the gate-to-post time counts at the next one.
+    CHECK(native::overlap_counts().gated_posts == 0);
     // A job that never reports the pass: the job's end releases the waiter.
     g_call_pass_done = false;
     g_hold = true;
     Cpu& d = f.at_tail();
     slot_of(kTail)(d);
+    // This post is the first after the waited gate: it counts the time from the gate's release to it.
+    CHECK(native::overlap_counts().gated_posts == 1);
     std::atomic<bool> through2{false};
     std::thread waiter2([&] {
         native::reverse_gate_wait(0x000BDE30);
@@ -412,6 +430,18 @@ TEST_CASE("M19-D10: the reverse gate holds the game thread until the draw has be
     const uint64_t waits = native::overlap_counts().reverse_waits;
     native::reverse_gate_wait(0x000BDE30);
     CHECK(native::overlap_counts().reverse_waits == waits);
+    // The second wait was released by the job's end, not by a pass; no post has followed it.
+    CHECK(native::overlap_counts().class_waits[h] == 2);
+    CHECK(native::overlap_counts().gated_posts == 1);
+}
+
+TEST_CASE("M19-D10: the draw's pass order is the walk's, and a mask outside it has no index") {
+    CHECK(native::kDrawPassCount == 15);
+    CHECK(native::draw_pass_index(0x4) == 0);
+    CHECK(native::draw_pass_index(0x100) == 7);
+    CHECK(native::draw_pass_index(0x20000) == 14);
+    CHECK(native::draw_pass_index(0x2) == native::kDrawPassCount);
+    CHECK(native::draw_pass_index(0x300) == native::kDrawPassCount);   // two passes at once is not one pass
 }
 
 TEST_CASE("M19-D10: the E class's methods wait only for a pass after 0x8, the H class's for one after 0x100") {

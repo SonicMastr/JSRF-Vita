@@ -201,6 +201,33 @@ bool matrix_rows_selected() {
             log::write(log::Level::Info, "draw thread: reverse gate (the H, G, X, E, W and 0x290 classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
                        static_cast<unsigned long long>(oc.reverse_calls), static_cast<unsigned long long>(oc.reverse_waits),
                        double(oc.reverse_wait_ns) / 1e6, static_cast<unsigned long long>(oc.reverse_timeouts), native::h_draw_pass_mask());
+            {
+                // By class, in kReverseClasses' order (reverse_classes.h), each with the pass whose start releases it.
+                constexpr const char* kClassNames[] = {"H", "G", "X", "E", "W", "0x290"};
+                static_assert(sizeof kClassNames / sizeof kClassNames[0] == native::kReverseClassCount, "a name for each reverse class");
+                std::string by_class;
+                for (size_t i = 0; i < native::kReverseClassCount; ++i) {
+                    char part[96];
+                    std::snprintf(part, sizeof part, "%s%s (after 0x%X) %llu waits %.1f ms", i ? ", " : "", kClassNames[i],
+                                  unsigned(native::kReverseClasses[i].draw_pass), static_cast<unsigned long long>(oc.class_waits[i]),
+                                  double(oc.class_wait_ns[i]) / 1e6);
+                    by_class += part;
+                }
+                std::string passes;
+                for (size_t i = 0; i < native::kDrawPassCount; ++i) {
+                    if (!oc.pass_starts[i]) continue;
+                    char part[48];
+                    std::snprintf(part, sizeof part, "%s0x%X %.2f", passes.empty() ? "" : ", ", unsigned(native::kDrawPassOrder[i]),
+                                  double(oc.pass_start_ns[i]) / 1e6 / double(oc.pass_starts[i]));
+                    passes += part;
+                }
+                log::write(log::Level::Info, "draw thread: reverse gate by class: %s; from the last waited gate to the post %.2f ms (%llu posts)",
+                           by_class.c_str(), oc.gated_posts ? double(oc.gate_to_post_ns) / 1e6 / double(oc.gated_posts) : 0.0,
+                           static_cast<unsigned long long>(oc.gated_posts));
+                log::write(log::Level::Info, "draw thread: a job runs %.2f ms (%llu jobs); its passes begin, ms after its start: %s",
+                           oc.job_runs ? double(oc.job_run_ns) / 1e6 / double(oc.job_runs) : 0.0,
+                           static_cast<unsigned long long>(oc.job_runs), passes.c_str());
+            }
             log::write(log::Level::Info,
                        "draw thread: between two jobs %.3f ms (%llu gaps): the join's epilogue %.3f ms (merge %.3f), the post's preparation %.3f ms, the wait for the draw's first read %.3f ms (%llu timeouts), the copies made beside the draw %.3f ms (poses %.3f, objects %.3f)",
                        oc.gaps ? double(oc.gap_ns) / 1e6 / double(oc.gaps) : 0.0, static_cast<unsigned long long>(oc.gaps),

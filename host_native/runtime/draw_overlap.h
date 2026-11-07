@@ -127,6 +127,15 @@ struct OverlapCounts {
     uint64_t gaps = 0, gap_ns = 0, epilogue_ns = 0, merge_ns = 0, post_prep_ns = 0, read_wait_ns = 0, read_timeouts = 0, copy_ns = 0, pose_post_ns = 0, object_post_ns = 0, viewport_flag_passes = 0;
     // Spec M19-D10: the game thread's waits for the draw to have written what the H class's update methods read.
     uint64_t reverse_calls = 0, reverse_waits = 0, reverse_wait_ns = 0, reverse_timeouts = 0;
+    // The same waits by class, in kReverseClasses' order.
+    uint64_t class_waits[kReverseClassCount] = {}, class_wait_ns[kReverseClassCount] = {};
+    // Where a job's time goes, for the gate's cost: each pass's start after the job's start (kDrawPassOrder's order), summed over the jobs
+    // that began it, and the jobs' run from start to end. A class's wait ends at the start of the first pass after its own.
+    uint64_t pass_starts[kDrawPassCount] = {}, pass_start_ns[kDrawPassCount] = {};
+    uint64_t job_runs = 0, job_run_ns = 0;
+    // The update's work the draw cannot overlap: from the game thread's last waited gate of a tick to the next post, summed over the
+    // posts that followed such a gate (the draw thread is idle from its job's end to that post).
+    uint64_t gated_posts = 0, gate_to_post_ns = 0;
     uint64_t since_post_ns[size_t(JoinReason::Count)] = {};   // and, summed, how long after the job was posted each one began (the update's work before it)
 };
 

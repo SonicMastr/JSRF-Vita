@@ -121,6 +121,7 @@ struct Overlap {
     bool gate_reached = false;   // the draw thread's: it has passed the gate in this job (reset at the post, the draw idle)
     xplat_semaphore* gate_sem = nullptr;
     uint64_t post_ns = 0;                  // when the open job was posted (the join counts' "since the post")
+    uint64_t last_gate_release_ns = 0;     // when the game thread's last waited reverse gate let it go since the post; 0: none
     std::atomic<uint32_t> passes_started{0xFFFFFFFFu};   // spec M19-D10: the passes (flags masks, ORed) the open job's draw has begun; all set once it ends (reset at the post)
     std::atomic<bool> finished{false};     // the draw thread ran the open job to its end (set before `done` is posted)
     std::atomic<uint64_t> last_tail_ns{3000000};   // the last job's part 2 (the gate to the end), 3 ms until measured
@@ -182,6 +183,8 @@ uint32_t draw_thread_main(const uint32_t*, uint32_t) {
         }
         if (g.model_part1_ns) xplat_sleep_ns(g.model_part1_ns);   // the draw's work before the gate
         run_job(mine);
+        ++g.counts.job_runs;
+        g.counts.job_run_ns += xplat_monotonic_ns() - g.job_start_ns;
         if (g.gate_reached) {
             const uint64_t tail_ns = xplat_monotonic_ns() - g.gate_pass_ns;
             g.counts.part2_ns += tail_ns;
@@ -382,6 +385,11 @@ void tail_override(Cpu& c) {
     xmem::set_thread_tag(xmem::kMatrixCopyTag);
     begin_deferring_frees();
     g.post_ns = xplat_monotonic_ns();
+    if (g.last_gate_release_ns) {
+        ++g.counts.gated_posts;
+        g.counts.gate_to_post_ns += g.post_ns - g.last_gate_release_ns;
+        g.last_gate_release_ns = 0;
+    }
     g.gate.store(0, std::memory_order_relaxed);
     g.gate_reached = false;
     g.finished.store(false, std::memory_order_relaxed);
@@ -833,7 +841,11 @@ void reverse_gate_wait(uint32_t method) {
         }
         xplat_sleep_ns(20000);
     }
-    g.counts.reverse_wait_ns += xplat_monotonic_ns() - start;
+    const uint64_t released = xplat_monotonic_ns();
+    g.counts.reverse_wait_ns += released - start;
+    ++g.counts.class_waits[index];
+    g.counts.class_wait_ns[index] += released - start;
+    g.last_gate_release_ns = released;
     merge_reverse_class(index, true);
 }
 
@@ -869,7 +881,13 @@ size_t install_reverse_gates(const ReverseClass* classes, size_t count) {
 void draw_pass_start(uint32_t pass) {
     // The walk order is 0x4, 0x8, 0x10, 0x20, 0x4000, 0x40, 0x80, 0x100, 0x200, 0x8000, 0x400, 0x800, 0x1000, 0x2000, 0x20000.
     if (xmem::thread_tag() != xmem::kDrawThreadTag) return;
-    g.passes_started.fetch_or(pass, std::memory_order_release);
+    const uint32_t before = g.passes_started.fetch_or(pass, std::memory_order_release);
+    // The pass's first start in this job: when it began after the job's (the draw thread's own counts, as part2_ns).
+    const size_t index = draw_pass_index(pass);
+    if (index < kDrawPassCount && !(before & pass)) {
+        ++g.counts.pass_starts[index];
+        g.counts.pass_start_ns[index] += xplat_monotonic_ns() - g.job_start_ns;
+    }
 }
 
 }  // namespace native
