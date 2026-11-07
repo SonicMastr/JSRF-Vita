@@ -693,7 +693,24 @@ TEST_CASE("M19-D17: the published visibility opens the update's gate before the 
     late.join();
     CHECK(through.load());
     CHECK(native::overlap_counts().reverse_waits == 1);
+    // The next post starts with nothing published: without a publish its update waits for the pass again.
     g_publish = 0;
+    g_hold = true;
+    g_scene_hold = true;
+    Cpu& d = f.at_tail();
+    slot_of(kTail)(d);
+    std::atomic<bool> again{false};
+    std::thread update([&] {
+        native::reverse_gate_wait(0x00011B00);
+        again = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK_FALSE(again.load());
+    g_hold = false;
+    g_scene_hold = false;
+    native::join_draw_job(native::JoinReason::Turn);
+    update.join();
+    CHECK(again.load());
 }
 
 TEST_CASE("M19-D17: without the late update's flag the published visibility lets the late update through too") {

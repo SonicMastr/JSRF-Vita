@@ -14,9 +14,10 @@
 //
 // The call reads the object (a copy: object_snapshot.h), the region bits at 0x0020C6C8, the matrix stack and the frustum globals
 // (0x0022E6AC, 0x0022E6B0, 0x00264E78..0x00264E94), which the view's camera sets before the viewport pass. When the pass's own call
-// comes, the wrapper of the draw's slot makes that call on a scratch copy of the object with the five words as they were before the
-// pre-walk's call, and compares what it stores with what the pre-walk stored: the check that nothing in between changed the state. A
-// difference is counted (and the object's copy takes the pass's values); the pass's call itself is not made again on the object.
+// comes, the wrapper of the draw's slot makes that call on a scratch copy of the object with the five words (and the matrix it stores,
+// VisibilityCall::matrix) as they were before the pre-walk's call, and compares what it stores with what the pre-walk stored: the check
+// that nothing in between changed the state. A difference is counted (and the object's copy takes the pass's values); the pass's call
+// itself is not made again on the object.
 #include <game/recomp/cpu.h>
 
 #include "reverse_classes.h"
@@ -54,7 +55,7 @@ bool install_early_visibility(const ReverseClass* classes, size_t count, std::st
                               const EarlyVisibilityLayout& layout = EarlyVisibilityLayout{}, bool audit = false);
 // On the draw thread at the viewport pass's entry (`at_entry`, the thread's own registers, as 0x00012C80 receives them: ECX the game
 // object, [esp+4] and [esp+8] its arguments): the pre-walk, which leaves the registers as it found them. Returns the classes (bit i:
-// classes[i]) whose visibility call it made for at least one object.
+// classes[i]) whose visibility call it made for at least one object, every one of them a copy.
 uint32_t early_visibility_prewalk(game::recomp::Cpu& at_entry);
 // On the draw thread at a job's end: the pre-walk's calls that the pass never made are counted, and the records forgotten.
 void early_visibility_job_end();
@@ -69,6 +70,7 @@ struct EarlyVisibilityCounts {
     uint64_t not_reached = 0;    // pre-walk calls the pass never made
     uint64_t unwalked[kReverseClassCount] = {};   // the class's visibility-argument calls in a job no pre-walk called it in (by class)
     uint64_t skipped = 0;        // viewport passes not pre-walked (a walk mode set, or the run list empty)
+    uint64_t uncopied = 0;       // pre-walk calls on an object (or records) not copied: its class's gate stays shut for the view
     // A job's later viewport pass that calls a class the gate already opened on: its calls whose stores differ from the object's last
     // ones in the job, or that call an object no earlier pass did (the update read the earlier words).
     uint64_t later_views = 0;

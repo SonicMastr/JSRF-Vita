@@ -239,12 +239,13 @@ bool matrix_rows_selected() {
                                "draw thread: early visibility: %llu viewport passes pre-walked, %llu calls; the pass's own calls %llu checked, "
                                "%llu differed, %llu out of order, %llu unmatched; %llu never reached; %llu later-view calls; gates let through "
                                "early by class: %s; draw arguments by class: %s; calls in jobs not pre-walked by class: %s; %llu viewport "
-                               "passes not pre-walked",
+                               "passes not pre-walked; %llu calls on objects not copied (their gates kept)",
                                static_cast<unsigned long long>(ev.prewalks), static_cast<unsigned long long>(ev.calls),
                                static_cast<unsigned long long>(ev.checked), static_cast<unsigned long long>(ev.differed),
                                static_cast<unsigned long long>(ev.out_of_order), static_cast<unsigned long long>(ev.unmatched),
                                static_cast<unsigned long long>(ev.not_reached), static_cast<unsigned long long>(ev.later_views),
-                               early.c_str(), arguments.c_str(), unwalked.c_str(), static_cast<unsigned long long>(ev.skipped));
+                               early.c_str(), arguments.c_str(), unwalked.c_str(), static_cast<unsigned long long>(ev.skipped),
+                               static_cast<unsigned long long>(ev.uncopied));
                 }
                 log::write(log::Level::Info, "draw thread: reverse gate by class: %s; from the last waited gate to the post %.2f ms (%llu posts)",
                            by_class.c_str(), oc.gated_posts ? double(oc.gate_to_post_ns) / 1e6 / double(oc.gated_posts) : 0.0,

@@ -26,6 +26,8 @@ using game::recomp::load32;
 using game::recomp::store32;
 
 constexpr size_t kWords = sizeof VisibilityCall{}.words / sizeof VisibilityCall{}.words[0];
+constexpr size_t kMatrixWords = 16;                     // VisibilityCall::matrix: 0x001BA950 stores 16 floats
+constexpr size_t kCheckedWords = kWords + kMatrixWords;  // what a call class's visibility call stores, as the check compares it
 // The scratch object of the check: as large as the largest class (the 0x290 class).
 constexpr uint32_t kScratchBytes = 0x1000;
 // The task's fields the draw walk 0x000110A0 tests (task_walk.h): its flags, the mask the view's must meet, the next task on the run list;
@@ -35,6 +37,9 @@ constexpr uint32_t kDrawSlot = 0xC;   // the vtable's draw method, the walks' CA
 // The return address the first walk's draw call pushes (0x000110F9: CALL [EDX+0xC], 3 bytes). The pre-walk's call pushes it too, so the
 // draw sees the stack it sees in the walk.
 constexpr uint32_t kWalkReturn = 0x000110FC;
+// The sort depth every call class's visibility call stores (its fifth word): the sorted walk reads it from the live task right after the
+// call (0x000110FC: FLD [ESI+0x10], ESI the task, not the copy the draw was handed).
+constexpr uint32_t kSortDepth = 0x10;
 // The passes 0x000110A0 draws in two walks (TEST EBX,0x1110 at 0x000110A9); the others in one, with the moved draw of argument [6].
 constexpr uint32_t kSortedPasses = 0x1110;
 // The moved draw's flags: 0x000125E0 passes 0x00080000 as [6] for a view without the mirror (0x00012604), the mirror's walks pass 0.
@@ -50,7 +55,7 @@ constexpr size_t kRecordWords = 4;              // +0x74, +0x78, +0x138, +0x13C
 
 struct Visit {
     uint32_t object, copy;                       // the task, and what its draw is handed (its copy, or itself)
-    uint32_t before[kWords], after[kWords];      // the five words before and after the pre-walk's call
+    uint32_t before[kCheckedWords], after[kCheckedWords];   // the call's words and matrix before and after the pre-walk's call
     std::vector<uint32_t> records;               // a records class: each record's four words before, then after (eight a record)
 };
 struct ClassState {
@@ -80,11 +85,15 @@ const DispatchEntry* find_entry(uint32_t address) {
     return nullptr;
 }
 
+// The kCheckedWords of a call class: the five words, then the matrix (zeros for a class whose call stores none).
 void read_words(uint32_t base, const VisibilityCall& v, uint32_t* out) {
     for (size_t k = 0; k < kWords; ++k) out[k] = load32(base + v.words[k]);
+    for (size_t k = 0; k < kMatrixWords; ++k) out[kWords + k] = v.matrix ? load32(base + v.matrix + 4 * uint32_t(k)) : 0;
 }
 void write_words(uint32_t base, const VisibilityCall& v, const uint32_t* in) {
     for (size_t k = 0; k < kWords; ++k) store32(base + v.words[k], in[k]);
+    if (v.matrix)
+        for (size_t k = 0; k < kMatrixWords; ++k) store32(base + v.matrix + 4 * uint32_t(k), in[kWords + k]);
 }
 void read_record_words(uint32_t record, const VisibilityCall& v, uint32_t* out) {
     for (size_t k = 0; k < kRecordWords; ++k) out[k] = load32(record + v.words[k]);
@@ -145,10 +154,13 @@ void note_job_words(ClassState& s, uint32_t object, std::vector<uint32_t> stored
 
 // One task of the pre-walk: the matrix pushed and popped around the call, as the walks do for a task they draw (0x000110E6..0x00011133,
 // 0x000111CB..0x00011206).
-void prewalk_call(Cpu& w, uint32_t task, size_t k, bool earlier_view) {
+// Returns whether the draw works on a copy of the task (and of its records): if not (the copies are off, the arena was full, the records
+// too large), the class's update methods must not run beside its pass, which then stores into the live object.
+bool prewalk_call(Cpu& w, uint32_t task, size_t k, bool earlier_view) {
     const VisibilityCall& v = g.classes[k].visibility;
     ClassState& s = g.cls[k];
     Visit visit{task, object_snapshot_copy_of(task), {}, {}, {}};
+    const bool copied = visit.copy != task && (!v.records || load32(visit.copy + kRecordArray) != load32(task + kRecordArray));
     game::matrix::push();
     std::vector<uint32_t> stored;
     if (v.records) {
@@ -167,18 +179,21 @@ void prewalk_call(Cpu& w, uint32_t task, size_t k, bool earlier_view) {
         read_words(visit.copy, v, visit.before);
         call_draw(w, s.inner, task, v.argument);
         read_words(visit.copy, v, visit.after);
-        stored.assign(visit.after, visit.after + kWords);
+        stored.assign(visit.after, visit.after + kCheckedWords);
     }
     game::matrix::pop();
     note_job_words(s, task, std::move(stored), earlier_view);
     s.visits.push_back(std::move(visit));
     ++g.counts.calls;
+    if (!copied) ++g.counts.uncopied;
+    return copied;
 }
 
 // One walk over the run list with 0x000110A0's tests (task_walk.h, 0x000110D0..0x000110E4 and 0x000111B1..0x000111C9): the task's flags
 // meet the class's pass, its +0xC the view's mask, and it has every required flag; then, unless it has a skip flag, the draw the walk would
 // call is the class's. In a pass of one walk a task with a moved flag is drawn twice, first under translate_by(+0x18).
-void prewalk(Cpu& w, uint32_t head, uint32_t required, uint32_t mask, uint32_t skip, uint32_t moved, uint32_t& called, uint32_t earlier) {
+void prewalk(Cpu& w, uint32_t head, uint32_t required, uint32_t mask, uint32_t skip, uint32_t moved, uint32_t& called, uint32_t& uncopied,
+             uint32_t earlier) {
     for (uint32_t task = head; task != 0; task = load32(task + kTaskNext)) {
         const uint32_t flags = load32(task + kTaskFlags);
         if ((flags & required) != required || (flags & skip) != 0) continue;
@@ -189,14 +204,16 @@ void prewalk(Cpu& w, uint32_t head, uint32_t required, uint32_t mask, uint32_t s
             if (!draw) draw = load32(load32(task) + kDrawSlot);
             if (draw != rc.visibility.draw) continue;
             const bool earlier_view = (earlier >> k) & 1u;
+            bool copied = true;
             if ((rc.draw_pass & kSortedPasses) == 0 && (flags & moved) != 0) {
                 game::matrix::push();
                 game::matrix::translate_by(xmem::host<const game::matrix::Vector3>(task + kTaskMove));
-                prewalk_call(w, task, k, earlier_view);
+                copied = prewalk_call(w, task, k, earlier_view);
                 game::matrix::pop();
             }
-            prewalk_call(w, task, k, earlier_view);
+            copied = prewalk_call(w, task, k, earlier_view) && copied;
             called |= 1u << k;
+            if (!copied) uncopied |= 1u << k;
         }
     }
 }
@@ -210,13 +227,21 @@ void check(Cpu& c, size_t k, const Visit& visit) {
     write_words(g.scratch, v, visit.before);
     c.ecx = g.scratch;
     g.cls[k].inner(c);   // the snapshot's wrapper hands an object it did not copy through as it is
-    uint32_t words[kWords];
+    uint32_t words[kCheckedWords];
     read_words(g.scratch, v, words);
     ++g.counts.checked;
     if (std::memcmp(words, visit.after, sizeof words) != 0) {
         ++g.counts.differed;
         write_words(visit.copy, v, words);   // the rest of the pass draws what its own call found
     }
+}
+
+// After a call class's visibility call on a copy: the sort depth into the live task, where the walk reads it (kSortDepth). The serial draw
+// stores it into the task itself; the gate's merge stores the same word later (and counts it a conflict, the live word no longer the copy's
+// pristine one).
+void sort_depth_to_task(uint32_t task) {
+    const uint32_t copy = object_snapshot_copy_of(task);
+    if (copy != task) store32(task + kSortDepth, load32(copy + kSortDepth));
 }
 
 // The pass's own call of a records class (it renders too, so it is made, on the object as it comes): before it, each record's four words
@@ -259,8 +284,12 @@ void draw_wrapper(Cpu& c) {
             const Visit& visit = s.visits[s.next];
             if (visit.object == c.ecx) {
                 ++s.next;
-                if (v.records) check_records(c, K, visit);
-                else check(c, K, visit);
+                if (v.records) {
+                    check_records(c, K, visit);
+                } else {
+                    check(c, K, visit);
+                    sort_depth_to_task(visit.object);
+                }
                 return;
             }
             ++g.counts.out_of_order;
@@ -270,7 +299,9 @@ void draw_wrapper(Cpu& c) {
     } else if (argument == v.argument) {
         ++g.counts.unwalked[K];
     }
+    const uint32_t task = c.ecx;
     s.inner(c);
+    if (argument == v.argument && !v.records) sort_depth_to_task(task);
 }
 template <size_t... K>
 constexpr std::array<Function, sizeof...(K)> make_wrappers(std::index_sequence<K...>) {
@@ -339,6 +370,7 @@ uint32_t early_visibility_prewalk(Cpu& at_entry) {
     const uint32_t head = load32(game + g.layout.run_list);
     if (other_walk || head == 0) {
         ++g.counts.skipped;
+        for (size_t k = 0; k < g.count; ++k) close_view(g.cls[k]);   // this pass's calls are not the last pre-walk's
         return 0;
     }
     snapshot_gate_wait();   // the post's copies are made: the pre-walk reads them
@@ -356,19 +388,19 @@ uint32_t early_visibility_prewalk(Cpu& at_entry) {
     // guest stack below the viewport pass's entry, which its own frame will overwrite; the registers are put back as they were after.
     const Cpu saved = at_entry;
     at_entry.esp = (saved.esp - 0x40) & ~0xFu;
-    uint32_t called = 0;
-    prewalk(at_entry, head, required, mask, 0, mirrored ? 0 : kMovedFlags, called, earlier);
+    uint32_t called = 0, uncopied = 0;
+    prewalk(at_entry, head, required, mask, 0, mirrored ? 0 : kMovedFlags, called, uncopied, earlier);
     if (mirrored) {
         // 0x000130B8..0x00013148: push, translate_by(view + 0x18), the walk that skips flag 0x00200000, pop.
         game::matrix::push();
         game::matrix::translate_by(xmem::host<const game::matrix::Vector3>(view + g.layout.mirror));
-        prewalk(at_entry, head, required, mask, kMirrorSkip, 0, called, earlier);
+        prewalk(at_entry, head, required, mask, kMirrorSkip, 0, called, uncopied, earlier);
         game::matrix::pop();
     }
     at_entry = saved;
     for (size_t k = 0; k < g.count; ++k)
         if ((called >> k) & 1u) g.cls[k].called_in_job = true;
-    return called;
+    return called & ~uncopied;   // a class with an object drawn live keeps its gate
 }
 
 void early_visibility_job_end() {

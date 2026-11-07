@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -55,7 +56,6 @@ std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (o
 struct Merge {
     uint32_t live, copy, pristine, size;
     uint32_t parent_copy;   // the object's copy, for a record array's entry (0 for an object's): drawn follows the object
-    bool drawn;             // the draw thread called the object's draw method (its copy may have been stored into)
     // What proves at the join that `live` is still the block that was copied (the game thread runs while the draw does, and a freed
     // block may be another object's by the join): the owning object's vtable word, and for a record array the object's field that
     // holds the array's address (0 for an object's own entry).
@@ -63,6 +63,14 @@ struct Merge {
     bool done = false;   // merged already (object_snapshot_merge_class): the join leaves it
 };
 std::vector<Merge> g_merges;   // the copies the draw may store into (merge_back classes, the game object)
+// Whether the draw thread called each merge entry's object's draw method (its copy may have been stored into), by merge index. Spec M19-D17:
+// the draw thread sets it while the game thread may be merging at an early gate, so it is atomic. An entry past the array counts as drawn
+// (merging an entry the draw never stored into changes nothing: no word of its copy differs from the copy as made).
+constexpr size_t kMaxDrawnFlags = 2048;
+std::atomic<bool> g_drawn[kMaxDrawnFlags];
+bool merge_drawn(size_t index) {
+    return index >= kMaxDrawnFlags || g_drawn[index].load(std::memory_order_acquire);
+}
 ObjectSnapshotCounts g_counts;
 
 template <size_t I>
@@ -176,6 +184,8 @@ bool install_object_snapshot(std::string& error, const SnapshotClass* classes, s
 void object_snapshot_post() {
     if (!g_arena) return;
     ++g_counts.posts;
+    // (The draw thread reads none of these before the snapshot gate opens: snapshot_gate.h.)
+    for (std::atomic<bool>& drawn : g_drawn) drawn.store(false, std::memory_order_relaxed);   // (the join clears g_merges first)
     g_copies.clear();
     g_merges.clear();
     g_used = 0;
@@ -238,7 +248,7 @@ void object_snapshot_post() {
                 const uint32_t array_copy = g_arena + used;
                 used += padded;
                 if (cls.merge_back && used + padded <= kArenaBytes) {   // the draw stores into the records too: merged back as the object is
-                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, false, object, cls.vtable, object + cls.array_pointer});
+                    g_merges.push_back({records, array_copy, g_arena + used, uint32_t(bytes), copy, object, cls.vtable, object + cls.array_pointer});
                     g_copies.back().merge_end = uint32_t(g_merges.size());
                     used += padded;
                 }
@@ -246,7 +256,7 @@ void object_snapshot_post() {
         }
         if (cls.merge_back && used + size <= kArenaBytes) {
             // (The copy as made is stored after the pointers are aimed, below: the draw's changes are what differs from it.)
-            g_merges.push_back({object, copy, g_arena + used, cls.size, 0, false, object, cls.vtable, 0});
+            g_merges.push_back({object, copy, g_arena + used, cls.size, 0, object, cls.vtable, 0});
             g_copies.back().merge_end = uint32_t(g_merges.size());
             used += size;
         }
@@ -268,7 +278,7 @@ void object_snapshot_post() {
 // still holds the value it had at the post (the update stored it as well otherwise: its value stays).
 static void merge_entry(Merge& m) {
     m.done = true;
-    if (!m.drawn || !readable(m.live, m.size)) return;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
+    if (!merge_drawn(size_t(&m - g_merges.data())) || !readable(m.live, m.size)) return;   // an object the draw never drew was not stored into   // freed since (the join precedes a deletion, so this is for a stray)
     // Freed and reused since the post (a pool reset or a free that no destructor wrapper saw): the draw's words would land in another
     // object, and the device died of it (d8-s47 to s56: a graffiti list, a pose record's table pointer, an H object's method).
     if (game::recomp::load32(m.owner) != m.owner_vtable || (m.pointer_field && game::recomp::load32(m.pointer_field) != m.live)) {
@@ -315,7 +325,8 @@ uint32_t object_snapshot_copy_of(uint32_t object) {
     const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), object,
                                      [](const CopyEntry& entry, uint32_t value) { return entry.object < value; });
     if (it == g_copies.end() || it->object != object) return object;
-    for (uint32_t i = it->merge_first; i < it->merge_end; ++i) g_merges[i].drawn = true;   // (the draw thread's, with the game thread idle)
+    for (uint32_t i = it->merge_first; i < it->merge_end && i < kMaxDrawnFlags; ++i)
+        if (!g_drawn[i].load(std::memory_order_relaxed)) g_drawn[i].store(true, std::memory_order_release);   // (the draw thread's)
     return it->copy;
 }
 
@@ -348,6 +359,7 @@ void clear_object_snapshot() {
     g_registry.clear();
     g_copies.clear();
     g_merges.clear();
+    for (std::atomic<bool>& drawn : g_drawn) drawn.store(false, std::memory_order_relaxed);
     g_used = 0;
     for (size_t i = 0; i < kMaxClasses; ++i) g_constructors[i] = g_destructors[i] = g_draws[i] = nullptr;
     g_class_count = 0;

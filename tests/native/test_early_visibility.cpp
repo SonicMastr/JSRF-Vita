@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <early_visibility.h>
 #include <game/recomp/runtime.h>
+#include <object_snapshot.h>
 #include <recomp_generated.h>
 #include <xmem/thread_tag.h>
 
@@ -47,7 +48,7 @@ bool g_clobber = false;   // the probe also writes the thread's own registers, a
 void probe_draw(Cpu& c) {
     const uint32_t argument = load32(c.esp + 4);
     g_calls.emplace_back(c.ecx, argument);
-    if (argument == 2 || argument == 7) {
+    if (argument == 1 || argument == 2 || argument == 7) {
         game::Vector3 t{};
         game::matrix::get_translation(&t);
         store32(c.ecx + 0x20, 1);
@@ -130,14 +131,18 @@ struct EarlyFixture : NativeFixture {
         store32(entry.esp + 4, required);
         store32(entry.esp + 8, mirrored);
     }
-    // The pass's call of a draw slot on `object` with `argument`, as the walk makes it.
+    // The pass's call of a draw slot on `object` with `argument`, as the walk makes it: on the thread's own registers, which it leaves with
+    // the call's RET 4 made. The entry's registers are put back after.
     void pass_call(uint32_t draw, uint32_t object, uint32_t argument) {
-        Cpu c = native::thread_cpu();
-        c.esp = entry.esp - 0x200;
+        const Cpu saved = entry;
+        Cpu& c = entry;
+        c.esp = saved.esp - 0x200;
         store32(c.esp, 0x000110FC);
         store32(c.esp + 4, argument);
         c.ecx = object;
         slot_of(draw)(c);
+        CHECK(c.esp == saved.esp - 0x200 + 8);
+        entry = saved;
     }
 };
 
@@ -147,18 +152,20 @@ using Calls = std::vector<std::pair<uint32_t, uint32_t>>;
 
 TEST_CASE("M19-D17: the pre-walk makes each class's visibility call for the tasks its pass's first walk draws, in run-list order") {
     EarlyFixture f;
-    CHECK(native::early_visibility_prewalk(f.entry) == 3u);   // both classes called
+    // Both classes are called, but none of these objects is copied (no object snapshot here): the gates are kept (prewalk returns 0).
+    CHECK(native::early_visibility_prewalk(f.entry) == 0u);
     CHECK(g_calls == Calls{{f.t[0], 2}, {f.t[2], 7}, {f.t[3], 2}, {f.t[5], 7}});
     CHECK(load32(f.t[0] + 0x24) == 7u);
     CHECK(load32(f.t[0] + 0x2C) == 1u);
     CHECK(load32(f.t[1] + 0x24) == 0u);   // outside the view's mask
     CHECK(load32(f.t[4] + 0x24) == 0u);   // not a visibility class
     CHECK(native::early_visibility_counts().calls == 4);
+    CHECK(native::early_visibility_counts().uncopied == 4);
     // The pass's first argument: the flags every drawn task has.
     native::early_visibility_job_end();
     g_calls.clear();
     f.at_entry(0x00800000, 0);
-    CHECK(native::early_visibility_prewalk(f.entry) == 2u);
+    CHECK(native::early_visibility_prewalk(f.entry) == 0u);
     CHECK(g_calls == Calls{{f.t[5], 7}});
 }
 
@@ -167,7 +174,7 @@ TEST_CASE("M19-D17: the pre-walk leaves the thread's registers as it found them,
     f.entry.edi = 0x0D0D0D0D;
     const uint32_t esp = f.entry.esp;
     g_clobber = true;
-    CHECK(native::early_visibility_prewalk(f.entry) == 3u);
+    CHECK(native::early_visibility_prewalk(f.entry) == 0u);
     CHECK(f.entry.ecx == f.game);
     CHECK(f.entry.edi == 0x0D0D0D0Du);
     CHECK(f.entry.esp == esp);
@@ -177,7 +184,7 @@ TEST_CASE("M19-D17: the pre-walk leaves the thread's registers as it found them,
 TEST_CASE("M19-D17: a mirrored view's second walk runs under the view's translation and skips flag 0x00200000") {
     EarlyFixture f;
     f.at_entry(0, 1);
-    CHECK(native::early_visibility_prewalk(f.entry) == 3u);
+    CHECK(native::early_visibility_prewalk(f.entry) == 0u);
     CHECK(g_calls == Calls{{f.t[0], 2}, {f.t[2], 7}, {f.t[3], 2}, {f.t[5], 7}, {f.t[0], 2}, {f.t[2], 7}, {f.t[5], 7}});
     CHECK(load32(f.t[0] + 0x28) == float_bits(5.0f));   // the second walk's call stored last
     CHECK(load32(f.t[3] + 0x28) == float_bits(0.0f));   // skipped by the second walk
@@ -190,14 +197,13 @@ TEST_CASE("M19-D17: the pass's own call is checked on a scratch copy, the object
     EarlyFixture f;
     native::early_visibility_prewalk(f.entry);
     g_calls.clear();
-    store32(f.t[0] + 0x24, 0x5555);   // what the pass's call would overwrite if it were made on the object again
     f.pass_call(kDrawA, f.t[0], 2);
     f.pass_call(kDrawA, f.t[3], 2);
     CHECK(native::early_visibility_counts().checked == 2);
     CHECK(native::early_visibility_counts().differed == 0);
     REQUIRE(g_calls.size() == 2);
-    CHECK(g_calls[0].first != f.t[0]);   // made on the scratch
-    CHECK(load32(f.t[0] + 0x24) == 0x5555u);
+    CHECK(g_calls[0].first != f.t[0]);   // made on the scratch, not on the object
+    CHECK(g_calls[1].first != f.t[3]);
     // Another argument (the rendering call) is made on the object.
     f.pass_call(kDrawA, f.t[0], 3);
     CHECK(g_calls.back() == std::make_pair(f.t[0], 3u));
@@ -370,7 +376,8 @@ TEST_CASE("M19-D17: a records class's words are computed per record at the pre-w
     entry.esp = xmem::guest(guest.bytes(0x1000)) + 0xF00;
     store32(entry.esp + 4, 0);
     store32(entry.esp + 8, 1);   // a mirrored view: one walk, no moved draw, and the second skips flag 0x00200000
-    CHECK(native::early_visibility_prewalk(entry) == 1u);
+    CHECK(native::early_visibility_prewalk(entry) == 0u);   // the records are not copied here: the gate is kept
+    CHECK(native::early_visibility_counts().uncopied == 1);
     CHECK(g_records_draws == 0);   // the draw itself is not called: it renders
     CHECK(load32(records + 0x74) == 1u);
     CHECK(load32(records + 0x78) == 1u);
@@ -406,4 +413,73 @@ TEST_CASE("M19-D17: a records class's words are computed per record at the pre-w
     native::clear_early_visibility();
     xmem::set_thread_tag(0);
     game::matrix::g_copy_stack_globals = 0;
+}
+
+TEST_CASE("M19-D17: a skipped viewport pass closes the last pre-walk's calls: its pass calls are made as they come") {
+    EarlyFixture f;
+    native::early_visibility_prewalk(f.entry);
+    store32(f.game + 0x48, 1);   // another walk mode for the next viewport pass
+    CHECK(native::early_visibility_prewalk(f.entry) == 0u);
+    CHECK(native::early_visibility_counts().skipped == 1);
+    CHECK(native::early_visibility_counts().not_reached == 4);
+    g_calls.clear();
+    f.pass_call(kDrawA, f.t[0], 2);
+    CHECK(g_calls == Calls{{f.t[0], 2}});   // on the object itself, not checked against the closed calls
+    CHECK(native::early_visibility_counts().checked == 0);
+}
+
+TEST_CASE("M19-D17: in a pass of one walk a task with the moved flag is called twice, first under translate_by(+0x18)") {
+    EarlyFixture f;
+    // Class A in pass 0x8 (one walk; argument 1), a task with flag 0x00080000, a view without the mirror (0x000125E0's moved flags).
+    native::clear_early_visibility();
+    REQUIRE(native::override_with_function(kDrawA, &probe_draw));   // the slot back to the draw, from the fixture's wrapper
+    f.classes[0] = {f.va, 0x00012400, 0x00012500, 0x8, {kDrawA, 1, 0x40, {0x20, 0x24, 0x28, 0x2C, 0x10}, false}};
+    std::string error;
+    REQUIRE(native::install_early_visibility(f.classes, 1, error));
+    store32(f.t[0] + 4, 0x00080008);
+    store32(f.t[0] + 0x18, float_bits(3.0f));
+    store32(f.game + 0x7FA4, f.t[0]);
+    store32(f.t[0] + 0x34, 0);
+    native::early_visibility_prewalk(f.entry);
+    CHECK(g_calls == Calls{{f.t[0], 1}, {f.t[0], 1}});
+    CHECK(load32(f.t[0] + 0x28) == float_bits(0.0f));   // the second, unmoved call stored last
+    // The moved call came first: the pass's calls are checked in that order, the first under the walk's translation, the second without.
+    game::matrix::push();
+    game::matrix::translate_by(xmem::host<const game::matrix::Vector3>(f.t[0] + 0x18));
+    f.pass_call(kDrawA, f.t[0], 1);
+    game::matrix::pop();
+    f.pass_call(kDrawA, f.t[0], 1);
+    CHECK(native::early_visibility_counts().checked == 2);
+    CHECK(native::early_visibility_counts().differed == 0);
+}
+
+// With the object snapshot's copies (object_snapshot.h): the draw is handed the copy, the gate opens (the pre-walk returns the class), the
+// live task keeps its words until the gate's merge, and the sort depth the walk reads reaches the live task at the pass's call.
+TEST_CASE("M19-D17: with copies the pre-walk publishes the class, and a pass call puts the copy's sort depth into the live task") {
+    EarlyFixture f;
+    native::clear_early_visibility();
+    REQUIRE(native::override_with_function(kDrawA, &probe_draw));   // the slot back to the draw, from the fixture's wrapper
+    constexpr uint32_t kConstructor = 0x00011B00;   // a fixture slot standing for the constructor
+    const native::SnapshotClass copied[] = {{f.va, 0x40, kConstructor, 0, kDrawA, 0, 0, 0, true}};
+    std::string error;
+    REQUIRE(native::install_object_snapshot(error, copied, 1));
+    REQUIRE(native::install_early_visibility(f.classes, 1, error));   // class A only, over the snapshot's wrapper
+    for (uint32_t task : {f.t[0], f.t[3]}) {
+        Cpu c = native::thread_cpu();
+        c.esp = f.entry.esp - 0x300;
+        store32(c.esp, 0x00012345);
+        c.ecx = task;
+        slot_of(kConstructor)(c);
+    }
+    native::object_snapshot_post();
+    const uint32_t copy0 = native::object_snapshot_copy_of(f.t[0]);
+    REQUIRE(copy0 != f.t[0]);
+    CHECK(native::early_visibility_prewalk(f.entry) == 1u);   // every object called is copied: the gate opens
+    CHECK(native::early_visibility_counts().uncopied == 0);
+    // (Off the draw thread the snapshot's wrapper does not hand the draw the copy, and this test cannot run as the draw thread: its matrix
+    // stack would be the game's globals. So the probe's stores went to the live tasks, and the check finds the copy's words differ.)
+    f.pass_call(kDrawA, f.t[0], 2);
+    CHECK(load32(copy0 + 0x10) == 0x3F800000u);         // the pass's words, into the copy
+    CHECK(load32(f.t[0] + 0x10) == load32(copy0 + 0x10));   // and the sort depth into the live task, where 0x000110FC reads it
+    native::clear_object_snapshot();
 }

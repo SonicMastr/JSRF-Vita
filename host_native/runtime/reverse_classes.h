@@ -47,6 +47,8 @@ struct VisibilityCall {
     // it. For it the pre-walk computes the records' four words (`words`, record offsets; the fifth 0) natively, as that call does
     // (early_visibility.cpp), and the draw's own call is made as it comes.
     bool records = false;
+    // The current matrix the call stores (0x001BA950: 16 floats) for its rendering call to load (0x001BA8F0): its offset, or 0.
+    uint32_t matrix = 0;
 };
 
 struct ReverseClass {
@@ -59,9 +61,10 @@ struct ReverseClass {
 
 constexpr ReverseClass kReverseClasses[] = {
     // H: the flags +0x98, +0x9C (spec M19-D10). The draw 0x000BDFD0: case 7 (0x000BE04D..) stores +0x98, +0x9C, +0x140, +0x144 (through
-    // 0x000B9B50's second argument) and +0x10; case 8 renders the model at +0xA0. The late update 0x000BDE30 reads the flags and the collision
+    // 0x000B9B50's second argument) and +0x10, and the current matrix into +0x100 (0x000BE128..0x000BE12E); case 8 renders the model at
+    // +0xA0 under that matrix. The late update 0x000BDE30 reads the flags and the collision
     // records at +0x160, starts effects (task creations: joins) and clears the flags: nothing the rendering reads.
-    {0x001CDAE0, 0x000BDBA0, 0x000BDE30, 0x100, {0x000BDFD0, 7, 0x1A0, {0x98, 0x9C, 0x140, 0x144, 0x10}, false}},
+    {0x001CDAE0, 0x000BDBA0, 0x000BDE30, 0x100, {0x000BDFD0, 7, 0x1A0, {0x98, 0x9C, 0x140, 0x144, 0x10}, false, false, 0x100}},
     // G: +0xE0 and +0xE4 (both methods compare them), +0x184, +0x188 (spec M19-D13). The draw 0x000AE560: argument 2 stores +0xE0, +0xE4,
     // +0x184, +0x188 and +0x10 (0x000AE58C..0x000AE651); argument 3 renders the cloth at +0xF4 (0x00015F90). The update 0x000AE290 in its
     // running state reads the flags and adds a record to the tick's collision list (0x0022FCE8, which only the update reads). The late
@@ -81,15 +84,16 @@ constexpr ReverseClass kReverseClasses[] = {
     // the class writes. The flags came up between the update and the late update, the late update followed the heap's old bytes
     // (0x3900, a float) and the PC's stage route died there at tick ~22,600 (spec M19-D14). Since M19-D17 it is copied (object_snapshot.h):
     // its late update stores +0x4C (10) and +0xCC, which the rendering call (argument 8) reads. Argument 7 stores +0xC0, +0xC4, +0x184, +0x188
-    // and +0x10.
-    {0x001CD7B0, 0x000AF860, 0x000AFA90, 0x100, {0x000AFD40, 7, 0x20C, {0xC0, 0xC4, 0x184, 0x188, 0x10}, false}},
+    // and +0x10, and the current matrix into +0x144 (0x000AFE65..0x000AFE6B).
+    {0x001CD7B0, 0x000AF860, 0x000AFA90, 0x100, {0x000AFD40, 7, 0x20C, {0xC0, 0xC4, 0x184, 0x188, 0x10}, false, false, 0x144}},
     // The 0x290 class (vtable 0x001CD7F8, created by 0x000B9E70 with the task flags 0x00200100 (0x000B9FFA), so drawn in pass 0x100): its draw
     // (0x000B06E0) stores +0x130 (0x000B0713), +0x230 (0x000B09BC) and +0x134 (0x000B09C9); its update (0x000B0210) reads +0x130 (0x000B03FE)
     // and stores +0x230 (0x000B02F3), which the draw reads (0x000B0808 to 0x000B0917); its late update (0x000B0600) reads +0x130 (0x000B061D)
     // and clears +0x130 and +0x134 (0x000B06C2, 0x000B06CC). Beside the draw the update read the flag before the draw set it, and the late
     // update could clear it before the draw set it, moving it a tick (spec M19-D16). Since M19-D17 it is copied: the late update also stores
-    // +0x190 and +0x194, the rendering call's argument and model index. Argument 7 stores +0x130, +0x134, +0x230, +0x234 and +0x10.
-    {0x001CD7F8, 0x000B0210, 0x000B0600, 0x100, {0x000B06E0, 7, 0x290, {0x130, 0x134, 0x230, 0x234, 0x10}, false}},
+    // +0x190 and +0x194, the rendering call's argument and model index. Argument 7 stores +0x130, +0x134, +0x230, +0x234 and +0x10, and the
+    // current matrix into +0x1F0 (0x000B0998..0x000B099E).
+    {0x001CD7F8, 0x000B0210, 0x000B0600, 0x100, {0x000B06E0, 7, 0x290, {0x130, 0x134, 0x230, 0x234, 0x10}, false, false, 0x1F0}},
 };
 // Not here: the Y class (vtable 0x001CD518, the character's 0x240-byte child). Its draw (0x000A2960) writes +0x1AC, +0x1B0 and +0x1B4, a
 // fade state kept for its next draw: every load of those three offsets in the translation is in the draw itself (0x000A29D7 to 0x000A3207)
