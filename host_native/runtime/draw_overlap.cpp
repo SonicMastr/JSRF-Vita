@@ -302,7 +302,8 @@ void viewport_override(Cpu& c) {
         return;
     }
     // Spec M19-D17: the visibility calls of the reverse classes this pass will make, made first; their gates open here.
-    if (const uint32_t called = early_visibility_prewalk(c)) draw_visibility_published(called);
+    // (In the audit the pre-walk and its checks run, the gates do not open early.)
+    if (const uint32_t called = early_visibility_prewalk(c); called && !early_visibility_audit()) draw_visibility_published(called);
     std::atomic<uint32_t>* word = reinterpret_cast<std::atomic<uint32_t>*>(xmem::host<uint32_t>(c.ecx + g.addresses.viewport_flag_offset));
     const uint32_t sets_before = g.flag_sets.load(std::memory_order_relaxed);
     const uint32_t saved = word->exchange(g.job_flag, std::memory_order_acq_rel);

@@ -68,6 +68,9 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     // that store the vtable (0x000AF0D2 and 0x000AF7AD; 0x000AFF1D and 0x000B01AD).
     {0x001CD7B0, 0x20C, 0x000AF090, 0x000AF790, 0x000AFD40, 0, 0, 0, true},
     {0x001CD7F8, 0x290, 0x000AFEE0, 0x000B0190, 0x000B06E0, 0, 0, 0, true},
+    // The E class (0x000B9E70's 0x4C-byte row with 0x1E0-byte records, merged back like X's pool): its update methods run beside its pass
+    // since M19-D17, and they write the records' transforms and states (the type handlers) that its pass-0x8 call renders from.
+    {0x001CD838, 0x4C, 0x000B0A20, 0x000B1130, 0x000B2D20, 0x44, 0x48, 0x1E0, true},
 };
 // The merge_back classes are map-object classes of 0x000B9E70's switch (the row's malloc size): 0x000BDFD0 writes this+0x98, +0x9C,
 // +0x140, +0x10, a state kept for the next frame's update; the vtable's draw is at +0xC, its constructor and destructor are the two
@@ -78,11 +81,10 @@ constexpr SnapshotClass kSnapshotClasses[] = {
 // changed in no window, and the 0xD0 stage-sequence class, vtable 0x001CCE70 (constructor 0x0007B850, destructor 0x0007AF80, draw
 // 0x0007B750), whose three changed in none. The Vita's guest memory copies at about 200 MB/s (s41 to s42: 0.22 ms for 49 KB), so a class
 // whose contested words never change is not worth its bytes.
-// Not copied either: the 0x4C class with 0x1E0-byte records (vtable 0x001CD838, constructor 0x000B0A20, destructor 0x000B1130, draw
-// 0x000B2D20; the records are [this+0x44], their count [this+0x48]). The draw stores into them (the census's reverse words, which the
-// update reads a frame later) but the stored value differed between a job's post and its join in 3 of 197 windows, and merging the
-// records back cost 0.24 ms a frame. It is drawn live and gated instead (reverse_classes.h): the records' class is E (spec M19-D10). The
-// 0x290 class was left live and gated the same way (1 of 212 windows; M19-D16) until M19-D17 copied it (above).
+// The 0x4C class with 0x1E0-byte records (E; vtable 0x001CD838, constructor 0x000B0A20, destructor 0x000B1130, draw 0x000B2D20; the
+// records are [this+0x44], their count [this+0x48]) and the 0x290 class were left live and gated (spec M19-D10, D16): their draws' stored
+// words differed between a job's post and its join in 3 of 197 and 1 of 212 windows, and merging E's records back cost 0.24 ms a frame.
+// M19-D17 copied both (above), so that their update methods can run beside their passes.
 constexpr uint32_t kSnapshotMax = 256;   // objects copied in all (the arena holds this many of the largest class); one beyond is read live
 
 // Wraps every class's constructor and destructor slot (keeping what they held). False, with `error`, when the translation has no slot

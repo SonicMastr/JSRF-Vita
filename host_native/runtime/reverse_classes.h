@@ -43,6 +43,10 @@ struct VisibilityCall {
     uint32_t size;          // the object's bytes (the _malloc of its creation), copied for the check of the draw's own call
     uint32_t words[5];      // the words that call stores (every call of the draw stores the first, 1, when the region bit is set)
     bool late_waits;        // the late update rewrites what the pass's rendering call reads live: it still waits for the pass
+    // The E class's draw has no call that only computes visibility: its one call (argument 1, pass 0x8) computes each record's and renders
+    // it. For it the pre-walk computes the records' four words (`words`, record offsets; the fifth 0) natively, as that call does
+    // (early_visibility.cpp), and the draw's own call is made as it comes.
+    bool records = false;
 };
 
 struct ReverseClass {
@@ -64,7 +68,13 @@ constexpr ReverseClass kReverseClasses[] = {
     // update 0x000AE430 steps the cloth (0x00015520 on +0xF4: its points at [+0x84], which the rendering reads live), so it keeps the gate.
     {0x001CD730, 0x000AE290, 0x000AE430, 0x10, {0x000AE560, 2, 0x1D4, {0xE0, 0xE4, 0x184, 0x188, 0x10}, true}},
     {0x001CA678, 0x00043370, 0x000433C0, 0x8},     // X: each record's +0x1C (both methods load it); its draw runs in passes 0x4 and 0x8 (spec M19-D13)
-    {0, 0x000B1290, 0x000B12D0, 0x8},              // E: records its draw writes live (spec M19-D10)
+    // E (vtable 0x001CD838, 0x4C bytes with 0x1E0-byte records at [+0x44], their count +0x48; created by 0x000B9E70 with the task flags
+    // 0x00200008 (0x000BA3E1), so drawn in pass 0x8 with argument 1): records its draw writes (spec M19-D10). The draw 0x000B2D20's argument
+    // 1 path, for each record that is in use ([r] != 0) with its region bit set (+0x6C, 0x0006AC10): +0x74 = 1 (0x000B2D72), and unless
+    // +0x144 is 10 its sphere through the record's transform (+0xA8, +0xB4, +0xC0) into +0x138 and +0x13C (0x000B2E41..0x000B2E49), +0x78
+    // = 1 for class 0 or 1 (0x000B2E6C), then the rendering. The update and late update dispatch on each record's type (the tables at
+    // 0x00215D48 and 0x00215D54) and the late update clears +0x74, +0x78 and +0x7C. Copied with its records since M19-D17.
+    {0x001CD838, 0x000B1290, 0x000B12D0, 0x8, {0x000B2D20, 1, 0x4C, {0x74, 0x78, 0x138, 0x13C, 0}, false, true}},
     // W (vtable 0x001CD7B0, 0x20C bytes, created by 0x000B9E70 with the task flags 0x00200100, so drawn in pass 0x100): its draw
     // (0x000AFD40) raises +0xC0 (0x000AFD6F) and, when the draw goes on, +0xC4 (0x000AFE96); its update (0x000AF860) sees both and sets up the
     // list its late update (0x000AFA90) follows from +0x1A0 or +0x1DC (0x000AFA31 to 0x000AFA87, 0x000AFAC7 to 0x000AFAE0), a field nothing in

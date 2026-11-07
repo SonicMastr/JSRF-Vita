@@ -225,9 +225,11 @@ bool matrix_rows_selected() {
                 if (native::early_visibility_installed()) {
                     // Spec M19-D17: the pre-walks, the pass's checks and every count that says the early words were not the pass's.
                     const native::EarlyVisibilityCounts ev = native::early_visibility_counts();
-                    std::string early, arguments;
+                    std::string early, arguments, unwalked;
                     for (size_t i = 0; i < native::kReverseClassCount; ++i) {
                         char part[64];
+                        std::snprintf(part, sizeof part, "%s%s %llu", i ? ", " : "", kClassNames[i], static_cast<unsigned long long>(ev.unwalked[i]));
+                        unwalked += part;
                         std::snprintf(part, sizeof part, "%s%s %llu", i ? ", " : "", kClassNames[i], static_cast<unsigned long long>(oc.class_early[i]));
                         early += part;
                         std::snprintf(part, sizeof part, "%s%s 0x%llX", i ? ", " : "", kClassNames[i], static_cast<unsigned long long>(ev.arguments[i]));
@@ -236,12 +238,13 @@ bool matrix_rows_selected() {
                     log::write(log::Level::Info,
                                "draw thread: early visibility: %llu viewport passes pre-walked, %llu calls; the pass's own calls %llu checked, "
                                "%llu differed, %llu out of order, %llu unmatched; %llu never reached; %llu later-view calls; gates let through "
-                               "early by class: %s; draw arguments by class: %s",
+                               "early by class: %s; draw arguments by class: %s; calls in jobs not pre-walked by class: %s; %llu viewport "
+                               "passes not pre-walked",
                                static_cast<unsigned long long>(ev.prewalks), static_cast<unsigned long long>(ev.calls),
                                static_cast<unsigned long long>(ev.checked), static_cast<unsigned long long>(ev.differed),
                                static_cast<unsigned long long>(ev.out_of_order), static_cast<unsigned long long>(ev.unmatched),
                                static_cast<unsigned long long>(ev.not_reached), static_cast<unsigned long long>(ev.later_views),
-                               early.c_str(), arguments.c_str());
+                               early.c_str(), arguments.c_str(), unwalked.c_str(), static_cast<unsigned long long>(ev.skipped));
                 }
                 log::write(log::Level::Info, "draw thread: reverse gate by class: %s; from the last waited gate to the post %.2f ms (%llu posts)",
                            by_class.c_str(), oc.gated_posts ? double(oc.gate_to_post_ns) / 1e6 / double(oc.gated_posts) : 0.0,
@@ -1086,9 +1089,24 @@ int boot(const Options& o) {
         // Spec M19-D17: the map objects' visibility calls made at each viewport pass's start, over the copies' draw wrappers (the classes'
         // update methods then run beside the pass's rendering, which reads the copies).
         if (o.overlap_copies) {
-            if (!native::install_early_visibility(native::kReverseClasses, native::kReverseClassCount, err))
+            // JSRF_EARLY_VISIBILITY_AUDIT=1 (a developer check on the PC): the pre-walk without opening the gates early, so that the E draw's
+            // own stores check the native record computation.
+            bool audit = false;
+#if defined(_WIN32)
+            {
+                char* value = nullptr;
+                size_t length = 0;
+                audit = _dupenv_s(&value, &length, "JSRF_EARLY_VISIBILITY_AUDIT") == 0 && value && value[0] == '1';
+                std::free(value);
+            }
+#else
+            if (const char* value = std::getenv("JSRF_EARLY_VISIBILITY_AUDIT")) audit = value[0] == '1';
+#endif
+            if (!native::install_early_visibility(native::kReverseClasses, native::kReverseClassCount, err, native::EarlyVisibilityLayout{},
+                                                  audit))
                 return fail(err + " (" + cert + ")");
-            log::write(log::Level::Info, "draw thread: early visibility on the H, G, W and 0x290 classes' draws (spec M19-D17)");
+            log::write(log::Level::Info, "draw thread: early visibility on the H, G, E, W and 0x290 classes' draws (spec M19-D17)%s",
+                       audit ? "; audit: the gates do not open early" : "");
         }
         xd3d8::set_foreign_entry_hook(&overlap_foreign_entry);
         g_overlap_on = true;

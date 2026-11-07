@@ -270,17 +270,140 @@ TEST_CASE("M19-D17: no pre-walk when another walk draws (a walk mode is set) or 
     CHECK(native::early_visibility_counts().prewalks == 0);
 }
 
-TEST_CASE("M19-D17: the game's visibility classes are the map objects' four, each call the first walk's argument of its pass") {
+TEST_CASE("M19-D17: the game's visibility classes are the map objects' four and E, each call the first walk's argument of its pass") {
     // The table at 0x001EB880: pass 0x10's first walk draws with 2, pass 0x100's with 7.
     size_t with = 0;
     for (const native::ReverseClass& cls : native::kReverseClasses) {
         if (!cls.visibility.draw) continue;
         ++with;
         CHECK(cls.vtable != 0u);   // copied (object_snapshot.h): the pass's rendering call reads the copy
+        if (cls.visibility.records) {
+            CHECK(cls.draw_pass == 0x8u);   // E: its one call, argument 1 of pass 0x8 (one walk)
+            CHECK(cls.visibility.argument == 1u);
+            continue;
+        }
         CHECK(cls.visibility.argument == (cls.draw_pass == 0x10 ? 2u : 7u));
         CHECK(cls.visibility.words[4] == 0x10u);   // the sort depth the walk reads after the call
     }
-    CHECK(with == 4);
+    CHECK(with == 5);
     CHECK(native::kReverseClasses[native::reverse_class_of(0x000AE430)].visibility.late_waits);    // G's cloth step
     CHECK_FALSE(native::kReverseClasses[native::reverse_class_of(0x000BDE30)].visibility.late_waits);
+}
+
+// The E class's kind (VisibilityCall::records): the pre-walk computes each record's four words natively, and the pass's own call (which
+// renders) is made as it comes, checked before and after.
+namespace {
+uint32_t g_view_class = 1;
+uint32_t fake_classify(uint32_t viewed, float* depth) {
+    *depth = float(viewed & 0xFF);   // the viewed object's address stands in for its depth
+    native::thread_cpu().ecx = 0xDEAD0002;   // as 0x000B9B50's guest call of the device leaves the thread's registers
+    return g_view_class;
+}
+int g_records_draws = 0;
+uint32_t g_region_bits = 0;   // the fixture's region bit array
+void records_draw(Cpu& c) {   // the E draw's argument-1 path as the game makes it: +0x74, and for state != 10 +0x138, +0x13C and +0x78
+    ++g_records_draws;
+    const uint32_t object = c.ecx;   // (kept, as the translation keeps it in ESI: the classifier's guest call changes the registers)
+    const uint32_t base = load32(object + 0x44);
+    for (uint32_t i = 0; i < load32(object + 0x48); ++i) {
+        const uint32_t r = base + i * 0x1E0;
+        if (!load32(r)) continue;
+        const uint32_t region = load32(r + 0x6C);
+        if (!((load32(g_region_bits + 4 * (region >> 5)) >> (region & 31)) & 1u)) continue;
+        store32(r + 0x74, 1);
+        if (load32(r + 0x144) == 10) continue;
+        float depth;
+        const uint32_t view_class = fake_classify(load32(r + 0x8C), &depth);
+        store32(r + 0x138, view_class);
+        store32(r + 0x13C, float_bits(depth));
+        if (view_class <= 1) store32(r + 0x78, 1);
+    }
+    c.esp += 8;
+}
+}  // namespace
+
+TEST_CASE("M19-D17: a records class's words are computed per record at the pre-walk and checked around the pass's own call") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& entry = native::thread_cpu();
+    const uint32_t globals = xmem::guest(guest.bytes(game::matrix::kStackGlobalsBytes));
+    game::matrix::init_thread_stack(globals, xmem::guest(guest.bytes(0x600)), game::matrix::kGameStackDepth);
+    game::matrix::g_copy_stack_globals = globals;
+    xmem::set_thread_tag(xmem::kMatrixCopyTag);
+    REQUIRE(native::override_with_function(0x00012380, &records_draw));
+    const uint32_t vtable = xmem::guest(guest.bytes(0x20));
+    store32(vtable + 0xC, 0x00012380);
+    const native::ReverseClass table[] = {
+        {vtable, 0x00012400, 0x00012500, 0x8, {0x00012380, 1, 0x4C, {0x74, 0x78, 0x138, 0x13C, 0}, false, true}}};
+    native::EarlyVisibilityLayout layout;
+    layout.region_bits = xmem::guest(guest.bytes(0x20));
+    layout.classify_view_depth = &fake_classify;
+    store32(layout.region_bits, 0x5);   // regions 0 and 2 seen
+    g_region_bits = layout.region_bits;
+    std::string error;
+    REQUIRE(native::install_early_visibility(table, 1, error, layout));
+    // The object: three records (in use in region 0; in use in region 1, unseen; in use in region 2 with state 10), and a task in pass 0x8.
+    const uint32_t object = xmem::guest(guest.bytes(0x50));
+    const uint32_t records = xmem::guest(guest.bytes(3 * 0x1E0));
+    store32(object, vtable);
+    store32(object + 4, 0x00200008);
+    store32(object + 0xC, 1);
+    store32(object + 0x44, records);
+    store32(object + 0x48, 3);
+    const uint32_t regions[3] = {0, 1, 2}, states[3] = {0, 0, 10};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t r = records + i * 0x1E0;
+        store32(r, 1);
+        store32(r + 0x6C, regions[i]);
+        store32(r + 0x144, states[i]);
+        store32(r + 0x8C, 0x40 + i);   // the fake depth (the rotation at +0xB4 stays zero)
+        store32(r + 0xC0, float_bits(1.0f));
+        store32(r + 0xC4, float_bits(1.0f));
+        store32(r + 0xC8, float_bits(1.0f));
+    }
+    const uint32_t game = xmem::guest(guest.bytes(0x8800)), view = xmem::guest(guest.bytes(0x40));
+    store32(game + 0x87EC, view);
+    store32(view + 0xC, 1);
+    store32(game + 0x7FA4, object);
+    entry.ecx = game;
+    entry.esp = xmem::guest(guest.bytes(0x1000)) + 0xF00;
+    store32(entry.esp + 4, 0);
+    store32(entry.esp + 8, 1);   // a mirrored view: one walk, no moved draw, and the second skips flag 0x00200000
+    CHECK(native::early_visibility_prewalk(entry) == 1u);
+    CHECK(g_records_draws == 0);   // the draw itself is not called: it renders
+    CHECK(load32(records + 0x74) == 1u);
+    CHECK(load32(records + 0x78) == 1u);
+    CHECK(load32(records + 0x13C) == float_bits(64.0f));
+    CHECK(load32(records + 0x1E0 + 0x74) == 0u);       // region 1 unseen
+    CHECK(load32(records + 0x3C0 + 0x74) == 1u);       // seen, but state 10: nothing more
+    CHECK(load32(records + 0x3C0 + 0x138) == 0u);
+    // The pass's call, on the thread's own registers as the walk makes it: made, and checked before and after.
+    const uint32_t entry_esp = entry.esp;
+    Cpu& c = entry;
+    c.esp -= 0x100;
+    store32(c.esp, 0x000111FC);
+    store32(c.esp + 4, 1);
+    c.ecx = object;
+    slot_of(0x00012380)(c);
+    CHECK(g_records_draws == 1);
+    CHECK(native::early_visibility_counts().checked == 1);
+    CHECK(native::early_visibility_counts().differed == 0);
+    // A view class that changed between the two: counted.
+    CHECK(c.esp == entry_esp - 0x100 + 8);   // the call's RET 4
+    native::early_visibility_job_end();
+    entry.esp = entry_esp;
+    entry.ecx = game;
+    native::early_visibility_prewalk(entry);
+    g_view_class = 2;
+    c.esp = entry_esp - 0x100;
+    store32(c.esp, 0x000111FC);
+    store32(c.esp + 4, 1);
+    c.ecx = object;
+    slot_of(0x00012380)(c);
+    CHECK(native::early_visibility_counts().differed == 1);
+    g_view_class = 1;
+    native::clear_early_visibility();
+    xmem::set_thread_tag(0);
+    game::matrix::g_copy_stack_globals = 0;
 }

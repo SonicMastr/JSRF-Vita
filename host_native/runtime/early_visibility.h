@@ -27,6 +27,9 @@
 
 namespace native {
 
+// 0x000B9B50 on the viewed object at a guest address.
+uint32_t game_classify_view_depth(uint32_t viewed, float* depth);
+
 // The game object's fields the viewport pass reads (0x00012C80; the facts above).
 struct EarlyVisibilityLayout {
     uint32_t run_list = 0x7FA4;                          // the walks' run list (0x0001304D, 0x00012609)
@@ -34,13 +37,21 @@ struct EarlyVisibilityLayout {
     uint32_t view = 0x87EC;                              // the view being drawn
     uint32_t view_mask = 0xC;                            // its mask, the walks' fifth argument
     uint32_t mirror = 0x18;                              // the second walk's translation
+    // The E class's record computation (reverse_classes.h, VisibilityCall::records): the region bits 0x0006AC10 tests (thiscall on
+    // 0x0020C6C0, the bit array at its +8, which the camera's draw sets through 0x0006A970) and 0x000B9B50 on a viewed object's guest
+    // address (game::objects::classify_view_depth, which asks the device's +0x9C). The tests name their own.
+    uint32_t region_bits = 0x0020C6C8;
+    uint32_t (*classify_view_depth)(uint32_t viewed, float* depth) = &game_classify_view_depth;
 };
 constexpr uint32_t kMirrorSkip = 0x00200000;   // the second walk's skip flags (0x000130F6)
 
 // Wraps the draw slot of every class with a VisibilityCall (keeping what it held: the object snapshot's wrapper, installed first).
 // False, with `error`, when a draw has no slot or no guest scratch can be had.
+// `audit` (JSRF_EARLY_VISIBILITY_AUDIT, the PC's check of the E records' native computation): the pre-walk runs and the checks are made, but
+// the overlap does not open the gates early (early_visibility_audit), and a records class's pass call stores from the pre-walk's starting
+// words, so the draw's own stores answer the native computation.
 bool install_early_visibility(const ReverseClass* classes, size_t count, std::string& error,
-                              const EarlyVisibilityLayout& layout = EarlyVisibilityLayout{});
+                              const EarlyVisibilityLayout& layout = EarlyVisibilityLayout{}, bool audit = false);
 // On the draw thread at the viewport pass's entry (`at_entry`, the thread's own registers, as 0x00012C80 receives them: ECX the game
 // object, [esp+4] and [esp+8] its arguments): the pre-walk, which leaves the registers as it found them. Returns the classes (bit i:
 // classes[i]) whose visibility call it made for at least one object.
@@ -56,6 +67,8 @@ struct EarlyVisibilityCounts {
     uint64_t out_of_order = 0;   // pass calls on another object than the next one the pre-walk called (made as they came)
     uint64_t unmatched = 0;      // pass calls of a class the pre-walk had called, with no call of its left (made as they came)
     uint64_t not_reached = 0;    // pre-walk calls the pass never made
+    uint64_t unwalked[kReverseClassCount] = {};   // the class's visibility-argument calls in a job no pre-walk called it in (by class)
+    uint64_t skipped = 0;        // viewport passes not pre-walked (a walk mode set, or the run list empty)
     // A job's later viewport pass that calls a class the gate already opened on: its calls whose stores differ from the object's last
     // ones in the job, or that call an object no earlier pass did (the update read the earlier words).
     uint64_t later_views = 0;
@@ -63,6 +76,7 @@ struct EarlyVisibilityCounts {
 };
 EarlyVisibilityCounts early_visibility_counts();
 bool early_visibility_installed();
+bool early_visibility_audit();
 // Forgets everything (tests, after clear_overrides).
 void clear_early_visibility();
 
