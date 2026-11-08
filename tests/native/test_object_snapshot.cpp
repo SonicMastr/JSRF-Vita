@@ -250,3 +250,108 @@ TEST_CASE("M19-D8: a child's parent pointer is aimed at the parent's copy, and t
     CHECK(load32(kid + 0x24) == parent);
     native::clear_object_snapshot();
 }
+
+// Spec M19-D18: a class whose draw computes its models' world matrices ([model+0x20], one 0x40-byte matrix a bone, [model+0x1C] bones;
+// the walker 0x0005E9B0 under 0x00047970) while the update computes them too. The copy's model fields name proxies: each model's bytes
+// with +0x20 aimed at a copy of its matrices, so the draw computes and reads its own; the live object and model are untouched.
+TEST_CASE("M19-D18: a copied object's models are proxied: the draw's matrices are its own, the update's stay live") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    native::SnapshotClass character = {0x001CCFF8, 0x60, kFixtureConstructor, kFixtureDestructor, 0x00082770};
+    character.models = 0x40;
+    character.model_count = 4;
+    REQUIRE(native::install_object_snapshot(error, &character, 1));
+    const native::ModelClass kCharacterModel = native::kModelClasses[1];   // 0x001CA5CC, 0x8C bytes
+    const uint32_t object = xmem::guest(guest.bytes(0x60));
+    const uint32_t model = xmem::guest(guest.bytes(kCharacterModel.size));
+    const uint32_t bare = xmem::guest(guest.bytes(kCharacterModel.size));   // a model with no bone tree or matrices of its own
+    const uint32_t matrices = xmem::guest(guest.bytes(2 * 0x40));
+    store32(model, kCharacterModel.vtable);
+    store32(model + 0x08, 0x0BADB0D0);   // the bone nodes: shared, read only
+    store32(model + 0x1C, 2);
+    store32(model + 0x20, matrices);
+    store32(model + 0x88, 0x88888888);   // a word of the derived class's part
+    for (uint32_t i = 0; i < 32; ++i) store32(matrices + 4 * i, 0x3F000000 + i);
+    store32(bare, kCharacterModel.vtable);
+    store32(bare + 0x1C, 2);
+    store32(bare + 0x20, 0);
+    store32(bare + 0x24, 4);
+    store32(object, character.vtable);
+    store32(object + 0x40, model);   // model 0
+    store32(object + 0x44, 0);       // no model 1
+    store32(object + 0x48, model);   // model 2: the same model, one proxy
+    store32(object + 0x4C, bare);    // model 3: nothing to compute, left live
+    construct(c, object);
+    const native::ObjectSnapshotCounts before = native::object_snapshot_counts();
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    const uint32_t proxy = load32(copy + 0x40);
+    REQUIRE(proxy != model);
+    CHECK(proxy != 0u);
+    CHECK(load32(copy + 0x44) == 0u);
+    CHECK(load32(copy + 0x48) == proxy);
+    CHECK(load32(copy + 0x4C) == bare);
+    CHECK(load32(proxy) == kCharacterModel.vtable);
+    CHECK(load32(proxy + 0x08) == 0x0BADB0D0u);
+    CHECK(load32(proxy + 0x1C) == 2u);
+    CHECK(load32(proxy + 0x88) == 0x88888888u);
+    const uint32_t matrices_copy = load32(proxy + 0x20);
+    REQUIRE(matrices_copy != matrices);
+    CHECK(load32(matrices_copy + 0x7C) == 0x3F00001Fu);   // the matrices as the update left them
+    store32(matrices_copy + 0x40, 0xD0D0D0D0);   // the draw computes bone 1
+    store32(matrices + 0x44, 0xBBBBBBBB);        // the update computes it too
+    CHECK(load32(matrices + 0x40) == 0x3F000010u);
+    CHECK(load32(matrices_copy + 0x44) == 0x3F000011u);
+    CHECK(load32(object + 0x40) == model);   // the live object names the live model
+    CHECK(load32(model + 0x20) == matrices);
+    CHECK(native::object_snapshot_counts().models == before.models + 1);
+    CHECK(native::object_snapshot_counts().models_refused == before.models_refused);
+    native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D18: a model field that is not a known model, or one with an implausible bone count, is left live") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    native::SnapshotClass character = {0x001CCFF8, 0x60, kFixtureConstructor, kFixtureDestructor, 0x00082770};
+    character.models = 0x40;
+    character.model_count = 2;
+    REQUIRE(native::install_object_snapshot(error, &character, 1));
+    const uint32_t object = xmem::guest(guest.bytes(0x60));
+    const uint32_t other = xmem::guest(guest.bytes(0x100));
+    const uint32_t huge = xmem::guest(guest.bytes(0x100));
+    store32(other, 0x001C0000);   // another class
+    store32(huge, native::kModelClasses[0].vtable);
+    store32(huge + 0x1C, 100000);
+    store32(huge + 0x20, other);
+    store32(object, character.vtable);
+    store32(object + 0x40, other);
+    store32(object + 0x44, huge);
+    construct(c, object);
+    const native::ObjectSnapshotCounts before = native::object_snapshot_counts();
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    CHECK(load32(copy + 0x40) == other);
+    CHECK(load32(copy + 0x44) == huge);
+    CHECK(native::object_snapshot_counts().models == before.models);
+    CHECK(native::object_snapshot_counts().models_refused == before.models_refused + 2);
+    native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D18: the character class's copy proxies its thirteen models (+0xF20 to +0xF50)") {
+    bool found = false;
+    for (const native::SnapshotClass& cls : native::kSnapshotClasses) {
+        if (cls.vtable != 0x001CCFF8) continue;
+        found = true;
+        CHECK(cls.models == 0xF20u);
+        CHECK(cls.model_count == 13u);
+    }
+    CHECK(found);
+}

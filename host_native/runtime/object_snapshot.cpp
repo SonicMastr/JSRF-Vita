@@ -53,6 +53,7 @@ struct CopyEntry {
 };
 std::vector<CopyEntry> g_copies;   // sorted by object: the post's order
 std::vector<std::pair<uint32_t, uint32_t>> g_live;     // the post's scratch: (object, class index), kept to spare an allocation a post
+std::vector<std::pair<uint32_t, uint32_t>> g_proxies;  // the post's scratch: (model, its proxy), one proxy for a model several fields name
 struct Merge {
     uint32_t live, copy, pristine, size;
     uint32_t parent_copy;   // the object's copy, for a record array's entry (0 for an object's): drawn follows the object
@@ -136,6 +137,32 @@ const DispatchEntry* find_entry(uint32_t address) {
     for (size_t i = 0; i < count; ++i)
         if (entries[i].address == address) return &entries[i];
     return nullptr;
+}
+
+// Spec M19-D18: what a model field holds: 0 when it is not a model of a known class (kModelClasses) with a plausible bone count, the
+// model's class size otherwise.
+uint32_t model_size(uint32_t model) {
+    if (!readable(model, 4)) return 0;
+    const uint32_t vtable = game::recomp::load32(model);
+    for (const ModelClass& cls : kModelClasses)
+        if (vtable == cls.vtable && readable(model, cls.size) && game::recomp::load32(model + kModelBones) <= kMaxModelBones) return cls.size;
+    return 0;
+}
+
+// Spec M19-D18: a proxy of `model` in the arena (its bytes, with +0x20 aimed at a copy of its matrices), or 0 when the matrices are not
+// readable or the arena is full: the draw then uses the live model, as before.
+uint32_t make_model_proxy(uint32_t model, uint32_t size, uint32_t& used, uint32_t arena_bytes) {
+    const uint32_t matrices = game::recomp::load32(model + kModelMatrices);
+    const uint32_t matrix_bytes = game::recomp::load32(model + kModelBones) * kBoneMatrixBytes;
+    if (!readable(matrices, matrix_bytes)) return 0;
+    const uint32_t header = (size + 15u) & ~15u;
+    if (used + header + matrix_bytes > arena_bytes) return 0;
+    const uint32_t proxy = g_arena + used;
+    std::memcpy(xmem::host<uint8_t>(proxy), xmem::host<const uint8_t>(model), size);
+    std::memcpy(xmem::host<uint8_t>(proxy + header), xmem::host<const uint8_t>(matrices), matrix_bytes);
+    game::recomp::store32(proxy + kModelMatrices, proxy + header);
+    used += header + matrix_bytes;   // (a matrix is 0x40 bytes: the end stays 16-aligned)
+    return proxy;
 }
 
 }  // namespace
@@ -269,6 +296,31 @@ void object_snapshot_post() {
             const auto it = std::lower_bound(g_copies.begin(), g_copies.end(), target,
                                              [](const CopyEntry& entry, uint32_t value) { return entry.object < value; });
             if (it != g_copies.end() && it->object == target) game::recomp::store32(e.copy + offset, it->copy);
+        }
+    }
+    // Spec M19-D18: the copies' model fields are aimed at proxies, so the draw computes and reads world matrices of its own.
+    g_proxies.clear();
+    for (const CopyEntry& e : g_copies) {
+        const SnapshotClass& cls = g_classes[e.cls];
+        for (uint32_t k = 0; k < cls.model_count; ++k) {
+            const uint32_t field = e.copy + cls.models + 4 * k;
+            const uint32_t model = game::recomp::load32(field);
+            if (!model) continue;
+            uint32_t proxy = 0;
+            for (const auto& known : g_proxies)
+                if (known.first == model) proxy = known.second;
+            if (!proxy) {
+                const uint32_t size = model_size(model);
+                if (size && game::recomp::load32(model + kModelMatrices) == 0) continue;   // no matrices of its own: nothing the draw computes
+                proxy = size ? make_model_proxy(model, size, used, kArenaBytes) : 0;
+                if (!proxy) {
+                    ++g_counts.models_refused;
+                    continue;
+                }
+                g_proxies.emplace_back(model, proxy);
+                ++g_counts.models;
+            }
+            game::recomp::store32(field, proxy);
         }
     }
     for (const Merge& m : g_merges) std::memcpy(xmem::host<uint8_t>(m.pristine), xmem::host<const uint8_t>(m.copy), m.size);

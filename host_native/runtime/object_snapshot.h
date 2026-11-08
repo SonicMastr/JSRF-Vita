@@ -25,12 +25,37 @@ struct SnapshotClass {
     // Offsets of fields that hold another copied object's address (a child's parent pointer): the copy's field is aimed at that object's
     // copy, so a function the draw method calls with it reads the copy too. 0 ends the list.
     uint32_t swizzle[4] = {0, 0, 0, 0};
+    // Spec M19-D18: the object's model pointers (`model_count` fields from offset `models`), each a model whose world matrices the draw
+    // computes and reads while the update computes them too. The copy's fields are aimed at proxies (below). 0: none.
+    uint32_t models = 0, model_count = 0;
 };
+// Spec M19-D18: the model classes: the base (vtable 0x001CAA8C, constructor 0x00048100; operator new(0x74) at 0x00027048 and its other
+// creators) and the characters' (vtable 0x001CA5CC, constructor 0x000416C0 over the base's; operator new(0x8C) at 0x0002816F, 0x0002A400,
+// 0x00031A7B and 0x00031EE3). A model's +0x20 is one world matrix a bone, 0x40 bytes each, [+0x1C] bones (0x000482C2..0x000482F8
+// allocate it); a model without a bone tree of its own (+8 null, flag 4 at +0x24: 0x000480C0 tests it) has none. The walker 0x0005E9B0
+// stores bone i's matrix there for whoever calls 0x00047970 with the model (0x0005EA95..0x0005EA9D), and the draws that follow read it
+// (0x000480C0, 0x00069D70, 0x00069DC0). The walker's other per-model stores go nowhere under 0x00047970 (its mode 2 handler, the table
+// 0x001FA1B0's third row, is 0x00011C90, the empty stub). A model is shared by every object that names it, so the array is scratch that
+// each side computes before it reads it: a proxy gives the draw its own. The proxy is the model's bytes, with +0x20 aimed at a copy of the
+// matrices taken at the post (the update's, which a draw reads when it draws a model it did not compute in that call).
+struct ModelClass {
+    uint32_t vtable, size;
+};
+constexpr ModelClass kModelClasses[] = {{0x001CAA8C, 0x74}, {0x001CA5CC, 0x8C}};
+constexpr uint32_t kModelBones = 0x1C;
+constexpr uint32_t kModelMatrices = 0x20;
+constexpr uint32_t kBoneMatrixBytes = 0x40;
+constexpr uint32_t kMaxModelBones = 256;
 // The animated task objects (0x000B4150: _malloc(0x21C); 0x000AD7C0 writes, 0x000AD040 reads) and the two character task objects
 // (0x000A6980: _malloc(0x1178); the update's 0x00084E80 and its callees write, the draw method 0x00082770 and 0x00081860 read).
 constexpr SnapshotClass kSnapshotClasses[] = {
     {0x001CD6E8, 0x21C, 0x000AD4B0, 0x000ACFB0, 0x000AD040},
-    {0x001CCFF8, 0x1178, 0x00084200, 0x0007E830, 0x00082770},
+    // The character's models (+0xF20 to +0xF50, thirteen from the bank: 0x0009CC5F..0x0009CC80) are proxied, spec M19-D18: its draw
+    // (0x00081860) computes a model's matrices at 0x00081A55 (0x00047970 on [this + [this+0xF88]*4 + 0xF20]) in every pass it is drawn in
+    // (0x4000, 0x40, 0x1000) and then draws under them (pass 0x4000's parts at 0x00082720, through 0x0006A100), while the update computes
+    // them for itself. Beside the draw the update's stores landed between the draw's and its reads: Corn's hat on another tick's bones, two
+    // poses alternating, the shadow's polygons across the screen (session s132).
+    {0x001CCFF8, 0x1178, 0x00084200, 0x0007E830, 0x00082770, 0, 0, 0, false, {0, 0, 0, 0}, 0xF20, 13},
     // The census's other snapshot words (spec M19-D8 step 3): the characters' two 0x1E9C children (constructed by 0x000963E0 and
     // 0x000969E0 from the character's constructor; draws 0x00096560, 0x00096B60), the 0x4C map-object class that 0x000BA290
     // creates for its case 5 (constructor 0x000B4FD0, destructor 0x000B5CC0, draw 0x000B5EB0) and the 0xD0 stage-sequence
@@ -113,6 +138,7 @@ struct ObjectSnapshotCounts {
     uint64_t posts = 0, copied = 0, overflow = 0, registered = 0, bytes = 0;
     uint64_t merged_words = 0, merge_conflicts = 0, culled_unreadable = 0, culled_vtable = 0, merge_dead = 0;   // dead entries dropped at a post, by how it was told   // the merge's stores, and the words both threads stored
     uint64_t copied_by_class[16] = {};   // by index in the class list, summed over the posts
+    uint64_t models = 0, models_refused = 0;   // spec M19-D18: model proxies made, and model fields left live (not a known model, or no room)
 };
 ObjectSnapshotCounts object_snapshot_counts();
 // Forgets everything and puts the slot back (tests, after clear_overrides).
