@@ -345,13 +345,118 @@ TEST_CASE("M19-D18: a model field that is not a known model, or one with an impl
     native::clear_object_snapshot();
 }
 
-TEST_CASE("M19-D18: the character class's copy proxies its thirteen models (+0xF20 to +0xF50)") {
+TEST_CASE("M19-D18: the character class's copy proxies its thirteen models (+0xF20 to +0xF50) and its ten chains (+0xF5C to +0xF80)") {
     bool found = false;
     for (const native::SnapshotClass& cls : native::kSnapshotClasses) {
         if (cls.vtable != 0x001CCFF8) continue;
         found = true;
         CHECK(cls.models == 0xF20u);
         CHECK(cls.model_count == 13u);
+        CHECK(cls.chains == 0xF5Cu);
+        CHECK(cls.chain_count == 10u);
     }
     CHECK(found);
+}
+
+// Spec M19-D18, the hair and hood chains: the character's draw (0x00082070..0x00082137) draws each chain object of [this+0xF5C..+0xF80]
+// through 0x00015F90 and 0x00015BA0, which read the chain's root matrix (+0x44) and its points ([+0x84], 0x5C bytes each, one a bone of
+// the model at +0x38), which the update's chain step (0x00015520) rewrites. The copy's chain fields name read-only copies: the chain's
+// bytes with +0x84 aimed at a copy of its points; the model at +0x38 stays live (the draw computes into it, the update does not).
+TEST_CASE("M19-D18: a copied object's chains are the draw's own copies, points included; the live chains and models are untouched") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    native::SnapshotClass character = {0x001CCFF8, 0x60, kFixtureConstructor, kFixtureDestructor, 0x00082770};
+    character.chains = 0x50;
+    character.chain_count = 3;
+    REQUIRE(native::install_object_snapshot(error, &character, 1));
+    const uint32_t object = xmem::guest(guest.bytes(0x60));
+    const uint32_t chain = xmem::guest(guest.bytes(native::kChainSize));
+    const uint32_t model = xmem::guest(guest.bytes(native::kModelClasses[1].size));
+    const uint32_t points = xmem::guest(guest.bytes(3 * native::kChainPointBytes));
+    const uint32_t other = xmem::guest(guest.bytes(native::kChainSize));
+    store32(model, native::kModelClasses[1].vtable);
+    store32(model + 0x1C, 3);   // three bones: three points
+    store32(chain, native::kChainVtable);
+    store32(chain + 0x38, model);
+    store32(chain + 0x44, 0x3F800000);   // the root matrix's first word
+    store32(chain + 0x84, points);
+    store32(chain + 0x10C, 2);
+    store32(chain + 0x114, 0x11411411);   // the last word of the object
+    for (uint32_t i = 0; i < 3 * native::kChainPointBytes / 4; ++i) store32(points + 4 * i, 0x40000000 + i);
+    store32(other, 0x001C0000);   // not a chain
+    store32(object, character.vtable);
+    store32(object + 0x50, chain);
+    store32(object + 0x54, 0);
+    store32(object + 0x58, other);
+    construct(c, object);
+    const native::ObjectSnapshotCounts before = native::object_snapshot_counts();
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    const uint32_t proxy = load32(copy + 0x50);
+    REQUIRE(proxy != chain);
+    CHECK(proxy != 0u);
+    CHECK(load32(copy + 0x54) == 0u);
+    CHECK(load32(copy + 0x58) == other);   // left live, counted
+    CHECK(load32(proxy) == native::kChainVtable);
+    CHECK(load32(proxy + 0x38) == model);   // the model stays live
+    CHECK(load32(proxy + 0x10C) == 2u);
+    CHECK(load32(proxy + 0x114) == 0x11411411u);
+    const uint32_t points_copy = load32(proxy + 0x84);
+    REQUIRE(points_copy != points);
+    CHECK(load32(points_copy) == 0x40000000u);
+    CHECK(load32(points_copy + 3 * native::kChainPointBytes - 4) == 0x40000000u + 3 * native::kChainPointBytes / 4 - 1);
+    // The update's chain step rewrites the root and the points while the draw reads the copies.
+    store32(chain + 0x44, 0xC0000000);
+    store32(points + 0x30, 0xDEADBEEF);
+    CHECK(load32(proxy + 0x44) == 0x3F800000u);
+    CHECK(load32(points_copy + 0x30) == 0x4000000Cu);
+    CHECK(load32(object + 0x50) == chain);   // the live object names the live chain
+    CHECK(load32(chain + 0x84) == points);
+    CHECK(native::object_snapshot_counts().chains == before.chains + 1);
+    CHECK(native::object_snapshot_counts().chains_refused == before.chains_refused + 1);
+    native::clear_object_snapshot();
+}
+
+TEST_CASE("M19-D18: a chain whose model has an implausible bone count, or whose points are unreadable, is left live") {
+    NativeFixture fixture;
+    game::recomp::fixtures::register_translation();
+    test_support::GuestBlock& guest = *test_support::GuestBlock::current();
+    Cpu& c = native::thread_cpu();
+    std::string error;
+    native::SnapshotClass character = {0x001CCFF8, 0x60, kFixtureConstructor, kFixtureDestructor, 0x00082770};
+    character.chains = 0x50;
+    character.chain_count = 2;
+    REQUIRE(native::install_object_snapshot(error, &character, 1));
+    const uint32_t object = xmem::guest(guest.bytes(0x60));
+    const uint32_t huge = xmem::guest(guest.bytes(native::kChainSize));
+    const uint32_t lost = xmem::guest(guest.bytes(native::kChainSize));
+    const uint32_t model = xmem::guest(guest.bytes(native::kModelClasses[1].size));
+    const uint32_t big_model = xmem::guest(guest.bytes(native::kModelClasses[1].size));
+    store32(model, native::kModelClasses[1].vtable);
+    store32(model + 0x1C, 2);
+    store32(big_model, native::kModelClasses[1].vtable);
+    store32(big_model + 0x1C, 100000);
+    store32(huge, native::kChainVtable);
+    store32(huge + 0x38, big_model);
+    store32(huge + 0x84, model);
+    store32(lost, native::kChainVtable);
+    store32(lost + 0x38, model);
+    store32(lost + 0x84, 0xFFFFF000);   // outside the guest block
+    store32(object, character.vtable);
+    store32(object + 0x50, huge);
+    store32(object + 0x54, lost);
+    construct(c, object);
+    const native::ObjectSnapshotCounts before = native::object_snapshot_counts();
+    native::object_snapshot_post();
+    const uint32_t copy = native::object_snapshot_copy_of(object);
+    REQUIRE(copy != object);
+    CHECK(load32(copy + 0x50) == huge);
+    CHECK(load32(copy + 0x54) == lost);
+    CHECK(native::object_snapshot_counts().chains == before.chains);
+    CHECK(native::object_snapshot_counts().chains_refused == before.chains_refused + 2);
+    native::clear_object_snapshot();
 }

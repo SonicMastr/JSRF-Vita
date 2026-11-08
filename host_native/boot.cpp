@@ -194,11 +194,13 @@ bool matrix_rows_selected() {
                        pose.posts ? double(pose.bytes) / double(pose.posts) : 0.0, static_cast<unsigned long long>(pose.registered),
                        static_cast<unsigned long long>(pose.refused));
             const native::ObjectSnapshotCounts snap = native::object_snapshot_counts();
-            log::write(log::Level::Info, "draw thread: object copies: %llu posts, %.1f objects and %.0f bytes copied a post, %llu registered at the last, %llu past the arena; %.1f model proxies a post (spec M19-D18), %llu model fields left live",
+            log::write(log::Level::Info, "draw thread: object copies: %llu posts, %.1f objects and %.0f bytes copied a post, %llu registered at the last, %llu past the arena; %.1f model proxies and %.1f chain copies a post (spec M19-D18), %llu models and %llu chain fields refused in all",
                        static_cast<unsigned long long>(snap.posts), snap.posts ? double(snap.copied) / double(snap.posts) : 0.0,
                        snap.posts ? double(snap.bytes) / double(snap.posts) : 0.0,
                        static_cast<unsigned long long>(snap.registered), static_cast<unsigned long long>(snap.overflow),
-                       snap.posts ? double(snap.models) / double(snap.posts) : 0.0, static_cast<unsigned long long>(snap.models_refused));
+                       snap.posts ? double(snap.models) / double(snap.posts) : 0.0,
+                       snap.posts ? double(snap.chains) / double(snap.posts) : 0.0, static_cast<unsigned long long>(snap.models_refused),
+                       static_cast<unsigned long long>(snap.chains_refused));
             const native::OverlapCounts oc = native::overlap_counts();
             log::write(log::Level::Info, "draw thread: reverse gate (the H, G, X, E, W and 0x290 classes' methods wait for their draw): %llu calls, %llu waited for %.2f ms in all, %llu timeouts; the H draw ran in passes 0x%X",
                        static_cast<unsigned long long>(oc.reverse_calls), static_cast<unsigned long long>(oc.reverse_waits),

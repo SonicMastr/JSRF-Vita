@@ -28,7 +28,21 @@ struct SnapshotClass {
     // Spec M19-D18: the object's model pointers (`model_count` fields from offset `models`), each a model whose world matrices the draw
     // computes and reads while the update computes them too. The copy's fields are aimed at proxies (below). 0: none.
     uint32_t models = 0, model_count = 0;
+    // Spec M19-D18: the object's chain pointers (`chain_count` fields from offset `chains`), each a hair or hood chain (kChainVtable)
+    // whose root and points the update rewrites while the draw reads them. The copy's fields are aimed at read-only copies (below).
+    uint32_t chains = 0, chain_count = 0;
 };
+// Spec M19-D18: the hair and hood chains (vtable 0x001C454C, 0x118 bytes: 0x0009CCDC's _malloc(0x118), constructor 0x00015420, which
+// stores the model at +0x38; 0x00015D90 allocates the points, [model+0x1C] * 0x5C bytes, at +0x84 and sets the grid +0x10C, +0x110). The
+// character's draw draws each chain of [this+0xF5C..+0xF80] (0x00082070..0x00082137 -> 0x00015F90 -> 0x00015BA0), which reads the root
+// matrix (+0x44), the points and the grid, and computes the model's matrices ([[+0x38]+0x20]) from them. The update's chain step 0x00015520
+// (from 0x0009E910) stores the root (0x00015531..0x00015534, 0x001BA950 into +0x44) and the points (0x000155BF..0x00015614). The draw stores nothing into the chain, so its copy is
+// read-only: the chain's bytes with +0x84 aimed at a copy of the points. The model stays live: the draw computes into it, as in serial.
+constexpr uint32_t kChainVtable = 0x001C454C;
+constexpr uint32_t kChainSize = 0x118;
+constexpr uint32_t kChainModel = 0x38;
+constexpr uint32_t kChainPoints = 0x84;
+constexpr uint32_t kChainPointBytes = 0x5C;
 // Spec M19-D18: the model classes: the base (vtable 0x001CAA8C, constructor 0x00048100; operator new(0x74) at 0x00027048 and its other
 // creators) and the characters' (vtable 0x001CA5CC, constructor 0x000416C0 over the base's; operator new(0x8C) at 0x0002816F, 0x0002A400,
 // 0x00031A7B and 0x00031EE3). A model's +0x20 is one world matrix a bone, 0x40 bytes each, [+0x1C] bones (0x000482C2..0x000482F8
@@ -54,8 +68,9 @@ constexpr SnapshotClass kSnapshotClasses[] = {
     // (0x00081860) computes a model's matrices at 0x00081A55 (0x00047970 on [this + [this+0xF88]*4 + 0xF20]) in every pass it is drawn in
     // (0x4000, 0x40, 0x1000) and then draws under them (pass 0x4000's parts at 0x00082720, through 0x0006A100), while the update computes
     // them for itself. Beside the draw the update's stores landed between the draw's and its reads: Corn's hat on another tick's bones, two
-    // poses alternating, the shadow's polygons across the screen (session s132).
-    {0x001CCFF8, 0x1178, 0x00084200, 0x0007E830, 0x00082770, 0, 0, 0, false, {0, 0, 0, 0}, 0xF20, 13},
+    // poses alternating, the shadow's polygons across the screen (session s132). Its ten hair and hood chains (+0xF5C to +0xF80, stored at
+    // 0x0009CD0F) are copied for the draw too (kChainVtable): the update's chain step rewrites their roots and points beside the draw.
+    {0x001CCFF8, 0x1178, 0x00084200, 0x0007E830, 0x00082770, 0, 0, 0, false, {0, 0, 0, 0}, 0xF20, 13, 0xF5C, 10},
     // The census's other snapshot words (spec M19-D8 step 3): the characters' two 0x1E9C children (constructed by 0x000963E0 and
     // 0x000969E0 from the character's constructor; draws 0x00096560, 0x00096B60), the 0x4C map-object class that 0x000BA290
     // creates for its case 5 (constructor 0x000B4FD0, destructor 0x000B5CC0, draw 0x000B5EB0) and the 0xD0 stage-sequence
@@ -138,7 +153,8 @@ struct ObjectSnapshotCounts {
     uint64_t posts = 0, copied = 0, overflow = 0, registered = 0, bytes = 0;
     uint64_t merged_words = 0, merge_conflicts = 0, culled_unreadable = 0, culled_vtable = 0, merge_dead = 0;   // dead entries dropped at a post, by how it was told   // the merge's stores, and the words both threads stored
     uint64_t copied_by_class[16] = {};   // by index in the class list, summed over the posts
-    uint64_t models = 0, models_refused = 0;   // spec M19-D18: model proxies made, and model fields left live (not a known model, or no room)
+    uint64_t models = 0, models_refused = 0;   // spec M19-D18: model proxies made, and models refused (not a known model, or no room)
+    uint64_t chains = 0, chains_refused = 0;   // spec M19-D18: chain copies made, and chain fields left live (not a chain, or no room)
 };
 ObjectSnapshotCounts object_snapshot_counts();
 // Forgets everything and puts the slot back (tests, after clear_overrides).

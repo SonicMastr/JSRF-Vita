@@ -32,7 +32,10 @@ using game::recomp::Function;
 
 constexpr size_t kMaxClasses = 16;
 constexpr uint32_t kMaxArrayBytes = 128u << 10;
-constexpr uint32_t kArenaBytes = 2u << 20;   // one post's copies: the characters (4.4 KB), their 7.8 KB children, the pools of 0x248 records and about 100 animated objects
+// One post's copies: the characters (4.4 KB), their 7.8 KB children, the pools of 0x248 records and about 100 animated objects; then the
+// model proxies and chain copies (spec M19-D18), made last so they never displace an object's copy. A full arena leaves a model or chain
+// live (the torn path again), which the exit line's refused counts show.
+constexpr uint32_t kArenaBytes = 2u << 20;
 
 SpinLock g_lock;   // the registry: a constructor can run on any guest thread
 // The live objects, (object, class index): a few dozen at most, so a vector with a linear find beats a hash (the Vita divides in software).
@@ -163,6 +166,29 @@ uint32_t make_model_proxy(uint32_t model, uint32_t size, uint32_t& used, uint32_
     game::recomp::store32(proxy + kModelMatrices, proxy + header);
     used += header + matrix_bytes;   // (a matrix is 0x40 bytes: the end stays 16-aligned)
     return proxy;
+}
+
+// Spec M19-D18: a read-only copy of the hair or hood chain at `chain` (object_snapshot.h, kChainVtable) in the arena: its bytes, with
+// +0x84 aimed at a copy of its points ([model+0x1C] of them, as 0x00015D90 allocated them). 0 when it is not a chain, its model's bone
+// count is implausible, its points are unreadable or the arena is full: the draw then reads the live chain, as before.
+uint32_t make_chain_copy(uint32_t chain, uint32_t& used, uint32_t arena_bytes) {
+    if (!readable(chain, kChainSize) || game::recomp::load32(chain) != kChainVtable) return 0;
+    const uint32_t model = game::recomp::load32(chain + kChainModel);
+    if (!readable(model, kModelMatrices)) return 0;
+    const uint32_t bones = game::recomp::load32(model + kModelBones);
+    if (bones > kMaxModelBones) return 0;
+    const uint32_t points = game::recomp::load32(chain + kChainPoints);
+    const uint32_t point_bytes = bones * kChainPointBytes;
+    if (!readable(points, point_bytes)) return 0;
+    const uint32_t header = (kChainSize + 15u) & ~15u;
+    const uint32_t padded = (point_bytes + 15u) & ~15u;
+    if (used + header + padded > arena_bytes) return 0;
+    const uint32_t copy = g_arena + used;
+    std::memcpy(xmem::host<uint8_t>(copy), xmem::host<const uint8_t>(chain), kChainSize);
+    std::memcpy(xmem::host<uint8_t>(copy + header), xmem::host<const uint8_t>(points), point_bytes);
+    game::recomp::store32(copy + kChainPoints, copy + header);
+    used += header + padded;
+    return copy;
 }
 
 }  // namespace
@@ -298,7 +324,9 @@ void object_snapshot_post() {
             if (it != g_copies.end() && it->object == target) game::recomp::store32(e.copy + offset, it->copy);
         }
     }
-    // Spec M19-D18: the copies' model fields are aimed at proxies, so the draw computes and reads world matrices of its own.
+    // Spec M19-D18: the copies' model fields are aimed at proxies, so the draw computes and reads world matrices of its own, and their chain
+    // fields at read-only copies of the chains. Both come before the merge entries' copies as made (below): a merged class's copy that
+    // already names its proxies merges nothing of them back, where one aimed after would write arena addresses into the live object.
     g_proxies.clear();
     for (const CopyEntry& e : g_copies) {
         const SnapshotClass& cls = g_classes[e.cls];
@@ -306,21 +334,29 @@ void object_snapshot_post() {
             const uint32_t field = e.copy + cls.models + 4 * k;
             const uint32_t model = game::recomp::load32(field);
             if (!model) continue;
+            bool known_model = false;
             uint32_t proxy = 0;
             for (const auto& known : g_proxies)
-                if (known.first == model) proxy = known.second;
-            if (!proxy) {
+                if (known.first == model) {
+                    known_model = true;
+                    proxy = known.second;
+                }
+            if (!known_model) {
                 const uint32_t size = model_size(model);
                 if (size && game::recomp::load32(model + kModelMatrices) == 0) continue;   // no matrices of its own: nothing the draw computes
                 proxy = size ? make_model_proxy(model, size, used, kArenaBytes) : 0;
-                if (!proxy) {
-                    ++g_counts.models_refused;
-                    continue;
-                }
-                g_proxies.emplace_back(model, proxy);
-                ++g_counts.models;
+                g_proxies.emplace_back(model, proxy);   // a refused model (0) is remembered too: counted once a post
+                ++(proxy ? g_counts.models : g_counts.models_refused);
             }
-            game::recomp::store32(field, proxy);
+            if (proxy) game::recomp::store32(field, proxy);
+        }
+        for (uint32_t k = 0; k < cls.chain_count; ++k) {
+            const uint32_t field = e.copy + cls.chains + 4 * k;
+            const uint32_t chain = game::recomp::load32(field);
+            if (!chain) continue;
+            const uint32_t copy = make_chain_copy(chain, used, kArenaBytes);
+            ++(copy ? g_counts.chains : g_counts.chains_refused);
+            if (copy) game::recomp::store32(field, copy);
         }
     }
     for (const Merge& m : g_merges) std::memcpy(xmem::host<uint8_t>(m.pristine), xmem::host<const uint8_t>(m.copy), m.size);
