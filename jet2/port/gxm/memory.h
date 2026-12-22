@@ -83,6 +83,8 @@ constexpr uint32_t kPatcherFragmentUsseBytes = 4u << 20;
 constexpr uint32_t kDisplayBufferBytes = 960u * 544u * 4u;
 constexpr uint32_t kDisplayBuffers = 3;
 constexpr uint32_t kTargetPoolBytes = 24u << 20;
+constexpr uint32_t kTargetOverflowSegmentBytes = 8u << 20;
+constexpr uint32_t kTargetOverflowSegments = 2;
 constexpr uint32_t kTextureArenaBytes = 48u << 20;
 constexpr uint32_t kTextureOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kTextureOverflowSegments = 2;
@@ -91,7 +93,6 @@ constexpr uint32_t kGeometryOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegments = 2;
 constexpr uint32_t kFrameSlotBytes = 6u << 20;
 constexpr uint32_t kFrameSlotCount = 3;
-constexpr uint32_t kFrameSpillBytes = 6u << 20;
 constexpr uint32_t kDriverBytesPerTargetSize = 1u << 20;   // one per render target size, rounded to contiguous memory
 constexpr uint32_t kTargetSizes = 16;                      // sizes the budget allows for
 

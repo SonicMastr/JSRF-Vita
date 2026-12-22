@@ -28,7 +28,7 @@ std::vector<BudgetEntry> default_budget() {
         budget.push_back({name, kind, round_to_granule(bytes, kind), why});
     };
     // CDRAM. The GPU prefers it for textures and surfaces (Graphics guide 2.5); 112 MiB is what we can take.
-    add("parameter-buffer", MemoryKind::Libgxm, kParameterBufferBytes, "libgxm's own, in CDRAM (guide 10.4)");
+    add("parameter-buffer", MemoryKind::Libgxm, kParameterBufferBytes, "libgxm's own, in CDRAM (M17 budget.cpp); SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE");
     add("vdm-ring", MemoryKind::Cdram, kVdmRingBytes, "context ring, M17's validated size");
     add("vertex-ring", MemoryKind::Cdram, kVertexRingBytes, "context ring, M17's validated size");
     add("fragment-ring", MemoryKind::Cdram, kFragmentRingBytes, "context ring, M17's validated size");
@@ -46,12 +46,14 @@ std::vector<BudgetEntry> default_budget() {
     // cached memory). The segments beyond the first are allocated only when needed.
     for (uint32_t i = 0; i < kFrameSlotCount; ++i)
         add(("frame-slot-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kFrameSlotBytes,
-            "dynamic vertices, indices and uniform blocks of one frame");
-    add("frame-spill", MemoryKind::UncachedMain, kFrameSpillBytes, "what a frame's slot cannot hold");
+            "dynamic vertices, indices and uniform blocks of one frame (FrameSlots: one block of all three)");
     add("geometry", MemoryKind::UncachedMain, kGeometryArenaBytes, "kept vertex and index buffers (CreateGeometry)");
     for (uint32_t i = 0; i < kGeometryOverflowSegments; ++i)
         add(("geometry-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kGeometryOverflowSegmentBytes,
             "allocated only when the geometry block is full");
+    for (uint32_t i = 0; i < kTargetOverflowSegments; ++i)
+        add(("targets-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kTargetOverflowSegmentBytes,
+            "allocated only when the CDRAM target block is full (the graffiti editor's 1024x1024 pictures)");
     for (uint32_t i = 0; i < kTextureOverflowSegments; ++i)
         add(("textures-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kTextureOverflowSegmentBytes,
             "allocated only when the CDRAM texture block is full");
