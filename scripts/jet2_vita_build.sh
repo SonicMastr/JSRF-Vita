@@ -55,6 +55,8 @@ cat > "$src/fold.h" <<'FOLD'
 #define FOLD_C
 FOLD
 
+python3 "$repo/jet2/vita/patch_source.py" "$src"
+
 gcc_version="$(ls "$sdk/arm-vita-eabi/include/c++" | sort -V | tail -1)"
 flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D__vita__ -D_XBOX
     --sysroot="$sdk/arm-vita-eabi"
@@ -64,7 +66,7 @@ flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D_
     -fms-extensions -fdeclspec -mms-bitfields
     # wchar_t is 16 bits and an enum an int, as the Xbox's compiler had them: the game's structures hold both
     -fshort-wchar -fno-short-enums
-    -O2 -g -w -c -ferror-limit=5 -I"$src")
+    -O2 -g -w -c -ferror-limit=40 -I"$src")
 if [ -n "$xdk" ]; then
     # The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so
     # only the headers that neither VitaSDK nor clang has are copied, under lower-case names (the sources and the
