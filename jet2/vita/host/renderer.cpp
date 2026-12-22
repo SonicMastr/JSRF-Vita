@@ -32,9 +32,6 @@
 #include "vita/budget.h"
 #include "vita/frame_arenas.h"
 
-// The start routine of the game's main thread (the decompiled XAPI's, XDK/Xapi/xapi0.c).
-extern "C" unsigned long mainXapiStartup(void* parameter);   // __stdcall is nothing on ARM
-
 namespace jet2::host {
 
 // When the last frame was presented (the start of the program before the first), for main's stall watch.
@@ -125,10 +122,12 @@ void run_game(const Options& o, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRa
     if (!::host::set_up_measurements(o, err)) end_process(1, err);
 
     // Spec M18-D5: the kernel's threads by role, before start_services creates the timer/DPC and tick threads and the
-    // entry thread starts the game. The game thread is the one the XAPI's entry creates with mainXapiStartup
-    // (XDK/Xapi/xapi0.c; 0x00147FB4 in the XBE).
-    const xmem::GuestAddr game_start = xmem::guest(reinterpret_cast<const void*>(&mainXapiStartup));
-    ::host::install_thread_layout(o.thread_layout, o.game_cpu, game_start, false, o.cpu3_in_use);
+    // entry thread starts the game. The game's main loop runs on the entry thread (game_entry.cpp), which is the
+    // layout's game thread: the kernel knows it by its start routine, and it places itself when it starts.
+    ::host::install_thread_layout(o.thread_layout, o.game_cpu, game_entry_point(), false, o.cpu3_in_use);
+    if (o.thread_layout != ::host::ThreadLayout::Default)
+        place_game_thread(::host::placement_of(::host::ThreadRole::Game, o.thread_layout, o.game_cpu, 0, false,
+                                               o.cpu3_in_use));
     if (o.thread_layout == ::host::ThreadLayout::M18)
         log::write(log::Level::Info, "thread layout: m18, CPU3 %s", o.cpu3_in_use ? "in use" : "not used");
 

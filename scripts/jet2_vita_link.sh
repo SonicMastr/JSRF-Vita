@@ -130,7 +130,7 @@ done
 "$bin/arm-vita-eabi-objcopy" --redefine-sym _cinit=jet2_cinit --redefine-sym _rtinit=jet2_rtinit \
     "$out/obj/game/XDK_Xapi_xapi0.c.o"
 printf '%s\0' "$out"/obj/game/*.o |
-    xargs -0 -P "$jobs" -n 16 "$bin/arm-vita-eabi-objcopy" --rename-section .init_array=jet2_ctors
+    xargs -0 -P "$jobs" -n 1 "$bin/arm-vita-eabi-objcopy" --rename-section .init_array=jet2_ctors
 rm -f "$out/libjet2game.a"
 "$bin/arm-vita-eabi-ar" rcs "$out/libjet2game.a" "$out"/obj/game/*.o
 fi

@@ -40,12 +40,23 @@ namespace {
 // has to exist for XapiThreadStartup to fill and for XapiIsXapiThread to find.
 constexpr uint32_t kXapiTlsSize = 0x14;
 
+// The game thread's placement under the thread layout (spec M18-D5), applied by the thread itself: the game's main
+// loop runs on the kernel's entry thread here, where the XBE's entry made a second thread for it.
+xplat_placement g_game_placement{};
+bool g_place_game_thread = false;
+
 uint32_t start_game() {
+    if (g_place_game_thread) xplat_thread_set_own_placement(g_game_placement);
     XapiTlsSize = kXapiTlsSize;
     return mainXapiStartup(nullptr);   // returns only through XapiBootToDash, which ends the guest
 }
 
 }  // namespace
+
+void place_game_thread(const xplat_placement& placement) {
+    g_game_placement = placement;
+    g_place_game_thread = true;
+}
 
 xkrnl::EntryPoint game_entry_point() {
     return xmem::guest(reinterpret_cast<const void*>(&start_game));

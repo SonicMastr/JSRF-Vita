@@ -106,7 +106,7 @@ compile_unit() {
     local name; name="$(echo "${unit#"$src"/}" | tr '/' '_')"
     local compiler
     # CRI's C is C89: it calls functions it has not declared
-    if [[ "$unit" == *.cpp ]]; then compiler=(clang++ -std=gnu++17); else compiler=(clang -std=gnu89); fi
+    if [[ "$unit" == *.cpp ]]; then compiler=(clang++ -std=gnu++17 -Wno-c++11-narrowing); else compiler=(clang -std=gnu89); fi
     # The game's main (JSRF/Jet2.cpp) and XAPI's call of it (xapi0.c) take another name: main is the program's own
     # (jet2/vita/host), which sets up the platform and then starts XAPI's thread.
     case "$unit" in */JSRF/Jet2.cpp|*/XDK/Xapi/xapi0.c) compiler+=(-Dmain=jet2_game_main) ;; esac

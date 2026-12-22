@@ -261,6 +261,30 @@ EDITS += [
      '__declspec(align(16)) float g_blendCurvePoints[11][4] = {', 1, 'a curve key table'),
 ]
 
+# --- CRI's lock is a real one (jet2/vita/platform/cri_lock.cpp says why) ---
+EDITS += [
+    ('CRI/adx_mwin.c', """	int prio;
+	if (adxm_lock_level == 0) {
+		prio = GetThreadPriority((HANDLE)-2);
+		SetThreadPriority((HANDLE)-2, adxm_save_tprm.prio_lock);
+		adxm_cur_prio = prio;
+		ResumeThread(adxm_safe_thrdhn);
+	}
+	adxm_lock_level++;
+""", """	extern void jet2_cri_lock(void);
+	jet2_cri_lock();
+	adxm_lock_level++;
+""", 1, "CRI's lock"),
+    ('CRI/adx_mwin.c', """	if (--adxm_lock_level == 0) {
+		SuspendThread(adxm_safe_thrdhn);
+		SetThreadPriority((HANDLE)-2, adxm_cur_prio);
+	}
+""", """	extern void jet2_cri_unlock(void);
+	--adxm_lock_level;
+	jet2_cri_unlock();
+""", 1, "CRI's lock"),
+]
+
 
 # The units that hold hand-written x86 (spec M28-D6), with how many functions of each are assembly from the first
 # brace to the last. Such a function becomes its declaration alone; jet2/vita/engine/ defines it in C++.
@@ -323,6 +347,15 @@ def main():
         marked = re.sub(r'^inline (?=[\w:~*& ]+\()', '__attribute__((weak)) ', text, flags=re.M)
         if marked != text:
             path.write_text(marked, encoding='latin-1', newline='\n')
+    # An enumeration is an int for the Xbox's compiler, whatever its values. For clang on ARM one with a value like
+    # 0xFFFFFFFF (eACTID_NOTINDEXED) is unsigned, and the game's signed comparisons of action ids and flags then go
+    # the other way. Every named enumeration of the C++ units gets int as its fixed type, its forward declarations
+    # with it (the build allows the narrowing of such values, -Wno-c++11-narrowing).
+    for path in sorted(list(src.rglob('*.cpp')) + list(src.rglob('*.hpp'))):
+        text = path.read_text(encoding='latin-1')
+        fixed = re.sub(r'^(\s*(?:typedef\s+)?enum\s+\w+)(\s*[{;])', r'\1 : int\2', text, flags=re.M)
+        if fixed != text:
+            path.write_text(fixed, encoding='latin-1', newline='\n')
     for name, expected in ASSEMBLY_UNITS.items():
         declare_assembly_functions(src / name, expected)
     for name, checks in STALE_CHECKS:
