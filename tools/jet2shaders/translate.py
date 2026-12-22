@@ -315,7 +315,7 @@ def rule_bounded_constant_read(source):
 
 # ---------------------------------------------------------------------------------------------------------------
 # What the NV2A rules cost. The vertex programs keep two of them in helper functions, and on the SGX those helpers
-# were most of the program: the worst one measured 1306 cycles a vertex with them as written and 236 with the two
+# were most of the program: the worst one measured 1306 cycles a vertex with them as written and 243 with the two
 # rules below (psp2shaderperf).
 
 RELATIVE_CALL = re.compile(r'\bConstant\s*\((?!int\b)')
