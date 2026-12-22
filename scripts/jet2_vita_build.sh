@@ -70,6 +70,10 @@ flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D_
     # __declspec(thread) variables (XAPI's last error) go through libgcc's __emutls_get_address, as our libraries'
     # thread-locals do: VitaSDK has no __aeabi_read_tp, which clang's default access calls
     -femulated-tls
+    # The game reads structures in place from file data at any address (a ProgressNode at 0x8A392E2A on the device),
+    # which x86 allows. On ARM the paired, multiple and VFP loads (LDRD, LDM, VLDR) fault off a word boundary, so no
+    # pointer is assumed aligned: clang then loads through single words and NEON byte loads. Layouts do not change.
+    -fmax-type-align=1
     -O2 -g -w -c -ferror-limit=40 -I"$src")
 if [ -n "$xdk" ]; then
     # The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so
