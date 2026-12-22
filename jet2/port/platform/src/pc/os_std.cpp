@@ -6,10 +6,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
+#include <map>
 #include <mutex>
 #include <thread>
 
 #include "os.h"
+#include "os_std.h"
 
 namespace jet2::os {
 
@@ -120,5 +123,57 @@ void wait_vblank() {
 }
 
 void process_exit(int code) { std::_Exit(code); }
+
+namespace {
+
+constexpr size_t kDefaultBudget = 300 * 1024 * 1024;
+
+struct Blocks {
+    std::mutex mutex;
+    std::map<void*, size_t> sizes;
+    size_t used = 0;
+    size_t budget = kDefaultBudget;
+};
+
+Blocks& blocks() {
+    static Blocks* b = new Blocks;
+    return *b;
+}
+
+}  // namespace
+
+void set_memory_budget(size_t bytes) {
+    std::lock_guard<std::mutex> lock(blocks().mutex);
+    blocks().budget = bytes ? bytes : kDefaultBudget;
+}
+
+void* block_alloc(size_t bytes) {
+    Blocks& b = blocks();
+    std::lock_guard<std::mutex> lock(b.mutex);
+    if (bytes > b.budget || b.used > b.budget - bytes) return nullptr;
+    void* base = std::aligned_alloc(4096, (bytes + 4095) & ~size_t{4095});
+    if (!base) return nullptr;
+    std::memset(base, 0, bytes);
+    b.sizes[base] = bytes;
+    b.used += bytes;
+    return base;
+}
+
+void block_free(void* base) {
+    Blocks& b = blocks();
+    std::lock_guard<std::mutex> lock(b.mutex);
+    const auto found = b.sizes.find(base);
+    if (found == b.sizes.end()) return;
+    b.used -= found->second;
+    b.sizes.erase(found);
+    std::free(base);
+}
+
+void memory_info(size_t* total, size_t* available) {
+    Blocks& b = blocks();
+    std::lock_guard<std::mutex> lock(b.mutex);
+    *total = b.budget;
+    *available = b.budget > b.used ? b.budget - b.used : 0;
+}
 
 }  // namespace jet2::os

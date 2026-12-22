@@ -55,6 +55,12 @@ bool cpu_usable(unsigned cpu);
 // Blocks until the display's next vertical blank.
 void wait_vblank();
 
+// Page-aligned (4 KiB) zeroed memory straight from the system, for large blocks. nullptr when there is none.
+void* block_alloc(size_t bytes);
+void block_free(void* base);
+// User memory in all (as at start) and still free.
+void memory_info(size_t* total, size_t* available);
+
 [[noreturn]] void process_exit(int code);
 
 }  // namespace jet2::os

@@ -6,10 +6,14 @@
 // Link with SceKernelThreadMgr, SceProcessmgr, SceRtc and SceDisplay stubs.
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/rtc.h>
 
+#include <malloc.h>
+
 #include <algorithm>
+#include <cstring>
 #include <new>
 
 #include "os.h"
@@ -153,6 +157,38 @@ bool cpu_usable(unsigned cpu) {
 }
 
 void wait_vblank() { sceDisplayWaitVblankStart(); }
+
+// Memory blocks of the ordinary read-write type, sized in 4 KiB pages (Tutorial Internals Guide, "Memory"; at most
+// 2048 live blocks, System Internals Guide "Resource limits").
+void* block_alloc(size_t bytes) {
+    const SceSize size = (SceSize)((bytes + 4095) & ~size_t{4095});
+    const SceUID block = sceKernelAllocMemBlock("jet2 memory", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, nullptr);
+    if (block < 0) return nullptr;
+    void* base = nullptr;
+    if (sceKernelGetMemBlockBase(block, &base) < 0) {
+        sceKernelFreeMemBlock(block);
+        return nullptr;
+    }
+    std::memset(base, 0, size);
+    return base;
+}
+
+void block_free(void* base) {
+    const SceUID block = sceKernelFindMemBlockByAddr(base, 0);
+    if (block >= 0) sceKernelFreeMemBlock(block);
+}
+
+void memory_info(size_t* total, size_t* available) {
+    SceKernelFreeMemorySizeInfo info{};
+    info.size = sizeof info;
+    const size_t free_blocks =
+        sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 ? (size_t)info.size_user : 0;
+    // The C heap was taken from the user budget as one block at start; what is free inside it is available too.
+    const struct mallinfo heap = mallinfo();
+    *available = free_blocks + (size_t)heap.fordblks;
+    static const size_t at_start = free_blocks + (size_t)heap.arena;
+    *total = at_start;
+}
 
 void process_exit(int code) {
     sceKernelExitProcess(code);
