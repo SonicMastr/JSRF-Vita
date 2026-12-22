@@ -1,0 +1,162 @@
+// The OS interface on the PS Vita. SDK reference: System Internals Guide, "Kernel" (thread manager: priorities 64
+// to 191 where lower is higher, fixed-priority scheduling without time slicing, CPU affinity masks; lightweight
+// mutexes; semaphores) and Graphics Internals Guide (sceDisplayWaitVblankStart). Prototypes and constants from the
+// VitaSDK headers psp2/kernel/threadmgr/*.h, psp2/kernel/cpu.h, psp2/rtc.h and psp2/display.h.
+//
+// Link with SceKernelThreadMgr, SceProcessmgr, SceRtc and SceDisplay stubs.
+#include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/rtc.h>
+
+#include <algorithm>
+#include <new>
+
+#include "os.h"
+
+namespace jet2::os {
+
+// The lightweight mutex: cheaper than a kernel mutex, with its work area in user memory (guide, "Lightweight mutex").
+struct Mutex {
+    SceKernelLwMutexWork work;
+};
+
+struct Signal {
+    SceUID semaphore;
+};
+
+namespace {
+
+// The longest delay or timeout given to the kernel in one call; longer waits are made of several.
+constexpr uint64_t kChunkUs = 60u * 1000 * 1000;
+
+// The guide's SCE_KERNEL_LOWEST_PRIORITY_USER (191); the VitaSDK headers do not define it.
+constexpr int kLowestUserPriority = 191;
+
+struct Start {
+    void (*entry)(void*);
+    void* argument;
+};
+
+int thread_main(SceSize size, void* block) {
+    if (size != sizeof(Start) || !block) return sceKernelExitDeleteThread(-1);
+    const Start start = *static_cast<const Start*>(block);
+    start.entry(start.argument);
+    return sceKernelExitDeleteThread(0);
+}
+
+void civil(const SceDateTime& from, CivilTime& to) {
+    to = {from.year,   from.month, from.day, from.hour, from.minute,
+          from.second, (int)(from.microsecond / 1000)};
+}
+
+}  // namespace
+
+Mutex* mutex_create() {
+    Mutex* mutex = new Mutex;
+    sceKernelCreateLwMutex(&mutex->work, "jet2 lock", 0, 0, nullptr);
+    return mutex;
+}
+void mutex_lock(Mutex* mutex) { sceKernelLockLwMutex(&mutex->work, 1, nullptr); }
+void mutex_unlock(Mutex* mutex) { sceKernelUnlockLwMutex(&mutex->work, 1); }
+
+Signal* signal_create() {
+    // Semaphores count against the 2048 kernel synchronisation objects (guide, "Resource limits"); one per thread.
+    Signal* signal = new Signal;
+    signal->semaphore = sceKernelCreateSema("jet2 park", 0, 0, 0x7fffffff, nullptr);
+    return signal;
+}
+
+void signal_destroy(Signal* signal) {
+    sceKernelDeleteSema(signal->semaphore);
+    delete signal;
+}
+
+void signal_post(Signal* signal) { sceKernelSignalSema(signal->semaphore, 1); }
+
+bool signal_wait(Signal* signal, uint64_t timeout_us) {
+    if (timeout_us == kForever) return sceKernelWaitSema(signal->semaphore, 1, nullptr) >= 0;
+    for (;;) {
+        const uint64_t part = std::min(timeout_us, kChunkUs);
+        SceUInt timeout = (SceUInt)part;
+        // Expiry returns SCE_KERNEL_ERROR_WAIT_TIMEOUT (guide, "Synchronization objects").
+        if (sceKernelWaitSema(signal->semaphore, 1, &timeout) >= 0) return true;
+        if (timeout_us <= part) return false;
+        timeout_us -= part;
+    }
+}
+
+// Microseconds since the process started; it stops while the process is suspended (guide, "Process model").
+uint64_t monotonic_us() { return sceKernelGetProcessTimeWide(); }
+
+void sleep_us(uint64_t us) {
+    // There is no yield: a 1 us delay gives up the core. (sceKernelDelayThreadCB(0) is rejected on a devkit:
+    // libs/xplat/src/vita/sleep.cpp.)
+    if (us == 0) us = 1;
+    while (us > 0) {
+        const uint64_t part = std::min(us, kChunkUs);
+        sceKernelDelayThread((SceUInt)part);
+        us -= part;
+    }
+}
+
+void utc_now(CivilTime& time) {
+    SceDateTime now{};
+    sceRtcGetCurrentClock(&now, 0);  // time zone 0 minutes: UTC
+    civil(now, time);
+}
+
+void local_now(CivilTime& time) {
+    SceDateTime now{};
+    sceRtcGetCurrentClockLocalTime(&now);
+    civil(now, time);
+}
+
+uint32_t current_thread_id() { return (uint32_t)sceKernelGetThreadId(); }
+
+bool thread_start(void (*entry)(void*), void* argument, const ThreadSpec& spec, uint32_t* id) {
+    const SceUID uid = sceKernelCreateThread(spec.name, thread_main, spec.priority, spec.stack_bytes, 0,
+                                             (int)spec.cpu_mask, nullptr);
+    if (uid < 0) return false;
+    if (id) *id = (uint32_t)uid;
+    Start start{entry, argument};
+    // The argument block is copied to the new thread (as libs/xplat/src/vita/thread_placed.cpp relies on).
+    if (sceKernelStartThread(uid, sizeof start, &start) < 0) {
+        sceKernelDeleteThread(uid);
+        return false;
+    }
+    return true;
+}
+
+void thread_exit_current() {
+    sceKernelExitDeleteThread(0);
+    __builtin_unreachable();
+}
+
+// Thread id 0 names the calling thread (libs/xplat/src/vita/thread_placed.cpp).
+void thread_set_priority(uint32_t id, int priority) { sceKernelChangeThreadPriority((SceUID)id, priority); }
+
+void thread_set_cpu_mask(uint32_t id, uint32_t mask) {
+    sceKernelChangeThreadCpuAffinityMask((SceUID)id, (int)mask);
+}
+
+bool cpu_usable(unsigned cpu) {
+    if (cpu > 3) return false;
+    // A dormant thread bound to the core: creation is refused for a core the process may not use
+    // (libs/xplat/src/vita/thread_placed.cpp's probe).
+    const SceUID probe = sceKernelCreateThread(
+        "jet2 cpu probe", [](SceSize, void*) -> int { return 0; }, kLowestUserPriority, 0x1000, 0,
+        (int)(SCE_KERNEL_CPU_MASK_USER_0 << cpu), nullptr);
+    if (probe < 0) return false;
+    sceKernelDeleteThread(probe);
+    return true;
+}
+
+void wait_vblank() { sceDisplayWaitVblankStart(); }
+
+void process_exit(int code) {
+    sceKernelExitProcess(code);
+    __builtin_unreachable();
+}
+
+}  // namespace jet2::os
