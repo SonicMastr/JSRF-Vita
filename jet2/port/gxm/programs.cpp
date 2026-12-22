@@ -1,0 +1,251 @@
+#include "programs.h"
+
+#include <cstring>
+
+namespace jet2::gxm {
+namespace {
+
+static_assert(static_cast<int>(ShaderStage::kVertex) == gpu::STAGE_VERTEX &&
+                  static_cast<int>(ShaderStage::kPixel) == gpu::STAGE_PIXEL,
+              "the bank numbers stages as gpu.h does");
+
+// textureScale of the pixel constants, a float4 a stage (tools/jet2shaders/translate.py lays the block out).
+constexpr size_t kTextureScaleOffset = 336;
+constexpr unsigned kTextureStages = 4;
+
+BlendFactor blend_factor(uint8_t value, bool alpha_channel, bool* approximated) {
+    switch (value) {
+        case gpu::BLEND_ZERO: return BlendFactor::kZero;
+        case gpu::BLEND_ONE: return BlendFactor::kOne;
+        case gpu::BLEND_SRC_COLOR: return BlendFactor::kSrcColor;
+        case gpu::BLEND_INV_SRC_COLOR: return BlendFactor::kOneMinusSrcColor;
+        case gpu::BLEND_SRC_ALPHA: return BlendFactor::kSrcAlpha;
+        case gpu::BLEND_INV_SRC_ALPHA: return BlendFactor::kOneMinusSrcAlpha;
+        case gpu::BLEND_DEST_ALPHA: return BlendFactor::kDstAlpha;
+        case gpu::BLEND_INV_DEST_ALPHA: return BlendFactor::kOneMinusDstAlpha;
+        case gpu::BLEND_DEST_COLOR: return BlendFactor::kDstColor;
+        case gpu::BLEND_INV_DEST_COLOR: return BlendFactor::kOneMinusDstColor;
+        // Direct3D's saturate factor is (f, f, f, 1): one in the alpha channel.
+        case gpu::BLEND_SRC_ALPHA_SAT: return alpha_channel ? BlendFactor::kOne : BlendFactor::kSrcAlphaSaturate;
+        // libgxm has no constant blend factor (SceGxmBlendFactor).
+        case gpu::BLEND_FACTOR: *approximated = true; return BlendFactor::kSrcAlpha;
+        case gpu::BLEND_INV_FACTOR: *approximated = true; return BlendFactor::kOneMinusSrcAlpha;
+        default: return BlendFactor::kOne;
+    }
+}
+
+BlendFunc blend_func(uint8_t op) {
+    switch (op) {
+        case gpu::OP_SUBTRACT: return BlendFunc::kSubtract;
+        case gpu::OP_REV_SUBTRACT: return BlendFunc::kReverseSubtract;
+        case gpu::OP_MIN: return BlendFunc::kMin;
+        case gpu::OP_MAX: return BlendFunc::kMax;
+        default: return BlendFunc::kAdd;
+    }
+}
+
+// The patch in 31 bits, for the cache's keys.
+uint64_t patch_bits(const FragmentPatch& patch) {
+    uint64_t bits = static_cast<uint64_t>(patch.format);
+    bits = bits << 1 | patch.blended;
+    bits = bits << 4 | patch.color_mask;
+    bits = bits << 3 | static_cast<uint64_t>(patch.color_func);
+    bits = bits << 3 | static_cast<uint64_t>(patch.alpha_func);
+    bits = bits << 4 | static_cast<uint64_t>(patch.color_src);
+    bits = bits << 4 | static_cast<uint64_t>(patch.color_dst);
+    bits = bits << 4 | static_cast<uint64_t>(patch.alpha_src);
+    bits = bits << 4 | static_cast<uint64_t>(patch.alpha_dst);
+    return bits;
+}
+
+}  // namespace
+
+ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std::string_view source,
+                         uint16_t attributes) {
+    ShaderRef ref;
+    ref.hash = fnv1a64(source);
+    ref.stage = static_cast<ShaderStage>(stage);
+    const bool vertex = ref.stage == ShaderStage::kVertex;
+    // A pixel source declares no attributes, whatever the caller passes.
+    ref.mask = vertex ? attributes : 0;
+    ref.full = bank.find(ref.hash, ref.stage, ShaderVariant::kFull, ref.mask);
+    if (ref.full >= 0) {
+        log.hit();
+        if (!vertex) ref.noblur = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlur, ref.mask);
+        return ref;
+    }
+
+    log.miss(ref.stage, ref.mask, ref.hash, source);
+    ref.fallback = true;
+    uint64_t number = kFallbackPixel;
+    if (vertex) {
+        number = 0;
+        if (ref.mask & kFallbackColourMask) number |= kFallbackHasColour;
+        if (ref.mask & kFallbackTexcoordMask) number |= kFallbackHasTexcoord;
+        // Only the fixed-function sources that transform have this member; the others take screen coordinates.
+        if (source.find("worldViewProjection") != std::string_view::npos) number |= kFallbackUntransformed;
+    }
+    // Bank::open made sure every fallback is there.
+    ref.full = bank.find(number, ref.stage, ShaderVariant::kFallback, vertex ? fallback_vertex_mask(number) : 0);
+    return ref;
+}
+
+bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
+    if (pixel.noblur < 0 || pixel_constants == nullptr || bytes < kTextureScaleOffset + kTextureStages * 16)
+        return false;
+    const uint8_t sampled = bank.at(static_cast<uint32_t>(pixel.full)).samplers;
+    const uint8_t* constants = static_cast<const uint8_t*>(pixel_constants);
+    for (unsigned stage = 0; stage < kTextureStages; ++stage) {
+        if (!(sampled >> stage & 1)) continue;
+        float step;   // textureScale[stage].z
+        std::memcpy(&step, constants + kTextureScaleOffset + 16 * stage + 8, sizeof step);
+        if (step != 0.0f) return false;
+    }
+    return true;
+}
+
+FragmentPatch fragment_patch(const gpu::State& state, gpu::Format target, bool* approximated) {
+    *approximated = false;
+    FragmentPatch patch;
+    patch.format = target == gpu::FORMAT_FLOAT16 ? OutputFormat::kHalf4 : OutputFormat::kUchar4;
+    // writeMask is 1 r, 2 g, 4 b, 8 a; SceGxmColorMask is 1 a, 2 r, 4 g, 8 b.
+    const uint8_t mask = static_cast<uint8_t>((state.writeMask & 7) << 1 | (state.writeMask >> 3 & 1));
+    if (mask == 0) {
+        // A zero mask would disable the program and with it its discard and depth: write every channel, unchanged.
+        patch.blended = true;
+        patch.color_mask = 15;
+        patch.color_func = patch.alpha_func = BlendFunc::kAdd;
+        patch.color_src = patch.alpha_src = BlendFactor::kZero;
+        patch.color_dst = patch.alpha_dst = BlendFactor::kOne;
+        return patch;
+    }
+
+    if (state.blendEnable) {
+        const BlendFunc func = blend_func(state.blendOp);
+        if (func == BlendFunc::kMin || func == BlendFunc::kMax) {
+            // Direct3D ignores the factors; libgxm requires ONE.
+            patch.color_dst = patch.alpha_dst = BlendFactor::kOne;
+        } else {
+            patch.color_src = blend_factor(state.srcColour, false, approximated);
+            patch.color_dst = blend_factor(state.dstColour, false, approximated);
+            patch.alpha_src = blend_factor(state.srcAlpha, true, approximated);
+            patch.alpha_dst = blend_factor(state.dstAlpha, true, approximated);
+        }
+        const bool copies = func == BlendFunc::kAdd && patch.color_src == BlendFactor::kOne &&
+                            patch.color_dst == BlendFactor::kZero && patch.alpha_src == BlendFactor::kOne &&
+                            patch.alpha_dst == BlendFactor::kZero;
+        if (!copies) patch.color_func = patch.alpha_func = func;
+    }
+    patch.blended = patch.color_func != BlendFunc::kNone || mask != 15;
+    if (patch.blended) patch.color_mask = mask;
+    return patch;
+}
+
+ProgramCache::ProgramCache(const Bank& bank, PatcherBackend& backend)
+    : bank_(bank), backend_(backend), ids_(bank.size()), registrations_(bank.size(), Registration::kNone) {}
+
+ProgramCache::~ProgramCache() {
+    vertex_programs_.for_each([this](void* program) { backend_.release_vertex_program(program); });
+    fragment_programs_.for_each([this](void* program) { backend_.release_fragment_program(program); });
+    for (size_t entry = 0; entry < ids_.size(); ++entry)
+        if (registrations_[entry] == Registration::kDone) backend_.unregister_program(ids_[entry]);
+}
+
+bool ProgramCache::registered(int32_t entry, uintptr_t* id) {
+    Registration& registration = registrations_[static_cast<size_t>(entry)];
+    if (registration == Registration::kNone) {
+        const BankProgram program = bank_.at(static_cast<uint32_t>(entry));
+        const bool done = backend_.register_program(program.gxp, program.gxp_size, &ids_[static_cast<size_t>(entry)]);
+        registration = done ? Registration::kDone : Registration::kFailed;
+        if (done) ++stats_.registered;
+    }
+    *id = ids_[static_cast<size_t>(entry)];
+    return registration == Registration::kDone;
+}
+
+void* ProgramCache::vertex_program(int32_t entry, uint16_t mask, uint16_t stride, bool index32) {
+    const Key key{static_cast<uint64_t>(entry) | static_cast<uint64_t>(mask) << 32 |
+                      static_cast<uint64_t>(stride) << 48,
+                  index32};
+    if (void* const* found = vertex_programs_.find(key.a, key.b)) return *found;
+    uintptr_t id;
+    if (vertex_programs_.full() || !registered(entry, &id)) return nullptr;
+
+    const BankProgram program = bank_.at(static_cast<uint32_t>(entry));
+    VertexPatch patch;
+    patch.stride = stride;
+    patch.index32 = index32;
+    patch.count = program.attribute_count;
+    for (unsigned i = 0; i < program.attribute_count; ++i) {
+        // The offset follows the draw's mask: a fallback reads the vertex of the program it stands in for.
+        const BankAttribute attribute = program.attribute(i);
+        patch.slots[i] = VertexSlot{static_cast<uint16_t>(attribute_offset(mask, attribute.attribute)), attribute.reg};
+    }
+    void* created = backend_.create_vertex_program(id, patch);
+    if (created != nullptr) {
+        vertex_programs_.insert(key.a, key.b, created);
+        ++stats_.vertex_programs;
+    }
+    return created;
+}
+
+void* ProgramCache::fragment_program(int32_t entry, const FragmentPatch& patch, bool approximated) {
+    const uint64_t a = static_cast<uint64_t>(entry), b = patch_bits(patch);
+    if (void* const* found = fragment_programs_.find(a, b)) return *found;
+    uintptr_t id;
+    if (fragment_programs_.full() || !registered(entry, &id)) return nullptr;
+    void* created = backend_.create_fragment_program(id, patch);
+    if (created != nullptr) {
+        fragment_programs_.insert(a, b, created);
+        ++stats_.fragment_programs;
+        if (approximated) ++stats_.approximated_blends;
+    }
+    return created;
+}
+
+bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
+    const ShaderRef& vertex = *setup.vertex;
+    const ShaderRef& pixel = *setup.pixel;
+    const int32_t fragment_entry = setup.without_blur && pixel.noblur >= 0 ? pixel.noblur : pixel.full;
+    bool approximated;
+    const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
+
+    // Everything either program depends on.
+    const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(vertex.mask) << 32 |
+                      static_cast<uint64_t>(setup.stride) << 48,
+                  static_cast<uint64_t>(fragment_entry) | patch_bits(patch) << 32 |
+                      static_cast<uint64_t>(setup.index32) << 63};
+    if (key == last_key_) {
+        ++stats_.last_used_hits;
+        *out = last_;
+        return true;
+    }
+    DrawPrograms programs;
+    if (const DrawPrograms* found = pairs_.find(key.a, key.b)) {
+        ++stats_.table_hits;
+        programs = *found;
+    } else {
+        programs.vertex = vertex_program(vertex.full, vertex.mask, setup.stride, setup.index32);
+        programs.fragment = fragment_program(fragment_entry, patch, approximated);
+        if (programs.vertex == nullptr || programs.fragment == nullptr) {
+            ++stats_.failures;
+            return false;
+        }
+        const BankProgram vertex_info = bank_.at(static_cast<uint32_t>(vertex.full));
+        const BankProgram fragment_info = bank_.at(static_cast<uint32_t>(fragment_entry));
+        programs.vertex_buffer_bytes = vertex_info.buffer_bytes;
+        programs.pixel_buffer_bytes = fragment_info.buffer_bytes;
+        programs.samplers = fragment_info.samplers;
+        programs.cubes = fragment_info.cubes;
+        programs.vertex_fallback = vertex.fallback;
+        programs.pixel_fallback = pixel.fallback;
+        // A full pair table costs two lookups a draw, nothing else: both programs are still cached.
+        pairs_.insert(key.a, key.b, programs);
+    }
+    last_key_ = key;
+    last_ = programs;
+    *out = programs;
+    return true;
+}
+
+}  // namespace jet2::gxm
