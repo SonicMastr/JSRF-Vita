@@ -104,7 +104,9 @@ struct DrawRecord {
     // Of the slot's indices: SCE_GXM_INDEX_FORMAT_U32, else _U16; also part of the vertex program (its streams'
     // indexSource). For kept geometry the device knows its own.
     uint8_t index32;
-    uint8_t unused;
+    // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur). The
+    // game thread decides it, from the constants while they are still in cached memory.
+    uint8_t without_blur;
     RecordPtr<gpu::Texture> colour, depth;
     RecordPtr<gpu::Shader> vertex_shader, pixel_shader;
     RecordPtr<gpu::Geometry> geometry;  // or null: vertices and indices below

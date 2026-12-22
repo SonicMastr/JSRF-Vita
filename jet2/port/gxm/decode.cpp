@@ -48,6 +48,7 @@ void Player::draw(const DrawRecord& r) {
     d.state = &r.state;
     d.blend_factor = r.blend_factor;
     d.stencil_ref = r.stencil_ref;
+    d.without_blur = r.without_blur != 0;
     sink_.draw(d);
 }
 

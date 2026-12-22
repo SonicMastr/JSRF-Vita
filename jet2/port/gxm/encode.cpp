@@ -170,7 +170,7 @@ bool Recorder::submit(const gpu::Draw& d) {
     r->texture_mask = static_cast<uint8_t>(mask);
     r->stencil_ref = d.stencilRef;
     r->index32 = index32;
-    r->unused = 0;
+    r->without_blur = 0;
     r->colour.set(d.colour);
     r->depth.set(d.depth);
     r->vertex_shader.set(d.vertexShader);
