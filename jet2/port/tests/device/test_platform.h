@@ -1,0 +1,315 @@
+// The device's test harness: a RenderPlatform whose render thread plays the real ring into a Sink that keeps a copy of
+// every call, over host memory in place of GPU memory, with a shader bank made by hand.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "bank_image.h"
+#include "decode.h"
+#include "fake_memory.h"
+#include "gpu_gxm.h"
+#include "texture_data.h"
+
+namespace device_test {
+
+using jet2::gxm::GxmDevice;
+
+// One Sink call, with copies of everything its pointers named.
+struct Call {
+    std::string op;
+    gpu::Texture* texture = nullptr;  // the target of clears, the destination of copies
+    gpu::Texture* source = nullptr;
+    gpu::Shader* shader = nullptr;
+    gpu::Geometry* geometry = nullptr;
+    // of a draw
+    gpu::Texture* colour = nullptr;
+    gpu::Texture* depth = nullptr;
+    gpu::Texture* textures[4] = {};
+    gpu::Sampler samplers[4] = {};
+    gpu::Shader* vertex_shader = nullptr;
+    gpu::Shader* pixel_shader = nullptr;
+    const uint8_t* vertex_constants_at = nullptr;
+    const uint8_t* pixel_constants_at = nullptr;
+    std::vector<uint8_t> vertex_constants, pixel_constants, vertices;
+    std::vector<uint32_t> indices;
+    uint32_t stride = 0, index_count = 0, frame = 0;
+    bool without_blur = false;
+    // of creations
+    gpu::TextureDesc desc;
+    std::vector<uint8_t> data;
+};
+
+// What the render thread was given to work with, and what it saw.
+struct Render {
+    std::mutex mutex;
+    std::vector<Call> calls;
+    std::atomic<bool> complete_on_present{true};
+    std::atomic<bool> hold_present{false};  // the render thread waits inside present() while this stands
+    jet2::gxm::GpuProgress* progress = nullptr;
+    jet2::gxm::ResourceWorker* worker = nullptr;
+    jet2::gxm::Staging* staging = nullptr;
+    const jet2::gxm::Bank* bank = nullptr;
+    uint32_t width = 0, height = 0;
+
+    std::vector<std::string> ops() {
+        std::lock_guard<std::mutex> lock(mutex);
+        std::vector<std::string> names;
+        for (const Call& call : calls) names.push_back(call.op);
+        return names;
+    }
+    std::vector<Call> named(const char* op) {
+        std::lock_guard<std::mutex> lock(mutex);
+        std::vector<Call> found;
+        for (const Call& call : calls)
+            if (call.op == op) found.push_back(call);
+        return found;
+    }
+    void clear() {
+        std::lock_guard<std::mutex> lock(mutex);
+        calls.clear();
+    }
+};
+
+class CopyingSink : public jet2::gxm::Sink {
+public:
+    explicit CopyingSink(Render& render) : render_(render) {}
+
+    void create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* data) override {
+        Call call = make("create_texture");
+        call.texture = texture;
+        call.desc = desc;
+        if (data) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            call.data.assign(bytes, bytes + jet2::gxm::texture_data_bytes(desc));
+        }
+        render_.worker->convert_texture(*texture, data, *render_.staging);
+        add(std::move(call));
+    }
+    void release_texture(gpu::Texture* texture) override {
+        Call call = make("release_texture");
+        call.texture = texture;
+        add(std::move(call));
+    }
+    void clear_colour(gpu::Texture* target, const float*, const RECT*, uint32_t) override {
+        Call call = make("clear_colour");
+        call.texture = target;
+        add(std::move(call));
+    }
+    void clear_depth(gpu::Texture* target, bool, bool, float, uint8_t) override {
+        Call call = make("clear_depth");
+        call.texture = target;
+        add(std::move(call));
+    }
+    void copy(gpu::Texture* to, gpu::Texture* from) override {
+        Call call = make("copy");
+        call.texture = to;
+        call.source = from;
+        add(std::move(call));
+    }
+    bool read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) override {
+        Call call = make("read");
+        call.texture = texture;
+        add(std::move(call));
+        width = 2;
+        height = 1;
+        pixels = {1, 2, 3, 4, 5, 6, 7, 8};
+        return true;
+    }
+    void create_shader(gpu::Shader* shader, gpu::Stage, uint16_t) override {
+        Call call = make("create_shader");
+        call.shader = shader;
+        add(std::move(call));
+    }
+    void release_shader(gpu::Shader* shader) override {
+        Call call = make("release_shader");
+        call.shader = shader;
+        add(std::move(call));
+    }
+    void create_geometry(gpu::Geometry* geometry, const float*, uint32_t stride, uint32_t, const uint32_t*, uint32_t,
+                         void* block) override {
+        Call call = make("create_geometry");
+        call.geometry = geometry;
+        call.stride = stride;
+        render_.worker->write_geometry(*geometry, block, *render_.staging);
+        add(std::move(call));
+    }
+    void release_geometry(gpu::Geometry* geometry) override {
+        Call call = make("release_geometry");
+        call.geometry = geometry;
+        add(std::move(call));
+    }
+    void draw(const jet2::gxm::SinkDraw& d) override {
+        Call call = make("draw");
+        call.colour = d.colour;
+        call.depth = d.depth;
+        for (int i = 0; i < 4; i++) {
+            call.textures[i] = d.textures[i];
+            if (d.samplers[i]) call.samplers[i] = *d.samplers[i];
+        }
+        call.vertex_shader = d.vertex_shader;
+        call.pixel_shader = d.pixel_shader;
+        call.geometry = d.geometry;
+        call.vertex_constants_at = d.vertex_constants;
+        call.pixel_constants_at = d.pixel_constants;
+        copy_bytes(call.vertex_constants, d.vertex_constants, d.vertex_constant_bytes);
+        copy_bytes(call.pixel_constants, d.pixel_constants, d.pixel_constant_bytes);
+        copy_bytes(call.vertices, d.vertices, d.vertices ? d.stride * d.vertex_count : 0);
+        for (uint32_t i = 0; d.indices && i < d.index_count; i++)
+            call.indices.push_back(d.index32 ? static_cast<const uint32_t*>(d.indices)[i]
+                                             : static_cast<const uint16_t*>(d.indices)[i]);
+        call.stride = d.stride;
+        call.index_count = d.index_count;
+        call.without_blur = d.without_blur;
+        add(std::move(call));
+    }
+    void end_frame(gpu::Texture* back, uint32_t, uint32_t, uint32_t frame) override {
+        Call call = make("end_frame");
+        call.texture = back;
+        call.frame = frame;
+        add(std::move(call));
+    }
+    void present(uint32_t frame) override {
+        while (render_.hold_present.load()) std::this_thread::yield();
+        Call call = make("present");
+        call.frame = frame;
+        add(std::move(call));
+        if (render_.complete_on_present) render_.progress->complete(frame);
+    }
+    void set_vsync(bool) override { add(make("set_vsync")); }
+    void shutdown() override { add(make("shutdown")); }
+
+private:
+    static Call make(const char* op) {
+        Call call;
+        call.op = op;
+        return call;
+    }
+    static void copy_bytes(std::vector<uint8_t>& to, const uint8_t* from, uint32_t bytes) {
+        if (from) to.assign(from, from + bytes);
+    }
+    void add(Call call) {
+        std::lock_guard<std::mutex> lock(render_.mutex);
+        render_.calls.push_back(std::move(call));
+    }
+    Render& render_;
+};
+
+class TestPlatform : public jet2::gxm::RenderPlatform {
+public:
+    TestPlatform(Render& render, jet2gxm::test::FakeMemory& memory) : render_(render), memory_(memory) {}
+    jet2gxm::MemoryDevice& memory() override { return memory_; }
+    std::unique_ptr<jet2::gxm::WakeSignal> make_wake_signal(const char*) override {
+        return std::make_unique<jet2::gxm::CvWakeSignal>();
+    }
+    bool start(const jet2::gxm::RenderThreadSetup& setup) override {
+        render_.progress = &setup.progress;
+        render_.worker = &setup.worker;
+        render_.staging = &setup.staging;
+        render_.bank = &setup.bank;
+        render_.width = setup.width;
+        render_.height = setup.height;
+        sink_ = std::make_unique<CopyingSink>(render_);
+        player_ = std::make_unique<jet2::gxm::Player>(setup.ring, *sink_);
+        thread_ = std::thread([this] { player_->run(); });
+        return true;
+    }
+    void join() override {
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    Render& render_;
+    jet2gxm::test::FakeMemory& memory_;
+    std::unique_ptr<CopyingSink> sink_;
+    std::unique_ptr<jet2::gxm::Player> player_;
+    std::thread thread_;
+};
+
+// ---- the bank ---------------------------------------------------------------------------------------------------
+
+// The sources the tests' programs are compiled from, in the bank's eyes.
+constexpr const char* kVertexSource = "float4 main(float4 p : ATTR0) : SV_Position { return p; }";
+constexpr const char* kPixelSource = "Texture2D t; float4 main() : SV_Target { return 1; }";
+constexpr const char* kCubeSource = "TextureCube c; float4 main() : SV_Target { return 1; }";
+constexpr const char* kPlainSource = "float4 main() : SV_Target { return 1; }";
+
+inline bank_image::Program program(const char* source, uint8_t stage, uint8_t variant, uint16_t buffer_bytes,
+                                   uint8_t samplers, uint8_t cubes) {
+    bank_image::Program p;
+    p.hash = jet2::gxm::fnv1a64(source);
+    p.stage = stage;
+    p.variant = variant;
+    p.mask = stage == 0 ? 1 : 0;
+    p.buffer_bytes = buffer_bytes;
+    p.samplers = samplers;
+    p.cubes = cubes;
+    if (stage == 0) p.attributes = {0};
+    return p;
+}
+
+inline std::string write_bank(const char* path) {
+    bank_image::Image image({
+        program(kVertexSource, 0, 0, 400, 0, 0),
+        program(kPixelSource, 1, 0, 528, 1, 0),   // samples unit 0
+        program(kPixelSource, 1, 1, 528, 1, 0),   // and without the blur taps
+        program(kCubeSource, 1, 0, 0, 2, 2),      // samples unit 1 as a cube, reads no uniform
+        program(kPlainSource, 1, 0, 0, 0, 0),
+    });
+    std::FILE* file = std::fopen(path, "wb");
+    std::fwrite(image.data(), 1, image.size(), file);
+    std::fclose(file);
+    return path;
+}
+
+inline std::vector<std::string>& log_lines() {
+    static std::vector<std::string> lines;
+    return lines;
+}
+inline void keep_log(const char* line) { log_lines().push_back(line); }
+
+// A device over the harness. `folder` receives the bank and the miss file.
+struct Harness {
+    explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER) {
+        jet2::gxm::GxmOptions options;
+        options.bank_path = write_bank((folder + "/test.jet2gxm").c_str());
+        options.miss_path = folder + "/misses.txt";
+        std::remove(options.miss_path.c_str());
+        miss_path = options.miss_path;
+        options.slot_bytes = slot_bytes;
+        options.log = keep_log;
+        options.stats_interval_ns = 0;
+        log_lines().clear();
+        device = jet2::gxm::make_gxm_device(std::make_unique<TestPlatform>(render, memory), options, 960, 544);
+    }
+    // Everything recorded has been played.
+    void drain() { device->drain(); }
+    // Ends and presents one frame.
+    void frame(gpu::Texture* back = nullptr) {
+        device->EndFrame(back, 960, 544);
+        device->Present();
+    }
+
+    Render render;
+    jet2gxm::test::FakeMemory memory;
+    std::string miss_path;
+    std::unique_ptr<GxmDevice> device;
+};
+
+inline gpu::TextureDesc target_desc(uint32_t width, uint32_t height, gpu::Format format) {
+    gpu::TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = format;
+    desc.target = true;
+    return desc;
+}
+
+}  // namespace device_test
