@@ -3,6 +3,23 @@
 // The game and the XDK's headers were written for Microsoft's x86 compiler of 2002. This header says what that
 // compiler said about itself, so the XDK's headers take their x86 Xbox branch, and gives the Microsoft-only words
 // clang has no ARM meaning for.
+
+// The wide-string functions with the Xbox's 16-bit wchar_t (jet2/vita/platform/ms_wide_strings.c). They take names
+// of their own: the C library's have a 32-bit wchar_t, and SDL calls those. Defined before any header is read, so
+// that the C library's declarations take the new names too; for C only: the C++ library's <cwchar> undefines such
+// macros, and no C++ unit of the game calls these (the XAPI's C units do).
+#ifndef __cplusplus
+#define wcslen jet2_wcslen
+#define wcscpy jet2_wcscpy
+#define wcsncpy jet2_wcsncpy
+#define wcscat jet2_wcscat
+#define wcscmp jet2_wcscmp
+#define wcsstr jet2_wcsstr
+#define _wcsicmp jet2_wcsicmp
+#define _snwprintf jet2_snwprintf
+#define vswprintf jet2_vswprintf
+#endif
+
 #pragma once
 
 // VitaSDK's C library first, as it is: the XDK's headers and the game include these names again and get nothing new.
@@ -50,6 +67,9 @@ extern "C" {
 unsigned char *jet2_kpcr(void);
 unsigned char *jet2_tib(void);
 unsigned long long jet2_time_counter(void);
+// The header of the user's XBE, which XAPI reads (the stack size, the certificate, the TLS directory): a copy the
+// host fills at start (jet2/vita/host/xbe_header.cpp), in place of the Xbox's load address 0x10000.
+extern unsigned char jet2_xbe_header[];
 #ifdef __cplusplus
 }
 #endif

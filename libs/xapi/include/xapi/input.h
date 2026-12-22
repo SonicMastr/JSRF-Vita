@@ -20,6 +20,10 @@ namespace xapi {
 constexpr uint32_t kGamepadDeviceType = 0x001BC860;      // XDEVICE_TYPE_GAMEPAD
 constexpr uint32_t kMemoryUnitDeviceType = 0x001BC7E0;   // XDEVICE_TYPE_MEMORY_UNIT
 
+// Moves the two device types to other guest addresses: a build of the game from source (spec M28) has its own
+// XDEVICE_TYPE objects, wherever the linker put them. Until it is called the XBE's addresses above are compared.
+void set_device_type_addresses(xmem::GuestAddr gamepad, xmem::GuestAddr memory_unit);
+
 constexpr int kInputPorts = 4;
 
 // XINPUT_GAMEPAD.wButtons bits (XDK xbox.h XINPUT_GAMEPAD_DPAD_UP ...; the game tests 0x0F, 0x10, 0x20, 0x40 and 0x80 in

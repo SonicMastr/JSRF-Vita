@@ -96,6 +96,19 @@ TEST_CASE("XGetDevices reports the source's gamepad ports and no memory unit") {
     CHECK(xapi::XGetDevices(gamepad_type()) == 0);   // no source: no controller, as the M2 stub
 }
 
+TEST_CASE("set_device_type_addresses moves the device types the functions compare with") {
+    FakeSource fake;
+    SourceScope scope(&fake);
+    fake.mask = 0b0011;
+    const xmem::GuestAddr gamepad = 0x00400010, memory_unit = 0x00400020;
+    xapi::set_device_type_addresses(gamepad, memory_unit);
+    CHECK(xapi::XGetDevices(gamepad) == 0b0011);
+    CHECK(xapi::XGetDevices(memory_unit) == 0);
+    CHECK(xapi::XGetDevices(gamepad_type()) == 0);   // the XBE's address is an unknown type now
+    xapi::set_device_type_addresses(xapi::kGamepadDeviceType, xapi::kMemoryUnitDeviceType);
+    CHECK(xapi::XGetDevices(gamepad_type()) == 0b0011);
+}
+
 TEST_CASE("XGetDeviceChanges reports insertions and removals since the last report, and logs them") {
     KernelFixture f(xkrnl::HostHooks{nullptr, &capture_log});
     {

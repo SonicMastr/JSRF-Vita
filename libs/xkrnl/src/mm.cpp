@@ -26,15 +26,20 @@ namespace xkrnl {
 namespace detail {
 namespace {
 
-// The range [base, base + size) lies entirely below 2 GB. Written so that nothing can overflow.
-// Guest addresses from 2 GB up are kernel addresses on the Xbox.
-bool in_guest_range(PVOID base, size_t size) {
-    return base < kGuestAddressLimit && size <= kGuestAddressLimit - base;
-}
-
 // The arena keeps host addresses (spec M14-D2): the host address of guest address `guest`, and back.
 uintptr_t host_address(PVOID guest) {
     return uintptr_t(xmem::host<void>(guest));
+}
+
+// The range [base, base + size) lies entirely below 2 GB, or entirely inside the arena. Written so that nothing can
+// overflow. Guest addresses from 2 GB up are kernel addresses on the Xbox; but where guest addresses are the
+// host's own (xmem's base 0 on the PS Vita, spec M28), the arena itself lies above 2 GB, and its addresses are the
+// only ones up there the kernel ever hands out.
+bool in_guest_range(PVOID base, size_t size) {
+    if (base < kGuestAddressLimit && size <= kGuestAddressLimit - base) return true;
+    const GuestArena& arena = state().arena;
+    const uintptr_t host = host_address(base);
+    return host >= arena.base() && host - arena.base() <= arena.size() && size <= arena.size() - (host - arena.base());
 }
 PVOID guest_address(uintptr_t host) {
     return xmem::guest(reinterpret_cast<const void*>(host));

@@ -67,6 +67,9 @@ flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D_
     -fms-extensions -fdeclspec -mms-bitfields
     # wchar_t is 16 bits and an enum an int, as the Xbox's compiler had them: the game's structures hold both
     -fshort-wchar -fno-short-enums
+    # __declspec(thread) variables (XAPI's last error) go through libgcc's __emutls_get_address, as our libraries'
+    # thread-locals do: VitaSDK has no __aeabi_read_tp, which clang's default access calls
+    -femulated-tls
     -O2 -g -w -c -ferror-limit=40 -I"$src")
 if [ -n "$xdk" ]; then
     # The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so
@@ -93,6 +96,9 @@ compile_unit() {
     local compiler
     # CRI's C is C89: it calls functions it has not declared
     if [[ "$unit" == *.cpp ]]; then compiler=(clang++ -std=gnu++17); else compiler=(clang -std=gnu89); fi
+    # The game's main (JSRF/Jet2.cpp) and XAPI's call of it (xapi0.c) take another name: main is the program's own
+    # (jet2/vita/host), which sets up the platform and then starts XAPI's thread.
+    case "$unit" in */JSRF/Jet2.cpp|*/XDK/Xapi/xapi0.c) compiler+=(-Dmain=jet2_game_main) ;; esac
     if "${compiler[@]}" "$@" "$unit" -o "$obj/$name.o" 2> "$log/$name.err"; then
         rm -f "$log/$name.err"
     else
@@ -105,7 +111,8 @@ rm -f "$log"/*.err
 # The engine's assembly functions in C++ (jet2/vita/engine, spec M28-D6) are units of the same library.
 rm -rf "$src/ENGINE"; mkdir -p "$src/ENGINE"; cp "$repo"/jet2/vita/engine/*.cpp "$repo"/jet2/vita/engine/*.h "$src/ENGINE/"
 units() {
-    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" "$src/ENGINE" "$src/XDK/Xapi" \( -name '*.cpp' -o -name '*.c' \) \
+    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" "$src/ENGINE" "$src/XDK/Xapi" \
+        "$src/XDK/XGraphics" "$src/XDK/Uuid" \( -name '*.cpp' -o -name '*.c' \) \
         -not -name 'fold_*' -not -name 'unwind_*' "$@"
 }
 units ${JET2_ONLY:+-path "*$JET2_ONLY*"} -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"

@@ -208,6 +208,34 @@ STALE_CHECKS = [
     ('MUSASHI/CStreamSound.hpp', ['check2_0x3D0', 'check2_0x720', 'check2_0x838']),
 ]
 
+# --- XGraphics (the texture compressor and the resource headers), compiled as the decompilation has it ---
+EDITS += [
+    ('XDK/XGraphics/header.cpp', '    __asm bsf eax, Value\n', '    return __builtin_ctz(Value);\n', 1,
+     'bsf: the lowest set bit'),
+    ('XDK/XGraphics/s3_intrf.cpp', '    _asm { \n        bsf eax, [dwMask]\n        mov dwMask, eax\n    }\n',
+     '    dwMask = __builtin_ctz(dwMask);\n', 1, 'bsf: the lowest set bit'),
+    ('XDK/XGraphics/s3_intrf.cpp', 'unsigned short(floor(', '(unsigned short)(floor(', 1,
+     'clang takes no two-word functional cast'),
+]
+
+# --- the XBE's header: XAPI reads it at its load address, where no PS Vita program has memory ---
+# jet2/vita/host/xbe_header.cpp holds the header of the user's own XBE in jet2_xbe_header (the certificate's pointer
+# at +0x118 re-pointed into the copy); the prelude declares it.
+EDITS += [
+    ('XDK/Xapi/thread.c', '#define XeImageHeader() ((XBE_HDR_STACK *)0x10000)',
+     '#define XeImageHeader() ((XBE_HDR_STACK *)jet2_xbe_header)', 1, 'the header copy'),
+    ('XDK/Xapi/xapiinit.c', '#define XeImageHeader() ((XBEIMAGE_HEADER *)0x10000)',
+     '#define XeImageHeader() ((XBEIMAGE_HEADER *)jet2_xbe_header)', 1, 'the header copy'),
+    ('XDK/Xapi/xemodule.c', '#define XeImageHeader() ((XBEIMAGE_HEADER *)0x10000)',
+     '#define XeImageHeader() ((XBEIMAGE_HEADER *)jet2_xbe_header)', 1, 'the header copy'),
+    ('XDK/Xapi/launch.c', '(*(XBE_CERT_HEAD **)0x10118)', '(*(XBE_CERT_HEAD **)(jet2_xbe_header + 0x118))', 1,
+     'the header copy'),
+    ('XDK/Xapi/pathmisc.c', '(*(XBE_CERT_HEAD **)0x10118)', '(*(XBE_CERT_HEAD **)(jet2_xbe_header + 0x118))', 1,
+     'the header copy'),
+    ('XDK/Xapi/xcalcsig.c', '(*(XBE_CERT_SIG **)0x10118)', '(*(XBE_CERT_SIG **)(jet2_xbe_header + 0x118))', 1,
+     'the header copy'),
+]
+
 
 # The units that hold hand-written x86 (spec M28-D6), with how many functions of each are assembly from the first
 # brace to the last. Such a function becomes its declaration alone; jet2/vita/engine/ defines it in C++.

@@ -57,12 +57,29 @@ unrounded x87 value and now return the float; a loop the assembly runs 2^32 time
 first on the device. These functions are the engine's inner loops, so they are also where the Cortex-A9 work goes
 (D10).
 
-**M28-D7. The platform side is the repository's own.** `xd3d8` with the GXM renderer and the shader bank,
-`xdsound`, `xapi` and `xplat` stay. The game's calls of Direct3D, DirectSound, XAPI and the kernel are the
-undefined symbols of the game's objects (417 names with 462 of 476 units compiled); each is bound to the library
-function that the replacement tables bind to the same XBE address today. No kernel is emulated beneath XAPI: the
-calls the game makes (threads, events, files, time) go to `xplat` and the parts of `xkrnl` that already serve
-them.
+**M28-D7. The platform side is the repository's own, under the decompiled XAPI.** `xd3d8` with the GXM renderer
+and the shader bank, `xdsound`, `xapi` (input), `xkrnl` and `xplat` stay. The game's Win32 calls (threads, events,
+files, the heap, time) are served by the decompilation's own `src/XDK/Xapi` units, compiled with the game, and
+those call the kernel: `xkrnl`'s exports under their C names. (As first written this decision had no kernel under
+XAPI and Win32 written by hand on `xplat`; the decompiled XAPI compiled whole, and `xkrnl` already was its
+kernel.) The decompilation's `XDK/XGraphics` and `XDK/Uuid` are compiled too. Direct3D and DirectSound are not:
+the game's calls of them, and XAPI's of the kernel, are undefined C names of the game's objects, and
+`jet2/vita/platform_aliases.py` makes each a second name of the library function of that name (`NtClose` of
+`xkrnl::NtClose`). What no library has is in `jet2/vita/platform/`:
+- the Direct3D and DirectSound functions that ran as original code under the translation (pure CPU code, written
+  after the decompilation), and Direct3D's globals and default tables as storage (D8);
+- the kernel's data exports as the pointers XAPI reads them through, bound to the kernel's storage at start;
+- the kernel functions `xkrnl` lacks: the pure ones written out, the rest stops that log their name and end the
+  run (`jet2_unimplemented`); no game call was found that reaches one, a failed heap aside;
+- Microsoft's C library names, and the wide-string functions with a 16-bit `wchar_t`, which the prelude renames
+  `jet2_*` in every game unit because the C library's own are 32-bit and SDL calls those.
+
+The program's start is `jet2/vita/host/`: the kernel on an arena the host reserves (the Vita has no memory below
+2 GB, so `xkrnl` accepts arena addresses above it), a copy of the user's XBE header for XAPI
+(`jet2_xbe_header`, in place of address `0x10000`), the libraries' services, the renderer and the render loop, and
+the kernel's entry thread calling XAPI's `mainXapiStartup`. The game's `main` is renamed `jet2_game_main`, and its
+C++ constructors run from `_cinit` on the game's thread, after `XapiInitProcess`, as on the Xbox: some call the
+kernel. `scripts/jet2_vita_link.sh` links and packs the VPK (`JSRF00004`).
 
 **M28-D8. Two kinds of address.** A pointer the game stores is a native pointer, so `xmem`'s base is 0 and a
 `GuestPtr` is read as it is; a `GuestPtr` is one 32-bit value, which the ARM calling convention passes as it

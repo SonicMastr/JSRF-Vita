@@ -55,6 +55,10 @@ ReportedDevices g_logged;     // what the `input: port N ...` lines last said (s
 // before it is read, since at a non-zero base an arbitrary guest address need not be mapped.
 std::set<xmem::GuestAddr> g_open_handles;
 
+// The device types' guest addresses: the XBE's, or the ones set_device_type_addresses gave.
+xmem::GuestAddr g_gamepad_type = kGamepadDeviceType;
+xmem::GuestAddr g_memory_unit_type = kMemoryUnitDeviceType;
+
 uint32_t port_bit(int port) {
     return 1u << port;
 }
@@ -139,11 +143,16 @@ void XBOXAPI XInitDevices(uint32_t, xmem::GuestPtr<const XDEVICE_PREALLOC_TYPE>)
     for (int port = 0; port < kInputPorts; ++port) g_reported.generation[size_t(port)] = generation_of(port);
 }
 
+void set_device_type_addresses(xmem::GuestAddr gamepad, xmem::GuestAddr memory_unit) {
+    g_gamepad_type = gamepad;
+    g_memory_unit_type = memory_unit;
+}
+
 // XGetDevices (0x001BD5FF): `RET 4`, stdcall with 1 argument. Like the original it also makes the current mask the
 // baseline for XGetDeviceChanges (it copies +0 to +8 and clears +4).
 uint32_t XBOXAPI XGetDevices(xmem::GuestAddr device_type) {
-    if (is_device_type(device_type, kMemoryUnitDeviceType)) return 0;   // no memory unit (spec M4a §1, out of scope)
-    if (!is_device_type(device_type, kGamepadDeviceType)) {
+    if (is_device_type(device_type, g_memory_unit_type)) return 0;   // no memory unit (spec M4a §1, out of scope)
+    if (!is_device_type(device_type, g_gamepad_type)) {
         xkrnl::warn_once("XGetDevices", device_type,
                          "a device type other than gamepad or memory unit; reported as none");
         return 0;
@@ -162,8 +171,8 @@ int32_t XBOXAPI XGetDeviceChanges(xmem::GuestAddr device_type, xmem::GuestPtr<ui
                                   xmem::GuestPtr<uint32_t> removals) {
     *insertions = 0;
     *removals = 0;
-    if (is_device_type(device_type, kMemoryUnitDeviceType)) return 0;
-    if (!is_device_type(device_type, kGamepadDeviceType)) {
+    if (is_device_type(device_type, g_memory_unit_type)) return 0;
+    if (!is_device_type(device_type, g_gamepad_type)) {
         xkrnl::warn_once("XGetDeviceChanges", device_type,
                          "a device type other than gamepad or memory unit; reported as unchanged");
         return 0;
@@ -187,7 +196,7 @@ int32_t XBOXAPI XGetDeviceChanges(xmem::GuestAddr device_type, xmem::GuestPtr<ui
 // polling parameters only tune the USB polling interval (0x001C3BCE), so neither matters here. Failures go through
 // the game's SetLastError like the original's (0x001C3BFE, 0x001C3C09).
 xmem::GuestAddr XBOXAPI XInputOpen(xmem::GuestAddr device_type, uint32_t port, uint32_t, xmem::GuestAddr) {
-    if (!is_device_type(device_type, kGamepadDeviceType) || port >= uint32_t(kInputPorts)) {
+    if (!is_device_type(device_type, g_gamepad_type) || port >= uint32_t(kInputPorts)) {
         detail::report_last_error(kErrorInvalidParameter);
         return 0;
     }
