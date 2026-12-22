@@ -18,7 +18,7 @@ const float kDegreesToAngle = 182.04445f;
 // CVTSS2SI: rounds to nearest even; NaN and out of range give 0x80000000 (ARM's conversion would saturate).
 inline int convert_rounded(float x) {
     if (!(x >= -2147483648.0f && x < 2147483648.0f)) return INT_MIN;
-    return (int)lrintf(x);
+    return engine::round_to_int32_in_range(x);
 }
 
 // CVTTSS2SI: truncates; NaN and out of range give 0x80000000.
