@@ -22,8 +22,17 @@ export VITASDK="$sdk" PATH="$bin:$PATH"
 [ -f "$build/libjet2game.a" ] || { echo "no $build/libjet2game.a: run scripts/jet2_vita_build.sh first"; exit 1; }
 [ -f "$libs_tree/host_common/libjsrf_host_common.a" ] || { echo "no Vita libraries in $libs_tree"; exit 1; }
 mkdir -p "$out/obj/game" "$out/obj/host" "$out/obj/platform" "$out/log" "$out/vpk"
-rm -f "$out"/obj/game/*.o "$out"/obj/host/*.o "$out"/obj/platform/*.o "$out"/log/*.err
-rm -f "$out/libjet2game.a" "$out/jsrf_source.vpk"
+# Objects are kept between runs: a host or platform file is compiled again only when it, or any header of ours, is
+# newer than its object, and the game's objects are unpacked again only when the game library is newer than the copy
+# made from them. JET2_LINK_CLEAN=1 starts over.
+if [ -n "${JET2_LINK_CLEAN:-}" ]; then
+    rm -f "$out"/obj/game/*.o "$out"/obj/host/*.o "$out"/obj/platform/*.o "$out/libjet2game.a"
+fi
+rm -f "$out"/log/*.err "$out/jsrf_source.vpk"
+jobs="${JET2_JOBS:-$(nproc)}"
+# The newest header an object of ours can depend on (the libraries' own headers change with a library rebuild).
+newest_header="$(find "$repo/jet2/vita" "$repo/host_common" "$repo/host_native" "$repo/libs" \
+    \( -name '*.h' -o -name '*.hpp' -o -name '*.inc' \) -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)"
 
 # ---- Compilers ----
 
@@ -54,6 +63,7 @@ fi
 compile() {
     local source="$1" object="$2" log
     log="$out/log/$(basename "$source").err"
+    if [ -e "$object" ] && [ "$object" -nt "$source" ] && [ "$object" -nt "$newest_header" ]; then return 0; fi
     local command
     if [[ "$source" == *.c ]]; then
         command=(clang -std=gnu89 "${game_flags[@]}")
@@ -68,24 +78,40 @@ compile() {
 # ---- Our files (a failure stops the script) and the platform's (a failure is listed and skipped) ----
 
 failed=()
+# Side by side, at most $jobs at once; the checks come after all have finished.
 for source in "$repo"/jet2/vita/host/*.cpp; do
-    compile "$source" "$out/obj/host/$(basename "$source").o" ||
-        { cat "$out/log/$(basename "$source").err"; exit 1; }
+    while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
+    compile "$source" "$out/obj/host/$(basename "$source").o" &
+done
+for source in "$repo"/jet2/vita/platform/*.c "$repo"/jet2/vita/platform/*.cpp; do
+    [ -e "$source" ] || continue
+    while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
+    compile "$source" "$out/obj/platform/$(basename "$source").o" &
+done
+wait
+for source in "$repo"/jet2/vita/host/*.cpp; do
+    [ -e "$out/obj/host/$(basename "$source").o" ] || { cat "$out/log/$(basename "$source").err"; exit 1; }
 done
 # The recompiled build's Vita helpers that do not depend on the translation. budget.cpp also sets the heap and main
 # stack sizes of that build; this program sets its own (jet2/vita/host/memory_budget.cpp), so those two are renamed.
 for name in budget frame_arenas; do
+    object="$out/obj/host/$name.o"
+    if [ -e "$object" ] && [ "$object" -nt "$repo/host_native/vita/$name.cpp" ] && [ "$object" -nt "$newest_header" ]; then
+        continue
+    fi
     "$bin/arm-vita-eabi-g++" -std=gnu++20 "${gcc_flags[@]}" \
         -D_newlib_heap_size_user=jet2_unused_heap_size -DsceUserMainThreadStackSize=jet2_unused_main_stack_size \
         "$repo/host_native/vita/$name.cpp" -o "$out/obj/host/$name.o"
 done
 for source in "$repo"/jet2/vita/platform/*.c "$repo"/jet2/vita/platform/*.cpp; do
     [ -e "$source" ] || continue
-    compile "$source" "$out/obj/platform/$(basename "$source").o" || failed+=("$source")
+    [ -e "$out/obj/platform/$(basename "$source").o" ] || failed+=("$source")
 done
 
 # ---- The game's library, with this program's names ----
 
+if [ ! -e "$out/libjet2game.a" ] || [ "$build/libjet2game.a" -nt "$out/libjet2game.a" ]; then
+rm -f "$out"/obj/game/*.o
 (cd "$out/obj/game" && "$bin/arm-vita-eabi-ar" x "$build/libjet2game.a")
 # An engine unit added after the library was built.
 for source in "$repo"/jet2/vita/engine/*.cpp; do
@@ -103,10 +129,11 @@ done
 # point the Xbox ran them.
 "$bin/arm-vita-eabi-objcopy" --redefine-sym _cinit=jet2_cinit --redefine-sym _rtinit=jet2_rtinit \
     "$out/obj/game/XDK_Xapi_xapi0.c.o"
-for object in "$out"/obj/game/*.o; do
-    "$bin/arm-vita-eabi-objcopy" --rename-section .init_array=jet2_ctors "$object"
-done
+printf '%s\0' "$out"/obj/game/*.o |
+    xargs -0 -P "$jobs" -n 16 "$bin/arm-vita-eabi-objcopy" --rename-section .init_array=jet2_ctors
+rm -f "$out/libjet2game.a"
 "$bin/arm-vita-eabi-ar" rcs "$out/libjet2game.a" "$out"/obj/game/*.o
+fi
 
 # ---- Linker scripts: the folded functions' names and the platform's ----
 

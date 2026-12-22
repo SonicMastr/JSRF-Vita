@@ -3,6 +3,7 @@
 // threads go on using the renderer's queue and the input, so nothing here is destroyed before the process ends.
 #include <psp2/kernel/processmgr.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <xapi/time.h>
 #include <xd3d8/xd3d8.h>
 #include <xdsound/xdsound.h>
+#include <xmem/guest.h>
 #include <xplat/xplat.h>
 
 #include "d3d_globals.h"
@@ -26,10 +28,20 @@
 #include "render_loop.h"
 #include "run_measurements.h"
 #include "run_setup.h"
+#include "thread_layout.h"
 #include "vita/budget.h"
 #include "vita/frame_arenas.h"
 
+// The start routine of the game's main thread (the decompiled XAPI's, XDK/Xapi/xapi0.c).
+extern "C" unsigned long mainXapiStartup(void* parameter);   // __stdcall is nothing on ARM
+
 namespace jet2::host {
+
+// When the last frame was presented (the start of the program before the first), for main's stall watch.
+std::atomic<uint64_t> g_last_present_ns{0};
+
+uint64_t last_present_ns() { return g_last_present_ns.load(std::memory_order_relaxed); }
+
 namespace {
 
 using ::host::Options;
@@ -112,6 +124,14 @@ void run_game(const Options& o, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRa
     // The recorder's mode and ring and the instruments' options, as the recompiled build sets them (spec M18-D4.5).
     if (!::host::set_up_measurements(o, err)) end_process(1, err);
 
+    // Spec M18-D5: the kernel's threads by role, before start_services creates the timer/DPC and tick threads and the
+    // entry thread starts the game. The game thread is the one the XAPI's entry creates with mainXapiStartup
+    // (XDK/Xapi/xapi0.c; 0x00147FB4 in the XBE).
+    const xmem::GuestAddr game_start = xmem::guest(reinterpret_cast<const void*>(&mainXapiStartup));
+    ::host::install_thread_layout(o.thread_layout, o.game_cpu, game_start, false, o.cpu3_in_use);
+    if (o.thread_layout == ::host::ThreadLayout::M18)
+        log::write(log::Level::Info, "thread layout: m18, CPU3 %s", o.cpu3_in_use ? "in use" : "not used");
+
     // The window is only an event-pump record on the Vita (libs/xplat/src/vita/window.cpp); input needs it.
     xplat_window* const window = xplat_window_create_ex("JSRF", 640, 480, 0);
     if (!window) end_process(1, std::string("window: ") + xplat_last_error());
@@ -140,7 +160,22 @@ void run_game(const Options& o, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRa
     hooks.pump_events = [] { return xplat_pump_events() == 1; };
     hooks.poll_exit = [&kernel] { return kernel.wait_for_exit_for(0); };
     hooks.now_ns = [] { return xplat_monotonic_ns(); };
-    hooks.frame_presented = [window, &stats](uint64_t presented, uint64_t now_ns) {
+    // Spec M18-D5: the render thread was created at 160 and raises itself to its row's 96 once SDL's audio thread,
+    // which takes its priority from its creator's, has made its first callback (host_native/boot.cpp).
+    bool render_raise_pending = o.thread_layout == ::host::ThreadLayout::M18;
+    hooks.frame_presented = [window, &stats, &o, &audio_outputs, &render_raise_pending](uint64_t presented,
+                                                                                       uint64_t now_ns) {
+        g_last_present_ns.store(now_ns, std::memory_order_relaxed);
+        if (render_raise_pending && ::host::audio_threads_started(audio_outputs)) {
+            render_raise_pending = false;
+            const xplat_placement raised =
+                ::host::placement_of(::host::ThreadRole::Render, o.thread_layout, o.game_cpu, 0);
+            if (xplat_thread_set_own_placement(raised))
+                log::write(log::Level::Info, "render thread: priority %d from frame %llu (spec M18-D5)",
+                           raised.vita_priority, static_cast<unsigned long long>(presented));
+            else
+                log::write(log::Level::Warn, "render thread: could not raise its priority to %d", raised.vita_priority);
+        }
         if (presented % 60 == 0) {
             const std::string title = "JSRF - frame " + std::to_string(presented);
             xplat_window_set_title(window, title.c_str());

@@ -74,6 +74,12 @@ flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D_
     # which x86 allows. On ARM the paired, multiple and VFP loads (LDRD, LDM, VLDR) fault off a word boundary, so no
     # pointer is assumed aligned: clang then loads through single words and NEON byte loads. Layouts do not change.
     -fmax-type-align=1
+    # What the Xbox's compiler did and the ARM defaults do not: plain char is signed (unsigned in the ARM ABI), signed
+    # arithmetic wraps, and an object may be read through a pointer of another type (the game reads floats as dwords
+    # everywhere, CCubicCurve::Initialize for one). A float out of an integer's range converts as the ARM instruction
+    # does instead of being undefined, and no multiply-add is fused.
+    -fsigned-char -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-checks
+    -fno-strict-float-cast-overflow -ffp-contract=off
     -O2 -g -w -c -ferror-limit=40 -I"$src")
 if [ -n "$xdk" ]; then
     # The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so
@@ -93,7 +99,8 @@ if [ -n "$xdk" ]; then
     flags+=(-include "$repo/jet2/vita/prelude.h" -idirafter "$repo/jet2/vita/include" -idirafter "$xdk_copy")
 fi
 
-export obj log src
+casts="$repo/jet2/vita/x86_float_casts.py"
+export obj log src casts
 compile_unit() {
     local unit="$1"; shift
     local name; name="$(echo "${unit#"$src"/}" | tr '/' '_')"
@@ -103,11 +110,17 @@ compile_unit() {
     # The game's main (JSRF/Jet2.cpp) and XAPI's call of it (xapi0.c) take another name: main is the program's own
     # (jet2/vita/host), which sets up the platform and then starts XAPI's thread.
     case "$unit" in */JSRF/Jet2.cpp|*/XDK/Xapi/xapi0.c) compiler+=(-Dmain=jet2_game_main) ;; esac
-    if "${compiler[@]}" "$@" "$unit" -o "$obj/$name.o" 2> "$log/$name.err"; then
+    # In three steps, so that float-to-integer conversions can be made x86's between optimization and code generation
+    # (jet2/vita/x86_float_casts.py): optimized IR, the rewrite, then code generation alone (no IR passes again,
+    # which could fold the rewritten conversions back).
+    if "${compiler[@]}" "$@" -emit-llvm -S "$unit" -o "$obj/$name.ll" 2> "$log/$name.err" &&
+       python3 "$casts" "$obj/$name.ll" "$obj/$name.x86.ll" 2>> "$log/$name.err" &&
+       clang "$@" -Xclang -disable-llvm-passes -x ir "$obj/$name.x86.ll" -o "$obj/$name.o" 2>> "$log/$name.err"; then
         rm -f "$log/$name.err"
     else
         rm -f "$obj/$name.o"
     fi
+    rm -f "$obj/$name.ll" "$obj/$name.x86.ll"
 }
 export -f compile_unit
 

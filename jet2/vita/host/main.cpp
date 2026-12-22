@@ -23,6 +23,7 @@
 #include "host.h"
 #include "kernel_data.h"
 #include "log.h"
+#include "thread_layout.h"
 #include "vita/budget.h"
 
 extern "C" void SetLastError(unsigned long error);   // the decompiled XAPI's, XDK/Xapi/error.c
@@ -115,6 +116,9 @@ void end_process(uint32_t code, const std::string& line) {
     std::abort();
 }
 
+// The render thread's routine: boot never returns.
+int render_main(void* options) { boot(*static_cast<const ::host::Options*>(options)); }
+
 }  // namespace jet2::host
 
 int main(int argc, char** argv) {
@@ -126,5 +130,35 @@ int main(int argc, char** argv) {
         jet2::host::end_process(2, "jsrf: " + err);
     }
     if (options->log_file == jet2::host::kSharedLogPath) options->log_file = jet2::host::kLogPath;
-    jet2::host::boot(*options);
+    // Spec M18-D5, the CPU3 amendment: --cpu3 asks the kernel before any thread is placed.
+    if (!::host::resolve_cpu3(*options, xplat_cpu_usable(3) != 0, err)) {
+        std::string log_error;
+        ::host::log::init(jet2::host::kLogPath, log_error);
+        jet2::host::end_process(2, "jsrf: " + err);
+    }
+    // Spec M18-D5: the render loop runs on a thread made with the layout's render placement, not on this one, whose
+    // CPUs were fixed when the program was linked (host_native/vita/render_thread.cpp). This thread waits for it.
+    xplat_thread_register_current("main");
+    xplat_thread* const render = xplat_thread_create_placed(
+        &jet2::host::render_main, &*options, ::host::native_host::vita::kMainStackBytes, "render",
+        ::host::render_start_placement(options->thread_layout, options->game_cpu));
+    if (!render) {
+        std::string log_error;
+        ::host::log::init(jet2::host::kLogPath, log_error);
+        jet2::host::end_process(1, "jsrf: cannot create the render thread (spec M18-D5)");
+    }
+    // The stall watch. A game that stops presenting leaves nothing to read on a device with no debugger: after
+    // kStallNs without a frame this thread stops the process with a fault, and the core dump holds every thread's
+    // registers. The render thread ends the process itself, so this loop never ends.
+    constexpr uint64_t kStallNs = 30'000'000'000;
+    const uint64_t start_ns = xplat_monotonic_ns();
+    for (;;) {
+        xplat_sleep_ns(1'000'000'000);
+        const uint64_t last_ns = jet2::host::last_present_ns();
+        if (xplat_monotonic_ns() - (last_ns ? last_ns : start_ns) > kStallNs) {
+            ::host::log::write(::host::log::Level::Error, "no frame for 30 s: stopping with a fault for the core dump");
+            ::host::log::flush();
+            __builtin_trap();
+        }
+    }
 }
