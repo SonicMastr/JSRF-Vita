@@ -9,7 +9,9 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 
 Rule list, in the order translate() applies them:
 
+  rule_relative_reads          a0 clamped where it is written, c[a0 + k] read directly (cost)
   rule_bounded_constant_read   a checked c[index] read loads at a clamped index
+  rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
   rule_drop_blur               (variant) FetchN without the blur taps
   rule_constant_blocks         cbuffer -> uniforms of user uniform buffer 0 (guide 5.6)
   rule_texture_declarations    Texture2D/TextureCube/Texture3D -> sampler on TEXUNIT (guide 5.6)
@@ -312,6 +314,59 @@ def rule_bounded_constant_read(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# What the NV2A rules cost. The vertex programs keep two of them in helper functions, and on the SGX those helpers
+# were most of the program: the worst one measured 1306 cycles a vertex with them as written and 236 with the two
+# rules below (psp2shaderperf).
+
+RELATIVE_CALL = re.compile(r'\bConstant\s*\((?!int\b)')
+RELATIVE_OFFSET = re.compile(r'\bConstant\s*\(\s*(\d+)\s*\+\s*a0\s*\)')
+ADDRESS_WRITE = re.compile(r'(?<![\w.])a0\s*=(?!=)\s*')
+FLOORED = re.compile(r'\(int\)\s*floor\s*\(')
+LAST_CONSTANT = re.compile(r'index\s*>\s*(\d+)\)\s*\?\s*float4\(0,0,0,0\)')
+
+
+def rule_relative_reads(source):
+    """Every c[a0 + k] read checks its own index: a comparison pair and a vector select per read. Instead, clamp a0
+    once where it is written, to the range that keeps every k + a0 inside the constants, and read c[] directly. A read
+    that was in range reads the same register; one that was out of range reads the nearest register instead of zero.
+    A source with a read or a write of a0 of any other shape keeps its checks."""
+    last = LAST_CONSTANT.search(source)
+    offsets = [int(k) for k in RELATIVE_OFFSET.findall(source)]
+    if not last or not offsets or len(offsets) != len(RELATIVE_CALL.findall(source)):
+        return source
+    low, high = -min(offsets), int(last.group(1)) - max(offsets)
+    writes = [m for m in ADDRESS_WRITE.finditer(source) if not source.startswith('0;', m.end())]
+    if low > high or not all(FLOORED.match(source, m.end()) for m in writes):
+        return source
+    for write in reversed(writes):
+        floored = FLOORED.match(source, write.end())
+        closing = matching(source, floored.end() - 1, '(', ')')
+        value = source[floored.end():closing]
+        # Comparisons, not clamp(): they are false for a NaN, which so takes the low end.
+        statement = ('{ float address = floor(%s); a0 = (int)(address >= %.1f ? (address <= %.1f ? address : %.1f) '
+                     ': %.1f); }' % (value, low, high, high, low))
+        end = source.index(';', closing) + 1
+        source = source[:write.start()] + statement + source[end:]
+    return RELATIVE_OFFSET.sub(r'c[\1 + a0]', source)
+
+
+PRODUCT = re.compile(r'float4\s+Mul\s*\(\s*float4\s+(\w+)\s*,\s*float4\s+(\w+)\s*\)\s*\{')
+
+
+def rule_zero_product(source):
+    """The NV2A has 0 x anything = 0, infinity included. The helper says it with a select a component; the smaller of
+    the two magnitudes is 0 exactly when either operand is, so one vector test says the same."""
+    found = PRODUCT.search(source)
+    if not found:
+        return source
+    a, b = found.groups()
+    closing = matching(source, found.end() - 1, '{', '}')
+    body = (' float4 smallest = min(abs(%s), abs(%s)); return (smallest == 0) ? float4(0,0,0,0) : %s * %s; '
+            % (a, b, a, b))
+    return source[:found.end()] + body + source[closing:]
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # The variant without blur
 
 FETCH = re.compile(r'float4\s+Fetch(?:Raw)?(\d)\s*\(\s*float2\s+uv\s*\)\s*\{')
@@ -352,7 +407,9 @@ def translate(source, blur=True):
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)
-    cg = rule_bounded_constant_read(source)
+    cg = rule_relative_reads(source)
+    cg = rule_bounded_constant_read(cg)
+    cg = rule_zero_product(cg)
     if not blur:
         cg = rule_drop_blur(cg)
     cg = rule_constant_blocks(cg)

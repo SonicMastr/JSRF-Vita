@@ -158,6 +158,49 @@ class BoundedReadTest(unittest.TestCase):
         self.assertEqual(translate.rule_bounded_constant_read('float4 x = c[3];'), 'float4 x = c[3];')
 
 
+CHECKED = 'float4 Constant(int index) { return (index < 0 || index > 41) ? float4(0,0,0,0) : c[index]; }\n'
+
+
+class RelativeReadTest(unittest.TestCase):
+    def test_the_address_register_is_clamped_once_and_the_reads_are_direct(self):
+        cg = translate.rule_relative_reads(
+            CHECKED + 'a0 = (int)floor(f(x) + 0.5);\nr = Constant(3 + a0) + Constant(10 + a0);\n')
+        # 3 + a0 >= 0 and 10 + a0 <= 41; written as comparisons so that a NaN takes the low end
+        self.assertIn('float address = floor(f(x) + 0.5); '
+                      'a0 = (int)(address >= -3.0 ? (address <= 31.0 ? address : 31.0) : -3.0);', cg)
+        self.assertIn('r = c[3 + a0] + c[10 + a0];', cg)
+        self.assertIn(CHECKED, cg)
+
+    def test_each_write_of_the_address_register_is_clamped(self):
+        cg = translate.rule_relative_reads(
+            CHECKED + 'a0 = (int)floor(x);\nr = Constant(0 + a0);\na0 = (int)floor(y);\ns = Constant(0 + a0);\n')
+        self.assertEqual(cg.count('a0 = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);'), 2)
+        self.assertEqual(cg.count('{ float address = floor('), 2)
+
+    def test_a_read_of_another_shape_keeps_every_check(self):
+        source = CHECKED + 'a0 = (int)floor(x);\nr = Constant(3 + a0) + Constant(b * 2);\n'
+        self.assertEqual(translate.rule_relative_reads(source), source)
+
+    def test_a_write_of_another_shape_keeps_every_check(self):
+        source = CHECKED + 'a0 = (int)floor(x);\na0 = 7 + k;\nr = Constant(3 + a0);\n'
+        self.assertEqual(translate.rule_relative_reads(source), source)
+
+    def test_offsets_no_address_could_satisfy_keep_every_check(self):
+        source = CHECKED + 'a0 = (int)floor(x);\nr = Constant(0 + a0) + Constant(60 + a0);\n'
+        self.assertEqual(translate.rule_relative_reads(source), source)
+
+
+class ZeroProductTest(unittest.TestCase):
+    def test_the_componentwise_product_is_one_vector_test(self):
+        cg = translate.rule_zero_product(
+            'float4 Mul(float4 a, float4 b) { return float4(a.x == 0 || b.x == 0 ? 0 : a.x * b.x, 0, 0, 0); }\nrest;\n')
+        self.assertEqual(squeeze(cg), 'float4 Mul(float4 a, float4 b) { float4 smallest = min(abs(a), abs(b)); '
+                                      'return (smallest == 0) ? float4(0,0,0,0) : a * b; } rest;')
+
+    def test_a_source_without_the_helper_is_unchanged(self):
+        self.assertEqual(translate.rule_zero_product('float4 x = a * b;'), 'float4 x = a * b;')
+
+
 BLUR = (
     'float4 Fetch1(float2 uv) {\n'
     '\tfloat2 step = textureScale[1].zw;\n'
