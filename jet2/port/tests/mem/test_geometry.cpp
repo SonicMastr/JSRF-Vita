@@ -56,6 +56,26 @@ TEST_CASE("vertices are copied and indices narrowed; an index past the vertices 
     CHECK_FALSE(err.empty());
 }
 
+TEST_CASE("reserved geometry is planned and allocated, and written later") {
+    FakeMemory memory;
+    GpuArena arena(memory, geometry_arena_spec());
+    std::string err;
+    REQUIRE(arena.init(err));
+    GeometryStore store(arena);
+    KeptGeometry* geometry = store.reserve(16, 4, 6, err);
+    REQUIRE_MESSAGE(geometry != nullptr, err);
+    CHECK(geometry->plan.vertex_bytes == 64);
+    CHECK(geometry->plan.index_bytes == 12);
+    CHECK(geometry->indices() == geometry->memory.data + 64);
+    CHECK(store.live_count() == 1);
+    CHECK(store.reserve(16, 0, 6, err) == nullptr);
+    CHECK(store.live_count() == 1);
+    const std::vector<float> vertices(16, 1.0f);
+    const uint32_t indices[6] = {0, 1, 2, 2, 1, 4};  // 4 names no vertex: create() gives the memory back
+    CHECK(store.create(vertices.data(), 16, 4, indices, 6, err) == nullptr);
+    CHECK(store.live_count() == 1);
+}
+
 TEST_CASE("kept geometry is freed after its last frame") {
     FakeMemory memory;
     ArenaSpec spec = geometry_arena_spec();

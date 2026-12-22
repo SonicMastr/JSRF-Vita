@@ -45,13 +45,19 @@ bool write_geometry(const GeometryPlan& plan, const float* vertices, const uint3
 
 KeptGeometry* GeometryStore::create(const float* vertices, uint32_t stride, uint32_t vertex_count,
                                     const uint32_t* indices, uint32_t index_count, std::string& err) {
+    KeptGeometry* geometry = reserve(stride, vertex_count, index_count, err);
+    if (geometry && !write_geometry(geometry->plan, vertices, indices, geometry->memory.data, err)) {
+        arena_.release_now(geometry->memory);  // never used: the last entry, taken out again
+        geometry_.pop_back();
+        return nullptr;
+    }
+    return geometry;
+}
+
+KeptGeometry* GeometryStore::reserve(uint32_t stride, uint32_t vertex_count, uint32_t index_count, std::string& err) {
     auto geometry = std::make_unique<KeptGeometry>();
     if (!plan_geometry(stride, vertex_count, index_count, geometry->plan, err)) return nullptr;
     if (!arena_.allocate(geometry->plan.bytes, geometry->memory, err)) return nullptr;
-    if (!write_geometry(geometry->plan, vertices, indices, geometry->memory.data, err)) {
-        arena_.release_now(geometry->memory);
-        return nullptr;
-    }
     geometry_.push_back(std::move(geometry));
     return geometry_.back().get();
 }
