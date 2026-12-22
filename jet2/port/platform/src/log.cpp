@@ -8,6 +8,7 @@
 
 #include <string>
 
+#include "log.h"
 #include "os.h"
 #include "os_files.h"
 #include "threads.h"
@@ -87,6 +88,14 @@ void log_open(const char* path) {
     log.writer_started = true;
     os::mutex_unlock(log.pending_mutex);
     if (start) CloseHandle(start_thread(Role::LogWriter, writer, nullptr));
+}
+
+bool log_is_open() {
+    Log& log = state();
+    os::mutex_lock(log.file_mutex);
+    const bool open = log.file >= 0;
+    os::mutex_unlock(log.file_mutex);
+    return open;
 }
 
 void log_line(const char* format, ...) {

@@ -10,12 +10,16 @@
 #include <exception>
 #include <new>
 
+#include "log.h"
 #include "os.h"
+#include "paths.h"
 
 namespace jet2 {
 namespace {
 
 [[noreturn]] void end(int code) {
+    // The reason must not be lost when the program never opened the layer's log.
+    if (!log_is_open()) log_open((roots().base + "/platform.log").c_str());
     log_flush();
     log_close();
     os::process_exit(code);

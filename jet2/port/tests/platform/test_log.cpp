@@ -99,6 +99,13 @@ TEST_CASE("fatal errors and ExitProcess write why before the process ends") {
     jet2::log_close();
 }
 
+TEST_CASE("a fatal error with no log open writes its reason to platform.log in the base folder") {
+    TempTree tree;
+    jet2::log_close();
+    CHECK(in_child([] { jet2::fatal("nobody opened the log"); }) == 3);
+    CHECK(tree.read("platform.log").find("fatal: nobody opened the log") != std::string::npos);
+}
+
 TEST_CASE("the stall watch reports once when the frames stop, with the threads") {
     g_stalls = 0;
     jet2::set_stall_action(note_stall);
