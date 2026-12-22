@@ -1,0 +1,450 @@
+#include "gpu_gxm.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
+#include <utility>
+
+namespace jet2::gxm {
+
+namespace {
+
+// A bank file is read into blocks of 16: its programs are aligned to 16 within it (bank.h).
+struct alignas(16) BankChunk {
+    uint8_t bytes[16];
+};
+
+// What counts misses when there is no miss file.
+class NoMissWriter : public MissWriter {
+public:
+    bool append(const void*, size_t) override { return false; }
+};
+
+uint64_t now_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
+GxmDevice* g_live_device = nullptr;  // for jet2_gxm_log_stats
+
+}  // namespace
+
+void* HeapStaging::allocate(uint32_t bytes) { return std::malloc(bytes); }
+void HeapStaging::release(void* block) { std::free(block); }
+
+// The members in the order they depend on each other: they are destroyed from the last to the first.
+struct GxmDevice::Impl {
+    Impl(std::unique_ptr<RenderPlatform> render_platform, const GxmOptions& device_options)
+        : platform(std::move(render_platform)),
+          options(device_options),
+          texture_arena(platform->memory(), jet2gxm::texture_arena_spec()),
+          geometry_arena(platform->memory(), jet2gxm::geometry_arena_spec()),
+          target_arena(platform->memory(), jet2gxm::target_arena_spec()),
+          textures(texture_arena),
+          geometry(geometry_arena),
+          targets(target_arena) {}
+
+    std::unique_ptr<RenderPlatform> platform;  // owns the memory device: destroyed last
+    GxmOptions options;
+
+    std::unique_ptr<WakeSignal> consumer_wake, producer_wake, gpu_wake;
+    std::vector<uint32_t> ring_memory;
+    std::unique_ptr<Ring> ring;
+    jet2gxm::MemoryBlock slot_block;
+    std::unique_ptr<jet2gxm::FrameSlots> slots;
+    std::unique_ptr<GpuProgress> progress;
+    HeapStaging staging;
+    InlineResourceWorker worker;
+    std::unique_ptr<Recorder> recorder;
+
+    jet2gxm::GpuArena texture_arena, geometry_arena, target_arena;
+    jet2gxm::TextureStore textures;
+    jet2gxm::GeometryStore geometry;
+    jet2gxm::TargetPool targets;
+
+    std::vector<BankChunk> bank_image;
+    Bank bank;
+    std::unique_ptr<MissWriter> miss_writer;
+    std::unique_ptr<LookupLog> lookups;
+
+    // The backend objects the game holds, and those released and waiting for the frame `first` to be done.
+    std::vector<std::unique_ptr<gpu::Shader>> shaders;
+    std::unordered_map<gpu::Texture*, std::unique_ptr<gpu::Texture>> live_textures;
+    std::unordered_map<gpu::Geometry*, std::unique_ptr<gpu::Geometry>> live_geometry;
+    std::vector<std::pair<uint32_t, std::unique_ptr<gpu::Texture>>> dead_textures;
+    std::vector<std::pair<uint32_t, std::unique_ptr<gpu::Geometry>>> dead_geometry;
+
+    // What a sampled unit gets when the game has bound nothing the program can sample.
+    gpu::Texture* white_2d = nullptr;
+    gpu::Texture* white_cube = nullptr;
+    gpu::Sampler stand_in_sampler{};
+
+    bool started = false;  // the render thread runs
+    uint64_t frames = 0, failed_creations = 0;
+    Stats logged;          // as of the last stats line
+    uint64_t logged_at_ns = 0;
+};
+
+GxmDevice::GxmDevice(std::unique_ptr<RenderPlatform> platform, const GxmOptions& options)
+    : impl_(std::make_unique<Impl>(std::move(platform), options)) {}
+
+GxmDevice::~GxmDevice() {
+    Impl& i = *impl_;
+    if (g_live_device == this) g_live_device = nullptr;
+    if (i.started) {
+        i.recorder->shutdown();  // the sink waits for the GPU: after this nothing reads the memory
+        i.platform->join();
+    }
+    if (i.slot_block.base) i.platform->memory().unmap_block(i.slot_block);
+}
+
+void GxmDevice::log(const std::string& line) const {
+    if (impl_->options.log) impl_->options.log(line.c_str());
+}
+
+bool GxmDevice::load_bank() {
+    Impl& i = *impl_;
+    std::FILE* file = std::fopen(i.options.bank_path.c_str(), "rb");
+    if (!file) {
+        log("gxm: no shader bank at " + i.options.bank_path);
+        return false;
+    }
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    std::fseek(file, 0, SEEK_SET);
+    bool read = false;
+    if (size > 0) {
+        // In ordinary memory: the CPU reads it (the patcher registers programs from it), the GPU never does.
+        i.bank_image.resize((static_cast<size_t>(size) + sizeof(BankChunk) - 1) / sizeof(BankChunk));
+        read = std::fread(i.bank_image.data(), 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
+    }
+    std::fclose(file);
+    if (!read || !i.bank.open(i.bank_image.data(), static_cast<size_t>(size))) {
+        log("gxm: shader bank " + i.options.bank_path + ": " + (read ? i.bank.error() : "cannot be read"));
+        return false;
+    }
+    if (i.options.miss_path.empty()) i.miss_writer = std::make_unique<NoMissWriter>();
+    else i.miss_writer = std::make_unique<FileMissWriter>(i.options.miss_path);
+    i.lookups = std::make_unique<LookupLog>(i.miss_writer.get());
+    return true;
+}
+
+bool GxmDevice::make_stand_in_textures() {
+    Impl& i = *impl_;
+    const uint32_t white = 0xFFFFFFFFu;
+    gpu::SubData faces[6];
+    for (gpu::SubData& face : faces) face = gpu::SubData{&white, 4, 4};
+    gpu::TextureDesc desc;  // 1x1 BGRA8
+    i.white_2d = CreateTexture(desc, faces);
+    desc.kind = gpu::KIND_CUBE;
+    i.white_cube = CreateTexture(desc, faces);
+    i.stand_in_sampler.minLinear = i.stand_in_sampler.magLinear = 1;
+    for (uint8_t& address : i.stand_in_sampler.address) address = gpu::ADDRESS_CLAMP;
+    i.stand_in_sampler.maxAnisotropy = 1;
+    return i.white_2d && i.white_cube;
+}
+
+bool GxmDevice::init(uint32_t width, uint32_t height) {
+    Impl& i = *impl_;
+    if (!load_bank()) return false;
+
+    i.consumer_wake = i.platform->make_wake_signal("jet2 ring records");
+    i.producer_wake = i.platform->make_wake_signal("jet2 ring room");
+    i.gpu_wake = i.platform->make_wake_signal("jet2 gpu done");
+    if (!i.consumer_wake || !i.producer_wake || !i.gpu_wake) {
+        log("gxm: no wake signal");
+        return false;
+    }
+    i.ring_memory.resize(i.options.ring_bytes / 4);
+    i.ring = std::make_unique<Ring>(i.ring_memory.data(), i.options.ring_bytes, *i.consumer_wake, *i.producer_wake);
+
+    // The frame slots: written once a frame by the CPU, so uncached main memory the GPU only reads (memory.h).
+    std::string error;
+    const uint32_t slot_block_bytes = jet2gxm::round_to_granule(
+        jet2gxm::FrameSlots::kSlots * i.options.slot_bytes, jet2gxm::MemoryKind::UncachedMain);
+    if (!i.platform->memory().map_block("jet2 frame slots", jet2gxm::MemoryKind::UncachedMain,
+                                        jet2gxm::MemoryAccess::Read, slot_block_bytes, i.slot_block, error) ||
+        !i.texture_arena.init(error) || !i.geometry_arena.init(error) || !i.target_arena.init(error)) {
+        log("gxm: " + error);
+        return false;
+    }
+    i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
+    i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
+    i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
+    if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
+
+    const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
+                                  i.platform->memory(), width, height};
+    if (!i.platform->start(setup)) return false;
+    i.started = true;
+    i.logged_at_ns = now_ns();
+    g_live_device = this;
+    return true;
+}
+
+std::unique_ptr<GxmDevice> make_gxm_device(std::unique_ptr<RenderPlatform> platform, const GxmOptions& options,
+                                           uint32_t width, uint32_t height) {
+    std::unique_ptr<GxmDevice> device(new GxmDevice(std::move(platform), options));
+    if (!device->init(width, height)) return nullptr;
+    return device;
+}
+
+// ---- memory and lifetimes ----------------------------------------------------------------------------------------
+
+bool GxmDevice::allocate_storage(gpu::Texture& texture, std::string& error) {
+    Impl& i = *impl_;
+    if (texture.desc.target) texture.target = i.targets.create(texture.desc, error);
+    else texture.stored = i.textures.create(texture.desc, error);
+    return texture.target || texture.stored;
+}
+
+// For storage that no record names: freed at once.
+void GxmDevice::release_storage(gpu::Texture& texture) {
+    Impl& i = *impl_;
+    if (texture.stored) {
+        i.textures.mark_converted(texture.stored);
+        i.textures.release(texture.stored);
+        i.textures.retire(i.progress->completed());
+    }
+    if (texture.target) {
+        i.targets.release(texture.target);
+        i.targets.retire(i.progress->completed());
+    }
+}
+
+void GxmDevice::retire() {
+    Impl& i = *impl_;
+    const uint32_t done = i.progress->completed();
+    i.textures.retire(done);
+    i.targets.retire(done);
+    i.geometry.retire(done);
+    const auto finished = [done](const auto& dead) { return frame_done(done, dead.first); };
+    auto& textures = i.dead_textures;
+    textures.erase(std::remove_if(textures.begin(), textures.end(), finished), textures.end());
+    auto& geometry = i.dead_geometry;
+    geometry.erase(std::remove_if(geometry.begin(), geometry.end(), finished), geometry.end());
+}
+
+bool GxmDevice::reclaim() {
+    Impl& i = *impl_;
+    if ((i.dead_textures.empty() && i.dead_geometry.empty()) || i.recorder->frame() == 0) return false;
+    i.ring->wake();
+    i.progress->wait_until(i.recorder->frame() - 1);
+    retire();
+    return true;
+}
+
+void GxmDevice::note_use(gpu::Texture* texture) {
+    if (!texture) return;
+    Impl& i = *impl_;
+    const uint32_t frame = i.recorder->release_frame();
+    if (texture->stored) i.textures.note_use(*texture->stored, frame);
+    else if (texture->target) i.targets.note_use(*texture->target, frame);
+}
+
+void GxmDevice::note_use(gpu::Geometry* geometry) {
+    if (geometry) impl_->geometry.note_use(*geometry->kept, impl_->recorder->release_frame());
+}
+
+// ---- textures, shaders, geometry ----------------------------------------------------------------------------------
+
+gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::SubData* initial) {
+    Impl& i = *impl_;
+    auto texture = std::make_unique<gpu::Texture>();
+    texture->desc = desc;
+    std::string error;
+    bool allocated = allocate_storage(*texture, error);
+    if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);
+    if (allocated && !i.recorder->create_texture(texture.get(), desc, initial)) {
+        release_storage(*texture);
+        allocated = false;
+        error = "no staging memory";
+    }
+    if (!allocated) {
+        i.failed_creations++;
+        log("gxm: texture refused: " + error);
+        return nullptr;
+    }
+    gpu::Texture* const handle = texture.get();
+    i.live_textures.emplace(handle, std::move(texture));
+    return handle;
+}
+
+void GxmDevice::Release(gpu::Texture* texture) {
+    if (!texture) return;
+    Impl& i = *impl_;
+    i.recorder->release_texture(texture);
+    note_use(texture);  // the render thread reads the object until it has played the release
+    if (texture->stored) i.textures.release(texture->stored);
+    if (texture->target) i.targets.release(texture->target);
+    const auto found = i.live_textures.find(texture);
+    i.dead_textures.emplace_back(i.recorder->release_frame(), std::move(found->second));
+    i.live_textures.erase(found);
+}
+
+gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source, uint16_t attributes) {
+    Impl& i = *impl_;
+    auto shader = std::make_unique<gpu::Shader>();
+    shader->ref = resolve_shader(i.bank, *i.lookups, stage, source, attributes);
+    // Both variants of a pixel program draw with what the device sets up for either.
+    for (const int32_t entry : {shader->ref.full, shader->ref.noblur}) {
+        if (entry < 0) continue;
+        const BankProgram program = i.bank.at(static_cast<uint32_t>(entry));
+        shader->buffer_bytes = std::max(shader->buffer_bytes, program.buffer_bytes);
+        shader->samplers |= program.samplers;
+        shader->cubes |= program.cubes;
+    }
+    i.recorder->create_shader(shader.get(), stage, attributes);
+    i.shaders.push_back(std::move(shader));
+    return i.shaders.back().get();
+}
+
+gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UINT vertex_count, const uint32_t* indices,
+                                         UINT index_count) {
+    Impl& i = *impl_;
+    std::string error;
+    auto geometry = std::make_unique<gpu::Geometry>();
+    geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
+    if (geometry->kept &&
+        !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
+        i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
+        geometry->kept = nullptr;
+        error = "no staging memory";
+    }
+    if (!geometry->kept) {
+        i.failed_creations++;
+        log("gxm: geometry not kept: " + error);
+        return nullptr;  // device.cpp draws without it
+    }
+    gpu::Geometry* const handle = geometry.get();
+    i.live_geometry.emplace(handle, std::move(geometry));
+    return handle;
+}
+
+void GxmDevice::Release(gpu::Geometry* geometry) {
+    if (!geometry) return;
+    Impl& i = *impl_;
+    i.recorder->release_geometry(geometry);
+    note_use(geometry);
+    i.geometry.release(geometry->kept);
+    const auto found = i.live_geometry.find(geometry);
+    i.dead_geometry.emplace_back(i.recorder->release_frame(), std::move(found->second));
+    i.live_geometry.erase(found);
+}
+
+// ---- drawing ------------------------------------------------------------------------------------------------------
+
+void GxmDevice::fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const {
+    const Impl& i = *impl_;
+    for (uint32_t unit = 0; unit < 4; unit++) {
+        if (!(pixel.samplers >> unit & 1)) continue;
+        const bool cube = pixel.cubes >> unit & 1;
+        const gpu::Texture* bound = info.textures[unit];
+        if (bound && (bound->desc.kind == gpu::KIND_CUBE) == cube) continue;
+        info.textures[unit] = cube ? i.white_cube : i.white_2d;
+        info.samplers[unit] = &i.stand_in_sampler;
+    }
+}
+
+// The path every draw takes: no allocation, no hashing, and the constants are copied only when their generation says
+// they are new (encode.h).
+void GxmDevice::Submit(const gpu::Draw& draw) {
+    if (!draw.vertexShader || !draw.pixelShader) return;  // device.cpp sends no such draw
+    Impl& i = *impl_;
+    DrawInfo info(draw);
+#ifdef JET2_GPU_CONSTANT_GENERATIONS
+    info.vertex_generation = draw.vertexConstantsGeneration;
+    info.pixel_generation = draw.pixelConstantsGeneration;
+#endif
+    const gpu::Shader& pixel = *draw.pixelShader;
+    info.vertex_buffer_bytes = draw.vertexShader->buffer_bytes;
+    info.pixel_buffer_bytes = pixel.buffer_bytes;
+    // Decided here, from the game's constants in cached memory (programs.h).
+    info.without_blur =
+        pixel.ref.noblur >= 0 && blur_is_off(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
+    if (pixel.samplers) fill_sampled_units(pixel, info);
+
+    note_use(draw.colour);
+    note_use(draw.depth);
+    for (gpu::Texture* texture : info.textures) note_use(texture);
+    note_use(draw.geometry);
+    i.recorder->submit(draw, info);
+}
+
+void GxmDevice::ClearColour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count) {
+    note_use(target);
+    impl_->recorder->clear_colour(target, rgba, rects, count);
+}
+
+void GxmDevice::ClearDepth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) {
+    note_use(target);
+    impl_->recorder->clear_depth(target, depth, stencil, z, s);
+}
+
+void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
+    note_use(to);
+    note_use(from);
+    impl_->recorder->copy(to, from);
+}
+
+bool GxmDevice::Read(gpu::Texture* texture, std::vector<uint8_t>& pixels, UINT& width, UINT& height) {
+    if (!texture) return false;
+    note_use(texture);
+    return impl_->recorder->read(texture, pixels, width, height);
+}
+
+void GxmDevice::EndFrame(gpu::Texture* back, UINT width, UINT height) {
+    note_use(back);
+    impl_->recorder->end_frame(back, width, height);
+}
+
+void GxmDevice::Present() {
+    impl_->recorder->present();
+    impl_->frames++;
+    retire();
+}
+
+void GxmDevice::SetVSync(bool on) { impl_->recorder->set_vsync(on); }
+
+void GxmDevice::drain() { impl_->ring->drain(); }
+
+// ---- counters -----------------------------------------------------------------------------------------------------
+
+Stats GxmDevice::stats() const {
+    const Impl& i = *impl_;
+    const RecorderStats recorder = i.recorder->stats();
+    const RingStats& ring = i.ring->stats();
+    Stats stats;
+    stats.frames = i.frames;
+    stats.draws = recorder.draws;
+    stats.dropped_draws = recorder.dropped_draws;
+    stats.slot_bytes = recorder.slot_bytes;
+    stats.slot_overflows = recorder.slot_overflows;
+    stats.gpu_waits = recorder.gpu_waits;
+    stats.gpu_wait_ns = recorder.gpu_wait_ns;
+    stats.render_waits = ring.full_waits + ring.frame_waits + ring.drains;
+    stats.render_wait_ns = ring.full_wait_ns + ring.frame_wait_ns + ring.drain_wait_ns;
+    stats.failed_creations = i.failed_creations;
+    stats.bank_hits = i.lookups->hits();
+    stats.bank_misses = i.lookups->misses();
+    return stats;
+}
+
+void GxmDevice::log_stats() {
+    Impl& i = *impl_;
+    const uint64_t now = now_ns();
+    if (now - i.logged_at_ns < i.options.stats_interval_ns) return;
+    const Stats current = stats();
+    log(stats_line(current - i.logged, now - i.logged_at_ns));
+    i.logged = current;
+    i.logged_at_ns = now;
+}
+
+}  // namespace jet2::gxm
+
+extern "C" void jet2_gxm_log_stats(void) {
+    if (jet2::gxm::g_live_device) jet2::gxm::g_live_device->log_stats();
+}

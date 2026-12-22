@@ -1,0 +1,284 @@
+"""build_bank.py with a stand-in for the SDK's programs, on hand-written HLSL. With JSRF_PSP2CGC set to the pinned
+compiler, one test compiles a hand-written pair for real."""
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'gxmbank'))
+
+import build_bank  # noqa: E402
+import gxmbank  # noqa: E402
+
+VERTEX = (
+    'struct Out { float4 place : SV_Position; float4 tint : COLOR0; };\n'
+    'cbuffer C : register(b0) { float4 offset; float4 scale[2]; };\n'
+    'struct In {\n\tfloat4 point : ATTR0;\n\tfloat4 shade : ATTR3;\n};\n'
+    'Out main(In i) { Out o; o.place = i.point * scale[1] + offset; o.tint = i.shade; return o; }\n')
+
+PIXEL = (
+    'struct Out { float4 place : SV_Position; float4 uv : TEXCOORD0; };\n'
+    'cbuffer C : register(b1) { float4 textureScale[4]; };\n'
+    'SamplerState ps : register(s0);\n'
+    'Texture2D paint : register(t0);\n'
+    'float4 Tap(float2 at) {\n'
+    '\tfloat2 spread = textureScale[0].zw;\n'
+    '\tfloat4 total = paint.Sample(ps, at);\n'
+    '\tif (spread.x == 0) return total;\n'
+    '\treturn total + paint.Sample(ps, at + spread);\n'
+    '}\n'
+    'float4 main(Out i) : SV_Target { return Tap(i.uv.xy); }\n')
+
+CGNM = ('#attr <name> <semantic> <type> <resource>\n'
+        'attr i.point ATTR0 float4 0\nattr i.shade ATTR3 float4 4\n'
+        '#unibuf <resource> <byte_size>\nunibuf 0 48\n'
+        'uni offset float4 1 0 0\nuni scale float4 2 4 0\n')
+
+PIXEL_CGNM = 'unibuf 0 64\nsmp paint 2D none 4 0\nuni textureScale float4 4 0 0\n'
+
+
+def sdb(*semantics):
+    inner = ''.join('<varying symbolName="main.x" semantic="%s" declID="1"/>' % name for name in semantics)
+    return ('<sdb><resourceInfo>%s</resourceInfo></sdb>' % inner).encode()
+
+
+def gxp(tag, size=0x50):
+    return b'GXP\0' + bytes([1, 4, 0, 0]) + size.to_bytes(4, 'little') + tag[:4].ljust(4, b'\0') + bytes(size - 16)
+
+
+class ReflectionTest(unittest.TestCase):
+    def test_samplers_and_properties_of_psp2cgnm(self):
+        parsed = build_bank.parse_reflection(
+            'discard 1\ndepth_write 1\nsmp texture0 2D none 4 1\n' + CGNM)
+        self.assertEqual(parsed['samplers'], [('texture0', '2D', 1)])
+        self.assertTrue(parsed['discard'])
+        self.assertTrue(parsed['depth_write'])
+        self.assertEqual(parsed['attrs'][1], ('i.shade', 'ATTR3', 'float4', 4))
+
+    def test_uniforms_at_their_hlsl_offsets_pass(self):
+        build_bank.check_layout({'offset': 0, 'scale': 16, build_bank.translate.BLOCK_BYTES: 48},
+                                build_bank.parse_reflection(CGNM))
+
+    def test_a_uniform_at_another_offset_is_refused(self):
+        with self.assertRaises(gxmbank.BankError):
+            build_bank.check_layout({'offset': 0, 'scale': 32, build_bank.translate.BLOCK_BYTES: 64},
+                                    build_bank.parse_reflection(CGNM))
+
+    def test_an_attribute_outside_the_mask_is_refused(self):
+        with self.assertRaises(gxmbank.BankError):
+            build_bank.check_attributes(0x1, build_bank.parse_reflection(CGNM))
+        build_bank.check_attributes(0x9, build_bank.parse_reflection(CGNM))
+
+
+class ErrorKindTest(unittest.TestCase):
+    def test_the_kind_is_the_code_and_message_without_names(self):
+        log = "program.cg(3,5) : error D5476: ambiguous call to 'clamp'. Found 3 possible candidates:\n  more"
+        self.assertEqual(build_bank.error_kind(log), "D5476 ambiguous call to '...'. Found N possible candidates:")
+
+    def test_a_log_without_an_error_line(self):
+        self.assertEqual(build_bank.error_kind('psp2cgc timed out after 9 s'), 'psp2cgc timed out after N s')
+
+
+class FakeTools(gxmbank.Tools):
+    compiler_path = Path('fake')
+
+    def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0')):
+        self.fail = fail
+        self.varyings = varyings
+        self.compiled = []
+
+    def compiler_identity(self):
+        return {'version': 'fake', 'sha256': '00' * 32}
+
+    def compile(self, cwd, key_hex, profile, level, options, timeout):
+        self.compiled.append(Path(cwd).name)
+        if self.fail:
+            return gxmbank.CompileResult(False, 'program.cg(1,1) : error D1000: no', None, None)
+        return gxmbank.CompileResult(True, '', gxp(Path(cwd).name.encode()), sdb(*self.varyings))
+
+    def cgnm(self, gxp_path):
+        name = Path(gxp_path).name
+        if name.startswith(build_bank.bank_name(VERTEX.encode())):
+            return CGNM
+        if name.endswith('-fallback.gxp'):
+            return ''
+        return PIXEL_CGNM
+
+
+class BuildTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_each_source_is_compiled_under_its_hash_with_a_variant_for_blur(self):
+        tools = FakeTools()
+        manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', tools, jobs=2, fallbacks=False,
+                                    log=lambda text: None)
+        vertex, pixel = build_bank.bank_name(VERTEX.encode()), build_bank.bank_name(PIXEL.encode())
+        self.assertEqual(sorted(tools.compiled), sorted([vertex, pixel, pixel + '-noblur']))
+        self.assertTrue((self.root / 'bank' / (pixel + '-noblur.gxp')).is_file())
+        entries = {(e['hash'], e['variant']): e for e in manifest['entries']}
+        self.assertEqual(entries[(vertex, 'full')]['attribute_mask'], 0x9)
+        self.assertEqual(entries[(vertex, 'full')]['stage'], 'vertex')
+        self.assertEqual(entries[(pixel, 'noblur')]['samplers'], [['paint', '2D', 0]])
+        self.assertEqual(json.loads((self.root / 'bank' / 'manifest.json').read_text())['entries'], manifest['entries'])
+
+    def test_a_second_build_compiles_nothing_again(self):
+        build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(), jobs=1, fallbacks=False, log=lambda text: None)
+        again = FakeTools()
+        build_bank.build(self.root / 'hlsl', self.root / 'bank', again, jobs=1, fallbacks=False, log=lambda text: None)
+        self.assertEqual(again.compiled, [])
+
+    def test_an_internal_compiler_error_is_retried_at_lower_levels(self):
+        class CrashesAtThree(FakeTools):
+            def compile(self, cwd, key_hex, profile, level, options, timeout):
+                if level == 3:
+                    return gxmbank.CompileResult(False, 'error D0409: fatal internal compiler error', None, None)
+                return super().compile(cwd, key_hex, profile, level, options, timeout)
+
+        manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', CrashesAtThree(), jobs=1,
+                                    fallbacks=False, log=lambda text: None)
+        self.assertTrue(all(e['ok'] and e['options'][0] == '-O2' for e in manifest['entries']))
+        again = CrashesAtThree()
+        build_bank.build(self.root / 'hlsl', self.root / 'bank', again, jobs=1, fallbacks=False, log=lambda text: None)
+        self.assertEqual(again.compiled, [])
+
+    def test_failures_are_listed_by_kind(self):
+        lines = []
+        manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(fail=True), jobs=1,
+                                    fallbacks=False, log=lines.append)
+        self.assertTrue(all(not e['ok'] for e in manifest['entries']))
+        self.assertIn('3 x D1000 no', '\n'.join(lines))
+
+    def test_a_folder_inside_a_repository_is_refused(self):
+        with self.assertRaises(gxmbank.BankError):
+            build_bank.build(self.root / 'hlsl', Path(HERE) / 'bank', FakeTools(), jobs=1, fallbacks=False, log=lambda text: None)
+
+
+class MissFileTest(unittest.TestCase):
+    def record(self, data, stage='pixel', mask=0, digest=None):
+        return ('miss %s %04x %s %d\n' % (stage, mask, digest or build_bank.bank_name(data), len(data))).encode() \
+            + data + b'\n'
+
+    def test_the_records_give_back_their_sources(self):
+        data = self.record(PIXEL.encode()) + self.record(VERTEX.encode(), 'vertex', 9)
+        self.assertEqual(build_bank.parse_miss_file(data), [PIXEL.encode(), VERTEX.encode()])
+
+    def test_a_record_cut_short_at_the_end_is_dropped(self):
+        data = self.record(PIXEL.encode()) + self.record(VERTEX.encode())[:-20]
+        self.assertEqual(build_bank.parse_miss_file(data), [PIXEL.encode()])
+
+    def test_a_record_whose_hash_is_not_its_source_is_refused(self):
+        with self.assertRaises(gxmbank.BankError):
+            build_bank.parse_miss_file(self.record(PIXEL.encode(), digest='0' * 16))
+
+
+def read_bank(data):
+    """The packed file as (header fields, entries), read the way bank.h describes it."""
+    header = struct.unpack_from('<8sIIIIII32s', data)
+    magic, version, size, count, table, reflection, reflection_size, compiler = header
+    entries = []
+    for index in range(count):
+        fields = struct.unpack_from('<QBBHIIIHBBBBH', data, table + 32 * index)
+        entry = dict(zip(('hash', 'stage', 'variant', 'mask', 'offset', 'size', 'reflection', 'buffer_bytes',
+                          'samplers', 'cubes', 'attribute_count', 'flags', 'stride'), fields))
+        entry['attributes'] = [struct.unpack_from('<BBH', data, entry['reflection'] + 4 * n)
+                               for n in range(entry['attribute_count'])]
+        entries.append(entry)
+    return {'magic': magic, 'version': version, 'size': size}, entries
+
+
+class PackTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def build(self, **options):
+        return build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(varyings=('position0',)), jobs=2,
+                                log=lambda text: None, **options)
+
+    def test_the_bank_holds_every_program_sorted_by_its_key_and_aligned(self):
+        self.build()
+        data = (self.root / 'bank' / build_bank.BANK_FILE).read_bytes()
+        header, entries = read_bank(data)
+        self.assertEqual((header['magic'], header['version'], header['size']), (b'JET2GXMB', 1, len(data)))
+        self.assertEqual(len(entries), 3 + len(build_bank.FALLBACKS))
+        keys = [(e['hash'], e['stage'], e['variant'], e['mask']) for e in entries]
+        self.assertEqual(keys, sorted(keys))
+        for entry in entries:
+            self.assertEqual(entry['offset'] % 16, 0)
+            self.assertEqual(data[entry['offset']:entry['offset'] + 4], b'GXP\0')
+
+    def test_a_vertex_entry_reflects_its_attributes_at_the_offsets_of_the_whole_mask(self):
+        self.build(fallbacks=False)
+        _, entries = read_bank((self.root / 'bank' / build_bank.BANK_FILE).read_bytes())
+        vertex = [e for e in entries if e['stage'] == 0][0]
+        self.assertEqual((vertex['mask'], vertex['stride'], vertex['buffer_bytes']), (0x9, 32, 48))
+        self.assertEqual(vertex['attributes'], [(0, 0, 0), (3, 4, 16)])
+        pixel = [e for e in entries if e['stage'] == 1 and e['variant'] == 0][0]
+        self.assertEqual((pixel['samplers'], pixel['cubes'], pixel['mask'], pixel['stride']), (1, 0, 0, 0))
+
+    def test_an_attribute_the_compiler_removed_leaves_the_stride_and_the_offsets(self):
+        self.assertEqual(build_bank.attribute_offset(0b1011, 0), 0)
+        self.assertEqual(build_bank.attribute_offset(0b1011, 3), 32)
+        self.assertEqual(build_bank.stride_of(0b1011), 48)
+
+    def test_the_fallbacks_are_the_programs_of_our_own_sources(self):
+        manifest = self.build()
+        fallbacks = [e for e in manifest['entries'] if e['variant'] == 'fallback']
+        self.assertEqual([e['hash'] for e in fallbacks], ['%016x' % n for n in range(9)])
+        cg = (self.root / 'bank' / 'work' / '0000000000000007-fallback' / 'program.cg').read_text()
+        self.assertIn('#define HAS_COLOUR 1', cg)
+        self.assertIn('#define HAS_TEXCOORD 1', cg)
+        self.assertIn('#define TRANSFORMED 0', cg)
+        self.assertEqual([e['attribute_mask'] for e in fallbacks], [1, 9, 0x201, 0x209] * 2 + [0])
+
+    def test_a_vertex_program_with_a_gap_in_its_texture_coordinates_is_refused(self):
+        # The device gives the patcher no vertex program, so it could not remap around the gap (guide 4.5).
+        manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(varyings=('texcoord1',)),
+                                    jobs=1, fallbacks=False, log=lambda text: None)
+        failed = [e for e in manifest['entries'] if not e['ok']]
+        self.assertEqual([(e['stage'], e['error_kind'].split(':')[0]) for e in failed], [('vertex', 'reflection')])
+
+    def test_misses_are_compiled_with_the_folder(self):
+        missed = VERTEX.replace('scale[1]', 'scale[0]').encode()
+        record = b'miss vertex 0009 %s %d\n%s\n' % (build_bank.bank_name(missed).encode(), len(missed), missed)
+        (self.root / 'misses.bin').write_bytes(record)
+        manifest = self.build(fallbacks=False, misses=[self.root / 'misses.bin'])
+        self.assertIn(build_bank.bank_name(missed), [e['hash'] for e in manifest['entries']])
+
+
+@unittest.skipUnless(os.environ.get('JSRF_PSP2CGC'), 'JSRF_PSP2CGC not set')
+class RealCompilerTest(unittest.TestCase):
+    def test_the_hand_written_pair_compiles_and_keeps_the_layout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'hlsl').mkdir()
+            (root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+            (root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            manifest = build_bank.build(root / 'hlsl', root / 'bank', tools, jobs=4, log=lambda text: None)
+            self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
+            self.assertEqual(len(manifest['entries']), 3 + len(build_bank.FALLBACKS))
+            self.assertTrue((root / 'bank' / build_bank.BANK_FILE).is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

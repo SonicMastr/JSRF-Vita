@@ -1,0 +1,16 @@
+// The fragment program of a draw whose real one is not in the bank (renderer design 3.2): texture 0 times the diffuse
+// colour, with the alpha test as GREATEREQUAL (a reference of 0 passes everything). The device binds a white 2D texture
+// to unit 0 when stage 0 has none or a cube map.
+//
+// Uniform buffer 0 is the host's pixel constant block; only the alpha reference at byte 320 is read.
+
+uniform float4 skipped[20] : BUFFER[0];
+uniform float4 alpha_test : BUFFER[0];      // byte 320; x: the reference, 0 to 255
+uniform sampler2D stage0 : TEXUNIT0;
+
+float4 main(float4 colour : COLOR0, float4 coordinates : TEXCOORD0) : COLOR0 {
+    float4 result = tex2D(stage0, coordinates.xy) * colour;
+    if (round(saturate(result.a) * 255.0) < alpha_test.x)
+        discard;
+    return result;
+}

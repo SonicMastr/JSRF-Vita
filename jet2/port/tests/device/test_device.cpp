@@ -1,0 +1,466 @@
+// The gpu::Device of the GXM renderer, driven with hand-made calls through the real ring into a recording Sink.
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <numeric>
+#include <sstream>
+#include <thread>
+
+#include "doctest.h"
+#include "test_platform.h"
+
+#ifndef JET2_GPU_CONSTANT_GENERATIONS
+#error "build against the patched gpu.h (run.sh puts it first on the include path)"
+#endif
+
+using namespace device_test;
+
+namespace {
+
+// The pieces of a draw as device.cpp makes them: a colour and depth target, a texture, shaders, constants.
+struct Scene {
+    explicit Scene(Harness& harness, const char* pixel_source = kPixelSource) : harness(harness) {
+        gpu::Device& device = *harness.device;
+        colour = device.CreateTexture(target_desc(960, 544, gpu::FORMAT_BGRA8), nullptr);
+        depth = device.CreateTexture(target_desc(960, 544, gpu::FORMAT_DEPTH), nullptr);
+        texture = make_texture(0x40);
+        vertex = device.CreateShader(gpu::STAGE_VERTEX, kVertexSource, 1);
+        pixel = device.CreateShader(gpu::STAGE_PIXEL, pixel_source, 0);
+        constants_v.resize(336);
+        std::iota(constants_v.begin(), constants_v.end(), static_cast<uint8_t>(1));
+        constants_p.assign(528, 0);
+        for (size_t i = 0; i < 336; i++) constants_p[i] = static_cast<uint8_t>(i * 3 + 1);
+        vertices = {0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1};
+        indices = {0, 1, 2};
+        std::memset(&draw, 0, sizeof draw);
+        draw.colour = colour;
+        draw.depth = depth;
+        draw.textures[0] = texture;
+        draw.samplers[0].minLinear = 1;
+        draw.vertexShader = vertex;
+        draw.pixelShader = pixel;
+        draw.viewport[2] = 960;
+        draw.viewport[3] = 544;
+        draw.scissor = RECT{0, 0, 960, 544};
+        draw.vertexConstants = constants_v.data();
+        draw.vertexConstantBytes = 336;
+        draw.vertexConstantsGeneration = 1;
+        draw.pixelConstants = constants_p.data();
+        draw.pixelConstantBytes = 528;
+        draw.pixelConstantsGeneration = 1;
+        draw.vertices = vertices.data();
+        draw.stride = 16;
+        draw.vertexCount = 3;
+        draw.indices = indices.data();
+        draw.indexCount = 3;
+    }
+
+    gpu::Texture* make_texture(uint8_t value) {
+        gpu::TextureDesc desc;
+        desc.width = 4;
+        desc.height = 4;
+        const std::vector<uint8_t> texels(64, value);
+        const gpu::SubData data{texels.data(), 16, 64};
+        return harness.device->CreateTexture(desc, &data);
+    }
+
+    Harness& harness;
+    gpu::Texture *colour, *depth, *texture;
+    gpu::Shader *vertex, *pixel;
+    std::vector<uint8_t> constants_v, constants_p;
+    std::vector<float> vertices;
+    std::vector<uint32_t> indices;
+    gpu::Draw draw;
+};
+
+std::string file_text(const std::string& path) {
+    std::ifstream file(path);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+}  // namespace
+
+TEST_CASE("device: what the host asks once is answered without a record") {
+    Harness h;
+    REQUIRE(h.device);
+    h.drain();
+    h.render.clear();
+    CHECK(std::string(h.device->Name()) == "gxm");
+    CHECK(h.device->Samples(8) == 1);
+    CHECK(h.device->ShaderCached(gpu::STAGE_PIXEL, "anything"));
+    CHECK_FALSE(h.device->SetHdr(true));
+    h.device->Resize(100, 100);
+    h.drain();
+    CHECK(h.render.ops().empty());
+    CHECK(h.render.width == 960);
+    CHECK(h.render.height == 544);
+}
+
+TEST_CASE("device: a draw with new constants records its handles and copies its data") {
+    Harness h;
+    Scene s(h);
+    h.drain();
+    h.render.clear();
+    const auto constants_v = s.constants_v;
+    const auto constants_p = s.constants_p;
+    h.device->Submit(s.draw);
+    std::fill(s.constants_v.begin(), s.constants_v.end(), 0);
+    std::fill(s.vertices.begin(), s.vertices.end(), 0.0f);
+    h.drain();
+    REQUIRE(h.render.ops() == std::vector<std::string>{"draw"});
+    const Call& d = h.render.calls[0];
+    CHECK(d.colour == s.colour);
+    CHECK(d.depth == s.depth);
+    CHECK(d.textures[0] == s.texture);
+    CHECK(d.textures[1] == nullptr);
+    CHECK(d.samplers[0].minLinear == 1);
+    CHECK(d.vertex_shader == s.vertex);
+    CHECK(d.pixel_shader == s.pixel);
+    CHECK(d.indices == std::vector<uint32_t>{0, 1, 2});
+    CHECK(d.stride == 16);
+    float first_y;
+    std::memcpy(&first_y, d.vertices.data() + 20, 4);
+    CHECK(first_y == 0.0f);
+    float second_x;
+    std::memcpy(&second_x, d.vertices.data() + 16, 4);
+    CHECK(second_x == 1.0f);
+    // the vertex program reads 400 bytes of uniform buffer 0: the game's 336, then zeros
+    std::vector<uint8_t> expected = constants_v;
+    expected.resize(400, 0);
+    CHECK(d.vertex_constants == expected);
+    CHECK(d.pixel_constants == constants_p);
+}
+
+TEST_CASE("device: constants of an unchanged generation are not copied again") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);
+    const uint64_t first = h.device->stats().slot_bytes;
+    h.device->Submit(s.draw);
+    const uint64_t second = h.device->stats().slot_bytes;
+    s.draw.vertexConstantsGeneration = 2;
+    s.constants_v[0] = 99;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 3);
+    CHECK(draws[1].vertex_constants_at == draws[0].vertex_constants_at);
+    CHECK(draws[1].pixel_constants_at == draws[0].pixel_constants_at);
+    CHECK(second - first == 48 + 16);  // the vertices and indices alone
+    CHECK(draws[2].vertex_constants_at != draws[0].vertex_constants_at);
+    CHECK(draws[2].vertex_constants[0] == 99);
+    CHECK(draws[2].pixel_constants_at == draws[0].pixel_constants_at);
+}
+
+TEST_CASE("device: a draw of kept geometry carries the handle; the worker has filled its memory") {
+    Harness h;
+    Scene s(h);
+    const std::vector<float> vertices = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    const std::vector<uint32_t> indices = {2, 1, 0, 0, 1, 2};
+    gpu::Geometry* geometry = h.device->CreateGeometry(vertices.data(), 16, 3, indices.data(), 6);
+    REQUIRE(geometry);
+    s.draw.geometry = geometry;
+    s.draw.vertices = nullptr;
+    s.draw.indices = nullptr;
+    s.draw.indexCount = 6;
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(h.render.named("create_geometry").size() == 1);
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].geometry == geometry);
+    CHECK(draws[0].vertices.empty());
+    CHECK(draws[0].indices.empty());
+    CHECK(geometry->ready.load());
+    CHECK_FALSE(geometry->broken.load());
+    REQUIRE(geometry->kept);
+    CHECK(geometry->kept->plan.index16);
+    CHECK(std::memcmp(geometry->kept->vertices(), vertices.data(), 48) == 0);
+    const uint16_t expected[6] = {2, 1, 0, 0, 1, 2};
+    CHECK(std::memcmp(geometry->kept->indices(), expected, sizeof expected) == 0);
+}
+
+TEST_CASE("device: an index that names no vertex marks the geometry as not to be drawn") {
+    Harness h;
+    const std::vector<float> vertices(12, 1.0f);
+    const std::vector<uint32_t> indices = {0, 1, 3};
+    gpu::Geometry* geometry = h.device->CreateGeometry(vertices.data(), 16, 3, indices.data(), 3);
+    REQUIRE(geometry);
+    h.drain();
+    CHECK(geometry->ready.load());
+    CHECK(geometry->broken.load());
+}
+
+TEST_CASE("device: a texture is filled by the worker before the draws that sample it") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);
+    gpu::Texture* replaced = s.make_texture(0x77);
+    h.device->Release(s.texture);
+    s.draw.textures[0] = replaced;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto ops = h.render.ops();
+    // after the scene's own creations: draw, create, release, draw
+    REQUIRE(ops.size() >= 4);
+    CHECK(std::vector<std::string>(ops.end() - 4, ops.end()) ==
+          std::vector<std::string>{"draw", "create_texture", "release_texture", "draw"});
+    CHECK(replaced->stored->converted.load());
+    CHECK(replaced->stored->data()[0] == 0x77);
+    const auto creations = h.render.named("create_texture");
+    CHECK(creations.back().data == std::vector<uint8_t>(64, 0x77));
+}
+
+TEST_CASE("device: a released texture's memory is kept until the GPU has finished the frame") {
+    Harness h;
+    Scene s(h);
+    h.render.complete_on_present = false;
+    h.device->Submit(s.draw);
+    uint8_t* const memory = s.texture->stored->data();
+    h.device->Release(s.texture);
+    h.frame();
+    h.drain();
+    // the frame is not done: the same memory must not be handed out again
+    gpu::Texture* second = s.make_texture(1);
+    REQUIRE(second);
+    CHECK(second->stored->data() != memory);
+    h.render.progress->complete(0);
+    h.frame();  // frees what frame 0 released
+    gpu::Texture* third = s.make_texture(2);
+    REQUIRE(third);
+    CHECK(third->stored->data() == memory);
+}
+
+TEST_CASE("device: releasing null or releasing geometry is recorded in order") {
+    Harness h;
+    const std::vector<float> vertices(12, 1.0f);
+    const std::vector<uint32_t> indices = {0, 1, 2};
+    gpu::Geometry* geometry = h.device->CreateGeometry(vertices.data(), 16, 3, indices.data(), 3);
+    h.drain();
+    h.render.clear();
+    h.device->Release(static_cast<gpu::Texture*>(nullptr));
+    h.device->Release(static_cast<gpu::Geometry*>(nullptr));
+    h.device->Release(geometry);
+    h.drain();
+    REQUIRE(h.render.ops() == std::vector<std::string>{"release_geometry"});
+    CHECK(h.render.calls[0].geometry == geometry);
+}
+
+TEST_CASE("device: clears, target switches and copies are recorded in order") {
+    Harness h;
+    Scene s(h);
+    gpu::Texture* other = h.device->CreateTexture(target_desc(128, 128, gpu::FORMAT_BGRA8), nullptr);
+    REQUIRE(other);
+    h.drain();
+    h.render.clear();
+    const float black[4] = {};
+    h.device->ClearColour(s.colour, black, nullptr, 0);
+    h.device->ClearDepth(s.depth, true, true, 0.0f, 0);
+    h.device->Submit(s.draw);
+    s.draw.colour = other;
+    s.draw.depth = nullptr;
+    h.device->Submit(s.draw);
+    h.device->Copy(s.colour, other);
+    h.device->SetVSync(true);
+    h.drain();
+    CHECK(h.render.ops() == std::vector<std::string>{"clear_colour", "clear_depth", "draw", "draw", "copy", "set_vsync"});
+    CHECK(h.render.calls[3].colour == other);
+    CHECK(h.render.calls[3].depth == nullptr);
+    CHECK(h.render.calls[4].texture == s.colour);
+    CHECK(h.render.calls[4].source == other);
+}
+
+TEST_CASE("device: read drains the ring and returns the render thread's pixels") {
+    Harness h;
+    Scene s(h);
+    h.render.clear();
+    h.device->Submit(s.draw);
+    std::vector<uint8_t> pixels;
+    UINT width = 0, height = 0;
+    CHECK(h.device->Read(s.colour, pixels, width, height));
+    CHECK(h.render.ops().back() == "read");
+    CHECK(h.render.named("draw").size() == 1);
+    CHECK(width == 2);
+    CHECK(height == 1);
+    CHECK(pixels == std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8});
+    CHECK_FALSE(h.device->Read(nullptr, pixels, width, height));
+}
+
+TEST_CASE("device: present lets the game run one frame ahead of the render thread, no more") {
+    Harness h;
+    h.render.hold_present = true;
+    h.frame();  // frame 0: the render thread is stuck inside its present
+    std::atomic<int> presented{1};
+    std::thread game([&] {
+        h.frame();  // frame 1 may be recorded while frame 0 is played
+        presented = 2;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(presented == 1);
+    h.render.hold_present = false;
+    game.join();
+    CHECK(presented == 2);
+    h.drain();
+    const auto ends = h.render.named("end_frame");
+    REQUIRE(ends.size() == 2);
+    CHECK(ends[0].frame == 0);
+    CHECK(ends[1].frame == 1);
+    CHECK(h.device->stats().frames == 2);
+    CHECK(h.device->stats().render_waits >= 1);
+}
+
+TEST_CASE("device: a source the bank lacks gets the fallback and one line of the miss file") {
+    Harness h;
+    const char* unknown = "float4 main() : SV_Target { return 2; }";
+    gpu::Shader* first = h.device->CreateShader(gpu::STAGE_PIXEL, unknown, 0);
+    gpu::Shader* second = h.device->CreateShader(gpu::STAGE_PIXEL, unknown, 0);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first->ref.fallback);
+    CHECK(first->samplers == 1);  // the fallback samples unit 0
+    CHECK(h.device->stats().bank_misses == 2);
+    const std::string misses = file_text(h.miss_path);
+    CHECK(misses.find("miss ") == 0);
+    CHECK(misses.find("miss ", 1) == std::string::npos);
+    CHECK(misses.find(unknown) != std::string::npos);
+    CHECK_FALSE(h.device->CreateShader(gpu::STAGE_PIXEL, kPixelSource, 0)->ref.fallback);
+    CHECK(h.device->stats().bank_hits == 1);
+}
+
+TEST_CASE("device: a shader takes its buffer size and sampled units from both variants in the bank") {
+    Harness h;
+    gpu::Shader* pixel = h.device->CreateShader(gpu::STAGE_PIXEL, kPixelSource, 0);
+    CHECK(pixel->buffer_bytes == 528);
+    CHECK(pixel->samplers == 1);
+    CHECK(pixel->ref.noblur >= 0);
+    gpu::Shader* cube = h.device->CreateShader(gpu::STAGE_PIXEL, kCubeSource, 0);
+    CHECK(cube->samplers == 2);
+    CHECK(cube->cubes == 2);
+}
+
+TEST_CASE("device: a unit the program samples gets a white texture of its kind when the game has none") {
+    Harness h;
+    Scene s(h);
+    s.draw.textures[0] = nullptr;
+    h.device->Submit(s.draw);
+    Scene cube_scene(h, kCubeSource);
+    cube_scene.draw.textures[1] = cube_scene.texture;  // a flat texture where the program wants a cube
+    h.device->Submit(cube_scene.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    gpu::Texture* const white = draws[0].textures[0];
+    REQUIRE(white);
+    CHECK(white->desc.kind == gpu::KIND_2D);
+    CHECK(white->stored->data()[0] == 0xFF);
+    CHECK(draws[0].samplers[0].minLinear == 1);
+    CHECK(draws[0].textures[1] == nullptr);
+    gpu::Texture* const white_cube = draws[1].textures[1];
+    REQUIRE(white_cube);
+    CHECK(white_cube->desc.kind == gpu::KIND_CUBE);
+    CHECK(draws[1].textures[0] == cube_scene.texture);  // unit 0 is not sampled: left as it was
+}
+
+TEST_CASE("device: the blur taps are skipped when every sampled stage has no blur step") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);  // textureScale[0].z is zero
+    const float step = 0.25f;
+    std::memcpy(&s.constants_p[336 + 8], &step, 4);
+    s.draw.pixelConstantsGeneration = 2;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[0].without_blur);
+    CHECK_FALSE(draws[1].without_blur);
+}
+
+TEST_CASE("device: a full slot continues in the next without losing a draw") {
+    Harness h(8192);
+    Scene s(h);
+    for (uint32_t i = 0; i < 30; i++) {
+        s.draw.vertexConstantsGeneration = 10 + i;
+        s.constants_v[0] = static_cast<uint8_t>(i);
+        h.device->Submit(s.draw);
+    }
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 30);
+    for (uint32_t i = 0; i < 30; i++) CHECK(draws[i].vertex_constants[0] == i);
+    CHECK(h.device->stats().slot_overflows >= 1);
+    CHECK(h.device->stats().dropped_draws == 0);
+}
+
+TEST_CASE("device: what the Vita cannot hold is refused at once, and nothing is recorded") {
+    Harness h;
+    h.drain();
+    h.render.clear();
+    CHECK(h.device->CreateTexture(target_desc(64, 64, gpu::FORMAT_FLOAT16), nullptr) == nullptr);
+    gpu::TextureDesc huge;
+    huge.width = 8192;
+    huge.height = 8;
+    CHECK(h.device->CreateTexture(huge, nullptr) == nullptr);
+    CHECK(h.device->CreateGeometry(nullptr, 16, 0, nullptr, 0) == nullptr);
+    h.drain();
+    CHECK(h.render.ops().empty());
+    CHECK(h.device->stats().failed_creations == 3);
+}
+
+TEST_CASE("device: a creation that finds the memory full waits for releases to come free") {
+    Harness h;
+    std::vector<gpu::Texture*> targets;
+    // 4096x1024 BGRA8 is 16 MiB: one fits the target arena's 24 MiB block, and each of its two overflow segments takes
+    // one more (memory.h target_arena_spec)
+    for (int i = 0; i < 3; i++) {
+        targets.push_back(h.device->CreateTexture(target_desc(4096, 1024, gpu::FORMAT_BGRA8), nullptr));
+        REQUIRE(targets.back());
+    }
+    CHECK(h.device->CreateTexture(target_desc(4096, 1024, gpu::FORMAT_BGRA8), nullptr) == nullptr);
+    h.device->Release(targets[0]);
+    h.frame();
+    CHECK(h.device->CreateTexture(target_desc(4096, 1024, gpu::FORMAT_BGRA8), nullptr) != nullptr);
+}
+
+TEST_CASE("device: the counters are logged in one line") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);
+    h.frame(s.colour);
+    jet2_gxm_log_stats();
+    REQUIRE_FALSE(log_lines().empty());
+    const std::string& line = log_lines().back();
+    CHECK(line.find("gxm: ") == 0);
+    CHECK(line.find("1 frames") != std::string::npos);
+    CHECK(line.find("1.0 draws") != std::string::npos);
+}
+
+TEST_CASE("device: many frames of draws with the render thread running") {
+    Harness h(64 * 1024);
+    Scene s(h);
+    for (uint32_t frame = 0; frame < 200; frame++) {
+        for (uint32_t i = 0; i < 60; i++) {
+            s.draw.vertexConstantsGeneration = frame * 100 + i / 3 + 1;
+            s.constants_v[0] = static_cast<uint8_t>(i / 3);
+            h.device->Submit(s.draw);
+        }
+        if (frame % 7 == 0) {
+            gpu::Texture* next = s.make_texture(static_cast<uint8_t>(frame));
+            h.device->Release(s.texture);
+            s.texture = next;
+            s.draw.textures[0] = next;
+        }
+        h.frame(s.colour);
+    }
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 200 * 60);
+    uint32_t wrong = 0;
+    for (size_t n = 0; n < draws.size(); n++)
+        if (draws[n].vertex_constants[0] != (n % 60) / 3) wrong++;
+    CHECK(wrong == 0);
+    CHECK(h.device->stats().dropped_draws == 0);
+}

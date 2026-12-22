@@ -1,0 +1,185 @@
+// The render thread's half of the gxm renderer: decode.h's Sink played into libgxm.
+//
+// Per draw the device has already resolved the programs' sources, allocated textures and targets and laid out vertices,
+// indices and uniform blocks in GPU memory (objects.h), so this thread opens a scene if the targets changed, and sets
+// only what changed (state.h) before sceGxmDraw. Frames are numbered from 0, one a Present; the last scene of frame N
+// writes N + 1 into a notification word, and the sink completes N in the device's GpuProgress once it sees that.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "decode.h"
+#include "frame_memory.h"
+#include "gpu_progress.h"
+#include "present.h"
+#include "programs.h"
+#include "resources.h"
+#include "quads.h"
+#include "sink_memory.h"
+#include "sink_resources.h"
+
+namespace jet2::gxm {
+
+struct SinkConfig {
+    GxmContext* context = nullptr;
+    RenderTargets* render_targets = nullptr;
+    DisplayBuffer display[kDisplayBuffers];
+    // Words of libgxm's notification region, zero at start: frame N writes N + 1 to word N % kNotificationWords.
+    volatile uint32_t* notification_words = nullptr;
+    LogFunction log = nullptr;
+    void* log_context = nullptr;
+};
+
+// The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.
+struct SinkServices {
+    jet2gxm::MemoryDevice& memory;
+    Staging& staging;
+    ResourceWorker& worker;     // fills textures and kept geometry
+    const Bank& bank;
+    ProgramCache& programs;
+    GpuProgress& progress;      // told of every finished frame
+};
+
+// Why a draw was not issued. Each is counted and logged; none is silent.
+enum class Skip : uint8_t {
+    kNoShader,      // a shader without a program in the bank
+    kNoTarget,      // no usable colour or depth target
+    kNoPrograms,    // the patcher refused, or a table is full
+    kPoints,        // point lists: no program writes PSIZE
+    kScissor,       // the scissor leaves nothing
+    kNoVertices,    // a program with attributes and no vertex data
+    kNoGeometry,    // kept geometry with an index naming a missing vertex
+    kScratchFull,   // the frame's scratch memory is used up
+    kEmpty,         // nothing to draw
+    kCount
+};
+const char* skip_name(Skip skip);
+
+// CPU time of this thread in one frame (from one Present to the next), in microseconds. Decoding is what is left of the
+// frame after the sink's own times and the time the ring was empty: the Player's work, not measured a record at a time.
+// state_us and draw_us are estimates from every kTimedDraw-th draw: reading the clock four times a draw would be a
+// measurable part of what it measures.
+struct FrameStats {
+    uint32_t draws = 0, scenes = 0;
+    uint64_t state_us = 0;    // from a draw's records to its sceGxmDraw
+    uint64_t draw_us = 0;     // sceGxmDraw
+    uint64_t scene_us = 0;    // beginning and ending scenes, clears, copies, the picture
+    uint64_t wait_us = 0;     // waiting for the GPU or the display queue
+    uint64_t upload_us = 0;   // converting and copying textures and geometry
+    uint64_t decode_us = 0;   // the ring records and anything else
+    uint64_t idle_us = 0;     // asleep, the ring empty
+    uint64_t wall_us = 0;     // the whole frame
+    uint64_t total_us() const { return state_us + draw_us + scene_us + wait_us + upload_us; }
+    void add(const FrameStats& other);
+};
+
+struct SinkStats {
+    uint32_t skipped[static_cast<int>(Skip::kCount)] = {};
+    uint32_t errors = 0;            // libgxm calls that failed
+    Gaps gaps;
+};
+
+class GxmSink : public Sink {
+public:
+    static constexpr uint32_t kNotificationWords = 4;
+    static constexpr uint32_t kLogFrames = 300;
+    static constexpr uint32_t kTimedDraw = 16;
+    // Scenes a frame a render target is prepared for (SceGxmRenderTargetParams::scenesPerFrame, guide 3.4).
+    static constexpr uint32_t kScenesPerTarget = 4;
+
+    GxmSink(const SinkConfig& config, const SinkServices& services);
+    bool init(std::string& err);
+
+    void create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* data) override;
+    void release_texture(gpu::Texture* texture) override;
+    void clear_colour(gpu::Texture* target, const float rgba[4], const RECT* rects, uint32_t count) override;
+    void clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) override;
+    void copy(gpu::Texture* to, gpu::Texture* from) override;
+    bool read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) override;
+    void create_shader(gpu::Shader* shader, gpu::Stage stage, uint16_t attributes) override;
+    void release_shader(gpu::Shader* shader) override;
+    void create_geometry(gpu::Geometry* geometry, const float* vertices, uint32_t stride, uint32_t vertex_count,
+                         const uint32_t* indices, uint32_t index_count, void* block) override;
+    void release_geometry(gpu::Geometry* geometry) override;
+    void draw(const SinkDraw& draw) override;
+    void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override;
+    void present(uint32_t frame) override;
+    void set_vsync(bool on) override;
+    void shutdown() override;
+
+    // Reports the presented frames the GPU has finished, without waiting; true while some presented frame is not.
+    bool report_finished_frames();
+    // Time the thread spent with nothing to do.
+    void add_idle(uint64_t us) { current_frame_.idle_us += us; }
+
+    const SinkStats& stats() const { return stats_; }
+    const FrameStats& last_frame() const { return last_frame_; }
+    size_t live_textures() const { return textures_.live(); }
+
+private:
+    // What a draw's geometry comes to.
+    struct Stream {
+        const uint8_t* vertices = nullptr;
+        const void* indices = nullptr;
+        uint32_t index_count = 0, stride = 0;
+        bool index32 = false;
+    };
+
+    bool submit(const SinkDraw& draw, bool timed);
+    bool skip(Skip reason);
+    bool resolve_stream(const SinkDraw& draw, Stream& out);
+    bool expand_strip(Stream& stream);
+    void bind_textures(const SinkDraw& draw, const DrawPrograms& programs, TextureEntry* const (&textures)[4]);
+
+    // The sampled texture's memory is written before anything reads it (resources.h).
+    void wait_converted(TextureEntry& entry);
+
+    // Scenes.
+    bool ensure_scene(TextureEntry* colour, TextureEntry* depth);
+    bool begin_scene(TextureEntry* colour, TextureEntry* depth);
+    void end_scene();
+    // Draws a target's pending clear, so that it can be sampled, copied or read.
+    void materialise(TextureEntry& target);
+    void quad_clear(const QuadRect& rect, const ClearValues& values);
+
+    // Frames.
+    void close_frame();
+    void complete_finished_frames();
+    void wait_for_frame(uint32_t frame);
+    void report(uint32_t frame);
+    void check(int result);
+
+    SinkConfig config_;
+    Staging& staging_;
+    ResourceWorker& worker_;
+    ProgramCache& programs_;
+    GpuProgress& progress_;
+    SinkMemory memory_;
+    TextureRecords textures_;
+    SpareDepth spare_depth_;
+    DrawState state_;
+    Bindings bindings_;
+    Quads quads_;
+    Scenes scenes_;
+    Presenter presenter_;
+
+    TextureEntry* colour_ = nullptr;   // of the open scene
+    TextureEntry* depth_ = nullptr;
+    uint32_t width_ = 0, height_ = 0;  // of the open scene
+
+    uint32_t frame_ = 0;               // the frame being recorded; Present moves on
+    uint32_t next_to_complete_ = 0;    // the oldest frame not yet seen complete
+    // The frame whose end last went to the GPU with each notification word.
+    uint32_t ended_[kNotificationWords] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+
+    SinkStats stats_;
+    FrameStats current_frame_, last_frame_;
+    // The frame's draw records and the timed ones among them.
+    uint32_t draw_records_ = 0, timed_records_ = 0;
+    uint64_t frame_start_us_ = 0;
+    FrameStats window_;   // summed since the last log line
+};
+
+}  // namespace jet2::gxm

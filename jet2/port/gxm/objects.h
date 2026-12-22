@@ -1,0 +1,48 @@
+// The backend objects that Jet2's gpu.h only declares (struct Texture, Shader, Geometry), as both halves of the
+// renderer see them. The device (gpu_gxm, on the game thread) makes and frees them and owns their memory; the render
+// thread reads them through the handles in the records and keeps what libgxm needs for each in `render`.
+//
+// Lifetime: an object is freed only after the render thread has completed (gpu_progress.h) a frame that was recorded
+// after the object's release record. So when Sink::release_texture or release_geometry returns, the render thread
+// must not look at the object again, and it may free what `render` points at then (libgxm structures are copied into
+// the context or the scene: SDK reference, Graphics Internals Guide 3.10 and 4.10; memory the GPU reads is the
+// device's and stays until the frame is done).
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+
+#include "geometry.h"
+#include "gpu.h"
+#include "programs.h"
+#include "targets.h"
+#include "textures.h"
+
+namespace gpu {
+
+struct Texture {
+    TextureDesc desc;
+    // Exactly one of the two, by desc.target.
+    jet2gxm::StoredTexture* stored = nullptr;  // a sampled texture: storage plan and memory (textures.h)
+    jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
+    void* render = nullptr;                    // the render thread's
+};
+
+// gpu.h has no release of shaders, so these live as long as the device.
+struct Shader {
+    jet2::gxm::ShaderRef ref;
+    // Uniform buffer 0 of the bank's program (the larger of its variants): the device gives every draw at least this
+    // many bytes of constants, zero past what the game sends.
+    uint16_t buffer_bytes = 0;
+    uint8_t samplers = 0, cubes = 0;  // texture units the program samples, and which of those as cube maps
+    void* render = nullptr;           // the render thread's
+};
+
+struct Geometry {
+    jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
+    std::atomic<bool> ready{false};         // its memory is written (resources.h)
+    std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
+    void* render = nullptr;                 // the render thread's
+};
+
+}  // namespace gpu
