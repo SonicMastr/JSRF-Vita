@@ -9,10 +9,10 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 
 Rule list, in the order translate() applies them:
 
-  rule_relative_reads          a0 clamped where it is written, c[a0 + k] read directly (cost)
-  rule_bounded_constant_read   a checked c[index] read loads at a clamped index
+  rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
+  rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
-  rule_drop_blur               (variant) FetchN without the blur taps
+  rule_drop_blur               (variant) texture reads without the blur taps
   rule_constant_blocks         cbuffer -> uniforms of user uniform buffer 0 (guide 5.6)
   rule_texture_declarations    Texture2D/TextureCube/Texture3D -> sampler on TEXUNIT (guide 5.6)
   rule_sampler_states          SamplerState declarations removed
@@ -294,105 +294,129 @@ def rule_unroll(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# A relative constant read
-
-BOUNDED_READ = re.compile(
-    r'return\s*\(index\s*<\s*0\s*\|\|\s*index\s*>\s*(\d+)\)\s*\?\s*float4\(0,0,0,0\)\s*:\s*(\w+)\[index\]\s*;')
-
-
-def rule_bounded_constant_read(source):
-    """A vector select evaluates both sides in Cg, so `(out of range) ? 0 : c[index]` loads c[index] even when the
-    index is out of range, and past the end of the block that load can reach unmapped memory. Load at the clamped
-    index and select afterwards. (psp2cgc has no int clamp: D5476, ambiguous overloads.)"""
-    def replace(match):
-        last, array = match.group(1), match.group(2)
-        clamped = 'index < 0 ? 0 : (index > %s ? %s : index)' % (last, last)
-        return ('float4 loaded = %s[%s]; return (index < 0 || index > %s) ? float4(0,0,0,0) : loaded;'
-                % (array, clamped, last))
-
-    return BOUNDED_READ.sub(replace, source)
-
-
-# ---------------------------------------------------------------------------------------------------------------
 # What the NV2A rules cost. The vertex programs keep two of them in helper functions, and on the SGX those helpers
 # were most of the program: the worst one measured 1306 cycles a vertex with them as written and 243 with the two
 # rules below (psp2shaderperf).
+#
+# The helpers are found by what their bodies do, not by their names or their wording.
 
-RELATIVE_CALL = re.compile(r'\bConstant\s*\((?!int\b)')
-RELATIVE_OFFSET = re.compile(r'\bConstant\s*\(\s*(\d+)\s*\+\s*a0\s*\)')
-ADDRESS_WRITE = re.compile(r'(?<![\w.])a0\s*=(?!=)\s*')
-FLOORED = re.compile(r'\(int\)\s*floor\s*\(')
-LAST_CONSTANT = re.compile(r'index\s*>\s*(\d+)\)\s*\?\s*float4\(0,0,0,0\)')
+FUNCTION = re.compile(r'\bfloat4\s+(\w+)\s*\(([^()]*)\)\s*\{')
+
+
+def functions(source):
+    """(name, parameters, match, closing brace) of every function that returns a float4. parameters is a list of
+    (type, name)."""
+    for match in FUNCTION.finditer(source):
+        parameters = [tuple(item.split()) for item in match.group(2).split(',') if len(item.split()) == 2]
+        yield match.group(1), parameters, match, matching(source, match.end() - 1, '{', '}')
+
+
+def checked_read(source):
+    """(function name, index parameter, array, last index, match, closing) of the function that reads an array at its
+    int parameter after comparing it with the last index, or None."""
+    for name, parameters, match, closing in functions(source):
+        if len(parameters) != 1 or parameters[0][0] != 'int':
+            continue
+        index, body = parameters[0][1], source[match.end():closing]
+        last = re.search(r'\b%s\s*>\s*(\d+)' % index, body)
+        array = re.search(r'\b(\w+)\s*\[\s*%s\s*\]' % index, body)
+        if last and array:
+            return name, index, array.group(1), int(last.group(1)), match, closing
+    return None
+
+
+def rule_bounded_constant_read(source):
+    """A vector select evaluates both sides in Cg, so `out of range ? 0 : table[index]` loads table[index] even when
+    the index is out of range, and past the end of the block that load can reach unmapped memory. Load at the clamped
+    index and select afterwards. (psp2cgc has no int clamp: D5476, ambiguous overloads.)"""
+    found = checked_read(source)
+    if not found:
+        return source
+    _, index, array, last, match, closing = found
+    body = (' float4 loaded = %s[%s < 0 ? 0 : (%s > %d ? %d : %s)]; '
+            'return (%s < 0 || %s > %d) ? float4(0,0,0,0) : loaded; '
+            % (array, index, index, last, last, index, index, index, last))
+    return source[:match.end()] + body + source[closing:]
 
 
 def rule_relative_reads(source):
-    """Every c[a0 + k] read checks its own index: a comparison pair and a vector select per read. Instead, clamp a0
-    once where it is written, to the range that keeps every k + a0 inside the constants, and read c[] directly. A read
-    that was in range reads the same register; one that was out of range reads the nearest register instead of zero.
-    A source with a read or a write of a0 of any other shape keeps its checks."""
-    last = LAST_CONSTANT.search(source)
-    offsets = [int(k) for k in RELATIVE_OFFSET.findall(source)]
-    if not last or not offsets or len(offsets) != len(RELATIVE_CALL.findall(source)):
+    """Every table[address + k] read through the checked function compares its own index and selects. Instead, clamp the
+    address once where it is written, to the range that keeps every address + k inside the table, and read the table
+    directly. A read that was in range reads the same register; one that was out of range reads the nearest register
+    instead of zero. A source with a read or a write of another shape keeps its checks."""
+    found = checked_read(source)
+    if not found:
         return source
-    low, high = -min(offsets), int(last.group(1)) - max(offsets)
-    writes = [m for m in ADDRESS_WRITE.finditer(source) if not source.startswith('0;', m.end())]
-    if low > high or not all(FLOORED.match(source, m.end()) for m in writes):
+    name, _, array, last, _, _ = found
+    calls = len(re.findall(r'\b%s\s*\((?!\s*int\b)' % name, source))
+    reads = re.compile(r'\b%s\s*\(\s*(\d+)\s*\+\s*(\w+)\s*\)' % name)
+    matched = reads.findall(source)
+    addresses = {address for _, address in matched}
+    if not matched or len(matched) != calls or len(addresses) != 1:
         return source
-    for write in reversed(writes):
-        floored = FLOORED.match(source, write.end())
-        closing = matching(source, floored.end() - 1, '(', ')')
-        value = source[floored.end():closing]
+    address = addresses.pop()
+    offsets = [int(offset) for offset, _ in matched]
+    low, high = -min(offsets), last - max(offsets)
+    write = re.compile(r'(?<![\w.])%s\s*=(?!=)\s*' % address)
+    floored = re.compile(r'\(int\)\s*floor\s*\(')
+    writes = [m for m in write.finditer(source) if not source.startswith('0;', m.end())]
+    if low > high or not all(floored.match(source, m.end()) for m in writes):
+        return source
+    for found_write in reversed(writes):
+        opening = floored.match(source, found_write.end())
+        closing = matching(source, opening.end() - 1, '(', ')')
+        value = source[opening.end():closing]
         # Comparisons, not clamp(): they are false for a NaN, which so takes the low end.
-        statement = ('{ float address = floor(%s); a0 = (int)(address >= %.1f ? (address <= %.1f ? address : %.1f) '
-                     ': %.1f); }' % (value, low, high, high, low))
+        statement = ('{ float address = floor(%s); %s = (int)(address >= %.1f ? (address <= %.1f ? address : %.1f) '
+                     ': %.1f); }' % (value, address, low, high, high, low))
         end = source.index(';', closing) + 1
-        source = source[:write.start()] + statement + source[end:]
-    return RELATIVE_OFFSET.sub(r'c[\1 + a0]', source)
-
-
-PRODUCT = re.compile(r'float4\s+Mul\s*\(\s*float4\s+(\w+)\s*,\s*float4\s+(\w+)\s*\)\s*\{')
+        source = source[:found_write.start()] + statement + source[end:]
+    return reads.sub(r'%s[\1 + %s]' % (array, address), source)
 
 
 def rule_zero_product(source):
-    """The NV2A has 0 x anything = 0, infinity included. The helper says it with a select a component; the smaller of
+    """The NV2A has 0 x anything = 0, infinity included, which a helper says with a test a component; the smaller of
     the two magnitudes is 0 exactly when either operand is, so one vector test says the same."""
-    found = PRODUCT.search(source)
-    if not found:
-        return source
-    a, b = found.groups()
-    closing = matching(source, found.end() - 1, '{', '}')
-    body = (' float4 smallest = min(abs(%s), abs(%s)); return (smallest == 0) ? float4(0,0,0,0) : %s * %s; '
-            % (a, b, a, b))
-    return source[:found.end()] + body + source[closing:]
+    for _, parameters, match, closing in functions(source):
+        if [kind for kind, _ in parameters] != ['float4', 'float4']:
+            continue
+        a, b = parameters[0][1], parameters[1][1]
+        if not re.search(r'\b%s\.x\s*==\s*0\s*\|\|\s*%s\.x\s*==\s*0' % (a, b), source[match.end():closing]):
+            continue
+        body = (' float4 smallest = min(abs(%s), abs(%s)); return (smallest == 0) ? float4(0,0,0,0) : %s * %s; '
+                % (a, b, a, b))
+        return source[:match.end()] + body + source[closing:]
+    return source
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # The variant without blur
 
-FETCH = re.compile(r'float4\s+Fetch(?:Raw)?(\d)\s*\(\s*float2\s+uv\s*\)\s*\{')
+def blurred_functions(source):
+    """(match, closing, sample) of every function that takes one sample of its float2, returns it when the blur step it
+    read from textureScale is 0, and otherwise goes on to more taps. sample is the text of that first sample."""
+    for _, parameters, match, closing in functions(source):
+        if len(parameters) != 1 or parameters[0][0] != 'float2':
+            continue
+        body, at = source[match.end():closing], parameters[0][1]
+        step = re.search(r'\bfloat2\s+(\w+)\s*=\s*textureScale\s*\[\s*\d\s*\]\s*\.zw\s*;', body)
+        first = re.search(r'\bfloat4\s+(\w+)\s*=\s*(\w+\.Sample\s*\(\s*\w+\s*,\s*%s\s*\))\s*;' % at, body)
+        if step and first and re.search(r'\bif\s*\(\s*%s\.x\s*==\s*0\s*\)\s*return\s+%s\s*;'
+                                        % (step.group(1), first.group(1)), body):
+            yield match, closing, first.group(2)
 
 
 def has_blur(source):
-    return re.search(r'\bif\s*\(\s*step\.x\s*==\s*0\s*\)\s*return\s+sum\s*;', source) is not None
+    return any(True for _ in blurred_functions(source))
 
 
 def rule_drop_blur(source):
-    """The 16-tap blur of FetchN is taken only when the block's textureScale[N].zw is not 0, which the host knows at
-    draw time. Its conditional reads and temporaries cost even when not taken, so the bank also holds a variant of each
-    such program that is a single fetch, and the backend picks it when no stage blurs."""
-    position = 0
-    while True:
-        match = FETCH.search(source, position)
-        if not match:
-            return source
-        opening = match.end() - 1
-        closing = matching(source, opening, '{', '}')
-        body = source[opening + 1:closing]
-        if has_blur(body):
-            stage = match.group(1)
-            body = ' return texture%s.Sample(sampler%s, uv); ' % (stage, stage)
-            source = source[:opening + 1] + body + source[closing:]
-        position = opening + 1
+    """The blur taps are taken only when the block's textureScale[n].zw is not 0, which the host knows at draw time.
+    Their conditional reads and temporaries cost even when not taken, so the bank also holds a variant of each such
+    program that is a single sample, and the backend picks it when no stage blurs."""
+    for match, closing, sample in reversed(list(blurred_functions(source))):
+        source = source[:match.end()] + ' return %s; ' % sample + source[closing:]
+    return source
 
 
 # ---------------------------------------------------------------------------------------------------------------

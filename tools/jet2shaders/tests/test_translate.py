@@ -123,20 +123,20 @@ class TextureTest(unittest.TestCase):
 
 class SemanticTest(unittest.TestCase):
     def test_position_of_a_vertex_output_is_POSITION(self):
-        cg = translate.rule_position_semantic('float4 pos : SV_Position;', 'vertex')
-        self.assertEqual(cg, 'float4 pos : POSITION;')
+        cg = translate.rule_position_semantic('float4 place : SV_Position;', 'vertex')
+        self.assertEqual(cg, 'float4 place : POSITION;')
 
     def test_position_of_a_fragment_input_is_WPOS(self):
-        cg = translate.rule_position_semantic('float4 pos : SV_Position;', 'pixel')
-        self.assertEqual(cg, 'float4 pos : WPOS;')
+        cg = translate.rule_position_semantic('float4 place : SV_Position;', 'pixel')
+        self.assertEqual(cg, 'float4 place : WPOS;')
 
     def test_the_colour_output_is_COLOR0(self):
-        cg = translate.rule_target_semantic('float4 main(V2P i) : SV_Target {')
-        self.assertEqual(cg, 'float4 main(V2P i) : COLOR0 {')
+        cg = translate.rule_target_semantic('float4 main(Out i) : SV_Target {')
+        self.assertEqual(cg, 'float4 main(Out i) : COLOR0 {')
 
     def test_the_vertex_index_is_the_INDEX_semantic(self):
-        cg = translate.rule_vertex_index('V2P main(uint id : SV_VertexID) {')
-        self.assertEqual(cg, 'V2P main(unsigned int id : INDEX) {')
+        cg = translate.rule_vertex_index('Out main(uint number : SV_VertexID) {')
+        self.assertEqual(cg, 'Out main(unsigned int number : INDEX) {')
 
     def test_uint_is_spelled_unsigned_int(self):
         self.assertEqual(translate.rule_unsigned_types('uint a; uint2 b;'), 'unsigned int a; unsigned int2 b;')
@@ -146,94 +146,106 @@ class SemanticTest(unittest.TestCase):
         self.assertEqual(cg, '\t#pragma loop (unroll: always)\n\tfor (int k = 0; k < 8; k++) {')
 
 
+CHECKED = (
+    'float4 Pick(int slot) {\n'
+    '\tif (slot > 41 || slot < 0) return 0;\n'
+    '\treturn table[slot];\n'
+    '}\n')
+
+
 class BoundedReadTest(unittest.TestCase):
-    def test_a_checked_constant_read_loads_at_a_clamped_index_and_then_selects(self):
+    def test_a_checked_read_loads_at_a_clamped_index_and_then_selects(self):
         # A select evaluates both sides in Cg: without the clamp the load would reach past the block.
-        cg = translate.rule_bounded_constant_read(
-            'float4 Constant(int index) { return (index < 0 || index > 41) ? float4(0,0,0,0) : c[index]; }\n')
-        self.assertIn('c[index < 0 ? 0 : (index > 41 ? 41 : index)]', cg)
-        self.assertIn('(index < 0 || index > 41) ? float4(0,0,0,0) : loaded', cg)
+        cg = translate.rule_bounded_constant_read(CHECKED)
+        self.assertIn('table[slot < 0 ? 0 : (slot > 41 ? 41 : slot)]', cg)
+        self.assertIn('(slot < 0 || slot > 41) ? float4(0,0,0,0) : loaded', cg)
 
     def test_other_text_is_unchanged(self):
-        self.assertEqual(translate.rule_bounded_constant_read('float4 x = c[3];'), 'float4 x = c[3];')
-
-
-CHECKED = 'float4 Constant(int index) { return (index < 0 || index > 41) ? float4(0,0,0,0) : c[index]; }\n'
+        self.assertEqual(translate.rule_bounded_constant_read('float4 x = table[3];'), 'float4 x = table[3];')
 
 
 class RelativeReadTest(unittest.TestCase):
-    def test_the_address_register_is_clamped_once_and_the_reads_are_direct(self):
+    def test_the_address_is_clamped_once_and_the_reads_are_direct(self):
         cg = translate.rule_relative_reads(
-            CHECKED + 'a0 = (int)floor(f(x) + 0.5);\nr = Constant(3 + a0) + Constant(10 + a0);\n')
-        # 3 + a0 >= 0 and 10 + a0 <= 41; written as comparisons so that a NaN takes the low end
+            CHECKED + 'at = (int)floor(f(x) + 0.5);\nr = Pick(3 + at) + Pick(10 + at);\n')
+        # 3 + at >= 0 and 10 + at <= 41; written as comparisons so that a NaN takes the low end
         self.assertIn('float address = floor(f(x) + 0.5); '
-                      'a0 = (int)(address >= -3.0 ? (address <= 31.0 ? address : 31.0) : -3.0);', cg)
-        self.assertIn('r = c[3 + a0] + c[10 + a0];', cg)
+                      'at = (int)(address >= -3.0 ? (address <= 31.0 ? address : 31.0) : -3.0);', cg)
+        self.assertIn('r = table[3 + at] + table[10 + at];', cg)
         self.assertIn(CHECKED, cg)
 
-    def test_each_write_of_the_address_register_is_clamped(self):
+    def test_each_write_of_the_address_is_clamped(self):
         cg = translate.rule_relative_reads(
-            CHECKED + 'a0 = (int)floor(x);\nr = Constant(0 + a0);\na0 = (int)floor(y);\ns = Constant(0 + a0);\n')
-        self.assertEqual(cg.count('a0 = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);'), 2)
+            CHECKED + 'at = 0;\nat = (int)floor(x);\nr = Pick(0 + at);\nat = (int)floor(y);\ns = Pick(0 + at);\n')
+        self.assertEqual(cg.count('at = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);'), 2)
         self.assertEqual(cg.count('{ float address = floor('), 2)
 
     def test_a_read_of_another_shape_keeps_every_check(self):
-        source = CHECKED + 'a0 = (int)floor(x);\nr = Constant(3 + a0) + Constant(b * 2);\n'
+        source = CHECKED + 'at = (int)floor(x);\nr = Pick(3 + at) + Pick(b * 2);\n'
         self.assertEqual(translate.rule_relative_reads(source), source)
 
     def test_a_write_of_another_shape_keeps_every_check(self):
-        source = CHECKED + 'a0 = (int)floor(x);\na0 = 7 + k;\nr = Constant(3 + a0);\n'
+        source = CHECKED + 'at = (int)floor(x);\nat = 7 + k;\nr = Pick(3 + at);\n'
+        self.assertEqual(translate.rule_relative_reads(source), source)
+
+    def test_reads_through_two_addresses_keep_every_check(self):
+        source = CHECKED + 'at = (int)floor(x);\nbt = (int)floor(y);\nr = Pick(3 + at) + Pick(3 + bt);\n'
         self.assertEqual(translate.rule_relative_reads(source), source)
 
     def test_offsets_no_address_could_satisfy_keep_every_check(self):
-        source = CHECKED + 'a0 = (int)floor(x);\nr = Constant(0 + a0) + Constant(60 + a0);\n'
+        source = CHECKED + 'at = (int)floor(x);\nr = Pick(0 + at) + Pick(60 + at);\n'
         self.assertEqual(translate.rule_relative_reads(source), source)
 
 
 class ZeroProductTest(unittest.TestCase):
-    def test_the_componentwise_product_is_one_vector_test(self):
+    def test_a_product_with_the_zero_rule_is_one_vector_test(self):
         cg = translate.rule_zero_product(
-            'float4 Mul(float4 a, float4 b) { return float4(a.x == 0 || b.x == 0 ? 0 : a.x * b.x, 0, 0, 0); }\nrest;\n')
-        self.assertEqual(squeeze(cg), 'float4 Mul(float4 a, float4 b) { float4 smallest = min(abs(a), abs(b)); '
-                                      'return (smallest == 0) ? float4(0,0,0,0) : a * b; } rest;')
+            'float4 Times(float4 left, float4 right) {\n'
+            '\tif (left.x == 0 || right.x == 0) return 0;\n'
+            '\treturn left * right;\n'
+            '}\nrest;\n')
+        self.assertEqual(squeeze(cg), 'float4 Times(float4 left, float4 right) { '
+                                      'float4 smallest = min(abs(left), abs(right)); '
+                                      'return (smallest == 0) ? float4(0,0,0,0) : left * right; } rest;')
 
-    def test_a_source_without_the_helper_is_unchanged(self):
-        self.assertEqual(translate.rule_zero_product('float4 x = a * b;'), 'float4 x = a * b;')
+    def test_a_product_without_the_rule_is_unchanged(self):
+        source = 'float4 Times(float4 left, float4 right) { return left * right; }'
+        self.assertEqual(translate.rule_zero_product(source), source)
 
 
 BLUR = (
-    'float4 Fetch1(float2 uv) {\n'
-    '\tfloat2 step = textureScale[1].zw;\n'
-    '\tfloat4 sum = texture1.Sample(sampler1, uv);\n'
-    '\tif (step.x == 0) return sum;\n'
-    '\tfor (int k = 0; k < 2; k++) { sum += sum; }\n'
-    '\treturn sum / 3;\n'
+    'float4 Tap(float2 at) {\n'
+    '\tfloat2 spread = textureScale[1].zw;\n'
+    '\tfloat4 total = paint.Sample(ps, at);\n'
+    '\tif (spread.x == 0) return total;\n'
+    '\ttotal += paint.SampleLevel(ps, at + spread, 0);\n'
+    '\treturn total * 0.5;\n'
     '}\n'
     'float4 after;\n')
 
 
 class NoBlurTest(unittest.TestCase):
-    def test_the_variant_without_blur_is_a_single_fetch(self):
+    def test_the_variant_without_blur_is_the_first_sample_alone(self):
         cg = translate.rule_drop_blur(BLUR)
-        self.assertEqual(squeeze(cg), 'float4 Fetch1(float2 uv) { return texture1.Sample(sampler1, uv); } float4 after;')
+        self.assertEqual(squeeze(cg), 'float4 Tap(float2 at) { return paint.Sample(ps, at); } float4 after;')
 
     def test_has_blur(self):
         self.assertTrue(translate.has_blur(BLUR))
-        self.assertFalse(translate.has_blur('float4 Fetch1(float2 uv) { return texture1.Sample(sampler1, uv); }'))
+        self.assertFalse(translate.has_blur('float4 Tap(float2 at) { return paint.Sample(ps, at); }'))
 
 
 VERTEX = (
-    'struct V2P { float4 pos : SV_Position; float4 d0 : COLOR0; };\n'
+    'struct Out { float4 place : SV_Position; float4 tint : COLOR0; };\n'
     'cbuffer C : register(b0) { float4 k; };\n'
-    'struct VIn {\n\tfloat4 a0 : ATTR0;\n\tfloat4 a3 : ATTR3;\n};\n'
-    'V2P main(VIn i) { V2P o; o.pos = i.a0 + k; o.d0 = i.a3; return o; }\n')
+    'struct In {\n\tfloat4 point : ATTR0;\n\tfloat4 shade : ATTR3;\n};\n'
+    'Out main(In i) { Out o; o.place = i.point + k; o.tint = i.shade; return o; }\n')
 
 PIXEL = (
-    'struct V2P { float4 pos : SV_Position; float4 d0 : COLOR0; };\n'
+    'struct Out { float4 place : SV_Position; float4 tint : COLOR0; };\n'
     'cbuffer C : register(b1) { float4 k; };\n'
-    'SamplerState sampler0 : register(s0);\n'
-    'Texture2D texture0 : register(t0);\n'
-    'float4 main(V2P i) : SV_Target { return texture0.Sample(sampler0, i.d0.xy) * k; }\n')
+    'SamplerState ps : register(s0);\n'
+    'Texture2D paint : register(t0);\n'
+    'float4 main(Out i) : SV_Target { return paint.Sample(ps, i.tint.xy) * k; }\n')
 
 
 class TranslateTest(unittest.TestCase):
@@ -241,16 +253,16 @@ class TranslateTest(unittest.TestCase):
         result = translate.translate(VERTEX)
         self.assertEqual(result.stage, 'vertex')
         self.assertEqual(result.attribute_mask, (1 << 0) | (1 << 3))
-        self.assertIn('float4 pos : POSITION;', result.cg)
+        self.assertIn('float4 place : POSITION;', result.cg)
         self.assertEqual(result.layout['k'], 0)
 
     def test_a_pixel_shader(self):
         result = translate.translate(PIXEL)
         self.assertEqual(result.stage, 'pixel')
         self.assertEqual(result.attribute_mask, 0)
-        self.assertEqual(result.samplers, {'texture0': (0, '2D')})
-        self.assertIn('float4 pos : WPOS;', result.cg)
-        self.assertIn('tex2D(texture0, i.d0.xy)', result.cg)
+        self.assertEqual(result.samplers, {'paint': (0, '2D')})
+        self.assertIn('float4 place : WPOS;', result.cg)
+        self.assertIn('tex2D(paint, i.tint.xy)', result.cg)
         self.assertNotIn('SamplerState', result.cg)
 
     def test_a_construct_left_over_from_hlsl_is_refused(self):
