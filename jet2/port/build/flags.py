@@ -1,0 +1,48 @@
+"""The compiler's flags for the two kinds of unit: Jet2's game, and Jet2's host layer.
+
+The game's flags are those of the earlier Vita build that reached the title stage (scripts/jet2_vita_build.sh) plus
+what Jet2's own build.py passes for behaviour (packing by four, zeroed locals, no vectorising)."""
+import config
+
+# A switch: the single-word unaligned loads and stores, and no frame pointer. Without -munaligned-access clang builds
+# every load through a pointer of alignment 1 out of bytes (claude/wt-jet2-game 29fb8630, 7d24907c). Not yet proven
+# on the device; set to [] to take both out.
+ARM_SPEED = ['-munaligned-access', '-fomit-frame-pointer']
+
+
+def target(paths):
+    include = paths.sdk / 'arm-vita-eabi' / 'include'
+    cxx = sorted((include / 'c++').iterdir(), key=lambda p: [int(n) for n in p.name.split('.')])[-1]
+    return ['--target=armv7a-none-eabi', '-mcpu=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard', '-D__vita__',
+            f'--sysroot={paths.sdk}/arm-vita-eabi', '-isystem', str(cxx), '-isystem', str(cxx / 'arm-vita-eabi'),
+            '-isystem', str(include)]
+
+
+COMMON = ['-fms-extensions', '-fdeclspec', '-mms-bitfields', '-fno-short-enums', '-femulated-tls',
+          '-fmax-type-align=1', '-fsigned-char', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks',
+          '-fno-strict-float-cast-overflow', '-ffp-contract=off', *ARM_SPEED, '-O2', '-g', '-w', '-ferror-limit=30']
+
+
+def game(paths):
+    """Flags shared by C and C++ game units (the language standard is added per suffix in compile.py)."""
+    return [*target(paths), '-D_XBOX', *COMMON,
+            '-fshort-wchar',                     # wchar_t is 16 bits to the game's structures
+            '-fpack-struct=4',                   # Jet2's /Zp4, for every game unit
+            '-fno-strict-return', '-ftrivial-auto-var-init=zero', '-fno-vectorize', '-fno-slp-vectorize',   # Jet2's
+            # Jet2's too: what the 2002 compiler took (clang 18 makes some of these errors even under -w)
+            '-Wno-incompatible-pointer-types', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
+            '-include', str(config.PORT / 'include' / 'posix.h'),
+            '-include', str(paths.jet2 / 'x64' / 'include' / 'ptr32.h'),
+            f'-I{config.PORT / "include"}', f'-I{paths.jet2 / "x64" / "include"}', f'-I{paths.source}',
+            '-idirafter', str(config.VITA / 'include'), '-idirafter', str(paths.xdk_copy)]
+
+
+def host(paths):
+    """Jet2's host units, compiled as C++ with the system's 32-bit wchar_t, as on Jet2's other systems."""
+    version = (paths.jet2 / 'VERSION').read_text().strip()
+    return [*target(paths), *COMMON, '-std=gnu++20', '-DNOMINMAX', f'-DJET2_VERSION="{version}"',
+            # the online world's server and Discord's application, empty: there is no .local/online.txt
+            '-DMOTHER_SERVER=""', '-DMOTHER_KEY=""', '-DDISCORD_APP=""',
+            # newlib's malloc.h must come after stdlib.h (see include/posix.h); __rdtsc is not included by the host
+            '-include', 'stdlib.h', '-include', str(config.PORT / 'include' / 'intrin.h'),
+            f'-I{config.PORT / "include"}', f'-I{paths.host_source / "posix"}', f'-I{paths.host_source}']

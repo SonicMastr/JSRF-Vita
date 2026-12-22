@@ -1,0 +1,44 @@
+"""Where the Jet2 port build reads from and writes to, and the guard that keeps it out of the sources."""
+import os
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+PORT = REPO / 'jet2' / 'port'
+VITA = REPO / 'jet2' / 'vita'   # the earlier Vita build's pieces this one reuses (patch_xdk.py, engine/, ...)
+
+
+def environment_path(name, default=None):
+    value = os.environ.get(name, default)
+    if not value:
+        sys.exit(f'jet2 port: set {name}')
+    return Path(value).resolve()
+
+
+class Paths:
+    def __init__(self):
+        self.jet2 = environment_path('JET2')
+        self.xdk = environment_path('XDK_INCLUDE', str(self.jet2.parent / 'xdk' / 'include'))
+        self.sdk = environment_path('VITASDK', '/usr/local/vitasdk')
+        self.out = environment_path('JET2_PORT_BUILD', str(Path.home() / '.cache' / 'jet2-port'))
+        self.jobs = min(int(os.environ.get('JET2_JOBS', '8')), 8)
+        for source in (REPO, self.jet2):
+            if self.out == source or source in self.out.parents:
+                sys.exit(f'jet2 port: the output folder {self.out} must not be inside {source}')
+        if not (self.jet2 / 'build.py').is_file() or not (self.jet2 / 'Jet2Decomp' / 'src').is_dir():
+            sys.exit(f'jet2 port: {self.jet2} is not a Jet2 clone with its Jet2Decomp submodule')
+        if not (self.sdk / 'bin' / 'arm-vita-eabi-g++').is_file():
+            sys.exit(f'jet2 port: VitaSDK is not at {self.sdk}')
+
+        self.source = self.out / 'src'         # the patched shadow of Jet2's game source
+        self.host_source = self.jet2 / 'host'  # read where it is
+        self.host_patched = self.out / 'host_patched'   # the few host files that are edited (edits.HOST_EDITS)
+        self.xdk_copy = self.out / 'xdk'
+        self.objects = self.out / 'obj'
+        self.logs = self.out / 'log'
+        self.link = self.out / 'link'
+        for folder in (self.source, self.objects / 'game', self.objects / 'host', self.logs, self.link):
+            folder.mkdir(parents=True, exist_ok=True)
+
+    def tool(self, name):
+        return str(self.sdk / 'bin' / f'arm-vita-eabi-{name}')

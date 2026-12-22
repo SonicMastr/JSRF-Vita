@@ -1,0 +1,106 @@
+"""Compiles the game's units (in three steps, for x86's float-to-integer results) and the host's.
+
+An object is kept while its flags, its unit and every file the unit includes by a quoted name are unchanged."""
+import hashlib
+import json
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+
+import config
+import flags
+import units
+
+
+def key_of(build, command, source, shared):
+    digest = hashlib.sha256(json.dumps(command).encode())
+    digest.update(shared)
+    for path in sorted(build.closure(source.resolve(), set())):
+        digest.update(str(path).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def shared_digest(paths):
+    """What every unit sees besides its own includes: the forced headers and the XDK's."""
+    digest = hashlib.sha256()
+    folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy, config.VITA / 'include',
+               paths.jet2 / 'host']
+    for folder in folders:
+        for path in sorted(folder.rglob('*.h')):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    digest.update((config.VITA / 'x86_float_casts.py').read_bytes())
+    return digest.digest()
+
+
+def run(command, log):
+    result = subprocess.run(command, capture_output=True, text=True, errors='replace')
+    if result.returncode:
+        log.write_text(result.stdout + result.stderr)
+    return result.returncode == 0
+
+
+def compile_game_unit(paths, source, obj, log, base):
+    """Optimized IR, then jet2/vita/x86_float_casts.py, then code generation alone (no IR passes again, which could
+    fold the rewritten conversions back)."""
+    if source.suffix == '.cpp':
+        compiler = ['clang++', '-std=gnu++17', '-Wno-c++11-narrowing']
+    else:
+        compiler = ['clang', '-std=gnu99']
+    ir, fixed = obj.with_suffix('.ll'), obj.with_suffix('.x86.ll')
+    try:
+        return (run([*compiler, *base, '-emit-llvm', '-S', str(source), '-o', str(ir)], log)
+                and run(['python3', str(config.VITA / 'x86_float_casts.py'), str(ir), str(fixed)], log)
+                and run(['clang', *base, '-Xclang', '-disable-llvm-passes', '-c', '-x', 'ir', str(fixed), '-o', str(obj)], log))
+    finally:
+        ir.unlink(missing_ok=True)
+        fixed.unlink(missing_ok=True)
+
+
+def compile_all(build, paths, kind):
+    """kind is 'game' or 'host'. Returns (objects, {relative source name: log path} of the failures)."""
+    if kind == 'game':
+        sources, root, base = units.game_units(paths), paths.source, flags.game(paths)
+    else:
+        sources, root, base = units.host_units(paths), None, flags.host(paths)
+    out, logs = paths.objects / kind, paths.logs / kind
+    out.mkdir(parents=True, exist_ok=True)
+    logs.mkdir(parents=True, exist_ok=True)
+    shared = shared_digest(paths)
+
+    def relative(source):
+        return source.relative_to(root or units.host_root(paths, source))
+
+    def name_of(source):
+        return units.object_name(source, root or units.host_root(paths, source))
+
+    def one(source):
+        obj = out / name_of(source)
+        log = logs / (obj.name[:-2] + '.err')
+        stamp = obj.with_suffix('.key')
+        key = key_of(build, base, source, shared)
+        log.unlink(missing_ok=True)
+        if obj.exists() and stamp.exists() and stamp.read_text() == key:
+            return source, obj
+        obj.unlink(missing_ok=True)
+        if kind == 'game':
+            ok = compile_game_unit(paths, source, obj, log, base)
+        else:
+            ok = run(['clang++', *base, '-c', str(source), '-o', str(obj)], log)
+        if not ok:
+            return source, None
+        stamp.write_text(key)
+        return source, obj
+
+    with ThreadPoolExecutor(paths.jobs) as pool:
+        results = list(pool.map(one, sources))
+    objects = [obj for _, obj in results if obj]
+    failed = {relative(source).as_posix(): logs / (name_of(source)[:-2] + '.err')
+              for source, obj in results if not obj}
+    # An object of a source that is gone must not be linked.
+    wanted = {name_of(source) for source in sources}
+    for stale in out.glob('*.o'):
+        if stale.name not in wanted:
+            stale.unlink()
+    print(f'{kind}: {len(objects)} of {len(sources)} units compiled')
+    return objects, failed

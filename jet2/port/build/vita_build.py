@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Builds Jet2 (the game and Jet2's host layer) for the PS Vita and tries the link. Run through
+scripts/jet2_port_build.sh, which lists the environment variables."""
+import argparse
+
+import compiler
+import config
+import jet2_scripts
+import link
+import report
+import shadow
+import virtual_alias
+import xdk
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Builds Jet2 for the PS Vita (see scripts/jet2_port_build.sh).')
+    parser.add_argument('--no-link', action='store_true', help='compile only')
+    args = parser.parse_args()
+
+    paths = config.Paths()
+    build = jet2_scripts.load_jet2_build(paths)
+    skipped = shadow.prepare(build, paths)
+    shadow.prepare_host(paths)
+    virtual_alias.write(build, paths)
+    xdk.prepare(paths)
+    print(f'layout checks of the game active in the shadow tree: {shadow.layout_checks(paths)}')
+    for name, why in skipped:
+        print(f'skipped (Jet2 changed the text): {name}: {why}')
+
+    game_objects, game_failed = compiler.compile_all(build, paths, 'game')
+    host_objects, host_failed = compiler.compile_all(build, paths, 'host')
+    failed = {'game': game_failed, 'host': host_failed}
+    report.compile_failures(paths, failed)
+    if args.no_link:
+        return
+    status = link.attempt(build, paths, game_objects, host_objects)
+    raise SystemExit(status)
+
+
+if __name__ == '__main__':
+    main()
