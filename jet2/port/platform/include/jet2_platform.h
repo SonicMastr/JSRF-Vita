@@ -29,6 +29,25 @@ bool read_config(const char* path, Config& config);
 // game starts.
 void apply_config(const Config& config);
 
+// The log file (ux0:data/jsrf/jet2.log, or --log). Lines logged before it is opened are kept for it. A thread of low
+// priority writes them; log_flush and fatal write at once.
+void log_open(const char* path);
+void log_line(const char* format, ...) __attribute__((format(printf, 1, 2)));
+void log_flush();
+void log_close();
+// Writes "fatal: <reason>" and ends the process with exit code 3.
+[[noreturn]] void fatal(const char* format, ...) __attribute__((format(printf, 1, 2)));
+// std::terminate (an exception nobody caught), abort() and operator new's failure then write their reason too. (A
+// memory fault cannot be caught on the Vita: it leaves a core dump.)
+void install_fatal_handlers();
+
+// Watches for heartbeat() (once a frame, at presentation): after limit_ms without one, logs the threads and calls the
+// action, which by default traps so that the system writes a core dump.
+void start_stall_watch(unsigned limit_ms);
+void stop_stall_watch();
+void set_stall_action(void (*action)(const char* report));
+void heartbeat();
+
 // What a thread does, which decides where it runs (jet2::placement_for).
 enum class Role {
     Game,
