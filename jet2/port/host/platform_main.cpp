@@ -26,11 +26,13 @@
 #include "host.h"
 
 // Read before main (Sony: System_Internals_Guide.md, "Specifying the Stack Size of the User Main Thread", line 6133;
-// the example at line 2203). Jet2 runs the whole game on this thread. _newlib_heap_size_user is VitaSDK's: the C
-// heap, which holds the game's operator new and the host's caches. Neither value has been measured on the device.
+// the example at line 2203). Jet2 runs the whole game on this thread. _newlib_heap_size_user is VitaSDK's: newlib's
+// heap, taken whole at start. It is small because host/crt.cpp takes the program's malloc (--wrap) and serves it from
+// the platform's game heap, which grows as used; what is left for newlib's is its own stdio and environment
+// allocations and VirtualAlloc requests under 64 KB (memalign). Neither value has been measured on the device.
 extern "C" {
 unsigned int sceUserMainThreadStackSize = 1u << 20;
-unsigned int _newlib_heap_size_user = 128u << 20;
+unsigned int _newlib_heap_size_user = 32u << 20;
 }
 
 // The game's C++ constructors, which link.py moves out of .init_array: they call the host (the settings, the video
