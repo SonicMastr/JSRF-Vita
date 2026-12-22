@@ -35,6 +35,8 @@ def prepare_game_objects(paths, objects):
     out = paths.link / 'game'
     out.mkdir(exist_ok=True)
     redefine = [f'--redefine-sym={name}=jet2_{name}' for name in WIDE_FUNCTIONS]
+    # the game's constructors are run by host/platform_main.cpp, after the paths are set up
+    redefine.append('--rename-section=.init_array=jet2_ctors')
     copies = []
     for obj in objects:
         copy = out / obj.name

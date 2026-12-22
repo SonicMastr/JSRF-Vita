@@ -49,6 +49,21 @@ PORT_EDITS = [
     ('JSRF/Files/WideFiles.cpp', 'InterlockedExchange(&s_lock, ', '_InterlockedExchange(&s_lock, ', 2,
      "the XDK's x86 InterlockedExchange takes a LONG * that is not volatile; the intrinsic does (Jet2's x64 XDK "
      'headers declare it so)'),
+    # --- threads that spin. The Vita does not time-slice threads of equal priority on one core ---
+    ('CRI/adx_mwin.c', '\t\tResumeThread(adxm_safe_thrdhn);\n', '', 1,
+     "CRI's \"safe\" thread only counts in a loop to keep other threads off the Xbox's one core; Jet2 already makes "
+     'the ADX lock a critical section, so the thread is created suspended and never resumed'),
+    ('CRI/adx_mwin.c', '\t\tSuspendThread(adxm_safe_thrdhn);\n', '', 1, 'the other half: never resumed, nothing to suspend'),
+    ('CRI/adx_mwin.c', '\t\ti++;\n\t} while (i < 200000000);\n\tif (i == 200000000)',
+     '\t\ti++;\n\t\tSleep(1);   /* (Vita port) let the idle thread, which is lower, run */\n'
+     '\t} while (i < 5000);\n\tif (i == 5000)', 1,
+     'adxm_goto_mwidle_border spins until the lower-priority idle thread answers: with both on one core it never '
+     'would. It now sleeps between tries and gives up after about five seconds'),
+    # --- the XDK's DXT compressor, which build.py takes from the x86 library and this build compiles ---
+    ('XDK/XGraphics/s3_intrf.cpp', '_asm { \n        bsf eax, [dwMask]\n        mov dwMask, eax\n    }',
+     'dwMask = __builtin_ctz(dwMask);   /* the x86 bit scan forward */', 1, 'x86 inline assembly'),
+    ('XDK/XGraphics/s3_intrf.cpp', 'unsigned short(floor(', '(unsigned short)(floor(', 1,
+     "a two-word type in a function-style cast is Microsoft's alone"),
 ]
 
 # Edits of host files, made on a copy in the output folder: (file of host/, text, replacement, occurrences, why)
@@ -58,4 +73,59 @@ HOST_EDITS = [
      'static void Crash(int signal, siginfo_t * info, void * context) {', 1, 'no POSIX signals'),
     ('log.cpp', "// A line, and the caller's frames: here the line alone",
      "#endif\n\n// A line, and the caller's frames: here the line alone", 1, 'no POSIX signals'),
+    ('log.cpp', 'static FILE * OpenLog() {\n',
+     'static FILE * OpenLog() {\n'
+     '#ifdef __vita__\n'
+     '\t// --log (jet2/port/host/platform_main.cpp): this file, and none of the rotation below\n'
+     '\tif (const char * own = getenv("JET2_LOG")) return Started(fopen(own, "w"));\n'
+     '#endif\n', 1, 'the Vita entry names the log file, which may be on the PC (host0:)'),
+    # --- the renderer ---
+    ('device.cpp', '#include "gpu.h"\n',
+     '#include "gpu.h"\n'
+     '#include <unistd.h>\n'
+     'namespace gpu { Device * CreateGxm(SDL_Window *, UINT, UINT); }   // jet2/port/gxm\n'
+     'extern "C" void jet2_wait_vblank(void);                           // jet2/port/gxm/display.h\n',
+     1, "the port's renderer factory and vertical-blank wait"),
+    ('device.cpp', '\n#else\n\tg_gpu = gpu::CreateVulkan(g_window, OutputWidth(), OutputHeight());\n',
+     '\n#else\n\tg_gpu = gpu::CreateGxm(g_window, OutputWidth(), OutputHeight());\n', 1,
+     "the Vita's renderer stands where the Vulkan one is made"),
+    # --- threads that spin ---
+    ('device.cpp', 'static void WaitUntil(double time) {\n',
+     'static void WaitUntil(double time) {\n'
+     '#ifdef __vita__\n'
+     '\t// no spinning for the last milliseconds: it would hold a core from a thread of the same priority\n'
+     '\tfor (double left = time - Seconds(); left > 0; left = time - Seconds()) usleep((useconds_t)(left * 1e6) + 1);\n'
+     '\treturn;\n'
+     '#endif\n', 1, 'Jet2 ends every timed wait with a spin'),
+    ('device.cpp', '\t\tdouble next = (floor(Seconds() * REFRESH) + 1) / REFRESH;\n\t\tWaitUntil(next);\n',
+     '#ifdef __vita__\n'
+     '\t\tjet2_wait_vblank();\n'
+     '#else\n'
+     '\t\tdouble next = (floor(Seconds() * REFRESH) + 1) / REFRESH;\n\t\tWaitUntil(next);\n'
+     '#endif\n', 1, "the VBlank thread waits for the display's own blank"),
+    ('device.cpp', '\tif (!s_fast) WaitUntil((floor(Seconds() * REFRESH) + 1) / REFRESH);\n',
+     '#ifdef __vita__\n'
+     '\tif (!s_fast) jet2_wait_vblank();\n'
+     '#else\n'
+     '\tif (!s_fast) WaitUntil((floor(Seconds() * REFRESH) + 1) / REFRESH);\n'
+     '#endif\n', 1, "D3DDevice_BlockUntilVerticalBlank (CRI's vsync threads) waits for the display's own blank"),
+    ('sound.cpp', '\twhile (s_waiting) SwitchToThread();\n',
+     '#ifdef __vita__\n'
+     '\twhile (s_waiting) Sleep(1);   // SwitchToThread does not give way to a lower-priority thread here\n'
+     '#else\n'
+     '\twhile (s_waiting) SwitchToThread();\n'
+     '#endif\n', 1, 'the mixer yields to the threads that want its lock'),
+    # --- settings and memory ---
+    ('window.cpp', '\tFILE * file = fopen(IniPath(), "r");\n',
+     '#ifdef __vita__\n'
+     '\tg_options.logic = 60;   // the game\'s own rate; Jet2\'s default of 240 is for a PC. jsrf.ini can still set it\n'
+     '#endif\n'
+     '\tFILE * file = fopen(IniPath(), "r");\n', 1, 'logic rate 60 by default'),
+    ('crt.cpp', 'constexpr unsigned PLACES = 1u << 20;',
+     '#ifdef __vita__\n'
+     'constexpr unsigned PLACES = 1u << 16;   // 256 KB of table instead of 4 MB; further blocks are not checked\n'
+     '#else\n'
+     'constexpr unsigned PLACES = 1u << 20;\n'
+     '#endif\n'
+     '//', 1, "the table of the game heap's blocks for overrun checks is 4 MB of BSS"),
 ]

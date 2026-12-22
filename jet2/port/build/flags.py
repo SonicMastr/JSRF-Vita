@@ -19,13 +19,24 @@ def target(paths):
 
 
 COMMON = ['-fms-extensions', '-fdeclspec', '-mms-bitfields', '-fno-short-enums', '-femulated-tls',
-          '-fmax-type-align=1', '-fsigned-char', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks',
+          '-fsigned-char', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks',
           '-fno-strict-float-cast-overflow', '-ffp-contract=off', *ARM_SPEED, '-O2', '-g', '-w', '-ferror-limit=30']
+
+
+# The alignment a pointer may be assumed to have, and the rule for it.
+# Game units follow the x86 ABI's habits: the game's structures are packed to four (and some pointers are not even
+# that), so no access may assume more than one byte; with -munaligned-access that is still a single load.
+# Host, platform and port units are modern C++ with natural layouts and include no game header, so they need neither
+# -fpack-struct nor alignment 1. With alignment 1 clang cannot prove a std::atomic<int> member aligned and calls
+# libatomic instead of LDREX/STREX. Four is the most any 32-bit access needs, and what the game's memory they read
+# (vertex, texture and audio data, on dword boundaries as D3D8 and DSOUND require) provides.
+GAME_ALIGN = '-fmax-type-align=1'
+HOST_ALIGN = '-fmax-type-align=4'
 
 
 def game(paths):
     """Flags shared by C and C++ game units (the language standard is added per suffix in compile.py)."""
-    return [*target(paths), '-D_XBOX', *COMMON,
+    return [*target(paths), '-D_XBOX', *COMMON, GAME_ALIGN,
             '-fshort-wchar',                     # wchar_t is 16 bits to the game's structures
             '-fpack-struct=4',                   # Jet2's /Zp4, for every game unit
             '-fno-strict-return', '-ftrivial-auto-var-init=zero', '-fno-vectorize', '-fno-slp-vectorize',   # Jet2's
@@ -40,9 +51,19 @@ def game(paths):
 def host(paths):
     """Jet2's host units, compiled as C++ with the system's 32-bit wchar_t, as on Jet2's other systems."""
     version = (paths.jet2 / 'VERSION').read_text().strip()
-    return [*target(paths), *COMMON, '-std=gnu++20', '-DNOMINMAX', f'-DJET2_VERSION="{version}"',
+    platform = config.PORT / 'platform' / 'include'
+    return [*target(paths), *COMMON, HOST_ALIGN, '-std=gnu++20', '-DNOMINMAX', f'-DJET2_VERSION="{version}"',
             # the online world's server and Discord's application, empty: there is no .local/online.txt
             '-DMOTHER_SERVER=""', '-DMOTHER_KEY=""', '-DDISCORD_APP=""',
             # newlib's malloc.h must come after stdlib.h (see include/posix.h); __rdtsc is not included by the host
             '-include', 'stdlib.h', '-include', str(config.PORT / 'include' / 'intrin.h'),
-            f'-I{config.PORT / "include"}', f'-I{paths.host_source / "posix"}', f'-I{paths.host_source}']
+            f'-I{config.PORT / "include"}',
+            # the Vita's <windows.h> stands before Jet2's POSIX one
+            *([f'-I{platform}'] if platform.is_dir() else []),
+            f'-I{paths.host_source / "posix"}', f'-I{paths.host_source}']
+
+
+def platform(paths):
+    """The platform layer's units: its own <windows.h> and nothing forced in."""
+    root = config.PORT / 'platform'
+    return [*target(paths), *COMMON, HOST_ALIGN, '-std=gnu++17', f'-I{root / "include"}', f'-I{root / "src"}']

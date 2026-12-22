@@ -29,8 +29,10 @@ def main():
         print(f'skipped (Jet2 changed the text): {name}: {why}')
 
     game_objects, game_failed = compiler.compile_all(build, paths, 'game')
-    host_objects, host_failed = compiler.compile_all(build, paths, 'host')
-    failed = {'game': game_failed, 'host': host_failed}
+    host_objects, failed = [], {'game': game_failed}
+    for kind in ('host', 'platform', 'port'):   # linked before the game's: the first definition of a name wins
+        objects, failed[kind] = compiler.compile_all(build, paths, kind)
+        host_objects += objects
     report.compile_failures(paths, failed)
     if args.no_link:
         return

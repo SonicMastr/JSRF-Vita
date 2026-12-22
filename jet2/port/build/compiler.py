@@ -24,7 +24,7 @@ def shared_digest(paths):
     """What every unit sees besides its own includes: the forced headers and the XDK's."""
     digest = hashlib.sha256()
     folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy, config.VITA / 'include',
-               paths.jet2 / 'host']
+               paths.jet2 / 'host', config.PORT / 'platform', config.PORT / 'gxm']
     for folder in folders:
         for path in sorted(folder.rglob('*.h')):
             digest.update(path.name.encode())
@@ -58,11 +58,16 @@ def compile_game_unit(paths, source, obj, log, base):
 
 
 def compile_all(build, paths, kind):
-    """kind is 'game' or 'host'. Returns (objects, {relative source name: log path} of the failures)."""
+    """kind is 'game', 'host', 'platform' or 'port'. Returns (objects, {relative source name: log path} of the
+    failures)."""
     if kind == 'game':
         sources, root, base = units.game_units(paths), paths.source, flags.game(paths)
-    else:
+    elif kind == 'host':
         sources, root, base = units.host_units(paths), None, flags.host(paths)
+    elif kind == 'platform':
+        sources, root, base = units.platform_units(), config.PORT / 'platform' / 'src', flags.platform(paths)
+    else:
+        sources, root, base = units.port_units(), config.PORT, flags.host(paths)
     out, logs = paths.objects / kind, paths.logs / kind
     out.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
