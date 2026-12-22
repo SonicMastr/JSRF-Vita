@@ -150,11 +150,16 @@ void run_game(const Options& o, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRa
     std::vector<std::unique_ptr<xdsound::AudioOutput>> audio_outputs;
     if (!::host::set_up_audio(o, audio_outputs, err)) end_process(1, err);
 
+    set_catch_up(o.catch_up_ticks);
+    if (o.catch_up_ticks > 1)
+        log::write(log::Level::Info, "catch-up: at most %u game ticks per shown frame (--catch-up)",
+                   unsigned(o.catch_up_ticks));
     kernel.start_services();
     const uint64_t boot_start_ns = xplat_monotonic_ns();
     if (!kernel.start_entry_thread(game_entry_point(), kGameStackBytes, err)) end_process(1, "entry thread: " + err);
 
     ::host::FrameStats stats([] { return game_ticks(); }, 30);
+    stats.set_tick_counter([] { return game_tick_count(); });
     ::host::RenderLoopHooks hooks;
     hooks.pump_events = [] { return xplat_pump_events() == 1; };
     hooks.poll_exit = [&kernel] { return kernel.wait_for_exit_for(0); };

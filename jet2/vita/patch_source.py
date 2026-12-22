@@ -326,6 +326,15 @@ def replace(path, old, new, count, why):
     path.write_text(text.replace(old, new), encoding='latin-1', newline='\n')
 
 
+# Logic catch-up (jet2/vita/host/catch_up_tick.cpp): asked once per tick at the main loop's RDTSC, after the update and
+# before the draw; the loop's own flag then leaves the tick undrawn and unpresented. (The asm label gives the block's
+# declaration C linkage.)
+EDITS += [
+    ('JSRF/Event/ActMan.cpp', '\t\trdtsc();\n',
+     '\t\trdtsc();\n\t\t{ int jet2_catch_up_tick(int) __asm__("jet2_catch_up_tick"); if (jet2_catch_up_tick(this->m_bSkipDraw)) this->m_bSkipDraw = TRUE; }\n',
+     1, 'logic catch-up'),
+]
+
 def main():
     src = Path(sys.argv[1])
     for name, old, new, count, why in EDITS:

@@ -78,6 +78,13 @@ compile() {
 # ---- Our files (a failure stops the script) and the platform's (a failure is listed and skipped) ----
 
 failed=()
+# An object kept from an earlier run whose source is gone would still be linked: drop it.
+for object in "$out"/obj/host/*.o "$out"/obj/platform/*.o; do
+    [ -e "$object" ] || continue
+    name="$(basename "$object" .o)"
+    [ -e "$repo/jet2/vita/host/$name" ] || [ -e "$repo/jet2/vita/platform/$name" ] ||
+        [ -e "$repo/host_native/vita/$name.cpp" ] || rm -f "$object"
+done
 # Side by side, at most $jobs at once; the checks come after all have finished.
 for source in "$repo"/jet2/vita/host/*.cpp; do
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
@@ -166,7 +173,7 @@ link_status=0
 # The game's objects have 16-bit wchar_t and int-sized enums on purpose; no wide string or enum of theirs crosses into
 # the libraries, so ld's warnings about the mix are off.
 "$bin/arm-vita-eabi-g++" -Wl,-q -Wl,-z,max-page-size=0x10000 -Wl,--no-wchar-size-warning -Wl,--no-enum-size-warning \
-    -Wl,--no-warn-execstack "${xplat_options[@]}" -o "$out/jsrf_source.elf" \
+    -Wl,--no-warn-execstack ${JET2_LINK_OPTIONS:-} "${xplat_options[@]}" -o "$out/jsrf_source.elf" \
     "${platform_objects[@]}" -Wl,--whole-archive "$out/libjet2game.a" -Wl,--no-whole-archive "${scripts[@]}" \
     -Wl,--start-group "${our_libraries[@]}" -Wl,--end-group "${sdk_libraries[@]/#/-l}" \
     -Wl,--whole-archive -lpthread -Wl,--no-whole-archive > "$out/log/link.log" 2>&1 || link_status=$?

@@ -66,6 +66,10 @@ xkrnl::EntryPoint game_entry_point();
 void place_game_thread(const xplat_placement& placement);
 // The monotonic time of the last presented frame, 0 before the first (renderer.cpp).
 uint64_t last_present_ns();
+// Logic catch-up (catch_up_tick.cpp): the most game ticks per shown frame (--catch-up; 1 = off), set before the game
+// starts, and the ticks the game's main loop has run.
+void set_catch_up(uint32_t most_ticks_per_frame);
+uint64_t game_tick_count();
 [[noreturn]] void run_game(const ::host::Options& options, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRange& arena);
 
 }  // namespace jet2::host
