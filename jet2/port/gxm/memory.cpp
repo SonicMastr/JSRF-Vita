@@ -28,7 +28,8 @@ std::vector<BudgetEntry> default_budget() {
         budget.push_back({name, kind, round_to_granule(bytes, kind), why});
     };
     // CDRAM. The GPU prefers it for textures and surfaces (Graphics guide 2.5); 112 MiB is what we can take.
-    add("parameter-buffer", MemoryKind::Libgxm, kParameterBufferBytes, "libgxm's own, in CDRAM (M17 budget.cpp); SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE");
+    add("parameter-buffer", MemoryKind::Libgxm, kParameterBufferBytes,
+        "libgxm's own, in CDRAM (M17 budget.cpp): SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE");
     add("vdm-ring", MemoryKind::Cdram, kVdmRingBytes, "context ring, M17's validated size");
     add("vertex-ring", MemoryKind::Cdram, kVertexRingBytes, "context ring, M17's validated size");
     add("fragment-ring", MemoryKind::Cdram, kFragmentRingBytes, "context ring, M17's validated size");
@@ -40,7 +41,7 @@ std::vector<BudgetEntry> default_budget() {
         add(("display-buffer-" + std::to_string(i)).c_str(), MemoryKind::Cdram, kDisplayBufferBytes, "960x544 A8B8G8R8");
     add("targets", MemoryKind::Cdram, kTargetPoolBytes, "colour and DF32_S8 depth surfaces of the game's targets");
     add("textures", MemoryKind::Cdram, kTextureArenaBytes,
-        "M17's census peak was 20 MB of textures; 48 MiB is what is left of CDRAM");
+        "what the other CDRAM pools leave (the design asked 64 MiB; M17 used 24)");
 
     // Uncached main memory. Vertex and uniform data is written by the CPU every frame (guide 2.5: not in CDRAM, not
     // cached memory). The segments beyond the first are allocated only when needed.
@@ -92,6 +93,35 @@ bool check_budget(const std::vector<BudgetEntry>& budget, BudgetTotals& totals, 
 
 std::string budget_line(const BudgetEntry& entry) {
     return "gxm memory: " + entry.name + " " + memory_kind_name(entry.kind) + " " + std::to_string(entry.bytes);
+}
+
+namespace {
+ArenaSpec arena_spec(const char* name, MemoryKind kind, uint32_t bytes, uint32_t segment, uint32_t segments,
+                     MemoryAccess access, uint32_t granule) {
+    ArenaSpec spec;
+    spec.name = name;
+    spec.primary_kind = kind;
+    spec.primary_bytes = bytes;
+    spec.overflow_kind = MemoryKind::UncachedMain;
+    spec.segment_bytes = segment;
+    spec.max_overflow_segments = segments;
+    spec.access = access;
+    spec.granule = granule;
+    return spec;
+}
+}  // namespace
+
+ArenaSpec texture_arena_spec() {
+    return arena_spec("gxm-textures", MemoryKind::Cdram, kTextureArenaBytes, kTextureOverflowSegmentBytes,
+                      kTextureOverflowSegments, MemoryAccess::Read, 64);
+}
+ArenaSpec geometry_arena_spec() {
+    return arena_spec("gxm-geometry", MemoryKind::UncachedMain, kGeometryArenaBytes, kGeometryOverflowSegmentBytes,
+                      kGeometryOverflowSegments, MemoryAccess::Read, 64);
+}
+ArenaSpec target_arena_spec() {
+    return arena_spec("gxm-targets", MemoryKind::Cdram, kTargetPoolBytes, kTargetOverflowSegmentBytes,
+                      kTargetOverflowSegments, MemoryAccess::ReadWrite, 256);
 }
 
 // ---- ExtentAllocator -----------------------------------------------------------------------------------------------

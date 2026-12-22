@@ -114,6 +114,15 @@ ArenaSpec spec(uint32_t primary, uint32_t segment, uint32_t segments) {
 }
 }  // namespace
 
+TEST_CASE("the pool specs follow the budget: what the GPU writes is mapped read-write") {
+    CHECK(texture_arena_spec().primary_bytes == kTextureArenaBytes);
+    CHECK(texture_arena_spec().access == MemoryAccess::Read);
+    CHECK(geometry_arena_spec().primary_kind == MemoryKind::UncachedMain);
+    CHECK(target_arena_spec().access == MemoryAccess::ReadWrite);
+    CHECK(target_arena_spec().max_overflow_segments == kTargetOverflowSegments);
+    CHECK(target_arena_spec().primary_kind == MemoryKind::Cdram);
+}
+
 TEST_CASE("an arena aligns to its granule, writes to real memory and counts its bytes") {
     FakeMemory memory;
     GpuArena arena(memory, spec(256u << 10, 0, 0));

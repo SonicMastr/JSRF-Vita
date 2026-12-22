@@ -167,6 +167,12 @@ struct ArenaStats {
     uint64_t failures = 0;
 };
 
+// The arenas of the budget: textures and targets in CDRAM, geometry in uncached main memory, each with the budget's
+// overflow segments. Textures and geometry are mapped read-only; targets read-write.
+ArenaSpec texture_arena_spec();
+ArenaSpec geometry_arena_spec();
+ArenaSpec target_arena_spec();
+
 // Sub-allocates one primary block (and, when it is full, overflow segments). Single-threaded. A block the GPU may
 // still read is released with the serial of the last frame that may read it, and is reused after retire() sees that
 // frame done. It never waits: a failed allocate() with waiting_can_help() true means the caller may wait for the GPU,
