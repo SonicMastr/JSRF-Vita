@@ -20,7 +20,9 @@ work="${JET2_ASM_DIFF_BUILD:-$repo/build/jet2-asm-diff}/$unit"
 mkdir -p "$work"
 # -mfpmath=sse and no contraction: a float expression is computed in single precision, one rounded operation at a
 # time, as the assembly's scalar SSE does. The x87 is still used where the original's assembly uses it.
-flags=(-m32 -msse2 -mfpmath=sse -ffp-contract=off -std=gnu++17 -fms-extensions -fdeclspec -mms-bitfields -fshort-wchar
+# -fno-pic and -no-pie: position-independent code gives a naked function that reads a global a prologue that
+# overwrites ECX, the first fastcall argument.
+flags=(-m32 -fno-pic -msse2 -mfpmath=sse -ffp-contract=off -std=gnu++17 -fms-extensions -fdeclspec -mms-bitfields -fshort-wchar
     -O1 -g -w -c -include "$repo/jet2/vita/prelude.h" -I"$decomp/src" -I"$repo/jet2/vita/engine"
     -idirafter "$repo/jet2/vita/include" -idirafter "$xdk_copy")
 objects=()
@@ -32,5 +34,5 @@ for source in "$original" "$@"; do
 done
 clang++ "${flags[@]}" -O2 -DJET2_ENGINE_TEST "$repo/jet2/vita/engine/$unit.cpp" -o "$work/engine.o"
 clang++ "${flags[@]}" -DJET2_ENGINE_TEST -I"$repo/jet2/tests/asm_diff" "$repo/jet2/tests/asm_diff/${unit}_test.cpp" -o "$work/test.o"
-clang++ -m32 "${objects[@]}" "$work/engine.o" "$work/test.o" -o "$work/test" -Wl,--unresolved-symbols=ignore-all -lm
+clang++ -m32 -no-pie "${objects[@]}" "$work/engine.o" "$work/test.o" -o "$work/test" -Wl,--unresolved-symbols=ignore-all -lm
 "$work/test"
