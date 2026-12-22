@@ -94,8 +94,8 @@ bool plan_texture(const gpu::TextureDesc& desc, TexturePlan& out, std::string& e
         err = "render targets are stored by targets.h";
         return false;
     }
-    if (desc.width == 0 || desc.height == 0 || desc.levels == 0 || desc.width > kMaxTextureSize ||
-        desc.height > kMaxTextureSize) {
+    if (desc.width == 0 || desc.height == 0 || (desc.levels == 0 && !desc.generateMips) ||
+        desc.width > kMaxTextureSize || desc.height > kMaxTextureSize) {
         err = "bad texture size " + std::to_string(desc.width) + "x" + std::to_string(desc.height) + " with " +
               std::to_string(desc.levels) + " levels";
         return false;

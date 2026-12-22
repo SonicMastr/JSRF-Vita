@@ -125,6 +125,8 @@ TEST_CASE("generateMips makes the full chain from one supplied level") {
     CHECK(p.levels == 9);
     CHECK(p.supplied_levels == 1);
     CHECK(p.level.size() == 9);
+    d.levels = 0;   // gpu.h: levels is ignored with generateMips
+    CHECK(plan(d).levels == 9);
 }
 
 TEST_CASE("generateMips of a non-power-of-two or a compressed texture keeps one level and says so") {
