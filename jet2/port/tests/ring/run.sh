@@ -23,7 +23,7 @@ if [ -f "$JET2/host/gpu.h" ]; then
     # -isystem: Jet2's headers are not ours to keep warning-free. host/posix gives them <windows.h>.
     includes+=(-isystem "$JET2/host" -isystem "$JET2/host/posix")
     tests+=("$here/test_records.cpp")
-    sources+=("$gxm/texture_data.cpp" "$gxm/encode.cpp" "$gxm/decode.cpp")
+    sources+=("$gxm/texture_data.cpp" "$gxm/encode.cpp" "$gxm/decode.cpp" "$gxm/frame_slots.cpp")
 else
     echo "SKIP record tests: no Jet2 clone at $JET2 (set JET2 to run them)"
 fi

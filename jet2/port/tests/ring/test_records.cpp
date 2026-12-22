@@ -6,6 +6,7 @@
 
 #include "doctest.h"
 #include "fakes.h"
+#include "ring_test_support.h"
 
 using namespace ring_test;
 
@@ -131,7 +132,12 @@ TEST_CASE("records: the slot blocks of a draw are aligned as libgxm reads them")
     CHECK(reinterpret_cast<uintptr_t>(got.pixel_constants_at) % 16 == 0);
     CHECK(reinterpret_cast<uintptr_t>(got.vertices_at) % 16 == 0);
     CHECK(reinterpret_cast<uintptr_t>(got.indices_at) % 4 == 0);
-    CHECK(path.slots.allocations == 1);  // one block a draw
+    // one block a draw, its parts back to back: constants, vertices (4 x 32), indices (6 x 2), each padded to 16
+    const auto* at = static_cast<const uint8_t*>(got.vertex_constants_at);
+    CHECK(got.pixel_constants_at == at + 32);
+    CHECK(got.vertices_at == at + 32 + 528);
+    CHECK(got.indices_at == at + 32 + 528 + 128);
+    CHECK(path.recorder.stats().slot_bytes == 32 + 528 + 128 + 16);
 }
 
 TEST_CASE("records: a draw of kept geometry carries its handle and no vertex data") {
@@ -231,18 +237,22 @@ TEST_CASE("records: a draw with nothing to draw leaves no record") {
     CHECK(path.recorder.stats().draws == 0);
 }
 
-TEST_CASE("records: constants that did not change are not copied again, within a frame") {
+TEST_CASE("records: constants of an unchanged generation are not copied again, within a frame") {
     Path path;
     SampleDraw sample;
-    path.recorder.submit(sample.draw);
-    path.recorder.submit(sample.draw);
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 7;
+    info.pixel_generation = 3;
+    path.recorder.submit(sample.draw, info);
+    path.recorder.submit(sample.draw, info);
     sample.constants_p[100] ^= 1;
-    path.recorder.submit(sample.draw);
-    sample.draw.vertexConstantBytes -= 16;  // the same bytes, fewer of them: another block
-    path.recorder.submit(sample.draw);
+    info.pixel_generation = 4;
+    path.recorder.submit(sample.draw, info);
+    sample.draw.vertexConstantBytes -= 16;  // the same generation, fewer bytes: another block
+    path.recorder.submit(sample.draw, info);
     path.recorder.present();
     path.play();
-    path.recorder.submit(sample.draw);
+    path.recorder.submit(sample.draw, info);
     path.play();
     REQUIRE(path.sink.draws.size() == 5);
     const auto& d = path.sink.draws;
@@ -253,40 +263,96 @@ TEST_CASE("records: constants that did not change are not copied again, within a
     CHECK(d[2].pixel_constants == sample.constants_p);
     CHECK(d[3].vertex_constants_at != d[2].vertex_constants_at);
     CHECK(d[3].vertex_constants.size() == sample.draw.vertexConstantBytes);
+    CHECK(d[3].pixel_constants_at == d[2].pixel_constants_at);
     // the next frame is another slot
     CHECK(d[4].vertex_constants_at != d[3].vertex_constants_at);
     CHECK(d[4].pixel_constants_at != d[3].pixel_constants_at);
     CHECK(d[4].vertex_constants == d[3].vertex_constants);
 }
 
-TEST_CASE("records: a change in any byte of the constants is noticed") {
-    // Sizes around the compare's 32-byte steps, from an odd address as well as a word's.
-    for (const uint32_t bytes : {4u, 16u, 31u, 32u, 33u, 68u, 96u}) {
-        for (const uint32_t offset : {0u, 1u}) {
-            CAPTURE(bytes);
-            CAPTURE(offset);
-            Path path;
-            SampleDraw sample;
-            std::vector<uint8_t> block = pattern(bytes + offset, 3);
-            sample.draw.pixelConstants = block.data() + offset;
-            sample.draw.pixelConstantBytes = bytes;
-            path.recorder.submit(sample.draw);
-            for (uint32_t at = 0; at < bytes; at++) {
-                block[offset + at] ^= 0x80;
-                path.recorder.submit(sample.draw);
-            }
-            path.recorder.submit(sample.draw);  // unchanged: reused
-            path.play();
-            const auto& d = path.sink.draws;
-            REQUIRE(d.size() == bytes + 2);
-            uint32_t reused = 0;
-            for (size_t n = 1; n <= bytes; n++)
-                if (d[n].pixel_constants_at == d[n - 1].pixel_constants_at) reused++;
-            CHECK(reused == 0);
-            CHECK(d.back().pixel_constants_at == d[bytes].pixel_constants_at);
-            CHECK(d.back().pixel_constants == bytes_of(block.data() + offset, bytes));
-        }
-    }
+TEST_CASE("records: an unchanged generation means no constant byte is read") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    info.pixel_generation = 1;
+    path.recorder.submit(sample.draw, info);
+    const uint64_t first = path.recorder.stats().slot_bytes;
+    // the caller's memory changes while the generation does not: a copy or a compare would show it
+    sample.draw.vertexConstants = reinterpret_cast<const void*>(uintptr_t{1});
+    sample.draw.pixelConstants = reinterpret_cast<const void*>(uintptr_t{1});
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    const auto& d = path.sink.draws;
+    CHECK(d.at(1).vertex_constants_at == d[0].vertex_constants_at);
+    CHECK(d[1].pixel_constants_at == d[0].pixel_constants_at);
+    // the second draw brought only its vertices and indices
+    CHECK(path.recorder.stats().slot_bytes - first == 128 + 16);
+}
+
+TEST_CASE("records: without a generation every draw copies its constants") {
+    Path path;
+    SampleDraw sample;
+    path.recorder.submit(sample.draw);
+    path.recorder.submit(sample.draw);
+    path.play();
+    const auto& d = path.sink.draws;
+    CHECK(d.at(1).vertex_constants_at != d[0].vertex_constants_at);
+    CHECK(d[1].pixel_constants_at != d[0].pixel_constants_at);
+    CHECK(d[1].pixel_constants == sample.constants_p);
+}
+
+TEST_CASE("records: the uniform buffers are at least as large as the programs read, zero past the game's bytes") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 5;
+    info.pixel_generation = 5;
+    info.vertex_buffer_bytes = 385;
+    info.pixel_buffer_bytes = 100;  // less than the game sends
+    path.recorder.submit(sample.draw, info);
+    info.vertex_buffer_bytes = 100;  // smaller than before: the block already there serves
+    path.recorder.submit(sample.draw, info);
+    info.vertex_buffer_bytes = 500;  // larger: a new block
+    path.recorder.submit(sample.draw, info);
+    sample.draw.vertexConstants = nullptr;  // nothing from the game at all
+    sample.draw.vertexConstantBytes = 0;
+    info.vertex_generation = 0;
+    info.vertex_buffer_bytes = 64;
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    const auto& d = path.sink.draws;
+    REQUIRE(d.size() == 4);
+    std::vector<uint8_t> expected = sample.constants_v;
+    expected.resize(385, 0);
+    CHECK(d[0].vertex_constants == expected);
+    CHECK(d[0].pixel_constants == sample.constants_p);
+    CHECK(d[1].vertex_constants_at == d[0].vertex_constants_at);
+    CHECK(d[2].vertex_constants_at != d[1].vertex_constants_at);
+    expected.resize(500, 0);
+    CHECK(d[2].vertex_constants == expected);
+    CHECK(d[3].vertex_constants == std::vector<uint8_t>(64, 0));
+}
+
+TEST_CASE("records: the device's textures, samplers and blur choice replace the draw's") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    gpu::Sampler sampler{};
+    sampler.minLinear = 1;
+    info.textures[0] = nullptr;
+    info.samplers[0] = nullptr;
+    info.textures[1] = &g_textures[7];
+    info.samplers[1] = &sampler;
+    info.without_blur = true;
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    const CapturedDraw& got = path.sink.draws.at(0);
+    CHECK(got.textures[0] == nullptr);
+    CHECK(got.textures[1] == &g_textures[7]);
+    CHECK(same_bytes(got.samplers[1], sampler));
+    CHECK(got.textures[2] == sample.draw.textures[2]);
+    CHECK(got.without_blur);
 }
 
 TEST_CASE("records: a draw that finds the frame's slot full is dropped and counted") {
@@ -311,7 +377,7 @@ TEST_CASE("records: a draw that finds the frame's slot full is dropped and count
     CHECK(path.recorder.stats().draws == 2);
 }
 
-TEST_CASE("records: the slot of a frame is begun once, before its first allocation") {
+TEST_CASE("records: a frame takes a slot at its first allocation, and none when it draws nothing") {
     Path path;
     SampleDraw sample;
     path.recorder.submit(sample.draw);
@@ -322,7 +388,89 @@ TEST_CASE("records: the slot of a frame is begun once, before its first allocati
     path.play();
     path.recorder.submit(sample.draw);  // frame 2
     path.play();
-    CHECK(path.slots.begun == std::vector<uint32_t>{0, 2});
+    const auto& d = path.sink.draws;
+    REQUIRE(d.size() == 3);
+    CHECK(path.slot_memory.slot_of(d[0].vertex_constants_at) == 0);
+    CHECK(path.slot_memory.slot_of(d[1].vertex_constants_at) == 0);
+    CHECK(path.slot_memory.slot_of(d[2].vertex_constants_at) == 1);
+}
+
+TEST_CASE("records: a frame that fills its slot continues in the next one, losing no draw") {
+    Path path(1u << 16, 4096);
+    SampleDraw sample;
+    std::vector<std::vector<uint8_t>> sent;
+    for (uint32_t i = 0; i < 9; i++) {  // about 900 bytes a draw: three slots' worth
+        sample.constants_v[0] = static_cast<uint8_t>(i);
+        sent.push_back(sample.constants_v);
+        REQUIRE(path.recorder.submit(sample.draw));
+    }
+    path.play();
+    const auto& d = path.sink.draws;
+    REQUIRE(d.size() == 9);
+    for (uint32_t i = 0; i < 9; i++) CHECK(d[i].vertex_constants == sent[i]);
+    CHECK(path.slot_memory.slot_of(d[0].vertex_constants_at) == 0);
+    CHECK(path.slot_memory.slot_of(d[8].vertex_constants_at) == 2);
+    CHECK(path.recorder.stats().slot_overflows == 2);
+    CHECK(path.recorder.stats().dropped_draws == 0);
+}
+
+TEST_CASE("records: the game thread waits for the GPU before it writes a slot again") {
+    Path path;
+    path.sink.complete_on_present = false;
+    std::thread consumer([&] { path.player.run(); });
+    SampleDraw sample;
+    for (uint32_t frame = 0; frame < 3; frame++) {  // frames 0 to 2 take the three slots
+        REQUIRE(path.recorder.submit(sample.draw));
+        path.recorder.present();
+    }
+    std::atomic<bool> returned{false};
+    std::thread producer([&] {
+        path.recorder.submit(sample.draw);  // frame 3 needs frame 0's slot
+        returned = true;
+    });
+    settle();
+    CHECK_FALSE(returned.load());
+    path.progress.complete(0);
+    CHECK(eventually([&] { return returned.load(); }));
+    producer.join();
+    CHECK(path.recorder.stats().gpu_waits == 1);
+    path.recorder.shutdown();
+    consumer.join();
+    REQUIRE(path.sink.draws.size() == 4);
+    CHECK(path.sink.draws[3].vertex_constants_at == path.sink.draws[0].vertex_constants_at);
+}
+
+TEST_CASE("records: an overflowing frame waits for the frame that holds the next slot") {
+    Path path(1u << 16, 4096);
+    path.sink.complete_on_present = false;
+    std::thread consumer([&] { path.player.run(); });
+    SampleDraw sample;
+    path.recorder.submit(sample.draw);  // frame 0: slot 0
+    path.recorder.present();
+    std::atomic<uint32_t> done{0};
+    std::thread producer([&] {
+        for (uint32_t i = 0; i < 9; i++) {  // frame 1: slots 1 and 2, then slot 0, which frame 0 holds
+            if (path.recorder.submit(sample.draw)) done++;
+        }
+    });
+    settle();
+    CHECK(done.load() < 9);
+    path.progress.complete(0);
+    producer.join();
+    CHECK(done.load() == 9);
+    path.recorder.shutdown();
+    consumer.join();
+    CHECK(path.sink.draws.size() == 10);
+    CHECK(path.recorder.stats().dropped_draws == 0);
+}
+
+TEST_CASE("records: a release is safe to carry out once the frame that release_frame() names is done") {
+    Path path;
+    CHECK(path.recorder.release_frame() == 0);
+    path.recorder.end_frame(&g_textures[6], 8, 8);
+    CHECK(path.recorder.release_frame() == 1);  // recorded after frame 0's last scene: frame 1's end follows it
+    path.recorder.present();
+    CHECK(path.recorder.release_frame() == 1);
 }
 
 TEST_CASE("records: clears keep 'all' apart from rectangles, and a long list is split") {
@@ -606,6 +754,7 @@ TEST_CASE("records: two threads, hundreds of thousands of draws in order and who
         constants[0] = n / 5;  // the same for five draws
         d.vertexConstants = constants;
         d.vertexConstantBytes = sizeof constants;
+        jet2::gxm::DrawInfo info;
         const uint32_t count = 1 + n % 30;
         vertices[0] = n;
         d.vertices = reinterpret_cast<const float*>(vertices.data());
@@ -614,7 +763,9 @@ TEST_CASE("records: two threads, hundreds of thousands of draws in order and who
         const uint32_t indices[3] = {0, 0, n % count};
         d.indices = indices;
         d.indexCount = 3;
-        REQUIRE(path.recorder.submit(d));
+        info = jet2::gxm::DrawInfo(d);
+        info.vertex_generation = n / 5 + 1;
+        REQUIRE(path.recorder.submit(d, info));
         if (n % kDrawsAFrame == kDrawsAFrame - 1) {
             path.recorder.end_frame(&g_textures[0], 960, 544);
             path.recorder.present();
