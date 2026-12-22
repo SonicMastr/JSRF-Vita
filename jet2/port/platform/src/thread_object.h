@@ -8,7 +8,7 @@
 
 #include "kernel.h"
 #include "os.h"
-#include "placement.h"
+#include <jet2_platform.h>
 
 namespace jet2 {
 

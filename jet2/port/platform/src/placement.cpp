@@ -1,0 +1,67 @@
+// The placement table (survey section 2.3; renderer design section 5). Scheduler rules from the System Internals
+// Guide, "Thread management": fixed priorities 64-191 (lower is higher), no time slicing, priorities 64-127 are
+// per-core queues (pin to exactly one core), 128-191 one common queue.
+#include <jet2_platform.h>
+
+#include <algorithm>
+
+#include "os.h"
+
+namespace jet2 {
+namespace {
+
+// SCE_KERNEL_CPU_MASK_USER_0..2 and _SYSTEM (psp2/kernel/cpu.h); the system core needs CapUnlocker.
+constexpr unsigned kCpu0 = 0x00010000;
+constexpr unsigned kCpu1 = 0x00020000;
+constexpr unsigned kCpu2 = 0x00040000;
+constexpr unsigned kCpu3 = 0x00080000;
+constexpr unsigned kAnyUserCpu = kCpu0 | kCpu1 | kCpu2;
+
+constexpr size_t kKiB = 1024;
+
+// Priorities are those at Win32 priority 0; ADX's own values (lock 15, safe 2, vsync 1, idle -15) then give
+// vsync 80 and 81, idle 100, safe 101.
+constexpr Placement kRoles[] = {
+    /* Game         */ {"game", kCpu0, 96, 512 * kKiB, true},
+    /* Render       */ {"render", kCpu1, 96, 256 * kKiB, true},
+    /* DisplayQueue */ {"display queue", kCpu2, 64, 64 * kKiB, true},
+    /* Mixer        */ {"mixer", kCpu3, 72, 128 * kKiB, true},
+    /* VBlank       */ {"vblank", kCpu3, 76, 256 * kKiB, true},
+    /* AdxVsync0    */ {"adx vsync", kCpu2, 81, 256 * kKiB, false},
+    /* AdxVsync1    */ {"adx vsync 2", kCpu2, 82, 256 * kKiB, false},
+    /* AdxSafe      */ {"adx safe", kCpu2, 103, 64 * kKiB, false},
+    /* AdxIdle      */ {"adx idle", kCpu2, 85, 256 * kKiB, false},
+    /* Watchdog     */ {"watchdog", kCpu2, 90, 128 * kKiB, true},
+    /* FileStream   */ {"file stream", kCpu2, 112, 128 * kKiB, false},
+    /* IoWorker     */ {"file io", kCpu2, 112, 64 * kKiB, true},
+    /* Worker       */ {"worker", kCpu2, 140, 256 * kKiB, false},
+    /* Graffiti     */ {"graffiti", kAnyUserCpu, 180, 256 * kKiB, false},
+    /* LogWriter    */ {"log writer", kAnyUserCpu, 185, 64 * kKiB, true},
+    /* Unknown      */ {"thread", kAnyUserCpu, 160, 256 * kKiB, false},
+};
+static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
+
+}  // namespace
+
+Placement placement_for(Role role, bool cpu3) {
+    Placement placement = kRoles[(size_t)role];
+    // Without CapUnlocker the fourth core's threads share core 2, keeping their priorities, so mixer and vblank still
+    // preempt audio decoding and file work there.
+    if (!cpu3 && placement.cpu_mask == kCpu3) placement.cpu_mask = kCpu2;
+    return placement;
+}
+
+int vita_priority(const Placement& placement, int windows_priority) {
+    if (placement.fixed_priority) return placement.priority;
+    const bool individual = placement.priority < 128;
+    const int low = individual ? 64 : 128;
+    const int high = individual ? 127 : 191;
+    return std::clamp(placement.priority - windows_priority, low, high);
+}
+
+bool cpu3_usable() {
+    static const bool usable = os::cpu_usable(3);
+    return usable;
+}
+
+}  // namespace jet2
