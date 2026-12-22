@@ -8,6 +8,7 @@
 
 #include "paths.h"
 #include "text.h"
+#include "trace.h"
 
 namespace {
 
@@ -55,7 +56,9 @@ std::string HostRealExecutable() { return program_path(); }
 
 FILE* _wfopen(const wchar_t* path, const wchar_t* mode) {
     const std::string how = jet2::to_utf8(mode);
-    FILE* file = fopen(HostNativePath(path).c_str(), how.c_str());
+    const std::string native = HostNativePath(path);
+    FILE* file = fopen(native.c_str(), how.c_str());
+    if (!file) jet2::trace_failed_open(native.c_str(), "fopen");
     if (file && how.find_first_of("wa+") != std::string::npos) jet2::forget_listings();
     return file;
 }

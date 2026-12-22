@@ -91,6 +91,12 @@ void register_thread_routine(const void* routine, Role role);
 void register_game_threads();
 // The role of the next thread the calling thread creates (for routines that cannot be named).
 void set_next_thread_role(Role role);
+// For a run that stops presenting: the calling code's stack is the main thread's (near_top: the address of a local of
+// main, bytes its size), and trace_report writes the last calls that thread made into the layer.
+void trace_main_stack(const void* near_top, size_t bytes);
+void trace_report(void (*put)(const char* line));
+// The same call log, for the port's own waits (the renderer's).
+void trace_call(const char* name, const void* caller);
 // Places the calling thread (the main thread: Role::Game).
 void place_current_thread(Role role);
 // The role of a thread by its handle (Role::Unknown for a handle that names none).

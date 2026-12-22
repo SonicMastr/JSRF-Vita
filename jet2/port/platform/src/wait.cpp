@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "trace.h"
+
 namespace jet2 {
 
 struct WaitNode {
@@ -151,7 +153,19 @@ DWORD wait_for(Object* const* objects, unsigned count, bool all, DWORD milliseco
 
 namespace {
 
-DWORD wait_handles(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable) {
+DWORD wait_now(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable);
+
+// wait_now, with the call remembered and a slow one logged (trace.h).
+DWORD wait_handles(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable, const void* caller) {
+    const char* name = count == 1 ? "WaitForSingleObject" : "WaitForMultipleObjects";
+    trace_call(name, caller);
+    const uint64_t began = os::monotonic_us();
+    const DWORD result = wait_now(count, handles, all, milliseconds, alertable);
+    trace_wait(name, caller, began, milliseconds, result);
+    return result;
+}
+
+DWORD wait_now(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable) {
     if (count == 0 || count > MAXIMUM_WAIT_OBJECTS || !handles) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
@@ -182,22 +196,23 @@ DWORD wait_handles(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseco
 extern "C" {
 
 DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
-    return jet2::wait_handles(1, &handle, FALSE, milliseconds, FALSE);
+    return jet2::wait_handles(1, &handle, FALSE, milliseconds, FALSE, __builtin_return_address(0));
 }
 
 DWORD WaitForSingleObjectEx(HANDLE handle, DWORD milliseconds, BOOL alertable) {
-    return jet2::wait_handles(1, &handle, FALSE, milliseconds, alertable);
+    return jet2::wait_handles(1, &handle, FALSE, milliseconds, alertable, __builtin_return_address(0));
 }
 
 DWORD WaitForMultipleObjects(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds) {
-    return jet2::wait_handles(count, handles, all, milliseconds, FALSE);
+    return jet2::wait_handles(count, handles, all, milliseconds, FALSE, __builtin_return_address(0));
 }
 
 DWORD WaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL all, DWORD milliseconds, BOOL alertable) {
-    return jet2::wait_handles(count, handles, all, milliseconds, alertable);
+    return jet2::wait_handles(count, handles, all, milliseconds, alertable, __builtin_return_address(0));
 }
 
 DWORD SleepEx(DWORD milliseconds, BOOL alertable) {
+    jet2::trace_call("Sleep", __builtin_return_address(0));
     if (milliseconds == 0 && !alertable) {
         jet2::safe_point();
         jet2::os::sleep_us(0);
@@ -212,6 +227,7 @@ DWORD SleepEx(DWORD milliseconds, BOOL alertable) {
 void Sleep(DWORD milliseconds) { SleepEx(milliseconds, FALSE); }
 
 BOOL SwitchToThread(void) {
+    jet2::trace_call("SwitchToThread", __builtin_return_address(0));
     jet2::safe_point();
     jet2::os::sleep_us(0);
     return TRUE;

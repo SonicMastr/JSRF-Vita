@@ -104,6 +104,32 @@ HOST_EDITS = [
      '\tva_end(args);\n'
      '#endif\n'
      '\tExitProcess(1);\n', 1, "a fatal error's reason is in platform.log too"),
+    # --- 32-bit: a size the game passes in one register was declared 64 bits wide ---
+    ('xapi_names.cpp', 'void * __stdcall GlobalAlloc(unsigned flags, unsigned long long bytes)',
+     'void * __stdcall GlobalAlloc(unsigned flags, size_t bytes)', 1, 'SIZE_T is 32 bits here'),
+    ('xapi_names.cpp', 'void * __stdcall RtlAllocateHeap(void * heap, unsigned flags, unsigned long long bytes)',
+     'void * __stdcall RtlAllocateHeap(void * heap, unsigned flags, size_t bytes)', 1, 'SIZE_T is 32 bits here'),
+    # --- what the log says of the machine, and of a thread that stopped presenting ---
+    ('log.cpp', '\tsnprintf(text + at, sizeof text - at, "%s, %ld threads; memory %.1f GB\\n", cpu, '
+                'sysconf(_SC_NPROCESSORS_ONLN), memory / 1073741824.0);\n',
+     '#ifdef __vita__\n'
+     '\tSYSTEM_INFO processors;\n'
+     '\tGetSystemInfo(&processors);\n'
+     '\tMEMORYSTATUS ram;\n'
+     '\tGlobalMemoryStatus(&ram);\n'
+     '\tsnprintf(text + at, sizeof text - at, "%s, %lu cores; memory %u MB, %u MB free\\n", "Cortex-A9",\n'
+     '\t         processors.dwNumberOfProcessors, (unsigned)(ram.dwTotalPhys >> 20), (unsigned)(ram.dwAvailPhys >> 20));\n'
+     '#else\n'
+     '\tsnprintf(text + at, sizeof text - at, "%s, %ld threads; memory %.1f GB\\n", cpu, '
+     'sysconf(_SC_NPROCESSORS_ONLN), memory / 1073741824.0);\n'
+     '#endif\n', 1, "newlib's sysconf knows neither"),
+    ('log.cpp', 'void HostDumpThread(void *) { HostLog("  (a thread\'s frames are not read from outside on this system)"); }\n',
+     '#ifdef __vita__\n'
+     'void jet2_report_main_thread();   // jet2/port/host/platform_main.cpp\n'
+     'void HostDumpThread(void *) { jet2_report_main_thread(); }\n'
+     '#else\n'
+     'void HostDumpThread(void *) { HostLog("  (a thread\'s frames are not read from outside on this system)"); }\n'
+     '#endif\n', 1, "the watchdog's report"),
     # --- the window ---
     ('sdlwindow.cpp', '#else\n\tconst SDL_WindowFlags api = SDL_WINDOW_VULKAN;\n#endif\n',
      '#elif defined(__vita__)\n'

@@ -19,6 +19,11 @@ WIDE_FUNCTIONS = ['wcslen', 'wcscpy', 'wcsncpy', 'wcscat', 'wcscmp', 'wcsncmp', 
                   '_wcsicmp', 'swprintf', 'vswprintf', '_snwprintf', 'wcstol', 'wcstoul']
 
 
+# The game's calls that go to an adapter of the port's (host/abi.cpp): the two sides lay their arguments out
+# differently. build/abi_check.py finds them.
+ABI_ADAPTERS = ['SetFilePointerEx']
+
+
 def run(command):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, errors='replace')
 
@@ -35,6 +40,7 @@ def prepare_game_objects(paths, objects):
     out = paths.link / 'game'
     out.mkdir(exist_ok=True)
     redefine = [f'--redefine-sym={name}=jet2_{name}' for name in WIDE_FUNCTIONS]
+    redefine += [f'--redefine-sym={name}=jet2_game_{name}' for name in ABI_ADAPTERS]
     # the game's constructors are run by host/platform_main.cpp, after the paths are set up
     redefine.append('--rename-section=.init_array=jet2_ctors')
     copies = []
@@ -172,6 +178,7 @@ def eboot(paths, elf):
     out.unlink(missing_ok=True)
     check([paths.sdk / 'bin' / 'vita-elf-create', elf, velf])
     check([paths.sdk / 'bin' / 'vita-make-fself', '-c', velf, out])
+    shutil.copy2(elf, paths.out / 'jet2.elf')   # beside the eboot, unstripped: addresses in a run's log are looked up in it
     return out
 
 

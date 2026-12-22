@@ -2,6 +2,7 @@
 // Vita's kernel has no call to stop a running thread from outside.
 #include "threads.h"
 
+#include <jet2_platform.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -96,6 +97,9 @@ HANDLE create(Role role, SIZE_T stack, LPTHREAD_START_ROUTINE routine, void* par
         live_threads().push_back(thread);
         if (--thread->suspend_count == 0) os::signal_post(thread->park);
     }
+    log_line("thread %u: %s, routine %p, cpu mask 0x%x, priority %d, stack %u%s", (unsigned)os_id, placement.name,
+             (const void*)routine, placement.cpu_mask, spec.priority,
+             (unsigned)std::max<size_t>(stack, placement.stack_bytes), (flags & CREATE_SUSPENDED) ? ", suspended" : "");
     if (id) *id = os_id;
     return open_handle(thread);
 }

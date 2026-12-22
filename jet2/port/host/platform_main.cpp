@@ -49,6 +49,9 @@ extern void (* __stop_jet2_ctors[])() __attribute__((weak));
 
 int game_main();   // the game's main (include/posix.h renames it)
 
+// Addresses in the log are this run's: the ELF (jet2.elf beside eboot.bin) is linked at 0x81000000.
+extern "C" char __executable_start[];
+
 // host/log.cpp's lines (edits.py): every one to the debug console, which psp2run shows (newlib's stdout goes nowhere),
 // and to platform.log while Jet2's own log is not open.
 void jet2_host_line(const char * line, bool logged) {
@@ -147,12 +150,30 @@ void LogFolders(const jet2::Config & folders) {
 	jet2::log_line("jet2 port: base %s, data %s, userdata %s, cache %s, log %s, current folder %s", folders.base.c_str(),
 	               HostNativePath(L"D:").c_str(), HostNativePath(L"U:").c_str(), HostNativePath(L"Z:").c_str(),
 	               log ? log : "?", current);
+	jet2::log_line("image base %p (jet2.elf is linked at 0x81000000)", static_cast<void *>(__executable_start));
 	jet2::log_flush();
 }
 
+SceUID g_mainThread;
+
 }  // namespace
 
+// The watchdog's report of a run that stopped presenting (host/log.cpp's HostDumpThread, edits.py): what the system
+// says of the main thread, and its last calls into the platform layer.
+void jet2_report_main_thread() {
+	SceKernelThreadInfo info{};
+	info.size = sizeof info;
+	if (sceKernelGetThreadInfo(g_mainThread, &info) >= 0)
+		HostLog("  main thread: status %d, wait type %d, ran %llu us in all", (int)info.status, (int)info.waitType,
+		        (unsigned long long)info.runClocks);
+	HostLog("  image base %p (the ELF is linked at 0x81000000)", static_cast<void *>(__executable_start));
+	jet2::trace_report([](const char * line) { HostLog("%s", line); });
+}
+
 int main(int argc, char ** argv) {
+	char top = 0;   // near the top of this thread's stack, which the platform tells it apart by
+	jet2::trace_main_stack(&top, sceUserMainThreadStackSize);
+	g_mainThread = sceKernelGetThreadId();
 	const Options options = ReadOptions(argc, argv);
 	SetUp(options.folders);
 	LogFolders(options.folders);

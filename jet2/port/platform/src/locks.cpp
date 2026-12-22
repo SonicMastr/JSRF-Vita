@@ -4,6 +4,7 @@
 
 #include "parking.h"
 #include "thread_object.h"
+#include "trace.h"
 
 namespace {
 
@@ -132,6 +133,8 @@ void EnterCriticalSection(CRITICAL_SECTION* section) {
         ++section->RecursionCount;
         return;
     }
+    if (TryEnterCriticalSection(section)) return;
+    jet2::trace_call("EnterCriticalSection (held by another)", __builtin_return_address(0));
     lock_word(&section->LockCount);
     set_owner(section, self);
     section->RecursionCount = 1;

@@ -5,6 +5,7 @@
 #include "overlapped.h"
 #include "paths.h"
 #include "text.h"
+#include "trace.h"
 
 namespace jet2 {
 
@@ -129,6 +130,7 @@ HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES
         return INVALID_HANDLE_VALUE;
     }
     if (!exists && !creates) {
+        jet2::trace_failed_open(path.c_str(), "not there");
         SetLastError(not_found(path));
         return INVALID_HANDLE_VALUE;
     }
@@ -142,6 +144,7 @@ HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES
     os::FileError error = os::FileError::Other;
     const int descriptor = os::file_open(path.c_str(), open, &error);
     if (descriptor < 0) {
+        jet2::trace_failed_open(path.c_str(), "the system refused");
         SetLastError(error == os::FileError::NotFound ? not_found(path) : jet2::win32_error(error));
         return INVALID_HANDLE_VALUE;
     }
@@ -153,6 +156,7 @@ HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES
 }
 
 BOOL KernelReadFile(HANDLE handle, void* out, DWORD bytes, DWORD* read, OVERLAPPED* overlapped) {
+    jet2::trace_call("ReadFile", __builtin_return_address(0));
     jet2::Ref<File> file = file_of(handle);
     if (!file) return FALSE;
     if (overlapped && file->overlapped) return jet2::read_later(*file, out, bytes, read, overlapped);
