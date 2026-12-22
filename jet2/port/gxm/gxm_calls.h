@@ -168,9 +168,6 @@ inline bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& 
     std::string err;
     return jet2gxm::init_target_texture(*out, layout, memory, err);
 }
-inline bool texture_init_white_cube(TextureWords* out, const void* data, uint32_t side) {
-    return sceGxmTextureInitCube(out, data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ARGB, side, side, 1) >= 0;
-}
 inline void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip) {
     (void)sceGxmTextureSetMinFilter(t, SceGxmTextureFilter(min));
     (void)sceGxmTextureSetMagFilter(t, SceGxmTextureFilter(mag));
@@ -241,7 +238,6 @@ int display_queue_add(SyncObject* old_buffer, SyncObject* new_buffer, const Disp
 
 bool texture_init(TextureWords* out, const jet2gxm::TexturePlan& plan, const void* data);
 bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& layout, const uint8_t* memory);
-bool texture_init_white_cube(TextureWords* out, const void* data, uint32_t side);
 void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip);
 void texture_set_address(TextureWords* t, uint32_t u, uint32_t v);
 void texture_set_lod_bias(TextureWords* t, uint32_t bias);

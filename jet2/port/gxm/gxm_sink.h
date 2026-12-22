@@ -28,6 +28,9 @@ struct SinkConfig {
     volatile uint32_t* notification_words = nullptr;
     Resources::Log log = nullptr;
     void* log_context = nullptr;
+    // Microseconds this thread has slept on the ring since it started (the render thread's wake signal); null: none.
+    uint64_t (*idle_us)(void* context) = nullptr;
+    void* idle_context = nullptr;
 };
 
 struct SinkServices {
@@ -54,9 +57,10 @@ enum class Skip : uint8_t {
 };
 const char* skip_name(Skip skip);
 
-// CPU time of this thread in one frame, in microseconds. Decoding is the rest of the thread's busy time, which
-// render_thread_vita.cpp measures. state_us and draw_us are estimates from every kTimedDraw-th draw: reading the clock
-// four times a draw would be a measurable part of what it measures.
+// CPU time of this thread in one frame (from one Present to the next), in microseconds. Decoding is what is left of the
+// frame after the sink's own times and the time the ring was empty: the Player's work, not measured a record at a time.
+// state_us and draw_us are estimates from every kTimedDraw-th draw: reading the clock four times a draw would be a
+// measurable part of what it measures.
 struct FrameStats {
     uint32_t draws = 0, scenes = 0;
     uint64_t state_us = 0;    // from a draw's records to its sceGxmDraw
@@ -64,7 +68,11 @@ struct FrameStats {
     uint64_t scene_us = 0;    // beginning and ending scenes, clears, copies, the picture
     uint64_t wait_us = 0;     // waiting for the GPU or the display queue
     uint64_t upload_us = 0;   // converting and copying textures and geometry
+    uint64_t decode_us = 0;   // the ring records and anything else
+    uint64_t idle_us = 0;     // asleep, the ring empty
+    uint64_t wall_us = 0;     // the whole frame
     uint64_t total_us() const { return state_us + draw_us + scene_us + wait_us + upload_us; }
+    void add(const FrameStats& other);
 };
 
 struct SinkStats {
@@ -131,6 +139,7 @@ private:
     void quad_clear(const QuadRect& rect, const ClearValues& values);
 
     // Frames.
+    void close_frame();
     void publish_completed();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
@@ -163,6 +172,8 @@ private:
     FrameStats current_frame_, last_frame_;
     // The frame's draw records and the timed ones among them.
     uint32_t draw_records_ = 0, timed_records_ = 0;
+    uint64_t frame_start_us_ = 0, idle_at_start_ = 0;
+    FrameStats window_;   // summed since the last log line
 };
 
 }  // namespace jet2::gxm

@@ -198,11 +198,6 @@ bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& layout,
         fake_gxm::where(memory).c_str());
     return true;
 }
-bool texture_init_white_cube(TextureWords* out, const void* data, uint32_t side) {
-    *out = {{++state().next_texture, 0, 0, 0}};
-    add("texture_init_cube t%u %u %s", out->words[0], side, fake_gxm::where(data).c_str());
-    return true;
-}
 void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip) {
     t->words[1] = min | mag << 4 | mip << 8;
 }

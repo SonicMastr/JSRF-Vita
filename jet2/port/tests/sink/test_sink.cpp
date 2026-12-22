@@ -409,6 +409,19 @@ TEST_CASE("the frame's scene and draw counts are kept") {
     CHECK(rig.sink->last_frame().scenes == 2);   // the game's and the display's
 }
 
+TEST_CASE("a frame's time is split with nothing left over, and sleeping on the ring is not work") {
+    Rig rig;
+    gpu::Texture back{1};
+    rig.create_target(back, 640, 480);
+    rig.end_frame(back, 640, 480);
+    rig.idle_us = 3;
+    rig.end_frame(back, 640, 480);
+    const FrameStats& frame = rig.sink->last_frame();
+    CHECK(frame.idle_us == 3);
+    CHECK(frame.scene_us > 0);
+    CHECK(frame.decode_us + frame.idle_us + frame.total_us() == frame.wall_us);
+}
+
 TEST_CASE("Shutdown ends the scene and waits for the GPU") {
     Rig rig;
     MainTargets main(rig);

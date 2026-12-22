@@ -160,6 +160,8 @@ struct Rig {
             config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i]};
         }
         config.notification_words = words;
+        config.idle_us = [](void* context) { return *static_cast<uint64_t*>(context); };
+        config.idle_context = &idle_us;
         sink = std::make_unique<GxmSink>(
             config, SinkServices{memory, staging, bank, *cache, shaders, completed_serial});
         std::string err;
@@ -287,6 +289,7 @@ struct Rig {
     } misses;
     LookupLog log{&misses};
     std::atomic<uint32_t> completed_serial{0xFFFFFFFF};
+    uint64_t idle_us = 0;
     volatile uint32_t words[GxmSink::kNotificationWords] = {};
     RenderTargets render_targets{};
     ColourSurface display_surfaces[3]{};

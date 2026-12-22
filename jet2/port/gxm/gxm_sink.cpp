@@ -40,6 +40,19 @@ const char* skip_name(Skip skip) {
     return kNames[static_cast<int>(skip)];
 }
 
+void FrameStats::add(const FrameStats& other) {
+    draws += other.draws;
+    scenes += other.scenes;
+    state_us += other.state_us;
+    draw_us += other.draw_us;
+    scene_us += other.scene_us;
+    wait_us += other.wait_us;
+    upload_us += other.upload_us;
+    decode_us += other.decode_us;
+    idle_us += other.idle_us;
+    wall_us += other.wall_us;
+}
+
 GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
     : config_(config),
       staging_(services.staging),
@@ -54,6 +67,8 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
 bool GxmSink::init(std::string& err) {
     if (!memory_.init(err) || !resources_.init(err)) return false;
     memory_.begin_frame(0);
+    frame_start_us_ = calls::now_us();
+    idle_at_start_ = config_.idle_us != nullptr ? config_.idle_us(config_.idle_context) : 0;
     return true;
 }
 
@@ -501,16 +516,32 @@ void GxmSink::present(uint32_t frame) {
     publish_completed();
     resources_.retire(completed_);
 
-    if (timed_records_ != 0) {
-        current_frame_.state_us = current_frame_.state_us * draw_records_ / timed_records_;
-        current_frame_.draw_us = current_frame_.draw_us * draw_records_ / timed_records_;
-    }
-    draw_records_ = timed_records_ = 0;
-    last_frame_ = current_frame_;
-    current_frame_ = FrameStats{};
+    close_frame();
     frame_ = frame + 1;
     memory_.begin_frame(frame_);
     if (frame % kLogFrames == kLogFrames - 1) report(frame);
+}
+
+void GxmSink::close_frame() {
+    FrameStats& f = current_frame_;
+    if (timed_records_ != 0) {
+        f.state_us = f.state_us * draw_records_ / timed_records_;
+        f.draw_us = f.draw_us * draw_records_ / timed_records_;
+    }
+    draw_records_ = timed_records_ = 0;
+
+    const uint64_t now = calls::now_us();
+    const uint64_t idle = config_.idle_us != nullptr ? config_.idle_us(config_.idle_context) : 0;
+    f.wall_us = now - frame_start_us_;
+    f.idle_us = idle - idle_at_start_;
+    frame_start_us_ = now;
+    idle_at_start_ = idle;
+    const uint64_t accounted = f.total_us() + f.idle_us;
+    f.decode_us = f.wall_us > accounted ? f.wall_us - accounted : 0;
+
+    window_.add(f);
+    last_frame_ = f;
+    f = FrameStats{};
 }
 
 void GxmSink::set_vsync(bool on) { presenter_.set_vsync(on); }
@@ -521,15 +552,17 @@ void GxmSink::shutdown() {
 }
 
 void GxmSink::report(uint32_t frame) {
+    const FrameStats w = window_;
+    window_ = FrameStats{};
     if (config_.log == nullptr) return;
-    char text[512];
-    const FrameStats& f = last_frame_;
+    // Means of the frames since the last line.
+    const auto mean = [](uint64_t sum) { return static_cast<unsigned>(sum / kLogFrames); };
+    char text[640];
     int at = std::snprintf(text, sizeof text,
-                           "gxm: frame %u: %u scenes, %u draws; cpu1 us: state %llu, draw %llu, scene %llu, wait %llu, "
-                           "upload %llu; padded %u, errors %u",
-                           frame, f.scenes, f.draws, static_cast<unsigned long long>(f.state_us),
-                           static_cast<unsigned long long>(f.draw_us), static_cast<unsigned long long>(f.scene_us),
-                           static_cast<unsigned long long>(f.wait_us), static_cast<unsigned long long>(f.upload_us),
+                           "gxm: frame %u: per frame: %u scenes, %u draws; cpu1 us: decode %u, state %u, draw %u, "
+                           "scene %u, wait %u, upload %u, idle %u, wall %u; padded %u, errors %u",
+                           frame, mean(w.scenes), mean(w.draws), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
+                           mean(w.scene_us), mean(w.wait_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
                            stats_.padded_uniforms, stats_.errors);
     for (int i = 0; i < static_cast<int>(Skip::kCount) && at < static_cast<int>(sizeof text); ++i)
         if (stats_.skipped[i] != 0)
