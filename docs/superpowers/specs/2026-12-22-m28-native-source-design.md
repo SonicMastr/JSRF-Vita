@@ -1,0 +1,96 @@
+# M28: the game from source (the Jet2 decompilation as the base)
+
+Date: 2026-12-22. Status: in progress (the game compiles; nothing links yet).
+
+The user's direction of 2026-12-22: "Use this as a base/source for the new progress
+https://github.com/2Jet2Set/Jet2". This spec replaces the static translation of the XBE (M13) as the PS Vita's game
+code. The translation and the hybrid host stay in the tree until the source build runs the title and the garage.
+
+## 1. What changed
+
+- **Jet2Decomp** (github.com/2Jet2Set/Jet2Decomp, CC0) is a decompilation of the USA XBE that compiles back to the
+  retail image byte for byte: the game, the MUSASHI engine, CRI's ADX library and the XDK libraries, in C and C++
+  for the XDK 4361's compiler. Its 7,734 functions carry their XBE address as a `// Address:` comment.
+- **Jet2** (github.com/2Jet2Set/Jet2) is a PC, Mac, Linux and Android port built on it. It has no licence.
+
+Until now the Vita ran every game function as translated x86 (registers, flags and a guest stack kept in memory),
+with decompiled functions laid over it one by one. The game thread is the Vita's CPU bottleneck (specs M19 to
+M27). Compiled from source, the same functions are ordinary ARM code.
+
+## 2. Decisions
+
+**M28-D1. The base is Jet2Decomp; Jet2 is reference only.** Jet2Decomp is CC0, so the port builds on it. Jet2 is
+unlicensed: nothing from its `host/`, `x64/`, `src/` or tools is copied. Its `src/` overlay is its 480 Hz, online
+and mod work, which the Vita does not want: the Vita builds the original 60 Hz game.
+
+**M28-D2. Nothing of the decompilation or the XDK is committed.** Jet2Decomp holds the game's data tables, and the
+XDK's headers are Microsoft's (AGENTS rule 3). Both are the user's own copies, named to the build by `JET2DECOMP`
+and `XDK_INCLUDE`. The build copies them into the build folder and patches the copies. The pin is Jet2Decomp
+`96976d8`; a patch that no longer fits stops the build.
+
+**M28-D3. clang compiles the game; VitaSDK links it.** The source is written in Microsoft's dialect, which clang
+takes (`-fms-extensions -fdeclspec -mms-bitfields`) and VitaSDK's GCC does not. clang targets
+`armv7a-none-eabi`, Cortex-A9, NEON, hard float, with VitaSDK's headers; its objects link with VitaSDK's `ld`
+(checked). `wchar_t` is 16 bits and enums are `int`, as on the Xbox; the platform libraries are built by GCC, so
+nothing with a `wchar_t` or an enum crosses between the two but through fixed-width types.
+
+**M28-D4. The Xbox layout is kept, and checked.** The Vita is ILP32 like the Xbox, so structures, files read in
+place and offsets hold as written. The decompilation's layout checks (`typedef char check[... ? 1 : -1]`) stay on.
+Seven are off, all after a `std::vector` member in `CSoundBuffer` and `CStreamSound` (the 2002 library's vector is
+16 bytes, libstdc++'s 12); only the game's own code reads those classes.
+
+**M28-D5. The x86 link scaffolding is left out.** The `fold_*` and `unwind_*` units and the fold headers only steer
+the 2002 linker and its exception tables. Their macros are empty here and the units are not compiled.
+
+**M28-D6. Hand-written x86 becomes C++, the repository's own where it exists.** 155 functions are x86 assembly: 119
+in 14 units as inline assembly, 36 in `MatrixStack.asm` and `MatrixQuaternions.asm`. The repository already has 100
+of them in C++ under `game/src` (all of MMath, the matrix stack, the quaternions and the collision planes, with the
+NEON `Float4`), written against the XBE's addresses. Those are used. The other 55 (mesh lists, quads, shadow
+volumes, lights, curves, the helpers) are written new, from the decompilation's assembly, with unit tests against
+hand-worked values. These functions are the engine's inner loops, so they are also where the Cortex-A9 work goes
+(D10).
+
+**M28-D7. The platform side is the repository's own.** `xd3d8` with the GXM renderer and the shader bank,
+`xdsound`, `xapi` and `xplat` stay. The game's calls of Direct3D, DirectSound, XAPI and the kernel are the
+undefined symbols of the game's objects (417 names with 462 of 476 units compiled); each is bound to the library
+function that the replacement tables bind to the same XBE address today. No kernel is emulated beneath XAPI: the
+calls the game makes (threads, events, files, time) go to `xplat` and the parts of `xkrnl` that already serve
+them.
+
+**M28-D8. Two kinds of address.** A pointer the game stores is a native pointer, so `xmem`'s base is 0 and a
+`GuestPtr` is read as it is. A constant XBE address in our code (`game::global<T>(0x00264BB4)`, the D3D shadow
+globals) is another thing: it names a variable of the source. The game's data is linked in the XBE's order at the
+XBE's offsets (a generated linker script places each data symbol by its claimed address), so a constant address is
+the variable's address plus one link-time delta, applied in one function, `xmem::xbe()`. Every constant address in
+`game/src`, `xd3d8`, `xdsound` and `xapi` goes through it. If the placement cannot be had, the fallback is a
+generated table from address to symbol; the call sites are the same.
+
+**M28-D9. What proves it.** A source build is not bit-exact with the XBE's floats (x87 at 53 bits against VFP
+singles), and its memory is not the XBE's, so the hash log (M4b) and A/B (M7) do not carry over. What does: the
+title path, the render dHashes within the tolerance the GPU tests use, the audio envelope, the save round trip,
+and the input scripts reaching the same screens. The PC keeps a way to run the same source (a 32-bit clang build
+for Windows or Linux) so a failure can be found without the device.
+
+**M28-D10. Cortex-A9 hot paths.** Once the source build runs on the device, the Razor profile decides the order
+(memory: always profile). The engine's inner loops of D6 are written for the A9 from the start: NEON through
+`Float4`, no denormal traps, loads kept inside the 32-byte cache line where the data allows.
+
+## 3. Order of work
+
+1. The game compiles (done but for the 14 assembly units: 462 of 476).
+2. The 14 units: the repository's C++ bound to the source's names, the 55 new functions.
+3. The data placement (D8) and `xmem::xbe()`.
+4. The link: the undefined symbols bound to `xd3d8`, `xdsound`, `xapi`, `xplat`.
+5. A PC run of the same source to the title; then the VPK and the device.
+6. Profile, and the hot paths.
+7. README, AGENTS ("What this project is", the build), the whole-branch review.
+
+## 4. Building
+
+```
+JET2DECOMP=/path/to/Jet2Decomp XDK_INCLUDE=/path/to/xdk/include bash scripts/jet2_vita_build.sh
+```
+
+in WSL, with VitaSDK and clang 18. It writes `build/jet2-vita/libjet2game.a` and lists the units that fail.
+`jet2/vita/prelude.h` is included ahead of every unit; `jet2/vita/patch_xdk.py` and `patch_source.py` hold every
+change made to the copies, each with its reason.
