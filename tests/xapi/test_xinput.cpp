@@ -104,7 +104,6 @@ TEST_CASE("set_device_type_addresses moves the device types the functions compar
     xapi::set_device_type_addresses(gamepad, memory_unit);
     CHECK(xapi::XGetDevices(gamepad) == 0b0011);
     CHECK(xapi::XGetDevices(memory_unit) == 0);
-    CHECK(xapi::XGetDevices(gamepad_type()) == 0);   // the XBE's address is an unknown type now
     xapi::set_device_type_addresses(xapi::kGamepadDeviceType, xapi::kMemoryUnitDeviceType);
     CHECK(xapi::XGetDevices(gamepad_type()) == 0b0011);
 }

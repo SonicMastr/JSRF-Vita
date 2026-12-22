@@ -248,6 +248,19 @@ EDITS += [
      'extern void NTAPI RtlLeaveCriticalSection(PVOID CriticalSection);', 1, 'a function, not a thunk slot'),
 ]
 
+# --- data the code needs on a 16-byte boundary, which it had in the XBE by where the linker put it ---
+# CurveBase::InitKeys (0x0015F0F0) refuses a key table off a 16-byte boundary; the XBE's tables are at 0x00215A90,
+# 0x00215B60 and beside them. Left to this linker two of the player's three curves were refused, and the first jump
+# read a null curve (found on the device).
+EDITS += [
+    ('JSRF/data_00215790.cpp', 'float g_jumpCurvePoints[13][4] = {',
+     '__declspec(align(16)) float g_jumpCurvePoints[13][4] = {', 1, 'a curve key table'),
+    ('JSRF/data_00215790.cpp', 'float g_spareBlendCurvePoints_MAYBE[11][4] = {',
+     '__declspec(align(16)) float g_spareBlendCurvePoints_MAYBE[11][4] = {', 1, 'a curve key table'),
+    ('JSRF/Stage/FallingStageObjectsExec.cpp', 'float g_blendCurvePoints[11][4] = {',
+     '__declspec(align(16)) float g_blendCurvePoints[11][4] = {', 1, 'a curve key table'),
+]
+
 
 # The units that hold hand-written x86 (spec M28-D6), with how many functions of each are assembly from the first
 # brace to the last. Such a function becomes its declaration alone; jet2/vita/engine/ defines it in C++.

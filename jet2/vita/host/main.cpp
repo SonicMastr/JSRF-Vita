@@ -54,13 +54,14 @@ void kernel_log(xkrnl::LogLevel level, const char* message) {
 }
 
 // Reserves the arena, reads the XBE header and creates the kernel. The kernel lives until the process ends.
-xkrnl::Kernel& create_kernel(const Options& o) {
+xkrnl::Kernel& create_kernel(const Options& o, xkrnl::GuestArenaRange& arena) {
     std::string err;
     xkrnl::Config config;
     config.data_dir = utf8(o.data);
     config.userdata_dir = utf8(o.userdata);
     ::host::native_host::vita::log_free_memory("before the guest arena");
     if (!reserve_arena(config.arena, err)) end_process(1, "guest memory: " + err);
+    arena = config.arena;
     log::write(log::Level::Info, "guest arena: %u MiB at 0x%08X", unsigned(config.arena.size >> 20),
                unsigned(reinterpret_cast<uintptr_t>(config.arena.base)));
     if (!load_xbe_header(o.xbe, err)) end_process(1, err);
@@ -90,7 +91,8 @@ xkrnl::Kernel& create_kernel(const Options& o) {
     if (!std::filesystem::is_directory(o.data, data_error))
         end_process(1, "--data folder " + o.data.string() + " does not exist or is not a folder");
 
-    xkrnl::Kernel& kernel = create_kernel(o);
+    xkrnl::GuestArenaRange arena;
+    xkrnl::Kernel& kernel = create_kernel(o, arena);
     // Before any game code: the XAPI reads kernel variables through pointers (platform/kernel_data.cpp).
     jet2_bind_kernel_data(kernel);
     install_native_guest_caller();
@@ -99,7 +101,7 @@ xkrnl::Kernel& create_kernel(const Options& o) {
     // They tell the device types apart by address, and here those are wherever the linker put them.
     xapi::set_device_type_addresses(xmem::guest(XDEVICE_TYPE_GAMEPAD_TABLE),
                                     xmem::guest(XDEVICE_TYPE_MEMORY_UNIT_TABLE));
-    run_game(o, kernel);
+    run_game(o, kernel, arena);
 }
 
 }  // namespace

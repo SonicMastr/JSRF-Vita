@@ -60,6 +60,7 @@ xkrnl::EntryPoint game_entry_point();
 
 // Creates the window, the renderer, the input and the audio, starts the game and runs the render loop until the run
 // ends, then ends the process.
-[[noreturn]] void run_game(const ::host::Options& options, xkrnl::Kernel& kernel);
+// `arena` is the guest arena the kernel was given: the gxm renderer draws quiet vertex buffers where they lie in it.
+[[noreturn]] void run_game(const ::host::Options& options, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRange& arena);
 
 }  // namespace jet2::host

@@ -24,6 +24,7 @@
 #include "host.h"
 #include "log.h"
 #include "render_loop.h"
+#include "run_measurements.h"
 #include "run_setup.h"
 #include "vita/budget.h"
 #include "vita/frame_arenas.h"
@@ -67,7 +68,8 @@ bool plan_recordings(const Options& o, bool null_renderer, Recordings& out, std:
 }
 
 std::unique_ptr<rhi::Backend> create_renderer(const Options& o, const Recordings& recordings, rhi::FrameQueue& queue,
-                                              xplat_window* window, std::string& err) {
+                                              const xkrnl::GuestArenaRange& arena, xplat_window* window,
+                                              std::string& err) {
     if (o.renderer == ::host::Renderer::Null) return rhi::create_null_backend();
     rhi::GpuOptions gpu;
     gpu.vita_free_ram_bytes = ::host::native_host::vita::kRendererFreeRamBytes;
@@ -75,6 +77,9 @@ std::unique_ptr<rhi::Backend> create_renderer(const Options& o, const Recordings
     gpu.probe_dir = o.probe_dir;
     ::host::apply_gxm_options(o, gpu);
     if (recordings.uncached) gpu.frame_arenas = recordings.arenas;
+    // Spec M18-D4.11: the gxm renderer maps the guest arena and draws resident vertex runs where they lie. Without
+    // it every run is copied into the frame's slots, which the title stage overflows (4.2 MB in a frame).
+    if (o.d3d_resident) gpu.resident_memory = rhi::ArenaBlock{static_cast<uint8_t*>(arena.base), arena.size, 0};
     gpu.frame_queued_for_ns = [&queue] { return queue.queued_for_ns(); };
     gpu.log = [](const std::string& line) { log::write(log::Level::Info, "%s", line.c_str()); };
     return rhi::create_gxm_renderer(window, gpu, err);
@@ -93,7 +98,7 @@ std::unique_ptr<rhi::Backend> create_renderer(const Options& o, const Recordings
 
 }  // namespace
 
-void run_game(const Options& o, xkrnl::Kernel& kernel) {
+void run_game(const Options& o, xkrnl::Kernel& kernel, const xkrnl::GuestArenaRange& arena) {
     std::string err;
     const bool null_renderer = o.renderer == ::host::Renderer::Null;
 
@@ -104,17 +109,20 @@ void run_game(const Options& o, xkrnl::Kernel& kernel) {
     // xd3d8 takes the Direct3D globals by pointer (platform/d3d_globals.h), so it is given them here.
     xd3d8::set_services(xd3d8::Services{&frames, jet2_d3d_globals,
                                         reinterpret_cast<const uint8_t*>(&jet2_d3d_tables), nullptr});
+    // The recorder's mode and ring and the instruments' options, as the recompiled build sets them (spec M18-D4.5).
+    if (!::host::set_up_measurements(o, err)) end_process(1, err);
 
     // The window is only an event-pump record on the Vita (libs/xplat/src/vita/window.cpp); input needs it.
     xplat_window* const window = xplat_window_create_ex("JSRF", 640, 480, 0);
     if (!window) end_process(1, std::string("window: ") + xplat_last_error());
     ::host::native_host::vita::log_free_memory("before renderer");
-    const std::unique_ptr<rhi::Backend> backend = create_renderer(o, recordings, frames, window, err);
+    const std::unique_ptr<rhi::Backend> backend = create_renderer(o, recordings, frames, arena, window, err);
     if (!backend) end_process(1, "rhi: " + err);
     // After the renderer: the GPU clock reads 0 until the GPU is powered (spec M16-D10).
     if (!o.stock_clocks) ::host::native_host::vita::raise_clocks();
     ::host::native_host::vita::log_free_memory("after renderer");
     xd3d8::set_gpu_vertex_recording(backend->supports_nv2a_vertices());
+    ::host::set_up_resident_vertices(o, arena);   // spec M18-D4.11
     log::write(log::Level::Info, "rhi: %s renderer", backend->name());
 
     ::host::RunInput input;
