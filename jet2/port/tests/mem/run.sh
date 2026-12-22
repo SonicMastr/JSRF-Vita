@@ -31,8 +31,16 @@ for source in "$gxm"/*.cpp; do
     esac
 done
 
-# The tests, with the portable conversion.
-g++ "${flags[@]}" "$tests_dir"/test_*.cpp "${pure[@]}" -o "$out/tests"
+# The tests, with the portable conversion. The sources go through a library, so that only what the tests use is linked:
+# gxm/ also holds the render thread's sink, whose libgxm calls only tests/sink provides (its recording fake).
+objects=()
+for source in "${pure[@]}"; do
+    object="$out/$(basename "$source" .cpp).host.o"
+    g++ "${flags[@]}" -c "$source" -o "$object"
+    objects+=("$object")
+done
+ar rcs "$out/libgxm_pure.a" "${objects[@]}"
+g++ "${flags[@]}" "$tests_dir"/test_*.cpp "$out/libgxm_pure.a" -o "$out/tests"
 "$out/tests"
 
 # The NEON conversion built against a small software model of its intrinsics (tests/mem/neon_shim). This checks the
