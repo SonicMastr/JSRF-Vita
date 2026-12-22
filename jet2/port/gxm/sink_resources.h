@@ -47,8 +47,10 @@ struct GeometryEntry {
     jet2gxm::KeptGeometry* kept = nullptr;   // null: it could not be kept
 };
 
+// A copy, so that the draws do not depend on how long the device keeps its own.
 struct ShaderEntry {
-    const ShaderRef* ref = nullptr;
+    bool resolved = false;
+    ShaderRef ref;
 };
 
 class Resources {
@@ -74,7 +76,7 @@ public:
     const GeometryEntry* geometry(const gpu::Geometry* handle) const { return geometry_.find(handle); }
     const ShaderRef* shader(const gpu::Shader* handle) const {
         const ShaderEntry* entry = handle == nullptr ? nullptr : shader_entries_.find(handle);
-        return entry == nullptr ? nullptr : entry->ref;
+        return entry != nullptr && entry->resolved ? &entry->ref : nullptr;
     }
 
     void note_use(TextureEntry& entry, uint32_t serial);

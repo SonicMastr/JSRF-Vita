@@ -138,7 +138,10 @@ void Resources::release_geometry(const gpu::Geometry* handle) {
 }
 
 void Resources::create_shader(const gpu::Shader* handle) {
-    shader_entries_.insert(handle).ref = shaders_.ref_of(handle);
+    ShaderEntry& entry = shader_entries_.insert(handle);
+    const ShaderRef* ref = shaders_.ref_of(handle);
+    entry.resolved = ref != nullptr;
+    if (entry.resolved) entry.ref = *ref;
 }
 
 void Resources::release_shader(const gpu::Shader* handle) { shader_entries_.take(handle); }

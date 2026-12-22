@@ -549,6 +549,7 @@ void GxmSink::set_vsync(bool on) { presenter_.set_vsync(on); }
 void GxmSink::shutdown() {
     end_scene();
     calls::finish(config_.context);
+    publish_completed();   // every submitted frame is done now
 }
 
 void GxmSink::report(uint32_t frame) {
