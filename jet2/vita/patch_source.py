@@ -128,6 +128,14 @@ def main():
     src = Path(sys.argv[1])
     for name, old, new, count, why in EDITS:
         replace(src / name, old, new, count, why)
+    # A function defined `inline` in one unit and called from others: the 2002 compiler emitted it where its own
+    # unit used it, so the others found it at the link. clang emits an inline function only where it is not
+    # inlined, so each one in a source file (not a header) is marked to be emitted always.
+    for path in sorted(src.rglob('*.cpp')):
+        text = path.read_text(encoding='latin-1')
+        marked = re.sub(r'^inline (?=[\w:~*& ]+\()', '__attribute__((used)) inline ', text, flags=re.M)
+        if marked != text:
+            path.write_text(marked, encoding='latin-1', newline='\n')
     for name, expected in ASSEMBLY_UNITS.items():
         declare_assembly_functions(src / name, expected)
     for name, checks in STALE_CHECKS:

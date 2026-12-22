@@ -25,7 +25,9 @@
 #define _MSC_VER 1300
 #define _INTEGRAL_MAX_BITS 64
 
-// Calling conventions are x86's: on ARM every function has the one AAPCS convention.
+// Calling conventions are x86's: on ARM every function has the one AAPCS convention. (The 32-bit x86 build of the
+// assembly tests, jet2/tests/asm_diff, keeps them: there the original assembly runs with its own conventions.)
+#ifndef __i386__
 #define __cdecl
 #define __stdcall
 #define __fastcall
@@ -33,6 +35,7 @@
 #define _cdecl
 #define _stdcall
 #define _fastcall
+#endif
 
 // The C++ library's headers before the XDK's: windef.h defines min and max as macros, which the library's own
 // headers cannot be read under.

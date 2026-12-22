@@ -114,6 +114,9 @@ if [ "$failed" -lt "$total" ]; then
     find "$obj" -name '*.o' -print0 | xargs -0 "$sdk/bin/arm-vita-eabi-ar" rcs "$out/libjet2game.a"
 fi
 echo "jet2 build: $((total - failed)) of $total units compiled into $out/libjet2game.a"
+# The folded functions' aliases, for the link (jet2/vita/aliases.py).
+find "$obj" -name '*.o' -print0 | xargs -0 python3 "$repo/jet2/vita/aliases.py" "$decomp/src/JSRF/aliases.asm" \
+    "$sdk/bin/arm-vita-eabi-nm" "$sdk/bin/arm-vita-eabi-c++filt" "$out/aliases.ld"
 if [ "$failed" -gt 0 ]; then
     echo "jet2 build: the first error of each failed unit, by kind:"
     find "$log" -name '*.err' -exec grep -h -m1 'error:' {} \; |
