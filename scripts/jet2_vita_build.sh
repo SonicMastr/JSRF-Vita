@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Compiles the decompiled game (Jet2Decomp: the game, MUSASHI and CRI, CC0, github.com/2Jet2Set/Jet2Decomp) natively
-# for the PS Vita, in place of the static translation of the XBE. Run it in WSL from the repository root:
+# Compiles the decompiled game (Jet2Decomp: the game, MUSASHI, CRI and the XDK's Win32 layer, XAPI; CC0,
+# github.com/2Jet2Set/Jet2Decomp) natively for the PS Vita, in place of the static translation of the XBE. Run it in
+# WSL from the repository root:
 #
 #   JET2DECOMP=/path/to/Jet2Decomp [XDK_INCLUDE=/path/to/xdk/include] bash scripts/jet2_vita_build.sh
 #
@@ -104,7 +105,7 @@ rm -f "$log"/*.err
 # The engine's assembly functions in C++ (jet2/vita/engine, spec M28-D6) are units of the same library.
 rm -rf "$src/ENGINE"; mkdir -p "$src/ENGINE"; cp "$repo"/jet2/vita/engine/*.cpp "$repo"/jet2/vita/engine/*.h "$src/ENGINE/"
 units() {
-    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" "$src/ENGINE" \( -name '*.cpp' -o -name '*.c' \) \
+    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" "$src/ENGINE" "$src/XDK/Xapi" \( -name '*.cpp' -o -name '*.c' \) \
         -not -name 'fold_*' -not -name 'unwind_*' "$@"
 }
 units ${JET2_ONLY:+-path "*$JET2_ONLY*"} -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"

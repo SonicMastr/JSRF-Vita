@@ -75,6 +75,131 @@ EDITS += [
     ('JSRF/Files/DemoInitializer.cpp', '__asm nop', '', 1, 'a nop that only shaped the x86 code'),
 ]
 
+# The XDK's Win32 layer (XAPI, C units). Its x86 instructions read the fs: segment or the time stamp counter, which
+# the platform gives through the accessors of prelude.h.
+EDITS += [
+    ('XDK/Xapi/error.c', '__asm movzx eax, byte ptr fs:[24h]', 'return *(UCHAR *)(jet2_kpcr() + 0x24);', 1,
+     "KeGetCurrentIrql: the byte at KPCR+0x24"),
+    ('XDK/Xapi/thread.c', '__asm movzx eax, byte ptr fs:[24h]', 'return *(UCHAR *)(jet2_kpcr() + 0x24);', 1,
+     "KeGetCurrentIrql: the byte at KPCR+0x24"),
+    ('XDK/Xapi/error.c', '__asm mov eax, fs:[28h]', 'return *(void **)(jet2_kpcr() + 0x28);', 1,
+     'KeGetCurrentThread: the pointer at KPCR+0x28'),
+    ('XDK/Xapi/thread.c', '__asm mov eax, fs:[28h]', 'return *(void **)(jet2_kpcr() + 0x28);', 1,
+     'KeGetCurrentThread: the pointer at KPCR+0x28'),
+    ('XDK/Xapi/xapi0.c', '__asm mov eax, fs:[28h]', 'return *(void **)(jet2_kpcr() + 0x28);', 1,
+     'KeGetCurrentThread: the pointer at KPCR+0x28'),
+    ('XDK/Xapi/xapi0.c', '__asm mov eax, fs:[20h]', 'return *(void **)(jet2_kpcr() + 0x20);', 1,
+     'KeGetCurrentPrcb: the pointer at KPCR+0x20'),
+    ('XDK/Xapi/launch.c', '__asm mov eax, fs:[20h]', 'return *(void **)(jet2_kpcr() + 0x20);', 1,
+     'KeGetCurrentPrcb: the pointer at KPCR+0x20'),
+    ('XDK/Xapi/perfctr.c',
+     '__declspec(naked) BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *lpPerformanceCount)\n'
+     '{\n'
+     '    __asm {\n'
+     '        mov     ecx, DWORD PTR [esp+4]  // ecx = lpPerformanceCount\n'
+     '        rdtsc\n'
+     '        mov     DWORD PTR [ecx], eax\n'
+     '        mov     DWORD PTR [ecx+4], edx\n'
+     '        xor     eax, eax\n'
+     '        inc     eax                     // return TRUE;\n'
+     '        ret     4\n'
+     '    }\n'
+     '}\n',
+     'BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *lpPerformanceCount)\n'
+     '{\n'
+     '    lpPerformanceCount->QuadPart = jet2_time_counter();\n'
+     '    return TRUE;\n'
+     '}\n', 1,
+     'rdtsc into the argument, and TRUE'),
+    ('XDK/Xapi/debug.c',
+     '    _asm {\n'
+     '        lea ecx, ast\n'
+     '        mov eax, BREAKPOINT_PRINT\n'
+     '        int 2dh\n'
+     '        int 3\n'
+     '    }\n',
+     '    (void)ast;   /* no kernel debugger to print to */\n', 1,
+     'int 2dh hands the string to the debug monitor: OutputDebugStringA prints nothing here'),
+    # --- declarations that clang does not take ---
+    ('XDK/Xapi/kthunks.c',
+     'typedef char *va_list;\n'
+     '#define _INTSIZEOF(n) ((sizeof(n) + sizeof(int) - 1) & ~(sizeof(int) - 1))\n'
+     '#define va_start(ap, v) (ap = (va_list)&v + _INTSIZEOF(v))\n'
+     '#define va_end(ap) (ap = (va_list)0)\n', '', 1,
+     "the unit's own x86 va_list (arguments as stack words): the compiler's, from stdarg.h, is used instead"),
+    ('XDK/Xapi/launch.c', '__declspec(dllimport) NTSTATUS NTAPI RtlNtStatusToDosError(NTSTATUS);',
+     '__declspec(dllimport) ULONG NTAPI RtlNtStatusToDosError(NTSTATUS);', 1,
+     "the return type xapip.h and the kernel declare (the unit returns it as a DWORD either way)"),
+    ('XDK/Xapi/debug.c', 'typedef struct _UNICODE_STRING {',
+     'typedef STRING *PSTRING;\ntypedef struct _UNICODE_STRING {', 1,
+     'PSTRING, which the declarations below use, is declared by no header the unit includes'),
+    ('XDK/Xapi/xsaveapi.c', 'HANDLE WINAPI CreateFile(PCOSTR,', 'HANDLE WINAPI CreateFileA(PCOSTR,', 1,
+     'the declaration comes before the unit\'s "#define CreateFile CreateFileA", so the calls had none and the '
+     'result was an implicit int'),
+]
+
+# ARM has no structured exception handling. A guarded block runs plainly, a __finally block follows it (no guarded
+# block of these units returns from the function, so it is reached on every path), and an __except handler is dropped:
+# a fault in the block is a crash here, not an error result.
+SEH_DROPPED = 'ARM has no SEH: the handler is dropped, a fault is not caught'
+SEH_PLAIN = 'ARM has no SEH: the guarded block runs plainly'
+SEH_FINALLY = 'ARM has no SEH: the __finally block runs after the guarded block'
+EDITS += [
+    ('XDK/Xapi/heap.c', '__try {', '{', 12, SEH_PLAIN),
+    ('XDK/Xapi/heap.c', '} __finally {', '} {', 6, SEH_FINALLY),
+    # __leave skips the rest of the innermost guarded block: to a label after it (the filtered handlers below).
+    ('XDK/Xapi/heap.c', '__leave;', 'goto LeaveGuarded;', 3, 'ARM has no SEH: __leave as a jump past its block'),
+    ('XDK/Xapi/heap.c',
+     '        } __except (EXCEPTION_EXECUTE_HANDLER) {\n            Status = GetExceptionCode();\n        }\n',
+     '        }\n', 2, SEH_DROPPED),   # RtlZeroHeap, RtlCreateHeap
+    ('XDK/Xapi/heap.c',
+     '        } __except (EXCEPTION_EXECUTE_HANDLER) {\n            Result = FALSE;\n        }\n',
+     '        }\n', 1, SEH_DROPPED),   # RtlFreeHeapSlowly
+    ('XDK/Xapi/heap.c',
+     '} __except (EXCEPTION_EXECUTE_HANDLER) {\n'
+     '                                BusyBlock->Flags &= ~HEAP_ENTRY_EXTRA_PRESENT;\n'
+     '                            }\n',
+     '}\n', 1, SEH_DROPPED),           # RtlReAllocateHeap, reading the old block's tag
+    ('XDK/Xapi/heap.c',
+     '        } __except( GetExceptionCode() == STATUS_NO_MEMORY ? EXCEPTION_CONTINUE_SEARCH :\n'
+     '                                                             EXCEPTION_EXECUTE_HANDLER ) {\n'
+     '        }\n',
+     '        }\nLeaveGuarded:;\n', 1, SEH_DROPPED),   # RtlAllocateHeapSlowly
+    ('XDK/Xapi/heap.c',
+     '        } __except (GetExceptionCode() == STATUS_NO_MEMORY ? EXCEPTION_CONTINUE_SEARCH :\n'
+     '                                                             EXCEPTION_EXECUTE_HANDLER) {\n'
+     '            BaseAddress = NULL;\n'
+     '        }\n',
+     '        }\nLeaveGuarded:;\n', 1, SEH_DROPPED),   # RtlReAllocateHeap
+
+    ('XDK/Xapi/process.c', '__try {', '{', 4, SEH_PLAIN),
+    ('XDK/Xapi/process.c',   # IsBadReadPtr, IsBadWritePtr
+     '            __except (EXCEPTION_EXECUTE_HANDLER) {\n                return TRUE;\n            }\n', '', 2,
+     SEH_DROPPED),
+    ('XDK/Xapi/process.c',   # IsBadStringPtrW, IsBadStringPtrA
+     '        __except (EXCEPTION_EXECUTE_HANDLER) {\n            return TRUE;\n        }\n', '', 2, SEH_DROPPED),
+
+    ('XDK/Xapi/pathmisc.c', '__try {', '{', 2, SEH_PLAIN),
+    ('XDK/Xapi/pathmisc.c', '__finally {', '{', 1, SEH_FINALLY),
+    ('XDK/Xapi/pathmisc.c',
+     '        __except (EXCEPTION_EXECUTE_HANDLER) {\n'
+     '            XapiSetLastNTError(STATUS_ACCESS_VIOLATION);\n'
+     '            return FALSE;\n'
+     '            }\n', '', 1, SEH_DROPPED),
+
+    ('XDK/Xapi/thread.c', '    __try\n    {', '    {', 1, SEH_PLAIN),
+    ('XDK/Xapi/thread.c',
+     '    __except (UnhandledExceptionFilter(GetExceptionInformation()))\n    {\n    }\n', '', 1,
+     'ARM has no SEH: a thread\'s unhandled fault no longer reaches UnhandledExceptionFilter'),
+]
+# The lstr* functions of the two lcompat units return NULL (lstrlen: 0) when their copy faults.
+for unit in ('XDK/Xapi/lcompat.c', 'XDK/Xapi/lcompata.c'):
+    EDITS += [
+        (unit, '__try {', '{', 4, SEH_PLAIN),
+        (unit, '    __except (EXCEPTION_EXECUTE_HANDLER) {\n        return NULL;\n    }\n', '', 3, SEH_DROPPED),
+        (unit, '    __except (EXCEPTION_EXECUTE_HANDLER) {\n        return 0;\n    }\n', '', 1, SEH_DROPPED),
+    ]
+
 # Layout checks that hold only with the 2002 C++ library: its std::vector is 16 bytes and this one's is 12, so the
 # members after a vector lie 4 bytes lower. Both classes are made and read by the game's own code alone (no file is
 # read into them), so the offsets are free to differ. Every other layout check of the decompilation stays on.

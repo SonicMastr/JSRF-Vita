@@ -37,6 +37,23 @@
 #define _fastcall
 #endif
 
+// The processor registers the XDK's libraries read with x86 instructions, which the platform defines. The patches of
+// jet2/vita/patch_source.py call these in place of the assembly.
+//   jet2_kpcr: the current thread's KPCR, what fs:[n] addresses for n != 0 (fs:[20h] the processor block, fs:[24h]
+//     the IRQL, fs:[28h] the current thread).
+//   jet2_tib: the current thread's TIB, what fs:[0] addresses (the exception list and the stack limits). On the Xbox
+//     the TIB is the start of the KPCR; both exist because our kernel keeps them apart.
+//   jet2_time_counter: what rdtsc read; QueryPerformanceFrequency says it counts at 733,333,333 Hz.
+#ifdef __cplusplus
+extern "C" {
+#endif
+unsigned char *jet2_kpcr(void);
+unsigned char *jet2_tib(void);
+unsigned long long jet2_time_counter(void);
+#ifdef __cplusplus
+}
+#endif
+
 // The C++ library's headers before the XDK's: windef.h defines min and max as macros, which the library's own
 // headers cannot be read under.
 #ifdef __cplusplus
