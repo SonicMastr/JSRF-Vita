@@ -3,7 +3,7 @@
 //
 // The platform's start-up hands both to xd3d8 through Services::d3d_globals and Services::d3d_tables
 // (libs/xd3d8/include/xd3d8/xd3d8.h); xd3d8 reaches them by XBE address minus the block's base, so it needs no change.
-// The game's names for parts of the globals block are defined in d3d_globals.ld.
+// The game's names for parts of the globals block are defined in d3d_globals.cpp.
 #pragma once
 
 #include <cstddef>

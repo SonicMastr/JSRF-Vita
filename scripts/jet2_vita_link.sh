@@ -125,7 +125,7 @@ python3 "$repo/jet2/vita/platform_aliases.py" "$bin/arm-vita-eabi-nm" "$bin/arm-
 # ---- Link ----
 
 # Given as inputs, not with -T: -T would replace the SDK's linker script, these only add names to it.
-scripts=("$out/aliases.ld" "$out/platform.ld" "$repo"/jet2/vita/platform/*.ld)
+scripts=("$out/aliases.ld" "$out/platform.ld")
 mapfile -t our_libraries < <(find "$libs_tree/host_common" "$libs_tree/libs" -name '*.a' | sort)
 # libs/xplat's options (its CMakeLists.txt): newlib's printf family is wrapped, and pthread is linked whole.
 xplat_options=(-Wl,--wrap=_svfprintf_r -Wl,--wrap=_vfprintf_r -Wl,--wrap=vfprintf -Wl,-u,__wrap__svfprintf_r

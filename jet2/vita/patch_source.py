@@ -236,6 +236,18 @@ EDITS += [
      'the header copy'),
 ]
 
+# --- kernel imports declared as pointers: on the Xbox a call of a kernel function reads the import's thunk slot ---
+# Here the kernel's functions are linked by name (platform_aliases.py), so the three that heap.c declares as slots
+# are functions; called as slots, the first bytes of the function's code were taken for its address.
+EDITS += [
+    ('XDK/Xapi/heap.c', 'extern void (NTAPI *RtlInitializeCriticalSection)(PVOID CriticalSection);',
+     'extern void NTAPI RtlInitializeCriticalSection(PVOID CriticalSection);', 1, 'a function, not a thunk slot'),
+    ('XDK/Xapi/heap.c', 'extern void (NTAPI *RtlEnterCriticalSection)(PVOID CriticalSection);',
+     'extern void NTAPI RtlEnterCriticalSection(PVOID CriticalSection);', 1, 'a function, not a thunk slot'),
+    ('XDK/Xapi/heap.c', 'extern void (NTAPI *RtlLeaveCriticalSection)(PVOID CriticalSection);',
+     'extern void NTAPI RtlLeaveCriticalSection(PVOID CriticalSection);', 1, 'a function, not a thunk slot'),
+]
+
 
 # The units that hold hand-written x86 (spec M28-D6), with how many functions of each are assembly from the first
 # brace to the last. Such a function becomes its declaration alone; jet2/vita/engine/ defines it in C++.

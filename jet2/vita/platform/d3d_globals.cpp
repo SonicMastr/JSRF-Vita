@@ -6,6 +6,15 @@ extern "C" {
 
 alignas(32) unsigned char jet2_d3d_globals[kJet2D3dGlobalsBytes];
 
+// The game's names for parts of the block: offsets are the XBE addresses of XDK/D3D/globals.cpp's definitions minus
+// the block's base, 0x0019DCE0. The assembler makes each a symbol of the block's own section, which moves with the
+// module when the Vita loads it; the same sum in a linker script gave an absolute address, where the game faulted.
+__asm__(".global D3D__IndexData\n.set D3D__IndexData, jet2_d3d_globals + 0x1F4\n"          // 0x0019DED4
+        ".global D3D__DirtyFlags\n.set D3D__DirtyFlags, jet2_d3d_globals + 0x1F8\n"        // 0x0019DED8
+        ".global D3D__TextureState\n.set D3D__TextureState, jet2_d3d_globals + 0x200\n"    // 0x0019DEE0: DWORD[4][32]
+        // 0x0019E0E0: DWORD[], on through the deferred states at 0x0019E228
+        ".global D3D__RenderState\n.set D3D__RenderState, jet2_d3d_globals + 0x400\n");
+
 extern const Jet2D3dTables jet2_d3d_tables = {
     // 0x0019A170: the 4x4 identity matrix
     {1.0f, 0.0f, 0.0f, 0.0f,
