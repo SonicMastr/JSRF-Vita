@@ -14,7 +14,7 @@ decomp="${JET2DECOMP:?set JET2DECOMP}"
 xdk_copy="${JET2_VITA_BUILD:-$repo/build/jet2-vita}/xdk"
 [ -e "$xdk_copy/xtl.h" ] || { echo "asm_diff: run scripts/jet2_vita_build.sh first ($xdk_copy is missing)" >&2; exit 1; }
 unit="$1"; shift
-original="$(find "$decomp/src" -name "$unit.cpp" -not -name 'fold_*' | head -1)"
+original="$(find "$decomp/src/MUSASHI" "$decomp/src" -name "$unit.cpp" -not -name 'fold_*' | head -1)"
 [ -n "$original" ] || { echo "asm_diff: no $unit.cpp in the decompilation" >&2; exit 1; }
 work="${JET2_ASM_DIFF_BUILD:-$repo/build/jet2-asm-diff}/$unit"
 mkdir -p "$work"
