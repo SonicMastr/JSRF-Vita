@@ -50,7 +50,9 @@ inline float reciprocal_sqrt_estimate(float x) {
 #else
     float32x2_t value = vdup_n_f32(x);
     float32x2_t estimate = vrsqrte_f32(value);
-    estimate = vmul_f32(estimate, vrsqrts_f32(vmul_f32(value, estimate), estimate));
+    // (estimate * estimate first: for x = 0 the estimate is infinite, and value * estimate would be 0 * infinity, a
+    // NaN; VRSQRTS itself gives 1.5 for infinity and 0, so the result stays infinite as RSQRTSS's does)
+    estimate = vmul_f32(estimate, vrsqrts_f32(vmul_f32(estimate, estimate), value));
     return vget_lane_f32(estimate, 0);
 #endif
 }

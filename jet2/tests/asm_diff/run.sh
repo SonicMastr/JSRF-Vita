@@ -29,7 +29,8 @@ objects=()
 for source in "$original" "$@"; do
     case "$source" in /*) ;; *) source="$decomp/src/$source" ;; esac
     object="$work/original_$(basename "$source").o"
-    clang++ "${flags[@]}" "$source" -o "$object"
+    # (_gcvt: Microsoft's name for gcvt, which MGameGL.cpp's debug text calls)
+    clang++ "${flags[@]}" -D_gcvt=gcvt "$source" -o "$object"
     objects+=("$object")
 done
 clang++ "${flags[@]}" -O2 -DJET2_ENGINE_TEST "$repo/jet2/vita/engine/$unit.cpp" -o "$work/engine.o"
