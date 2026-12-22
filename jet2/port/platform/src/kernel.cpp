@@ -46,10 +46,17 @@ os::Mutex* sync_mutex() {
     return mutex;
 }
 
-void retain(Object* object) { object->refs.fetch_add(1, std::memory_order_relaxed); }
+namespace {
+
+// Through an integer, so that the atomics stay instructions under -fmax-type-align=1 (windows.h).
+jet2_atomic_long* refs_of(Object* object) { return (jet2_atomic_long*)(uintptr_t)&object->refs; }
+
+}  // namespace
+
+void retain(Object* object) { __atomic_add_fetch(refs_of(object), 1, __ATOMIC_RELAXED); }
 
 void release(Object* object) {
-    if (object->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) delete object;
+    if (__atomic_sub_fetch(refs_of(object), 1, __ATOMIC_ACQ_REL) == 0) delete object;
 }
 
 HANDLE open_handle(Object* object) {

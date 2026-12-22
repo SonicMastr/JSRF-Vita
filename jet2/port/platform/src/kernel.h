@@ -7,7 +7,6 @@
 
 #include <windows.h>
 
-#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -25,7 +24,7 @@ struct Object {
     virtual ~Object() = default;
 
     const Kind kind;
-    std::atomic<int> refs{1};
+    jet2_atomic_long refs{1};
     std::vector<WaitNode*> waiters;  // under sync_lock
 
     // All of these are called under sync_lock.

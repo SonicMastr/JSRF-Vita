@@ -20,7 +20,11 @@ struct Value {
 };
 thread_local Value t_values[kSlots];
 
-uint32_t generation_of(DWORD index) { return __atomic_load_n(&g_slots[index].generation, __ATOMIC_RELAXED); }
+// Explicitly aligned, so that the atomics stay instructions under -fmax-type-align=1 (windows.h).
+typedef uint32_t __attribute__((aligned(4))) Word;
+
+Word* generation_word(DWORD index) { return (Word*)&g_slots[index].generation; }
+uint32_t generation_of(DWORD index) { return __atomic_load_n(generation_word(index), __ATOMIC_RELAXED); }
 
 }  // namespace
 
@@ -44,7 +48,7 @@ BOOL TlsFree(DWORD index) {
         return FALSE;
     }
     g_slots[index].used = false;
-    __atomic_add_fetch(&g_slots[index].generation, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(generation_word(index), 1, __ATOMIC_RELAXED);
     return TRUE;
 }
 
