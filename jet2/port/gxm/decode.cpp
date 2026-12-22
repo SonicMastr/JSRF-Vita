@@ -1,0 +1,141 @@
+#include "decode.h"
+
+#include <cassert>
+#include <new>
+
+namespace jet2::gxm {
+
+namespace {
+
+// The record at `header`, which the recorder made there.
+template <class Record>
+const Record& as(const RecordHeader* header) {
+    return *std::launder(reinterpret_cast<const Record*>(header));
+}
+
+}  // namespace
+
+void Player::draw(const DrawRecord& r) {
+    SinkDraw d;
+    d.colour = r.colour.get();
+    d.depth = r.depth.get();
+    const auto* texture = std::launder(reinterpret_cast<const DrawTexture*>(&r + 1));
+    for (uint32_t i = 0; i < 4; i++) {
+        if (r.texture_mask & (1u << i)) {
+            d.textures[i] = texture->texture.get();
+            d.samplers[i] = &texture->sampler;
+            texture++;
+        } else {
+            d.textures[i] = nullptr;
+            d.samplers[i] = nullptr;
+        }
+    }
+    d.vertex_shader = r.vertex_shader.get();
+    d.pixel_shader = r.pixel_shader.get();
+    d.geometry = r.geometry.get();
+    d.vertices = r.vertices.get();
+    d.stride = r.stride;
+    d.vertex_count = r.vertex_count;
+    d.indices = r.indices.get();
+    d.index_count = r.index_count;
+    d.index32 = r.index32 != 0;
+    d.vertex_constants = r.vertex_constants.get();
+    d.vertex_constant_bytes = r.vertex_constant_bytes;
+    d.pixel_constants = r.pixel_constants.get();
+    d.pixel_constant_bytes = r.pixel_constant_bytes;
+    d.viewport = r.viewport;
+    d.scissor = &r.scissor;
+    d.state = &r.state;
+    d.blend_factor = r.blend_factor;
+    d.stencil_ref = r.stencil_ref;
+    sink_.draw(d);
+}
+
+bool Player::step() {
+    const RecordHeader* header = ring_.front();
+    if (!header) return false;
+    switch (static_cast<RecordType>(header->type)) {
+        case RecordType::Draw:
+            draw(as<DrawRecord>(header));
+            break;
+        case RecordType::ClearColour: {
+            const auto& r = as<ClearColourRecord>(header);
+            const RECT* rects = r.all ? nullptr : std::launder(reinterpret_cast<const RECT*>(&r + 1));
+            sink_.clear_colour(r.target.get(), r.rgba, rects, r.count);
+            break;
+        }
+        case RecordType::ClearDepth: {
+            const auto& r = as<ClearDepthRecord>(header);
+            sink_.clear_depth(r.target.get(), r.depth != 0, r.stencil != 0, r.z, r.stencil_value);
+            break;
+        }
+        case RecordType::Copy: {
+            const auto& r = as<CopyRecord>(header);
+            sink_.copy(r.to.get(), r.from.get());
+            break;
+        }
+        case RecordType::Read: {
+            const auto& r = as<ReadRecord>(header);
+            ReadResult* result = r.result.get();
+            result->ok = sink_.read(r.texture.get(), *result->pixels, result->width, result->height);
+            break;
+        }
+        case RecordType::CreateTexture: {
+            const auto& r = as<CreateTextureRecord>(header);
+            sink_.create_texture(r.texture.get(), r.desc, r.data.get());
+            break;
+        }
+        case RecordType::ReleaseTexture:
+            sink_.release_texture(as<ReleaseTextureRecord>(header).texture.get());
+            break;
+        case RecordType::CreateShader: {
+            const auto& r = as<CreateShaderRecord>(header);
+            sink_.create_shader(r.shader.get(), static_cast<gpu::Stage>(r.stage), r.attributes);
+            break;
+        }
+        case RecordType::ReleaseShader:
+            sink_.release_shader(as<ReleaseShaderRecord>(header).shader.get());
+            break;
+        case RecordType::CreateGeometry: {
+            const auto& r = as<CreateGeometryRecord>(header);
+            uint8_t* block = r.block.get();
+            const uint32_t vertex_bytes = r.stride * r.vertex_count;
+            sink_.create_geometry(r.geometry.get(), reinterpret_cast<const float*>(block), r.stride, r.vertex_count,
+                                  reinterpret_cast<const uint32_t*>(block + vertex_bytes), r.index_count, block);
+            break;
+        }
+        case RecordType::ReleaseGeometry:
+            sink_.release_geometry(as<ReleaseGeometryRecord>(header).geometry.get());
+            break;
+        case RecordType::EndFrame: {
+            const auto& r = as<EndFrameRecord>(header);
+            sink_.end_frame(r.back.get(), r.width, r.height, frame_);
+            break;
+        }
+        case RecordType::Present:
+            sink_.present(frame_);
+            frame_++;
+            break;
+        case RecordType::SetVSync:
+            sink_.set_vsync(as<SetVSyncRecord>(header).on != 0);
+            break;
+        case RecordType::Shutdown:
+            sink_.shutdown();
+            stopped_ = true;
+            break;
+        case RecordType::Padding:  // the ring skips it
+        default:
+            assert(false);
+            break;
+    }
+    ring_.pop();  // after the sink: the record's bytes were still in use
+    return true;
+}
+
+void Player::run() {
+    while (!stopped_) {
+        if (!step()) ring_.sleep();
+    }
+}
+
+}  // namespace jet2::gxm

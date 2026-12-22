@@ -1,0 +1,243 @@
+// The records of the ring: one for each gpu.h operation (Jet2 host/gpu.h, built from the user's clone) that the render
+// thread must carry out. Recorder (encode.h) writes them, Player (decode.h) reads them.
+//
+// gpu.h: "every pointer is only valid during the call" (Draw's), so each pointer argument becomes either a copy of its
+// bytes or a handle, a backend object that lives until its own release record has been played:
+//
+//   operation (gpu.h)            pointer                       in the record   why
+//   CreateTexture (:97)          desc                          copied          caller's local
+//                                initial[].data                bytes, staging  BC data is game memory, the rest
+//                                                                              textures.cpp's temporaries (:522-556)
+//   Release(Texture) (:98)       texture                       handle          backend object; freed when played
+//   ClearColour (:99)            target                        handle
+//                                rgba                          copied
+//                                rects                         copied          device.cpp's local vector (D3DDevice_Clear)
+//   ClearDepth (:100)            target                        handle
+//   Copy (:101)                  to, from                      handles
+//   Read (:104)                  texture                       handle
+//                                pixels, width, height         address of a    the caller is blocked in drain() until
+//                                                              ReadResult      the consumer has written them
+//   CreateShader (:107)          source                        nothing         the device resolves it on the game thread,
+//                                                                              which needs null on failure (design 3.2)
+//   CreateGeometry (:111)        vertices, indices             bytes, staging  device.cpp's s_fetched and s_expanded,
+//                                                                              overwritten by the next draw
+//   Release(Geometry) (:113)     geometry                      handle
+//   Submit (:115)                colour, depth, textures[],    handles
+//                                shaders, geometry
+//                                samplers, state, viewport,    copied          device.cpp's locals
+//                                scissor, blend factor
+//                                vertexConstants,              bytes, slot     s_programConstants/s_pixelConstants,
+//                                pixelConstants                                overwritten by the next draw (:2576)
+//                                vertices, indices             bytes, slot     s_fetched/s_expanded, as above
+//   EndFrame (:130)              back                          handle
+//
+// Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the game thread; SetHdr/
+// SetHdrMetadata keep gpu.h's defaults (no HDR); Resize is a no-op (design table, section 1); DisplayHdr,
+// FloatToBgra and ShaderCachePath are free functions.
+//
+// Addresses into the frame slot are used by the GPU as they are: sceGxmMapMemory maps memory at the same address for
+// CPU and GPU (SDK reference, Graphics Internals Guide, section 3).
+//
+// Records are trivially copyable, 4-byte aligned (Ring aligns to 4), and begin with their RecordHeader.
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
+#include <vector>
+
+#include "gpu.h"
+#include "ring.h"
+
+namespace jet2::gxm {
+
+enum class RecordType : uint16_t {
+    Padding = kPaddingType,
+    Draw,
+    ClearColour,
+    ClearDepth,
+    Copy,
+    Read,
+    CreateTexture,
+    ReleaseTexture,
+    CreateShader,
+    ReleaseShader,
+    CreateGeometry,
+    ReleaseGeometry,
+    EndFrame,
+    Present,
+    SetVSync,
+    Shutdown,
+};
+
+// A pointer kept as words, so that records stay 4-byte aligned on a 64-bit PC. One word on the Vita.
+template <class T>
+class RecordPtr {
+public:
+    void set(T* pointer) { std::memcpy(words_, &pointer, sizeof pointer); }
+    T* get() const {
+        T* pointer;
+        std::memcpy(&pointer, words_, sizeof pointer);
+        return pointer;
+    }
+
+private:
+    uint32_t words_[sizeof(T*) / sizeof(uint32_t)];
+};
+
+// Read's out-parameters, on the stack of the waiting caller.
+struct ReadResult {
+    std::vector<uint8_t>* pixels;
+    UINT width = 0, height = 0;
+    bool ok = false;
+};
+
+// gpu.h Submit(const Draw &) (:115; struct Draw :68). Followed by one DrawTexture for each bit of texture_mask, lowest
+// first: "samplers of the stages with a texture: the others' are not looked at" (:72).
+// Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
+// (SDK reference, Graphics Internals Guide 3.7: vertex data until vertex processing ends, uniform buffers read by the
+// fragment program until fragment processing ends).
+struct DrawRecord {
+    RecordHeader header;
+    uint8_t texture_mask;  // bit i: textures[i] is set
+    uint8_t stencil_ref;
+    // Of the slot's indices: SCE_GXM_INDEX_FORMAT_U32, else _U16; also part of the vertex program (its streams'
+    // indexSource). For kept geometry the device knows its own.
+    uint8_t index32;
+    uint8_t unused;
+    RecordPtr<gpu::Texture> colour, depth;
+    RecordPtr<gpu::Shader> vertex_shader, pixel_shader;
+    RecordPtr<gpu::Geometry> geometry;  // or null: vertices and indices below
+    RecordPtr<const uint8_t> vertices;  // or null; sceGxmSetVertexStream
+    RecordPtr<const uint8_t> indices;   // null with geometry; sceGxmDraw's indexData
+    RecordPtr<const uint8_t> vertex_constants;  // b0, or null; a uniform buffer's base address
+    RecordPtr<const uint8_t> pixel_constants;   // b1, or null
+    uint32_t vertex_count;
+    uint32_t index_count;  // sceGxmDraw's indexCount; kept geometry is drawn with its own (gpu_vulkan.cpp Submit)
+    uint16_t stride;       // part of the vertex program (SceGxmVertexStream)
+    uint16_t vertex_constant_bytes;
+    uint16_t pixel_constant_bytes;
+    uint16_t unused2;
+    float viewport[4];  // x, y, width, height; depth 0 to 1
+    RECT scissor;
+    gpu::State state;  // topology TOPOLOGY_LINES where the recorder expanded a line strip
+    float blend_factor[4];
+};
+
+struct DrawTexture {
+    RecordPtr<gpu::Texture> texture;
+    gpu::Sampler sampler;
+};
+
+// gpu.h ClearColour (:99). `all` when rects was null; otherwise `count` RECTs follow. Longer lists are several records.
+struct ClearColourRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> target;
+    float rgba[4];
+    uint32_t all;
+    uint32_t count;
+};
+constexpr uint32_t kMaxClearRects = 32;
+
+// gpu.h ClearDepth (:100). z is reversed: 0 is far (device.cpp:264).
+struct ClearDepthRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> target;
+    float z;
+    uint8_t depth, stencil, stencil_value, unused;
+};
+
+// gpu.h Copy (:101).
+struct CopyRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> to, from;
+};
+
+// gpu.h Read (:104).
+struct ReadRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> texture;
+    RecordPtr<ReadResult> result;
+};
+
+// gpu.h CreateTexture (:97). data: a staging block of texture_data_bytes(desc) bytes (texture_data.h), or null without
+// initial data. The sink releases it.
+struct CreateTextureRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> texture;
+    RecordPtr<uint8_t> data;
+    gpu::TextureDesc desc;
+};
+
+// gpu.h Release(Texture *) (:98) and Release(Geometry *) (:113), and the release of a shader, which gpu.h does not
+// have (for the device's teardown).
+struct ReleaseTextureRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> texture;
+};
+struct ReleaseShaderRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Shader> shader;
+};
+struct ReleaseGeometryRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Geometry> geometry;
+};
+
+// gpu.h CreateShader (:107): the shader patcher is the render thread's.
+struct CreateShaderRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Shader> shader;
+    uint16_t attributes;
+    uint16_t stage;  // gpu::Stage
+};
+
+// gpu.h CreateGeometry (:111). block: a staging block holding stride * vertex_count bytes of vertices (a multiple of 4,
+// as they are floats) and then index_count 32-bit indices. The sink releases it.
+struct CreateGeometryRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Geometry> geometry;
+    RecordPtr<uint8_t> block;
+    uint32_t stride, vertex_count, index_count;
+};
+
+// gpu.h EndFrame (:130). The frame's last scene: the sink's notification for this frame's slot goes with its end
+// (sceGxmEndScene's fragmentNotification, Graphics Internals Guide 3.7).
+struct EndFrameRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> back;
+    uint32_t width, height;
+};
+
+// gpu.h Present (:131; sceGxmDisplayQueueAddEntry, Graphics Internals Guide 3.8). Ends the frame.
+struct PresentRecord {
+    RecordHeader header;
+};
+
+// gpu.h SetVSync (:132): read by the display callback; recorded so it applies from the right frame.
+struct SetVSyncRecord {
+    RecordHeader header;
+    uint32_t on;
+};
+
+// The last record.
+struct ShutdownRecord {
+    RecordHeader header;
+};
+
+// Every record is a plain 4-byte-aligned block of whole words.
+template <class Record>
+constexpr bool kIsRecord = std::is_trivially_copyable<Record>::value && alignof(Record) <= 4 && sizeof(Record) % 4 == 0;
+static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTexture> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>, "");
+static_assert(kIsRecord<ClearDepthRecord> && kIsRecord<CopyRecord> && kIsRecord<ReadRecord>, "");
+static_assert(kIsRecord<CreateTextureRecord> && kIsRecord<ReleaseTextureRecord> && kIsRecord<CreateShaderRecord>, "");
+static_assert(kIsRecord<ReleaseShaderRecord> && kIsRecord<CreateGeometryRecord> && kIsRecord<ReleaseGeometryRecord>, "");
+static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord<SetVSyncRecord> &&
+                  kIsRecord<ShutdownRecord>,
+              "");
+// gpu.h compares these as bytes: copied as they are.
+static_assert(sizeof(gpu::State) == 24 && sizeof(gpu::Sampler) == 32, "gpu.h's State and Sampler have changed");
+// On the Vita (32-bit pointers) a draw is 132 bytes and 36 a texture.
+static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 132 && sizeof(DrawTexture) == 36), "");
+
+}  // namespace jet2::gxm
