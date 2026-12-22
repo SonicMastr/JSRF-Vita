@@ -55,7 +55,7 @@ cat > "$src/fold.h" <<'FOLD'
 #define FOLD_C
 FOLD
 
-gcc_version="$(ls "$sdk/arm-vita-eabi/include/c++" | head -1)"
+gcc_version="$(ls "$sdk/arm-vita-eabi/include/c++" | sort -V | tail -1)"
 flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D__vita__ -D_XBOX
     --sysroot="$sdk/arm-vita-eabi"
     -isystem "$sdk/arm-vita-eabi/include/c++/$gcc_version"
@@ -65,7 +65,23 @@ flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D_
     # wchar_t is 16 bits and an enum an int, as the Xbox's compiler had them: the game's structures hold both
     -fshort-wchar -fno-short-enums
     -O2 -g -w -c -ferror-limit=5 -I"$src")
-[ -n "$xdk" ] && flags+=(-idirafter "$xdk")
+if [ -n "$xdk" ]; then
+    # The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so
+    # only the headers that neither VitaSDK nor clang has are copied, under lower-case names (the sources and the
+    # XDK's own headers spell them in several cases, and this file system tells the cases apart).
+    xdk_copy="$out/xdk"; rm -rf "$xdk_copy"; mkdir -p "$xdk_copy"
+    clang_include="$(clang -print-resource-dir)/include"
+    for header in "$xdk"/*; do
+        base="$(basename "$header")"; lower="${base,,}"
+        case "$lower" in *.h|*.inl) ;; *) continue ;; esac   # the names without a suffix are Microsoft's C++ library
+        if [ -e "$sdk/arm-vita-eabi/include/$lower" ] || [ -e "$clang_include/$lower" ]; then continue; fi
+        cp "$header" "$xdk_copy/$lower"
+        [ "$base" = "$lower" ] || ln -sf "$lower" "$xdk_copy/$base"
+        [ -e "$xdk_copy/${base^^}" ] || ln -sf "$lower" "$xdk_copy/${base^^}"
+    done
+    python3 "$repo/jet2/vita/patch_xdk.py" "$xdk_copy"
+    flags+=(-include "$repo/jet2/vita/prelude.h" -idirafter "$repo/jet2/vita/include" -idirafter "$xdk_copy")
+fi
 
 export obj log src
 compile_unit() {
@@ -87,7 +103,7 @@ units() {
     find "$src/JSRF" "$src/MUSASHI" "$src/CRI" \( -name '*.cpp' -o -name '*.c' \) \
         -not -name 'fold_*' -not -name 'unwind_*' "$@"
 }
-units -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"
+units ${JET2_ONLY:+-path "*$JET2_ONLY*"} -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"
 
 total="$(units | wc -l)"
 failed="$(find "$log" -name '*.err' | wc -l)"
