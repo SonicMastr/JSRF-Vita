@@ -240,12 +240,15 @@ int GetThreadPriority(HANDLE handle) {
 // Vita threads have no priority boost.
 BOOL SetThreadPriorityBoost(HANDLE handle, BOOL) { return thread_of(handle) ? TRUE : FALSE; }
 
-// The Vita has no per-thread cycle count a program may read; the clock at the CPU's 444 MHz stands in (the host uses
-// it for timing reports only).
+// The Vita has no per-thread cycle counter a program may read; run time and the clock, both at the CPU's 444 MHz,
+// stand in for QueryThreadCycleTime and __rdtsc (the host compares the two in its timing report).
 BOOL QueryThreadCycleTime(HANDLE handle, ULONG64* cycles) {
-    if (!thread_of(handle) || !cycles) return FALSE;
-    *cycles = jet2::os::monotonic_us() * 444;
+    jet2::Ref<ThreadObject> thread = thread_of(handle);
+    if (!thread || !cycles) return FALSE;
+    *cycles = jet2::os::thread_cpu_us(thread->os_id) * 444;
     return TRUE;
 }
+
+unsigned long long jet2_rdtsc(void) { return jet2::os::monotonic_us() * 444; }
 
 }  // extern "C"

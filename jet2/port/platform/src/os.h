@@ -61,6 +61,18 @@ void block_free(void* base);
 // User memory in all (as at start) and still free.
 void memory_info(size_t* total, size_t* available);
 
+// The lock of the game's heap (arena.cpp). Its storage is static: the heap is used before and by every allocator.
+void arena_lock();
+void arena_unlock();
+// A heap of its own inside [base, base + bytes); calls are made with arena_lock held.
+void* mspace_create(void* base, size_t bytes);
+void* mspace_alloc(void* space, size_t bytes);  // 16-byte aligned; nullptr when there is no room
+size_t mspace_usable(void* space, void* block);  // the bytes the block takes
+void mspace_free(void* space, void* block);
+
+// CPU time a thread has had, in microseconds.
+uint64_t thread_cpu_us(uint32_t id);
+
 [[noreturn]] void process_exit(int code);
 
 }  // namespace jet2::os

@@ -11,7 +11,7 @@
 #include <mutex>
 #include <thread>
 
-#include "os.h"
+#include "../os.h"
 #include "os_std.h"
 
 namespace jet2::os {
@@ -142,9 +142,9 @@ Blocks& blocks() {
 
 }  // namespace
 
-void set_memory_budget(size_t bytes) {
+void set_memory_headroom(size_t bytes) {
     std::lock_guard<std::mutex> lock(blocks().mutex);
-    blocks().budget = bytes ? bytes : kDefaultBudget;
+    blocks().budget = bytes ? blocks().used + bytes : kDefaultBudget;
 }
 
 void* block_alloc(size_t bytes) {
@@ -174,6 +174,71 @@ void memory_info(size_t* total, size_t* available) {
     std::lock_guard<std::mutex> lock(b.mutex);
     *total = b.budget;
     *available = b.budget > b.used ? b.budget - b.used : 0;
+}
+
+namespace {
+
+std::mutex g_arena_mutex;
+
+// A first-fit heap over a region, with its books outside it.
+struct Space {
+    std::map<uintptr_t, size_t> free;  // start -> bytes, merged when adjacent
+    std::map<uintptr_t, size_t> used;
+};
+
+}  // namespace
+
+void arena_lock() { g_arena_mutex.lock(); }
+void arena_unlock() { g_arena_mutex.unlock(); }
+
+void* mspace_create(void* base, size_t bytes) {
+    Space* space = new Space;
+    space->free[(uintptr_t)base] = bytes;
+    return space;
+}
+
+void* mspace_alloc(void* handle, size_t bytes) {
+    Space& space = *static_cast<Space*>(handle);
+    const size_t size = (bytes + 15) & ~size_t{15};
+    for (auto it = space.free.begin(); it != space.free.end(); ++it) {
+        if (it->second < size) continue;
+        const uintptr_t at = it->first;
+        const size_t left = it->second - size;
+        space.free.erase(it);
+        if (left) space.free[at + size] = left;
+        space.used[at] = size;
+        return (void*)at;
+    }
+    return nullptr;
+}
+
+size_t mspace_usable(void* handle, void* block) { return static_cast<Space*>(handle)->used.at((uintptr_t)block); }
+
+void mspace_free(void* handle, void* block) {
+    Space& space = *static_cast<Space*>(handle);
+    const uintptr_t at = (uintptr_t)block;
+    size_t size = space.used.at(at);
+    space.used.erase(at);
+    auto next = space.free.lower_bound(at);
+    if (next != space.free.end() && at + size == next->first) {
+        size += next->second;
+        next = space.free.erase(next);
+    }
+    if (next != space.free.begin()) {
+        auto before = std::prev(next);
+        if (before->first + before->second == at) {
+            before->second += size;
+            return;
+        }
+    }
+    space.free[at] = size;
+}
+
+uint64_t thread_cpu_us(uint32_t id) {
+    if (id != current_thread_id()) return 0;
+    timespec time{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
+    return (uint64_t)time.tv_sec * 1000000 + (uint64_t)time.tv_nsec / 1000;
 }
 
 }  // namespace jet2::os

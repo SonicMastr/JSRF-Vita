@@ -110,7 +110,7 @@ TEST_CASE("VirtualProtect records the protection the game sets and gives back th
 }
 
 TEST_CASE("running out of memory fails cleanly and is counted in the report") {
-    jet2::os::set_memory_budget(16 * 1024 * 1024);
+    jet2::os::set_memory_headroom(16 * 1024 * 1024);
     MEMORYSTATUS before{};
     before.dwLength = sizeof before;
     GlobalMemoryStatus(&before);
@@ -123,7 +123,7 @@ TEST_CASE("running out of memory fails cleanly and is counted in the report") {
     CHECK(VirtualAlloc(nullptr, 64 * 1024 * 1024, MEM_COMMIT, PAGE_READWRITE) == nullptr);
     CHECK(GetLastError() == ERROR_NOT_ENOUGH_MEMORY);
     VirtualFree(big, 0, MEM_RELEASE);
-    jet2::os::set_memory_budget(0);
+    jet2::os::set_memory_headroom(0);
 }
 
 TEST_CASE("the heap calls") {

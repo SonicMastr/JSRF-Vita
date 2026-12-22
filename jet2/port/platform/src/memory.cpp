@@ -11,6 +11,7 @@
 #include <map>
 #include <vector>
 
+#include "arena.h"
 #include "os.h"
 
 namespace {
@@ -199,26 +200,32 @@ UINT GetWriteWatch(DWORD, void*, SIZE_T, void**, ULONG_PTR*, DWORD*) {
 
 BOOL IsBadReadPtr(const void* address, UINT_PTR) { return address == nullptr; }
 
-// One heap: the C library's, so a block may be freed by either side.
+// The process heap is the C library's, so a block may be freed by either side; the game heap (arena.h) is the other.
 HANDLE GetProcessHeap(void) { return (HANDLE)(intptr_t)1; }
 HANDLE HeapCreate(DWORD, SIZE_T, SIZE_T) { return GetProcessHeap(); }
 BOOL HeapDestroy(HANDLE) { return TRUE; }
 
-void* KernelHeapAlloc(HANDLE, DWORD flags, SIZE_T size) {
+// Always zeroed, as Jet2's posix layer gives it.
+void* KernelHeapAlloc(HANDLE heap, DWORD, SIZE_T size) {
     const size_t bytes = size ? size : 1;
-    void* block = (flags & HEAP_ZERO_MEMORY) ? calloc(1, bytes) : malloc(bytes);
+    void* block = heap == jet2::arena_heap() ? jet2::arena_alloc(bytes) : calloc(1, bytes);
     if (!block) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return block;
 }
 
-BOOL KernelHeapFree(HANDLE, DWORD, void* block) {
-    free(block);
+BOOL KernelHeapFree(HANDLE heap, DWORD, void* block) {
+    if (!block) return TRUE;
+    if (heap == jet2::arena_heap())
+        jet2::arena_free(block);
+    else
+        free(block);
     return TRUE;
 }
 
 void GlobalMemoryStatus(MEMORYSTATUS* status) {
     size_t total = 0, available = 0;
     jet2::os::memory_info(&total, &available);
+    available += jet2::arena_free_bytes();
     memset(status, 0, sizeof *status);
     status->dwLength = sizeof *status;
     status->dwTotalPhys = status->dwTotalVirtual = status->dwTotalPageFile = total;

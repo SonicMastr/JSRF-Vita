@@ -5,6 +5,7 @@
 //
 // Link with SceKernelThreadMgr, SceProcessmgr, SceRtc and SceDisplay stubs.
 #include <psp2/display.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -16,7 +17,7 @@
 #include <cstring>
 #include <new>
 
-#include "os.h"
+#include "../os.h"
 
 namespace jet2::os {
 
@@ -188,6 +189,45 @@ void memory_info(size_t* total, size_t* available) {
     *available = free_blocks + (size_t)heap.fordblks;
     static const size_t at_start = free_blocks + (size_t)heap.arena;
     *total = at_start;
+}
+
+namespace {
+
+// Created on first use, without allocating: malloc is wrapped onto the heap this lock guards.
+SceKernelLwMutexWork g_arena_work;
+// Explicitly aligned, so that the atomics stay instructions under -fmax-type-align=1 (windows.h).
+typedef int __attribute__((aligned(4))) Word;
+Word g_arena_state;  // 0 none, 1 being made, 2 ready
+
+}  // namespace
+
+void arena_lock() {
+    while (__atomic_load_n(&g_arena_state, __ATOMIC_ACQUIRE) != 2) {
+        int none = 0;
+        if (__atomic_compare_exchange_n(&g_arena_state, &none, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            sceKernelCreateLwMutex(&g_arena_work, "jet2 heap", 0, 0, nullptr);
+            __atomic_store_n(&g_arena_state, 2, __ATOMIC_RELEASE);
+        } else {
+            sceKernelDelayThread(100);
+        }
+    }
+    sceKernelLockLwMutex(&g_arena_work, 1, nullptr);
+}
+
+void arena_unlock() { sceKernelUnlockLwMutex(&g_arena_work, 1); }
+
+// SceLibKernel's dlmalloc heaps over memory the program gives them (VitaSDK psp2/kernel/clib.h; not in Sony's SDK
+// reference).
+void* mspace_create(void* base, size_t bytes) { return sceClibMspaceCreate(base, (SceSize)bytes); }
+void* mspace_alloc(void* space, size_t bytes) { return sceClibMspaceMemalign(space, 16, (SceSize)bytes); }
+size_t mspace_usable(void*, void* block) { return sceClibMspaceMallocUsableSize(block); }
+void mspace_free(void* space, void* block) { sceClibMspaceFree(space, block); }
+
+uint64_t thread_cpu_us(uint32_t id) {
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    if (sceKernelGetThreadInfo((SceUID)id, &info) < 0) return 0;
+    return (uint64_t)info.runClocks;
 }
 
 void process_exit(int code) {
