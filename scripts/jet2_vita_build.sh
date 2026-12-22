@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Compiles the decompiled game (Jet2Decomp: the game, MUSASHI and CRI, CC0, github.com/2Jet2Set/Jet2Decomp) natively
+# for the PS Vita, in place of the static translation of the XBE. Run it in WSL from the repository root:
+#
+#   JET2DECOMP=/path/to/Jet2Decomp [XDK_INCLUDE=/path/to/xdk/include] bash scripts/jet2_vita_build.sh
+#
+# What it does today: copies the decompilation's src/ to a shadow tree, compiles every unit clang takes into
+# build/jet2-vita/obj, archives them as libjet2game.a, and reports the units that fail with the first error of each
+# kind. It does not link a program yet: the platform side (xd3d8, xdsound, xapi) is still bound to XBE addresses.
+#
+# Needs: VitaSDK (default /usr/local/vitasdk, or $VITASDK), clang 18 or newer, rsync. The decompilation and the XDK's
+# headers are the user's own copies and are never committed (AGENTS rule 3); neither is anything under build/.
+#
+# Why clang and not VitaSDK's GCC: the source is written for Microsoft's 2002 compiler (__declspec, __int64,
+# anonymous structures, MS bit-field layout), which clang takes with -fms-extensions and -mms-bitfields. Its ARMv7
+# hard-float objects link with VitaSDK's ld and libraries (checked 2026-12-22).
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+decomp="${JET2DECOMP:?set JET2DECOMP to a checkout of Jet2Decomp}"
+xdk="${XDK_INCLUDE:-}"
+sdk="${VITASDK:-/usr/local/vitasdk}"
+out="${JET2_VITA_BUILD:-$repo/build/jet2-vita}"
+jobs="${JET2_JOBS:-$(nproc)}"
+[ -d "$decomp/src/JSRF" ] || { echo "jet2 build: $decomp/src/JSRF is missing" >&2; exit 1; }
+[ -x "$sdk/bin/arm-vita-eabi-ar" ] || { echo "jet2 build: VitaSDK is not at $sdk" >&2; exit 1; }
+if [ -n "$xdk" ] && [ ! -e "$xdk/xtl.h" ] && [ ! -e "$xdk/XTL.h" ]; then
+    echo "jet2 build: XDK_INCLUDE has no xtl.h" >&2; exit 1
+fi
+
+src="$out/src"; obj="$out/obj"; log="$out/log"
+mkdir -p "$src" "$obj" "$log"
+rsync -a --delete "$decomp/src/" "$src/"
+
+# The fold stand-ins (Jet2Decomp docs/layout.md, "The fold") are naked x86 functions that only steer the 2002
+# linker's sort of identical functions. Nothing calls them, so here each is an empty static function, and the
+# fold_* and unwind_* units, which hold nothing else, are not compiled at all.
+cat > "$src/fold.h" <<'FOLD'
+#define UNUSED(n) static void fold_##n(void) {
+#define RAW(n) static void fold_##n(void) {
+#define REL(n)
+#define BYTE(b)
+#define NOP1
+#define NOP2
+#define NOP4
+#define NOP8
+#define NOP16
+#define NOP32
+#define NOP64
+#define NOP128
+#define NOP256
+#define NOP512
+#define END }
+#define STOP }
+#define FOLD_C
+FOLD
+
+gcc_version="$(ls "$sdk/arm-vita-eabi/include/c++" | head -1)"
+flags=(--target=armv7a-none-eabi -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -D__vita__ -D_XBOX
+    --sysroot="$sdk/arm-vita-eabi"
+    -isystem "$sdk/arm-vita-eabi/include/c++/$gcc_version"
+    -isystem "$sdk/arm-vita-eabi/include/c++/$gcc_version/arm-vita-eabi"
+    -isystem "$sdk/arm-vita-eabi/include"
+    -fms-extensions -fdeclspec -mms-bitfields
+    # wchar_t is 16 bits and an enum an int, as the Xbox's compiler had them: the game's structures hold both
+    -fshort-wchar -fno-short-enums
+    -O2 -g -w -c -ferror-limit=5 -I"$src")
+[ -n "$xdk" ] && flags+=(-idirafter "$xdk")
+
+export obj log src
+compile_unit() {
+    local unit="$1"; shift
+    local name; name="$(echo "${unit#"$src"/}" | tr '/' '_')"
+    local compiler
+    # CRI's C is C89: it calls functions it has not declared
+    if [[ "$unit" == *.cpp ]]; then compiler=(clang++ -std=gnu++17); else compiler=(clang -std=gnu89); fi
+    if "${compiler[@]}" "$@" "$unit" -o "$obj/$name.o" 2> "$log/$name.err"; then
+        rm -f "$log/$name.err"
+    else
+        rm -f "$obj/$name.o"
+    fi
+}
+export -f compile_unit
+
+rm -f "$log"/*.err
+units() {
+    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" \( -name '*.cpp' -o -name '*.c' \) \
+        -not -name 'fold_*' -not -name 'unwind_*' "$@"
+}
+units -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"
+
+total="$(units | wc -l)"
+failed="$(find "$log" -name '*.err' | wc -l)"
+rm -f "$out/libjet2game.a"
+if [ "$failed" -lt "$total" ]; then
+    find "$obj" -name '*.o' -print0 | xargs -0 "$sdk/bin/arm-vita-eabi-ar" rcs "$out/libjet2game.a"
+fi
+echo "jet2 build: $((total - failed)) of $total units compiled into $out/libjet2game.a"
+if [ "$failed" -gt 0 ]; then
+    echo "jet2 build: the first error of each failed unit, by kind:"
+    find "$log" -name '*.err' -exec grep -h -m1 'error:' {} \; |
+        sed -E 's/^[^ ]+ (fatal )?error: //' | sed -E "s/'[^']*'/'X'/g" | sort | uniq -c | sort -rn | head -30
+    [ -z "$xdk" ] && echo "jet2 build: XDK_INCLUDE is not set, so every unit that includes <xtl.h> fails"
+    exit 2
+fi
