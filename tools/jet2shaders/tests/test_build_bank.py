@@ -123,6 +123,20 @@ class BuildTest(unittest.TestCase):
         build_bank.build(self.root / 'hlsl', self.root / 'bank', again, jobs=1, log=lambda text: None)
         self.assertEqual(again.compiled, [])
 
+    def test_an_internal_compiler_error_is_retried_at_lower_levels(self):
+        class CrashesAtThree(FakeTools):
+            def compile(self, cwd, key_hex, profile, level, options, timeout):
+                if level == 3:
+                    return gxmbank.CompileResult(False, 'error D0409: fatal internal compiler error', None, None)
+                return super().compile(cwd, key_hex, profile, level, options, timeout)
+
+        manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', CrashesAtThree(), jobs=1,
+                                    log=lambda text: None)
+        self.assertTrue(all(e['ok'] and e['options'][0] == '-O2' for e in manifest['entries']))
+        again = CrashesAtThree()
+        build_bank.build(self.root / 'hlsl', self.root / 'bank', again, jobs=1, log=lambda text: None)
+        self.assertEqual(again.compiled, [])
+
     def test_failures_are_listed_by_kind(self):
         lines = []
         manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(fail=True), jobs=1,

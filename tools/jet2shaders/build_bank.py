@@ -96,6 +96,17 @@ def variants_of(source):
     return ('full', 'noblur') if translate.has_blur(source) else ('full',)
 
 
+def compile_program(tools, folder, name, profile, level, timeout):
+    """(result, options used). psp2cgc 3.5 crashes (D0409, internal compiler error) on some of the vertex programs at
+    -O3 and compiles the same text one level down, so an internal error is retried at each lower level."""
+    while True:
+        options = ['-O%d' % level] + list(OPTIONS)
+        compiled = tools.compile(folder, name, profile, level, options, timeout)
+        if compiled.ok or 'D0409' not in compiled.log or level == 0:
+            return compiled, options
+        level -= 1
+
+
 def build_one(source_path, variant, out, tools, level, timeout, previous):
     data = source_path.read_bytes()
     name = bank_name(data) + ('' if variant == 'full' else '-' + variant)
@@ -108,8 +119,7 @@ def build_one(source_path, variant, out, tools, level, timeout, previous):
         return entry
     entry.update(stage=result.stage, attribute_mask=result.attribute_mask)
     cg = result.cg.encode('utf-8')
-    options = ['-O%d' % level] + list(OPTIONS)
-    key = {'cg_sha256': gxmbank.sha256_hex(cg), 'options': options,
+    key = {'cg_sha256': gxmbank.sha256_hex(cg), 'requested': ['-O%d' % level] + list(OPTIONS),
            'compiler_sha256': tools.compiler_identity()['sha256']}
     gxp_path = out / (name + '.gxp')
     if previous and previous.get('ok') and all(previous.get(k) == v for k, v in key.items()) and gxp_path.is_file():
@@ -118,8 +128,8 @@ def build_one(source_path, variant, out, tools, level, timeout, previous):
     folder = out / 'work' / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'program.cg').write_bytes(cg)
-    compiled = tools.compile(folder, name, PROFILES[result.stage], level, options, timeout)
-    entry['messages'] = compiled.log
+    compiled, options = compile_program(tools, folder, name, PROFILES[result.stage], level, timeout)
+    entry.update(messages=compiled.log, options=options)
     if not compiled.ok:
         entry['error_kind'] = error_kind(compiled.log)
         gxp_path.unlink(missing_ok=True)
