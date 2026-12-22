@@ -1,0 +1,14 @@
+// Knobs of the PC implementation of the OS interface, for the tests.
+#pragma once
+
+#include <stddef.h>
+
+namespace jet2::os {
+
+// Lets block_alloc give out only this much more than it has out now; 0: back to the Vita's usual user budget (300 MB).
+void set_memory_headroom(size_t bytes);
+
+// Every file read and write first sleeps this long (overlapped I/O tests).
+void set_io_delay(unsigned us);
+
+}  // namespace jet2::os

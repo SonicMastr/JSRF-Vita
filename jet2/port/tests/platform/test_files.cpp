@@ -1,0 +1,263 @@
+// Paths (drive letters, case), files, directories and find-first.
+#include <windows.h>
+
+#include <set>
+#include <string>
+#include <vector>
+
+#include "doctest.h"
+#include "temp_tree.h"
+
+using test_support::TempTree;
+using test_support::widen;
+
+namespace {
+
+HANDLE open(const wchar_t* path, DWORD access = GENERIC_READ, DWORD disposition = OPEN_EXISTING, DWORD flags = 0) {
+    return CreateFileW(path, access, FILE_SHARE_READ, nullptr, disposition, flags, nullptr);
+}
+
+std::string read_all(HANDLE file) {
+    std::string text;
+    char buffer[7];
+    DWORD got = 0;
+    while (ReadFile(file, buffer, sizeof buffer, &got, nullptr) && got) text.append(buffer, got);
+    return text;
+}
+
+std::set<std::wstring> find_names(const wchar_t* pattern) {
+    std::set<std::wstring> names;
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(pattern, &data);
+    if (find == INVALID_HANDLE_VALUE) return names;
+    do names.insert(data.cFileName);
+    while (FindNextFileW(find, &data));
+    CHECK(GetLastError() == ERROR_NO_MORE_FILES);
+    FindClose(find);
+    return names;
+}
+
+}  // namespace
+
+TEST_CASE("Xbox drive letters map to the configured folders") {
+    TempTree tree;
+    CHECK(HostNativePath(L"D:\\Media\\a.bin") == tree.path("game/Media/a.bin"));
+    CHECK(HostNativePath(L"d:/Media") == tree.path("game/Media"));
+    CHECK(HostNativePath(L"T:\\x") == tree.path("save/x"));
+    CHECK(HostNativePath(L"U:\\x") == tree.path("save/x"));
+    CHECK(HostNativePath(L"Z:\\") == tree.path("cache"));
+    CHECK(HostNativePath(L"D:") == tree.path("game"));
+}
+
+TEST_CASE("device paths pass through, relative ones are under the base folder, and dots are removed") {
+    TempTree tree;
+    CHECK(HostNativePath(L"ux0:\\data\\jsrf\\game\\a") == "ux0:data/jsrf/game/a");
+    CHECK(HostNativePath(L"ux0:data/jsrf/") == "ux0:data/jsrf");
+    CHECK(HostNativePath(L"host0:C:\\Users\\x\\data\\f") == "host0:C:/Users/x/data/f");
+    CHECK(HostNativePath(L"app0:sce_sys") == "app0:sce_sys");
+    CHECK(HostNativePath(L"logs\\a.txt") == tree.path("logs/a.txt"));
+    CHECK(HostNativePath(L"D:\\a\\.\\b\\..\\c") == tree.path("game/a/c"));
+    CHECK(HostNativePath(L"D:\\..\\..\\x") == tree.path("game/x"));
+}
+
+TEST_CASE("a path is found whatever its case") {
+    TempTree tree;
+    tree.make("game/Media");
+    tree.make("game/Media/Player");
+    tree.write("game/Media/Player/Beat.dat", "beat");
+    HANDLE file = open(L"D:\\MEDIA\\player\\BEAT.DAT");
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    CHECK(read_all(file) == "beat");
+    CloseHandle(file);
+    CHECK(GetFileAttributesW(L"d:\\media\\PLAYER") == FILE_ATTRIBUTE_DIRECTORY);
+    // Writing to an existing file with another case writes that file.
+    HANDLE out = open(L"D:\\media\\player\\beat.DAT", GENERIC_WRITE, CREATE_ALWAYS);
+    REQUIRE(out != INVALID_HANDLE_VALUE);
+    CloseHandle(out);
+    CHECK(find_names(L"D:\\Media\\Player\\*") == std::set<std::wstring>{L"Beat.dat"});
+}
+
+TEST_CASE("a file made by someone else is found too") {
+    TempTree tree;
+    CHECK(GetFileAttributesW(L"D:\\late.bin") == INVALID_FILE_ATTRIBUTES);
+    tree.write("game/Late.bin", "x");
+    CHECK(GetFileAttributesW(L"D:\\Late.bin") != INVALID_FILE_ATTRIBUTES);
+}
+
+TEST_CASE("creation dispositions and their errors") {
+    TempTree tree;
+    CHECK(open(L"T:\\none") == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(open(L"T:\\no\\where") == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_PATH_NOT_FOUND);
+
+    HANDLE file = open(L"T:\\new", GENERIC_WRITE, CREATE_NEW);
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    CHECK(WriteFile(file, "hello", 5, &written, nullptr) == TRUE);
+    CHECK(written == 5);
+    CloseHandle(file);
+    CHECK(open(L"T:\\new", GENERIC_WRITE, CREATE_NEW) == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_FILE_EXISTS);
+
+    file = open(L"T:\\new", GENERIC_WRITE, OPEN_ALWAYS);
+    CHECK(GetLastError() == ERROR_ALREADY_EXISTS);
+    CloseHandle(file);
+    CHECK(tree.read("save/new") == "hello");
+
+    file = open(L"T:\\new", GENERIC_WRITE, CREATE_ALWAYS);
+    CHECK(GetLastError() == ERROR_ALREADY_EXISTS);
+    CloseHandle(file);
+    CHECK(tree.read("save/new").empty());
+
+    file = open(L"T:\\other", GENERIC_WRITE, OPEN_ALWAYS);
+    CHECK(GetLastError() == ERROR_SUCCESS);
+    CloseHandle(file);
+
+    tree.make("save/dir");
+    CHECK(open(L"T:\\dir") == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_ACCESS_DENIED);
+}
+
+TEST_CASE("reading and writing move the file pointer, and end of file reads nothing") {
+    TempTree tree;
+    tree.write("save/data", "0123456789");
+    HANDLE file = open(L"T:\\data", GENERIC_READ | GENERIC_WRITE);
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    char buffer[4];
+    DWORD got = 0;
+    CHECK(ReadFile(file, buffer, 4, &got, nullptr) == TRUE);
+    CHECK(std::string(buffer, got) == "0123");
+    CHECK(SetFilePointer(file, 2, nullptr, FILE_CURRENT) == 6);
+    CHECK(ReadFile(file, buffer, 4, &got, nullptr) == TRUE);
+    CHECK(std::string(buffer, got) == "6789");
+    CHECK(ReadFile(file, buffer, 4, &got, nullptr) == TRUE);
+    CHECK(got == 0);
+    CHECK(SetFilePointer(file, -3, nullptr, FILE_END) == 7);
+    LARGE_INTEGER distance, position;
+    distance.QuadPart = -100;
+    CHECK(SetFilePointerEx(file, distance, &position, FILE_BEGIN) == FALSE);
+    distance.QuadPart = 1;
+    CHECK(SetFilePointerEx(file, distance, &position, FILE_CURRENT) == TRUE);
+    CHECK(position.QuadPart == 8);
+    CHECK(WriteFile(file, "AB", 2, &got, nullptr) == TRUE);
+    CHECK(SetFilePointer(file, 4, nullptr, FILE_BEGIN) == 4);
+    CHECK(SetEndOfFile(file) == TRUE);
+    CHECK(FlushFileBuffers(file) == TRUE);
+    DWORD high = 7;
+    CHECK(GetFileSize(file, &high) == 4);
+    CHECK(high == 0);
+    LARGE_INTEGER size;
+    CHECK(GetFileSizeEx(file, &size) == TRUE);
+    CHECK(size.QuadPart == 4);
+    CloseHandle(file);
+    CHECK(tree.read("save/data") == "0123");
+    CHECK(GetFileSize(file, nullptr) == INVALID_FILE_SIZE);
+}
+
+TEST_CASE("an OVERLAPPED on an ordinary handle reads at its offset and completes at once") {
+    TempTree tree;
+    tree.write("save/data", "0123456789");
+    HANDLE file = open(L"T:\\data");
+    char buffer[4];
+    DWORD got = 0;
+    OVERLAPPED at{};
+    at.Offset = 3;
+    CHECK(ReadFile(file, buffer, 4, &got, &at) == TRUE);
+    CHECK(std::string(buffer, got) == "3456");
+    CHECK(at.InternalHigh == 4);
+    CHECK(HasOverlappedIoCompleted(&at));
+    at.Offset = 10;
+    CHECK(ReadFile(file, buffer, 4, &got, &at) == FALSE);
+    CHECK(GetLastError() == ERROR_HANDLE_EOF);
+    CloseHandle(file);
+}
+
+TEST_CASE("directories: create, remove and their errors") {
+    TempTree tree;
+    CHECK(CreateDirectoryW(L"T:\\a", nullptr) == TRUE);
+    CHECK(CreateDirectoryW(L"T:\\a\\", nullptr) == FALSE);
+    CHECK(GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(CreateDirectoryW(L"T:\\x\\y", nullptr) == FALSE);
+    CHECK(GetLastError() == ERROR_PATH_NOT_FOUND);
+    tree.write("save/a/f", "1");
+    CHECK(RemoveDirectoryW(L"T:\\a") == FALSE);
+    CHECK(GetLastError() == ERROR_DIR_NOT_EMPTY);
+    CHECK(DeleteFileW(L"T:\\a") == FALSE);
+    CHECK(GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(DeleteFileW(L"T:\\A\\F") == TRUE);
+    CHECK(DeleteFileW(L"T:\\a\\f") == FALSE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(RemoveDirectoryW(L"T:\\a") == TRUE);
+    CHECK(GetFileAttributesW(L"T:\\a") == INVALID_FILE_ATTRIBUTES);
+}
+
+TEST_CASE("move and copy") {
+    TempTree tree;
+    tree.write("save/one", "1");
+    tree.write("save/two", "2");
+    CHECK(MoveFileExW(L"T:\\one", L"T:\\two", 0) == FALSE);
+    CHECK(GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(MoveFileExW(L"T:\\one", L"T:\\two", MOVEFILE_REPLACE_EXISTING) == TRUE);
+    CHECK(tree.read("save/two") == "1");
+    CHECK(CopyFileW(L"T:\\two", L"T:\\three", TRUE) == TRUE);
+    CHECK(CopyFileW(L"T:\\two", L"T:\\three", TRUE) == FALSE);
+    CHECK(GetLastError() == ERROR_FILE_EXISTS);
+    CHECK(tree.read("save/three") == "1");
+    CHECK(CopyFileW(L"T:\\none", L"T:\\four", TRUE) == FALSE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(MoveFileExW(L"T:\\none", L"T:\\four", 0) == FALSE);
+    CHECK(SetFileAttributesW(L"T:\\two", FILE_ATTRIBUTE_NORMAL) == TRUE);
+    CHECK(SetFileAttributesW(L"T:\\none", FILE_ATTRIBUTE_NORMAL) == FALSE);
+}
+
+TEST_CASE("find lists what matches, without dot entries") {
+    TempTree tree;
+    tree.make("save/g");
+    tree.make("save/g/Sub");
+    tree.write("save/g/a.xbx", "12345");
+    tree.write("save/g/B.XBX", "");
+    tree.write("save/g/c.txt", "");
+    CHECK(find_names(L"U:\\g\\*") == std::set<std::wstring>{L"a.xbx", L"B.XBX", L"c.txt", L"Sub"});
+    CHECK(find_names(L"U:\\g\\*.*") == std::set<std::wstring>{L"a.xbx", L"B.XBX", L"c.txt", L"Sub"});
+    CHECK(find_names(L"U:\\g\\*.xbx") == std::set<std::wstring>{L"a.xbx", L"B.XBX"});
+    CHECK(find_names(L"U:\\g\\?.TXT") == std::set<std::wstring>{L"c.txt"});
+    CHECK(find_names(L"U:\\G\\A.XBX") == std::set<std::wstring>{L"a.xbx"});
+
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(L"U:\\g\\a.xbx", &data);
+    REQUIRE(find != INVALID_HANDLE_VALUE);
+    CHECK(data.nFileSizeLow == 5);
+    CHECK(data.dwFileAttributes == FILE_ATTRIBUTE_ARCHIVE);
+    CHECK((data.ftLastWriteTime.dwHighDateTime > 0));
+    CHECK(FindNextFileW(find, &data) == FALSE);
+    CHECK(FindClose(find) == TRUE);
+
+    CHECK(FindFirstFileW(L"U:\\g\\*.none", &data) == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(FindFirstFileW(L"U:\\nothing\\*", &data) == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_PATH_NOT_FOUND);
+}
+
+TEST_CASE("file attributes with size and times") {
+    TempTree tree;
+    tree.write("save/f", "abc");
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    CHECK(GetFileAttributesExW(L"T:\\f", GetFileExInfoStandard, &data) == TRUE);
+    CHECK(data.nFileSizeLow == 3);
+    SYSTEMTIME time;
+    CHECK(FileTimeToSystemTime(&data.ftLastWriteTime, &time) == TRUE);
+    CHECK(time.wYear >= 2024);
+    CHECK(GetFileAttributesExW(L"T:\\g", GetFileExInfoStandard, &data) == FALSE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+}
+
+TEST_CASE("_wfopen takes the game's paths") {
+    TempTree tree;
+    FILE* file = _wfopen(L"T:\\text", L"wb");
+    REQUIRE(file != nullptr);
+    fputs("ok", file);
+    fclose(file);
+    CHECK(tree.read("save/text") == "ok");
+    CHECK(_wfopen(L"T:\\none", L"rb") == nullptr);
+}

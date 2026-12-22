@@ -1,0 +1,105 @@
+// The game's heap, which Jet2's crt.cpp takes its blocks from (HostLowHeapAlloc) and must tell from the C library's
+// (HostOwns), and the rest of Jet2's memory names.
+#include <windows.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "arena.h"
+#include "doctest.h"
+
+// As Jet2's crt.cpp, lowmem.cpp, watch.cpp and threads.cpp declare them.
+extern "C" {
+void HostHoldLow();
+void HostLowThread(LPTHREAD_START_ROUTINE* routine, void** parameter);
+void* HostLowAlloc(void* address, SIZE_T bytes, DWORD type, DWORD protect);
+void* HostLowHeapAlloc(SIZE_T bytes, void** heap);
+bool HostOwns(const void* address);
+extern char* g_image;
+}
+
+namespace {
+
+bool all_zero(const void* data, size_t bytes) {
+    const unsigned char* p = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < bytes; ++i)
+        if (p[i]) return false;
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("the game's heap gives zeroed, aligned blocks that it owns and takes back") {
+    std::vector<std::pair<unsigned char*, size_t>> blocks;
+    void* heap = nullptr;
+    for (size_t bytes : {0u, 1u, 24u, 4000u, 70000u, 2u << 20, 9u << 20, 100u, 3u << 20}) {
+        CAPTURE(bytes);
+        unsigned char* p = static_cast<unsigned char*>(HostLowHeapAlloc(bytes, &heap));
+        REQUIRE(p != nullptr);
+        CHECK((uintptr_t)p % 16 == 0);
+        CHECK(heap != nullptr);
+        CHECK(heap != GetProcessHeap());
+        CHECK(all_zero(p, bytes));
+        CHECK(HostOwns(p));
+        CHECK(HostOwns(p + (bytes ? bytes - 1 : 0)));
+        memset(p, 0x7e, bytes);
+        blocks.emplace_back(p, bytes);
+    }
+    for (size_t i = 0; i < blocks.size(); ++i)
+        for (size_t j = i + 1; j < blocks.size(); ++j)
+            CHECK((blocks[i].first + blocks[i].second <= blocks[j].first ||
+                   blocks[j].first + blocks[j].second <= blocks[i].first));
+    for (auto& block : blocks) CHECK(HeapFree(heap, 0, block.first) == TRUE);
+    CHECK_FALSE(HostOwns(blocks[6].first));  // a large block's memory goes back to the system
+}
+
+TEST_CASE("many small blocks go beyond one chunk, and freed room is used again") {
+    void* heap = nullptr;
+    std::vector<void*> blocks;
+    for (int i = 0; i < 300; ++i) {
+        void* p = HostLowHeapAlloc(100 * 1024, &heap);
+        REQUIRE(p != nullptr);
+        CHECK(HostOwns(p));
+        blocks.push_back(p);
+    }
+    for (void* p : blocks) HeapFree(heap, 0, p);
+    const size_t reserved = jet2::arena_reserved();
+    for (int i = 0; i < 300; ++i) blocks[i] = HostLowHeapAlloc(100 * 1024, &heap);
+    CHECK(jet2::arena_reserved() == reserved);
+    MEMORYSTATUS status{};
+    GlobalMemoryStatus(&status);
+    CHECK(status.dwAvailPhys >= jet2::arena_free_bytes());
+    for (void* p : blocks) {
+        CHECK(all_zero(p, 100 * 1024));
+        HeapFree(heap, 0, p);
+    }
+}
+
+TEST_CASE("what the C library gave is not the game heap's") {
+    void* c = malloc(64);
+    int on_stack = 0;
+    void* process = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 64);
+    CHECK_FALSE(HostOwns(c));
+    CHECK_FALSE(HostOwns(&on_stack));
+    CHECK_FALSE(HostOwns(process));
+    CHECK_FALSE(HostOwns(nullptr));
+    free(c);
+    HeapFree(GetProcessHeap(), 0, process);
+}
+
+TEST_CASE("Jet2's low-memory calls") {
+    HostHoldLow();
+    LPTHREAD_START_ROUTINE routine = nullptr;
+    void* parameter = nullptr;
+    HostLowThread(&routine, &parameter);
+    CHECK(routine == nullptr);
+    CHECK(HostLowAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) == nullptr);
+    void* p = HostLowAlloc(nullptr, 100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    REQUIRE(p != nullptr);
+    CHECK(HostLowAlloc(p, 4096, MEM_COMMIT, PAGE_READWRITE) == p);
+    int own = 0;
+    CHECK(HostLowAlloc(&own, 4, MEM_COMMIT, PAGE_READWRITE) == &own);  // committing memory that is there already
+    CHECK(VirtualFree(p, 0, MEM_RELEASE) == TRUE);
+    (void)g_image;
+}
