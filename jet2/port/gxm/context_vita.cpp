@@ -46,9 +46,13 @@ bool VitaContext::mapped_block(const char* name, jet2gxm::MemoryKind kind, jet2g
 }
 
 // USSE code memory has its own mapping calls and address space (Graphics guide 3.2), so VitaMemory cannot map it.
-bool VitaContext::usse_block(const char* name, UsseKind kind, uint32_t bytes, Usse& out, std::string& err) {
-    out.bytes = jet2gxm::round_to_granule(bytes, jet2gxm::MemoryKind::UncachedMain);
-    out.uid = sceKernelAllocMemBlock(name, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, out.bytes, nullptr);
+bool VitaContext::usse_block(const char* name, UsseKind kind, jet2gxm::MemoryKind memory, uint32_t bytes, Usse& out,
+                             std::string& err) {
+    out.bytes = jet2gxm::round_to_granule(bytes, memory);
+    out.uid = sceKernelAllocMemBlock(name,
+                                     memory == jet2gxm::MemoryKind::Cdram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW
+                                                                          : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
+                                     out.bytes, nullptr);
     if (!gxm_ok(out.uid, name, err) || !gxm_ok(sceKernelGetMemBlockBase(out.uid, &out.base), name, err)) return false;
     unsigned int offset = 0;
     const int status = kind == UsseKind::Vertex ? sceGxmMapVertexUsseMemory(out.base, out.bytes, &offset)
@@ -58,7 +62,8 @@ bool VitaContext::usse_block(const char* name, UsseKind kind, uint32_t bytes, Us
         return false;
     }
     out.offset = offset;
-    log("gxm memory: " + std::string(name) + " uncached-main " + std::to_string(out.bytes));
+    log("gxm memory: " + std::string(name) + " " + jet2gxm::memory_kind_name(memory) + " " +
+        std::to_string(out.bytes));
     return true;
 }
 
@@ -90,14 +95,14 @@ bool VitaContext::create(const ContextSizes& sizes, Log log_function, void* log_
 
 bool VitaContext::create_context(const ContextSizes& sizes, std::string& err) {
     using jet2gxm::MemoryAccess;
-    using jet2gxm::MemoryKind;
+    const jet2gxm::MemoryKind rings = sizes.ring_memory;
     jet2gxm::MemoryBlock *vdm = nullptr, *vertex = nullptr, *fragment = nullptr;
     // The rings are read by the GPU only (Graphics guide 3.3).
-    if (!mapped_block("gxm-vdm-ring", MemoryKind::Cdram, MemoryAccess::Read, sizes.vdm_ring, vdm, err) ||
-        !mapped_block("gxm-vertex-ring", MemoryKind::Cdram, MemoryAccess::Read, sizes.vertex_ring, vertex, err) ||
-        !mapped_block("gxm-fragment-ring", MemoryKind::Cdram, MemoryAccess::Read, sizes.fragment_ring, fragment,
-                      err) ||
-        !usse_block("gxm-fragment-usse-ring", UsseKind::Fragment, sizes.fragment_usse_ring, fragment_usse_ring_, err))
+    if (!mapped_block("gxm-vdm-ring", rings, MemoryAccess::Read, sizes.vdm_ring, vdm, err) ||
+        !mapped_block("gxm-vertex-ring", rings, MemoryAccess::Read, sizes.vertex_ring, vertex, err) ||
+        !mapped_block("gxm-fragment-ring", rings, MemoryAccess::Read, sizes.fragment_ring, fragment, err) ||
+        !usse_block("gxm-fragment-usse-ring", UsseKind::Fragment, rings, sizes.fragment_usse_ring,
+                    fragment_usse_ring_, err))
         return false;
     context_host_ = std::calloc(1, SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE);
     if (context_host_ == nullptr) {
@@ -120,11 +125,14 @@ bool VitaContext::create_context(const ContextSizes& sizes, std::string& err) {
 }
 
 bool VitaContext::create_patcher(const ContextSizes& sizes, std::string& err) {
+    // Written once a program and read by the GPU every draw: video memory.
+    constexpr jet2gxm::MemoryKind kCode = jet2gxm::MemoryKind::Cdram;
     jet2gxm::MemoryBlock* buffer = nullptr;
-    if (!mapped_block("gxm-patcher-buffer", jet2gxm::MemoryKind::Cdram, jet2gxm::MemoryAccess::ReadWrite,
-                      sizes.patcher_buffer, buffer, err) ||
-        !usse_block("gxm-patcher-vertex", UsseKind::Vertex, sizes.patcher_vertex_usse, patcher_vertex_, err) ||
-        !usse_block("gxm-patcher-fragment", UsseKind::Fragment, sizes.patcher_fragment_usse, patcher_fragment_, err))
+    if (!mapped_block("gxm-patcher-buffer", kCode, jet2gxm::MemoryAccess::ReadWrite, sizes.patcher_buffer, buffer,
+                      err) ||
+        !usse_block("gxm-patcher-vertex", UsseKind::Vertex, kCode, sizes.patcher_vertex_usse, patcher_vertex_, err) ||
+        !usse_block("gxm-patcher-fragment", UsseKind::Fragment, kCode, sizes.patcher_fragment_usse, patcher_fragment_,
+                    err))
         return false;
     SceGxmShaderPatcherParams params{};
     params.hostAllocCallback = &patcher_host_alloc;

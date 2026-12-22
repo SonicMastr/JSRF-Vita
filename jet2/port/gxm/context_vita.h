@@ -30,6 +30,10 @@ struct ContextSizes {
     uint32_t patcher_vertex_usse = jet2gxm::kPatcherVertexUsseBytes;
     uint32_t patcher_fragment_usse = jet2gxm::kPatcherFragmentUsseBytes;
     uint32_t display_queue_pending = 2;   // of 3 buffers: one shown, two queued
+    // libgxm writes the four rings on the CPU for every draw and scene, so they are in uncached main memory and not in
+    // video memory, which the CPU is slow to reach (our GPU checklist, "Placement"). The budget's table says CDRAM, as
+    // M17 had them; set it to Cdram to compare on the device.
+    jet2gxm::MemoryKind ring_memory = jet2gxm::MemoryKind::UncachedMain;
 };
 
 class VitaContext {
@@ -64,7 +68,8 @@ private:
     };
     bool mapped_block(const char* name, jet2gxm::MemoryKind kind, jet2gxm::MemoryAccess access, uint32_t bytes,
                       jet2gxm::MemoryBlock*& out, std::string& err);
-    bool usse_block(const char* name, UsseKind kind, uint32_t bytes, Usse& out, std::string& err);
+    bool usse_block(const char* name, UsseKind kind, jet2gxm::MemoryKind memory, uint32_t bytes, Usse& out,
+                    std::string& err);
     bool create_context(const ContextSizes& sizes, std::string& err);
     bool create_patcher(const ContextSizes& sizes, std::string& err);
     bool create_display_buffers(std::string& err);
