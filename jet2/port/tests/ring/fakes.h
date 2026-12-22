@@ -2,6 +2,7 @@
 // deep copy of everything it is given, as its pointers live only during the call.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -14,6 +15,8 @@
 #include "decode.h"
 #include "encode.h"
 #include "frame_memory.h"
+#include "frame_slots.h"
+#include "gpu_progress.h"
 #include "ring.h"
 #include "texture_data.h"
 #include "wake.h"
@@ -33,35 +36,24 @@ struct Geometry {
 
 namespace ring_test {
 
-// Three slots of host memory, as the GPU-mapped frame slots are.
-class FakeSlots : public jet2::gxm::FrameSlots {
+// Three slots of host memory, as the GPU-mapped frame slots are, filled with 0xCD so that bytes left unwritten show.
+class SlotMemory {
 public:
-    explicit FakeSlots(uint32_t slot_bytes) : slot_bytes_(slot_bytes) {
-        for (auto& slot : slots_) slot.resize(slot_bytes / 4 + 4);
+    explicit SlotMemory(uint32_t slot_bytes) : bytes_(3 * slot_bytes + 64, 0xCD), slot_bytes_(slot_bytes) {
+        // The allocator needs a base aligned at least as much as any allocation.
+        const auto at = reinterpret_cast<uintptr_t>(bytes_.data());
+        base_ = bytes_.data() + ((at + 63) / 64 * 64 - at);
     }
-    void begin(uint32_t frame) override {
-        begun.push_back(frame);
-        current_ = frame % 3;
-        used_ = 0;
+    uint8_t* base() const { return base_; }
+    // Which of the three slots an address is in.
+    uint32_t slot_of(const void* at) const {
+        return static_cast<uint32_t>((static_cast<const uint8_t*>(at) - base_) / slot_bytes_);
     }
-    void* allocate(uint32_t bytes, uint32_t alignment) override {
-        auto* base = reinterpret_cast<uint8_t*>(slots_[current_].data());
-        const uintptr_t at = (reinterpret_cast<uintptr_t>(base) + used_ + alignment - 1) / alignment * alignment;
-        const uint32_t offset = static_cast<uint32_t>(at - reinterpret_cast<uintptr_t>(base));
-        if (offset + bytes > slot_bytes_) return nullptr;
-        used_ = offset + bytes;
-        allocations++;
-        std::memset(base + offset, 0xCD, bytes);  // so that bytes left unwritten show
-        return base + offset;
-    }
-    uint32_t used() const { return used_; }
-    std::vector<uint32_t> begun;
-    uint32_t allocations = 0;
 
 private:
+    std::vector<uint8_t> bytes_;
     const uint32_t slot_bytes_;
-    std::vector<uint32_t> slots_[3];
-    uint32_t current_ = 0, used_ = 0;
+    uint8_t* base_ = nullptr;
 };
 
 class FakeStaging : public jet2::gxm::Staging {
@@ -119,6 +111,7 @@ struct CapturedDraw {
     gpu::State state;
     float blend_factor[4];
     uint8_t stencil_ref;
+    bool without_blur;
 };
 
 // One call of the Sink, other than a draw.
@@ -142,7 +135,9 @@ struct Call {
 
 class RecordingSink : public jet2::gxm::Sink {
 public:
-    explicit RecordingSink(jet2::gxm::Staging& staging) : staging_(staging) {}
+    // `progress`: each presented frame is completed at once, as by a GPU that keeps up, unless complete_on_present is off.
+    RecordingSink(jet2::gxm::Staging& staging, jet2::gxm::GpuProgress& progress)
+        : staging_(staging), progress_(progress) {}
 
     void create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* data) override {
         Call& call = add("create_texture");
@@ -231,6 +226,7 @@ public:
         c.state = *d.state;
         std::memcpy(c.blend_factor, d.blend_factor, 16);
         c.stencil_ref = d.stencil_ref;
+        c.without_blur = d.without_blur;
         if (keep_draws) draws.push_back(std::move(c));
         if (on_draw) on_draw(keep_draws ? draws.back() : c);
         if (keep_draws) add("draw");
@@ -242,7 +238,10 @@ public:
         call.height = height;
         call.frame = frame;
     }
-    void present(uint32_t frame) override { add("present").frame = frame; }
+    void present(uint32_t frame) override {
+        add("present").frame = frame;
+        if (complete_on_present) progress_.complete(frame);
+    }
     void set_vsync(bool on) override { add("set_vsync").on = on; }
     void shutdown() override { add("shutdown"); }
 
@@ -256,6 +255,7 @@ public:
     std::vector<CapturedDraw> draws;
     bool keep_draws = true;
     bool read_succeeds = true;
+    std::atomic<bool> complete_on_present{true};
     std::function<void(const CapturedDraw&)> on_draw;
 
 private:
@@ -265,6 +265,7 @@ private:
         return calls.back();
     }
     jet2::gxm::Staging& staging_;
+    jet2::gxm::GpuProgress& progress_;
 };
 
 // The whole path, Recorder to Sink, over a ring large enough that a single thread can write and then play.
@@ -272,9 +273,11 @@ struct Path {
     explicit Path(uint32_t ring_bytes = 1u << 16, uint32_t slot_bytes = 1u << 20)
         : memory(ring_bytes / 4),
           ring(memory.data(), ring_bytes, consumer, producer),
-          slots(slot_bytes),
-          sink(staging),
-          recorder(ring, slots, staging),
+          slot_memory(slot_bytes),
+          slots(slot_memory.base(), slot_bytes),
+          progress(gpu_wake),
+          sink(staging, progress),
+          recorder(ring, slots, staging, progress),
           player(ring, sink) {}
 
     void play() {
@@ -283,9 +286,11 @@ struct Path {
     }
 
     std::vector<uint32_t> memory;
-    jet2::gxm::CvWakeSignal consumer, producer;
+    jet2::gxm::CvWakeSignal consumer, producer, gpu_wake;
     jet2::gxm::Ring ring;
-    FakeSlots slots;
+    SlotMemory slot_memory;
+    jet2gxm::FrameSlots slots;
+    jet2::gxm::GpuProgress progress;
     FakeStaging staging;
     RecordingSink sink;
     jet2::gxm::Recorder recorder;

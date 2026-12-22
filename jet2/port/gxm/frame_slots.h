@@ -1,6 +1,6 @@
 #pragma once
 // Frame slot allocation: the memory a frame's dynamic vertices, indices and uniform blocks are written into, read by
-// the GPU until that frame's fragments are done. This is the interface the record ring calls.
+// the GPU until that frame's fragments are done. The Recorder (encode.h) is its only writer.
 //
 // Memory: one block of kSlots * slot_bytes, mapped once for the GPU (read), uncached main memory (the CPU writes it
 // every frame; memory.h's frame-slot budget). Offsets are from the block's start: base() + offset is the pointer.
@@ -42,6 +42,7 @@ public:
     // Starts frame `serial` (serials rise by one a frame and wrap). False: the next slot is still read by the GPU.
     bool begin_frame(uint32_t serial);
     // Bytes of the current frame, aligned to `align` (a power of two), and their offset from base().
+    void* alloc(size_t bytes, uint32_t align, uint32_t& offset);  // one block of any of the three kinds
     void* alloc_vertices(size_t bytes, uint32_t align, uint32_t& offset) { return alloc(bytes, align, offset); }
     void* alloc_indices(size_t bytes, uint32_t align, uint32_t& offset) { return alloc(bytes, align, offset); }
     void* alloc_uniforms(size_t bytes, uint32_t align, uint32_t& offset) { return alloc(bytes, align, offset); }
@@ -58,7 +59,6 @@ private:
         uint32_t serial = 0;   // the last frame that used it
         bool used = false;
     };
-    void* alloc(size_t bytes, uint32_t align, uint32_t& offset);
     bool held_by_gpu(const Slot& slot) const;
     bool take_next_slot(uint32_t serial);   // false: held by the GPU (blocking_serial_ set)
 

@@ -1,6 +1,7 @@
 #include "encode.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstring>
 #include <new>
 
@@ -15,30 +16,6 @@ namespace {
 constexpr uint32_t kBlockAlignment = 16;
 
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
-
-uint32_t word_at(const uint8_t* at) {
-    uint32_t word;
-    std::memcpy(&word, at, 4);
-    return word;
-}
-
-// Whether two blocks hold the same bytes. Not memcmp: VitaSDK's (newlib) takes eleven instructions a word, and goes
-// byte by byte when either block is unaligned, which for a few KiB of unchanged constants costs more than copying
-// them again. This takes about one instruction a byte: the differences of eight words are OR-ed, then tested once.
-bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t bytes) {
-    uint32_t i = 0;
-    for (; i + 32 <= bytes; i += 32) {
-        const uint32_t difference =
-            (word_at(a + i) ^ word_at(b + i)) | (word_at(a + i + 4) ^ word_at(b + i + 4)) |
-            (word_at(a + i + 8) ^ word_at(b + i + 8)) | (word_at(a + i + 12) ^ word_at(b + i + 12)) |
-            (word_at(a + i + 16) ^ word_at(b + i + 16)) | (word_at(a + i + 20) ^ word_at(b + i + 20)) |
-            (word_at(a + i + 24) ^ word_at(b + i + 24)) | (word_at(a + i + 28) ^ word_at(b + i + 28));
-        if (difference != 0) return false;
-    }
-    for (; i < bytes; i++)
-        if (a[i] != b[i]) return false;
-    return true;
-}
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
 void write_indices16(uint8_t* to, const uint32_t* from, uint32_t count) {
@@ -68,7 +45,8 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 
 }  // namespace
 
-Recorder::Recorder(Ring& ring, FrameSlots& slots, Staging& staging) : ring_(ring), slots_(slots), staging_(staging) {
+Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
+    : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
     assert(ring.max_record_bytes() >= sizeof(DrawRecord) + 4 * sizeof(DrawTexture));
 }
@@ -81,67 +59,94 @@ Record* Recorder::write(RecordType type, uint32_t bytes) {
     return record;
 }
 
-const uint8_t* Recorder::reusable(const LastConstants& last, const void* constants, uint32_t bytes) {
-    if (last.at == nullptr || last.bytes != bytes ||
-        !same_bytes(last.copy, static_cast<const uint8_t*>(constants), bytes))
-        return nullptr;
+const uint8_t* Recorder::reusable(const LastConstants& last, const void* constants, uint32_t bytes,
+                                  uint32_t generation, uint32_t buffer_bytes, uint32_t& size) {
+    const uint32_t game_bytes = constants ? bytes : 0;
+    size = game_bytes > buffer_bytes ? game_bytes : buffer_bytes;
+    if (!last.at || size == 0 || size > last.block_bytes || game_bytes != last.bytes) return nullptr;
+    // A block of zeros only serves any draw that sends nothing.
+    if (game_bytes != 0 && (generation == 0 || generation != last.generation)) return nullptr;
     return last.at;
 }
 
-void Recorder::remember(LastConstants& last, const void* constants, uint32_t bytes, const uint8_t* at) {
-    if (bytes > kCachedConstantBytes) {
-        last.at = nullptr;
-        return;
-    }
-    std::memcpy(last.copy, constants, bytes);
-    last.bytes = bytes;
-    last.at = at;
+void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* constants, uint32_t bytes,
+                               uint32_t generation, uint32_t size) {
+    const uint32_t game_bytes = constants ? bytes : 0;
+    if (game_bytes) std::memcpy(to, constants, game_bytes);
+    if (size > game_bytes) std::memset(to + game_bytes, 0, size - game_bytes);
+    last = LastConstants{to, generation, game_bytes, size};
 }
 
-bool Recorder::submit(const gpu::Draw& d) {
+void Recorder::wait_for_gpu(uint32_t frame) {
+    if (!frame_done(progress_.completed(), frame)) {
+        const auto from = std::chrono::steady_clock::now();
+        ring_.wake();  // the render thread must have the whole of that frame
+        progress_.wait_until(frame);
+        stats_.gpu_waits++;
+        stats_.gpu_wait_ns += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - from).count());
+    }
+    slots_.retire(progress_.completed());
+}
+
+uint8_t* Recorder::allocate(uint32_t bytes) {
+    if (!slot_begun_) {
+        slots_.retire(progress_.completed());
+        while (!slots_.begin_frame(frame_)) wait_for_gpu(slots_.blocking_serial());
+        slot_begun_ = true;
+    }
+    uint32_t offset = 0;
+    for (;;) {
+        // A frame that fills its slot continues into the next one.
+        void* at = slots_.alloc(bytes, kBlockAlignment, offset);
+        if (at) return static_cast<uint8_t*>(at);
+        if (!slots_.waiting_can_help()) return nullptr;
+        wait_for_gpu(slots_.blocking_serial());
+    }
+}
+
+bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     const bool streamed = d.geometry == nullptr;  // the vertices and indices come with the draw
     const bool strip = streamed && d.state.topology == gpu::TOPOLOGY_LINE_STRIP;
     uint32_t index_count = d.indexCount;
     if (strip) index_count = d.indexCount > 1 ? (d.indexCount - 1) * 2 : 0;
     if (streamed && index_count == 0) return true;  // nothing to draw, as gpu_vulkan.cpp's Submit
+    assert(d.stride <= 0xFFFF);
 
-    if (!slot_begun_) {
-        slots_.begin(frame_);
-        slot_begun_ = true;
-    }
-
-    const uint32_t vertex_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
-    const uint32_t pixel_bytes = d.pixelConstants ? d.pixelConstantBytes : 0;
-    assert(vertex_bytes <= 0xFFFF && pixel_bytes <= 0xFFFF && d.stride <= 0xFFFF);
-    const uint8_t* vertex_constants = vertex_bytes ? reusable(last_vertex_constants_, d.vertexConstants, vertex_bytes) : nullptr;
-    const uint8_t* pixel_constants = pixel_bytes ? reusable(last_pixel_constants_, d.pixelConstants, pixel_bytes) : nullptr;
+    uint32_t vertex_size = 0, pixel_size = 0;
+    const uint8_t* vertex_constants = reusable(last_vertex_constants_, d.vertexConstants, d.vertexConstantBytes,
+                                               info.vertex_generation, info.vertex_buffer_bytes, vertex_size);
+    const uint8_t* pixel_constants = reusable(last_pixel_constants_, d.pixelConstants, d.pixelConstantBytes,
+                                              info.pixel_generation, info.pixel_buffer_bytes, pixel_size);
+    assert(vertex_size <= 0xFFFF && pixel_size <= 0xFFFF);
 
     // One block of the slot for everything new this draw brings.
     const bool index32 = streamed && d.vertexCount > 0x10000;
-    const uint32_t new_vertex_constants = vertex_constants ? 0 : aligned(vertex_bytes);
-    const uint32_t new_pixel_constants = pixel_constants ? 0 : aligned(pixel_bytes);
+    const uint32_t new_vertex_constants = vertex_constants ? 0 : aligned(vertex_size);
+    const uint32_t new_pixel_constants = pixel_constants ? 0 : aligned(pixel_size);
     const uint32_t stream_bytes = streamed && d.vertices ? d.vertexCount * d.stride : 0;
     const uint32_t indices_bytes = streamed ? index_count * (index32 ? 4 : 2) : 0;
     const uint32_t total = new_vertex_constants + new_pixel_constants + aligned(stream_bytes) + aligned(indices_bytes);
     uint8_t* block = nullptr;
     if (total != 0) {
-        block = static_cast<uint8_t*>(slots_.allocate(total, kBlockAlignment));
+        block = allocate(total);
         if (block == nullptr) {
             stats_.dropped_draws++;
             return false;
         }
+        stats_.slot_bytes += total;
     }
 
     if (new_vertex_constants) {
-        std::memcpy(block, d.vertexConstants, vertex_bytes);
+        write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
+                        info.vertex_generation, vertex_size);
         vertex_constants = block;
-        remember(last_vertex_constants_, d.vertexConstants, vertex_bytes, block);
         block += new_vertex_constants;
     }
     if (new_pixel_constants) {
-        std::memcpy(block, d.pixelConstants, pixel_bytes);
+        write_constants(last_pixel_constants_, block, d.pixelConstants, d.pixelConstantBytes, info.pixel_generation,
+                        pixel_size);
         pixel_constants = block;
-        remember(last_pixel_constants_, d.pixelConstants, pixel_bytes, block);
         block += new_pixel_constants;
     }
     const uint8_t* vertices = nullptr;
@@ -161,7 +166,7 @@ bool Recorder::submit(const gpu::Draw& d) {
 
     uint32_t mask = 0, textures = 0;
     for (uint32_t i = 0; i < 4; i++) {
-        if (d.textures[i]) {
+        if (info.textures[i]) {
             mask |= 1u << i;
             textures++;
         }
@@ -170,7 +175,7 @@ bool Recorder::submit(const gpu::Draw& d) {
     r->texture_mask = static_cast<uint8_t>(mask);
     r->stencil_ref = d.stencilRef;
     r->index32 = index32;
-    r->unused = 0;
+    r->without_blur = info.without_blur;
     r->colour.set(d.colour);
     r->depth.set(d.depth);
     r->vertex_shader.set(d.vertexShader);
@@ -178,13 +183,13 @@ bool Recorder::submit(const gpu::Draw& d) {
     r->geometry.set(d.geometry);
     r->vertices.set(vertices);
     r->indices.set(indices);
-    r->vertex_constants.set(vertex_constants);
-    r->pixel_constants.set(pixel_constants);
+    r->vertex_constants.set(vertex_size ? vertex_constants : nullptr);
+    r->pixel_constants.set(pixel_size ? pixel_constants : nullptr);
     r->vertex_count = d.vertexCount;
     r->index_count = index_count;
     r->stride = static_cast<uint16_t>(d.stride);
-    r->vertex_constant_bytes = static_cast<uint16_t>(vertex_bytes);
-    r->pixel_constant_bytes = static_cast<uint16_t>(pixel_bytes);
+    r->vertex_constant_bytes = static_cast<uint16_t>(vertex_size);
+    r->pixel_constant_bytes = static_cast<uint16_t>(pixel_size);
     r->unused2 = 0;
     std::memcpy(r->viewport, d.viewport, sizeof r->viewport);
     r->scissor = d.scissor;
@@ -193,10 +198,10 @@ bool Recorder::submit(const gpu::Draw& d) {
     std::memcpy(r->blend_factor, d.blendFactor, sizeof r->blend_factor);
     auto* texture = reinterpret_cast<uint8_t*>(r + 1);
     for (uint32_t i = 0; i < 4; i++) {
-        if (!d.textures[i]) continue;
+        if (!info.textures[i]) continue;
         DrawTexture* t = new (texture) DrawTexture;
-        t->texture.set(d.textures[i]);
-        t->sampler = d.samplers[i];
+        t->texture.set(info.textures[i]);
+        t->sampler = *info.samplers[i];
         texture += sizeof(DrawTexture);
     }
     ring_.commit();
@@ -326,6 +331,7 @@ void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
     r->height = height;
     ring_.commit();
     ring_.wake();  // the rest of the frame goes to the GPU now, not when the next batch is full
+    ended_ = true;
 }
 
 void Recorder::present() {
@@ -335,6 +341,7 @@ void Recorder::present() {
     // The next frame has a slot of its own: nothing written to this one is used again.
     frame_++;
     slot_begun_ = false;
+    ended_ = false;
     last_vertex_constants_.at = nullptr;
     last_pixel_constants_.at = nullptr;
 }

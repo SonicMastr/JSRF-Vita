@@ -44,6 +44,8 @@ struct SinkDraw {
     const gpu::State* state;                // a kept geometry may still be TOPOLOGY_LINE_STRIP: the device expands it
     const float* blend_factor;              // 4
     uint8_t stencil_ref;
+    // DrawSetup::without_blur for the program cache (programs.h).
+    bool without_blur;
 };
 
 // A release reaches the sink in record order, but the GPU may still be reading what earlier draws used: memory is
