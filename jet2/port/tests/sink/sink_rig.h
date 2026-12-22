@@ -231,11 +231,8 @@ struct Rig {
     }
     void create_geometry(gpu::Geometry& geometry, const float* values, uint32_t vertex_count, const uint32_t* list,
                          uint32_t index_count) {
-        // The store is given indices it accepts; the record carries the caller's, which the worker then writes (and
-        // finds broken if one names a missing vertex).
         std::string err;
-        const std::vector<uint32_t> valid(index_count, 0);
-        geometry.kept = storage.geometry.create(values, 32, vertex_count, valid.data(), index_count, err);
+        geometry.kept = storage.geometry.reserve(32, vertex_count, index_count, err);
         REQUIRE_MESSAGE(geometry.kept != nullptr, err);
         CHECK(recorder.create_geometry(&geometry, values, 32, vertex_count, list, index_count));
         play();
