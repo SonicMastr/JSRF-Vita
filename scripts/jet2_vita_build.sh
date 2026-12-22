@@ -101,8 +101,10 @@ compile_unit() {
 export -f compile_unit
 
 rm -f "$log"/*.err
+# The engine's assembly functions in C++ (jet2/vita/engine, spec M28-D6) are units of the same library.
+rm -rf "$src/ENGINE"; mkdir -p "$src/ENGINE"; cp "$repo"/jet2/vita/engine/*.cpp "$repo"/jet2/vita/engine/*.h "$src/ENGINE/"
 units() {
-    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" \( -name '*.cpp' -o -name '*.c' \) \
+    find "$src/JSRF" "$src/MUSASHI" "$src/CRI" "$src/ENGINE" \( -name '*.cpp' -o -name '*.c' \) \
         -not -name 'fold_*' -not -name 'unwind_*' "$@"
 }
 units ${JET2_ONLY:+-path "*$JET2_ONLY*"} -print0 | xargs -0 -P "$jobs" -I{} bash -c 'compile_unit "$@"' _ {} "${flags[@]}"
