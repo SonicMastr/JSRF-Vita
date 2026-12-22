@@ -59,6 +59,11 @@ PORT_EDITS = [
      '\t} while (i < 5000);\n\tif (i == 5000)', 1,
      'adxm_goto_mwidle_border spins until the lower-priority idle thread answers: with both on one core it never '
      'would. It now sleeps between tries and gives up after about five seconds'),
+    ('CRI/wxci.c', '\tSint64 t0;\n\tSint64 t1;\n\tlevel = wxCrsForceUnlock();\n'
+     '\tQueryPerformanceCounter((LARGE_INTEGER *)&t0);\n\tdo {\n\t\tlevel += wxCrsForceUnlock();\n'
+     '\t\tQueryPerformanceCounter((LARGE_INTEGER *)&t1);\n\t} while (t1 - t0 <= wxci_ticksPerMs);\n',
+     '\tlevel = wxCrsForceUnlock();\n\tSleep(1);   /* (Vita port) the read being waited for needs the core */\n'
+     '\tlevel += wxCrsForceUnlock();\n', 1, "CRI's file layer busy-loops for a millisecond"),
     # --- the XDK's DXT compressor, which build.py takes from the x86 library and this build compiles ---
     ('XDK/XGraphics/s3_intrf.cpp', '_asm { \n        bsf eax, [dwMask]\n        mov dwMask, eax\n    }',
      'dwMask = __builtin_ctz(dwMask);   /* the x86 bit scan forward */', 1, 'x86 inline assembly'),
@@ -83,12 +88,24 @@ HOST_EDITS = [
     ('device.cpp', '#include "gpu.h"\n',
      '#include "gpu.h"\n'
      '#include <unistd.h>\n'
+     '#include <jet2_platform.h>\n'
      'namespace gpu { Device * CreateGxm(SDL_Window *, UINT, UINT); }   // jet2/port/gxm\n'
      'extern "C" void jet2_wait_vblank(void);                           // jet2/port/gxm/display.h\n',
      1, "the port's renderer factory and vertical-blank wait"),
     ('device.cpp', '\n#else\n\tg_gpu = gpu::CreateVulkan(g_window, OutputWidth(), OutputHeight());\n',
      '\n#else\n\tg_gpu = gpu::CreateGxm(g_window, OutputWidth(), OutputHeight());\n', 1,
      "the Vita's renderer stands where the Vulkan one is made"),
+    # --- placement: these two are static, so the platform layer cannot name them (jet2/port/platform) ---
+    ('device.cpp', 'static unsigned __stdcall VBlankThread(void *) {\n',
+     'static unsigned __stdcall VBlankThread(void *) {\n'
+     '#ifdef __vita__\n'
+     '\tjet2::place_current_thread(jet2::Role::VBlank);\n'
+     '#endif\n', 1, 'the VBlank thread runs on the fourth core'),
+    ('device.cpp', 'static unsigned __stdcall Watchdog(void *) {\n',
+     'static unsigned __stdcall Watchdog(void *) {\n'
+     '#ifdef __vita__\n'
+     '\tjet2::place_current_thread(jet2::Role::Watchdog);\n'
+     '#endif\n', 1, "the watchdog runs where the platform's table puts it"),
     # --- threads that spin ---
     ('device.cpp', 'static void WaitUntil(double time) {\n',
      'static void WaitUntil(double time) {\n'

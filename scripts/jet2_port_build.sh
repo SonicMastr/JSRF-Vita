@@ -10,9 +10,9 @@
 #   JET2_JOBS        compilers at a time (default and maximum 8)
 #   VITASDK          default /usr/local/vitasdk
 #
-# Needs: VitaSDK with SDL3, clang 18, python3. Results in the output folder: compile-failures.txt, undefined.txt (the
-# names the platform layer still has to provide), link/link.log. The link fails until the Vita platform files exist;
-# the script then exits with 2. It holds no game data.
+# Needs: VitaSDK with SDL3, clang 18, python3. Results in the output folder: eboot.bin (not packaged), link/jet2.elf,
+# compile-failures.txt, undefined.txt (empty when the link succeeds), duplicates.txt, link/link.log. Exit 2 when the
+# link fails. It holds no game data; nothing is run.
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

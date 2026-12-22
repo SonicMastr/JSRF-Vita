@@ -66,4 +66,7 @@ def host(paths):
 def platform(paths):
     """The platform layer's units: its own <windows.h> and nothing forced in."""
     root = config.PORT / 'platform'
-    return [*target(paths), *COMMON, HOST_ALIGN, '-std=gnu++17', f'-I{root / "include"}', f'-I{root / "src"}']
+    # newlib's stdlib.h must come before its malloc.h, which os_vita.cpp includes first: clang (not GCC) refuses the
+    # other order (see include/posix.h)
+    return [*target(paths), *COMMON, HOST_ALIGN, '-std=gnu++17', '-include', 'stdlib.h', f'-I{root / "include"}',
+            f'-I{root / "src"}']
