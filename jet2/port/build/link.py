@@ -49,6 +49,23 @@ def prepare_game_objects(paths, objects):
     return copies
 
 
+def prepare_host_objects(paths, objects):
+    """Jet2's host objects with their static constructors moved out of .init_array, as the game's: some read the
+    environment, create folders and write the log (host/inputlog.cpp's InputLogInit opens jsrf.log), which is wrong
+    before the port has set its folders. The platform's and the port's objects stay as they are."""
+    out = paths.link / 'host'
+    out.mkdir(exist_ok=True)
+    copies = []
+    for obj in objects:
+        if obj.parent.name != 'host':
+            copies.append(obj)
+            continue
+        copy = out / obj.name
+        check([paths.tool('objcopy'), '--rename-section=.init_array=jet2_host_ctors', obj, copy])
+        copies.append(copy)
+    return copies
+
+
 def commons(paths):
     """CRI's commons (Jet2's CRI/data_00269A40.asm) at the x86 sizes."""
     source = paths.link / 'cri_commons.S'
@@ -160,6 +177,7 @@ def eboot(paths, elf):
 
 def attempt(build, paths, game_objects, host_objects):
     game = prepare_game_objects(paths, game_objects) + [commons(paths)]
+    host_objects = prepare_host_objects(paths, host_objects)
     objects = game + host_objects
     script = alias_script(paths, objects)
     print(f'duplicates: {duplicates(paths, host_objects + game)} strong names defined more than once (duplicates.txt)')

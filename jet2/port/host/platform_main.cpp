@@ -13,9 +13,11 @@
 #include <jet2_platform.h>
 
 #include <psp2/io/stat.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,14 +37,35 @@ unsigned int sceUserMainThreadStackSize = 1u << 20;
 unsigned int _newlib_heap_size_user = 32u << 20;
 }
 
-// The game's C++ constructors, which link.py moves out of .init_array: they call the host (the settings, the video
-// flags), which needs the folders below, so they run from main and not before it.
+// Jet2's host's and the game's C++ constructors, which link.py moves out of .init_array: they read the environment,
+// make folders and write the log, and call the host (the settings, the video flags), all of which needs the folders
+// below, so they run from main and not before it. The host's first, as its globals are what the game's call.
 extern "C" {
+extern void (* __start_jet2_host_ctors[])() __attribute__((weak));
+extern void (* __stop_jet2_host_ctors[])() __attribute__((weak));
 extern void (* __start_jet2_ctors[])() __attribute__((weak));
 extern void (* __stop_jet2_ctors[])() __attribute__((weak));
 }
 
 int game_main();   // the game's main (include/posix.h renames it)
+
+// host/log.cpp's lines (edits.py): every one to the debug console, which psp2run shows (newlib's stdout goes nowhere),
+// and to platform.log while Jet2's own log is not open.
+void jet2_host_line(const char * line, bool logged) {
+	sceClibPrintf("jet2: %s\n", line);
+	if (logged) return;
+	jet2::log_line("%s", line);
+	jet2::log_flush();
+}
+
+// HostFatal's reason, in platform.log whatever became of Jet2's log: the process ends right after.
+void jet2_host_fatal(const char * format, va_list args) {
+	char reason[1000];
+	vsnprintf(reason, sizeof reason, format, args);
+	sceClibPrintf("jet2: fatal: %s\n", reason);
+	jet2::log_line("fatal: %s", reason);
+	jet2::log_flush();
+}
 
 namespace {
 
@@ -111,8 +134,20 @@ void StartRunLimit(unsigned seconds) {
 	if (thread >= 0) sceKernelStartThread(thread, sizeof seconds, &seconds);
 }
 
-void RunGameConstructors() {
-	for (void (** constructor)() = __start_jet2_ctors; constructor < __stop_jet2_ctors; ++constructor) (*constructor)();
+void Run(void (** first)(), void (** end)()) {
+	for (void (** constructor)() = first; constructor < end; ++constructor) (*constructor)();
+}
+
+// What the port resolved, for a run that ends early: the folders the Xbox drive letters name, the log and the
+// current folder.
+void LogFolders(const jet2::Config & folders) {
+	char current[256] = "?";
+	getcwd(current, sizeof current);
+	const char * log = getenv("JET2_LOG");
+	jet2::log_line("jet2 port: base %s, data %s, userdata %s, cache %s, log %s, current folder %s", folders.base.c_str(),
+	               HostNativePath(L"D:").c_str(), HostNativePath(L"U:").c_str(), HostNativePath(L"Z:").c_str(),
+	               log ? log : "?", current);
+	jet2::log_flush();
 }
 
 }  // namespace
@@ -120,13 +155,15 @@ void RunGameConstructors() {
 int main(int argc, char ** argv) {
 	const Options options = ReadOptions(argc, argv);
 	SetUp(options.folders);
-	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
-	if (options.renderer != "null") HostLog("renderer %s does not exist yet: the null one is used", options.renderer.c_str());
-	// before any game constructor: they may start threads
+	LogFolders(options.folders);
+	// before any constructor of the host or the game: they may start threads
 	jet2::register_game_threads();
 	jet2::place_current_thread(jet2::Role::Game);
+	Run(__start_jet2_host_ctors, __stop_jet2_host_ctors);
+	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
+	if (options.renderer != "null") HostLog("renderer %s does not exist yet: the null one is used", options.renderer.c_str());
 	StartRunLimit(options.runFor);
-	RunGameConstructors();
+	Run(__start_jet2_ctors, __stop_jet2_ctors);
 	const int result = game_main();
 	fflush(nullptr);
 	jet2::log_flush();

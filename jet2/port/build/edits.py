@@ -84,6 +84,31 @@ HOST_EDITS = [
      '\t// --log (jet2/port/host/platform_main.cpp): this file, and none of the rotation below\n'
      '\tif (const char * own = getenv("JET2_LOG")) return Started(fopen(own, "w"));\n'
      '#endif\n', 1, 'the Vita entry names the log file, which may be on the PC (host0:)'),
+    # --- what the program says (host/platform_main.cpp): the console, and platform.log while Jet2's log is not open ---
+    ('log.cpp', 'static void Print(const char * format, va_list args) {\n',
+     '#ifdef __vita__\n'
+     'void jet2_host_line(const char * line, bool logged);   // jet2/port/host/platform_main.cpp\n'
+     'void jet2_host_fatal(const char * format, va_list args);\n'
+     '#endif\n'
+     'static void Print(const char * format, va_list args) {\n', 1, "where the Vita's lines go"),
+    ('log.cpp', '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n',
+     '#ifdef __vita__\n'
+     '\tjet2_host_line(line, file != nullptr);\n'
+     '#endif\n'
+     '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n', 1, 'every line, also to the debug console'),
+    ('log.cpp', '\tPrint(format, args);\n\tva_end(args);\n\tExitProcess(1);\n',
+     '\tPrint(format, args);\n\tva_end(args);\n'
+     '#ifdef __vita__\n'
+     '\tva_start(args, format);\n'
+     '\tjet2_host_fatal(format, args);\n'
+     '\tva_end(args);\n'
+     '#endif\n'
+     '\tExitProcess(1);\n', 1, "a fatal error's reason is in platform.log too"),
+    # --- the window ---
+    ('sdlwindow.cpp', '#else\n\tconst SDL_WindowFlags api = SDL_WINDOW_VULKAN;\n#endif\n',
+     '#elif defined(__vita__)\n'
+     '\tconst SDL_WindowFlags api = 0;   // no Vulkan here (SDL makes no window that asks for it): GXM draws by itself\n'
+     '#else\n\tconst SDL_WindowFlags api = SDL_WINDOW_VULKAN;\n#endif\n', 1, 'a plain window: the renderer is GXM'),
     # --- the renderer ---
     ('device.cpp', '#include "gpu.h"\n',
      '#include "gpu.h"\n'

@@ -2,6 +2,9 @@
 // new running out. The exit code of an error is 3, as Windows' abort().
 #include <jet2_platform.h>
 #include <windows.h>
+#ifdef __vita__
+#include <psp2/kernel/clib.h>
+#endif
 
 #include <signal.h>
 #include <stdio.h>
@@ -16,6 +19,15 @@
 
 namespace jet2 {
 namespace {
+
+// Also to the debug console, which reaches the PC even when no file can be written.
+void console(const char* what) {
+#ifdef __vita__
+    sceClibPrintf("jet2: %s\n", what);
+#else
+    (void)what;
+#endif
+}
 
 [[noreturn]] void end(int code) {
     // The reason must not be lost when the program never opened the layer's log.
@@ -53,6 +65,7 @@ void fatal(const char* format, ...) {
     va_start(arguments, format);
     vsnprintf(reason, sizeof reason, format, arguments);
     va_end(arguments);
+    console(reason);
     log_line("fatal: %s (thread %u)", reason, (unsigned)GetCurrentThreadId());
     end(3);
 }
@@ -68,6 +81,9 @@ void install_fatal_handlers() {
 extern "C" {
 
 void ExitProcess(UINT code) {
+    char what[32];
+    snprintf(what, sizeof what, "ExitProcess(%u)", (unsigned)code);
+    jet2::console(what);
     jet2::log_line("ExitProcess(%u) (thread %u)", (unsigned)code, (unsigned)GetCurrentThreadId());
     jet2::end((int)code);
 }
