@@ -199,7 +199,8 @@ def pack(entries):
             samplers |= 1 << unit
             cubes |= (kind == 'CUBE') << unit
         flags = BANK_DISCARD * entry['discard'] | BANK_DEPTH_WRITE * entry['depth_write']
-        program = entry['gxp']
+        # A GXP states its own size; the loader requires the slot to hold that rounded up to a word.
+        program = entry['gxp'] + bytes(-len(entry['gxp']) % 4)
         programs += bytes(-len(programs) % BANK_ALIGNMENT)
         table += BANK_ENTRY.pack(key[0], key[1], key[2], key[3], programs_offset + len(programs), len(program),
                                  run_offset, entry['buffer_bytes'], samplers, cubes, run_length, flags,
