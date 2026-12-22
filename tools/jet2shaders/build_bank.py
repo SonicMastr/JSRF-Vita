@@ -2,15 +2,19 @@
 """Compiles a folder of Jet2's HLSL (generate.py, or a miss folder from a device) into a bank folder of .gxp files.
 
     python tools/jet2shaders/build_bank.py --hlsl <folder> --out <folder> [--psp2cgc <path>] [--perf]
+                                           [--misses <miss file>]...
 
 Run on Windows: psp2cgc is a Windows program. It must be the pinned build (tools/gxmbank/gxmbank.py).
 
 <out>/<hash>.gxp          the program for the source whose bytes hash to <hash> (FNV-1a 64, 16 hex digits)
 <out>/<hash>-noblur.gxp   the same pixel program without FetchN's blur taps, for draws whose stages do not blur
+<out>/bank.jet2gxm        every program in the one file the device loads (format: jet2/port/gxm/bank.h)
+<out>/misses/             the sources recorded in the --misses files, compiled with the rest
 <out>/manifest.json       per program: hash, variant, stage, attribute mask, reflected attributes, uniforms (offsets in
                           32-bit words), samplers, discard, compiler options and messages
 <out>/work/<name>/        program.cg and psp2cgc's outputs
 
+The programs of fallback/*.cg, ours, which the device draws with when a program is missing, are compiled in as well.
 Each program's uniforms are checked against the HLSL layout of its cbuffer (the run-time backend copies the host's
 structs into uniform buffer 0 as they are) and its attributes against the mask. Everything derives from the game and
 from Jet2, so every folder must be outside the repository (AGENTS rule 3).
@@ -21,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -39,8 +44,43 @@ PROFILES = {'vertex': 'sce_vp_psp2', 'pixel': 'sce_fp_psp2'}
 OPTIONS = ('-nofastmath',)
 
 
+# Raised when compile_entry checks something new, so that programs accepted before are compiled and checked again.
+CHECKS = 2
+
+# The programs of a miss (renderer design 3.2), compiled from fallback/*.cg of ours: (id, stage, attribute mask, source,
+# definitions). The id is what takes the place of a source hash in the bank; jet2/port/gxm/bank.h has the same numbers.
+FALLBACK_FOLDER = Path(__file__).resolve().parent / 'fallback'
+FALLBACKS = tuple(
+    (colour | texcoord << 1 | untransformed << 2, 'vertex', 0x1 | colour * 0x8 | texcoord * 0x200, 'vertex.cg',
+     (('TRANSFORMED', 1 - untransformed), ('HAS_COLOUR', colour), ('HAS_TEXCOORD', texcoord)))
+    for untransformed in (0, 1) for texcoord in (0, 1) for colour in (0, 1)) + ((8, 'pixel', 0, 'pixel.cg', ()),)
+# Uniform buffer 0 as the fallbacks declare it, which is where the host's constant blocks have those values.
+FALLBACK_LAYOUTS = {
+    'vertex': {'target': 0, 'viewport': 16, 'range': 32, 'depth': 48, 'skipped': 64, 'world': 320,
+               translate.BLOCK_BYTES: 384},
+    'pixel': {'skipped': 0, 'alpha_test': 320, translate.BLOCK_BYTES: 336},
+}
+
+# The bank file, which jet2/port/gxm/bank.h documents and reads. All numbers are little-endian.
+BANK_FILE = 'bank.jet2gxm'
+BANK_MAGIC = b'JET2GXMB'
+BANK_FORMAT = 1
+BANK_HEADER = struct.Struct('<8sIIIIII32s')
+BANK_ENTRY = struct.Struct('<QBBHIIIHBBBBH')
+BANK_ATTRIBUTE = struct.Struct('<BBH')
+BANK_ALIGNMENT = 16
+BANK_STAGES = {'vertex': 0, 'pixel': 1}
+BANK_VARIANTS = {'full': 0, 'noblur': 1, 'fallback': 2}
+BANK_DISCARD, BANK_DEPTH_WRITE = 1, 2
+VECTOR_BYTES = 16          # the host's vertices are one float4 an input
+
+
 def bank_name(data):
     return '%016x' % gxmbank.fnv1a64(data)
+
+
+def entry_name(name_hash, variant):
+    return name_hash + ('' if variant == 'full' else '-' + variant)
 
 
 def sdk_tools(compiler):
@@ -92,6 +132,88 @@ def error_kind(log):
     return re.sub(r'(?<![A-Za-z\d])\d+', 'N', text).strip()
 
 
+def stride_of(mask):
+    """The bytes of a vertex of a program whose source declares the inputs in mask: the host packs them in order."""
+    return VECTOR_BYTES * bin(mask).count('1')
+
+
+def attribute_offset(mask, attribute):
+    return stride_of(mask & ((1 << attribute) - 1))
+
+
+def parse_miss_file(data):
+    """The sources in the miss file the device appends to (jet2/port/gxm/bank.h). A record is
+    "miss <stage> <mask> <hash> <length>\\n", the source, and "\\n"; a last record cut short is dropped."""
+    sources, at = [], 0
+    while True:
+        line_end = data.find(b'\n', at)
+        if line_end < 0:
+            return sources
+        header = data[at:line_end].split(b' ')
+        if len(header) != 5 or header[0] != b'miss' or not header[4].isdigit():
+            raise gxmbank.BankError('not a miss record at byte %d' % at)
+        start, length = line_end + 1, int(header[4])
+        if start + length + 1 > len(data):
+            return sources
+        source = data[start:start + length]
+        if data[start + length:start + length + 1] != b'\n' or bank_name(source).encode() != header[3]:
+            raise gxmbank.BankError('the miss record at byte %d is damaged; its source does not have its hash' % at)
+        sources.append(source)
+        at = start + length + 1
+
+
+def pack(entries):
+    """The bank file of the compiled entries, and their programs' bytes read through 'gxp'."""
+    records = {}
+    for entry in entries:
+        if entry['ok']:
+            key = (int(entry['hash'], 16), BANK_STAGES[entry['stage']], BANK_VARIANTS[entry['variant']],
+                   entry['attribute_mask'])
+            records[key] = entry
+    keys = sorted(records)
+    table_offset = BANK_HEADER.size
+    reflection_offset = table_offset + BANK_ENTRY.size * len(keys)
+    reflection, attribute_runs = bytearray(), []
+    for key in keys:
+        mask, run = key[3], []
+        for name, semantic, _, resource in records[key]['attributes']:
+            found = re.fullmatch(r'ATTR(\d+)', semantic)
+            if not found or resource > 255:
+                raise gxmbank.BankError('%s: attribute %s (%s) at resource %d does not fit the bank'
+                                        % (records[key]['name'], name, semantic, resource))
+            number = int(found.group(1))
+            run.append((number, resource, attribute_offset(mask, number)))
+        attribute_runs.append((reflection_offset + len(reflection), len(run)))
+        for item in sorted(run):
+            reflection += BANK_ATTRIBUTE.pack(*item)
+
+    table, programs = bytearray(), bytearray()
+    programs_offset = -(-(reflection_offset + len(reflection)) // BANK_ALIGNMENT) * BANK_ALIGNMENT
+    for key, (run_offset, run_length) in zip(keys, attribute_runs):
+        entry = records[key]
+        samplers = cubes = 0
+        for name, kind, unit in entry['samplers']:
+            if kind not in ('2D', 'CUBE') or unit > 7:
+                raise gxmbank.BankError('%s: sampler %s (%s, unit %d) does not fit the bank'
+                                        % (entry['name'], name, kind, unit))
+            samplers |= 1 << unit
+            cubes |= (kind == 'CUBE') << unit
+        flags = BANK_DISCARD * entry['discard'] | BANK_DEPTH_WRITE * entry['depth_write']
+        program = entry['gxp']
+        programs += bytes(-len(programs) % BANK_ALIGNMENT)
+        table += BANK_ENTRY.pack(key[0], key[1], key[2], key[3], programs_offset + len(programs), len(program),
+                                 run_offset, entry['buffer_bytes'], samplers, cubes, run_length, flags,
+                                 stride_of(key[3]))
+        programs += program
+
+    size = programs_offset + len(programs)
+    compiler = bytes.fromhex(records[keys[0]]['compiler_sha256']) if keys else bytes(32)
+    header = BANK_HEADER.pack(BANK_MAGIC, BANK_FORMAT, size, len(keys), table_offset, reflection_offset,
+                              len(reflection), compiler)
+    body = header + table + reflection
+    return body + bytes(programs_offset - len(body)) + programs
+
+
 def variants_of(source):
     return ('full', 'noblur') if translate.has_blur(source) else ('full',)
 
@@ -109,26 +231,31 @@ def compile_program(tools, folder, name, profile, level, timeout):
 
 def build_one(source_path, variant, out, tools, level, timeout, previous):
     data = source_path.read_bytes()
-    name = bank_name(data) + ('' if variant == 'full' else '-' + variant)
-    entry = {'name': name, 'hash': bank_name(data), 'variant': variant, 'source': source_path.name,
-             'source_bytes': len(data), 'ok': False}
+    entry = {'name': entry_name(bank_name(data), variant), 'hash': bank_name(data), 'variant': variant,
+             'source': source_path.name, 'source_bytes': len(data), 'ok': False}
     try:
         result = translate.translate(data.decode('utf-8'), blur=variant == 'full')
     except translate.TranslateError as error:
         entry.update(error_kind='translate: %s' % error, messages=str(error))
         return entry
     entry.update(stage=result.stage, attribute_mask=result.attribute_mask)
-    cg = result.cg.encode('utf-8')
+    return compile_entry(entry, result.cg.encode('utf-8'), result.layout, out, tools, level, timeout, previous)
+
+
+def compile_entry(entry, cg, layout, out, tools, level, timeout, previous):
+    """Compiles one Cg program, checks what the compiler reflects against what the device will assume, and writes the
+    program. entry holds what is known before compiling; layout is uniform buffer 0 as the host fills it."""
+    name = entry['name']
     key = {'cg_sha256': gxmbank.sha256_hex(cg), 'requested': ['-O%d' % level] + list(OPTIONS),
-           'compiler_sha256': tools.compiler_identity()['sha256']}
+           'compiler_sha256': tools.compiler_identity()['sha256'], 'checks': CHECKS}
     gxp_path = out / (name + '.gxp')
     if previous and previous.get('ok') and all(previous.get(k) == v for k, v in key.items()) and gxp_path.is_file():
-        return dict(previous, source=source_path.name)
+        return dict(previous, source=entry['source'])
     entry.update(key)
     folder = out / 'work' / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'program.cg').write_bytes(cg)
-    compiled, options = compile_program(tools, folder, name, PROFILES[result.stage], level, timeout)
+    compiled, options = compile_program(tools, folder, name, PROFILES[entry['stage']], level, timeout)
     entry.update(messages=compiled.log, options=options)
     if not compiled.ok:
         entry['error_kind'] = error_kind(compiled.log)
@@ -137,18 +264,33 @@ def build_one(source_path, variant, out, tools, level, timeout, previous):
     gxp_path.write_bytes(compiled.gxp)
     try:
         parsed = parse_reflection(tools.cgnm(gxp_path))
-        check_layout(result.layout, parsed)
-        check_attributes(result.attribute_mask, parsed)
+        check_layout(layout, parsed)
+        check_attributes(entry['attribute_mask'], parsed)
+        if entry['stage'] == 'vertex':
+            # The device patches fragment programs without a vertex program to remap texture coordinates with.
+            if compiled.sdb is None:
+                raise gxmbank.BankError('the compiler wrote no SDB to read the outputs from')
+            gxmbank.check_texcoord_contiguity(compiled.sdb)
     except gxmbank.BankError as error:
         entry.update(error_kind='reflection: ' + error_kind(str(error)), messages=str(error))
         return entry
-    entry.update(ok=True, gxp_bytes=len(compiled.gxp), block_bytes=result.layout[translate.BLOCK_BYTES],
+    entry.update(ok=True, gxp_bytes=len(compiled.gxp), block_bytes=layout[translate.BLOCK_BYTES],
                  buffer_bytes=parsed['unibufs'].get(0, 0),
                  attributes=[list(item) for item in parsed['attrs']],
                  uniforms=[list(item) for item in parsed['unis']],
                  samplers=[list(item) for item in parsed['samplers']],
                  discard=parsed['discard'], depth_write=parsed['depth_write'])
     return entry
+
+
+def build_fallback(fallback, out, tools, level, timeout, previous):
+    identifier, stage, mask, source, defines = fallback
+    name_hash = '%016x' % identifier
+    entry = {'name': entry_name(name_hash, 'fallback'), 'hash': name_hash, 'variant': 'fallback', 'source': source,
+             'stage': stage, 'attribute_mask': mask, 'ok': False}
+    text = ''.join('#define %s %d\n' % item for item in defines)
+    text += (FALLBACK_FOLDER / source).read_text(encoding='utf-8')
+    return compile_entry(entry, text.encode('utf-8'), FALLBACK_LAYOUTS[stage], out, tools, level, timeout, previous)
 
 
 def measure(entry, out, tools, timeout):
@@ -166,34 +308,60 @@ def previous_entries(out):
     return {e['name']: e for e in json.loads(path.read_text(encoding='utf-8'))['entries']}
 
 
-def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False, log=print):
+def missed_sources(misses, folder):
+    """Writes the sources recorded in the miss files into folder and returns their paths."""
+    paths = {}
+    for miss_file in misses:
+        for source in parse_miss_file(Path(miss_file).read_bytes()):
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / (bank_name(source) + '.hlsl')
+            path.write_bytes(source)
+            paths[path.name] = path
+    return [paths[name] for name in sorted(paths)]
+
+
+def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False, log=print, misses=(), fallbacks=True):
+    """Compiles every *.hlsl of the folder, the sources recorded in the miss files and the fallbacks into out, writes
+    out/manifest.json and packs out/BANK_FILE. Returns the manifest."""
     hlsl, out = Path(hlsl), Path(out)
     gxmbank.require_outside_repository(hlsl, 'source folder')
     gxmbank.require_outside_repository(out, 'bank folder')
-    sources = sorted(hlsl.glob('*.hlsl'))
+    out.mkdir(parents=True, exist_ok=True)
+    sources = sorted(hlsl.glob('*.hlsl')) + missed_sources(misses, out / 'misses')
     if not sources:
         raise gxmbank.BankError('no *.hlsl in %s' % hlsl)
-    out.mkdir(parents=True, exist_ok=True)
     compiler = tools.compiler_identity()
     before = previous_entries(out)
     jobs = min(max(1, jobs), MAXIMUM_JOBS)
 
+    wanted = {}
+    for path in sources:
+        data = path.read_bytes()
+        for variant in variants_of(data.decode('utf-8')):
+            wanted.setdefault(entry_name(bank_name(data), variant), (path, variant))
+
     def one(item):
-        path, variant = item
-        name = bank_name(path.read_bytes()) + ('' if variant == 'full' else '-' + variant)
+        name, (path, variant) = item
         return build_one(path, variant, out, tools, level, timeout, before.get(name))
 
-    wanted = [(path, variant) for path in sources
-              for variant in variants_of(path.read_bytes().decode('utf-8'))]
+    def fallback(item):
+        name = entry_name('%016x' % item[0], 'fallback')
+        return build_fallback(item, out, tools, level, timeout, before.get(name))
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        entries = list(pool.map(one, wanted))
+        entries = list(pool.map(one, wanted.items()))
+        if fallbacks:
+            entries += list(pool.map(fallback, FALLBACKS))
         if perf:
             todo = [e for e in entries if e['ok'] and 'perf' not in e]
             for entry, found in zip(todo, pool.map(lambda e: measure(e, out, tools, 120), todo)):
                 entry['perf'] = found
     manifest = {'schema': SCHEMA, 'compiler': compiler, 'entries': entries}
     gxmbank.write_text(out / 'manifest.json', json.dumps(manifest, indent=1, sort_keys=True) + '\n')
+    packed = pack([dict(e, gxp=(out / (e['name'] + '.gxp')).read_bytes()) for e in entries if e['ok']])
+    (out / BANK_FILE).write_bytes(packed)
     summarize(entries, log)
+    log('%s: %d bytes' % (BANK_FILE, len(packed)))
     return manifest
 
 
@@ -226,12 +394,14 @@ def main():
     parser.add_argument('--jobs', type=int, default=MAXIMUM_JOBS, help='processes at once (at most %d)' % MAXIMUM_JOBS)
     parser.add_argument('--level', type=int, default=3, choices=[0, 1, 2, 3])
     parser.add_argument('--perf', action='store_true', help='run psp2shaderperf over the compiled programs')
+    parser.add_argument('--misses', action='append', default=[], type=Path,
+                        help="a miss file from a device run; its sources are compiled too")
     options = parser.parse_args()
     try:
         if not options.psp2cgc:
             raise gxmbank.BankError('no psp2cgc given (--psp2cgc or JSRF_PSP2CGC)')
         manifest = build(options.hlsl, options.out, sdk_tools(options.psp2cgc), jobs=options.jobs,
-                         level=options.level, perf=options.perf)
+                         level=options.level, perf=options.perf, misses=options.misses)
     except gxmbank.BankError as error:
         sys.stderr.write('build_bank: %s\n' % error)
         return 2

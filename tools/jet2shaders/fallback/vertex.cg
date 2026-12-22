@@ -1,0 +1,76 @@
+// The vertex program of a draw whose real one is not in the bank (renderer design 3.2): a plain transform, so the draw
+// is visible and roughly placed while its source waits in the miss file. build_bank.py compiles eight variants, setting
+// TRANSFORMED, HAS_COLOUR and HAS_TEXCOORD to 0 or 1.
+//
+// Uniform buffer 0 is the vertex constant block the host sends with every draw. Only its first four rows and the
+// world-view-projection matrix of the fixed-function block are read; `skipped` keeps the matrix at byte 320.
+
+uniform float4 target : BUFFER[0];              // x: 2/width, y: 2/height, z: horizontal scale, w: horizontal shift
+uniform float4 viewport : BUFFER[0];            // the guest viewport: x, y, width, height
+uniform float4 range : BUFFER[0];               // x: MinZ, y: MaxZ, z: 1/width, w: 1/height of the target in pixels
+uniform float4 depth : BUFFER[0];               // reversed depth: x, y: scale and offset in w, z: known, w: bias
+uniform float4 skipped[16] : BUFFER[0];
+uniform row_major float4x4 world : BUFFER[0];   // byte 320; read only by the untransformed variants
+
+// Every varying the game's vertex programs write, so that any fragment program can follow this one.
+struct Varyings {
+    float4 position : POSITION;
+    float4 colour : COLOR0;
+    float4 specular : COLOR1;
+    float4 coordinates0 : TEXCOORD0;
+    float4 coordinates1 : TEXCOORD1;
+    float4 coordinates2 : TEXCOORD2;
+    float4 coordinates3 : TEXCOORD3;
+    float fog : TEXCOORD4;
+};
+
+#if TRANSFORMED
+// x and y are in pixels of the target and w is 1 / the clip w, as Direct3D's XYZRHW; depth is reversed (near is 1).
+float4 clip_position(float4 vertex) {
+    float w = vertex.w != 0 ? abs(1.0 / vertex.w) : 1.0;
+    float across = vertex.x * target.x - 1.0 + range.z;
+    float down = 1.0 - vertex.y * target.y - range.w;
+    float z = 1.0 - saturate(vertex.z) + depth.w;
+    return float4(across * target.z + target.w, down, z, 1.0) * w;
+}
+#else
+// Transformed by the world-view-projection matrix, moved into the guest viewport within the target, depth reversed.
+float4 clip_position(float4 vertex) {
+    float4 clip = mul(float4(vertex.xyz, 1.0), world);
+    float2 half_size = viewport.zw * 0.5;
+    float2 pixel = clip.xy * float2(half_size.x, -half_size.y) + clip.w * (viewport.xy + half_size);
+    float across = pixel.x * target.x - clip.w;
+    float down = clip.w - pixel.y * target.y;
+    float reversed = depth.z != 0 ? depth.x * clip.w + depth.y : clip.w - clip.z;
+    float z = clip.w * (1.0 - range.y) + (range.y - range.x) * reversed + depth.w * clip.w;
+    return float4(across * target.z + target.w * clip.w, down, z, clip.w);
+}
+#endif
+
+Varyings main(float4 vertex : ATTR0
+#if HAS_COLOUR
+              , float4 vertex_colour : ATTR3
+#endif
+#if HAS_TEXCOORD
+              , float4 vertex_coordinates : ATTR9
+#endif
+) {
+    Varyings output;
+    output.position = clip_position(vertex);
+#if HAS_COLOUR
+    output.colour = vertex_colour;
+#else
+    output.colour = float4(1.0, 1.0, 1.0, 1.0);
+#endif
+    output.specular = float4(0.0, 0.0, 0.0, 0.0);
+#if HAS_TEXCOORD
+    output.coordinates0 = vertex_coordinates;
+#else
+    output.coordinates0 = float4(0.0, 0.0, 0.0, 1.0);
+#endif
+    output.coordinates1 = float4(0.0, 0.0, 0.0, 1.0);
+    output.coordinates2 = float4(0.0, 0.0, 0.0, 1.0);
+    output.coordinates3 = float4(0.0, 0.0, 0.0, 1.0);
+    output.fog = 1.0;
+    return output;
+}
