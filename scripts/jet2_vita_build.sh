@@ -114,6 +114,10 @@ if [ "$failed" -lt "$total" ]; then
     find "$obj" -name '*.o' -print0 | xargs -0 "$sdk/bin/arm-vita-eabi-ar" rcs "$out/libjet2game.a"
 fi
 echo "jet2 build: $((total - failed)) of $total units compiled into $out/libjet2game.a"
+# CRI's commons, as an object of the library (jet2/vita/commons.py).
+python3 "$repo/jet2/vita/commons.py" "$decomp/src/CRI/data_00269A40.asm" "$out/cri_commons.S"
+"$sdk/bin/arm-vita-eabi-gcc" -c "$out/cri_commons.S" -o "$obj/cri_commons.o"
+"$sdk/bin/arm-vita-eabi-ar" r "$out/libjet2game.a" "$obj/cri_commons.o" 2>/dev/null
 # The folded functions' aliases, for the link (jet2/vita/aliases.py).
 find "$obj" -name '*.o' -print0 | xargs -0 python3 "$repo/jet2/vita/aliases.py" "$decomp/src/JSRF/aliases.asm" \
     "$sdk/bin/arm-vita-eabi-nm" "$sdk/bin/arm-vita-eabi-c++filt" "$out/aliases.ld"
