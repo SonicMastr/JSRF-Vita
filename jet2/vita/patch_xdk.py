@@ -41,6 +41,15 @@ def main():
         if not path.exists():
             raise SystemExit(f'patch_xdk: {path} is missing')
         path.write_text(patch(path.read_text(encoding='latin-1')), encoding='latin-1', newline='\n')
+    # `static __forceinline` (d3d8.h's D3DINLINE and others): the prelude makes the bare inline keywords weak for
+    # C, which a static function cannot be, so these keep the compiler's own keyword.
+    for path in sorted(folder.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            continue
+        text = path.read_text(encoding='latin-1')
+        plain = re.sub(r'\bstatic\s+(?:__forceinline|__inline|_inline)\b', 'static __inline__', text)
+        if plain != text:
+            path.write_text(plain, encoding='latin-1', newline='\n')
 
 
 if __name__ == '__main__':

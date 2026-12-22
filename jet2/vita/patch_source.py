@@ -255,10 +255,19 @@ def main():
         replace(src / name, old, new, count, why)
     # A function defined `inline` in one unit and called from others: the 2002 compiler emitted it where its own
     # unit used it, so the others found it at the link. clang emits an inline function only where it is not
-    # inlined, so each one in a source file (not a header) is marked to be emitted always.
+    # inlined, so each one in a source file (not a header) becomes a weak ordinary definition: always emitted, and
+    # the linker keeps one copy where several units define the same function. (Marking it `used` was not enough: a
+    # constructor then got only its base-object symbol, and callers in other units want the complete-object one.)
+    # In the C units `static __forceinline` keeps the compiler's own keyword: the prelude makes the bare inline
+    # keywords weak for C, which a static function cannot be.
+    for path in sorted(list(src.rglob('*.c')) + list(src.rglob('*.h'))):
+        text = path.read_text(encoding='latin-1')
+        plain = re.sub(r'\bstatic\s+(?:__forceinline|__inline|_inline)\b', 'static __inline__', text)
+        if plain != text:
+            path.write_text(plain, encoding='latin-1', newline='\n')
     for path in sorted(src.rglob('*.cpp')):
         text = path.read_text(encoding='latin-1')
-        marked = re.sub(r'^inline (?=[\w:~*& ]+\()', '__attribute__((used)) inline ', text, flags=re.M)
+        marked = re.sub(r'^inline (?=[\w:~*& ]+\()', '__attribute__((weak)) ', text, flags=re.M)
         if marked != text:
             path.write_text(marked, encoding='latin-1', newline='\n')
     for name, expected in ASSEMBLY_UNITS.items():

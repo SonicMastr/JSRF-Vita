@@ -56,6 +56,16 @@ unsigned long long jet2_time_counter(void);
 
 // The C++ library's headers before the XDK's: windef.h defines min and max as macros, which the library's own
 // headers cannot be read under.
+// In C (gnu89) an `inline` function without `static` is an ordinary external definition, so the inline functions
+// of the XDK's headers (D3DX's vectors, winnt.h's shifts) and of the XAPI units were defined once in every C unit
+// and collided at the link. They are made weak, so the linker keeps one copy of each. (`static` would not do:
+// some are declared without it first, and the first declaration decides the linkage.)
+#ifndef __cplusplus
+#define __forceinline __inline__ __attribute__((weak))
+#define __inline __inline__ __attribute__((weak))
+#define _inline __inline__ __attribute__((weak))
+#endif
+
 #ifdef __cplusplus
 #include <algorithm>
 #include <cmath>
