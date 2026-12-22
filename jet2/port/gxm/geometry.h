@@ -1,0 +1,63 @@
+#pragma once
+// Kept geometry (gpu::Device::CreateGeometry, design 2.4): one block in the geometry arena, the float4 vertices as
+// they are, then the indices. The caller's pointers are valid only during the call, so the copy is made at once.
+//
+// 16-bit indices when every vertex is below 64000: psp2/gxm.h says of SCE_GXM_INDEX_SOURCE_INDEX_16BIT "Values must be
+// lower than 64000" (the guide gives 64K for instanced sources). Larger geometry keeps 32 bits. The index width is part
+// of the patched vertex program's stream, so the device picks the program variant from plan.index16.
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "memory.h"
+
+namespace jet2gxm {
+
+constexpr uint32_t kMaxIndex16Vertices = 64000;
+
+struct GeometryPlan {
+    uint32_t vertex_count = 0, index_count = 0;
+    uint32_t stride = 0;         // bytes a vertex
+    uint32_t vertex_bytes = 0;
+    uint32_t index_offset = 0;   // from the block's start
+    uint32_t index_bytes = 0;
+    uint32_t bytes = 0;
+    bool index16 = false;
+};
+// False and `err` for no vertices or indices, or a stride that is not a positive multiple of 4.
+bool plan_geometry(uint32_t stride, uint32_t vertex_count, uint32_t index_count, GeometryPlan& out, std::string& err);
+// Writes plan.bytes at `dst` (sequential, so it suits uncached memory). False when an index names a missing vertex.
+bool write_geometry(const GeometryPlan& plan, const float* vertices, const uint32_t* indices, uint8_t* dst,
+                    std::string& err);
+
+struct KeptGeometry {
+    GeometryPlan plan;
+    Allocation memory;
+    uint32_t last_use = 0;
+    bool used = false;
+    bool released = false;
+
+    const uint8_t* vertices() const { return memory.data; }
+    const uint8_t* indices() const { return memory.data + plan.index_offset; }
+};
+
+// Geometry allocated in an arena. Single-threaded.
+class GeometryStore {
+public:
+    explicit GeometryStore(GpuArena& arena) : arena_(arena) {}
+    // Null and `err` when the data is bad or the arena is full (the device then draws without keeping it).
+    KeptGeometry* create(const float* vertices, uint32_t stride, uint32_t vertex_count, const uint32_t* indices,
+                         uint32_t index_count, std::string& err);
+    void note_use(KeptGeometry& geometry, uint32_t serial);
+    void release(KeptGeometry* geometry);   // freed after its last frame
+    void retire(uint32_t completed_serial);
+    size_t live_count() const { return geometry_.size(); }
+
+private:
+    GpuArena& arena_;
+    std::vector<std::unique_ptr<KeptGeometry>> geometry_;
+    std::vector<KeptGeometry*> releasing_;
+};
+
+}  // namespace jet2gxm
