@@ -16,21 +16,9 @@
 #include "fake_gxm.h"
 #include "fake_memory.h"
 #include "gxm_sink.h"
+#include "render_loop.h"
 #include "ring.h"
 #include "wake.h"
-
-// The producer's objects, which gpu.h only declares.
-namespace gpu {
-struct Texture {
-    int id;
-};
-struct Shader {
-    int id;
-};
-struct Geometry {
-    int id;
-};
-}  // namespace gpu
 
 namespace sink_test {
 
@@ -49,33 +37,19 @@ public:
     std::map<std::string, uint8_t*> bases;
 };
 
-// Three frame slots of host memory, named slot0 to slot2.
-class Slots : public jet2::gxm::FrameSlots {
-public:
+// The device's three frame slots over host memory, named slot0 to slot2.
+struct Slots {
     static constexpr uint32_t kBytes = 64u << 10;
-    Slots() {
-        for (int i = 0; i < 3; ++i) {
-            memory_[i].resize(kBytes / 16);
-            fake_gxm::name_region(memory_[i].data(), kBytes, "slot" + std::to_string(i));
-        }
+    Slots() : memory(jet2gxm::FrameSlots::kSlots * kBytes / 16), slots(base(), kBytes) {
+        for (uint32_t i = 0; i < jet2gxm::FrameSlots::kSlots; ++i)
+            fake_gxm::name_region(base() + i * kBytes, kBytes, "slot" + std::to_string(i));
     }
-    void begin(uint32_t frame) override {
-        current_ = frame % 3;
-        used_ = 0;
-    }
-    void* allocate(uint32_t bytes, uint32_t alignment) override {
-        const uint32_t at = (used_ + alignment - 1) / alignment * alignment;
-        if (at + bytes > kBytes) return nullptr;
-        used_ = at + bytes;
-        return reinterpret_cast<uint8_t*>(memory_[current_].data()) + at;
-    }
-
-private:
+    uint8_t* base() { return reinterpret_cast<uint8_t*>(memory.data()); }
     struct alignas(16) Vector {
         uint8_t bytes[16];
     };
-    std::vector<Vector> memory_[3];
-    uint32_t current_ = 0, used_ = 0;
+    std::vector<Vector> memory;
+    jet2gxm::FrameSlots slots;
 };
 
 class Staging : public jet2::gxm::Staging {
@@ -118,12 +92,41 @@ private:
     std::vector<std::unique_ptr<std::string>> names_;
 };
 
-struct Shaders : ShaderRefs {
-    std::map<const gpu::Shader*, ShaderRef> refs;
-    const ShaderRef* ref_of(const gpu::Shader* shader) const override {
-        auto found = refs.find(shader);
-        return found == refs.end() ? nullptr : &found->second;
+// The device's storage: the arenas and the stores that allocate the textures, targets and kept geometry.
+struct Storage {
+    explicit Storage(jet2gxm::MemoryDevice& memory)
+        : texture_arena(memory, jet2gxm::texture_arena_spec()), geometry_arena(memory, jet2gxm::geometry_arena_spec()),
+          target_arena(memory, jet2gxm::target_arena_spec()), textures(texture_arena), geometry(geometry_arena),
+          targets(target_arena) {
+        std::string err;
+        REQUIRE_MESSAGE((texture_arena.init(err) && geometry_arena.init(err) && target_arena.init(err)), err);
     }
+    jet2gxm::GpuArena texture_arena, geometry_arena, target_arena;
+    jet2gxm::TextureStore textures;
+    jet2gxm::GeometryStore geometry;
+    jet2gxm::TargetPool targets;
+};
+
+// The resource worker, synchronous; with `defer` it leaves the flag unset until the render thread waits for it, as a
+// worker on another CPU may.
+class Worker : public ResourceWorker {
+public:
+    void convert_texture(gpu::Texture& texture, void* data, jet2::gxm::Staging& staging) override {
+        if (!defer) return inline_.convert_texture(texture, data, staging);
+        if (data != nullptr) staging.release(data);
+    }
+    void write_geometry(gpu::Geometry& geometry, void* block, jet2::gxm::Staging& staging) override {
+        inline_.write_geometry(geometry, block, staging);
+    }
+    void wait(const std::atomic<bool>& done) override {
+        ++waits;
+        const_cast<std::atomic<bool>&>(done).store(true);
+    }
+    bool defer = false;
+    int waits = 0;
+
+private:
+    InlineResourceWorker inline_;
 };
 
 inline bank_image::Program game_vertex() {
@@ -144,11 +147,19 @@ inline bank_image::Program game_pixel() {
     program.tag = 101;
     return program;
 }
+// The same pixel program without its blur taps.
+inline bank_image::Program game_pixel_noblur() {
+    bank_image::Program program = game_pixel();
+    program.variant = 1;
+    program.tag = 102;
+    return program;
+}
 
 struct Rig {
     Rig()
-        : image(prepare({game_vertex(), game_pixel()})), ring_memory(16384), slots(), staging(),
-          ring(ring_memory.data(), 65536, consumer_wake, producer_wake), recorder(ring, slots, staging) {
+        : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur()})), storage(memory), ring_memory(16384),
+          ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
+          recorder(ring, slots.slots, staging, progress) {
         REQUIRE(bank.open(image->data(), image->size()));
         cache = std::make_unique<ProgramCache>(bank, patcher);
         SinkConfig config;
@@ -160,10 +171,7 @@ struct Rig {
             config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i]};
         }
         config.notification_words = words;
-        config.idle_us = [](void* context) { return *static_cast<uint64_t*>(context); };
-        config.idle_context = &idle_us;
-        sink = std::make_unique<GxmSink>(
-            config, SinkServices{memory, staging, bank, *cache, shaders, completed_serial});
+        sink = std::make_unique<GxmSink>(config, SinkServices{memory, staging, worker, bank, *cache, progress});
         std::string err;
         REQUIRE_MESSAGE(sink->init(err), err);
         player = std::make_unique<Player>(ring, *sink);
@@ -181,8 +189,16 @@ struct Rig {
         }
     }
 
+    // As the device makes them: the bank's program and what its variants read (gpu_gxm.cpp CreateShader).
     void create_shader(gpu::Shader& shader, gpu::Stage stage, const char* source, uint16_t mask) {
-        shaders.refs[&shader] = resolve_shader(bank, log, stage, source, mask);
+        shader.ref = resolve_shader(bank, log, stage, source, mask);
+        for (const int32_t entry : {shader.ref.full, shader.ref.noblur}) {
+            if (entry < 0) continue;
+            const BankProgram program = bank.at(static_cast<uint32_t>(entry));
+            if (program.buffer_bytes > shader.buffer_bytes) shader.buffer_bytes = program.buffer_bytes;
+            shader.samplers |= program.samplers;
+            shader.cubes |= program.cubes;
+        }
         recorder.create_shader(&shader, stage, mask);
     }
     void create_game_shaders() {
@@ -191,22 +207,37 @@ struct Rig {
         play();
     }
     void create_target(gpu::Texture& texture, uint32_t width, uint32_t height, gpu::Format format = gpu::FORMAT_BGRA8) {
-        gpu::TextureDesc desc;
-        desc.width = width;
-        desc.height = height;
-        desc.format = format;
-        desc.target = true;
-        CHECK(recorder.create_texture(&texture, desc, nullptr));
+        texture.desc.width = width;
+        texture.desc.height = height;
+        texture.desc.format = format;
+        texture.desc.target = true;
+        std::string err;
+        texture.target = storage.targets.create(texture.desc, err);
+        REQUIRE_MESSAGE(texture.target != nullptr, err);
+        CHECK(recorder.create_texture(&texture, texture.desc, nullptr));
         play();
     }
     // A sampled 2D BGRA8 texture of one level.
     void create_texture(gpu::Texture& texture, uint32_t width, uint32_t height) {
-        gpu::TextureDesc desc;
-        desc.width = width;
-        desc.height = height;
+        texture.desc.width = width;
+        texture.desc.height = height;
+        std::string err;
+        texture.stored = storage.textures.create(texture.desc, err);
+        REQUIRE_MESSAGE(texture.stored != nullptr, err);
         std::vector<uint32_t> pixels(width * height, 0xFF00FF00);
         const gpu::SubData data{pixels.data(), width * 4, width * height * 4};
-        CHECK(recorder.create_texture(&texture, desc, &data));
+        CHECK(recorder.create_texture(&texture, texture.desc, &data));
+        play();
+    }
+    void create_geometry(gpu::Geometry& geometry, const float* values, uint32_t vertex_count, const uint32_t* list,
+                         uint32_t index_count) {
+        // The store is given indices it accepts; the record carries the caller's, which the worker then writes (and
+        // finds broken if one names a missing vertex).
+        std::string err;
+        const std::vector<uint32_t> valid(index_count, 0);
+        geometry.kept = storage.geometry.create(values, 32, vertex_count, valid.data(), index_count, err);
+        REQUIRE_MESSAGE(geometry.kept != nullptr, err);
+        CHECK(recorder.create_geometry(&geometry, values, 32, vertex_count, list, index_count));
         play();
     }
 
@@ -236,8 +267,14 @@ struct Rig {
         d.indexCount = 3;
         return d;
     }
-    void submit(const gpu::Draw& d) {
-        CHECK(recorder.submit(d));
+    // With what the device adds to a draw (gpu_gxm.cpp Submit).
+    void submit(const gpu::Draw& d, bool without_blur = false) {
+        DrawInfo info(d);
+        info.vertex_buffer_bytes = d.vertexShader->buffer_bytes;
+        info.pixel_buffer_bytes = d.pixelShader->buffer_bytes;
+        info.without_blur = without_blur;
+        info.vertex_generation = info.pixel_generation = generation;
+        CHECK(recorder.submit(d, info));
         play();
     }
     void end_frame(gpu::Texture& back, uint32_t width, uint32_t height) {
@@ -268,39 +305,42 @@ struct Rig {
         }
         return out;
     }
-    // The pointer a log line's "gxm-sink+<n>" names.
-    uint8_t* sink_pointer(const std::string& line) const {
+    // The pointer a log line's "gxm-sink+<n>" or "slot0+<n>" names.
+    const uint8_t* sink_pointer(const std::string& line) {
         const size_t at = line.find("gxm-sink+");
-        REQUIRE(at != std::string::npos);
-        return memory.bases.at("gxm-sink") + std::stoul(line.substr(at + 9));
+        if (at != std::string::npos) return memory.bases.at("gxm-sink") + std::stoul(line.substr(at + 9));
+        const size_t slot = line.find("slot0+");
+        REQUIRE(slot != std::string::npos);
+        return slots.base() + std::stoul(line.substr(slot + 6));
     }
 
     std::unique_ptr<bank_image::Image> image;   // first: resets the fake before anything is named
     NamedMemory memory;
+    Storage storage;
     std::vector<uint32_t> ring_memory;
     Slots slots;
     Staging staging;
+    Worker worker;
     Bank bank;
     Patcher patcher;
     std::unique_ptr<ProgramCache> cache;
-    Shaders shaders;
     struct NoMisses : MissWriter {
         bool append(const void*, size_t) override { return true; }
     } misses;
     LookupLog log{&misses};
-    std::atomic<uint32_t> completed_serial{0xFFFFFFFF};
-    uint64_t idle_us = 0;
     volatile uint32_t words[GxmSink::kNotificationWords] = {};
     RenderTargets render_targets{};
     ColourSurface display_surfaces[3]{};
     uint8_t display_pixels[3][64] = {};
     std::unique_ptr<GxmSink> sink;
-    CvWakeSignal consumer_wake, producer_wake;
+    CvWakeSignal consumer_wake, producer_wake, gpu_wake;
     Ring ring;
+    GpuProgress progress;
     Recorder recorder;
     std::unique_ptr<Player> player;
 
-    gpu::Shader vertex_shader{1}, pixel_shader{2};
+    gpu::Shader vertex_shader, pixel_shader;
+    uint32_t generation = 0;   // of the constants (encode.h DrawInfo); 0: unknown, so each draw brings new blocks
     float vertex_constants[16] = {1, 2, 3, 4};
     float pixel_constants[12] = {5, 6, 7, 8};
     float vertices[24] = {};

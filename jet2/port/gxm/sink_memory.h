@@ -1,6 +1,6 @@
 // The render thread's own GPU memory, beside the producer's frame slots: the white textures bound where a draw has
 // none, the indices of its full-screen quads, and a per-frame scratch area for what only this thread writes (clear and
-// blit vertices and uniforms, expanded line strips, uniform blocks that arrive short).
+// blit vertices and uniforms, expanded line strips).
 //
 // One uncached, read-only mapped block. Three scratch areas, used frame by frame: frame N's is free again once frame
 // N - 3 is complete, which the sink waits for before it starts frame N (gxm_sink.cpp present()).

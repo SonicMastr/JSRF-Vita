@@ -1,19 +1,21 @@
 // The render thread's half of the gxm renderer: decode.h's Sink played into libgxm.
 //
-// Per draw the producer has already resolved the programs' sources and laid out vertices, indices and uniform blocks in
-// GPU memory, so this thread looks up the handles, opens a scene if the targets changed, and sets only what changed
-// (state.h) before sceGxmDraw. Frames are numbered from 0, one a Present; the last scene of frame N writes N + 1 into a
-// notification word, and the sink publishes N as completed once it sees that.
+// Per draw the device has already resolved the programs' sources, allocated textures and targets and laid out vertices,
+// indices and uniform blocks in GPU memory (objects.h), so this thread opens a scene if the targets changed, and sets
+// only what changed (state.h) before sceGxmDraw. Frames are numbered from 0, one a Present; the last scene of frame N
+// writes N + 1 into a notification word, and the sink completes N in the device's GpuProgress once it sees that.
 #pragma once
 
-#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "decode.h"
 #include "frame_memory.h"
+#include "gpu_progress.h"
 #include "present.h"
+#include "programs.h"
+#include "resources.h"
 #include "quads.h"
 #include "sink_memory.h"
 #include "sink_resources.h"
@@ -26,31 +28,29 @@ struct SinkConfig {
     DisplayBuffer display[kDisplayBuffers];
     // Words of libgxm's notification region, zero at start: frame N writes N + 1 to word N % kNotificationWords.
     volatile uint32_t* notification_words = nullptr;
-    Resources::Log log = nullptr;
+    LogFunction log = nullptr;
     void* log_context = nullptr;
-    // Microseconds this thread has slept on the ring since it started (the render thread's wake signal); null: none.
-    uint64_t (*idle_us)(void* context) = nullptr;
-    void* idle_context = nullptr;
 };
 
+// The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.
 struct SinkServices {
     jet2gxm::MemoryDevice& memory;
     Staging& staging;
+    ResourceWorker& worker;     // fills textures and kept geometry
     const Bank& bank;
     ProgramCache& programs;
-    const ShaderRefs& shaders;
-    std::atomic<uint32_t>& completed_serial;   // the latest finished frame, written by this thread only
+    GpuProgress& progress;      // told of every finished frame
 };
 
 // Why a draw was not issued. Each is counted and logged; none is silent.
 enum class Skip : uint8_t {
-    kNoShader,      // a shader handle without a resolved program
+    kNoShader,      // a shader without a program in the bank
     kNoTarget,      // no usable colour or depth target
     kNoPrograms,    // the patcher refused, or a table is full
     kPoints,        // point lists: no program writes PSIZE
     kScissor,       // the scissor leaves nothing
     kNoVertices,    // a program with attributes and no vertex data
-    kNoGeometry,    // kept geometry that could not be kept
+    kNoGeometry,    // kept geometry with an index naming a missing vertex
     kScratchFull,   // the frame's scratch memory is used up
     kEmpty,         // nothing to draw
     kCount
@@ -77,7 +77,6 @@ struct FrameStats {
 
 struct SinkStats {
     uint32_t skipped[static_cast<int>(Skip::kCount)] = {};
-    uint32_t padded_uniforms = 0;   // blocks copied to scratch because they arrived shorter than the program's
     uint32_t errors = 0;            // libgxm calls that failed
     Gaps gaps;
 };
@@ -110,9 +109,14 @@ public:
     void set_vsync(bool on) override;
     void shutdown() override;
 
+    // Reports the presented frames the GPU has finished, without waiting; true while some presented frame is not.
+    bool report_finished_frames();
+    // Time the thread spent with nothing to do.
+    void add_idle(uint64_t us) { current_frame_.idle_us += us; }
+
     const SinkStats& stats() const { return stats_; }
     const FrameStats& last_frame() const { return last_frame_; }
-    const Resources& resources() const { return resources_; }
+    size_t live_textures() const { return textures_.live(); }
 
 private:
     // What a draw's geometry comes to.
@@ -127,8 +131,10 @@ private:
     bool skip(Skip reason);
     bool resolve_stream(const SinkDraw& draw, Stream& out);
     bool expand_strip(Stream& stream);
-    const void* uniforms(const uint8_t* constants, uint32_t bytes, uint32_t wanted);
     void bind_textures(const SinkDraw& draw, const DrawPrograms& programs, TextureEntry* const (&textures)[4]);
+
+    // The sampled texture's memory is written before anything reads it (resources.h).
+    void wait_converted(TextureEntry& entry);
 
     // Scenes.
     bool ensure_scene(TextureEntry* colour, TextureEntry* depth);
@@ -140,18 +146,19 @@ private:
 
     // Frames.
     void close_frame();
-    void publish_completed();
+    void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
     void check(int result);
 
     SinkConfig config_;
     Staging& staging_;
-    const Bank& bank_;
+    ResourceWorker& worker_;
     ProgramCache& programs_;
-    std::atomic<uint32_t>& completed_serial_;
+    GpuProgress& progress_;
     SinkMemory memory_;
-    Resources resources_;
+    TextureRecords textures_;
+    SpareDepth spare_depth_;
     DrawState state_;
     Bindings bindings_;
     Quads quads_;
@@ -163,8 +170,7 @@ private:
     uint32_t width_ = 0, height_ = 0;  // of the open scene
 
     uint32_t frame_ = 0;               // the frame being recorded; Present moves on
-    uint32_t next_to_publish_ = 0;     // the oldest frame not yet seen complete
-    uint32_t completed_ = 0xFFFFFFFF;  // "nothing yet", as jet2gxm::serial_reached compares
+    uint32_t next_to_complete_ = 0;    // the oldest frame not yet seen complete
     // The frame whose end last went to the GPU with each notification word.
     uint32_t ended_[kNotificationWords] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
 
@@ -172,7 +178,7 @@ private:
     FrameStats current_frame_, last_frame_;
     // The frame's draw records and the timed ones among them.
     uint32_t draw_records_ = 0, timed_records_ = 0;
-    uint64_t frame_start_us_ = 0, idle_at_start_ = 0;
+    uint64_t frame_start_us_ = 0;
     FrameStats window_;   // summed since the last log line
 };
 

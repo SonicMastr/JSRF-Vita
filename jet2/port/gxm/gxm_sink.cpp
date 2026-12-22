@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "objects.h"
 #include "targets.h"
 
 namespace jet2::gxm {
@@ -56,19 +57,19 @@ void FrameStats::add(const FrameStats& other) {
 GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
     : config_(config),
       staging_(services.staging),
-      bank_(services.bank),
+      worker_(services.worker),
       programs_(services.programs),
-      completed_serial_(services.completed_serial),
+      progress_(services.progress),
       memory_(services.memory),
-      resources_(services.memory, services.shaders, config.log, config.log_context),
+      textures_(config.log, config.log_context),
+      spare_depth_(services.memory),
       quads_(config.context, services.bank, services.programs, memory_, state_, bindings_),
       presenter_(config.display) {}
 
 bool GxmSink::init(std::string& err) {
-    if (!memory_.init(err) || !resources_.init(err)) return false;
+    if (!memory_.init(err) || spare_depth_.get(kDisplayWidth, kDisplayHeight, err) == nullptr) return false;
     memory_.begin_frame(0);
     frame_start_us_ = calls::now_us();
-    idle_at_start_ = config_.idle_us != nullptr ? config_.idle_us(config_.idle_context) : 0;
     return true;
 }
 
@@ -83,38 +84,38 @@ bool GxmSink::skip(Skip reason) {
 
 // ---- resources ------------------------------------------------------------------------------------------------------
 
-void GxmSink::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* data) {
+void GxmSink::create_texture(gpu::Texture* texture, const gpu::TextureDesc&, void* data) {
     Timed timed(current_frame_.upload_us);
-    if (!resources_.create_texture(texture, desc, data) && resources_.waiting_can_help() && frame_ > 0) {
-        // Memory released earlier may be free once the frames in flight are done.
-        wait_for_frame(frame_ - 1);
-        resources_.retire(completed_);
-        resources_.release_texture(texture);
-        resources_.create_texture(texture, desc, data);
-    }
-    if (desc.target && desc.format != gpu::FORMAT_BGRA8 && desc.format != gpu::FORMAT_DEPTH)
-        stats_.gaps.add(Gap::kTargetFormat);
-    if (data != nullptr) staging_.release(data);
+    textures_.create(*texture);
+    worker_.convert_texture(*texture, data, staging_);   // releases the staging block
 }
 
 void GxmSink::release_texture(gpu::Texture* texture) {
-    const TextureEntry* entry = resources_.texture(texture);
-    if (entry != nullptr && scenes_.open() && (entry == colour_ || entry == depth_)) end_scene();
-    resources_.release_texture(texture);
+    const TextureEntry* entry = TextureRecords::of(texture);
+    if (entry == nullptr) return;
+    if (scenes_.open() && (entry == colour_ || entry == depth_)) end_scene();
+    textures_.release(*texture);
 }
 
-void GxmSink::create_shader(gpu::Shader* shader, gpu::Stage, uint16_t) { resources_.create_shader(shader); }
+// The draw reads gpu::Shader::ref, which is set before the record and never changes.
+void GxmSink::create_shader(gpu::Shader*, gpu::Stage, uint16_t) {}
+void GxmSink::release_shader(gpu::Shader*) {}
 
-void GxmSink::release_shader(gpu::Shader* shader) { resources_.release_shader(shader); }
-
-void GxmSink::create_geometry(gpu::Geometry* geometry, const float* vertices, uint32_t stride, uint32_t vertex_count,
-                              const uint32_t* indices, uint32_t index_count, void* block) {
+void GxmSink::create_geometry(gpu::Geometry* geometry, const float*, uint32_t, uint32_t, const uint32_t*, uint32_t,
+                              void* block) {
     Timed timed(current_frame_.upload_us);
-    resources_.create_geometry(geometry, vertices, stride, vertex_count, indices, index_count);
-    staging_.release(block);
+    worker_.write_geometry(*geometry, block, staging_);
 }
 
-void GxmSink::release_geometry(gpu::Geometry* geometry) { resources_.release_geometry(geometry); }
+// Its memory is the device's, freed after the frames that read it.
+void GxmSink::release_geometry(gpu::Geometry*) {}
+
+void GxmSink::wait_converted(TextureEntry& entry) {
+    if (entry.kind != TextureEntry::Kind::Sampled || entry.converted) return;
+    Timed timed(current_frame_.wait_us);
+    worker_.wait(entry.texture->stored->converted);
+    entry.converted = true;
+}
 
 // ---- scenes ---------------------------------------------------------------------------------------------------------
 
@@ -122,8 +123,9 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     Timed timed(current_frame_.scene_us);
     const TextureEntry* sized = colour != nullptr ? colour : depth;
     RenderTarget* target = calls::render_target(config_.render_targets, sized->width, sized->height, kScenesPerTarget);
+    std::string error;
     DepthSurface* surface = depth != nullptr ? &depth->depth_surface
-                                             : resources_.dummy_depth(sized->width, sized->height, frame_);
+                                             : spare_depth_.get(sized->width, sized->height, error);
     if (target == nullptr || surface == nullptr) {
         ++stats_.errors;
         return false;
@@ -138,8 +140,6 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     depth_ = depth;
     width_ = sized->width;
     height_ = sized->height;
-    if (colour != nullptr) resources_.note_use(*colour, frame_);
-    if (depth != nullptr) resources_.note_use(*depth, frame_);
 
     if (start.colour_quad || start.depth_quad || start.stencil_quad) {
         ClearValues values;
@@ -180,7 +180,7 @@ void GxmSink::quad_clear(const QuadRect& rect, const ClearValues& values) {
 }
 
 void GxmSink::clear_colour(gpu::Texture* target, const float rgba[4], const RECT* rects, uint32_t count) {
-    TextureEntry* entry = resources_.texture(target);
+    TextureEntry* entry = TextureRecords::of(target);
     if (entry == nullptr || entry->kind != TextureEntry::Kind::Colour) {
         ++stats_.errors;
         return;
@@ -213,7 +213,7 @@ void GxmSink::clear_colour(gpu::Texture* target, const float rgba[4], const RECT
 }
 
 void GxmSink::clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) {
-    TextureEntry* entry = resources_.texture(target);
+    TextureEntry* entry = TextureRecords::of(target);
     if (entry == nullptr || entry->kind != TextureEntry::Kind::Depth) {
         ++stats_.errors;
         return;
@@ -230,14 +230,15 @@ void GxmSink::clear_depth(gpu::Texture* target, bool depth, bool stencil, float 
 }
 
 void GxmSink::copy(gpu::Texture* to, gpu::Texture* from) {
-    TextureEntry* into = resources_.texture(to);
-    TextureEntry* source = resources_.texture(from);
+    TextureEntry* into = TextureRecords::of(to);
+    TextureEntry* source = TextureRecords::of(from);
     if (into == nullptr || into->kind != TextureEntry::Kind::Colour || source == nullptr || source == into ||
         (source->kind != TextureEntry::Kind::Colour && source->kind != TextureEntry::Kind::Sampled)) {
         ++stats_.errors;
         return;
     }
     materialise(*source);
+    wait_converted(*source);
     const uint32_t width = smaller(into->width, source->width), height = smaller(into->height, source->height);
     if (width == into->width && height == into->height) into->surface.pending_colour = false;   // overwritten
     if (!(scenes_.open() && colour_ == into)) {
@@ -253,11 +254,10 @@ void GxmSink::copy(gpu::Texture* to, gpu::Texture* from) {
     const QuadRect uv{0, 0, static_cast<float>(width) / static_cast<float>(source->width),
                       static_cast<float>(height) / static_cast<float>(source->height)};
     if (!quads_.blit(width_, height_, rect, uv, blit, depth_ != nullptr, stats_.gaps)) ++stats_.errors;
-    resources_.note_use(*source, frame_);
 }
 
 bool GxmSink::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) {
-    TextureEntry* entry = resources_.texture(texture);
+    TextureEntry* entry = TextureRecords::of(texture);
     if (entry == nullptr || entry->kind != TextureEntry::Kind::Colour) return false;
     materialise(*entry);
     end_scene();
@@ -265,7 +265,7 @@ bool GxmSink::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t
         Timed timed(current_frame_.wait_us);
         calls::finish(config_.context);
     }
-    jet2gxm::read_colour(entry->target->colour, entry->target->memory.data, pixels);
+    jet2gxm::read_colour(entry->texture->target->colour, entry->texture->target->memory.data, pixels);
     width = entry->width;
     height = entry->height;
     return true;
@@ -275,15 +275,15 @@ bool GxmSink::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t
 
 bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
     if (draw.geometry != nullptr) {
-        const GeometryEntry* entry = resources_.geometry(draw.geometry);
-        if (entry == nullptr || entry->kept == nullptr) return skip(Skip::kNoGeometry);
-        jet2gxm::KeptGeometry& kept = *entry->kept;
+        gpu::Geometry& geometry = *draw.geometry;
+        if (!geometry.ready.load(std::memory_order_acquire)) worker_.wait(geometry.ready);
+        if (geometry.broken.load(std::memory_order_relaxed)) return skip(Skip::kNoGeometry);
+        const jet2gxm::KeptGeometry& kept = *geometry.kept;
         out.vertices = kept.vertices();
         out.indices = kept.indices();
         out.index_count = kept.plan.index_count;
         out.stride = kept.plan.stride;
         out.index32 = !kept.plan.index16;
-        resources_.note_use(kept, frame_);
     } else {
         out.vertices = draw.vertices;
         out.indices = draw.indices;
@@ -309,17 +309,6 @@ bool GxmSink::expand_strip(Stream& stream) {
     return true;
 }
 
-const void* GxmSink::uniforms(const uint8_t* constants, uint32_t bytes, uint32_t wanted) {
-    if (constants != nullptr && bytes >= wanted) return constants;
-    uint8_t* block = memory_.allocate(wanted, kUniformAlignment);
-    if (block == nullptr) return nullptr;
-    const uint32_t copied = constants != nullptr ? bytes : 0;
-    if (copied != 0) std::memcpy(block, constants, copied);
-    std::memset(block + copied, 0, wanted - copied);
-    ++stats_.padded_uniforms;
-    return block;
-}
-
 void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, TextureEntry* const (&textures)[4]) {
     static const gpu::Sampler kWhite = white_sampler();
     for (uint32_t unit = 0; unit < Bindings::kUnits; ++unit) {
@@ -332,6 +321,7 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
         }
         if (texture != nullptr && (texture->kind == TextureEntry::Kind::Failed || texture->facts.cube != cube))
             texture = nullptr;
+        if (texture != nullptr) wait_converted(*texture);
         if (texture == nullptr) {
             bindings_.texture(config_.context, unit, cube ? kWhiteCube : kWhite2d,
                               cube ? memory_.white_cube() : memory_.white_2d(), {1, cube, false, false}, kWhite,
@@ -340,13 +330,12 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
         }
         bindings_.texture(config_.context, unit, texture->identity, texture->words, texture->facts,
                           *draw.samplers[unit], stats_.gaps);
-        resources_.note_use(*texture, frame_);
     }
 }
 
 bool GxmSink::submit(const SinkDraw& draw, bool timed) {
-    TextureEntry* colour = resources_.texture(draw.colour);
-    TextureEntry* depth = resources_.texture(draw.depth);
+    TextureEntry* colour = TextureRecords::of(draw.colour);
+    TextureEntry* depth = TextureRecords::of(draw.depth);
     if (depth != nullptr && depth->kind != TextureEntry::Kind::Depth) depth = nullptr;
     if (colour != nullptr && colour->kind != TextureEntry::Kind::Colour) return skip(Skip::kNoTarget);
     if ((draw.colour != nullptr && colour == nullptr) || (colour == nullptr && depth == nullptr))
@@ -357,9 +346,10 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
         depth = nullptr;
     }
 
-    const ShaderRef* vertex = resources_.shader(draw.vertex_shader);
-    const ShaderRef* pixel = resources_.shader(draw.pixel_shader);
-    if (vertex == nullptr || pixel == nullptr || vertex->full < 0 || pixel->full < 0) return skip(Skip::kNoShader);
+    if (draw.vertex_shader == nullptr || draw.pixel_shader == nullptr) return skip(Skip::kNoShader);
+    const ShaderRef* vertex = &draw.vertex_shader->ref;
+    const ShaderRef* pixel = &draw.pixel_shader->ref;
+    if (vertex->full < 0 || pixel->full < 0) return skip(Skip::kNoShader);
     const uint32_t primitive = primitive_of(draw.state->topology);
     if (primitive == kNoPrimitive) {
         stats_.gaps.add(Gap::kPointList);
@@ -371,7 +361,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
 
     TextureEntry* textures[Bindings::kUnits];
     for (uint32_t unit = 0; unit < Bindings::kUnits; ++unit) {
-        textures[unit] = resources_.texture(draw.textures[unit]);
+        textures[unit] = TextureRecords::of(draw.textures[unit]);
         if (textures[unit] != nullptr) materialise(*textures[unit]);
     }
     if (!ensure_scene(colour, depth)) return skip(Skip::kNoTarget);
@@ -385,27 +375,17 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.target = colour != nullptr ? colour->format : gpu::FORMAT_BGRA8;
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.index32 = stream.index32;
-    setup.without_blur = blur_is_off(bank_, *pixel, draw.pixel_constants, draw.pixel_constant_bytes);
+    setup.without_blur = draw.without_blur;
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
-
-    const void* vertex_uniforms = nullptr;
-    const void* pixel_uniforms = nullptr;
-    if (programs.vertex_buffer_bytes != 0) {
-        vertex_uniforms = uniforms(draw.vertex_constants, draw.vertex_constant_bytes, programs.vertex_buffer_bytes);
-        if (vertex_uniforms == nullptr) return skip(Skip::kScratchFull);
-    }
-    if (programs.pixel_buffer_bytes != 0) {
-        pixel_uniforms = uniforms(draw.pixel_constants, draw.pixel_constant_bytes, programs.pixel_buffer_bytes);
-        if (pixel_uniforms == nullptr) return skip(Skip::kScratchFull);
-    }
 
     state_.apply(context, *draw.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
     state_.set_viewport(context, draw.viewport);
     bindings_.programs(context, programs.vertex, programs.fragment);
     if (stream.vertices != nullptr) bindings_.stream(context, stream.vertices);
-    if (vertex_uniforms != nullptr) bindings_.vertex_uniforms(context, vertex_uniforms);
-    if (pixel_uniforms != nullptr) bindings_.fragment_uniforms(context, pixel_uniforms);
+    // The device's blocks are at least as large as the programs read, zero past the game's constants (objects.h).
+    if (programs.vertex_buffer_bytes != 0) bindings_.vertex_uniforms(context, draw.vertex_constants);
+    if (programs.pixel_buffer_bytes != 0) bindings_.fragment_uniforms(context, draw.pixel_constants);
     bind_textures(draw, programs, textures);
 
     const uint64_t before = timed ? calls::now_us() : 0;
@@ -434,7 +414,7 @@ void GxmSink::draw(const SinkDraw& draw) {
 // ---- frames ---------------------------------------------------------------------------------------------------------
 
 void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) {
-    TextureEntry* picture = resources_.texture(back);
+    TextureEntry* picture = TextureRecords::of(back);
     if (picture != nullptr && picture->kind != TextureEntry::Kind::Colour) picture = nullptr;
     if (picture != nullptr) materialise(*picture);
     end_scene();
@@ -443,7 +423,8 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     GxmContext* context = config_.context;
     const DisplayBuffer& display = presenter_.drawing();
     RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, 1);
-    DepthSurface* depth = resources_.dummy_depth(kDisplayWidth, kDisplayHeight, frame);
+    std::string error;
+    DepthSurface* depth = spare_depth_.get(kDisplayWidth, kDisplayHeight, error);
     if (target == nullptr || depth == nullptr) {
         ++stats_.errors;
         return;
@@ -472,7 +453,6 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
         if (!quads_.blit(kDisplayWidth, kDisplayHeight, {rect.x0, rect.y0, rect.x1, rect.y1}, {0, 0, 1, 1}, blit,
                          false, stats_.gaps))
             ++stats_.errors;
-        resources_.note_use(*picture, frame);
     }
 
     const uint32_t word = frame % kNotificationWords;
@@ -484,14 +464,19 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     current_frame_.scenes = scenes_.take_count() + 1;
 }
 
-void GxmSink::publish_completed() {
-    for (uint32_t frame = next_to_publish_; frame != frame_ + 1; ++frame) {
+// Every presented frame is completed, in order: the counter covers the older ones (gpu_progress.h).
+void GxmSink::complete_finished_frames() {
+    for (uint32_t frame = next_to_complete_; frame != frame_; ++frame) {
         const uint32_t word = frame % kNotificationWords;
         if (ended_[word] != frame || config_.notification_words[word] != frame + 1) continue;
-        completed_ = frame;
-        next_to_publish_ = frame + 1;
-        completed_serial_.store(completed_, std::memory_order_release);
+        next_to_complete_ = frame + 1;
+        progress_.complete(frame);
     }
+}
+
+bool GxmSink::report_finished_frames() {
+    complete_finished_frames();
+    return next_to_complete_ != frame_;   // frame_ is not yet presented
 }
 
 void GxmSink::wait_for_frame(uint32_t frame) {
@@ -503,7 +488,7 @@ void GxmSink::wait_for_frame(uint32_t frame) {
         const Notification done{config_.notification_words + word, frame + 1};
         check(calls::notification_wait(&done));
     }
-    publish_completed();
+    complete_finished_frames();
 }
 
 void GxmSink::present(uint32_t frame) {
@@ -511,13 +496,12 @@ void GxmSink::present(uint32_t frame) {
         Timed timed(current_frame_.wait_us);
         if (!presenter_.show()) ++stats_.errors;
     }
-    // Two frames in flight: the producer's three slots and this thread's scratch rotate on this.
+    // Two frames in flight: this thread's scratch rotates on this, and the device's slots wait on what is reported.
+    frame_ = frame + 1;
     if (frame >= 2) wait_for_frame(frame - 2);
-    publish_completed();
-    resources_.retire(completed_);
+    complete_finished_frames();
 
     close_frame();
-    frame_ = frame + 1;
     memory_.begin_frame(frame_);
     if (frame % kLogFrames == kLogFrames - 1) report(frame);
 }
@@ -531,11 +515,8 @@ void GxmSink::close_frame() {
     draw_records_ = timed_records_ = 0;
 
     const uint64_t now = calls::now_us();
-    const uint64_t idle = config_.idle_us != nullptr ? config_.idle_us(config_.idle_context) : 0;
     f.wall_us = now - frame_start_us_;
-    f.idle_us = idle - idle_at_start_;
     frame_start_us_ = now;
-    idle_at_start_ = idle;
     const uint64_t accounted = f.total_us() + f.idle_us;
     f.decode_us = f.wall_us > accounted ? f.wall_us - accounted : 0;
 
@@ -549,7 +530,7 @@ void GxmSink::set_vsync(bool on) { presenter_.set_vsync(on); }
 void GxmSink::shutdown() {
     end_scene();
     calls::finish(config_.context);
-    publish_completed();   // every submitted frame is done now
+    complete_finished_frames();   // every submitted frame is done now
 }
 
 void GxmSink::report(uint32_t frame) {
@@ -561,10 +542,10 @@ void GxmSink::report(uint32_t frame) {
     char text[640];
     int at = std::snprintf(text, sizeof text,
                            "gxm: frame %u: per frame: %u scenes, %u draws; cpu1 us: decode %u, state %u, draw %u, "
-                           "scene %u, wait %u, upload %u, idle %u, wall %u; padded %u, errors %u",
+                           "scene %u, wait %u, upload %u, idle %u, wall %u; errors %u",
                            frame, mean(w.scenes), mean(w.draws), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
                            mean(w.scene_us), mean(w.wait_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
-                           stats_.padded_uniforms, stats_.errors);
+                           stats_.errors);
     for (int i = 0; i < static_cast<int>(Skip::kCount) && at < static_cast<int>(sizeof text); ++i)
         if (stats_.skipped[i] != 0)
             at += std::snprintf(text + at, sizeof text - at, ", skipped %s %u", skip_name(static_cast<Skip>(i)),

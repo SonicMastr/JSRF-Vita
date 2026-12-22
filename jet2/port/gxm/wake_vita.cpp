@@ -1,6 +1,5 @@
 #include "wake_vita.h"
 
-#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include <cstdio>
@@ -23,10 +22,6 @@ bool SemaWake::create(const char* name, std::string& err) {
 // At the maximum count already, the signal fails with SCE_KERNEL_ERROR_SEMA_OVF and the waiter wakes anyway (wake.h).
 void SemaWake::post() { (void)sceKernelSignalSema(sema_, 1); }
 
-void SemaWake::wait() {
-    const uint32_t start = sceKernelGetProcessTimeLow();
-    (void)sceKernelWaitSema(sema_, 1, nullptr);
-    waited_us_ += sceKernelGetProcessTimeLow() - start;   // unsigned: a wrap of the low word subtracts out
-}
+void SemaWake::wait() { (void)sceKernelWaitSema(sema_, 1, nullptr); }
 
 }  // namespace jet2::gxm

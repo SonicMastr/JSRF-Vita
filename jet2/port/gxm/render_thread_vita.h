@@ -1,4 +1,5 @@
-// The render thread: it owns the context from start() until the Shutdown record, and plays the ring into the sink.
+// The render thread: it owns the context from start() until the Shutdown record, and plays the ring into the sink
+// (render_loop.h).
 //
 // Where it runs: CPU1 at priority 96, in that CPU's own queue (System Internals Guide, "Thread management": 64 to 127
 // are per-CPU queues, 128 to 191 the shared one). Both are given to sceKernelCreateThread; a started thread's affinity
@@ -9,16 +10,12 @@
 #include <psp2/kernel/cpu.h>
 #include <psp2/types.h>
 
-#include <atomic>
-#include <cstdint>
+#include <optional>
 #include <string>
 
-#include "bank.h"
 #include "context_vita.h"
-#include "frame_memory.h"
-#include "ring.h"
+#include "render_platform.h"
 #include "sink_resources.h"
-#include "wake_vita.h"
 
 namespace jet2::gxm {
 
@@ -34,13 +31,8 @@ bool place_thread_by_affinity(SceUID thread, const ThreadPlacement& placement);
 
 struct RenderThreadArgs {
     VitaContext* context = nullptr;
-    Ring* ring = nullptr;
-    const SemaWake* consumer_wake = nullptr;   // the ring's, for the time spent asleep
-    Staging* staging = nullptr;
-    const Bank* bank = nullptr;
-    const ShaderRefs* shaders = nullptr;
-    std::atomic<uint32_t>* completed_serial = nullptr;
-    Resources::Log log = nullptr;
+    const RenderThreadSetup* setup = nullptr;   // copied by start()
+    LogFunction log = nullptr;
     void* log_context = nullptr;
     ThreadPlacement placement;
     PlaceThread place = &place_thread_by_affinity;
@@ -63,6 +55,7 @@ private:
     void run();
 
     RenderThreadArgs args_;
+    std::optional<RenderThreadSetup> setup_;
     SceUID thread_ = -1;
     SceUID ready_ = -1;       // signalled once the sink's init has finished
     bool initialized_ = false;

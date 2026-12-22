@@ -47,7 +47,7 @@ const char* gap_name(Gap gap) {
     static const char* const kNames[] = {"point_list",     "address_border",  "anisotropy",
                                          "mirror_linear",  "wrap_npot_linear", "lod_bias",
                                          "max_lod",        "scissor_tiles",   "depth_bias",
-                                         "sample_depth",   "target_format",   "small_depth"};
+                                         "sample_depth",   "small_depth"};
     static_assert(sizeof kNames / sizeof kNames[0] == static_cast<int>(Gap::kCount), "a name a gap");
     return kNames[static_cast<int>(gap)];
 }

@@ -4,6 +4,8 @@
 // buffers are c100 to c102 with sync0 to sync2. Targets and textures are numbered in the order they are made.
 #include <doctest.h>
 
+#include <thread>
+
 #include "sink_rig.h"
 
 using namespace jet2::gxm;
@@ -14,7 +16,7 @@ namespace {
 using Lines = std::vector<std::string>;
 
 struct MainTargets {
-    gpu::Texture colour{1}, depth{2};
+    gpu::Texture colour, depth;
     explicit MainTargets(Rig& rig) {
         rig.create_target(colour, 640, 480);                       // c1, t3
         rig.create_target(depth, 640, 480, gpu::FORMAT_DEPTH);     // d2
@@ -43,7 +45,7 @@ TEST_CASE("init makes the white textures and a depth buffer for scenes without o
 TEST_CASE("targets are made from their records") {
     Rig rig;
     fake_gxm::clear_log();
-    gpu::Texture colour{1}, depth{2};
+    gpu::Texture colour, depth;
     rig.create_target(colour, 640, 480);
     rig.create_target(depth, 640, 480, gpu::FORMAT_DEPTH);
     const Lines log = fake_gxm::log();
@@ -77,6 +79,7 @@ TEST_CASE("the first draw of a frame: background depth clear, a colour clear qua
 TEST_CASE("a repeated draw sets only the new vertex address; a state change sets its own calls") {
     Rig rig;
     MainTargets main(rig);
+    rig.generation = 1;   // the constants do not change: the device's blocks are used again
     rig.submit(rig.draw(&main.colour, &main.depth));
     fake_gxm::clear_log();
     rig.submit(rig.draw(&main.colour, &main.depth));
@@ -96,7 +99,7 @@ TEST_CASE("a repeated draw sets only the new vertex address; a state change sets
 TEST_CASE("a new target ends the scene; coming back loads the depth that was stored") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture small{3};
+    gpu::Texture small;
     rig.create_target(small, 256, 256);   // c2
     fake_gxm::clear_log();
 
@@ -128,7 +131,7 @@ TEST_CASE("a draw without depth joins the scene that has one, with the depth tes
 TEST_CASE("a depth buffer smaller than the colour target is left out and counted, in one scene") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture small{3};
+    gpu::Texture small;
     rig.create_target(small, 256, 256, gpu::FORMAT_DEPTH);
     rig.submit(rig.draw(&main.colour, &small));
     rig.submit(rig.draw(&main.colour, &small));
@@ -140,7 +143,7 @@ TEST_CASE("a depth buffer smaller than the colour target is left out and counted
 TEST_CASE("a clear of the open target is a quad inside the scene; a clear of another waits for its scene") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture other{3};
+    gpu::Texture other;
     rig.create_target(other, 256, 256);
     rig.submit(rig.draw(&main.colour, &main.depth));
     fake_gxm::clear_log();
@@ -171,7 +174,7 @@ TEST_CASE("clear rectangles are quads of their own, clamped to the target") {
 TEST_CASE("sampling a target with a pending clear draws the clear in a scene of its own first") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture shadow{3};
+    gpu::Texture shadow;
     rig.create_target(shadow, 256, 256);   // c2, t4
     rig.clear_colour(shadow);
     fake_gxm::clear_log();
@@ -189,7 +192,7 @@ TEST_CASE("sampling a target with a pending clear draws the clear in a scene of 
 TEST_CASE("a copy samples the source in a scene on the destination") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture front{3};
+    gpu::Texture front;
     rig.create_target(front, 640, 480);   // c2, t4
     rig.submit(rig.draw(&main.colour, &main.depth));
     fake_gxm::clear_log();
@@ -227,7 +230,7 @@ TEST_CASE("EndFrame draws the picture centred into the display buffer and Presen
 
 TEST_CASE("the display buffers take turns, vsync follows SetVSync, and a full screen picture needs no border") {
     Rig rig;
-    gpu::Texture back{1};
+    gpu::Texture back;
     rig.create_target(back, 960, 544);
     rig.end_frame(back, 960, 544);
     CHECK(fake_gxm::lines("draw").size() == 1);
@@ -238,48 +241,90 @@ TEST_CASE("the display buffers take turns, vsync follows SetVSync, and a full sc
     CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c101 depth=d1 sync=sync1"});
 }
 
-TEST_CASE("Present waits for frame N-2 and publishes finished frames") {
+TEST_CASE("Present waits for frame N-2 and completes finished frames in the device's counter") {
     Rig rig;
-    gpu::Texture back{1};
+    gpu::Texture back;
     rig.create_target(back, 640, 480);
     rig.end_frame(back, 640, 480);
     rig.end_frame(back, 640, 480);
-    CHECK(rig.completed_serial.load() == 0xFFFFFFFF);
+    CHECK(rig.progress.completed() == kNoFrameCompleted);
     fake_gxm::clear_log();
     rig.end_frame(back, 640, 480);   // frame 2: waits for frame 0
     CHECK(fake_gxm::lines("wait") == Lines{"wait 1"});
-    CHECK(rig.completed_serial.load() == 0);
+    CHECK(rig.progress.completed() == 0);
 
     fake_gxm::set_gpu_done(&rig.words[1], 2);   // frame 1 done early
     fake_gxm::clear_log();
     rig.end_frame(back, 640, 480);   // frame 3: waits for frame 1, which is already done
     CHECK(fake_gxm::lines("wait").empty());
-    CHECK(rig.completed_serial.load() == 1);
+    CHECK(rig.progress.completed() == 1);
 }
 
-TEST_CASE("a released texture is freed only when the last frame that sampled it is complete") {
+TEST_CASE("with an empty ring the thread naps while the GPU has a presented frame, then sleeps") {
+    Rig rig;
+    gpu::Texture back;
+    rig.create_target(back, 640, 480);
+    CHECK(render_turn(*rig.player, *rig.sink) == Turn::Sleep);   // nothing presented
+    rig.end_frame(back, 640, 480);
+    CHECK(render_turn(*rig.player, *rig.sink) == Turn::Nap);
+    CHECK(rig.progress.completed() == kNoFrameCompleted);
+    fake_gxm::set_gpu_done(&rig.words[0], 1);
+    CHECK(render_turn(*rig.player, *rig.sink) == Turn::Sleep);
+    CHECK(rig.progress.completed() == 0);
+}
+
+// The device waits for a presented frame before it writes that frame's slot again, and records nothing meanwhile: a
+// render thread that slept on the ring here would never wake, and this test would hang.
+TEST_CASE("a device waiting for the GPU with nothing more to record is told of the frame") {
+    Rig rig;
+    gpu::Texture back;
+    rig.create_target(back, 640, 480);
+    std::thread device([&] {
+        rig.recorder.end_frame(&back, 640, 480);
+        rig.recorder.present();
+        rig.progress.wait_until(0);
+        rig.recorder.shutdown();
+    });
+    render_loop(*rig.player, rig.ring, *rig.sink, [](void* context) {
+        fake_gxm::set_gpu_done(&static_cast<Rig*>(context)->words[0], 1);
+    }, &rig);
+    device.join();
+    CHECK(rig.progress.completed() == 0);
+    CHECK(fake_gxm::lines("wait").empty());   // it never blocked on the notification
+}
+
+TEST_CASE("a released texture's entry goes with the record: the device may then free the object") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Texture picture{3};
+    gpu::Texture picture;
     rig.create_texture(picture, 16, 16);
     CHECK(rig.staging.live() == 0);
-    const size_t live = rig.sink->resources().live_textures();
+    const size_t live = rig.sink->live_textures();
 
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
     d.textures[0] = &picture;
     rig.submit(d);
     CHECK(fake_gxm::lines("tex 0 t4").size() == 1);
     rig.recorder.release_texture(&picture);
-    rig.end_frame(main.colour, 640, 480);
-    CHECK(rig.sink->resources().live_textures() == live);
-
-    rig.end_frame(main.colour, 640, 480);
-    CHECK(rig.sink->resources().live_textures() == live);
-    rig.end_frame(main.colour, 640, 480);   // waits for frame 0, which sampled it
-    CHECK(rig.sink->resources().live_textures() == live - 1);
+    rig.play();
+    CHECK(rig.sink->live_textures() == live - 1);
+    CHECK(picture.render == nullptr);
 }
 
-TEST_CASE("uniform blocks shorter than the program's are copied into scratch with zeros") {
+TEST_CASE("a draw waits once for a texture the resource worker has not filled") {
+    Rig rig;
+    MainTargets main(rig);
+    rig.worker.defer = true;
+    gpu::Texture picture;
+    rig.create_texture(picture, 16, 16);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.textures[0] = &picture;
+    rig.submit(d);
+    rig.submit(d);
+    CHECK(rig.worker.waits == 1);
+}
+
+TEST_CASE("the device's constant blocks are bound where they are, zero past the game's constants") {
     Rig rig;
     MainTargets main(rig);
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
@@ -296,17 +341,24 @@ TEST_CASE("uniform blocks shorter than the program's are copied into scratch wit
     for (int i = 32; i < 64; ++i) CHECK(block[i] == 0);
     const uint8_t* zeros = rig.sink_pointer(pixel[0]);
     for (int i = 0; i < 48; ++i) CHECK(zeros[i] == 0);
-    CHECK(rig.sink->stats().padded_uniforms == 2);
+}
+
+TEST_CASE("a draw the device found free of blur takes the program without the taps") {
+    Rig rig;
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    fake_gxm::clear_log();
+    rig.submit(rig.draw(&main.colour, &main.depth), true);
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f102"});
 }
 
 TEST_CASE("a kept line strip is drawn as the lines of its indices") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Geometry strip{1};
+    gpu::Geometry strip;
     float vertices[32] = {};
     const uint32_t indices[4] = {0, 1, 2, 3};
-    CHECK(rig.recorder.create_geometry(&strip, vertices, 32, 4, indices, 4));
-    rig.play();
+    rig.create_geometry(strip, vertices, 4, indices, 4);
     CHECK(rig.staging.live() == 0);
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
     d.geometry = &strip;
@@ -329,11 +381,10 @@ TEST_CASE("a kept line strip is drawn as the lines of its indices") {
 TEST_CASE("kept geometry is drawn with its own indices and its own stride") {
     Rig rig;
     MainTargets main(rig);
-    gpu::Geometry quad{1};
+    gpu::Geometry quad;
     float vertices[32] = {};
     const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
-    CHECK(rig.recorder.create_geometry(&quad, vertices, 32, 4, indices, 6));
-    rig.play();
+    rig.create_geometry(quad, vertices, 4, indices, 6);
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
     d.geometry = &quad;
     d.vertices = nullptr;
@@ -355,26 +406,31 @@ TEST_CASE("draws that cannot be made are skipped and counted, never silently") {
     d = rig.draw(&main.colour, &main.depth);
     d.scissor = RECT{10, 10, 10, 20};
     rig.submit(d);
-    gpu::Shader unknown{9};
+    gpu::Shader unresolved;   // no program at all (a miss in the bank draws with a fallback program instead)
     d = rig.draw(&main.colour, &main.depth);
-    d.vertexShader = &unknown;
+    d.vertexShader = &unresolved;
     rig.submit(d);
-    gpu::Texture floats{4};
-    rig.create_target(floats, 64, 64, gpu::FORMAT_FLOAT16);
-    rig.submit(rig.draw(&floats, nullptr));
+    rig.submit(rig.draw(&main.depth, nullptr));   // a depth buffer as the colour target
+    gpu::Geometry broken;
+    float vertices[32] = {};
+    const uint32_t indices[3] = {0, 1, 9};
+    rig.create_geometry(broken, vertices, 4, indices, 3);
+    d = rig.draw(&main.colour, &main.depth);
+    d.geometry = &broken;
+    rig.submit(d);
     CHECK(fake_gxm::lines("draw").empty());
     const SinkStats& stats = rig.sink->stats();
     CHECK(stats.skipped[static_cast<int>(Skip::kPoints)] == 1);
     CHECK(stats.skipped[static_cast<int>(Skip::kScissor)] == 1);
     CHECK(stats.skipped[static_cast<int>(Skip::kNoShader)] == 1);
     CHECK(stats.skipped[static_cast<int>(Skip::kNoTarget)] == 1);
-    CHECK(stats.gaps.of(Gap::kTargetFormat) == 1);
+    CHECK(stats.skipped[static_cast<int>(Skip::kNoGeometry)] == 1);
     CHECK(std::string(skip_name(Skip::kPoints)) == "points");
 }
 
 TEST_CASE("Read draws a pending clear, waits for the GPU and returns the pixels") {
     Rig rig;
-    gpu::Texture target{1};
+    gpu::Texture target;
     rig.create_target(target, 16, 8);
     rig.clear_colour(target);
     fake_gxm::clear_log();
@@ -411,10 +467,10 @@ TEST_CASE("the frame's scene and draw counts are kept") {
 
 TEST_CASE("a frame's time is split with nothing left over, and sleeping on the ring is not work") {
     Rig rig;
-    gpu::Texture back{1};
+    gpu::Texture back;
     rig.create_target(back, 640, 480);
     rig.end_frame(back, 640, 480);
-    rig.idle_us = 3;
+    rig.sink->add_idle(3);
     rig.end_frame(back, 640, 480);
     const FrameStats& frame = rig.sink->last_frame();
     CHECK(frame.idle_us == 3);

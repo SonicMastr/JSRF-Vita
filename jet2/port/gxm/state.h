@@ -28,7 +28,6 @@ enum class Gap : uint8_t {
     kScissorNotTileAligned,   // the region clip works on 32x32 tiles: a finer scissor is coarser here
     kDepthBias,               // passed to libgxm's units, whose scale is not D3D's
     kSampleDepth,             // a depth buffer used as a texture: white instead
-    kTargetFormat,            // a render target the pool cannot make (FLOAT16, HDR10)
     kSmallDepth,              // a depth buffer smaller than the colour target: drawn without it
     kCount
 };

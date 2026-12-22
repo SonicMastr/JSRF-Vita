@@ -8,6 +8,7 @@
 #include "decode.h"
 #include "gxm_sink.h"
 #include "programs_vita.h"
+#include "render_loop.h"
 
 namespace jet2::gxm {
 namespace {
@@ -20,7 +21,8 @@ std::string kernel_error(const char* what, int status) {
     return text;
 }
 
-uint64_t slept_us(void* wake) { return static_cast<const SemaWake*>(wake)->waited_us(); }
+// Between looks at the ring while the GPU still has a presented frame (render_loop.h).
+void nap(void*) { (void)sceKernelDelayThread(200); }
 
 }  // namespace
 
@@ -40,7 +42,7 @@ void RenderThread::run() {
     // Destroyed in reverse: the sink frees its arenas after its shutdown waited for the GPU, then the cache releases
     // the patched programs.
     GxmPatcher patcher(args_.context->patcher());
-    ProgramCache programs(*args_.bank, patcher);
+    ProgramCache programs(setup_->bank, patcher);
 
     SinkConfig config;
     config.context = args_.context->context();
@@ -49,22 +51,19 @@ void RenderThread::run() {
     config.notification_words = args_.context->notification_words();
     config.log = args_.log;
     config.log_context = args_.log_context;
-    if (args_.consumer_wake != nullptr) {
-        config.idle_us = &slept_us;
-        config.idle_context = const_cast<SemaWake*>(args_.consumer_wake);
-    }
-    GxmSink sink(config, SinkServices{args_.context->memory(), *args_.staging, *args_.bank, programs, *args_.shaders,
-                                      *args_.completed_serial});
+    GxmSink sink(config, SinkServices{setup_->memory, setup_->staging, setup_->worker, setup_->bank, programs,
+                                      setup_->progress});
     initialized_ = sink.init(error_);
     (void)sceKernelSignalSema(ready_, 1);
     if (!initialized_) return;
 
-    Player player(*args_.ring, sink);
-    player.run();
+    Player player(setup_->ring, sink);
+    render_loop(player, setup_->ring, sink, &nap, nullptr);
 }
 
 bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
     args_ = args;
+    setup_.emplace(*args.setup);
     ready_ = sceKernelCreateSema("gxm-render-ready", 0, 0, 1, nullptr);
     if (ready_ < 0) {
         err = kernel_error("sceKernelCreateSema", ready_);
