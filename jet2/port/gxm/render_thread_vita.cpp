@@ -1,0 +1,112 @@
+#include "render_thread_vita.h"
+
+#include <psp2/kernel/threadmgr.h>
+
+#include <cstdio>
+#include <cstring>
+
+#include "decode.h"
+#include "gxm_sink.h"
+#include "programs_vita.h"
+
+namespace jet2::gxm {
+namespace {
+
+constexpr SceSize kStackBytes = 128u << 10;
+
+std::string kernel_error(const char* what, int status) {
+    char text[96];
+    std::snprintf(text, sizeof text, "gxm: %s: 0x%08X", what, static_cast<unsigned>(status));
+    return text;
+}
+
+uint64_t slept_us(void* wake) { return static_cast<const SemaWake*>(wake)->waited_us(); }
+
+}  // namespace
+
+bool place_thread_by_affinity(SceUID thread, const ThreadPlacement& placement) {
+    return sceKernelChangeThreadCpuAffinityMask(thread, placement.cpu_mask) >= 0;
+}
+
+int RenderThread::entry(SceSize, void* argument) {
+    // sceKernelStartThread copied the pointer's bytes to the new thread's stack.
+    RenderThread* self = nullptr;
+    std::memcpy(&self, argument, sizeof self);
+    self->run();
+    return 0;
+}
+
+void RenderThread::run() {
+    // Destroyed in reverse: the sink frees its arenas after its shutdown waited for the GPU, then the cache releases
+    // the patched programs.
+    GxmPatcher patcher(args_.context->patcher());
+    ProgramCache programs(*args_.bank, patcher);
+
+    SinkConfig config;
+    config.context = args_.context->context();
+    config.render_targets = args_.context->render_targets();
+    args_.context->display(config.display);
+    config.notification_words = args_.context->notification_words();
+    config.log = args_.log;
+    config.log_context = args_.log_context;
+    if (args_.consumer_wake != nullptr) {
+        config.idle_us = &slept_us;
+        config.idle_context = const_cast<SemaWake*>(args_.consumer_wake);
+    }
+    GxmSink sink(config, SinkServices{args_.context->memory(), *args_.staging, *args_.bank, programs, *args_.shaders,
+                                      *args_.completed_serial});
+    initialized_ = sink.init(error_);
+    (void)sceKernelSignalSema(ready_, 1);
+    if (!initialized_) return;
+
+    Player player(*args_.ring, sink);
+    player.run();
+}
+
+bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
+    args_ = args;
+    ready_ = sceKernelCreateSema("gxm-render-ready", 0, 0, 1, nullptr);
+    if (ready_ < 0) {
+        err = kernel_error("sceKernelCreateSema", ready_);
+        return false;
+    }
+    thread_ = sceKernelCreateThread("gxm-render", &RenderThread::entry, args.placement.priority, kStackBytes, 0,
+                                    args.placement.cpu_mask, nullptr);
+    if (thread_ < 0) {
+        err = kernel_error("sceKernelCreateThread", thread_);
+        join();
+        return false;
+    }
+    if (args.place != nullptr && !args.place(thread_, args.placement) && args.log != nullptr)
+        args.log(args.log_context, "gxm: the render thread's placement was refused; it keeps the one it was made with");
+
+    RenderThread* self = this;
+    const int started = sceKernelStartThread(thread_, sizeof self, &self);
+    if (started < 0) {
+        err = kernel_error("sceKernelStartThread", started);
+        (void)sceKernelDeleteThread(thread_);
+        thread_ = -1;
+        join();
+        return false;
+    }
+    (void)sceKernelWaitSema(ready_, 1, nullptr);
+    if (initialized_) return true;
+    err = error_;
+    join();
+    return false;
+}
+
+void RenderThread::join() {
+    if (thread_ >= 0) {
+        int status = 0;
+        (void)sceKernelWaitThreadEnd(thread_, &status, nullptr);
+        (void)sceKernelDeleteThread(thread_);
+        thread_ = -1;
+    }
+    if (ready_ >= 0) {
+        (void)sceKernelDeleteSema(ready_);
+        ready_ = -1;
+    }
+}
+
+}  // namespace jet2::gxm

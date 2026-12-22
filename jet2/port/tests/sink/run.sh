@@ -51,6 +51,14 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     printf '%s\n' "$gxm"/*.cpp | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 "${warnings[@]}" \
         -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     echo "Vita compile check: OK"
+
+    objects=("$out/main.vita.o")
+    printf '%s\n' "$here/vita_link/main.cpp" | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 \
+        "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
+    for source in "$gxm"/*.cpp; do objects+=("$out/$(basename "$source" .cpp).vita.o"); done
+    "$VITASDK/bin/arm-vita-eabi-g++" "${objects[@]}" -o "$out/vita_link.elf" -Wl,--fatal-warnings -lSceGxm_stub \
+        -lSceDisplay_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub
+    echo "Vita link check: OK"
 else
     echo "Vita compile check skipped: no VitaSDK at $VITASDK"
 fi
