@@ -39,7 +39,8 @@ g++ "${flags[@]}" "$tests_dir"/test_*.cpp "${pure[@]}" -o "$out/tests"
 # index arithmetic of the NEON form on the PC. It is not a check of the real intrinsics on ARM.
 if [ -f "$gxm/textures_convert_neon.cpp" ]; then
     g++ "${flags[@]}" -DJET2GXM_NEON_SHIM -I "$tests_dir/neon_shim" "$tests_dir/test_main.cpp" \
-        "$tests_dir/neon_shim_test.inc.cpp" "$gxm/textures_convert_neon.cpp" "$gxm/textures_convert.cpp" \
+        "$tests_dir/neon_equivalence.cpp" "$gxm/textures_convert_neon.cpp" "$gxm/textures_convert.cpp" \
+        "$gxm/texture_formats.cpp" \
         -o "$out/neon_tests"
     "$out/neon_tests"
 fi
