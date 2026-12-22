@@ -5,7 +5,29 @@
 #include <stddef.h>
 #include <windows.h>
 
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace jet2 {
+
+// ux0:data/jsrf/jet2.cfg: the port's folders and environment, one "--option value" per line ('#' comments). The Xbox
+// drive letters map to these folders: D: data, T: and U: userdata, Z: cache.
+struct Config {
+    std::string base = "ux0:data/jsrf";
+    std::string data;      // --data; empty: base/game
+    std::string userdata;  // --userdata (saves); empty: base/save
+    std::string cache;     // --cache; empty: userdata/cache, or base/cache
+    std::string log;       // --log; empty: base/jet2.log
+    std::vector<std::pair<std::string, std::string>> environment;  // --env NAME=VALUE
+    std::vector<std::pair<std::string, std::string>> other;        // options that are not the platform's
+};
+
+// Adds the file's options to config; false when there is no file.
+bool read_config(const char* path, Config& config);
+// Sets the folders, and JSRF_DATA and JSRF_SAVE (Jet2's host reads them) for the folders config names. Call before the
+// game starts.
+void apply_config(const Config& config);
 
 // What a thread does, which decides where it runs (jet2::placement_for).
 enum class Role {
