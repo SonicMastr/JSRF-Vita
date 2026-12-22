@@ -42,12 +42,19 @@ Seven are off, all after a `std::vector` member in `CSoundBuffer` and `CStreamSo
 **M28-D5. The x86 link scaffolding is left out.** The `fold_*` and `unwind_*` units and the fold headers only steer
 the 2002 linker and its exception tables. Their macros are empty here and the units are not compiled.
 
-**M28-D6. Hand-written x86 becomes C++, the repository's own where it exists.** 155 functions are x86 assembly: 119
-in 14 units as inline assembly, 36 in `MatrixStack.asm` and `MatrixQuaternions.asm`. The repository already has 100
-of them in C++ under `game/src` (all of MMath, the matrix stack, the quaternions and the collision planes, with the
-NEON `Float4`), written against the XBE's addresses. Those are used. The other 55 (mesh lists, quads, shadow
-volumes, lights, curves, the helpers) are written new, from the decompilation's assembly, with unit tests against
-hand-worked values. These functions are the engine's inner loops, so they are also where the Cortex-A9 work goes
+**M28-D6. Hand-written x86 becomes C++, tested against the assembly itself.** 154 functions are x86 assembly: 118
+in 12 units as inline assembly, 36 in `MatrixStack.asm` and `MatrixQuaternions.asm`. Each unit's functions are
+written in C++ in `jet2/vita/engine/<Unit>.cpp`, with the decompilation's names and signatures, keeping the
+assembly's order of operations; packed SSE has a NEON form beside it. (First plan: reuse `game/src`'s C++ of 100 of
+them. Not done: that code takes guest addresses and the split worker's stores, and the assembly itself is the
+better reference.) The proof is `jet2/tests/asm_diff`: `run.sh <Unit>` builds the original unit, assembly and all,
+and the C++ for 32-bit x86 Linux with clang and compares what they write, bit for bit, over thousands of random
+inputs; `run_masm.sh` does the same for the two MASM files through `masm_to_gas.py`. Known limits, kept on
+purpose or by nature: which NaN's bits survive when two different NaNs meet; `ACos`/`ASin`/`ATan` use `atan2` for
+FPATAN and `FloatPow` uses `pow` (one unit in the last place); `FRandom`, `vDot` and `sub_scale_add` returned an
+unrounded x87 value and now return the float; a loop the assembly runs 2^32 times for a count of 0 does the same;
+`rdtsc` is a monotonic clock; NEON on the Cortex-A9 flushes denormals. The NEON forms are compiled here and run
+first on the device. These functions are the engine's inner loops, so they are also where the Cortex-A9 work goes
 (D10).
 
 **M28-D7. The platform side is the repository's own.** `xd3d8` with the GXM renderer and the shader bank,
@@ -58,12 +65,15 @@ calls the game makes (threads, events, files, time) go to `xplat` and the parts 
 them.
 
 **M28-D8. Two kinds of address.** A pointer the game stores is a native pointer, so `xmem`'s base is 0 and a
-`GuestPtr` is read as it is. A constant XBE address in our code (`game::global<T>(0x00264BB4)`, the D3D shadow
-globals) is another thing: it names a variable of the source. The game's data is linked in the XBE's order at the
-XBE's offsets (a generated linker script places each data symbol by its claimed address), so a constant address is
-the variable's address plus one link-time delta, applied in one function, `xmem::xbe()`. Every constant address in
-`game/src`, `xd3d8`, `xdsound` and `xapi` goes through it. If the placement cannot be had, the fallback is a
-generated table from address to symbol; the call sites are the same.
+`GuestPtr` is read as it is; a `GuestPtr` is one 32-bit value, which the ARM calling convention passes as it
+passes a pointer, so the game's C names (`D3DDevice_Clear`) are bound to the libraries' functions by linker
+aliases, with no code between. A constant XBE address in a library is another thing. A census of the libraries'
+code found three: Direct3D's globals (`0x0019DCE0`-`0x0019E340`), its default tables (`0x0019A170`-`0x0019A724`)
+and XAPI's two device-type objects. All are the XDK libraries' own data, which this build does not compile, so the
+platform defines those blocks as arrays, the game's names for parts of them (`D3D__RenderState`,
+`D3D__TextureState`, `D3D__DirtyFlags`, `D3D__IndexData`) are aliases into the block, and the libraries reach a
+constant address through one function that maps it into its block. (First plan: link the game's data in the XBE's
+order. Not needed: no library names a game-owned address.)
 
 **M28-D9. What proves it.** A source build is not bit-exact with the XBE's floats (x87 at 53 bits against VFP
 singles), and its memory is not the XBE's, so the hash log (M4b) and A/B (M7) do not carry over. What does: the
