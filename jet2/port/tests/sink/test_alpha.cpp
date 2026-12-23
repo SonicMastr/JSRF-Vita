@@ -18,7 +18,89 @@ std::string pixel(const std::string& first, const std::string& second, const cha
            "\t\tfloat4 alpha = " + second + ";\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
            "\tfloat4 result = current;\n\t{\n\t\tif (!(" + test + ")) discard;\n\t}\n\treturn result;\n}\n";
 }
+
+// The shape Jet2's register combiners write (shaders.cpp): the textures, r0 with texture 0's alpha, then a block a
+// combiner stage, each with its alpha product `aab` and the registers it writes. `stages` holds the blocks' lines.
+std::string combiner(const std::string& stages, const char* test = "a > r") {
+    return "float4 main(V2P i) : SV_Target {\n\tfloat4 zero = 0, v0 = i.d0, v1 = i.d1;\n"
+           "\tfloat4 t0 = float4(0, 0, 0, 1);\n\tt0 = Fetch0((i.t0).xy / (i.t0).w * textureScale[0].xy);\n"
+           "\tfloat4 t1 = float4(0, 0, 0, 1);\n\tt1 = Fetch1((i.t1).xy / (i.t1).w * textureScale[1].xy);\n"
+           "\tfloat4 t2 = float4(0, 0, 0, 1);\n\tt2 = Fetch2((i.t2).xy / (i.t2).w * textureScale[2].xy);\n"
+           "\tfloat4 t3 = float4(0, 0, 0, 1);\n\tt3 = float4(1, 1, 1, 1);\n"
+           "\tfloat4 r0 = float4(0, 0, 0, 1), r1 = float4(0, 0, 0, 0);\n\tr0.a = t0.a;\n"
+           "\tfloat4 c0, c1, v1r0 = 0, efProduct = 0;\n" + stages +
+           "\tfloat4 result = r0;\n\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n"
+           "\t\tif (!(" + test + ")) discard;\n\t}\n\treturn result;\n}\n";
+}
+// One stage: its alpha product and the lines that write registers.
+std::string stage(const std::string& product, const std::string& writes) {
+    return "\t{\n\t\tc0 = constant0[0];\n\t\tfloat3 cab = (v0.rgb) * (t0.rgb);\n\t\tfloat aab = " + product +
+           ";\n\t\tfloat acd = saturate(zero.a) * saturate(zero.a);\n\t\tfloat asum = aab + acd;\n" + writes + "\t}\n";
+}
+const char* const kWritesR0 = "\t\tr0.rgb = clamp(cab, -1, 1);\n\t\tr0.a = clamp(aab, -1, 1);\n";
+const char* const kColourOnly = "\t\tr0.rgb = clamp(csum, -1, 1);\n";
 }  // namespace
+
+TEST_CASE("alpha: the formula of a register combiner program is r0's alpha, a product of registers") {
+    // the title's characters (ps_e891d9455b4ff8d3): r0.a = v0.a * t0.a, r1.a from a constant, colour stages after
+    const AlphaFormula body = alpha_formula(combiner(
+        stage("(v0.a) * (t0.a)", kWritesR0) +
+        stage("(c0.a) * (t2.a)", "\t\tr1.rgb = clamp(cab, -1, 1);\n\t\tr1.a = clamp(aab, -1, 1);\n") +
+        stage("saturate(zero.b) * saturate(zero.b)", kColourOnly)));
+    REQUIRE(body.known);
+    CHECK(body.texture[0] == 1);
+    CHECK(body.texture[1] == 0);
+    CHECK(body.texture[2] == 0);
+    CHECK(body.vertex == 1);
+    CHECK(body.factor == 0);
+    CHECK_FALSE(body.keeps_equal);
+    CHECK((body.plain & 1) != 0);   // texture 0 is read at its own coordinate set (region.h)
+
+    // no stage writes r0's alpha: texture 0's
+    const AlphaFormula untouched = alpha_formula(combiner(stage("saturate(zero.b) * saturate(zero.b)", kColourOnly)));
+    REQUIRE(untouched.known);
+    CHECK(untouched.texture[0] == 1);
+    CHECK(untouched.vertex == 0);
+
+    // a stage reads the registers as they were before it: r0 = (v0 * t0), then r0 = r0 * t1
+    const AlphaFormula chain =
+        alpha_formula(combiner(stage("(v0.a) * (t0.a)", kWritesR0) + stage("(r0.a) * (t1.a)", kWritesR0)));
+    REQUIRE(chain.known);
+    CHECK(chain.texture[0] == 1);
+    CHECK(chain.texture[1] == 1);
+    CHECK(chain.vertex == 1);
+
+    // 1 - zero is 1: the other factor passes through
+    const AlphaFormula passed = alpha_formula(combiner(stage("(t1.a) * (1 - saturate(zero.a))", kWritesR0)));
+    REQUIRE(passed.known);
+    CHECK(passed.texture[0] == 0);
+    CHECK(passed.texture[1] == 1);
+
+    // a texture register a stage wrote carries what was written
+    const AlphaFormula rewritten = alpha_formula(combiner(
+        stage("(v0.a) * (t0.a)", "\t\tt0.a = clamp(aab, -1, 1);\n") + stage("(t0.a) * (v0.a)", kWritesR0)));
+    REQUIRE(rewritten.known);
+    CHECK(rewritten.texture[0] == 1);
+    CHECK(rewritten.vertex == 2);
+
+    CHECK(alpha_formula(combiner(stage("(v0.a) * (t0.a)", kWritesR0), "a >= r")).keeps_equal);
+
+    // what proves nothing: a constant, the specular colour, a sum, r1 before it is written, another channel, a
+    // complement, a comparison the proof does not cover
+    CHECK_FALSE(alpha_formula(combiner(stage("(c0.a) * (t3.a)", kWritesR0))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(v1.a) * (t2.a)", kWritesR0))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(v0.a) * (t0.a)", "\t\tr0.a = clamp(asum, -1, 1);\n"))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(t2.a) * (r1.a)", kWritesR0))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(v0.a) * (t0.b)", kWritesR0))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(v0.a) * (1 - saturate(t0.a))", kWritesR0))).known);
+    CHECK_FALSE(alpha_formula(combiner(stage("(v0.a) * (t0.a)", kWritesR0), "a < r")).known);
+    // r1's alpha taken from its blue, then multiplied into r0
+    CHECK_FALSE(alpha_formula(combiner(stage("saturate(zero.b) * saturate(zero.b)", "\t\tr1.a = r1.b;\n") +
+                                       stage("(t2.a) * (r1.a)", kWritesR0)))
+                    .known);
+    // a register written whole, in a form the reading does not know
+    CHECK_FALSE(alpha_formula(combiner(stage("(v0.a) * (t0.a)", "\t\tr0 = lerp(t0, t1, v0.a);\n"))).known);
+}
 
 TEST_CASE("alpha: the formula of texture stages") {
     const AlphaFormula f = alpha_formula(pixel("t0 * v0", "current * textureFactor * 2"));

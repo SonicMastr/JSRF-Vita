@@ -80,6 +80,80 @@ AlphaFormula product_of(std::string_view expression, const Registers& r) {
     return out;
 }
 
+// ---- register combiner programs --------------------------------------------------------------------------------
+// Jet2 writes a combiner program (shaders.cpp) as: the four textures, `float4 r0 = float4(0, 0, 0, 1), r1 = ...;`,
+// `r0.a = t0.a;`, then a block a stage, and `float4 result = r0;`. A stage's alpha product is `float aab = X * Y;`,
+// computed from the registers as they are before the stage writes any, and a register takes it by
+// `REG.a = clamp(aab, -1, 1);`. Every register's alpha is 0 to 1 where its formula is known (texels, the saturated
+// diffuse colour and products of them), so the clamp changes nothing.
+
+// The registers whose alpha a stage can read and write.
+struct CombinerRegisters {
+    AlphaFormula t[4], r0, r1, v0;
+
+    AlphaFormula* named(std::string_view name) {
+        if (name.size() == 2 && name[0] == 't' && name[1] >= '0' && name[1] <= '3') return &t[name[1] - '0'];
+        if (name == "r0") return &r0;
+        if (name == "r1") return &r1;
+        if (name == "v0") return &v0;
+        return nullptr;
+    }
+};
+
+// One factor of `aab`: `(REG.a)` is that register's alpha, `(1 - saturate(zero.a))` is 1. Anything else (a constant,
+// the specular colour, another channel, a complement) proves nothing.
+AlphaFormula combiner_factor(std::string_view word, CombinerRegisters& r) {
+    AlphaFormula unknown;
+    if (word == "(1 - saturate(zero.a))") return one();
+    if (word.size() < 6 || word.front() != '(' || word.substr(word.size() - 3) != ".a)") return unknown;
+    const AlphaFormula* reg = r.named(word.substr(1, word.size() - 4));
+    return reg != nullptr ? *reg : unknown;
+}
+
+// `REG.a = value;`, `REG = value;` and the like: the register `line` writes the alpha of, and what it writes.
+bool writes_alpha(std::string_view line, std::string_view& name, std::string_view& value) {
+    const size_t equals = line.find(" = ");
+    if (equals == std::string_view::npos || line.empty() || line.back() != ';') return false;
+    const std::string_view target = line.substr(0, equals);
+    const size_t dot = target.find('.');
+    name = target.substr(0, dot);
+    // a swizzle without `a` (`r0.rgb`) leaves the alpha alone
+    if (dot != std::string_view::npos && target.substr(dot).find('a') == std::string_view::npos) return false;
+    value = line.substr(equals + 3, line.size() - equals - 4);
+    return true;
+}
+
+// The formula of a combiner program's `main`, `t` as the texture lines left the four texture registers.
+AlphaFormula combiner_formula(std::string_view rest, const AlphaFormula t[4]) {
+    AlphaFormula unknown;
+    CombinerRegisters r;
+    for (int i = 0; i < 4; ++i) r.t[i] = t[i];
+    r.v0 = one();
+    r.v0.vertex = 1;
+    AlphaFormula product;   // the stage's `aab`; unknown until a stage states it
+    while (!rest.empty()) {
+        const std::string_view line = next_line(rest);
+        if (line == "float4 result = r0;") return r.r0;
+        if (line == "{") product = unknown;   // a stage begins: the product is its own or none
+        if (const std::string_view value = assigned(line, "float aab"); !value.empty()) {
+            const size_t times = value.find(" * ");
+            product = times == std::string_view::npos
+                          ? unknown
+                          : multiplied(combiner_factor(trimmed(value.substr(0, times)), r),
+                                       combiner_factor(trimmed(value.substr(times + 3)), r));
+            continue;
+        }
+        std::string_view name, value;
+        if (!writes_alpha(line, name, value)) continue;
+        AlphaFormula* target = r.named(name);
+        if (target == nullptr) continue;
+        if (line == "r0.a = t0.a;") *target = r.t[0];
+        else if (line.substr(name.size(), 5) == ".a = " && value == "clamp(aab, -1, 1)") *target = product;
+        else *target = unknown;
+    }
+    return unknown;
+}
+
 }  // namespace
 
 AlphaFormula alpha_formula(std::string_view hlsl) {
@@ -118,6 +192,12 @@ AlphaFormula alpha_formula(std::string_view hlsl) {
             if (value == "Fetch" + n + "(" + set + ".xy" + scaled.substr(0, scaled.size() - 1) ||
                 value == "Fetch" + n + "(" + set + ".xy / " + set + ".w" + scaled.substr(0, scaled.size() - 1))
                 plain |= static_cast<uint8_t>(1 << i);
+        }
+        if (starts(line, "float4 r0 = float4(0, 0, 0, 1), r1 = ")) {
+            AlphaFormula result = combiner_formula(rest, r.t);
+            result.keeps_equal = equal;
+            result.plain = plain;
+            return result;
         }
         if (line == "float4 current = v0, temporary = 0;") {
             started = true;
