@@ -708,6 +708,28 @@ TEST_CASE("the measurement switch leaves out the draws of one pass type and coun
     CHECK(pass_type_named(nullptr) == PassType::kCount);
 }
 
+TEST_CASE("a draw the view cull proved outside is left out of the frame check's first drawing only") {
+    Rig rig;
+    MainTargets main(rig);
+    const gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    rig.submit(d);
+    CHECK(fake_gxm::lines("draw ").size() == 1);
+    rig.proven_outside = true;
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(fake_gxm::lines("draw ").empty());
+    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kProvenOutside)] == 1);
+    CHECK(std::string(skip_name(Skip::kProvenOutside)) == "proven_outside");
+    rig.sink->keep_alpha_test(true);   // the drawing without the proofs
+    rig.submit(d);
+    CHECK(fake_gxm::lines("draw ").size() == 1);
+    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kProvenOutside)] == 1);
+    rig.sink->keep_alpha_test(false);
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(fake_gxm::lines("draw ").empty());
+}
+
 TEST_CASE("the frame check's second drawing runs every fragment program") {
     Rig rig;
     MainTargets main(rig);

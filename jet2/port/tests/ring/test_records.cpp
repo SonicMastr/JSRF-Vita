@@ -393,6 +393,19 @@ TEST_CASE("records: the device's textures, samplers and blur choice replace the 
     CHECK(got.without_scale);
 }
 
+TEST_CASE("records: a draw the view cull proved outside is marked, the others are not") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    path.recorder.submit(sample.draw, info);
+    info.proven_outside = true;
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    REQUIRE(path.sink.draws.size() == 2);
+    CHECK_FALSE(path.sink.draws[0].proven_outside);
+    CHECK(path.sink.draws[1].proven_outside);
+}
+
 TEST_CASE("records: a draw that finds the frame's slot full is dropped and counted") {
     Path path(1u << 16, 4096);
     SampleDraw sample;

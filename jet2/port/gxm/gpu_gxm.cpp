@@ -666,6 +666,9 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     bool by_region = false;
     info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test, by_region);
     info.blend_off_by_region = by_region;
+#ifdef JET2_GPU_PROVEN_OUTSIDE
+    info.proven_outside = draw.provenOutside;
+#endif
 
     note_use(draw.colour);
     note_use(draw.depth);

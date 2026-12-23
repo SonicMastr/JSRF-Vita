@@ -8,7 +8,9 @@
 #include <thread>
 
 #include "doctest.h"
+#include "program_words.h"
 #include "test_platform.h"
+#include "view_cull.h"
 
 #ifndef JET2_GPU_CONSTANT_GENERATIONS
 #error "build against the patched gpu.h (run.sh puts it first on the include path)"
@@ -230,6 +232,58 @@ TEST_CASE("device: a draw with new constants records its handles and copies its 
     expected.resize(400, 0);
     CHECK(d.vertex_constants == expected);
     CHECK(d.pixel_constants == constants_p);
+}
+
+// The view cull's answer, applied as the patched DrawKept applies it (jet2/port/device/device_patches.py).
+TEST_CASE("device: a kept draw wholly outside the picture is left out, marked or drawn as --cull says") {
+    using namespace jet2::device;
+    Harness h;
+    Scene s(h);
+    // r12 = v0 and the XDK's screen-space end, in a 640x480 picture whose way back to clip space is the identity
+    std::vector<uint32_t> words;
+    program_words::Instruction position;
+    position.mac = program_words::kMov;
+    position.a = program_words::input();
+    position.temp = 12;
+    position.mac_mask = program_words::kAll;
+    program_words::append(words, position);
+    program_words::append_screen_end(words);
+    PositionProgram program;
+    program.build(words.data(), static_cast<uint32_t>(words.size() / 4));
+    const float vertices[12] = {2, 0, 0, 1, 3, 0, 0, 1, 2, 0.5f, 0, 1};   // right of the picture
+    GeometryBounds bounds;
+    bound_geometry(bounds, vertices, 3, 1);
+    float constants[192][4] = {}, vertex_data[16][4] = {};
+    CullDraw cull_draw;
+    cull_draw.program = &program;
+    cull_draw.bounds = &bounds;
+    cull_draw.constants = constants;
+    cull_draw.vertex_data = vertex_data;
+    const float screen[4] = {2.0f / 640, 2.0f / 480, 1, 0};
+    const float row58[4] = {320, -240, 1, 0}, row59[4] = {320, 240, 0, 0};
+    std::memcpy(cull_draw.map.screen, screen, sizeof screen);
+    std::memcpy(cull_draw.map.row58, row58, sizeof row58);
+    std::memcpy(cull_draw.map.row59, row59, sizeof row59);
+    cull_draw.triangles = cull_draw.whole_picture = true;
+    REQUIRE(judge_draw(cull_draw) == CullVerdict::kRight);
+
+    ViewCull cull;
+    for (CullMode mode : {CullMode::kOff, CullMode::kCount, CullMode::kOn, CullMode::kCheck}) {
+        CAPTURE(cull_mode_name(mode));
+        cull.mode = mode;
+        h.drain();
+        h.render.clear();
+        const CullAction action = cull.kept_draw(cull_draw);
+        if (action != CullAction::kLeaveOut) {
+            s.draw.provenOutside = action == CullAction::kDrawMarked;
+            h.device->Submit(s.draw);
+            s.draw.provenOutside = false;
+        }
+        h.drain();
+        const auto draws = h.render.named("draw");
+        REQUIRE(draws.size() == (mode == CullMode::kOn ? 0u : 1u));
+        if (!draws.empty()) CHECK(draws[0].proven_outside == (mode == CullMode::kCheck));
+    }
 }
 
 TEST_CASE("device: constants of an unchanged generation are not copied again") {

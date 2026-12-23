@@ -61,6 +61,7 @@ enum class Skip : uint8_t {
     kScratchFull,   // the frame's scratch memory is used up
     kEmpty,         // nothing to draw
     kMeasurement,   // its pass type is left out (JET2_GXM_SKIP_PASS)
+    kProvenOutside, // nothing of it can reach the picture (view_cull.h, JET2_CULL=check)
     kCount
 };
 const char* skip_name(Skip skip);
