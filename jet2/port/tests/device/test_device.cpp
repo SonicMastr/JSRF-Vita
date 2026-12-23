@@ -155,6 +155,25 @@ TEST_CASE("device: constants of an unchanged generation are not copied again") {
     CHECK(draws[2].pixel_constants_at == draws[0].pixel_constants_at);
 }
 
+TEST_CASE("device: the stats line splits the slot bytes into vertex constants, pixel constants and streams") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);  // 400 of vertex constants (the program's buffer), 528 of pixel, 48 + 16 of streams
+    h.device->Submit(s.draw);  // the constants are reused
+    const jet2::gxm::Stats stats = h.device->stats();
+    CHECK(stats.vertex_constant_blocks == 1);
+    CHECK(stats.vertex_constant_bytes == 400);
+    CHECK(stats.pixel_constant_blocks == 1);
+    CHECK(stats.pixel_constant_bytes == 528);
+    CHECK(stats.stream_blocks == 2);
+    CHECK(stats.stream_bytes == 128);
+    // no frame was presented, so the line's "per frame" numbers are the totals
+    const std::string line = jet2::gxm::stats_line(stats, 1000000000u);
+    CHECK(line.find("per frame 2.0 draws, 1.0 KB to slots (vertex constants 0.4 KB in 1.0 blocks, pixel constants "
+                    "0.5 KB in 1.0, vertices and indices 0.1 KB in 2.0), game thread waited") != std::string::npos);
+    h.drain();
+}
+
 TEST_CASE("device: a draw of kept geometry carries the handle; the worker has filled its memory") {
     Harness h;
     Scene s(h);

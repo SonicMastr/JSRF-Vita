@@ -23,6 +23,10 @@ struct RecorderStats {
     uint64_t dropped_draws = 0;   // the frame's slots could not hold them
     uint64_t failed_uploads = 0;  // no staging memory for a texture or geometry
     uint64_t slot_bytes = 0;      // written to the frame slots
+    // slot_bytes by kind. A block is one draw's new part of that kind; a reused constant block is not one.
+    uint64_t vertex_constant_bytes = 0, vertex_constant_blocks = 0;
+    uint64_t pixel_constant_bytes = 0, pixel_constant_blocks = 0;
+    uint64_t stream_bytes = 0, stream_blocks = 0;  // the vertices and indices of draws that bring them
     uint64_t slot_overflows = 0;  // extra slots taken by frames that filled theirs
     uint64_t gpu_waits = 0;       // times the game thread waited for the GPU to leave a slot
     uint64_t gpu_wait_ns = 0;
