@@ -1,12 +1,14 @@
 // The game thread's side of a call, for the entry points (entry_points.cpp): which thread it is on, the sync point
-// before a draw, and the record. Defined in engine.cpp.
+// before a draw, and the record. Defined in engine.cpp; the record write is inline here.
 #pragma once
 
 #include <stdint.h>
 #include <string.h>
 
 #include "buffers.h"
+#include "engine.h"
 #include "platform.h"
+#include "record_write.h"
 #include "records.h"
 #include "sizes.h"
 
@@ -35,14 +37,56 @@ inline bool on_game_thread(const char* name) {
 // sent to the device layer (spec M30-D4, D6).
 void sync_point();
 
+// ---- the record write (spec M30-D3, D7) -----------------------------------------------------------------------------
+
+// What the inline record write below reads and counts in. A record is written where its call is taken, so that the
+// common case calls nothing: a copy of a known size and a few loads and stores (CPU capture m30i-cpu2). This namespace
+// is for that write, for engine.cpp and for the tests of the two; nothing else uses it.
+namespace detail {
+
+struct EngineState {
+    Mode mode = Mode::Inline;    // what mode() answers
+    gxm::Ring* ring = nullptr;   // the device thread's ring in thread mode, null in the others
+    Counters counters;           // since start(); counters() adds what the ring and the device thread count
+};
+extern EngineState engine;   // engine.cpp alone writes mode and ring
+
+// A record too large for the ring (a large UP draw) is not written: this returns once everything before it has been
+// played, after which the caller makes the call itself. A draw's sync point has already been made.
+__attribute__((noinline, cold)) void wait_for_a_record_too_large();
+
+// A record written into the ring, for the calls line.
+__attribute__((always_inline)) inline void count_record(uint32_t bytes) {
+    engine.counters.records++;
+    engine.counters.record_bytes += bytes;
+}
+
+// write_record()'s body.
+__attribute__((always_inline)) inline bool write(RecordType type, const void* record, uint32_t record_bytes,
+                                                 const void* tail, uint64_t tail_bytes) {
+    if (engine.mode != Mode::Thread) return false;   // the caller makes the call
+    const uint32_t bytes = put_record(*engine.ring, type, record, record_bytes, tail, tail_bytes);
+    if (bytes == 0) {
+        wait_for_a_record_too_large();
+        return false;
+    }
+    count_record(bytes);
+    return true;
+}
+
+}  // namespace detail
+
 // Writes the record into the ring in thread mode. False when the caller is to make the call itself: in inline and
 // check mode, and in thread mode when the record is too large for the ring, after the device thread has played
 // everything before it.
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
 
+// write_record() for a record whose type and size are known where it is made: done in place, and the only call on the
+// way of a record is the memcpy of its tail.
 template <class Record>
-bool recorded(const Record& record, const void* tail = nullptr, uint64_t tail_bytes = 0) {
-    return write_record(Record::kType, &record, sizeof record, tail, tail_bytes);
+__attribute__((always_inline)) inline bool recorded(const Record& record, const void* tail = nullptr,
+                                                    uint64_t tail_bytes = 0) {
+    return detail::write(Record::kType, &record, sizeof record, tail, tail_bytes);
 }
 
 // As write_record(), for a tail the caller fills in place before commit_record(): answers where the tail starts, or

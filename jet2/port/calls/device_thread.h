@@ -21,9 +21,11 @@ public:
     // Lets the thread play what is left, ends it and frees the ring. Nothing when it is not running.
     void stop();
 
+    // Game thread, while running: the ring, for the engine's inline record write (recording.h). Null when not running.
+    gxm::Ring* ring() const { return ring_.get(); }
     // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
     // would be larger than the ring takes. The device thread sees it when its group is published (gxm/ring.h), or at
-    // once when it can draw.
+    // once when it can draw (record_write.h).
     uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
     // Game thread. As write(), for a tail the caller fills in place before commit(): answers where the tail starts, or
     // null, with nothing written, when the record would be larger than the ring takes (spec M30-D13).

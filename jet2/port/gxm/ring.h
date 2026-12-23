@@ -74,11 +74,12 @@ public:
 
     // reserve(), commit() and publish() are defined here, so that where a record is written their common case is a few
     // loads and stores and not three calls: the call engine writes thousands of records a frame (CPU capture
-    // m30i-cpu2). What a record seldom needs is in ring.cpp.
+    // m30i-cpu2). What a record seldom needs is in ring.cpp. always_inline: clang 18 (the port's compiler, -O2) left
+    // reserve() out of line without it, with its asserts counted.
 
     // Room for a record of `bytes` (a multiple of 4, at most max_record_bytes()), 4-byte aligned; waits until the
     // consumer has freed it. The caller writes the whole record, header included, then commit()s it.
-    void* reserve(uint32_t bytes) {
+    __attribute__((always_inline)) void* reserve(uint32_t bytes) {
         assert(bytes % 4 == 0 && bytes >= sizeof(RecordHeader) && bytes <= max_record_bytes());
         assert(reserved_ == 0);
         const uint32_t offset = head_local_ & mask_;
@@ -89,7 +90,7 @@ public:
         return memory_ + offset;
     }
     // The consumer sees the record when its group is published (above).
-    void commit() {
+    __attribute__((always_inline)) void commit() {
         head_local_ += reserved_;
         reserved_ = 0;
         since_publish_++;
