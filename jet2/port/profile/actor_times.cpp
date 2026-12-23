@@ -112,6 +112,7 @@ const ActorTimes::Entry * ActorTimes::phase_entry(Phase phase) const {
 
 const char * ActorTimes::class_name(const void * vtable) {
     const void * type_info = static_cast<const void * const *>(vtable)[-1];
+    if (!type_info) return "(no type information)";   // a class from a unit built without RTTI
     const char * name = static_cast<const char * const *>(type_info)[1];
     while (*name >= '0' && *name <= '9') name++;   // "9CCarGroup": the mangled form begins with the length
     return name;

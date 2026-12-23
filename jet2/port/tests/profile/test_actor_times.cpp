@@ -191,3 +191,8 @@ TEST_CASE("a present inside a scope leaves the report for a later one, so that n
     CHECK(joined().find("2 frames") != std::string::npos);
     CHECK(joined().find("a movie that presents") != std::string::npos);
 }
+
+TEST_CASE("a vtable without type information is not followed") {
+    const void * const vtable[2] = { nullptr, nullptr };
+    CHECK(std::string(ActorTimes::class_name(&vtable[1])) == "(no type information)");
+}
