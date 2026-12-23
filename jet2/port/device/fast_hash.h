@@ -30,28 +30,54 @@ inline uint64_t combine(const uint32_t (&lane)[4], uint32_t length) {
 
 }  // namespace hashing
 
-inline uint64_t hash_bytes(const void * data, size_t bytes) {
-    using namespace hashing;
-    const uint8_t * p = static_cast<const uint8_t *>(data);
-    const uint32_t length = uint32_t(bytes);
-    uint32_t lane[4] = { P1 + P2, P2, 0, uint32_t(0) - P1 };
-    for (; bytes >= 16; bytes -= 16, p += 16) {
+// The same hash made in pieces, for the worker, which stops between pieces (verifier.h): blocks() for every piece but
+// the last (a multiple of 16 bytes), finish() for the rest.
+class Hasher {
+public:
+    void blocks(const void * data, size_t bytes) {
+        const uint8_t * p = static_cast<const uint8_t *>(data);
+        length_ += uint32_t(bytes);
+        // the data is seldom in the cache, and the Cortex-A9 waits for each line unless asked for it ahead
+        for (; bytes >= 64; bytes -= 64, p += 64) {
+            __builtin_prefetch(p + 256);
+            for (int at = 0; at < 64; at += 16) block(p + at);
+        }
+        for (; bytes >= 16; bytes -= 16, p += 16) block(p);
+    }
+
+    uint64_t finish(const void * data, size_t bytes) {
+        using namespace hashing;
+        const uint8_t * p = static_cast<const uint8_t *>(data);
+        const size_t whole = bytes & ~size_t(15);
+        blocks(p, whole);
+        p += whole;
+        bytes -= whole;
+        length_ += uint32_t(bytes);
+        for (int i = 0; bytes >= 4; bytes -= 4, p += 4, i++) {
+            uint32_t word;
+            memcpy(&word, p, 4);
+            lane_[i] = step(lane_[i], word);
+        }
+        if (bytes) {
+            uint32_t word = 0;
+            memcpy(&word, p, bytes);
+            lane_[3] = step(lane_[3], word);
+        }
+        return combine(lane_, length_);
+    }
+
+private:
+    void block(const uint8_t * p) {
         uint32_t word[4];
         memcpy(word, p, 16);
-        for (int i = 0; i < 4; i++) lane[i] = step(lane[i], word[i]);
+        for (int i = 0; i < 4; i++) lane_[i] = hashing::step(lane_[i], word[i]);
     }
-    for (int i = 0; bytes >= 4; bytes -= 4, p += 4, i++) {
-        uint32_t word;
-        memcpy(&word, p, 4);
-        lane[i] = step(lane[i], word);
-    }
-    if (bytes) {
-        uint32_t word = 0;
-        memcpy(&word, p, bytes);
-        lane[3] = step(lane[3], word);
-    }
-    return combine(lane, length);
-}
+
+    uint32_t lane_[4] = { hashing::P1 + hashing::P2, hashing::P2, 0, uint32_t(0) - hashing::P1 };
+    uint32_t length_ = 0;
+};
+
+inline uint64_t hash_bytes(const void * data, size_t bytes) { return Hasher().finish(data, bytes); }
 
 // The first and last words and those a third and two thirds in: read at every use of a kept draw, so that a buffer
 // rewritten whole without notice is seen at once. A buffer under 16 bytes is read whole.
