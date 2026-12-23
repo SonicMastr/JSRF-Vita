@@ -118,10 +118,7 @@ public:
     void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override;
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
-    void keep_alpha_test(bool keep) override {
-        keep_alpha_test_ = keep;
-        state_.allow_fragment_off(!keep);   // the check's second drawing runs every program
-    }
+    void keep_alpha_test(bool keep) override;
     void use_reference_programs(bool use) override;
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
@@ -156,7 +153,24 @@ private:
     // Scenes.
     bool ensure_scene(TextureEntry* colour, TextureEntry* depth);
     bool begin_scene(TextureEntry* colour, TextureEntry* depth);
-    void end_scene();
+    void end_scene(const Notification* own_fragment = nullptr);
+
+    // The picture: the back buffer shown 1:1, which a frame that clears it whole draws straight into a display buffer.
+    struct PictureView {
+        const TextureWords* words;
+        uint32_t identity;
+        TextureShapeFacts facts;
+    };
+    // The texture that shows an entry's pixels: a display buffer's when the picture lives there.
+    PictureView view_of(const TextureEntry& entry) const;
+    // Draws a view over the whole open scene, pixel for pixel.
+    void blit_whole(const PictureView& view);
+    // Gives the picture's own memory its pixels back, when a display buffer holds them.
+    void return_to_memory();
+    // The scene that draws a picture into the display buffer (black around a smaller one), carrying `done`.
+    bool draw_display_scene(TextureEntry* picture, uint32_t width, uint32_t height, const Notification& done);
+    // The second drawing of a shot starts from what the first one started from.
+    void rewind_to_frame_start();
     // Draws a target's pending clear, so that it can be sampled, copied or read.
     void materialise(TextureEntry& target);
     void quad_clear(const QuadRect& rect, const ClearValues& values);
@@ -200,6 +214,15 @@ private:
     TextureEntry* colour_ = nullptr;   // of the open scene
     TextureEntry* depth_ = nullptr;
     uint32_t width_ = 0, height_ = 0;  // of the open scene
+
+    TextureEntry* picture_ = nullptr;   // the back buffer shown 1:1 by the last end_frame, or null
+    int32_t home_ = -1;                 // the display buffer that holds its pixels; -1: its own memory does
+    bool picture_used_ = false;         // this frame has begun a scene of it
+    bool in_place_ = false;             // this frame draws it into the display buffer
+    // picture_ and home_ as the frame began, for the second drawing of a shot.
+    TextureEntry* frame_start_picture_ = nullptr;
+    int32_t frame_start_home_ = -1;
+    TextureWords display_words_[kDisplayBuffers] = {};
 
     uint32_t frame_ = 0;               // the frame being recorded; Present moves on
     uint32_t next_to_complete_ = 0;    // the oldest frame not yet seen complete

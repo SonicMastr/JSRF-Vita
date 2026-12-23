@@ -22,6 +22,7 @@ struct State {
     std::vector<std::string> log;
     std::vector<Region> regions;
     uint32_t next_colour = 0, next_depth = 0, next_texture = 0;
+    uint32_t next_display = 200;   // the display buffers' textures are t201 to t203
     std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<RenderTargetFake>> targets;
     uint64_t time = 0;
     int context = 0;
@@ -208,6 +209,11 @@ void texture_set_address(TextureWords* t, uint32_t u, uint32_t v) { t->words[2] 
 void texture_set_lod_bias(TextureWords* t, uint32_t bias) { t->words[3] = (t->words[3] & ~0xFFu) | bias; }
 void texture_set_mip_count(TextureWords* t, uint32_t count) { t->words[3] = (t->words[3] & 0xFFu) | count << 8; }
 
+bool texture_init_display(TextureWords* out, const void* pixels, uint32_t, uint32_t) {
+    *out = {{++state().next_display, 0, 0, 0}};
+    add("texture_init_display t%u %s", out->words[0], fake_gxm::where(pixels).c_str());
+    return true;
+}
 bool colour_surface_init(ColourSurface* out, const jet2gxm::ColourLayout& layout, uint8_t* memory) {
     *out = {};
     out->words[0] = ++state().next_colour;

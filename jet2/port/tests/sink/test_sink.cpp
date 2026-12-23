@@ -620,3 +620,192 @@ TEST_CASE("a depth-less scene larger than the screen takes main memory for its d
     CHECK(fake_gxm::lines("begin_scene").size() == 1);
     CHECK(rig.sink->stats().errors == 0);
 }
+
+namespace {
+
+// The back buffer at the display's size, as the title's.
+struct DisplayTargets {
+    gpu::Texture colour, depth;
+    explicit DisplayTargets(Rig& rig) {
+        rig.create_target(colour, 960, 544);                       // c1, t3
+        rig.create_target(depth, 960, 544, gpu::FORMAT_DEPTH);     // d2
+        fake_gxm::clear_log();
+    }
+    // A frame: the back buffer cleared (unless `clear` is false), one draw, the end and the present.
+    void frame(Rig& rig, bool clear = true) {
+        if (clear) rig.clear_colour(colour);
+        rig.submit(rig.draw(&colour, &depth));
+        rig.end_frame(colour, 960, 544);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a back buffer at the display's size that a frame clears is drawn straight into the display buffer") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);   // the first frame is copied: the sink has not shown this picture before
+    fake_gxm::clear_log();
+    back.frame(rig);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c101 depth=d2 sync=sync1"});
+    CHECK(fake_gxm::lines("end_scene") == Lines{"end_scene - fragment=2"});
+    CHECK(fake_gxm::lines("draw").size() == 2);   // the clear and the game's draw, no copy
+    CHECK(fake_gxm::lines("heartbeat") == Lines{"heartbeat c101 sync1"});
+    CHECK(fake_gxm::lines("queue") == Lines{"queue sync0 sync1 display1+0 vsync=1"});
+    CHECK(rig.sink->last_frame().scenes == 1);
+}
+
+TEST_CASE("a frame that does not clear the back buffer draws into its memory and gets the last picture first") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    back.frame(rig);   // the picture is in display buffer 1
+    fake_gxm::clear_log();
+    back.frame(rig, false);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c1 depth=d2 sync=none",
+                                                  "begin_scene 960x544 colour=c102 depth=d1 sync=sync2"});
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 1);   // the picture comes back from display buffer 1
+    CHECK(fake_gxm::lines("draw").size() == 3);         // the restore, the game's draw, the copy
+    CHECK(rig.sink->last_frame().scenes == 2);
+}
+
+TEST_CASE("copies and reads of a back buffer drawn into the display buffer see its pixels") {
+    Rig rig;
+    DisplayTargets back(rig);
+    gpu::Texture copy;
+    rig.create_target(copy, 960, 544);   // c2
+    back.frame(rig);
+    fake_gxm::clear_log();
+    rig.clear_colour(back.colour);
+    rig.submit(rig.draw(&back.colour, &back.depth));   // in place, display buffer 1
+    rig.recorder.copy(&copy, &back.colour);
+    rig.play();
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 1);
+    rig.display_pixels[1][0] = 10;   // red of the first pixel: display buffers are A8B8G8R8
+    rig.display_pixels[1][2] = 30;   // blue
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0, height = 0;
+    CHECK(rig.sink->read(&back.colour, pixels, width, height));
+    REQUIRE(pixels.size() == 960u * 544u * 4u);
+    CHECK(pixels[0] == 30);   // blue, green, red, alpha, as gpu.h Read gives them
+    CHECK(pixels[2] == 10);
+}
+
+TEST_CASE("showing something else gives the back buffer its pixels back first") {
+    Rig rig;
+    DisplayTargets back(rig);
+    gpu::Texture small;
+    rig.create_target(small, 640, 480);   // c2
+    back.frame(rig);
+    back.frame(rig);
+    fake_gxm::clear_log();
+    rig.clear_colour(small);
+    rig.end_frame(small, 640, 480);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c1 depth=d1 sync=none",
+                                                  "begin_scene 640x480 colour=c2 depth=d1 sync=none",
+                                                  "begin_scene 960x544 colour=c102 depth=d1 sync=sync2"});
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 1);
+}
+
+TEST_CASE("the frame check's second drawing starts from the same picture as the first") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    back.frame(rig);   // the picture is in display buffer 1
+    fake_gxm::clear_log();
+    rig.submit(rig.draw(&back.colour, &back.depth));   // no clear: drawn into the back buffer's own memory
+    rig.recorder.end_frame(&back.colour, 960, 544);
+    rig.play();
+    rig.sink->keep_alpha_test(true);
+    rig.submit(rig.draw(&back.colour, &back.depth));
+    rig.recorder.end_frame(&back.colour, 960, 544);
+    rig.play();
+    rig.sink->keep_alpha_test(false);
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 2);   // both drawings restore from display buffer 1
+}
+
+// The second kind of second drawing (ShotCompare::kReferencePrograms) rewinds the same way.
+TEST_CASE("the frame compare's second drawing with the reference programs starts from the same picture too") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    back.frame(rig);   // the picture is in display buffer 1
+    fake_gxm::clear_log();
+    rig.submit(rig.draw(&back.colour, &back.depth));
+    rig.recorder.end_frame(&back.colour, 960, 544);
+    rig.play();
+    rig.sink->use_reference_programs(true);
+    rig.submit(rig.draw(&back.colour, &back.depth));
+    rig.recorder.end_frame(&back.colour, 960, 544);
+    rig.play();
+    rig.sink->use_reference_programs(false);
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 2);   // both drawings restore from display buffer 1
+}
+
+TEST_CASE("a frame that draws nothing on the back buffer copies the picture from the display buffer that holds it") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    back.frame(rig);   // the picture is in display buffer 1
+    fake_gxm::clear_log();
+    rig.end_frame(back.colour, 960, 544);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c102 depth=d1 sync=sync2"});
+    CHECK(fake_gxm::lines("tex 0 t202").size() == 1);
+    fake_gxm::clear_log();
+    rig.end_frame(back.colour, 960, 544);   // the picture is in display buffer 2 now
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c100 depth=d1 sync=sync0"});
+    CHECK(fake_gxm::lines("tex 0 t203").size() == 1);
+}
+
+TEST_CASE("the frame's end rides on the last scene of an in-place frame, whatever that scene draws") {
+    Rig rig;
+    DisplayTargets back(rig);
+    gpu::Texture small;
+    rig.create_target(small, 256, 256);   // c2
+    back.frame(rig);
+    fake_gxm::clear_log();
+    rig.clear_colour(back.colour);
+    rig.submit(rig.draw(&back.colour, &back.depth));
+    rig.submit(rig.draw(&small, nullptr));
+    rig.end_frame(back.colour, 960, 544);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c101 depth=d2 sync=sync1",
+                                                  "begin_scene 256x256 colour=c2 depth=d1 sync=none"});
+    CHECK(fake_gxm::lines("end_scene") == Lines{"end_scene -", "end_scene - fragment=2"});
+    CHECK(rig.sink->last_frame().scenes == 2);
+}
+
+TEST_CASE("an in-place frame that ends with no scene open gives its end to an empty scene of the picture") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    fake_gxm::clear_log();
+    rig.clear_colour(back.colour);
+    rig.submit(rig.draw(&back.colour, &back.depth));
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0, height = 0;
+    CHECK(rig.sink->read(&back.colour, pixels, width, height));   // ends the scene
+    fake_gxm::clear_log();
+    rig.end_frame(back.colour, 960, 544);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c101 depth=d1 sync=sync1"});
+    CHECK(fake_gxm::lines("end_scene") == Lines{"end_scene - fragment=2"});
+    CHECK(fake_gxm::lines("draw").empty());
+    CHECK(rig.sink->last_frame().scenes == 2);
+}
+
+TEST_CASE("a released back buffer is forgotten: a new target in its place is not drawn into the display buffer") {
+    Rig rig;
+    DisplayTargets back(rig);
+    back.frame(rig);
+    back.frame(rig);   // the picture is in display buffer 1
+    rig.recorder.release_texture(&back.colour);
+    rig.play();
+    gpu::Texture again;                  // its entry takes the released one's address (the allocator's last freed)
+    rig.create_target(again, 960, 544);  // c2
+    fake_gxm::clear_log();
+    rig.clear_colour(again);
+    rig.submit(rig.draw(&again, &back.depth));
+    rig.end_frame(again, 960, 544);
+    CHECK(fake_gxm::lines("begin_scene") == Lines{"begin_scene 960x544 colour=c2 depth=d2 sync=none",
+                                                  "begin_scene 960x544 colour=c102 depth=d1 sync=sync2"});
+    CHECK(rig.sink->stats().errors == 0);
+}
