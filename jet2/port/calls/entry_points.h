@@ -1,0 +1,32 @@
+// The names the game calls that our code defines (entry_points.cpp): the recorded entries and D3DDevice_GetTransform,
+// with Jet2's prototypes in plain types. The waiting entries are the build's trampolines.
+#pragma once
+
+#include <stdint.h>
+
+extern "C" {
+
+void D3DDevice_DrawVertices(uint32_t type, uint32_t first, uint32_t count);
+void D3DDevice_DrawVerticesUP(uint32_t type, uint32_t count, const void* data, uint32_t stride);
+void D3DDevice_DrawIndexedVertices(uint32_t type, uint32_t count, const void* indices);
+void D3DDevice_Begin(uint32_t type);
+void D3DDevice_SetVertexData2f(int32_t index, float a, float b);
+void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d);
+void D3DDevice_End(void);
+void D3DDevice_SetTransform(uint32_t state, const void* matrix);
+void D3DDevice_GetTransform(uint32_t state, void* matrix);
+void D3DDevice_SetTexture(uint32_t stage, void* texture);
+void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride);
+void D3DDevice_SetIndices(void* indices, uint32_t base);
+void D3DDevice_SetVertexShader(uint32_t handle);
+void D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t count);
+void D3DDevice_SetShaderConstantMode(uint32_t mode);
+int32_t D3DDevice_SetLight(uint32_t index, const void* light);
+int32_t D3DDevice_LightEnable(uint32_t index, int32_t enable);
+void D3DDevice_SetMaterial(const void* material);
+void D3DDevice_SetViewport(const void* viewport);
+void D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, uint32_t colour, float z, uint32_t stencil);
+void HostBackdrop(int on);
+void HostEndScene(void);
+
+}  // extern "C"

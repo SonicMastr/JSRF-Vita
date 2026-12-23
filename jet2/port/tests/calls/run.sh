@@ -2,18 +2,23 @@
 # Builds and runs the PC tests of the call engine (jet2/port/calls, spec M30): once optimised with warnings as errors,
 # once under ThreadSanitizer. Run in WSL:
 #   bash jet2/port/tests/calls/run.sh
+#
+# JET2 names the user's Jet2 clone: only its headers are used (host/xd3d.h, host/posix/windows.h), to check the sizes
+# the engine copies; Jet2 has no licence file, so nothing of it is copied here.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 calls="$repo/jet2/port/calls"
+JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
 out="$repo/build/jet2-calls-tests"
 mkdir -p "$out"
 
 warnings=(-Wall -Wextra -Werror)
 includes=(-I"$calls" -I"$here" -I"$repo/external/doctest/doctest")
 tests=("$here"/*.cpp)
-sources=("$calls/state_words.cpp")
+sources=("$calls/state_words.cpp" "$calls/engine.cpp" "$calls/entry_points.cpp" "$calls/replay.cpp"
+         "$calls/device_state.cpp" "$calls/platform_std.cpp")
 
 echo "== optimised"
 g++ -std=c++17 -O2 "${warnings[@]}" -pthread "${includes[@]}" "${tests[@]}" "${sources[@]}" -o "$out/calls_tests"
@@ -24,3 +29,12 @@ g++ -std=c++17 -O1 -g -fsanitize=thread "${warnings[@]}" -pthread "${includes[@]
     -o "$out/calls_tests_tsan"
 # setarch -R: ThreadSanitizer of this GCC does not start with the newest kernels' address randomisation.
 TSAN_OPTIONS=halt_on_error=1 setarch "$(uname -m)" -R "$out/calls_tests_tsan"
+
+if [ -f "$JET2/host/xd3d.h" ]; then
+    echo "== the engine's sizes against Jet2's structures"
+    g++ -std=c++17 "${warnings[@]}" -fsyntax-only -I"$calls" -isystem "$JET2/host" -isystem "$JET2/host/posix" \
+        "$calls/sizes_check.cpp"
+    echo "sizes check: OK"
+else
+    echo "sizes check skipped: $JET2/host/xd3d.h not found; set JET2 to the Jet2 clone"
+fi
