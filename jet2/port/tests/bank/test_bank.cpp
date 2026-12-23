@@ -164,9 +164,23 @@ TEST_CASE("a format 2 bank gives every entry its outputs word and the stride of 
     REQUIRE(whole >= 0);
     CHECK(bank.at(static_cast<uint32_t>(whole)).outputs == kAllOutputs);
     CHECK(bank.at(static_cast<uint32_t>(whole)).gxp[0x20] == 0x10);
-    int32_t pixel = bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0, 0x605);
+    // A pixel entry's word is what its program reads, not a part of its key: the entry is found without it, which is
+    // how the device looks a source up.
+    int32_t pixel = bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0);
     REQUIRE(pixel >= 0);
     CHECK(bank.at(static_cast<uint32_t>(pixel)).outputs == 0x605);
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0, 0x605) == pixel);
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0, 0x601) < 0);
+}
+
+TEST_CASE("two entries that are not variant 7 cannot differ by their word alone") {
+    std::vector<Program> programs = three_programs();
+    Program other = programs[1];
+    other.outputs = 0x605;
+    programs.push_back(other);
+    Image image(programs);
+    Bank bank;
+    CHECK_FALSE(bank.open(image.data(), image.size()));
 }
 
 TEST_CASE("a bank of format 1 opens, and every entry reads everything") {
@@ -395,7 +409,7 @@ TEST_CASE("the loader reads what tools/jet2shaders/build_bank.py packs") {
     CHECK(program.attribute(1).attribute == 3);
     CHECK(program.attribute(1).reg == 4);
     CHECK(program.attribute(1).offset == 32);
-    int32_t pixel = bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlur, 0, 0x605);
+    int32_t pixel = bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlur, 0);
     REQUIRE(pixel >= 0);
     CHECK(bank.at(static_cast<uint32_t>(pixel)).samplers == 0x5);
     CHECK(bank.at(static_cast<uint32_t>(pixel)).cubes == 0x4);

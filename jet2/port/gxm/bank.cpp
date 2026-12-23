@@ -47,7 +47,10 @@ uint16_t outputs_of(const Entry& entry, uint32_t format) {
     return format == kStrideFormat ? kAllOutputs : entry.stride_or_outputs;
 }
 
+// What the table is sorted and searched by. Only a variant 7 entry is told from another by its outputs word; every
+// other entry is the one for its four parts, and its word says what its program reads or writes.
 auto key(uint64_t hash, uint8_t stage, uint8_t variant, uint16_t mask, uint16_t outputs) {
+    if (variant != static_cast<uint8_t>(ShaderVariant::kOutputs)) outputs = 0;
     return std::make_tuple(hash, stage, variant, mask, outputs);
 }
 auto key(const Entry& entry, uint32_t format) {
@@ -192,13 +195,14 @@ int32_t Bank::find(uint64_t hash, ShaderStage stage, ShaderVariant variant, uint
     uint32_t low = 0, high = count_;
     while (low < high) {
         uint32_t middle = low + (high - low) / 2;
-        auto found = key(read<Entry>(table_ + middle * sizeof(Entry)), format_);
+        const Entry entry = read<Entry>(table_ + middle * sizeof(Entry));
+        auto found = key(entry, format_);
         if (found < wanted)
             low = middle + 1;
         else if (wanted < found)
             high = middle;
-        else
-            return static_cast<int32_t>(middle);
+        else   // a word asked for is the entry's, where it is no part of the key too
+            return outputs == kAllOutputs || outputs == outputs_of(entry, format_) ? static_cast<int32_t>(middle) : -1;
     }
     return -1;
 }

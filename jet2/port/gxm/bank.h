@@ -15,8 +15,8 @@
 //    24  u32      offset of the reflection area
 //    28  u32      size of the reflection area
 //    32  u8[32]   SHA-256 of the psp2cgc that compiled the programs (information only)
-//   entry table, 32 bytes an entry, sorted ascending by (hash, stage, variant, attribute mask) in format 1 and by
-//   (hash, stage, variant, attribute mask, outputs word) in format 2, no key twice
+//   entry table, 32 bytes an entry, sorted ascending by (hash, stage, variant, attribute mask), no key twice; in
+//   format 2 the entries of variant 7 are sorted by (.., outputs word) and only their word tells them apart
 //     0  u64      FNV-1a 64 of the HLSL source bytes; for a fallback, its number below
 //     8  u8       stage: 0 vertex, 1 pixel (gpu::Stage)
 //     9  u8       variant: 0 full, 1 without the blur taps, 2 fallback, 3 and 4: 0 and 1 without the alpha test,
@@ -127,7 +127,9 @@ public:
 
     uint32_t size() const { return count_; }
     BankProgram at(uint32_t index) const;
-    // The index of the entry with that key, or -1. A format 1 bank holds kAllOutputs entries only.
+    // The index of the entry with that key, or -1. A variant 7 entry is found with its word. Every other entry is the
+    // one for its four parts whatever its word, and the default finds it; another word finds it only if it holds
+    // that word. A format 1 bank holds kAllOutputs entries only.
     int32_t find(uint64_t hash, ShaderStage stage, ShaderVariant variant, uint16_t mask,
                  uint16_t outputs = kAllOutputs) const;
 
