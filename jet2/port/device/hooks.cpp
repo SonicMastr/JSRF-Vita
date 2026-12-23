@@ -39,6 +39,8 @@ void load_options() {
 Tracker tracker(&log_line);
 bool timing = false;
 const void * draw_caller = nullptr;
+bool frame_phases = false;
+Phases phases;
 
 // Already in microseconds: no division, as it is read twice a draw while timing.
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
@@ -66,5 +68,18 @@ void frame_end() {
 }
 
 }  // namespace jet2::device
+
+// Around host/device.cpp's Present (build/edits.py). The switch is read at the first one.
+void jet2_phase_present_begin(void) {
+    static const bool wanted = getenv("JET2_FRAME_PHASES") && atoi(getenv("JET2_FRAME_PHASES"));
+    jet2::device::frame_phases = wanted;
+    if (wanted) jet2::device::phases.present_begin(jet2::device::now_us());
+}
+
+void jet2_phase_present_end(void) {
+    char line[200];
+    if (jet2::device::frame_phases && jet2::device::phases.present_end(jet2::device::now_us(), line, sizeof line))
+        HostLog("%s", line);
+}
 
 void jet2_memory_written(const void * memory) { jet2::device::written(reinterpret_cast<uintptr_t>(memory)); }

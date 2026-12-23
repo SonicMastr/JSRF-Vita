@@ -115,6 +115,7 @@ void thread_exit_current() { throw ExitSignal{}; }
 void thread_set_priority(uint32_t, int) {}
 void thread_set_cpu_mask(uint32_t, uint32_t) {}
 int thread_cpu_mask(uint32_t) { return -1; }
+bool thread_stack(uint32_t, uintptr_t*, size_t*) { return false; }
 bool cpu_usable(unsigned cpu) { return cpu < 4; }
 
 void wait_vblank() {

@@ -50,7 +50,10 @@ void start_writer() {
 	const jet2::Placement placement = jet2::placement_for(jet2::Role::LogWriter, jet2::cpu3_usable());
 	const SceUID thread = sceKernelCreateThread("jet2 log lines", writer, placement.priority, 0x10000, 0,
 	                                            static_cast<int>(placement.cpu_mask), nullptr);
-	if (thread >= 0) sceKernelStartThread(thread, 0, nullptr);
+	if (thread < 0) return;
+	jet2::log_line("thread %u: jet2.log writer (host/log_queue.cpp), cpu mask 0x%x, priority %d", (unsigned)thread,
+	               placement.cpu_mask, placement.priority);
+	sceKernelStartThread(thread, 0, nullptr);
 }
 
 }  // namespace
