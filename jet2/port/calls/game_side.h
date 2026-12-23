@@ -15,3 +15,7 @@ int HostCurrentDrawAction(void** vtable);
 void* HostDrawActionObject(void);
 
 }  // extern "C"
+
+// The ticks of the game's logic so far (host/device.cpp, C++ linkage). Only the game thread changes them; it sends
+// them to the device thread with the next draw or frame's end (spec M30-D19).
+unsigned long HostTicks();

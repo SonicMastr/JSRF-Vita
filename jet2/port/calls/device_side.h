@@ -14,6 +14,10 @@ extern "C" {
 // played. At once when nothing is unplayed, or when the caller is not the game thread in thread mode.
 void jet2_calls_wait_played(void);
 
+// The ticks of the game's logic (spec M30-D19): in thread mode, away from the game thread, the ticks that the frame
+// being drawn had when the game recorded it; else HostTicks(). The frame digest reads them.
+unsigned long jet2_calls_ticks(void);
+
 // The end of InitState: the device's initial state is in the game's arrays (spec M30-D4).
 void jet2_calls_state_initialised(void);
 // The end of D3DDevice_SetPixelShader: the device layer's shader is this definition (spec M30-D5).

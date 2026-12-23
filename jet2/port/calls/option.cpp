@@ -10,7 +10,7 @@ namespace {
 
 constexpr unsigned long kLeastRingKb = 64, kMostRingKb = 1024;
 // What JET2_CALL_RING_KB gives when it is not given (spec M30-D17).
-constexpr uint32_t kDefaultRingKb = 256;
+constexpr uint32_t kDefaultRingKb = 512;   // the records of two frames, one of them in flight (M30-D20)
 
 bool given(const char* text) { return text && *text; }
 

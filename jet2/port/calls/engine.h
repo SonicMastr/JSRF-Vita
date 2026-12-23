@@ -13,7 +13,7 @@ enum class Mode { Inline, Thread, Check };
 
 struct Options {
     Mode mode = Mode::Thread;   // the product's mode; without the fourth core it runs as inline (engine.cpp)
-    uint32_t ring_bytes = 256 * 1024;
+    uint32_t ring_bytes = 512 * 1024;   // the records of two frames (spec M30-D20)
 };
 
 struct Platform;   // platform.h
@@ -31,6 +31,8 @@ struct Counters {
     uint64_t state_words = 0, state_word_runs = 0, contexts = 0;
     std::vector<uint64_t> waits;              // calls of each waiting entry, by its index
     uint64_t waiting_us = 0;                  // waited in them for the device thread
+    uint64_t frame_waits = 0;                 // frames in flight whose Swap waited for the frame before (spec M30-D20)
+    uint64_t frame_wait_us = 0;               // and how long they did
     uint64_t announcements_waited = 0;        // announcements that had to wait
     uint64_t announcement_us = 0;             // and how long they did
     uint64_t ring_full_waits = 0;

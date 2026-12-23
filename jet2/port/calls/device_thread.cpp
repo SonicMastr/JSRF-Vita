@@ -65,6 +65,8 @@ void DeviceThread::stop() {
     ring_->wake_consumer();
     platform_->join_thread();
     full_waits_at_stop_ = ring_->stats().full_waits;
+    frame_waits_at_stop_ = ring_->stats().frame_waits;
+    frame_wait_us_at_stop_ = ring_->stats().frame_wait_ns / 1000;
     ring_.reset();
     memory_.reset();
     consumer_wake_.reset();
@@ -72,7 +74,7 @@ void DeviceThread::stop() {
 }
 
 void DeviceThread::reset_counts() {
-    full_waits_at_stop_ = 0;
+    full_waits_at_stop_ = frame_waits_at_stop_ = frame_wait_us_at_stop_ = 0;
     busy_us_.store(0, std::memory_order_relaxed);
 }
 
@@ -86,7 +88,10 @@ uint32_t DeviceThread::write(RecordType type, const void* record, uint32_t recor
     memcpy(at, &header, sizeof header);
     if (tail_bytes != 0) memcpy(at + record_bytes, tail, static_cast<size_t>(tail_bytes));
     ring_->commit();
-    if (published_at_once(type)) ring_->publish();   // does not wake a sleeping device thread: kWakeEvery does
+    // The frame's end: a sleeping device thread is woken for it, since the game part of Present may pace the game for a
+    // long time before anything else is written (spec M30-D20). Other records wake it every kWakeEvery.
+    if (type == RecordType::kPresentFrame) ring_->wake();
+    else if (published_at_once(type)) ring_->publish();   // does not wake a sleeping device thread
     return static_cast<uint32_t>(bytes);
 }
 

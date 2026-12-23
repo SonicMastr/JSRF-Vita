@@ -3,6 +3,7 @@
 #include <assert.h>
 
 #include "device_layer.h"
+#include "device_side.h"
 #include "state_words.h"
 
 namespace jet2::calls {
@@ -14,6 +15,7 @@ void* s_vtable = nullptr;
 void* s_object = nullptr;
 void* s_caller = nullptr;
 uint32_t s_draws = 0;
+uint32_t s_ticks = 0;
 
 // A record read as its type, and the bytes that follow it in the ring.
 template <class Record>
@@ -164,6 +166,17 @@ void play(const RecordHeader& header) {
         jet2dev_D3DDevice_DrawIndexedVerticesUP(r.type, r.count, tail, tail + padded_index_bytes(r.count), r.stride);
         break;
     }
+    case RecordType::kPresentFrame:
+        jet2dev_present(JET2_PRESENT_DEVICE);
+        break;
+    case RecordType::kFrameFlags: {
+        const FrameFlags& r = as<FrameFlags>(header);
+        jet2dev_frame_flags(r.menu, r.stage);
+        break;
+    }
+    case RecordType::kTicks:
+        play_ticks(as<Ticks>(header).ticks);
+        break;
     default:
         assert(!"a record of an unknown type");
     }
@@ -175,9 +188,13 @@ void play_context(int32_t action, void* vtable, void* object) {
     s_object = object;
 }
 
+void play_ticks(uint32_t ticks) { s_ticks = ticks; }
+uint32_t played_ticks() { return s_ticks; }
+
 void reset_played() {
     play_context(-1, nullptr, nullptr);
     s_caller = nullptr;
+    s_ticks = 0;
 }
 
 PlayedDraw::PlayedDraw(void* caller) {   // draws do not nest

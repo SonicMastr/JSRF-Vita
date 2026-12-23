@@ -81,3 +81,7 @@ void jet2dev_HostSetVSync(bool on);
 int jet2dev_HostMaxSamples();
 void jet2dev_HostHdrChanged();
 void jet2dev_HostHdrPeakChanged();
+
+// The phase mark at the end of the game thread's present (device/hooks.cpp, C++ linkage): Swap makes it for a frame in
+// flight, whose game part never reaches the one in Present (spec M30-D20).
+void jet2_phase_present_end(void);

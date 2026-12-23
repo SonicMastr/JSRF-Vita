@@ -3,6 +3,7 @@
 #include "engine.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atomic>
@@ -42,8 +43,10 @@ struct DrawAction {
 
 Platform* s_platform = nullptr;
 Mode s_mode = Mode::Inline;
+bool s_flight = false;             // Swap leaves the frame in flight (spec M30-D20)
 StateShadow s_shadow;
 DrawAction s_sent_action;
+uint32_t s_sent_ticks = 0;         // the game's ticks as last sent to the device thread (spec M30-D19)
 DeviceThread s_device;
 ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
@@ -77,6 +80,35 @@ void send_draw_action() {
     s_counters.contexts++;
     if (recorded(Context{{}, now.action, now.vtable, now.object})) return;
     play_context(now.action, now.vtable, now.object);
+}
+
+// In thread mode the device thread has its own copy of the ticks, which the frame digest reads: it is sent when the
+// game's has changed since the last sync point.
+void send_ticks() {
+    if (s_mode != Mode::Thread) return;   // jet2_calls_ticks() then reads the game's own
+    const uint32_t ticks = static_cast<uint32_t>(HostTicks());
+    if (ticks == s_sent_ticks) return;
+    s_sent_ticks = ticks;
+    recorded(Ticks{{}, ticks});   // a few bytes: always recorded in thread mode
+}
+
+// Frames are in flight in thread mode unless JET2_FRAME_IN_FLIGHT=0, or one of Jet2's test switches that read the
+// game's clock in the device's part of Present is set (spec M30-D21). Says why not, once.
+bool flight_wanted(Platform& platform) {
+    const char* why = nullptr;
+    char set[48];
+    const char* asked = getenv("JET2_FRAME_IN_FLIGHT");
+    if (asked && strcmp(asked, "0") == 0) why = "JET2_FRAME_IN_FLIGHT=0";
+    for (const char* name : {"JSRF_SHOT", "JSRF_CAPTURE", "JSRF_BURST", "JSRF_REPORT"}) {
+        if (why || !getenv(name)) continue;
+        snprintf(set, sizeof set, "%s is set", name);
+        why = set;
+    }
+    if (!why) return true;
+    char line[96];
+    snprintf(line, sizeof line, "calls: frames are not in flight: %s", why);
+    platform.log(line);
+    return false;
 }
 
 // The ring's size for `bytes` asked: the next power of two, as the ring wants (at least 64).
@@ -117,6 +149,8 @@ bool wait_for_device(uint64_t& waited_us) {
 
 void refresh_counters() {
     s_counters.ring_full_waits = s_device.full_waits();
+    s_counters.frame_waits = s_device.frame_waits();
+    s_counters.frame_wait_us = s_device.frame_wait_us();
     s_counters.device_busy_us = s_device.busy_us();
 }
 
@@ -157,6 +191,7 @@ void start(const Options& options, Platform* platform) {
     // the shadow is what the device's arrays hold now, and nothing has been sent
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
     s_sent_action = DrawAction{};
+    s_sent_ticks = 0;
     reset_played();
     s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
@@ -173,6 +208,7 @@ void start(const Options& options, Platform* platform) {
     game_stack = platform->current_stack();
     if (const char* name = s_called_before_start.exchange(nullptr)) log_off_game_thread(name);
     set_mode(options, *platform);
+    s_flight = s_mode == Mode::Thread && flight_wanted(*platform);
 }
 
 void stop() {
@@ -180,6 +216,7 @@ void stop() {
     game_stack = {0, 0};
     s_platform = nullptr;
     s_mode = Mode::Inline;
+    s_flight = false;
 }
 
 Mode mode() { return s_mode; }
@@ -220,6 +257,21 @@ void log_off_game_thread(const char* name) {
 void sync_point() {
     s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], send_state_words);
     send_draw_action();
+    send_ticks();
+}
+
+bool frames_in_flight() { return s_flight; }
+void end_device_frame() { s_device.end_frame(); }
+
+void wait_counted_as(uint32_t index) {
+    s_counters.waits[index]++;
+    wait_for_device(s_counters.waiting_us);
+}
+
+void enter_waiting_unchecked(uint32_t index) {
+    if (!on_game_thread(kJet2WaitingNames[index])) return;
+    sync_point();
+    wait_counted_as(index);
 }
 
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes) {
@@ -286,6 +338,12 @@ void jet2_calls_wait_played(void) {
     wait_for_device(s_counters.waiting_us);
 }
 
+unsigned long jet2_calls_ticks(void) {
+    // s_mode and the game's stack are set before the device thread starts and cleared after it has ended
+    if (s_mode == Mode::Thread && !is_game_thread()) return played_ticks();
+    return HostTicks();
+}
+
 // Jet2's ResetSizes has bound the device's own two targets, inside CreateDevice or Reset (spec M30-D14).
 void jet2_calls_targets_bound(void* colour, void* depth) {
     s_game_copies.colour = colour;
@@ -326,10 +384,9 @@ void jet2_calls_before_announcement(void) {
 
 void jet2_calls_enter_waiting(uint32_t index) {
     if (!on_game_thread(kJet2WaitingNames[index])) return;
-    s_counters.waits[index]++;
     check_reads();
     sync_point();
-    wait_for_device(s_counters.waiting_us);
+    wait_counted_as(index);
 }
 
 }  // extern "C"
