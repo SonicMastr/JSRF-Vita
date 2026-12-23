@@ -9,6 +9,7 @@
 #include "compare.h"
 #include "handle_memo.h"
 #include "placement.h"
+#include "temporary_rows.h"
 
 using namespace jet2::device;
 
@@ -79,4 +80,21 @@ TEST_CASE("a draw with a vertex on the picture cannot lie off it") {
     CHECK(on_picture(600, 700, 640));
     CHECK_FALSE(on_picture(-50, 0, 640));
     CHECK_FALSE(on_picture(640, 700, 640));
+}
+
+static float sum_inside(float (*table)[4], bool write) {
+    const float scale[4] = {1, 2, 3, 4}, offset[4] = {5, 6, 7, 8};
+    TemporaryRows rows;
+    if (write) rows.write(table + 1, scale, offset);
+    return table[1][0] + table[2][3];   // leaves from inside the scope: the rows come back on this path too
+}
+
+TEST_CASE("two rows of a table are written for a scope and put back on every way out of it") {
+    float table[4][4], original[4][4];
+    for (int i = 0; i < 16; i++) table[i / 4][i % 4] = float(100 + i);
+    memcpy(original, table, sizeof table);
+    CHECK(sum_inside(table, true) == 1 + 8);
+    CHECK(memcmp(table, original, sizeof table) == 0);
+    CHECK(sum_inside(table, false) == 104 + 111);
+    CHECK(memcmp(table, original, sizeof table) == 0);
 }

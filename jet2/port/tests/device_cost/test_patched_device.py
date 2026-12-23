@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""What Jet2's host files look like after every patch list: jet2/port/device/check_patches.py writes the patched
+copies and these tests read them. Needs a Jet2 clone (JET2)."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PORT = Path(__file__).resolve().parents[2]
+JET2 = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2'))
+
+
+def patched(name):
+    """host/<name> after the build's, the GXM renderer's and the device layer's edits."""
+    with tempfile.TemporaryDirectory() as out:
+        result = subprocess.run([sys.executable, str(PORT / 'device' / 'check_patches.py'), '--jet2', str(JET2),
+                                 '--out', out], capture_output=True, text=True)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        return (Path(out) / name).read_text(encoding='latin-1')
+
+
+def function(text, signature):
+    """One function's text, from its signature to the brace that closes it at the start of a line."""
+    start = text.index(signature)
+    return text[start:text.index('\n}\n', start) + 3]
+
+
+@unittest.skipUnless((JET2 / 'host' / 'device.cpp').is_file(), 'no Jet2 clone')
+class PatchedDevice(unittest.TestCase):
+    def test_placement_runs_the_program_on_the_games_constants_with_two_rows_put_back(self):
+        place_of = function(patched('device.cpp'), 'static Place PlaceOf(')
+        self.assertNotIn('memcpy(c', place_of)
+        self.assertNotIn('static float c[192][4]', place_of)
+        self.assertIn('viewportRows.write(s_constants + 58, scale, offset);', place_of)
+        self.assertIn('v, s_constants, pos);', place_of)
+        # declared at the function's own level before the first write, so every return below restores
+        self.assertLess(place_of.index('\n\tjet2::device::TemporaryRows viewportRows;'),
+                        place_of.index('if (programmed) {'))
+
+    def test_a_title_draw_that_cannot_stretch_is_placed_by_its_first_vertex(self):
+        device = patched('device.cpp')
+        place_of = function(device, 'static Place PlaceOf(')
+        self.assertIn('static Place PlaceOf(uint16_t attributes, UINT count, bool firstVertexOnly = false) {', place_of)
+        # the one-vertex call leaves right after PlaceOf's own early exit, before a second vertex is read
+        self.assertIn('return PLACE_MIDDLE;\n\t\tif (firstVertexOnly) return PLACE_UNKNOWN;', place_of)
+        helper = function(device, 'static Place PlaceFromFirstVertex(')
+        self.assertIn('if (vertexCount > 24 || !TitleDraw()) return PLACE_UNKNOWN;', helper)
+        self.assertIn('if (StateMayStretch(XDecodeTexture(s_renderTarget), transformed)) return PLACE_UNKNOWN;', helper)
+        self.assertIn('return PlaceOf(Fetch(firstVertex, 1, nullptr, 0), vertexCount, true);', helper)
+        kept = function(device, 'static bool DrawKept(')
+        self.assertIn('if (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(e.vertexCount, first + e.low);\n'
+                      '\tif (place == PLACE_UNKNOWN) return false;', kept)
+        # one rule for what the state allows, for PlaceOf and for the helper
+        self.assertEqual(device.count('jet2::device::may_stretch('), 1)
+        self.assertIn('const bool jet2_stretchable = StateMayStretch(jet2_target, transformed);', place_of)
+
+
+if __name__ == '__main__':
+    unittest.main()

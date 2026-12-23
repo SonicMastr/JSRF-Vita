@@ -169,21 +169,67 @@ DRAW_PATH = [
     # widescreen placement: the vertex program is run over a small draw's vertices only while they can still change
     # the answer (placement.h)
     before('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
-           'const bool jet2_textured = D3D__TextureState[0][TSS_COLOROP] > 1 && s_textures[0];\n'
-           '\tbool jet2_scene = false;\n'
-           '\tfor (int i = 0; jet2_textured && i < 4; i++)\n'
-           '\t\tif (s_textures[i] && D3D__TextureState[i][TSS_COLOROP] > 1 && s_sceneTargets.count(s_textures[i]->Data)) '
-           'jet2_scene = true;\n'
-           '\tconst XTextureInfo jet2_target = XDecodeTexture(s_renderTarget);\n'
-           '\tconst bool jet2_fullView = s_viewport.X == 0 && s_viewport.Y == 0 && s_viewport.Width >= jet2_target.width '
-           '&& s_viewport.Height >= jet2_target.height;\n'
-           '\tconst bool jet2_stretchable = jet2::device::may_stretch(jet2_textured, jet2_scene, jet2_fullView, '
-           'transformed, D3D__RenderState[RS_LIGHTING] != 0, s_menu);\n'
+           'const XTextureInfo jet2_target = XDecodeTexture(s_renderTarget);\n'
+           '\tconst bool jet2_stretchable = StateMayStretch(jet2_target, transformed);\n'
            '\tif (!jet2_stretchable && !(count <= 24 && TitleDraw())) return PLACE_MIDDLE;\n\t',
            'nothing but the middle possible'),
     after('device.cpp', 'bottom = std::max(bottom, y);',
-          '\n\t\tif (!jet2_stretchable && jet2::device::on_picture(low, high, jet2_target.width)) return PLACE_MIDDLE;',
+          '\n\t\tif (!jet2_stretchable && jet2::device::on_picture(low, high, jet2_target.width)) return PLACE_MIDDLE;'
+          '\n\t\tif (firstVertexOnly) return PLACE_UNKNOWN;   // PlaceFromFirstVertex fetched no second vertex',
           'on the picture, so the title screen does not move it'),
+]
+
+# The state half of the placement, asked by PlaceOf and by PlaceFromFirstVertex.
+STATE_MAY_STRETCH = (
+    '// Whether the state lets a draw be stretched or extended at all (jet2/port/device/placement.h may_stretch);\n'
+    '// target: the render target.\n'
+    'static bool StateMayStretch(const XTextureInfo & target, bool transformed) {\n'
+    '\tconst bool textured = D3D__TextureState[0][TSS_COLOROP] > 1 && s_textures[0];\n'
+    '\tbool scene = false;\n'
+    '\tfor (int i = 0; textured && i < 4; i++)\n'
+    '\t\tif (s_textures[i] && D3D__TextureState[i][TSS_COLOROP] > 1 && s_sceneTargets.count(s_textures[i]->Data)) '
+    'scene = true;\n'
+    '\tconst bool fullView = s_viewport.X == 0 && s_viewport.Y == 0 && s_viewport.Width >= target.width && '
+    's_viewport.Height >= target.height;\n'
+    '\treturn jet2::device::may_stretch(textured, scene, fullView, transformed, D3D__RenderState[RS_LIGHTING] != 0, '
+    's_menu);\n'
+    '}\n\n')
+
+PLACE_FROM_FIRST_VERTEX = (
+    '// PlaceQuick answers UNKNOWN for a title draw of at most 24 vertices only because the title may move it outward.\n'
+    '// When its state cannot stretch it, PlaceOf leaves at its first vertex on the picture with PLACE_MIDDLE, whatever\n'
+    '// the other vertices are. So one vertex is fetched: on the picture, the kept geometry is drawn in the middle (with\n'
+    '// s_placeMove 0, as after the long way); off it, the draw goes the long way as before.\n'
+    'static Place PlaceFromFirstVertex(UINT vertexCount, UINT firstVertex) {\n'
+    '\tif (vertexCount > 24 || !TitleDraw()) return PLACE_UNKNOWN;\n'
+    '\tconst bool transformed = !CurrentProgramObject() && (s_vertexHandle & 0xE) == 4;\n'
+    '\tif (StateMayStretch(XDecodeTexture(s_renderTarget), transformed)) return PLACE_UNKNOWN;\n'
+    '\treturn PlaceOf(Fetch(firstVertex, 1, nullptr, 0), vertexCount, true);\n'
+    '}\n\n')
+
+# PlaceOf's vertex program reads the game's constant table with c58 and c59 set for the viewport. They are written in
+# place and put back (temporary_rows.h) instead of in a copy of all 192 registers made for every such draw. Only the
+# game thread touches s_constants, and RunVertexProgram only reads it. These come after DRAW_PATH, one of whose edits
+# is anchored on the line the first of these replaces.
+# A title draw's kept geometry is drawn when its first vertex alone says where it goes (PlaceFromFirstVertex), which
+# saves building it again every frame.
+PLACEMENT = [
+    ('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
+     'jet2::device::TemporaryRows viewportRows;   // of s_constants: put back at every return\n\tXMatrix all;', 1,
+     'declared here, so that every return below restores the rows'),
+    ('device.cpp', '\t\tmemcpy(c, s_constants, sizeof c);\n', '', 1, 'no copy of the constants'),
+    ('device.cpp', 'memcpy(c[58], scale, 16);\n\t\t\tmemcpy(c[59], offset, 16);',
+     'viewportRows.write(s_constants + 58, scale, offset);', 1, 'the two rows, saved first'),
+    ('device.cpp', 'v, c, pos);', 'v, s_constants, pos);', 1, "the program reads the game's table"),
+    ('device.cpp', 'static Place PlaceOf(uint16_t attributes, UINT count) {\n',
+     STATE_MAY_STRETCH + 'static Place PlaceOf(uint16_t attributes, UINT count, bool firstVertexOnly = false) {\n', 1,
+     'one rule for what the state allows, and one vertex can be asked about'),
+    before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n',
+           PLACE_FROM_FIRST_VERTEX, "a title draw's place from one vertex"),
+    ('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) return false;',
+     'Place place = PlaceQuick(e.vertexCount);\n'
+     '\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(e.vertexCount, first + e.low);\n'
+     '\tif (place == PLACE_UNKNOWN) return false;', 1, "a title draw's kept geometry is drawn"),
 ]
 
 # Edits of text the GXM renderer's list brings in, so this list must be applied after it (config.PATCH_LISTS' order).
@@ -209,7 +255,7 @@ AFTER_GXM = [
           'the end of it'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + AFTER_GXM
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + AFTER_GXM
 
 
 def host_edits():

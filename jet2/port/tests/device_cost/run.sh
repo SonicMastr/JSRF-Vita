@@ -30,6 +30,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" -I "$doctest" "$tests_dir"
 
 if [ -f "$JET2/host/device.cpp" ]; then
     python3 "$device/check_patches.py" --jet2 "$JET2"
+    JET2="$JET2" PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_patched_device.py"
 else
     echo "SKIP: $JET2/host/device.cpp not found; the patch list is not checked"
 fi

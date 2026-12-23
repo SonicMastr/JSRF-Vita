@@ -632,6 +632,12 @@ Stats GxmDevice::stats() const {
     stats.draws = recorder.draws;
     stats.dropped_draws = recorder.dropped_draws;
     stats.slot_bytes = recorder.slot_bytes;
+    stats.vertex_constant_bytes = recorder.vertex_constant_bytes;
+    stats.vertex_constant_blocks = recorder.vertex_constant_blocks;
+    stats.pixel_constant_bytes = recorder.pixel_constant_bytes;
+    stats.pixel_constant_blocks = recorder.pixel_constant_blocks;
+    stats.stream_bytes = recorder.stream_bytes;
+    stats.stream_blocks = recorder.stream_blocks;
     stats.slot_overflows = recorder.slot_overflows;
     stats.gpu_waits = recorder.gpu_waits;
     stats.gpu_wait_ns = recorder.gpu_wait_ns;

@@ -290,6 +290,29 @@ TEST_CASE("records: an unchanged generation means no constant byte is read") {
     CHECK(path.recorder.stats().slot_bytes - first == 128 + 16);
 }
 
+TEST_CASE("records: the slot bytes are counted by kind: vertex constants, pixel constants, vertices and indices") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 7;
+    info.pixel_generation = 3;
+    path.recorder.submit(sample.draw, info);  // 336 + 528 of constants, 128 of vertices, 16 of indices
+    path.recorder.submit(sample.draw, info);  // the constants are reused
+    sample.draw.geometry = &g_geometry;       // kept: nothing new at all
+    sample.draw.vertices = nullptr;
+    sample.draw.indices = nullptr;
+    path.recorder.submit(sample.draw, info);
+    const jet2::gxm::RecorderStats stats = path.recorder.stats();
+    CHECK(stats.vertex_constant_blocks == 1);
+    CHECK(stats.vertex_constant_bytes == 336);
+    CHECK(stats.pixel_constant_blocks == 1);
+    CHECK(stats.pixel_constant_bytes == 528);
+    CHECK(stats.stream_blocks == 2);
+    CHECK(stats.stream_bytes == 2 * (128 + 16));
+    CHECK(stats.slot_bytes == stats.vertex_constant_bytes + stats.pixel_constant_bytes + stats.stream_bytes);
+    path.play();
+}
+
 TEST_CASE("records: without a generation every draw copies its constants") {
     Path path;
     SampleDraw sample;

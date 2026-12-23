@@ -1,10 +1,16 @@
-"""jet2/port/game/game_patches.py's texture-change rewrite, on sample text shaped like the game's draw code."""
+"""jet2/port/game/game_patches.py's edits: the texture-change rewrite on sample text shaped like the game's draw code,
+and the gamma ramp edit on the clone's file."""
+import os
 import runpy
 import unittest
 from pathlib import Path
 
 PATCHES = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'game' / 'game_patches.py'))
 once = PATCHES['ask_for_texture_once']
+
+JET2 = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2'))
+# the game file the build compiles: Jet2's overlay over the decompiled one
+ACTMAN = JET2 / 'src' / 'JSRF' / 'Event' / 'ActMan.cpp'
 
 CHANGE = ('\t\tif (g_texIndexPerStage[0] != slots->getTexIndex(part->name)) {\n'
           '\t\t\tg_texIndexPerStage[0] = slots->getTexIndex(part->name);\n'
@@ -34,6 +40,22 @@ class TextureOnce(unittest.TestCase):
         other = CHANGE.replace('g_texIndexPerStage[0] = slots->getTexIndex(part->name)',
                                'g_texIndexPerStage[0] = slots->getTexIndex(other->name)')
         self.assertEqual(once(other), (other, 0))
+
+
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class GammaRamp(unittest.TestCase):
+    def test_the_vita_build_leaves_the_ramp_out_of_the_tick(self):
+        text = ACTMAN.read_text(encoding='latin-1')   # universal newlines: LF, as in the shadow tree
+        edits = [edit for edit in PATCHES['GAME_EDITS'] if edit[0] == 'JSRF/Event/ActMan.cpp']
+        self.assertEqual(len(edits), 1)
+        _, old, new, count, _ = edits[0]
+        self.assertEqual((text.count(old), count), (1, 1))
+        before, rest = text.replace(old, new).split('#ifndef __vita__\n', 1)
+        guarded, after = rest.split('#endif\n', 1)
+        self.assertEqual(guarded, old)
+        for call in ('setGammaRampChannel(', 'commitGammaRamp()'):
+            self.assertIn(call, guarded)
+            self.assertNotIn(call, before + after)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,12 @@ def host_edits():
     return []
 
 
+# The four lines of CActMan::IdleSub that build and commit the gamma ramp, every tick.
+GAMMA_RAMP = ('\t\tg_graphicsCOMChild->setGammaRampChannel(GSF(G_CONTRAST_R), GSF(G_LUMINANCE_R), CHANNEL_R);\n'
+              '\t\tg_graphicsCOMChild->setGammaRampChannel(GSF(G_CONTRAST_G), GSF(G_LUMINANCE_G), CHANNEL_G);\n'
+              '\t\tg_graphicsCOMChild->setGammaRampChannel(GSF(G_CONTRAST_B), GSF(G_LUMINANCE_B), CHANNEL_B);\n'
+              '\t\tg_graphicsCOMChild->commitGammaRamp();\n')
+
 GAME_EDITS = [
     # CActMan::IdleSub waits for the next blank with `while (getVblankCount() == this->m_dwFrameCount_MAYBE) {}`. The
     # getter is in another unit: once ThinLTO inlines it, the count is loaded once, C++ lets the empty loop be assumed
@@ -48,6 +54,15 @@ GAME_EDITS = [
      '\t\tjet2_points_bounds(&outBounds->min.x, &outBounds->max.x, &points[0].x, cnt);\n'
      '\t}\n}', 1,
      'the bounds of a point array in one NEON loop (the same selection per comparison as fmin and fmax)'),
+
+    # The commit ends in D3DDevice_SetGammaRamp, which does nothing in Jet2's host/device.cpp, and no code that runs
+    # reads the ramp again (its only other reader, allocateSomeMember, has no caller, nor has freeSomeMember). The
+    # settings are only read. So the Vita build leaves the four lines out, and the picture is the same.
+    ('JSRF/Event/ActMan.cpp', GAMMA_RAMP,
+     '\t\t// The Vita build builds no gamma ramp: D3DDevice_SetGammaRamp is empty in the host\'s device.cpp and nothing\n'
+     '\t\t// else reads the ramp (jet2/port/game/game_patches.py).\n'
+     '#ifndef __vita__\n' + GAMMA_RAMP + '#endif\n', 1,
+     'no gamma ramp is built for a function that does nothing'),
 ]
 
 

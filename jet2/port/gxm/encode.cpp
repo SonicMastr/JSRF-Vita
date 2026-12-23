@@ -126,7 +126,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     const uint32_t new_pixel_constants = pixel_constants ? 0 : aligned(pixel_size);
     const uint32_t stream_bytes = streamed && d.vertices ? d.vertexCount * d.stride : 0;
     const uint32_t indices_bytes = streamed ? index_count * (index32 ? 4 : 2) : 0;
-    const uint32_t total = new_vertex_constants + new_pixel_constants + aligned(stream_bytes) + aligned(indices_bytes);
+    const uint32_t new_streams = aligned(stream_bytes) + aligned(indices_bytes);
+    const uint32_t total = new_vertex_constants + new_pixel_constants + new_streams;
     uint8_t* block = nullptr;
     if (total != 0) {
         block = allocate(total);
@@ -135,6 +136,12 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
             return false;
         }
         stats_.slot_bytes += total;
+        stats_.vertex_constant_bytes += new_vertex_constants;
+        stats_.vertex_constant_blocks += new_vertex_constants != 0;
+        stats_.pixel_constant_bytes += new_pixel_constants;
+        stats_.pixel_constant_blocks += new_pixel_constants != 0;
+        stats_.stream_bytes += new_streams;
+        stats_.stream_blocks += new_streams != 0;
     }
 
     if (new_vertex_constants) {
