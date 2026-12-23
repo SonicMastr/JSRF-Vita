@@ -606,7 +606,7 @@ def rule_parallel_vertex(source):
         r'\g<indent>float3 litSpecular = specular + (\g<term>);\n'
         r'\g<indent>specular = nl > 0 ? litSpecular : specular;', source)
     # An if around one assignment compiles to predication, where the ternary inside the constructor compiles to a branch
-    # (cc3f9ebc1d5ffdb5, the title's 2D program: 37 cycles per instance as written, 31 parallel).
+    # (cc3f9ebc1d5ffdb5, the title's 2D program: 37 cycles per instance as written, 30 parallel).
     return EDGE_SHIFT.sub(
         r'\g<indent>float shiftX = depthRange.z, shiftY = depthRange.w;\n'
         r'\g<indent>if (v0.x <= 0) shiftX = 0;\n'
