@@ -89,6 +89,7 @@ struct GxmDevice::Impl {
     uint64_t frames = 0, failed_creations = 0;
     Stats logged;          // as of the last stats line
     uint64_t logged_at_ns = 0;
+    uint32_t grid_serials = 0;   // numbers each texture's alpha grid (region.h RegionMemo)
 };
 
 GxmDevice::GxmDevice(std::unique_ptr<RenderPlatform> platform, const GxmOptions& options)
@@ -380,15 +381,12 @@ bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFor
         const auto clamps = [](uint8_t mode) { return mode == gpu::ADDRESS_CLAMP; };
         const uint8_t u = sampler->address[0], v = sampler->address[1];
         if ((!repeats(u) && !clamps(u)) || (!repeats(v) && !clamps(v))) continue;
-        CoordinateBox box = draw.geometry->boxes[attribute_offset(mask, static_cast<uint8_t>(attribute)) /
-                                                 kVertexVectorBytes];
+        const uint32_t slot = attribute_offset(mask, static_cast<uint8_t>(attribute)) / kVertexVectorBytes;
+        const CoordinateBox& box = draw.geometry->boxes[slot];
         if (!box.known || !(scale[0] >= 0) || !(scale[1] >= 0)) continue;
-        box.u0 *= scale[0];
-        box.u1 *= scale[0];
-        box.v0 *= scale[1];
-        box.v1 *= scale[1];
-        bounds.texture[unit] = region_min_alpha(*texture->alpha_grid, texture->desc.width, texture->desc.height, box,
-                                                repeats(u), repeats(v)) /
+        bounds.texture[unit] = remembered_min_alpha(draw.geometry->region_memo[unit], *texture->alpha_grid,
+                                                    texture->desc.width, texture->desc.height, box, slot, scale[0],
+                                                    scale[1], repeats(u), repeats(v)) /
                                255.0f;
         bounded = true;
     }
@@ -445,8 +443,10 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
         !desc.generateMips) {
         auto grid = std::make_unique<AlphaGrid>();
         if (build_alpha_grid(*grid, desc.format, static_cast<const uint8_t*>(initial->data), desc.width, desc.height,
-                             initial->rowPitch))
+                             initial->rowPitch)) {
+            grid->serial = ++i.grid_serials;
             texture->alpha_grid = std::move(grid);
+        }
     }
     std::string error;
     bool allocated = allocate_storage(*texture, error);

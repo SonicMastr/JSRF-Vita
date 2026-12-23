@@ -114,3 +114,31 @@ TEST_CASE("alpha: the units sampled at the interpolated coordinates themselves")
     REQUIRE(formula.known);
     CHECK(formula.plain == 0b0011);
 }
+
+TEST_CASE("region: a remembered answer is reused only while nothing it depends on has changed") {
+    AlphaGrid grid = grid_with_one_hole();
+    grid.serial = 7;
+    const CoordinateBox near_hole = texels(36, 4, 39, 7);
+    RegionMemo memo;
+    const auto ask = [&](uint32_t slot, float scale, bool wrap) {
+        return remembered_min_alpha(memo, grid, 64, 64, near_hole, slot, scale, scale, wrap, wrap);
+    };
+    CHECK(ask(1, 1.0f, false) == 0);
+    grid.smallest[2][10] = 255;          // the same serial: the grid is not looked at again
+    CHECK(ask(1, 1.0f, false) == 0);
+    grid.serial = 8;                     // another texture, or a replaced content
+    CHECK(ask(1, 1.0f, false) == 255);
+    grid.smallest[2][10] = 0;
+    CHECK(ask(1, 1.0f, false) == 255);
+    CHECK(ask(2, 1.0f, false) == 0);     // another box of the geometry
+    grid.smallest[2][10] = 255;
+    CHECK(ask(2, 1.0f, false) == 0);
+    CHECK(ask(2, 1.0f, true) == 255);    // another wrap
+    grid.smallest[2][10] = 0;
+    CHECK(ask(2, 1.0f, true) == 255);
+    CHECK(ask(2, 1.0f + 1.0f / 1024.0f, true) == 0);   // another scale
+    grid.serial = 0;                     // a grid without a number is never remembered
+    CHECK(ask(2, 1.0f, true) == 0);
+    grid.smallest[2][10] = 255;
+    CHECK(ask(2, 1.0f, true) == 255);
+}

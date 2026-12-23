@@ -58,6 +58,7 @@ struct Geometry {
     void* render = nullptr;                 // the render thread's
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
+    jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)
 };
 
 }  // namespace gpu

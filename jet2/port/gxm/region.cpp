@@ -183,12 +183,28 @@ uint8_t region_min_alpha(const AlphaGrid& grid, uint32_t width, uint32_t height,
     const uint32_t columns = cells_of(first(box.u0, width), last(box.u1, width), width, wrap_u);
     const uint32_t rows = cells_of(first(box.v0, height), last(box.v1, height), height, wrap_v);
     uint8_t smallest = 255;
-    for (uint32_t row = 0; row < kCells; ++row) {
+    for (uint32_t row = 0; row < kCells && smallest != 0; ++row) {   // nothing is smaller than 0
         if ((rows >> row & 1) == 0) continue;
         for (uint32_t column = 0; column < kCells; ++column)
             if (columns >> column & 1) smallest = std::min(smallest, grid.smallest[row][column]);
     }
     return smallest;
+}
+
+uint8_t remembered_min_alpha(RegionMemo& memo, const AlphaGrid& grid, uint32_t width, uint32_t height,
+                             const CoordinateBox& box, uint32_t slot, float scale_u, float scale_v, bool wrap_u,
+                             bool wrap_v) {
+    uint32_t bits_u, bits_v;
+    std::memcpy(&bits_u, &scale_u, sizeof bits_u);
+    std::memcpy(&bits_v, &scale_v, sizeof bits_v);
+    const uint8_t wrap = static_cast<uint8_t>((wrap_u ? 1 : 0) | (wrap_v ? 2 : 0));
+    if (grid.serial != 0 && memo.grid == grid.serial && memo.slot == slot && memo.wrap == wrap &&
+        memo.scale_u == bits_u && memo.scale_v == bits_v)
+        return memo.smallest;
+    const CoordinateBox scaled{box.u0 * scale_u, box.v0 * scale_v, box.u1 * scale_u, box.v1 * scale_v, box.known};
+    memo = RegionMemo{grid.serial, bits_u, bits_v, static_cast<uint8_t>(slot), wrap,
+                      region_min_alpha(grid, width, height, scaled, wrap_u, wrap_v)};
+    return memo.smallest;
 }
 
 int coordinate_attribute(std::string_view vertex_hlsl, int set) {

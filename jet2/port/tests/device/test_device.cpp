@@ -531,3 +531,16 @@ TEST_CASE("device: an anisotropic cut-out whose coordinates miss the holes loses
     REQUIRE(draws.size() == 1);
     CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
 }
+
+TEST_CASE("device: a remembered region answer does not outlive the texture it was computed for") {
+    Harness h;
+    CutoutScene s(h);
+    h.device->Submit(s.draw);
+    s.draw.textures[0] = s.make_holed(0, 0);   // a hole inside the coordinates' box
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
+    CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
+}
