@@ -20,6 +20,8 @@
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)
+//                        --env JET2_GPU_LIVE=0..3|rotate logs Razor's GPU live metrics of each scene every 60
+//                        frames (gxm/gpu_live_vita.h); a hud_settings.ini with LIVE = 1 must lie beside the eboot
 //   --shot-frames N,M    write these frames' finished pictures as BMP into --shot-dir (GXM renderer); with
 //                        --env JET2_GXM_DISCARD=check each is also drawn with every alpha test kept (-rules, -keep)
 //                        --env JET2_REFERENCE_BANK=<bank> each is also drawn with that bank's programs (-new,

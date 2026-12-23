@@ -12,6 +12,7 @@
 
 #include "decode.h"
 #include "errors.h"
+#include "gpu_live_vita.h"
 #include "gxm_sink.h"
 #include "programs_vita.h"
 #include "razor_vita.h"
@@ -25,6 +26,12 @@ namespace {
 // The sink and the program cache are on the heap: their tables are about 230 KB, and as locals they ran past the
 // bottom of a 128 KB stack at the first push (first device run of --renderer gxm).
 constexpr SceSize kStackBytes = 256u << 10;
+
+// Once a frame is queued for display: Razor's capture of one frame and its live metrics, when either was asked for.
+void presented(uint32_t frame) {
+    razor_presented(frame);
+    gpu_live_presented(frame);
+}
 
 std::string kernel_error(const char* what, int status) {
     char text[96];
@@ -106,7 +113,7 @@ void RenderThread::run() {
     config.notification_words = args_.context->notification_words();
     config.log = args_.log;
     config.log_context = args_.log_context;
-    config.presented = &razor_presented;
+    config.presented = &presented;
     config.shot_folder = std::getenv("JET2_SHOT_DIR");
     const char* depth_store = std::getenv("JET2_GXM_DEPTH_STORE");
     config.never_store_depth = depth_store != nullptr && std::strcmp(depth_store, "never") == 0;

@@ -7,6 +7,7 @@
 
 #include "context_vita.h"
 #include "errors.h"
+#include "gpu_live_vita.h"
 #include "razor_vita.h"
 #include "host.h"
 #include "render_platform.h"
@@ -23,6 +24,7 @@ public:
     bool create(std::string& err) {
         set_error_log(&log_line, nullptr);
         load_razor_capture();   // before sceGxmInitialize
+        load_gpu_live();        // likewise
         return context_.create(ContextSizes{}, &log_line, nullptr, err);
     }
 
