@@ -49,6 +49,8 @@ bool thread_start(void (*entry)(void*), void* argument, const ThreadSpec& spec, 
 // id 0: the calling thread.
 void thread_set_priority(uint32_t id, int priority);
 void thread_set_cpu_mask(uint32_t id, uint32_t mask);
+// The cores the system says the thread may run on; negative when it does not say.
+int thread_cpu_mask(uint32_t id);
 // Can a thread be bound to this core? (Core 3 needs CapUnlocker.)
 bool cpu_usable(unsigned cpu);
 

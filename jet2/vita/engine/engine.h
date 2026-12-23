@@ -57,4 +57,19 @@ inline float reciprocal_sqrt_estimate(float x) {
 #endif
 }
 
+// CVTSS2SI's rounding for a value already known to fit an int: the current rounding mode (to nearest even unless the
+// control word says otherwise), as lrintf does it. On ARM it is VCVTR, which also rounds in the control word's mode,
+// without the call into the C library (the game calls rint from its innermost loops).
+inline int32_t round_to_int32_in_range(float x) {
+#if defined(__arm__)
+    float bits;
+    __asm__("vcvtr.s32.f32 %0, %1" : "=t"(bits) : "t"(x));
+    int32_t result;
+    memcpy(&result, &bits, sizeof result);
+    return result;
+#else
+    return (int32_t)lrintf(x);
+#endif
+}
+
 }  // namespace engine

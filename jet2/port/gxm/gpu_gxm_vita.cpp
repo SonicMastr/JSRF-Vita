@@ -13,7 +13,7 @@ namespace {
 // The bank (tools/jet2shaders/build_bank.py) is built on the user's machine from the game's shaders and is not part
 // of the VPK.
 constexpr const char* kBankPath = "ux0:data/jsrf/bank.jet2gxm";
-// Relative to the userdata folder, which is the current folder (platform_main.cpp).
+// Where the sources the bank has not are written (platform_main.cpp names it in the userdata folder).
 constexpr const char* kMissPath = "shader_misses.txt";
 
 void log_line(const char* line) { HostLog("%s", line); }
@@ -30,7 +30,8 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
     jet2::gxm::GxmOptions options;
     const char* bank = std::getenv("JET2_BANK");
     options.bank_path = bank ? bank : jet2::gxm::kBankPath;
-    options.miss_path = jet2::gxm::kMissPath;
+    const char* misses = std::getenv("JET2_MISS_FILE");
+    options.miss_path = misses ? misses : jet2::gxm::kMissPath;
     options.log = jet2::gxm::log_line;
     return jet2::gxm::make_gxm_device(std::move(platform), options, width, height).release();
 }

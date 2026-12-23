@@ -1,0 +1,155 @@
+// Change detection: resource generations, the geometry hash and the verification schedule.
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
+
+#include <cstring>
+#include <vector>
+
+#include "fast_hash.h"
+#include "generations.h"
+#include "verify.h"
+
+using namespace jet2::device;
+
+TEST_CASE("a write changes the generation of the resource written and of no other") {
+    Generations generations;
+    const uintptr_t a = 0x82000000, b = 0x82010000;
+    const uint32_t a0 = generations.of(a), b0 = generations.of(b);
+    CHECK(a0 != 0);
+    CHECK(b0 != 0);
+    generations.written(a);
+    CHECK(generations.of(a) != a0);
+    CHECK(generations.of(b) == b0);
+}
+
+TEST_CASE("every write is a new generation, and a loaded mission is one for every resource") {
+    Generations generations;
+    const uintptr_t a = 0x82000000, b = 0x93456780;
+    uint32_t last = generations.of(a);
+    for (int i = 0; i < 100; i++) {
+        generations.written(a);
+        CHECK(generations.of(a) != last);
+        last = generations.of(a);
+    }
+    const uint32_t b0 = generations.of(b), epoch = generations.epoch();
+    generations.everything_written();
+    CHECK(generations.of(a) != last);
+    CHECK(generations.of(b) != b0);
+    CHECK(generations.epoch() != epoch);
+}
+
+TEST_CASE("a change of any one bit changes the hash, at every length") {
+    // Lengths cover whole 16-byte blocks, leftover words and leftover bytes.
+    for (size_t length = 1; length <= 80; length++) {
+        std::vector<uint8_t> data(length);
+        for (size_t i = 0; i < length; i++) data[i] = uint8_t(i * 37 + 11);
+        const uint64_t before = hash_bytes(data.data(), length);
+        for (size_t i = 0; i < length; i++)
+            for (int bit = 0; bit < 8; bit++) {
+                data[i] ^= uint8_t(1 << bit);
+                REQUIRE_MESSAGE(hash_bytes(data.data(), length) != before, "length ", length, " byte ", i);
+                data[i] ^= uint8_t(1 << bit);
+            }
+        CHECK(hash_bytes(data.data(), length) == before);
+    }
+}
+
+TEST_CASE("the hash does not depend on the alignment of the data and tells lengths apart") {
+    std::vector<uint8_t> buffer(200, 0);
+    for (size_t i = 0; i < 100; i++) buffer[i] = uint8_t(i);
+    std::vector<uint8_t> moved(201, 0);
+    memcpy(moved.data() + 1, buffer.data(), 100);
+    CHECK(hash_bytes(buffer.data(), 100) == hash_bytes(moved.data() + 1, 100));
+    CHECK(hash_bytes(buffer.data(), 100) != hash_bytes(buffer.data(), 101));
+    const std::vector<uint8_t> zeros(64, 0);
+    CHECK(hash_bytes(zeros.data(), 32) != hash_bytes(zeros.data(), 48));
+}
+
+TEST_CASE("the sample sees the first and last words and the words a third and two thirds in") {
+    std::vector<uint32_t> words(300, 7);
+    const size_t bytes = words.size() * 4;
+    const uint64_t before = sample_bytes(words.data(), bytes);
+    for (size_t at : {size_t(0), words.size() - 1, words.size() / 3, words.size() * 2 / 3}) {
+        words[at] ^= 1;
+        CHECK(sample_bytes(words.data(), bytes) != before);
+        words[at] ^= 1;
+    }
+    uint8_t small[3] = {1, 2, 3};
+    const uint64_t short_before = sample_bytes(small, 3);
+    small[2] = 9;
+    CHECK(sample_bytes(small, 3) != short_before);
+}
+
+TEST_CASE("a resource used every frame is verified again within the interval, never later") {
+    const unsigned interval = 8;
+    Schedule schedule(interval);
+    std::vector<Verify> entries(20);
+    for (Verify & entry : entries) schedule.start(entry);
+    std::vector<unsigned> since(entries.size(), 0), longest(entries.size(), 0), per_frame(100, 0);
+    for (unsigned frame = 0; frame < 100; frame++) {
+        schedule.next_frame();
+        for (size_t i = 0; i < entries.size(); i++) {
+            since[i]++;
+            if (schedule.due(entries[i])) {
+                longest[i] = since[i] > longest[i] ? since[i] : longest[i];
+                since[i] = 0;
+                per_frame[frame]++;
+            }
+        }
+    }
+    for (size_t i = 0; i < entries.size(); i++) {
+        CHECK(longest[i] <= interval);
+        CHECK(since[i] <= interval);
+    }
+    // The entries are spread over the interval: no frame verifies them all.
+    for (unsigned frame = 16; frame < 100; frame++) CHECK(per_frame[frame] <= 3);
+}
+
+TEST_CASE("a resource not used for a while is verified at its next use") {
+    Schedule schedule(32);
+    Verify entry;
+    schedule.start(entry);
+    for (int i = 0; i < 500; i++) schedule.next_frame();
+    CHECK(schedule.due(entry));
+    CHECK_FALSE(schedule.due(entry));
+}
+
+TEST_CASE("the schedule counts frames, never 0") {
+    Schedule schedule(32);
+    const uint32_t first = schedule.frame();
+    CHECK(first != 0);
+    schedule.next_frame();
+    CHECK(schedule.frame() == first + 1);
+}
+
+TEST_CASE("verify all verifies at every use, verify off never") {
+    Schedule all(1), off(0);
+    Verify a, b;
+    all.start(a);
+    off.start(b);
+    CHECK(all.due(a));
+    CHECK(all.due(a));
+    for (int i = 0; i < 100; i++) off.next_frame();
+    CHECK_FALSE(off.due(b));
+}
+
+TEST_CASE("a demoted address stays demoted until cleared") {
+    Demoted demoted;
+    CHECK_FALSE(demoted.contains(0x82000000));
+    CHECK(demoted.insert(0x82000000));
+    CHECK(demoted.insert(0x82000000));
+    CHECK(demoted.contains(0x82000000));
+    CHECK_FALSE(demoted.contains(0x82000010));
+    CHECK(demoted.size() == 1);
+    demoted.clear();
+    CHECK_FALSE(demoted.contains(0x82000000));
+}
+
+TEST_CASE("a full demotion set refuses more and keeps what it has") {
+    Demoted demoted;
+    size_t taken = 0;
+    for (uintptr_t i = 1; i <= Demoted::SLOTS; i++) taken += demoted.insert(i * 4096) ? 1 : 0;
+    CHECK(taken < Demoted::SLOTS);
+    CHECK(taken == demoted.size());
+    CHECK(demoted.contains(4096));
+}

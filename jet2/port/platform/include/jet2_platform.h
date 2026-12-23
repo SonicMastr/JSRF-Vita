@@ -17,7 +17,7 @@ struct Config {
     std::string base = "ux0:data/jsrf";
     std::string data;      // --data; empty: base/game
     std::string userdata;  // --userdata (saves); empty: base/save
-    std::string cache;     // --cache; empty: userdata/cache, or base/cache
+    std::string cache;     // --cache; empty: base/cache
     std::string log;       // --log; empty: base/jet2.log
     std::vector<std::pair<std::string, std::string>> environment;  // --env NAME=VALUE
     std::vector<std::pair<std::string, std::string>> other;        // options that are not the platform's
@@ -87,6 +87,8 @@ bool cpu3_usable();
 
 // Threads are recognised by their start routine; this adds one.
 void register_thread_routine(const void* routine, Role role);
+// The role a routine is registered for (Role::Unknown: none), for a caller that starts it through a routine of its own.
+Role role_of_routine(const void* routine);
 // Registers the game's and Jet2's thread routines, found through weak references (src/game_threads.cpp).
 void register_game_threads();
 // The role of the next thread the calling thread creates (for routines that cannot be named).

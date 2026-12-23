@@ -2,6 +2,10 @@
 // colour, with the alpha test as GREATEREQUAL (a reference of 0 passes everything). The device binds a white 2D texture
 // to unit 0 when stage 0 has none or a cube map.
 //
+// build_bank.py compiles it twice: the draws of a miss use the alpha test; the renderer's own clear and blit quads use
+// the NO_DISCARD one, because a program that can discard takes the punch-through pass, and one with its fragment side
+// disabled while bound loses every fragment on the device.
+//
 // Uniform buffer 0 is the host's pixel constant block; only the alpha reference at byte 320 is read.
 
 uniform float4 skipped[20] : BUFFER[0];
@@ -10,7 +14,9 @@ uniform sampler2D stage0 : TEXUNIT0;
 
 float4 main(float4 colour : COLOR0, float4 coordinates : TEXCOORD0) : COLOR0 {
     float4 result = tex2D(stage0, coordinates.xy) * colour;
+#if !NO_DISCARD
     if (round(saturate(result.a) * 255.0) < alpha_test.x)
         discard;
+#endif
     return result;
 }

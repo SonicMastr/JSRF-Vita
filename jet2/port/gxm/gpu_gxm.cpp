@@ -129,6 +129,8 @@ bool GxmDevice::load_bank() {
     if (i.options.miss_path.empty()) i.miss_writer = std::make_unique<NoMissWriter>();
     else i.miss_writer = std::make_unique<FileMissWriter>(i.options.miss_path);
     i.lookups = std::make_unique<LookupLog>(i.miss_writer.get());
+    log("gxm: shader bank " + i.options.bank_path + ": " + std::to_string(i.bank.size()) + " programs; misses go to " +
+        (i.options.miss_path.empty() ? std::string("nowhere") : i.options.miss_path));
     return true;
 }
 

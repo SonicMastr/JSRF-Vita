@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Builds and runs the PC tests of the Jet2 device-layer cost code (jet2/port/device: change tracking, verification,
+# hashing, counters, options), then checks that its patch list matches the Jet2 clone. Run in WSL:
+#   bash jet2/port/tests/device_cost/run.sh
+#
+# JET2 names the user's Jet2 clone (read only). Without it the patch check is skipped with a message.
+set -eu
+
+tests_dir="$(cd "$(dirname "$0")" && pwd)"
+port_dir="$(cd "$tests_dir/../.." && pwd)"
+device="$port_dir/device"
+doctest="$(cd "$port_dir/../../external/doctest/doctest" && pwd)"
+JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
+# A fixed folder, so nothing ever needs deleting by a variable path.
+out=/tmp/jet2-device-cost-tests
+mkdir -p "$out"
+
+# The portable sources; hooks.cpp is the glue to Jet2 and the Vita and is compiled only by the port build.
+pure=()
+for source in "$device"/*.cpp; do
+    case "$source" in
+        */hooks.cpp) ;;
+        *) pure+=("$source") ;;
+    esac
+done
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" -I "$doctest" "$tests_dir"/test_*.cpp "${pure[@]}" \
+    -o "$out/tests" -pthread
+"$out/tests"
+
+if [ -f "$JET2/host/device.cpp" ]; then
+    python3 "$device/check_patches.py" --jet2 "$JET2"
+else
+    echo "SKIP: $JET2/host/device.cpp not found; the patch list is not checked"
+fi

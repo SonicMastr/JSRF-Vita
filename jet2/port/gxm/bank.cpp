@@ -145,8 +145,9 @@ bool Bank::open(const void* data, size_t size) {
     for (uint64_t number = 0; number < kVertexFallbacks; ++number)
         if (find(number, ShaderStage::kVertex, ShaderVariant::kFallback, fallback_vertex_mask(number)) < 0)
             return fail("a vertex fallback is missing");
-    if (find(kFallbackPixel, ShaderStage::kPixel, ShaderVariant::kFallback, 0) < 0)
-        return fail("the pixel fallback is missing");
+    if (find(kFallbackPixel, ShaderStage::kPixel, ShaderVariant::kFallback, 0) < 0 ||
+        find(kFallbackQuadPixel, ShaderStage::kPixel, ShaderVariant::kFallback, 0) < 0)
+        return fail("a pixel fallback is missing");
     error_ = "";
     return true;
 }

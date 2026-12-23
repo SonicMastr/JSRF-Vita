@@ -19,6 +19,9 @@ Not Jet2's: the fixes for the single x86 instructions inside C++ functions, and 
 engine, which Jet2 replaces with SSE intrinsics (x64/MUSASHI) that need sse2neon. sse2neon is not on this machine,
 so the NEON versions of jet2/vita/engine are used, through jet2/vita/patch_source.py's tables.
 """
+import runpy
+
+import config
 
 # (file, text of Jet2's entry, why it is not for this target)
 LP64_ONLY = [
@@ -72,6 +75,20 @@ PORT_EDITS = [
 ]
 
 # Edits of host files, made on a copy in the output folder: (file of host/, text, replacement, occurrences, why)
+
+def patch_lists():
+    """The changes that other parts of the port keep in their own modules (config.PATCH_LISTS): each module gives
+    host_edits(), entries like HOST_EDITS', and may give GAME_EDITS, entries like PORT_EDITS'. They are applied after
+    this file's, in the lists' order; every entry's text must be found exactly as often as it says
+    (patch_source.replace), so a change of Jet2's or of an earlier list that moves an anchor stops the build."""
+    host, game = [], []
+    for path in config.PATCH_LISTS:
+        module = runpy.run_path(str(path))
+        host += module['host_edits']()
+        game += module.get('GAME_EDITS', [])
+    return host, game
+
+
 HOST_EDITS = [
     ('log.cpp', 'static void Crash(int signal, siginfo_t * info, void * context) {',
      '#ifndef __vita__   // the Vita has no signals: a fault ends in a system core dump\n'
@@ -87,15 +104,20 @@ HOST_EDITS = [
     # --- what the program says (host/platform_main.cpp): the console, and platform.log while Jet2's log is not open ---
     ('log.cpp', 'static void Print(const char * format, va_list args) {\n',
      '#ifdef __vita__\n'
-     'void jet2_host_line(const char * line, bool logged);   // jet2/port/host/platform_main.cpp\n'
+     'void jet2_host_line(const char * line, FILE * file);   // jet2/port/host/platform_main.cpp\n'
      'void jet2_host_fatal(const char * format, va_list args);\n'
      '#endif\n'
      'static void Print(const char * format, va_list args) {\n', 1, "where the Vita's lines go"),
-    ('log.cpp', '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n',
+    ('log.cpp', '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n\t\tfflush(file);\n\t}\n',
      '#ifdef __vita__\n'
-     '\tjet2_host_line(line, file != nullptr);\n'
-     '#endif\n'
-     '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n', 1, 'every line, also to the debug console'),
+     '\tjet2_host_line(line, file);   // the port writes it, off this thread\n'
+     '#else\n'
+     '\tif (file) {\n\t\tfprintf(file, "%s\\n", line);\n\t\tfflush(file);\n\t}\n'
+     '#endif\n', 1, 'no write and flush a line on the calling thread'),
+    ('log.cpp', '\tprintf("%s\\n", line);\n\tfflush(stdout);\n',
+     '#ifndef __vita__   // newlib\'s stdout goes nowhere\n'
+     '\tprintf("%s\\n", line);\n\tfflush(stdout);\n'
+     '#endif\n', 1, 'no console there'),
     ('log.cpp', '\tPrint(format, args);\n\tva_end(args);\n\tExitProcess(1);\n',
      '\tPrint(format, args);\n\tva_end(args);\n'
      '#ifdef __vita__\n'
@@ -135,28 +157,89 @@ HOST_EDITS = [
      '#elif defined(__vita__)\n'
      '\tconst SDL_WindowFlags api = 0;   // no Vulkan here (SDL makes no window that asks for it): GXM draws by itself\n'
      '#else\n\tconst SDL_WindowFlags api = SDL_WINDOW_VULKAN;\n#endif\n', 1, 'a plain window: the renderer is GXM'),
+    # --- start-up: ~2000 disc files were listed (40 s on a memory card) to place mods when there are none ---
+    ('files.cpp', '\t\tListFiles(DataFolder() + L"Media\\\\", L"media\\\\", disc);\n',
+     '#ifdef __vita__\n'
+     '\t\tif (GetFileAttributesW(ModsFolder().substr(0, ModsFolder().size() - 1).c_str()) != INVALID_FILE_ATTRIBUTES)\n'
+     '#endif\n'
+     '\t\tListFiles(DataFolder() + L"Media\\\\", L"media\\\\", disc);\n', 1, 'no mods, no listing of the disc'),
+    # --- the cache is on the card whatever the save folder is (it was probed on the PC, 130 ms a file) ---
+    ('files.cpp', '\t\tstd::wstring base = getenv("JSRF_SAVE") ? SaveFolder() + L"cache" : ExecutableFolder() + L"cache";\n',
+     '#ifdef __vita__\n'
+     '\t\tstd::wstring base = getenv("JSRF_CACHE") ? Widen(getenv("JSRF_CACHE")) : ExecutableFolder() + L"cache";\n'
+     '#else\n'
+     '\t\tstd::wstring base = getenv("JSRF_SAVE") ? SaveFolder() + L"cache" : ExecutableFolder() + L"cache";\n'
+     '#endif\n', 1, "the cache folder is the port's (JSRF_CACHE)"),
+    # --- threads Jet2 wraps or keeps private, for the placement table ---
+    ('threads.cpp', '#include <windows.h>\n',
+     '#include <windows.h>\n'
+     '#ifdef __vita__\n'
+     '#include <jet2_platform.h>\n'
+     '#endif\n', 1, 'thread placement'),
+    ('threads.cpp', '\tStart start = { routine, parameter, CreateEventA(nullptr, TRUE, FALSE, nullptr) };\n',
+     '#ifdef __vita__\n'
+     '\t// the thread starts in Trampoline: it is given the place of the routine it wraps\n'
+     '\tjet2::set_next_thread_role(jet2::role_of_routine(reinterpret_cast<const void *>(routine)));\n'
+     '#endif\n'
+     '\tStart start = { routine, parameter, CreateEventA(nullptr, TRUE, FALSE, nullptr) };\n', 1, 'thread placement'),
+    ('sound.cpp', '#include "host.h"\n',
+     '#include "host.h"\n'
+     '#ifdef __vita__\n'
+     '#include <jet2_platform.h>\n'
+     '#endif\n', 1, 'thread placement'),
+    # --- placement of the threads whose routines are static: named when they are made ---
+    ('device.cpp', '\t_beginthreadex(nullptr, 0, VBlankThread, nullptr, 0, nullptr);\n',
+     '#ifdef __vita__\n'
+     '\tjet2::set_next_thread_role(jet2::Role::VBlank);\n'
+     '#endif\n'
+     '\t_beginthreadex(nullptr, 0, VBlankThread, nullptr, 0, nullptr);\n', 1, 'the VBlank thread runs on the fourth core'),
+    ('device.cpp', '\t_beginthreadex(nullptr, 0, Watchdog, nullptr, 0, nullptr);\n',
+     '#ifdef __vita__\n'
+     '\tjet2::set_next_thread_role(jet2::Role::Watchdog);\n'
+     '#endif\n'
+     '\t_beginthreadex(nullptr, 0, Watchdog, nullptr, 0, nullptr);\n', 1, "the watchdog runs where the platform's table puts it"),
+    ('device.cpp', '\t\t\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, CompileThread, nullptr, 0, nullptr);\n',
+     '#ifdef __vita__\n'
+     '\t\t\tjet2::set_next_thread_role(jet2::Role::Worker);\n'
+     '#endif\n'
+     '\t\t\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, CompileThread, nullptr, 0, nullptr);\n', 1, "off the game thread's core"),
+    ('sound.cpp', '\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, MixerThread, nullptr, 0, nullptr);\n',
+     '#ifdef __vita__\n'
+     '\tjet2::set_next_thread_role(jet2::Role::Mixer);\n'
+     '#endif\n'
+     '\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, MixerThread, nullptr, 0, nullptr);\n', 1, 'the mixer runs on the fourth core'),
+    ('sound.cpp', '\t\tCloseHandle((HANDLE)_beginthreadex(nullptr, 0, DeviceThread, nullptr, 0, nullptr));\n',
+     '#ifdef __vita__\n'
+     '\t\tjet2::set_next_thread_role(jet2::Role::Worker);\n'
+     '#endif\n'
+     '\t\tCloseHandle((HANDLE)_beginthreadex(nullptr, 0, DeviceThread, nullptr, 0, nullptr));\n', 1, "off the game thread's core"),
+    # SDL's message box on the Vita takes over the display through libgxm (SDL_vitamessagebox.c), which the renderer owns;
+    # the reason is in platform.log and on the debug console already (jet2_host_fatal).
+    ('sdlwindow.cpp', '\tif (!HostBackground()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Jet2", text, g_window);\n',
+     '#ifdef __vita__\n'
+     '\t(void)text;\n'
+     '#else\n'
+     '\tif (!HostBackground()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Jet2", text, g_window);\n'
+     '#endif\n', 1, 'no SDL message box over libgxm'),
+    # the GXM renderer's line of counters; it limits itself to one a second and does nothing for the null renderer
+    ('device.cpp', '\tg_gpu->Present();\n',
+     '\tg_gpu->Present();\n'
+     '#ifdef __vita__\n'
+     '\tjet2_gxm_log_stats();\n'
+     '#endif\n', 1, "the renderer's counters"),
+    # --- the renderer is chosen at run time (host/renderer.cpp) ---
     # --- the renderer ---
     ('device.cpp', '#include "gpu.h"\n',
      '#include "gpu.h"\n'
      '#include <unistd.h>\n'
      '#include <jet2_platform.h>\n'
-     'namespace gpu { Device * CreateGxm(SDL_Window *, UINT, UINT); }   // jet2/port/gxm\n'
+     'extern "C" void jet2_gxm_log_stats(void);   // gxm/gpu_gxm.cpp\n'
+     'gpu::Device * jet2_create_renderer(SDL_Window *, UINT, UINT);      // jet2/port/host/renderer.cpp\n'
      'extern "C" void jet2_wait_vblank(void);                           // jet2/port/gxm/display.h\n',
      1, "the port's renderer factory and vertical-blank wait"),
     ('device.cpp', '\n#else\n\tg_gpu = gpu::CreateVulkan(g_window, OutputWidth(), OutputHeight());\n',
-     '\n#else\n\tg_gpu = gpu::CreateGxm(g_window, OutputWidth(), OutputHeight());\n', 1,
+     '\n#else\n\tg_gpu = jet2_create_renderer(g_window, OutputWidth(), OutputHeight());\n', 1,
      "the Vita's renderer stands where the Vulkan one is made"),
-    # --- placement: these two are static, so the platform layer cannot name them (jet2/port/platform) ---
-    ('device.cpp', 'static unsigned __stdcall VBlankThread(void *) {\n',
-     'static unsigned __stdcall VBlankThread(void *) {\n'
-     '#ifdef __vita__\n'
-     '\tjet2::place_current_thread(jet2::Role::VBlank);\n'
-     '#endif\n', 1, 'the VBlank thread runs on the fourth core'),
-    ('device.cpp', 'static unsigned __stdcall Watchdog(void *) {\n',
-     'static unsigned __stdcall Watchdog(void *) {\n'
-     '#ifdef __vita__\n'
-     '\tjet2::place_current_thread(jet2::Role::Watchdog);\n'
-     '#endif\n', 1, "the watchdog runs where the platform's table puts it"),
     # --- threads that spin ---
     ('device.cpp', 'static void WaitUntil(double time) {\n',
      'static void WaitUntil(double time) {\n'
@@ -197,3 +280,8 @@ HOST_EDITS = [
      '#endif\n'
      '//', 1, "the table of the game heap's blocks for overrun checks is 4 MB of BSS"),
 ]
+
+BUILD_HOST_EDITS = list(HOST_EDITS)   # this file's own, for a list's check of its anchors against the others
+_host, _game = patch_lists()
+HOST_EDITS += _host
+PORT_EDITS += _game

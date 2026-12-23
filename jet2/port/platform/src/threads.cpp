@@ -97,8 +97,9 @@ HANDLE create(Role role, SIZE_T stack, LPTHREAD_START_ROUTINE routine, void* par
         live_threads().push_back(thread);
         if (--thread->suspend_count == 0) os::signal_post(thread->park);
     }
-    log_line("thread %u: %s, routine %p, cpu mask 0x%x, priority %d, stack %u%s", (unsigned)os_id, placement.name,
-             (const void*)routine, placement.cpu_mask, spec.priority,
+    log_line("thread %u: %s, routine %p, cpu mask 0x%x (the system says 0x%x), priority %d, stack %u%s",
+             (unsigned)os_id, placement.name, (const void*)routine, placement.cpu_mask,
+             (unsigned)os::thread_cpu_mask(os_id), spec.priority,
              (unsigned)std::max<size_t>(stack, placement.stack_bytes), (flags & CREATE_SUSPENDED) ? ", suspended" : "");
     if (id) *id = os_id;
     return open_handle(thread);
@@ -120,6 +121,8 @@ void place(ThreadObject& thread, Role role) {
     thread.os_priority = vita_priority(placement, thread.win_priority);
     os::thread_set_cpu_mask(thread.os_id, placement.cpu_mask);
     os::thread_set_priority(thread.os_id, thread.os_priority);
+    log_line("thread %u is now %s, cpu mask 0x%x (the system says 0x%x), priority %d", (unsigned)thread.os_id,
+             placement.name, placement.cpu_mask, (unsigned)os::thread_cpu_mask(thread.os_id), thread.os_priority);
 }
 
 }  // namespace
@@ -148,6 +151,12 @@ void place_current_thread(Role role) {
     SyncGuard guard;
     self.win_priority = THREAD_PRIORITY_NORMAL;
     place(self, role);
+}
+
+Role role_of_routine(const void* routine) {
+    SyncGuard guard;
+    const auto found = routines().find(routine);
+    return found == routines().end() ? Role::Unknown : found->second;
 }
 
 Role role_of(HANDLE handle) {

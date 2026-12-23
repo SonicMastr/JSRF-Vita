@@ -1,7 +1,6 @@
 // The render thread's own draws: clear quads and textured blits (copies and the final picture). They use the bank's
 // fallback programs (tools/jet2shaders/fallback/*.cg): the vertex program for screen coordinates and the fragment
-// program that multiplies texture 0 by the vertex colour. The bank has no programs without `discard`, which would be
-// better for these (see the report, "Needed from records/Sink").
+// program that multiplies texture 0 by the vertex colour, in its variant without `discard` (kFallbackQuadPixel).
 #pragma once
 
 #include <cstdint>

@@ -69,7 +69,7 @@ TEST_CASE("the first draw of a frame: background depth clear, a colour clear qua
                 // the colour clear: the fallback programs on an oversized quad, depth and stencil untouched
                 "clip none", "depth_func 7", "depth_write 0", "stencil func=7 ops=0,0,0 masks=0,0", "stencil_ref 0",
                 "cull 0", "polygon 0", "depth_bias 0 0", "viewport 320 320 240 -240 0 1", "vprog v1/32/u16",
-                "fprog f8", "stream 0 sink", "vubo 0 sink", "fubo 0 sink",
+                "fprog f9", "stream 0 sink", "vubo 0 sink", "fubo 0 sink",
                 "tex 0 t1 filter=0/0/0 addr=2,2 bias=31 mips=1", "draw prim=0c000000 u16 sink n=4",
                 // the draw: only what differs from the clear
                 "depth_func 6", "depth_write 1", "cull 2", "vprog v100/32/u16", "fprog f101",
@@ -156,7 +156,7 @@ TEST_CASE("a clear of the open target is a quad inside the scene; a clear of ano
     CHECK(scene_lines().empty());
     CHECK(fake_gxm::lines("depth_func") == Lines{"depth_func 7"});
     CHECK(fake_gxm::lines("depth_write") == Lines{});   // already writing
-    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f8:m15"});   // colour is kept: blend ZERO/ONE
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f9:m15"});   // colour is kept: blend ZERO/ONE
     CHECK(fake_gxm::lines("draw").size() == 1);
 }
 

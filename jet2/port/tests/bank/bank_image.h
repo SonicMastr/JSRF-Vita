@@ -48,6 +48,10 @@ inline std::vector<Program> fallbacks() {
     pixel.flags = 1;
     pixel.tag = 8;
     programs.push_back(pixel);
+    pixel.hash = 9;   // the quads' one, without discard
+    pixel.flags = 0;
+    pixel.tag = 9;
+    programs.push_back(pixel);
     return programs;
 }
 
