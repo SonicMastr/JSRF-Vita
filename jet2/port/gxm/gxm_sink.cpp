@@ -83,6 +83,7 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
       quads_(config.context, services.bank, services.programs, memory_, state_, bindings_),
       presenter_(config.display) {
     times_ = services.times;
+    scenes_.never_store(config.never_store_depth);
 }
 
 bool GxmSink::init(std::string& err) {

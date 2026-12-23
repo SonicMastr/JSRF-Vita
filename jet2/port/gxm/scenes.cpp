@@ -20,8 +20,8 @@ SceneStart Scenes::begin(SurfaceState* colour, SurfaceState* depth) {
 
     const bool both = depth->pending_depth && depth->pending_stencil;
     start.load = depth->stored && !both;
-    start.store = true;
-    depth->stored = true;
+    start.store = !never_store_;
+    depth->stored = true;   // also under never_store: the loads stay, so only the stores leave the measurement
     if (start.load) {
         // The other plane is kept, so the cleared one is drawn over the loaded values.
         start.depth_quad = depth->pending_depth;

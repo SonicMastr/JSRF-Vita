@@ -107,6 +107,10 @@ void RenderThread::run() {
     config.log_context = args_.log_context;
     config.presented = &razor_presented;
     config.shot_folder = std::getenv("JET2_SHOT_DIR");
+    const char* depth_store = std::getenv("JET2_GXM_DEPTH_STORE");
+    config.never_store_depth = depth_store != nullptr && std::strcmp(depth_store, "never") == 0;
+    if (config.never_store_depth && args_.log != nullptr)
+        args_.log(args_.log_context, "gxm: depth buffers are never stored (JET2_GXM_DEPTH_STORE=never, a measurement)");
     // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
     SemaWake vertex_wake, fragment_wake;
     std::string wake_error;
