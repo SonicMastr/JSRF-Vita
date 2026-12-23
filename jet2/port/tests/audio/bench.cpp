@@ -1,5 +1,6 @@
 // The time one frame of the effects program takes: Jet2's interpreter against the engine, without and with its native
-// loops, on the same synthetic input. JSRF_DISC names the user's disc; argument 1 the frames (default 3000).
+// loops, on the same synthetic input. JSRF_DISC names the user's disc; argument 1 the frames (default 3000); argument
+// 2 "interpreter", "plain" or "engine" to run only that one (for a profiler).
 #include <stdarg.h>
 
 #include <chrono>
@@ -74,9 +75,10 @@ int main(int argc, char ** argv) {
 	CopyProcessor(reference, plain);
 	plain.useKernels = false;
 
-	for (int round = 0; round < 3; round++) {
-		Time("Jet2 interpreter", reference, reference.x, inputs, frames);
-		Time("engine, no native loops", plain, plain.x, inputs, frames);
-		Time("engine", engine, engine.x, inputs, frames);
+	const std::string only = argc > 2 ? argv[2] : "";
+	for (int round = 0; round < (only.empty() ? 3 : 1); round++) {
+		if (only.empty() || only == "interpreter") Time("Jet2 interpreter", reference, reference.x, inputs, frames);
+		if (only.empty() || only == "plain") Time("engine, no native loops", plain, plain.x, inputs, frames);
+		if (only.empty() || only == "engine") Time("engine", engine, engine.x, inputs, frames);
 	}
 }
