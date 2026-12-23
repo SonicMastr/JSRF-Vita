@@ -188,8 +188,8 @@ struct Rig {
         config.render_targets = &render_targets;
         for (int i = 0; i < 3; ++i) {
             display_surfaces[i].words[0] = 100 + i;
-            fake_gxm::name_region(display_pixels[i], sizeof display_pixels[i], "display" + std::to_string(i));
-            config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i]};
+            fake_gxm::name_region(display_pixels[i].data(), display_pixels[i].size(), "display" + std::to_string(i));
+            config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i].data()};
         }
         config.notification_words = words;
         config.log = [](void* lines, const char* line) {
@@ -366,7 +366,9 @@ struct Rig {
     volatile uint32_t words[GxmSink::kNotificationWords] = {};
     RenderTargets render_targets{};
     ColourSurface display_surfaces[3]{};
-    uint8_t display_pixels[3][64] = {};
+    // Whole 960x544 buffers: the sink reads a picture it has drawn straight into one.
+    std::vector<uint8_t> display_pixels[3] = {std::vector<uint8_t>(960 * 544 * 4), std::vector<uint8_t>(960 * 544 * 4),
+                                              std::vector<uint8_t>(960 * 544 * 4)};
     std::unique_ptr<GxmSink> sink;
     CvWakeSignal consumer_wake, producer_wake, gpu_wake;
     Ring ring;

@@ -42,6 +42,16 @@ bool init_target_texture(SceGxmTexture& out, const ColourLayout& layout, const u
     return true;
 }
 
+bool init_display_texture(SceGxmTexture& out, const uint8_t* pixels, uint32_t width, uint32_t height,
+                          std::string& err) {
+    const int status = sceGxmTextureInitLinear(&out, pixels, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, width, height, 1);
+    if (status < 0) {
+        err = code_text("sceGxmTextureInitLinear (display)", status);
+        return false;
+    }
+    return true;
+}
+
 bool init_depth_surface(SceGxmDepthStencilSurface& out, const DepthLayout& layout, uint8_t* memory, std::string& err) {
     const int status = sceGxmDepthStencilSurfaceInit(&out, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8,
                                                      SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, layout.stride_samples,

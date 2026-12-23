@@ -42,6 +42,7 @@ public:
 
     // The buffer the next frame is drawn into.
     const DisplayBuffer& drawing() const { return buffers_[back_]; }
+    uint32_t drawing_index() const { return back_; }   // which of the three that is
     void mark_drawn() { drawn_ = true; }
     void set_vsync(bool on) { vsync_ = on; }
     // Queues the drawn buffer to be shown; blocks while the queue is full, which paces the render thread to the

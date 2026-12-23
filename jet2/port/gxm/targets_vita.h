@@ -15,6 +15,9 @@ bool init_colour_surface(SceGxmColorSurface& out, const ColourLayout& layout, ui
 // The colour target as a texture: linear, no mips. A linear non-power-of-two texture is to be sampled with clamp
 // addressing (assumed; the sampler is the draw's).
 bool init_target_texture(SceGxmTexture& out, const ColourLayout& layout, const uint8_t* memory, std::string& err);
+// A display buffer as a texture: linear A8B8G8R8 (context_vita.cpp create_display_buffers), whose implicit stride is
+// the width rounded up to 8, which 960 is.
+bool init_display_texture(SceGxmTexture& out, const uint8_t* pixels, uint32_t width, uint32_t height, std::string& err);
 // DF32_S8, background depth 0 (the game's depth is reversed: 0 is the far plane), background stencil 0, nothing loaded
 // or stored. The device enables load or store per scene with set_depth_persistence.
 bool init_depth_surface(SceGxmDepthStencilSurface& out, const DepthLayout& layout, uint8_t* memory, std::string& err);

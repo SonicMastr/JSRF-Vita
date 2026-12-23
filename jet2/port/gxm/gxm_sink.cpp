@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "objects.h"
 #include "targets.h"
@@ -13,6 +14,13 @@ namespace {
 
 constexpr uint32_t kUniformAlignment = 16;
 constexpr uint32_t kWhite2d = 1, kWhiteCube = 2;   // identities of the sink's own textures
+constexpr uint32_t kDisplayIdentity = 4;           // 4 to 6: the display buffers as textures
+
+// Whether a picture shown at width x height is the display buffer pixel for pixel.
+bool one_to_one(const TextureEntry& picture, uint32_t width, uint32_t height) {
+    return picture.format == gpu::FORMAT_BGRA8 && picture.width == kDisplayWidth && picture.height == kDisplayHeight &&
+           width == kDisplayWidth && height == kDisplayHeight;
+}
 
 // The sampler of a stage without a usable texture: what it samples is white everywhere.
 gpu::Sampler white_sampler() {
@@ -78,6 +86,12 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
 
 bool GxmSink::init(std::string& err) {
     if (!memory_.init(err) || spare_depth_.get(kDisplayWidth, kDisplayHeight, err) == nullptr) return false;
+    for (uint32_t i = 0; i < kDisplayBuffers; ++i)
+        if (!calls::texture_init_display(&display_words_[i], config_.display[i].pixels, kDisplayWidth,
+                                         kDisplayHeight)) {
+            err = "gxm: cannot make a texture of a display buffer";
+            return false;
+        }
     memory_.begin_frame(0);
     frame_start_us_ = calls::now_us();
     return true;
@@ -104,6 +118,15 @@ void GxmSink::release_texture(gpu::Texture* texture) {
     const TextureEntry* entry = TextureRecords::of(texture);
     if (entry == nullptr) return;
     if (scenes_.open() && (entry == colour_ || entry == depth_)) end_scene();
+    // A later texture may get the same entry's address: forget what is remembered of this one.
+    if (entry == picture_) {
+        picture_ = nullptr;
+        home_ = -1;
+    }
+    if (entry == frame_start_picture_) {
+        frame_start_picture_ = nullptr;
+        frame_start_home_ = -1;
+    }
     textures_.release(*texture);
 }
 
@@ -142,9 +165,23 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     }
     const SceneStart start = scenes_.begin(colour != nullptr ? &colour->surface : nullptr,
                                            depth != nullptr ? &depth->surface : nullptr);
+    const bool picture = colour != nullptr && colour == picture_;
+    // The frame draws the picture straight into the display buffer only when its first scene clears it whole: the
+    // buffer still holds the picture of three frames ago (the display buffers rotate).
+    if (picture && !picture_used_) {
+        picture_used_ = true;
+        in_place_ = start.colour_quad;
+    }
+    const bool to_display = picture && in_place_;
     calls::depth_surface_set(surface, start.load, start.store, start.background_depth, start.background_stencil);
-    check(calls::begin_scene(config_.context, target, nullptr,
-                             colour != nullptr ? &colour->colour_surface : nullptr, surface));
+    // The display buffer's sync object makes the GPU wait until the display has let the buffer go (Graphics Internals
+    // Guide line 2162). The programs made for the target draw into the display buffer too: a surface's format orders
+    // the colour bytes as the tiles are written to memory and read back (lines 192 and 518), so blending sees the same
+    // channels.
+    check(calls::begin_scene(config_.context, target, to_display ? presenter_.drawing().sync : nullptr,
+                             to_display ? presenter_.drawing().surface
+                                        : colour != nullptr ? &colour->colour_surface : nullptr,
+                             surface));
     state_.scene_began(config_.context);
     scene_info_ = SceneInfo{};
     scene_info_.width = static_cast<uint16_t>(sized->width);
@@ -156,11 +193,18 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     scene_info_.depth_store = start.store;
     scene_info_.colour_clear = start.colour_quad;
     scene_info_.depth_clear = start.depth_quad || start.stencil_quad;
+    scene_info_.display = to_display;
     colour_ = colour;
     depth_ = depth;
     width_ = sized->width;
     height_ = sized->height;
 
+    if (picture) {
+        const int32_t drawn = to_display ? static_cast<int32_t>(presenter_.drawing_index()) : -1;
+        // The pixels are in a display buffer other than the one drawn: they come first, unless the scene clears.
+        if (home_ >= 0 && home_ != drawn && !start.colour_quad) blit_whole(view_of(*colour));
+        home_ = drawn;
+    }
     if (start.colour_quad || start.depth_quad || start.stencil_quad) {
         ClearValues values;
         values.colour = start.colour_quad;
@@ -181,12 +225,36 @@ bool GxmSink::ensure_scene(TextureEntry* colour, TextureEntry* depth) {
     return begin_scene(colour, depth);
 }
 
-void GxmSink::end_scene() {
+void GxmSink::end_scene(const Notification* own_fragment) {
     if (!scenes_.open()) return;
     Timed timed(current_frame_.scene_us);
-    finish_scene(nullptr);
+    finish_scene(own_fragment);
     scenes_.end();
     colour_ = depth_ = nullptr;
+}
+
+GxmSink::PictureView GxmSink::view_of(const TextureEntry& entry) const {
+    if (&entry == picture_ && home_ >= 0)
+        return {&display_words_[home_], kDisplayIdentity + static_cast<uint32_t>(home_), entry.facts};
+    return {&entry.words, entry.identity, entry.facts};
+}
+
+void GxmSink::blit_whole(const PictureView& view) {
+    BlitSource blit;
+    blit.words = view.words;
+    blit.identity = view.identity;
+    blit.facts = view.facts;
+    if (!quads_.blit(width_, height_, {0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {0, 0, 1, 1},
+                     blit, depth_ != nullptr, stats_.gaps))
+        ++stats_.errors;
+}
+
+void GxmSink::return_to_memory() {
+    if (picture_ == nullptr || home_ < 0) return;
+    end_scene();
+    picture_used_ = true;   // a scene of its own memory, not of the display buffer
+    in_place_ = false;
+    if (begin_scene(picture_, nullptr)) end_scene();
 }
 
 void GxmSink::finish_scene(const Notification* own_fragment) {
@@ -277,10 +345,11 @@ void GxmSink::copy(gpu::Texture* to, gpu::Texture* from) {
         if (!begin_scene(into, nullptr)) return;
     }
     Timed timed(current_frame_.scene_us);
+    const PictureView view = view_of(*source);
     BlitSource blit;
-    blit.words = &source->words;
-    blit.identity = source->identity;
-    blit.facts = source->facts;
+    blit.words = view.words;
+    blit.identity = view.identity;
+    blit.facts = view.facts;
     const QuadRect rect{0, 0, static_cast<float>(width), static_cast<float>(height)};
     const QuadRect uv{0, 0, static_cast<float>(width) / static_cast<float>(source->width),
                       static_cast<float>(height) / static_cast<float>(source->height)};
@@ -297,7 +366,15 @@ bool GxmSink::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t
         Timed timed(current_frame_.wait_us);
         calls::finish(config_.context);
     }
-    jet2gxm::read_colour(entry->texture->target->colour, entry->texture->target->memory.data, pixels);
+    if (entry == picture_ && home_ >= 0) {
+        // Display buffers hold red, green, blue, alpha; Read gives blue, green, red, alpha (gpu.h). Copied whole and
+        // swapped afterwards: the buffer is video memory, which the CPU is not to read a byte at a time.
+        const auto* from = static_cast<const uint8_t*>(config_.display[home_].pixels);
+        pixels.assign(from, from + size_t(kDisplayWidth) * kDisplayHeight * 4);
+        for (size_t at = 0; at < pixels.size(); at += 4) std::swap(pixels[at], pixels[at + 2]);
+    } else {
+        jet2gxm::read_colour(entry->texture->target->colour, entry->texture->target->memory.data, pixels);
+    }
     width = entry->width;
     height = entry->height;
     return true;
@@ -362,8 +439,9 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
                               stats_.gaps);
             continue;
         }
-        bindings_.texture(config_.context, unit, texture->identity, texture->words, texture->facts,
-                          *draw.samplers[unit], stats_.gaps);
+        const PictureView view = view_of(*texture);
+        bindings_.texture(config_.context, unit, view.identity, *view.words, view.facts, *draw.samplers[unit],
+                          stats_.gaps);
     }
 }
 
@@ -527,12 +605,7 @@ void GxmSink::draw(const SinkDraw& draw) {
 
 // ---- frames ---------------------------------------------------------------------------------------------------------
 
-void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) {
-    TextureEntry* picture = TextureRecords::of(back);
-    if (picture != nullptr && picture->kind != TextureEntry::Kind::Colour) picture = nullptr;
-    if (picture != nullptr) materialise(*picture);
-    end_scene();
-
+bool GxmSink::draw_display_scene(TextureEntry* picture, uint32_t width, uint32_t height, const Notification& done) {
     Timed timed(current_frame_.scene_us);
     GxmContext* context = config_.context;
     const DisplayBuffer& display = presenter_.drawing();
@@ -541,7 +614,7 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     DepthSurface* depth = spare_depth_.get(kDisplayWidth, kDisplayHeight, error);
     if (target == nullptr || depth == nullptr) {
         ++stats_.errors;
-        return;
+        return false;
     }
     calls::depth_surface_set(depth, false, false, 0.0f, 0);
     check(calls::begin_scene(context, target, display.sync, display.surface, depth));
@@ -557,10 +630,11 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
             ++stats_.errors;
     }
     if (picture != nullptr) {
+        const PictureView view = view_of(*picture);
         BlitSource blit;
-        blit.words = &picture->words;
-        blit.identity = picture->identity;
-        blit.facts = picture->facts;
+        blit.words = view.words;
+        blit.identity = view.identity;
+        blit.facts = view.facts;
         // Scaled, and so filtered, only when the picture is not shown at its own size (gpu_vulkan.cpp EndFrame).
         blit.linear = rect.x1 - rect.x0 != static_cast<float>(picture->width) ||
                       rect.y1 - rect.y0 != static_cast<float>(picture->height);
@@ -569,8 +643,6 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
             ++stats_.errors;
     }
 
-    const uint32_t word = frame % kNotificationWords;
-    const Notification done{config_.notification_words + word, frame + 1};
     scene_info_ = SceneInfo{};
     scene_info_.width = kDisplayWidth;
     scene_info_.height = kDisplayHeight;
@@ -578,6 +650,36 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     scene_info_.depth_clear = false;
     scene_info_.draws = picture != nullptr ? 1 : 0;
     finish_scene(&done);
+    return true;
+}
+
+void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) {
+    TextureEntry* shown = TextureRecords::of(back);
+    if (shown != nullptr && shown->kind != TextureEntry::Kind::Colour) shown = nullptr;
+    const bool same = shown != nullptr && one_to_one(*shown, width, height);
+    // The frame shows something else: the old picture's memory gets its pixels back and is forgotten.
+    if (shown != picture_ || !same) {
+        return_to_memory();
+        picture_ = nullptr;
+        home_ = -1;
+    }
+    if (shown != nullptr) materialise(*shown);
+
+    const DisplayBuffer& display = presenter_.drawing();
+    const auto drawn = static_cast<int32_t>(presenter_.drawing_index());
+    const uint32_t word = frame % kNotificationWords;
+    const Notification done{config_.notification_words + word, frame + 1};
+    // Already drawn in this display buffer: the frame's end rides on its last scene, whatever that scene draws
+    // (scenes run in the order they are submitted, Graphics Internals Guide line 580). Without an open scene an empty
+    // one of the picture carries it.
+    const bool in_place = same && shown == picture_ && home_ == drawn;
+    if (in_place) {
+        if (!scenes_.open() && !begin_scene(shown, nullptr)) return;
+        end_scene(&done);
+    } else {
+        end_scene();
+        if (!draw_display_scene(shown, width, height, done)) return;
+    }
     scene_place_ = 0;
     if (census_frame_) census_.report(config_.log, config_.log_context, frame);
     // the next frame is counted every five seconds
@@ -587,7 +689,24 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     ended_[word] = frame;
     check(calls::pad_heartbeat(display.surface, display.sync));   // lets Razor find the frame's end
     presenter_.mark_drawn();
-    current_frame_.scenes = scenes_.take_count() + 1;
+    current_frame_.scenes = scenes_.take_count() + (in_place ? 0 : 1);
+    // What the next frame starts with. A picture that only a display buffer held is in this one now.
+    if (home_ >= 0) home_ = drawn;
+    picture_ = same ? shown : nullptr;
+    picture_used_ = in_place_ = false;
+}
+
+void GxmSink::rewind_to_frame_start() {
+    // The same buffers hold the same pixels as when the frame's first drawing started.
+    picture_ = frame_start_picture_;
+    home_ = frame_start_home_;
+    picture_used_ = in_place_ = false;
+}
+
+void GxmSink::keep_alpha_test(bool keep) {
+    keep_alpha_test_ = keep;
+    state_.allow_fragment_off(!keep);   // the check's second drawing runs every program
+    if (keep) rewind_to_frame_start();
 }
 
 // Every presented frame is completed, in order: the counter covers the older ones (gpu_progress.h).
@@ -629,6 +748,7 @@ void GxmSink::use_reference_programs(bool use) {
     }
     reference_programs_ = use;
     reference_draws_ = reference_draws_changed_ = 0;
+    if (use) rewind_to_frame_start();
 }
 
 // One draw of the second drawing, which took `taken`: asks for the programs the first drawing took (already made, so
@@ -663,6 +783,9 @@ void GxmSink::present(uint32_t frame) {
         Timed timed(current_frame_.queue_us);
         if (!presenter_.show()) ++stats_.errors;
     }
+    // What the second drawing of the next frame's shot starts from (rewind_to_frame_start).
+    frame_start_picture_ = picture_;
+    frame_start_home_ = home_;
     // Two frames in flight: this thread's scratch rotates on this, and the device's slots wait on what is reported.
     frame_ = frame + 1;
     if (frame >= 2) wait_for_frame(frame - 2);

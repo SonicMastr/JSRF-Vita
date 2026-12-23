@@ -177,6 +177,11 @@ inline bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& 
     std::string err;
     return jet2gxm::init_target_texture(*out, layout, memory, err);
 }
+// A display buffer (A8B8G8R8, linear, its stride the width) as a texture.
+inline bool texture_init_display(TextureWords* out, const void* pixels, uint32_t width, uint32_t height) {
+    std::string err;
+    return jet2gxm::init_display_texture(*out, static_cast<const uint8_t*>(pixels), width, height, err);
+}
 inline void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip) {
     note_result("sceGxmTextureSetMinFilter", sceGxmTextureSetMinFilter(t, SceGxmTextureFilter(min)));
     note_result("sceGxmTextureSetMagFilter", sceGxmTextureSetMagFilter(t, SceGxmTextureFilter(mag)));
@@ -248,6 +253,7 @@ int display_queue_add(SyncObject* old_buffer, SyncObject* new_buffer, const Disp
 
 bool texture_init(TextureWords* out, const jet2gxm::TexturePlan& plan, const void* data);
 bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& layout, const uint8_t* memory);
+bool texture_init_display(TextureWords* out, const void* pixels, uint32_t width, uint32_t height);
 void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip);
 void texture_set_address(TextureWords* t, uint32_t u, uint32_t v);
 void texture_set_lod_bias(TextureWords* t, uint32_t bias);
