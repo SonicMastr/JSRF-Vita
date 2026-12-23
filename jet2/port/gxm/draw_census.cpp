@@ -76,6 +76,16 @@ void DrawCensus::add(const CensusDraw& draw) {
     ++shaded->draws;
     shaded->vertices += draw.vertices;
     shaded->indices += draw.indices;
+    if (discards) {
+        auto kept = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& pair) {
+            return pair.vertex == draw.vertex_program && pair.pixel == draw.program &&
+                   pair.decision == draw.decision && pair.blended == draw.blended;
+        });
+        if (kept == kept_.end())
+            kept = kept_.insert(kept_.end(), Kept{draw.vertex_program, draw.program, draw.decision, draw.blended});
+        ++kept->draws;
+        kept->indices += draw.indices;
+    }
     Program& program = programs_[draw.program];
     ++program.draws;
     program.indices += draw.indices;
@@ -169,6 +179,27 @@ void DrawCensus::report_order(void (*log)(void* context, const char* line), void
     }
 }
 
+// The pairs that keep a test, the one with the most indices first; ties by the hashes and the decision, so that the
+// order is fixed.
+void DrawCensus::report_kept(void (*log)(void* context, const char* line), void* context) {
+    std::sort(kept_.begin(), kept_.end(), [](const Kept& a, const Kept& b) {
+        if (a.indices != b.indices) return a.indices > b.indices;
+        if (a.vertex != b.vertex) return a.vertex < b.vertex;
+        if (a.pixel != b.pixel) return a.pixel < b.pixel;
+        return a.decision != b.decision ? a.decision < b.decision : a.blended < b.blended;
+    });
+    for (size_t i = 0; i < kept_.size() && i < kKeptListed; ++i) {
+        const Kept& pair = kept_[i];
+        char line[512];
+        std::snprintf(line, sizeof line,
+                      "gxm census kept pair vertex %016llx pixel %016llx: %u draws, %u indices, %s, %s",
+                      static_cast<unsigned long long>(pair.vertex), static_cast<unsigned long long>(pair.pixel),
+                      pair.draws, pair.indices, kDecisionNames[static_cast<int>(pair.decision)],
+                      pair.blended ? "blended" : "opaque");
+        log(context, line);
+    }
+}
+
 void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
     if (log != nullptr && draws_ != 0) {
         char line[512];
@@ -243,6 +274,7 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                           pair.draws, pair.vertices, pair.indices);
             log(context, line);
         }
+        report_kept(log, context);
         report_top(log, context);
     }
     DrawCensus next;

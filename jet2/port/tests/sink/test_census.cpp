@@ -41,10 +41,14 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     census.report(
         [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
         &lines, 7);
-    REQUIRE(lines.size() == 7);
+    REQUIRE(lines.size() == 8);
     // the frame's draws in order, as runs of one pass type
     CHECK(lines[2] == "gxm census order (O opaque, o with discard, B blended, b with discard; draws a run): O1 o2 B1");
     lines.erase(lines.begin() + 2);
+    // the pairs of programs that keep a test (this test's cutout carries no decision)
+    CHECK(lines[6] == "gxm census kept pair vertex 0000000000000000 pixel 0000000000000022: 2 draws, 60 indices, "
+                      "no test, opaque");
+    lines.erase(lines.begin() + 6);
     CHECK(lines[4] == "gxm census pair vertex 0000000000000000 pixel 0000000000000011: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[5] == "gxm census pair vertex 0000000000000000 pixel 0000000000000022: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[1] ==
@@ -69,8 +73,10 @@ TEST_CASE("census: what keeps the test in blended draws, and a long frame's orde
     leaf.discard.greater = true;
     leaf.decision = AlphaDecision::kKeptTexture;
     leaf.zero_alpha = ZeroAlpha::kWritesDepthOrStencil;
-    CensusDraw shade = leaf;   // the same for its vertex colour
+    CensusDraw shade = leaf;   // the same for its vertex colour, with another vertex program and more indices
     shade.decision = AlphaDecision::kKeptVertex;
+    shade.vertex_program = 0xC3;
+    shade.indices = 20;
     CensusDraw glass;
     glass.program = 0x44;
     glass.indices = 6;
@@ -96,7 +102,15 @@ TEST_CASE("census: what keeps the test in blended draws, and a long frame's orde
     const auto kept = starts("gxm census blended draws that keep the test");
     REQUIRE(kept != lines.end());
     CHECK(*kept == "gxm census blended draws that keep the test (draws/indices): kept texture alpha 50/600, "
-                   "kept vertex alpha 50/600");
+                   "kept vertex alpha 50/1000");
+    // the pairs that keep a test, the one with the most indices first
+    const auto pair = starts("gxm census kept pair");
+    REQUIRE(pair != lines.end());
+    CHECK(*pair == "gxm census kept pair vertex 00000000000000c3 pixel 0000000000000033: 50 draws, 1000 indices, "
+                   "kept vertex alpha, blended");
+    REQUIRE(pair + 1 != lines.end());
+    CHECK(*(pair + 1) == "gxm census kept pair vertex 0000000000000000 pixel 0000000000000033: 50 draws, 600 indices, "
+                         "kept texture alpha, blended");
     const auto order = starts("gxm census order");
     REQUIRE(order != lines.end());
     std::string first = "gxm census order (O opaque, o with discard, B blended, b with discard; draws a run): b2";

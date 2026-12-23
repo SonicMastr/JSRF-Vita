@@ -77,6 +77,16 @@ private:
     };
     static constexpr size_t kPairsListed = 8;
     std::vector<Shaded> shaded_;   // a frame has a few dozen pairs: a linear search
+    // The pairs whose draws keep a test, by what keeps it: where a further proof would pay.
+    struct Kept {
+        uint64_t vertex = 0, pixel = 0;
+        AlphaDecision decision = AlphaDecision::kNoTest;
+        bool blended = false;
+        uint32_t draws = 0, indices = 0;
+    };
+    static constexpr size_t kKeptListed = 12;
+    std::vector<Kept> kept_;
+    void report_kept(void (*log)(void* context, const char* line), void* context);
     struct Pair {
         CensusDraw first;   // one of the pair's draws
         uint32_t draws = 0, indices = 0;
