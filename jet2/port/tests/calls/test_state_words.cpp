@@ -135,6 +135,29 @@ TEST_CASE("state words: after assume a flush of the same arrays emits nothing") 
     CHECK(flush(shadow, game).empty());
 }
 
+// flush() first compares each array whole and walks only one that differs (spec M30-D17): a difference that the whole
+// compare missed would never be sent.
+TEST_CASE("state words: the whole compare sees a difference at either end of an array and past its first block") {
+    StateShadow shadow;
+    Arrays game;
+    for (uint32_t i = 0; i < kStateWords; i++) word_at(game, i) = i + 100;
+    shadow.assume(game.render, game.texture);
+    uint32_t emitted = 0;
+    const auto count_emits = [&](uint32_t, const uint32_t*, uint32_t) { emitted++; };
+    shadow.flush(game.render, game.texture, count_emits);
+    CHECK(emitted == 0);
+
+    for (uint32_t index : {0u, 16u, 145u, 146u, 146u + 16u, 273u}) {   // first, past a block and last of each array
+        CAPTURE(index);
+        word_at(game, index) += 1000;
+        const std::vector<Run> runs = flush(shadow, game);
+        REQUIRE(runs.size() == 1);
+        CHECK(runs[0].first == index);
+        CHECK(runs[0].values == std::vector<uint32_t>{word_at(game, index)});
+        CHECK(flush(shadow, game).empty());
+    }
+}
+
 TEST_CASE("state words: every run applied to a copy of the old arrays gives the new ones") {
     std::minstd_rand random(1);
     StateShadow shadow;
