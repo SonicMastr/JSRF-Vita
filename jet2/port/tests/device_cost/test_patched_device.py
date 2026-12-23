@@ -174,6 +174,26 @@ class PatchedDevice(unittest.TestCase):
         self.assertTrue(body.index('ApplyTickRate();') < asked <
                         body.index('if (!s_device || s_fast || net::Session()) return 0;'))
 
+    def test_a_drawn_frame_holds_at_most_the_ticks_the_option_allows(self):
+        device = patched('device.cpp')
+        body = function(device, 'extern "C" int HostSkipDraw(void) {')
+        self.assertIn('if (jet2::device::skip_tick(now, s_next, period, skipped, jet2::device::max_ticks()) && '
+                      '!jet2::device::late_tick.hid_last_tick() && '
+                      '!(per > 1 && phase == per - 1 && !drawn)) {', body)
+        self.assertNotIn('skipped + 1 < g_options.logic / 30', body)   # Jet2's cap of one late tick at 60 Hz
+        # the early returns come first, as before
+        self.assertLess(body.index('if (!s_device || s_fast || net::Session()) return 0;'),
+                        body.index('jet2::device::skip_tick('))
+
+    def test_every_tick_is_counted_for_the_frame_phases_line(self):
+        device = patched('device.cpp')
+        body = function(device, 'extern "C" int HostSkipDraw(void) {')
+        # before anything that leaves the function, so drawn and undrawn ticks count alike
+        counted = body.index('jet2_phase_tick();')
+        self.assertLess(body.index('s_ticked = true;'), counted)
+        self.assertLess(counted, body.index('if (jet2::device::every_tick()) return 0;'))
+        self.assertEqual(device.count('jet2_phase_tick();'), 1)
+
     def test_the_draw_distance_factor_is_kept_with_its_distance(self):
         window = patched('window.cpp')
         distance = function(window, 'extern "C" float HostDrawDistance(void) {')

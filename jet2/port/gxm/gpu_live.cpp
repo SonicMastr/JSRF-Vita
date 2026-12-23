@@ -28,6 +28,7 @@ double kb(uint64_t total_bytes, uint32_t frames) { return static_cast<double>(to
 
 LiveTotals::LiveTotals(uint32_t own_process, uint32_t group) : own_process_(own_process), group_(group) {
     frames_.reserve(256);
+    frame_entries_.reserve(256);
 }
 
 void LiveTotals::add(const uint8_t* data, uint32_t entries, uint32_t bytes, uint32_t lost) {
@@ -57,10 +58,7 @@ void LiveTotals::add(const uint8_t* data, uint32_t entries, uint32_t bytes, uint
             LiveFrame frame;
             if (header.bytes < sizeof frame) return;
             memcpy(&frame, data + at, sizeof frame);
-            note_frame(frame.frame);
-            frame_entries_++;
-            frame_us_ += frame.duration_us;
-            active_us_ += frame.active_us;
+            frame_entries_.push_back({frame.frame, frame.duration_us, frame.active_us});
         }
         // an entry of a kind not known here is stepped over
         added_ = true;
@@ -82,6 +80,7 @@ void LiveTotals::add_job(const LiveJob& job) {
     }
     if (job.process != own_process_) {
         other_jobs_++;
+        other_us_ += us;
         other_process_ = job.process;
         return;
     }
@@ -156,16 +155,26 @@ std::vector<std::string> LiveTotals::lines() {
     std::vector<std::string> out;
     if (!added_) return out;
     const uint32_t frames = std::max<uint32_t>(1, static_cast<uint32_t>(frames_.size()));
-    const uint32_t frame_entries = std::max<uint32_t>(1, frame_entries_);
+    // Whose a frame entry is: this process's when one of its jobs has the number. The entries of all processes lie end
+    // to end in time (m30n-v1: 117 a second of 8.3 ms, ours and the overlay's in turn), so all their durations over
+    // this process's frames is how long a frame of ours lasts.
+    uint64_t all_us = 0, active_us = 0, other_active_us = 0;
+    uint32_t other_frames = 0;
+    for (const FrameSeen& entry : frame_entries_) {
+        all_us += entry.duration_us;
+        if (std::binary_search(frames_.begin(), frames_.end(), entry.number)) {
+            active_us += entry.active_us;
+        } else {
+            other_frames++;
+            other_active_us += entry.active_us;
+        }
+    }
     char text[320];
-    int length = snprintf(text, sizeof text,
-                          "gxm live (group %u): %u frames, a frame %.2f ms, GPU active %.2f ms; parameter buffer peak "
-                          "%u KB, partial renders %u, vertex jobs paused %u; entries lost %u, of other processes %u",
-                          group_, static_cast<uint32_t>(frames_.size()), ms(frame_us_, frame_entries),
-                          ms(active_us_, frame_entries), peak_bytes_ / 1024, partial_renders_, vertex_paused_, lost_,
-                          other_jobs_);
-    if (other_jobs_ != 0)
-        snprintf(text + length, sizeof text - static_cast<size_t>(length), " (such as 0x%x)", other_process_);
+    snprintf(text, sizeof text,
+             "gxm live (group %u): %u frames, a frame %.2f ms, GPU active %.2f ms; parameter buffer peak %u KB, partial "
+             "renders %u, vertex jobs paused %u; entries lost %u",
+             group_, static_cast<uint32_t>(frames_.size()), ms(all_us, frames), ms(active_us, frames), peak_bytes_ / 1024,
+             partial_renders_, vertex_paused_, lost_);
     out.push_back(text);
     for (uint32_t place = 0; place < kPlaces; place++) {
         for (uint32_t kind = 0; kind < kStages; kind++) {
@@ -178,6 +187,14 @@ std::vector<std::string> LiveTotals::lines() {
     if (firmware_jobs_ != 0) {
         snprintf(text, sizeof text, "gxm live firmware: %.1f jobs a frame, %.2f ms",
                  static_cast<double>(firmware_jobs_) / frames, ms(firmware_us_, frames));
+        out.push_back(text);
+    }
+    if (other_jobs_ != 0 || other_frames != 0) {
+        snprintf(text, sizeof text,
+                 "gxm live other processes (such as 0x%x): %.1f jobs a frame, %.2f ms on the cores; %u frames of their "
+                 "own, GPU active %.2f ms",
+                 other_process_, static_cast<double>(other_jobs_) / frames, ms(other_us_, frames), other_frames,
+                 ms(other_active_us, std::max<uint32_t>(1, other_frames)));
         out.push_back(text);
     }
     *this = LiveTotals(own_process_, group_);

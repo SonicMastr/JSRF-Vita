@@ -1,0 +1,423 @@
+// The route player's portable parts (jet2/port/input/route_*): the route file's grammar, the steering that inverts the
+// game's stick reading, and the step machine, walked by a made-up player. No game: the walker moves the way the game
+// reads the stick (CPlayerInput.cpp's turn curve, copied below as forward_turn).
+#include <doctest.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "route_file.h"
+#include "route_run.h"
+#include "route_steer.h"
+
+namespace {
+
+// The game's reading of a stick angle, copied from src/JSRF/Input/CPlayerInput.cpp (the branch with no kept yaw): turns
+// within 0x2AAA of the camera's view are squared, so that small stick angles steer gently.
+int forward_heading(int view_yaw, int pad_angle) {
+    int turn = route::angle_difference(view_yaw, view_yaw + pad_angle);
+    if (std::abs(turn) < 0x2AAA) {
+        float t = turn * (1.0f / 10922.0f);
+        t = t < 0.0f ? -(t * t) : t * t;
+        return (view_yaw - static_cast<int>(t * -10922.0f)) & 0xFFFF;
+    }
+    return (view_yaw + pad_angle) & 0xFFFF;
+}
+
+float radians(int angle) { return angle * 3.14159265f / 32768.0f; }
+
+// A player who moves 4 units a tick the way the stick says, past what blocks him.
+struct Walker {
+    float x = 0, y = 0, z = 0;
+    int view_yaw = 0;
+    bool wall = false;        // a wall across z = 100 with its end at x = 60: passable only beyond it
+    bool ledge = false;       // a ledge across z = 100: passable only in the air, that is after a jump
+    bool stuck_hard = false;  // nothing moves him
+    int airborne = 0;         // ticks left of the last jump
+
+    void step(const route::Pad & pad) {
+        if (pad.analog[0]) airborne = 20;
+        else if (airborne > 0) airborne--;
+        if (stuck_hard || (pad.lx == 0 && pad.ly == 0)) return;
+        int heading = forward_heading(view_yaw, route::angle_of(pad.lx, pad.ly) & 0xFFFF);
+        float next_x = x + 4.0f * std::sin(radians(heading));
+        float next_z = z + 4.0f * std::cos(radians(heading));
+        if (wall && x < 60.0f && z < 100.0f && next_z >= 100.0f) next_z = z;   // slides along the wall
+        if (ledge && airborne == 0 && z < 100.0f && next_z >= 100.0f) next_z = z;
+        x = next_x;
+        z = next_z;
+    }
+
+    route::Observation see(uint32_t tick) const {
+        route::Observation seen;
+        seen.tick = tick;
+        seen.has_mission = true;
+        seen.chapter = 2;
+        seen.mission = 0;
+        seen.playing = true;
+        seen.has_position = true;
+        seen.x = x;
+        seen.y = y;
+        seen.z = z;
+        seen.has_camera = true;
+        seen.view_yaw = view_yaw;
+        return seen;
+    }
+};
+
+struct Log {
+    std::vector<std::string> lines;
+    static void add(void * context, const char * line) { static_cast<Log *>(context)->lines.push_back(line); }
+    bool has(const char * text) const {
+        for (const std::string & line : lines)
+            if (line.find(text) != std::string::npos) return true;
+        return false;
+    }
+};
+
+std::vector<route::Step> steps_of(const std::string & text) {
+    route::Route parsed = route::parse_route(text);
+    REQUIRE_MESSAGE(parsed.error.empty(), parsed.error);
+    return parsed.steps;
+}
+
+// Walks until the route is over or the tick limit; returns the ticks it took.
+uint32_t walk(route::Runner & runner, Walker & walker, uint32_t most) {
+    for (uint32_t tick = 0; tick < most; tick++) {
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) return tick;
+        walker.step(pad);
+    }
+    return most;
+}
+
+}  // namespace
+
+// ---- the route file ------------------------------------------------------------------------------------------------
+
+TEST_CASE("every step of a route file is read") {
+    auto steps = steps_of(
+        "# a comment\n"
+        "\n"
+        "mission 2 96\n"
+        "mission 2 0 limit 100   # trailing comment\r\n"
+        "playing\n"
+        "pause 30\n"
+        "press a\n"
+        "press start 12\n"
+        "tap a until mission 2 0\n"
+        "tap b until playing limit 500\n"
+        "goto 10.5 -20 8\n"
+        "goto 1 2 3 y -5 6 limit 900\n"
+        "jump\n"
+        "end\n");
+    REQUIRE(steps.size() == 12);
+    CHECK(steps[0].kind == route::Kind::mission);
+    CHECK(steps[0].chapter == 2);
+    CHECK(steps[0].mission == 96);
+    CHECK(steps[0].limit == route::WAIT_LIMIT);
+    CHECK(steps[0].line == 3);
+    CHECK(steps[1].limit == 100);
+    CHECK(steps[2].kind == route::Kind::playing);
+    CHECK(steps[3].kind == route::Kind::pause);
+    CHECK(steps[3].ticks == 30);
+    CHECK(steps[4].kind == route::Kind::press);
+    CHECK(steps[4].ticks == route::PRESS_TICKS);
+    CHECK(steps[4].button.analog == 0);
+    CHECK(steps[5].button.bits == 0x10);
+    CHECK(steps[5].ticks == 12);
+    CHECK(steps[6].kind == route::Kind::tap_until_mission);
+    CHECK(steps[6].mission == 0);
+    CHECK(steps[7].kind == route::Kind::tap_until_playing);
+    CHECK(steps[7].button.analog == 1);
+    CHECK(steps[7].limit == 500);
+    CHECK(steps[8].kind == route::Kind::go_to);
+    CHECK(steps[8].x == doctest::Approx(10.5f));
+    CHECK(steps[8].z == doctest::Approx(-20.0f));
+    CHECK(steps[8].radius == doctest::Approx(8.0f));
+    CHECK_FALSE(steps[8].has_height);
+    CHECK(steps[8].limit == route::GOTO_LIMIT);
+    CHECK(steps[9].has_height);
+    CHECK(steps[9].low == doctest::Approx(-5.0f));
+    CHECK(steps[9].high == doctest::Approx(6.0f));
+    CHECK(steps[9].limit == 900);
+    CHECK(steps[10].kind == route::Kind::press);
+    CHECK(steps[10].button.analog == 0);
+    CHECK(steps[11].kind == route::Kind::end);
+}
+
+TEST_CASE("a bad line is named with its number") {
+    const char * bad[] = {
+        "fly 1 2 3",                  // no such step
+        "mission 2",                  // a number is missing
+        "mission two 0",              // not a number
+        "mission 2 0 extra",          // words left over
+        "mission 2 294",              // the last two digits name a mission, as on the disc (mssn0294)
+        "pause",                      //
+        "pause -3",                   // not a count
+        "press z",                    // no such button
+        "tap a mission 2 0",          // "until" is missing
+        "tap a until lunch",          //
+        "goto 1 2",                   // the radius is missing
+        "goto 1 2 0",                 // a radius of nothing is never reached
+        "goto 1 2 3 y 5",             // a height range has two ends
+        "goto 1 2 3 y 5 4",           // the wrong way round
+        "goto 1 2 3 limit",           //
+    };
+    for (const char * line : bad) {
+        route::Route parsed = route::parse_route(std::string("end\n") + line + "\n");
+        CHECK_MESSAGE(parsed.error.find("line 2") != std::string::npos, line, " -> ", parsed.error);
+        CHECK_MESSAGE(parsed.steps.empty(), line);
+    }
+}
+
+TEST_CASE("a route with no step is an error") {
+    CHECK_FALSE(route::parse_route("# nothing\n\n").error.empty());
+}
+
+// ---- the steering --------------------------------------------------------------------------------------------------
+
+TEST_CASE("angles are the game's: 0 is +y, 0x4000 is +x") {
+    CHECK(route::angle_of(0, 1) == 0);
+    CHECK((route::angle_of(1, 0) & 0xFFFF) == 0x4000);
+    CHECK((route::angle_of(0, -1) & 0xFFFF) == 0x8000);
+    CHECK((route::angle_of(-1, 0) & 0xFFFF) == 0xC000);
+    CHECK(route::angle_difference(0xFFF0, 0x0010) == 0x20);
+    CHECK(route::angle_difference(0x0010, 0xFFF0) == -0x20);
+}
+
+TEST_CASE("the pad angle turns back into the heading wanted, whichever way the camera looks") {
+    for (int view = 0; view < 0x10000; view += 997) {
+        for (int heading = 0; heading < 0x10000; heading += 499) {
+            int pad_angle = route::pad_angle_for(heading, view);
+            int off = route::angle_difference(heading, forward_heading(view, pad_angle));
+            REQUIRE_MESSAGE(std::abs(off) <= 4, "view ", view, " heading ", heading, " off ", off);
+        }
+    }
+}
+
+TEST_CASE("the stick at an angle reads back as that angle") {
+    route::Pad pad = {};
+    route::stick_at(0, pad);
+    CHECK(pad.lx == 0);
+    CHECK(pad.ly == 32767);
+    route::stick_at(0x4000, pad);
+    CHECK(pad.lx == 32767);
+    CHECK(pad.ly == 0);
+    for (int angle = 0; angle < 0x10000; angle += 1021) {
+        route::stick_at(angle, pad);
+        CHECK(std::abs(route::angle_difference(angle, route::angle_of(pad.lx, pad.ly))) <= 4);
+        CHECK(std::hypot(double(pad.lx), double(pad.ly)) >= 32766.0 - 2);
+    }
+}
+
+// ---- the step machine ----------------------------------------------------------------------------------------------
+
+TEST_CASE("the player walks to the goal and the route ends") {
+    Log log;
+    route::Runner runner(steps_of("goto 200 300 10\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.view_yaw = 0x7000;
+    uint32_t ticks = walk(runner, walker, 2000);
+    CHECK(ticks < 300);
+    CHECK(std::hypot(walker.x - 200, walker.z - 300) <= 10);
+    CHECK(log.has("step 1"));
+    CHECK(log.has("done"));
+    CHECK(log.has("finished"));
+    route::Pad pad = {};
+    pad.buttons = 0x1234;
+    CHECK_FALSE(runner.drive(walker.see(ticks + 1), pad));
+    CHECK(pad.buttons == 0x1234);   // the pad is left alone once the route is over
+}
+
+TEST_CASE("a turning camera does not take the player off course") {
+    Log log;
+    route::Runner runner(steps_of("goto -150 150 10\n"), Log::add, &log);
+    Walker walker;
+    uint32_t tick = 0;
+    for (; tick < 1000; tick++) {
+        walker.view_yaw = (tick * 300) & 0xFFFF;
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) break;
+        walker.step(pad);
+    }
+    CHECK(tick < 300);
+    CHECK(std::hypot(walker.x + 150, walker.z - 150) <= 10);
+}
+
+TEST_CASE("a wall is gone round after the player stops getting nearer") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 300 10 limit 2000\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.wall = true;
+    walk(runner, walker, 2500);
+    CHECK(log.has("going round"));
+    CHECK(std::hypot(walker.x, walker.z - 300) <= 10);
+    CHECK(log.has("finished"));
+}
+
+TEST_CASE("a ledge is jumped at, toward the goal, before any way round is tried") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 300 10 limit 2000\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.ledge = true;
+    walk(runner, walker, 2500);
+    CHECK(log.has("jumping at it"));
+    CHECK_FALSE(log.has("going round"));
+    CHECK(std::hypot(walker.x, walker.z - 300) <= 10);
+    CHECK(log.has("finished"));
+}
+
+TEST_CASE("a step that cannot be done gives up at its limit and says where the player stands") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 300 10 limit 600\npress a\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.stuck_hard = true;
+    walker.x = 12;
+    uint32_t ticks = walk(runner, walker, 1000);
+    CHECK(ticks >= 600);
+    CHECK(ticks <= 602);
+    CHECK(log.has("gave up"));
+    CHECK(log.has("(12.0 0.0 0.0)"));
+    CHECK_FALSE(log.has("press"));
+}
+
+TEST_CASE("a height range keeps a step open on the wrong floor") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 40 10 y 20 40 limit 300\n"), Log::add, &log);
+    Walker walker;   // at y = 0, below the range
+    walk(runner, walker, 400);
+    CHECK(log.has("gave up"));
+    Log high;
+    route::Runner again(steps_of("goto 0 40 10 y 20 40 limit 300\n"), Log::add, &high);
+    Walker up;
+    up.y = 30;
+    CHECK(walk(again, up, 400) < 30);
+    CHECK(high.has("done"));
+}
+
+TEST_CASE("a waiting step says every ten seconds which mission runs") {
+    Log log;
+    route::Runner runner(steps_of("mission 2 94 limit 2000\n"), Log::add, &log);
+    Walker walker;
+    for (uint32_t tick = 0; tick <= 1200; tick++) {
+        route::Observation seen = walker.see(tick);
+        seen.mission = 96;
+        route::Pad pad = {};
+        REQUIRE(runner.drive(seen, pad));
+    }
+    int waits = 0;
+    for (const std::string & line : log.lines)
+        if (line.find("still waiting; chapter 2 mission 96") != std::string::npos) waits++;
+    CHECK(waits == 2);   // at ticks 600 and 1200
+}
+
+TEST_CASE("a step waits for its mission, then for play") {
+    Log log;
+    route::Runner runner(steps_of("mission 2 94\nplaying\nend\n"), Log::add, &log);
+    Walker walker;
+    route::Observation seen = walker.see(0);
+    seen.playing = false;
+    seen.mission = 96;
+    route::Pad pad = {};
+    CHECK(runner.drive(seen, pad));
+    CHECK_FALSE(log.has("done"));
+    seen.tick = 1;
+    seen.mission = 94;
+    CHECK(runner.drive(seen, pad));
+    CHECK(log.has("step 1 done"));
+    CHECK_FALSE(log.has("step 2 done"));
+    seen.tick = 2;
+    seen.playing = true;
+    CHECK_FALSE(runner.drive(seen, pad));
+    CHECK(log.has("step 2 done"));
+    CHECK(log.has("finished"));
+}
+
+TEST_CASE("a press holds the button its ticks and lets go before the next step") {
+    Log log;
+    route::Runner runner(steps_of("press a 3\npress b 2\nend\n"), Log::add, &log);
+    Walker walker;
+    std::string held;
+    for (uint32_t tick = 0; tick < 20; tick++) {
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) break;
+        held += pad.analog[0] ? 'a' : pad.analog[1] ? 'b' : '.';
+    }
+    CHECK(held == "aaa.bb.");
+}
+
+TEST_CASE("a tap presses again and again until play is up") {
+    Log log;
+    route::Runner runner(steps_of("tap a until playing limit 600\nend\n"), Log::add, &log);
+    Walker walker;
+    int presses = 0;
+    bool was = false;
+    for (uint32_t tick = 0; tick < 200; tick++) {
+        route::Observation seen = walker.see(tick);
+        seen.playing = tick >= 130;
+        route::Pad pad = {};
+        if (!runner.drive(seen, pad)) break;
+        if (pad.analog[0] && !was) presses++;
+        was = pad.analog[0] != 0;
+    }
+    CHECK(presses == 3);   // at ticks 0, 60 and 120
+    CHECK(log.has("step 1 done"));
+}
+
+TEST_CASE("leaving the mission ends a goto: the exit has been taken") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 1000 10\nmission 2 40\nend\n"), Log::add, &log);
+    Walker walker;
+    route::Pad pad = {};
+    CHECK(runner.drive(walker.see(0), pad));
+    CHECK(pad.ly > 0);
+    route::Observation seen = walker.see(1);
+    seen.mission = 40;
+    CHECK_FALSE(runner.drive(seen, pad));
+    CHECK(log.has("the mission changed"));
+    CHECK(log.has("step 2 done"));
+}
+
+TEST_CASE("the stick is let go while the camera keeps a yaw for it") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 1000 10\n"), Log::add, &log);
+    Walker walker;
+    route::Pad pad = {};
+    route::Observation seen = walker.see(0);
+    seen.has_kept_yaw = true;
+    CHECK(runner.drive(seen, pad));
+    CHECK(pad.lx == 0);
+    CHECK(pad.ly == 0);
+    seen = walker.see(1);
+    CHECK(runner.drive(seen, pad));
+    CHECK(pad.ly > 0);
+}
+
+TEST_CASE("no progress is counted while the player is not in control") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 1000 10 limit 2000\n"), Log::add, &log);
+    Walker walker;
+    for (uint32_t tick = 0; tick < 600; tick++) {
+        route::Observation seen = walker.see(tick);
+        seen.playing = false;
+        route::Pad pad = {};
+        REQUIRE(runner.drive(seen, pad));
+        CHECK(pad.lx == 0);
+        CHECK(pad.ly == 0);
+    }
+    CHECK_FALSE(log.has("going round"));
+}
+
+TEST_CASE("a second read in the same tick gets the same pad and the route does not move on") {
+    Log log;
+    route::Runner runner(steps_of("press a 2\nend\n"), Log::add, &log);
+    Walker walker;
+    for (int again = 0; again < 5; again++) {
+        route::Pad pad = {};
+        CHECK(runner.drive(walker.see(7), pad));
+        CHECK(pad.analog[0] != 0);
+    }
+}

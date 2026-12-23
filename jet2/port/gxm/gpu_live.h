@@ -84,7 +84,9 @@ public:
     void add(const uint8_t* data, uint32_t entries, uint32_t bytes, uint32_t lost);
 
     // The totals since the last call as means a frame, one line for the frame and one for each scene's vertex and
-    // fragment jobs that ran; then the totals start again. Nothing when nothing was added.
+    // fragment jobs that ran; then the totals start again. Nothing when nothing was added. A frame is a frame number
+    // that a job of this process has: another process that draws (Razor's overlay does, a scene every frame) has frame
+    // numbers of its own, and its jobs and frames are summed in a last line.
     std::vector<std::string> lines();
 
 private:
@@ -110,18 +112,22 @@ private:
     uint32_t own_process_;
     uint32_t group_;
     bool added_ = false;
-    std::vector<uint32_t> frames_;   // the frame numbers seen, sorted
+    struct FrameSeen {
+        uint32_t number;
+        uint32_t duration_us;
+        uint32_t active_us;
+    };
+    std::vector<uint32_t> frames_;   // the frame numbers of this process's jobs, sorted
+    std::vector<FrameSeen> frame_entries_;   // every frame entry: whose it is shows once the jobs are in
     Stage stages_[kPlaces][kStages];
     uint32_t firmware_jobs_ = 0;
     uint64_t firmware_us_ = 0;
-    uint32_t frame_entries_ = 0;
-    uint64_t frame_us_ = 0;
-    uint64_t active_us_ = 0;
     uint32_t peak_bytes_ = 0;
     uint32_t partial_renders_ = 0;
     uint32_t vertex_paused_ = 0;
     uint32_t lost_ = 0;              // entries Razor's buffer had no room for, and jobs of another group
     uint32_t other_jobs_ = 0;        // jobs of other processes
+    uint64_t other_us_ = 0;          // and their times, summed over the cores
     uint32_t other_process_ = 0;     // one of them
 };
 

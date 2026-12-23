@@ -502,12 +502,24 @@ PER_DRAW = [
      '\tReadOptions();\n', 1, 'a setting changes with the device thread idle'),
 ]
 
-# Testing: a run whose frames another run can be compared with (docs/superpowers/specs/2026-12-23-m30-device-thread-
-# design.md, section 4). HostSkipDraw has counted the tick by then, so only the decision to skip changes.
+# The pacing of ticks and frames (late_ticks.h): how many ticks of logic a drawn frame may hold, and the count of them in
+# the frame phases line. JET2_EVERY_TICK makes a run whose frames another run can be compared with (docs/superpowers/
+# specs/2026-12-23-m30-device-thread-design.md, section 4): HostSkipDraw has counted the tick by then, so only the
+# decision to skip changes. The network session's and the replay's early returns stay as they are.
 PACING = [
+    after('device.cpp', '\ts_ticks++;\n\ts_ticked = true;\n',
+          '\tjet2_phase_tick();   // [jet2/port] the frame phases line counts the ticks of logic\n',
+          'every tick is counted'),
     before('device.cpp', '\tif (!s_device || s_fast || net::Session()) return 0;\n',
            '\tif (jet2::device::every_tick()) return 0;   // [jet2/port] JET2_EVERY_TICK: a tick is a frame\n',
            'no tick goes undrawn'),
+    ('device.cpp',
+     '\tif (now > s_next + period && skipped + 1 < g_options.logic / 30 && !(per > 1 && phase == per - 1 && !drawn)) {\n',
+     '\t// [jet2/port] up to JET2_MAX_TICKS ticks a drawn frame (Jet2: 2 at 60 Hz), so that the game keeps its speed\n'
+     '\t// down to 60 / JET2_MAX_TICKS frames a second; the tick after one the mission hid is drawn (late_ticks.h)\n'
+     '\tif (jet2::device::skip_tick(now, s_next, period, skipped, jet2::device::max_ticks()) && '
+     '!jet2::device::late_tick.hid_last_tick() && !(per > 1 && phase == per - 1 && !drawn)) {\n', 1,
+     'a drawn frame holds as many ticks as the option allows'),
 ]
 
 HOST_EDITS = (TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +

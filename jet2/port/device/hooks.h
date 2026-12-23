@@ -29,6 +29,7 @@
 #include "fast_hash.h"
 #include "geometry_sample.h"
 #include "handle_memo.h"
+#include "late_ticks.h"
 #include "phases.h"
 #include "placement.h"
 #include "position_program.h"
@@ -43,6 +44,8 @@ extern "C" void jet2_memory_releasing(const void * block, size_t bytes);
 
 // A draw call of the game thread's, for the frame phases (phase_marks.cpp): the first after a present ends the update.
 void jet2_phase_first_draw(void);
+// A tick of the game's logic, drawn or not (HostSkipDraw): the frame phases line counts them.
+void jet2_phase_tick(void);
 
 namespace jet2::device {
 
@@ -74,6 +77,12 @@ void frame_end();
 inline bool every_tick() {
     static const bool on = [] { const char * v = getenv("JET2_EVERY_TICK"); return v && atoi(v) != 0; }();
     return on;
+}
+
+// JET2_MAX_TICKS=1..4: the ticks of logic a drawn frame may hold when the frames are late (late_ticks.h).
+inline int max_ticks() {
+    static const int ticks = max_ticks_of(getenv("JET2_MAX_TICKS"));
+    return ticks;
 }
 
 // HashBytes of host/device.cpp: the hash, its time counted while timing.

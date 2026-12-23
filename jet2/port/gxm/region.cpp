@@ -12,7 +12,10 @@ namespace {
 
 constexpr uint32_t kCells = AlphaGrid::kCells;
 
+// A texel of alpha 255 lowers no cell, and most texels of a texture are that: they are left before the two divisions,
+// which the Cortex-A9 does in software (a 512 by 512 texture has 262,144 texels, and a grid is built at every load).
 void lower(AlphaGrid& grid, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t alpha) {
+    if (alpha == 255) return;
     uint8_t& cell = grid.smallest[y * kCells / height][x * kCells / width];
     cell = std::min(cell, alpha);
 }

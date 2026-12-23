@@ -77,7 +77,7 @@ TEST_CASE("live: counts of group 2 are sums a frame, by scene and stage") {
     const std::vector<std::string> lines = lines_of(data, 8, 2);
     REQUIRE(lines.size() == 3);
     CHECK(lines[0] == "gxm live (group 2): 2 frames, a frame 16.67 ms, GPU active 16.00 ms; parameter buffer peak 0 KB, "
-                      "partial renders 0, vertex jobs paused 0; entries lost 0, of other processes 0");
+                      "partial renders 0, vertex jobs paused 0; entries lost 0");
     CHECK(lines[1] == "gxm live scene 0 vertex: 1.0 jobs a frame, 6.00 ms on the cores, 6.00 ms first to last, "
                       "0 partial; primitives 1000 in 600 out, vertices 3000 in 2000 out");
     CHECK(lines[2] == "gxm live scene 0 fragment: 2.0 jobs a frame, 29.00 ms on the cores, 15.50 ms first to last, "
@@ -126,7 +126,7 @@ TEST_CASE("live: bytes of group 3, a second scene, firmware jobs and a partial r
     const std::vector<std::string> lines = lines_of(data, 4, 3, 2);
     REQUIRE(lines.size() == 4);
     CHECK(lines[0] == "gxm live (group 3): 1 frames, a frame 0.00 ms, GPU active 0.00 ms; parameter buffer peak 3072 KB, "
-                      "partial renders 1, vertex jobs paused 1; entries lost 2, of other processes 0");
+                      "partial renders 1, vertex jobs paused 1; entries lost 2");
     CHECK(lines[1] == "gxm live scene 1 vertex: 1.0 jobs a frame, 2.00 ms on the cores, 2.00 ms first to last, "
                       "1 partial; parameter buffer writes 512.0 KB");
     CHECK(lines[2] == "gxm live scene 1 fragment: 1.0 jobs a frame, 6.00 ms on the cores, 6.00 ms first to last, "
@@ -139,17 +139,44 @@ TEST_CASE("live: another process's jobs are counted and left out") {
     put(data, job(LiveJobType::kVertex0, 0, 5, 0, 1000), kLiveEntryJob);
     put(data, job(LiveJobType::kVertex0, 0, 5, 0, 9000, 0, 99), kLiveEntryJob);
     const std::vector<std::string> lines = lines_of(data, 2, 0);
-    REQUIRE(lines.size() == 2);
-    CHECK(lines[0].find("of other processes 1") != std::string::npos);
+    REQUIRE(lines.size() == 3);
     CHECK(lines[1] == "gxm live scene 0 vertex: 1.0 jobs a frame, 1.00 ms on the cores, 1.00 ms first to last, 0 partial");
+    CHECK(lines[2] == "gxm live other processes (such as 0x63): 1.0 jobs a frame, 9.00 ms on the cores; 0 frames of "
+                      "their own, GPU active 0.00 ms");
+}
+
+TEST_CASE("live: a frame is one that has a job of ours; the frames of another process are told apart") {
+    // Razor's overlay draws a scene of its own every frame, from another process and under frame numbers of its own.
+    // Counted with ours, they halved every mean a frame (device run m30n-v1: 117 "frames" a second at 58 a second).
+    std::vector<uint8_t> data;
+    for (uint32_t pair = 0; pair < 2; pair++) {
+        const uint32_t ours = 10 + 2 * pair, theirs = ours + 1;
+        const uint64_t t = pair * 16667ull;
+        LiveJob vertex = job(LiveJobType::kVertex2, 0, ours, t, t + 6000);
+        vertex.values.counts[0] = 1000;
+        put(data, vertex, kLiveEntryJob);
+        put(data, frame(ours, 9000, 7000), kLiveEntryFrame);
+        put(data, job(LiveJobType::kVertex2, 0, theirs, t + 9000, t + 9500, 0, 0x63), kLiveEntryJob);
+        put(data, job(LiveJobType::kFragment2, 0, theirs, t + 9500, t + 10500, 0, 0x63), kLiveEntryJob);
+        put(data, frame(theirs, 7667, 1500), kLiveEntryFrame);
+    }
+    const std::vector<std::string> lines = lines_of(data, 10, 2);
+    REQUIRE(lines.size() == 3);
+    // a frame of ours lasts until the next of ours: both kinds of frame entry lie end to end
+    CHECK(lines[0] == "gxm live (group 2): 2 frames, a frame 16.67 ms, GPU active 7.00 ms; parameter buffer peak 0 KB, "
+                      "partial renders 0, vertex jobs paused 0; entries lost 0");
+    CHECK(lines[1] == "gxm live scene 0 vertex: 1.0 jobs a frame, 6.00 ms on the cores, 6.00 ms first to last, "
+                      "0 partial; primitives 1000 in 0 out, vertices 0 in 0 out");
+    CHECK(lines[2] == "gxm live other processes (such as 0x63): 2.0 jobs a frame, 1.50 ms on the cores; 2 frames of "
+                      "their own, GPU active 1.50 ms");
 }
 
 TEST_CASE("live: the line names one of the other processes") {
     std::vector<uint8_t> data;
     put(data, job(LiveJobType::kVertex0, 0, 5, 0, 9000, 0, 0x63), kLiveEntryJob);
     const std::vector<std::string> lines = lines_of(data, 1, 0);
-    REQUIRE(lines.size() == 1);
-    CHECK(lines[0].find("of other processes 1 (such as 0x63)") != std::string::npos);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[1].find("gxm live other processes (such as 0x63): 1.0 jobs a frame, 9.00 ms") == 0);
 }
 
 TEST_CASE("live: a job of another group is lost, not misread") {
@@ -162,7 +189,7 @@ TEST_CASE("live: a job of another group is lost, not misread") {
     put(data, job(LiveJobType::kVertex1, 0, 5, 1000, 3000), kLiveEntryJob);
     const std::vector<std::string> lines = lines_of(data, 2, 1);
     REQUIRE(lines.size() == 2);
-    CHECK(lines[0].find("entries lost 1,") != std::string::npos);
+    CHECK(lines[0].find("; entries lost 1") + 16 == lines[0].size());
     CHECK(lines[1].find("1.0 jobs a frame, 2.00 ms on the cores") != std::string::npos);
 }
 
