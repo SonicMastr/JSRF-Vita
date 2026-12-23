@@ -1,0 +1,74 @@
+// The device layer's one tracker and its options, clock and log on the Vita (jet2/port/platform, host/log.cpp).
+#include "hooks.h"
+
+#include <windows.h>
+
+#include <stdlib.h>
+
+#include <jet2_platform.h>
+
+#include "host.h"
+#include "options.h"
+
+namespace jet2::device {
+
+namespace {
+
+constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";   // the file the port's entry point reads
+
+Options options;
+
+void log_line(const char * line) { HostLog("%s", line); }
+
+// The configuration file, then the environment over it. platform_main.cpp reads the same file and prints that these
+// two are not its own.
+void load_options() {
+    jet2::Config config;
+    if (jet2::read_config(CONFIG, config))
+        for (const auto & [name, value] : config.other) apply_option(options, name, value);
+    if (const char * value = getenv("JET2_DEVICE_TIMING")) apply_option(options, "--device-timing", value);
+    if (const char * value = getenv("JET2_VERIFY_KEPT")) apply_option(options, "--verify-kept", value);
+    timing = options.timing;
+    tracker.schedule.set_interval(options.verify_interval);
+    HostLog("device: timing %s, kept draws and textures verified %s (every %u frames)", options.timing ? "on" : "off",
+            options.verify_all ? "at every use" : options.verify_interval ? "in turn" : "never",
+            options.verify_interval);
+}
+
+}  // namespace
+
+Tracker tracker(&log_line);
+bool timing = false;
+const void * draw_caller = nullptr;
+
+uint64_t now_us() {
+    static LARGE_INTEGER frequency = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return f;
+    }();
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return uint64_t(counter.QuadPart) / uint64_t(frequency.QuadPart / 1000000);
+}
+
+uint64_t timed_hash(const void * data, size_t bytes) {
+    HashScope scope;
+    return hash_bytes(data, bytes);
+}
+
+void frame_end() {
+    static bool loaded;
+    if (!loaded) {
+        loaded = true;
+        load_options();
+    }
+    tracker.next_frame();
+    static char line[600];
+    if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
+        HostLog("%s", line);
+}
+
+}  // namespace jet2::device
+
+void jet2_memory_written(const void * memory) { jet2::device::written(reinterpret_cast<uintptr_t>(memory)); }

@@ -19,6 +19,8 @@ Not Jet2's: the fixes for the single x86 instructions inside C++ functions, and 
 engine, which Jet2 replaces with SSE intrinsics (x64/MUSASHI) that need sse2neon. sse2neon is not on this machine,
 so the NEON versions of jet2/vita/engine are used, through jet2/vita/patch_source.py's tables.
 """
+import runpy
+from pathlib import Path
 
 # (file, text of Jet2's entry, why it is not for this target)
 LP64_ONLY = [
@@ -197,3 +199,8 @@ HOST_EDITS = [
      '#endif\n'
      '//', 1, "the table of the game heap's blocks for overrun checks is 4 MB of BSS"),
 ]
+
+# --- the device layer: what is hashed again each frame (jet2/port/device) ---
+_DEVICE = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'device' / 'device_patches.py'))
+HOST_EDITS += _DEVICE['HOST_EDITS']
+PORT_EDITS += _DEVICE['GAME_EDITS']
