@@ -16,5 +16,7 @@ static_assert(sizeof(XMatrix) == calls::kMatrixBytes, "XMatrix");
 static_assert(TS_MAX == calls::kTransforms, "TS_MAX");
 static_assert(sizeof(D3D__RenderState) == calls::kRenderStateWords * sizeof(uint32_t), "D3D__RenderState");
 static_assert(sizeof(D3D__TextureState) == calls::kTextureStateWords * sizeof(uint32_t), "D3D__TextureState");
+static_assert(offsetof(XResource, Common) == calls::kResourceCommonOffset, "XResource::Common");
 static_assert(offsetof(XResource, Data) == calls::kResourceDataOffset, "XResource::Data");
+static_assert(XCOMMON_REFCOUNT == calls::kCommonRefcountMask, "XCOMMON_REFCOUNT");
 static_assert(sizeof(void*) != 4 || sizeof(XResource) == 12, "XResource is three words on the Vita");

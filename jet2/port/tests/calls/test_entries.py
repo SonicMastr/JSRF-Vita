@@ -18,7 +18,7 @@ import entries  # noqa: E402
 import generate  # noqa: E402
 
 SDK = Path(os.environ.get('VITASDK', '/usr/local/vitasdk'))
-RENAMED = ('recorded', 'game', 'waiting', 'waiting_cxx')
+RENAMED = ('recorded', 'game', 'waiting', 'waiting_cxx', 'split')
 
 
 def tool(name):
@@ -62,8 +62,8 @@ class Table(unittest.TestCase):
 
     def test_counts_by_kind(self):
         counts = collections.Counter(kind for _, _, kind, _ in entries.ENTRIES)
-        self.assertEqual(dict(counts), {'direct': 71, 'recorded': 21, 'game': 1, 'waiting': 36, 'waiting_cxx': 4,
-                                        'not_an_entry': 6})
+        self.assertEqual(dict(counts), {'direct': 74, 'recorded': 21, 'game': 1, 'split': 5, 'waiting': 28,
+                                        'waiting_cxx': 4, 'not_an_entry': 6})
 
     def test_a_c_entry_is_named_by_its_symbol_and_a_cxx_one_by_its_source_name(self):
         for symbol, name, kind, _ in entries.ENTRIES:
@@ -82,6 +82,23 @@ class Table(unittest.TestCase):
                              ('_Z18HostHdrPeakChangedv', 'waiting_cxx'), ('D3DDevice_SetPixelShader', 'direct'),
                              ('D3DDevice_SetRenderState_Simple', 'direct'), ('g_burstRequested', 'not_an_entry')):
             self.assertEqual(kinds[symbol], kind, symbol)
+
+    def test_the_split_entries_and_the_ones_made_direct_are_in_their_classes(self):
+        by_symbol = {symbol: (kind, reason) for symbol, _, kind, reason in entries.ENTRIES}
+        for symbol, decision in (('D3DVertexBuffer_Lock', 'M30-D13'), ('D3DResource_Release', 'M30-D14'),
+                                 ('D3DDevice_SetRenderTarget', 'M30-D14'), ('HostWindowBar', 'M30-D15'),
+                                 ('HostHudBar', 'M30-D15')):
+            kind, reason = by_symbol[symbol]
+            self.assertEqual(kind, 'split', symbol)
+            self.assertIn(decision, reason, symbol)
+        for symbol in ('D3DResource_AddRef', 'D3DDevice_GetBackBuffer', 'D3DDevice_GetDepthStencilSurface'):
+            kind, reason = by_symbol[symbol]
+            self.assertEqual(kind, 'direct', symbol)
+            self.assertIn('M30-D14', reason, symbol)
+
+    def test_the_functions_the_edits_add(self):
+        for name in ('jet2dev_single_stream', 'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar'):
+            self.assertIn(name, entries.ADDED_BY_EDITS)
 
     def test_the_renamed_data_and_game_functions(self):
         self.assertEqual(entries.RENAMED_DATA, [('D3D__RenderState', 'jet2dev_RenderState'),
@@ -107,7 +124,7 @@ class Generated(unittest.TestCase):
 
     def test_the_forced_header_renames_the_entries_the_game_functions_and_the_data(self):
         defines = self.defines()
-        self.assertEqual(len(defines), 21 + 1 + 36 + 4 + 2 + 3)
+        self.assertEqual(len(defines), 21 + 1 + 28 + 4 + 5 + 2 + 3)
         self.assertEqual(len(dict(defines)), len(defines))
         renamed = dict(defines)
         data = dict(entries.RENAMED_DATA)
@@ -123,18 +140,24 @@ class Generated(unittest.TestCase):
     def test_every_waiting_c_entry_has_a_trampoline_with_its_index(self):
         text = (self.out / 'trampolines.S').read_text(encoding='utf-8')
         lines = re.findall(r'^\s+waiting (\w+), (\d+)$', text, re.M)
-        self.assertEqual(len(lines), 36)
-        self.assertEqual([int(index) for _, index in lines], list(range(36)))
+        self.assertEqual(len(lines), 28)
+        self.assertEqual([int(index) for _, index in lines], list(range(28)))
         self.assertEqual([name for name, _ in lines], [name for _, name, _, _ in of_kind('waiting')])
+        # a split entry is a function of ours, not a trampoline
+        for _, name, _, _ in of_kind('split'):
+            self.assertNotIn(f'waiting {name},', text)
 
-    def test_the_names_table_has_the_c_entries_then_the_cxx_ones(self):
+    def test_the_names_table_has_the_c_entries_then_the_cxx_ones_then_the_split_ones(self):
         text = (self.out / 'waiting_names.h').read_text(encoding='utf-8')
-        self.assertIn('#define JET2_WAITING_COUNT 40\n', text)
+        self.assertIn('#define JET2_WAITING_COUNT 37\n', text)
         array = text.split('kJet2WaitingNames[JET2_WAITING_COUNT] = {', 1)[1].split('};', 1)[0]
         names = re.findall(r'"(\w+)"', array)
         self.assertEqual(names, [name for _, name, _, _ in of_kind('waiting')] +
-                         [name for _, name, _, _ in of_kind('waiting_cxx')])
-        self.assertEqual(len(names), 40)
+                         [name for _, name, _, _ in of_kind('waiting_cxx')] +
+                         [name for _, name, _, _ in of_kind('split')])
+        self.assertEqual(len(names), 37)
+        self.assertEqual(sorted(names[-5:]), ['D3DDevice_SetRenderTarget', 'D3DResource_Release',
+                                              'D3DVertexBuffer_Lock', 'HostHudBar', 'HostWindowBar'])
         indexes = {m.group(1): int(m.group(2))
                    for m in re.finditer(r'^#define JET2_WAITING_(?!COUNT)(\w+) (\d+)$', text, re.M)}
         self.assertEqual(indexes, {name: n for n, name in enumerate(names)})
@@ -235,7 +258,8 @@ class Check(unittest.TestCase):
 
     def test_a_rename_that_did_not_happen_fails(self):
         defined, used = listing()
-        for symbol in ('D3DDevice_SetTransform', 'D3DDevice_Swap', '_Z12HostSetVSyncb', 'D3DDevice_GetTransform'):
+        for symbol in ('D3DDevice_SetTransform', 'D3DDevice_Swap', '_Z12HostSetVSyncb', 'D3DDevice_GetTransform',
+                       'D3DDevice_SetRenderTarget', 'HostHudBar'):
             without = defined - {check_entries.renamed_symbol(symbol)}
             lines = check_entries.problems(without | {symbol}, used)
             self.assertEqual(len(lines), 1, lines)
@@ -243,7 +267,7 @@ class Check(unittest.TestCase):
 
     def test_a_function_jet2_no_longer_has_fails(self):
         defined, used = listing()
-        for symbol in ('D3DDevice_CopyRects', 'D3DDevice_End', '_Z14HostMaxSamplesv'):
+        for symbol in ('D3DDevice_CopyRects', 'D3DDevice_End', '_Z14HostMaxSamplesv', 'D3DVertexBuffer_Lock'):
             renamed = check_entries.renamed_symbol(symbol)
             lines = check_entries.problems(defined - {renamed}, used)
             self.assertEqual(len(lines), 1, lines)

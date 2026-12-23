@@ -3,9 +3,12 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
 
+#include "buffers.h"
 #include "platform.h"
 #include "records.h"
+#include "sizes.h"
 
 namespace jet2::calls {
 
@@ -41,6 +44,56 @@ template <class Record>
 bool recorded(const Record& record, const void* tail = nullptr, uint64_t tail_bytes = 0) {
     return write_record(Record::kType, &record, sizeof record, tail, tail_bytes);
 }
+
+// As write_record(), for a tail the caller fills in place before commit_record(): answers where the tail starts, or
+// null where write_record() would answer false.
+uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
+void commit_record();
+
+// ---- what the split entries and the dynamic draws need (spec M30-D13 to D15) ----------------------------------------
+
+// What the game thread keeps of its own calls, from start(). Read only outside inline mode.
+struct GameCopies {
+    void* stream_buffer = nullptr;       // SetStreamSource's for stream 0, and its stride
+    uint32_t stream_stride = 0;
+    uint32_t stream_data = 0;            // the Data that stream_facts was found by
+    BufferFacts* stream_facts = nullptr;
+    uint32_t base_vertex = 0;            // SetIndices'
+    uint32_t vertex_shader = 2;          // SetVertexShader's; Jet2's handle starts at 2, D3DFVF_XYZ
+    void* colour = nullptr;              // the bound targets as Jet2's device layer has them once all is played (D14)
+    void* depth = nullptr;
+};
+GameCopies& game_copies();
+VertexBuffers& vertex_buffers();
+
+// An XResource's Data, its second word (Jet2 host/xd3d.h; sizes.h), and the memory at that 32-bit address.
+inline uint32_t resource_data(const void* resource) {
+    uint32_t data;
+    memcpy(&data, static_cast<const uint8_t*>(resource) + kResourceDataOffset, sizeof data);
+    return data;
+}
+inline uint8_t* resource_memory(uint32_t address) {
+    return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(address));
+}
+
+// What the game thread counts for the calls line (spec M30-D12).
+void count_dynamic_lock();
+void count_copied_draw(uint64_t bytes);
+void count_answer_differing();
+
+// Before a draw from a dynamic buffer that is made by reference (spec M30-D13): thread mode returns once the device
+// thread has played every record, and check mode looks at its reads as at any wait.
+void wait_before_reference_draw();
+
+// check mode: while one lives, draws note no reads. Thread mode makes them at once, so nothing they read is read late
+// (spec M30-D16).
+class UnnotedReads {
+public:
+    UnnotedReads();
+    ~UnnotedReads();
+    UnnotedReads(const UnnotedReads&) = delete;
+    UnnotedReads& operator=(const UnnotedReads&) = delete;
+};
 
 // The game thread's copy of the transforms it gave SetTransform (spec M30-D5).
 void keep_transform(uint32_t state, const void* matrix);

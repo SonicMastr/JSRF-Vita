@@ -136,3 +136,126 @@ TEST_CASE("check: the other modes keep nothing") {
         CHECK(check_lines(engine).empty());
     }
 }
+
+// ---- dynamic vertex buffers (spec M30-D13, D16) ---------------------------------------------------------------------
+
+namespace {
+
+const fake::Call& last_call() { return fake::device_calls().back(); }
+
+std::vector<uint8_t> bytes_at(const uint8_t* from, size_t count) { return std::vector<uint8_t>(from, from + count); }
+
+}  // namespace
+
+TEST_CASE("check: a draw from a dynamic buffer is made at once as the draw of its copy") {
+    Engine engine(Mode::Check);
+    test::LowMemory memory;
+    memory.number();
+    test::Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    fake::keep_drawn_vertices(true);
+    D3DDevice_DrawVertices(4, 1, 3);
+    CHECK(last_call().text == "D3DDevice_DrawVerticesUP 0x4 0x3 0xc" + fake::bytes_text(memory.bytes() + 12, 36));
+    CHECK(last_call().vertices == bytes_at(memory.bytes() + 12, 36));
+    const uint16_t indices[] = {2, 4, 3};
+    D3DDevice_DrawIndexedVertices(4, 3, indices);
+    const uint16_t rebased[] = {0, 2, 1};
+    CHECK(last_call().text ==
+          "D3DDevice_DrawIndexedVerticesUP 0x4 0x3 0xc" + fake::bytes_text(rebased, sizeof rebased));
+    std::vector<uint8_t> expected = bytes_at(memory.bytes() + 2 * 12, 12);
+    for (int vertex : {4, 3}) {
+        const std::vector<uint8_t> more = bytes_at(memory.bytes() + vertex * 12, 12);
+        expected.insert(expected.end(), more.begin(), more.end());
+    }
+    CHECK(last_call().vertices == expected);
+    CHECK(jet2::calls::counters().copied_draws == 2);
+}
+
+TEST_CASE("check: a dynamic buffer's lock and draw do not look at the reads") {
+    Engine engine(Mode::Check);
+    test::LowMemory memory;
+    test::Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    D3DDevice_SetStreamSource(0, nullptr, 0);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, sizeof s_vertices, 1);
+    draw();   // by reference: it notes s_vertices
+    D3DDevice_SetStreamSource(0, &buffer, 12);
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&buffer, 0, 0, &data, 0);
+    D3DDevice_DrawVertices(4, 0, 3);
+    s_vertices[0] = 2;
+    wait_here();
+    CHECK(differences() == 1);
+}
+
+TEST_CASE("check: a dynamic draw made by reference looks at the reads and notes none") {
+    Engine engine(Mode::Check);
+    test::LowMemory memory;
+    test::Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    D3DDevice_SetStreamSource(0, nullptr, 0);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, sizeof s_vertices, 1);
+    draw();
+    s_vertices[0] = 2;
+    D3DDevice_SetStreamSource(0, &buffer, 12);
+    fake::set_single_stream(false);
+    D3DDevice_DrawVertices(4, 0, 3);   // by reference: thread mode waits here
+    CHECK(differences() == 1);
+    s_vertices[0] = 3;
+    wait_here();
+    CHECK(differences() == 1);   // thread mode made it at once
+}
+
+TEST_CASE("check: each split entry counts an answer that is not Jet2's") {
+    Engine engine(Mode::Check);
+    test::Resource a{3, 0x1000, 0}, b{3, 0x2000, 0}, depth{3, 0x3000, 0};
+    test::bound_targets(a, depth);
+    fake::set_bars(2.0f, 2.0f);
+    CHECK(D3DResource_Release(&b) == 2);
+    D3DDevice_SetRenderTarget(&b, &depth);
+    CHECK(HostWindowBar() == 2.0f);
+    CHECK(HostHudBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 0);
+
+    fake::set_release_answer_shift(1);
+    CHECK(D3DResource_Release(&b) == 3);   // the game has Jet2's answer
+    CHECK(jet2::calls::counters().answers_differing == 1);
+    fake::set_render_target_ignored(true);
+    D3DDevice_SetRenderTarget(&a, &depth);
+    CHECK(jet2::calls::counters().answers_differing == 2);
+    fake::set_bars(2.0f, 3.0f);
+    CHECK(HostWindowBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 3);
+    CHECK(HostHudBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 4);
+}
+
+TEST_CASE("check: SetRenderTarget does not look at the reads") {
+    Engine engine(Mode::Check);
+    test::Resource a{1, 0x1000, 0}, b{2, 0x2000, 0}, depth{2, 0x3000, 0};
+    test::bound_targets(b, depth);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, sizeof s_vertices, 1);
+    draw();
+    D3DDevice_SetRenderTarget(&a, &depth);
+    s_vertices[0] = 2;
+    wait_here();
+    CHECK(differences() == 1);
+}
+
+TEST_CASE("check: a lock that answers another pointer than Jet2's is counted") {
+    Engine engine(Mode::Check);
+    test::LowMemory memory;
+    test::Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&buffer, 8, 0, &data, 0);
+    CHECK(data == memory.bytes() + 8);
+    CHECK(jet2::calls::counters().answers_differing == 0);
+    fake::set_lock_answer_shift(4);
+    D3DVertexBuffer_Lock(&buffer, 8, 0, &data, 0);
+    CHECK(data == memory.bytes() + 12);   // the game has Jet2's answer
+    CHECK(jet2::calls::counters().answers_differing == 1);
+}

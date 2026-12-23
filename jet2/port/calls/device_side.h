@@ -10,6 +10,8 @@ extern "C" {
 void jet2_calls_state_initialised(void);
 // The end of D3DDevice_SetPixelShader: the device layer's shader is this definition (spec M30-D5).
 void jet2_calls_pixel_shader(const void* definition);
+// The end of ResetSizes: the device layer has bound these targets (spec M30-D14).
+void jet2_calls_targets_bound(void* colour, void* depth);
 // The caller of the draw being made, when one is; else `fallback` (DrawScope).
 void* jet2_calls_draw_caller(void* fallback);
 // check mode (spec M30-D10): a draw that is not kept reads these bytes of the game's memory. Nothing in other modes.

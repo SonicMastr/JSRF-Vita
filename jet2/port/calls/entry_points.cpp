@@ -7,7 +7,12 @@
 
 #include <string.h>
 
+#include <vector>
+
+#include "buffers.h"
 #include "device_layer.h"
+#include "dynamic_draws.h"
+#include "engine.h"
 #include "game_side.h"
 #include "records.h"
 #include "recording.h"
@@ -18,11 +23,124 @@ using namespace jet2::calls;
 
 namespace {
 
-// An XResource's Data, its second word (Jet2 host/xd3d.h; sizes.h).
+// An index buffer's memory, as Jet2's SetIndices gives it to D3D__IndexData.
 uint32_t* index_data_of(const void* resource) {
-    uint32_t data;
-    memcpy(&data, static_cast<const uint8_t*>(resource) + kResourceDataOffset, sizeof data);
-    return reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(data));
+    return reinterpret_cast<uint32_t*>(resource_memory(resource_data(resource)));
+}
+
+// The game thread's copy of what SetStreamSource binds (spec M30-D13). A buffer bound above stream 0 is read by draws
+// recorded by reference, so it is never dynamic.
+void keep_stream_source(uint32_t stream, void* buffer, uint32_t stride) {
+    if (mode() == Mode::Inline) return;
+    if (stream != 0) {
+        if (buffer) vertex_buffers().bound_above_stream_0(*vertex_buffers().facts(resource_data(buffer)));
+        return;
+    }
+    GameCopies& copies = game_copies();
+    copies.stream_buffer = buffer;
+    copies.stream_stride = stride;
+    copies.stream_data = buffer ? resource_data(buffer) : 0;
+    copies.stream_facts = buffer ? vertex_buffers().facts(copies.stream_data) : nullptr;
+}
+
+// ---- draws from a dynamic buffer (spec M30-D13) ---------------------------------------------------------------------
+
+// check mode's copy of a draw's indices and vertices, laid out as a record's tail. Only the game thread uses it.
+std::vector<uint8_t> s_check_copy;
+
+// The facts of stream 0's buffer, or null when it has none. Looked up again when the header's Data changed
+// (XGSetVertexBufferHeader) or the facts were forgotten.
+BufferFacts* stream_0_facts() {
+    GameCopies& copies = game_copies();
+    if (!copies.stream_buffer) return nullptr;
+    const uint32_t data = resource_data(copies.stream_buffer);
+    if (!copies.stream_facts || data != copies.stream_data) {
+        copies.stream_data = data;
+        copies.stream_facts = vertex_buffers().facts(data);
+    }
+    return copies.stream_facts;
+}
+
+// Whether the draw is to carry its vertices: it reads a dynamic buffer on stream 0. A buffer that is not dynamic is
+// marked drawn.
+bool draws_dynamic_buffer(uint32_t count) {
+    if (mode() == Mode::Inline || count == 0) return false;
+    BufferFacts* facts = stream_0_facts();
+    return facts && vertex_buffers().draw_is_copied(*facts);
+}
+
+// Whether a copy of stream 0 is all the draw reads: the layout reads that stream alone, and it has a stride.
+bool can_copy_vertices() {
+    return game_copies().stream_stride != 0 && jet2dev_single_stream(game_copies().vertex_shader);
+}
+
+// A draw from a dynamic buffer that cannot carry its vertices: made by reference, on the game thread, once the device
+// thread has played everything before it.
+template <class Draw>
+void draw_by_reference(void* caller, Draw draw) {
+    wait_before_reference_draw();
+    const UnnotedReads unnoted;
+    const PlayedDraw played(caller);
+    draw();
+}
+
+// DrawVertices from a dynamic buffer: the DrawVerticesUP of the same vertices, which fetches the same floats.
+void draw_dynamic_vertices(uint32_t type, uint32_t first, uint32_t count, void* caller) {
+    if (!can_copy_vertices())
+        return draw_by_reference(caller, [&] { jet2dev_D3DDevice_DrawVertices(type, first, count); });
+    const uint32_t stride = game_copies().stream_stride;
+    const uint8_t* vertices = resource_memory(game_copies().stream_data + first * stride);
+    const uint64_t bytes = uint64_t(count) * stride;
+    if (mode() == Mode::Check) {   // the same draw at once, from a copy of the bytes (spec M30-D16)
+        s_check_copy.assign(vertices, vertices + bytes);
+        const PlayedDraw played(caller);
+        jet2dev_D3DDevice_DrawVerticesUP(type, count, s_check_copy.data(), stride);
+    } else if (!recorded(DrawVerticesUP{{}, type, count, stride, caller}, vertices, bytes)) {
+        // too large for the ring: the device thread has played everything, so by reference as a large UP draw is
+        const PlayedDraw played(caller);
+        jet2dev_D3DDevice_DrawVertices(type, first, count);
+        return;
+    }
+    count_copied_draw(bytes);
+}
+
+// The tail of a DrawIndexedVerticesUP: the indices counted from the lowest, then the vertices from there on.
+void fill_indexed_tail(uint8_t* tail, const uint16_t* indices, uint32_t count, uint32_t lowest,
+                       const uint8_t* vertices, uint64_t vertex_bytes) {
+    rebase_indices(indices, count, lowest, reinterpret_cast<uint16_t*>(tail));
+    memcpy(tail + padded_index_bytes(count), vertices, static_cast<size_t>(vertex_bytes));
+}
+
+// DrawIndexedVertices from a dynamic buffer: Jet2 fetches the vertices from the base plus the lowest index to the base
+// plus the highest, and expands the indices less the lowest. The UP draw hands it those vertices and those indices.
+void draw_dynamic_indexed(uint32_t type, uint32_t count, const void* indices, void* caller) {
+    if (!can_copy_vertices())
+        return draw_by_reference(caller, [&] { jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices); });
+    const uint16_t* given = static_cast<const uint16_t*>(indices);
+    const IndexRange range = index_range(given, count);
+    const uint32_t stride = game_copies().stream_stride;
+    const uint32_t first = game_copies().base_vertex + range.lowest;
+    const uint8_t* vertices = resource_memory(game_copies().stream_data + first * stride);
+    const uint64_t index_bytes = padded_index_bytes(count);
+    const uint64_t vertex_bytes = uint64_t(range.highest - range.lowest + 1) * stride;
+    if (mode() == Mode::Check) {
+        s_check_copy.resize(static_cast<size_t>(index_bytes + vertex_bytes));
+        fill_indexed_tail(s_check_copy.data(), given, count, range.lowest, vertices, vertex_bytes);
+        const PlayedDraw played(caller);
+        jet2dev_D3DDevice_DrawIndexedVerticesUP(type, count, s_check_copy.data(), s_check_copy.data() + index_bytes,
+                                                stride);
+    } else {
+        const DrawIndexedVerticesUP record{{}, type, count, stride, static_cast<uint32_t>(vertex_bytes), caller};
+        uint8_t* tail = reserve_record(record.kType, &record, sizeof record, index_bytes + vertex_bytes);
+        if (!tail) {   // too large for the ring, as a large UP draw
+            const PlayedDraw played(caller);
+            jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices);
+            return;
+        }
+        fill_indexed_tail(tail, given, count, range.lowest, vertices, vertex_bytes);
+        commit_record();
+    }
+    count_copied_draw(uint64_t(count) * sizeof(uint16_t) + vertex_bytes);
 }
 
 }  // namespace
@@ -36,6 +154,7 @@ __attribute__((noinline)) void D3DDevice_DrawVertices(uint32_t type, uint32_t fi
     void* caller = __builtin_return_address(0);
     if (!on_game_thread("D3DDevice_DrawVertices")) return jet2dev_D3DDevice_DrawVertices(type, first, count);
     sync_point();
+    if (draws_dynamic_buffer(count)) return draw_dynamic_vertices(type, first, count, caller);
     if (recorded(DrawVertices{{}, type, first, count, caller})) return;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_DrawVertices(type, first, count);
@@ -58,6 +177,7 @@ __attribute__((noinline)) void D3DDevice_DrawIndexedVertices(uint32_t type, uint
     if (!on_game_thread("D3DDevice_DrawIndexedVertices"))
         return jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices);
     sync_point();
+    if (draws_dynamic_buffer(count)) return draw_dynamic_indexed(type, count, indices, caller);
     if (recorded(DrawIndexedVertices{{}, type, count, indices, caller})) return;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices);
@@ -128,7 +248,10 @@ void D3DDevice_SetTexture(uint32_t stage, void* texture) {
 }
 
 void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
-    if (on_game_thread("D3DDevice_SetStreamSource") && recorded(SetStreamSource{{}, stream, buffer, stride})) return;
+    if (!on_game_thread("D3DDevice_SetStreamSource"))
+        return jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
+    keep_stream_source(stream, buffer, stride);
+    if (recorded(SetStreamSource{{}, stream, buffer, stride})) return;
     jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
 }
 
@@ -136,12 +259,15 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
     if (!on_game_thread("D3DDevice_SetIndices")) return jet2dev_D3DDevice_SetIndices(indices, base);
     // the game reads D3D__IndexData in its next statement (spec M30-D5); the device layer sets its own copy
     D3D__IndexData = indices ? index_data_of(indices) : nullptr;
+    game_copies().base_vertex = base;
     if (recorded(SetIndices{{}, indices, base})) return;
     jet2dev_D3DDevice_SetIndices(indices, base);
 }
 
 void D3DDevice_SetVertexShader(uint32_t handle) {
-    if (on_game_thread("D3DDevice_SetVertexShader") && recorded(SetVertexShader{{}, handle})) return;
+    if (!on_game_thread("D3DDevice_SetVertexShader")) return jet2dev_D3DDevice_SetVertexShader(handle);
+    game_copies().vertex_shader = handle;
+    if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }
 

@@ -1,7 +1,7 @@
 """Writes what the build makes from entries.py (spec M30-D2):
   rename.h          forced (-include) into Jet2's three device-layer files only: their functions and the two arrays get
                     jet2dev_ names, so the real names are free for jet2/port/calls
-  waiting_names.h   the waiting entries by index, for the engine's counts and the four C++ entries
+  waiting_names.h   the waiting and split entries by index, for the engine's counts and the entries that wait in C++
   trampolines.S     the real name of each waiting C entry: wait for the device thread, then Jet2's function
 A file is written only when its text changed, so an unchanged table rebuilds nothing.
 
@@ -45,12 +45,13 @@ def names_of(*kinds):
 
 
 def waiting_names():
-    """In index order: the C entries (whose trampolines carry the index), then the C++ ones."""
-    return names_of('waiting') + names_of('waiting_cxx')
+    """In index order: the C entries (whose trampolines carry the index), then the C++ ones, then the split ones, which
+    wait only now and then (spec M30 section 11)."""
+    return names_of('waiting') + names_of('waiting_cxx') + names_of('split')
 
 
 def rename_h():
-    functions = names_of('recorded', 'game', 'waiting', 'waiting_cxx') + entries.RENAMED_GAME_FUNCTIONS
+    functions = names_of('recorded', 'game', 'waiting', 'waiting_cxx', 'split') + entries.RENAMED_GAME_FUNCTIONS
     lines = [f'// {HEADER_NOTE}',
              "// Forced into Jet2's host/device.cpp, textures.cpp and shaders.cpp only (spec M30-D2): their functions",
              '// are then jet2dev_<name>, and jet2/port/calls defines the real names.',
@@ -63,7 +64,7 @@ def rename_h():
 def waiting_names_h():
     names = waiting_names()
     lines = [f'// {HEADER_NOTE}',
-             '// The waiting entries by index, as jet2_calls_enter_waiting counts them (spec M30-D12).',
+             '// The waiting and split entries by index, as jet2_calls_enter_waiting counts them (spec M30-D12).',
              '#pragma once', '',
              f'#define JET2_WAITING_COUNT {len(names)}',
              'static const char* const kJet2WaitingNames[JET2_WAITING_COUNT] = {',

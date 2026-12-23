@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Jet2's host/device.cpp after every patch list and calls_patches.py (spec M30-D4, D5, D6; plan M30b task B2):
-calls/check_patches.py writes the patched copy into a temporary folder under /tmp, which is deleted at once, and these
-tests read it. Needs a Jet2 clone (JET2). Run through jet2/port/tests/calls/run_py.sh."""
+"""Jet2's host/device.cpp after every patch list and calls_patches.py (spec M30-D4, D5, D6, D13 to D15; plans M30b
+task B2 and M30c task A1): calls/check_patches.py writes the patched copy into a temporary folder under $HOME/.cache,
+which is deleted at once, and these tests read it. Needs a Jet2 clone (JET2). Run through jet2/port/tests/calls/run_py.sh."""
 import importlib.util
 import os
 import re
@@ -42,6 +42,13 @@ SIGNATURES = [
     'DWORD stencil) {',
     'extern "C" void HostBackdrop(int on) {',
     'extern "C" void HostEndScene(void) {',
+    # the split entries, and the direct one the SetRenderTarget half calls (spec M30-D13 to D15)
+    'void __stdcall D3DVertexBuffer_Lock(XResource * buffer, UINT offset, UINT, BYTE ** data, DWORD) {',
+    'ULONG __stdcall D3DResource_Release(XResource * r) {',
+    'ULONG __stdcall D3DResource_AddRef(XResource * r) {',
+    'void __stdcall D3DDevice_SetRenderTarget(XPixelContainer * colour, XPixelContainer * depth) {',
+    'extern "C" float HostHudBar(void) {',
+    'extern "C" float HostWindowBar(void) {',
 ]
 
 
@@ -54,7 +61,9 @@ def load_check():
 
 
 def patched_device():
-    with tempfile.TemporaryDirectory(prefix='jet2-calls-patched-') as out:
+    cache = Path.home() / '.cache'
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='jet2-calls-patched-', dir=cache) as out:
         result = subprocess.run([sys.executable, str(PORT / 'calls' / 'check_patches.py'), '--jet2', str(JET2),
                                  '--out', out], capture_output=True, text=True)
         if result.returncode:
@@ -173,6 +182,78 @@ class PatchedCalls(unittest.TestCase):
         indexed = function(self.text, 'static void DrawIndices(')
         self.assertIn('if (!up) jet2_calls_read(indices, (size_t)count * sizeof(WORD));', indexed)
         self.assertTrue(indexed.index('DrawKept(') < indexed.index('jet2_calls_read(') < indexed.index('UINT low = '))
+
+    def body(self, signature):
+        """A function's lines after its signature, without the closing brace."""
+        return function(self.text, signature).split('\n', 1)[1].rsplit('\n}', 1)[0]
+
+    def test_jet2s_functions_are_what_the_halves_answer(self):
+        """What the game thread's halves copy of Jet2's functions (spec M30-D13 to D15); a change in Jet2 stops here."""
+        lock = self.body('void __stdcall D3DVertexBuffer_Lock(')
+        self.assertIn('*data = (BYTE *)buffer->Data + offset;', lock)
+        release = self.body('ULONG __stdcall D3DResource_Release(')
+        for line in ('if (!r) return 0;', 'DWORD count = r->Common & XCOMMON_REFCOUNT;', 'if (!count) return 0;',
+                     'r->Common--;', 'count--;', 'if (!count && (r->Common & XCOMMON_CREATED)) {', 'return count;'):
+            self.assertIn(line, release)
+        self.assertEqual(self.body('ULONG __stdcall D3DResource_AddRef('),
+                         '\tr->Common++;\n\treturn r->Common & XCOMMON_REFCOUNT;')
+        target = self.body('void __stdcall D3DDevice_SetRenderTarget(')
+        for line in ('if (colour && colour != s_renderTarget) {', 'if (depth != s_depthStencil) {',
+                     'if (depth) D3DResource_AddRef((XResource *)depth);'):
+            self.assertIn(line, target)
+        self.assertEqual(target.count('if (old) D3DResource_Release((XResource *)old);'), 2)
+        self.assertEqual(self.body('extern "C" float HostHudBar('),
+                         '\tif (s_menu || s_wideScale >= 1.0f || !CurrentTargets().colour->wide) return 0;\n'
+                         '\treturn HudOut();')
+        self.assertEqual(self.body('extern "C" float HostWindowBar('),
+                         '\tif (s_wideScale >= 1.0f || !CurrentTargets().colour->wide) return 0;\n'
+                         '\treturn HudOut();')
+        self.assertIn('HostSizeOf(info.width, info.height, t->hostWidth, t->hostHeight, t->wide, '
+                      's_sceneTargets.count(surface->Data) != 0);', self.body('static Target * ColourTarget('))
+        # the game thread's copy of the vertex shader handle starts where Jet2's does
+        self.assertIn('static DWORD s_vertexHandle = 2;\n', self.text)
+        self.assertIn('if (stream < 16) s_streams[stream] = { buffer, stride };', self.body(
+            'void __stdcall D3DDevice_SetStreamSource('))
+        self.assertIn('s_baseVertex = base;', self.body('void __stdcall D3DDevice_SetIndices('))
+
+    def test_the_single_stream_question_reads_only(self):
+        answer = self.body('extern "C" int jet2dev_single_stream(DWORD handle) {')
+        self.assertIn('HandleObject(handle - 1)', answer)
+        self.assertIn('LayoutFromFvf(handle, layout);', answer)
+        self.assertIn('VertexLayout layout;', answer)
+        self.assertIn('layout.streams == 1', answer)
+        for touched in ('s_fvfLayout', 's_fvfOfLayout', 's_vertexHandle', 'CurrentProgramObject', 'CurrentLayout'):
+            self.assertNotIn(touched, answer)
+        self.assertGreater(self.text.index('extern "C" int jet2dev_single_stream('),
+                           self.text.index('static const VertexLayout & CurrentLayout() {'))
+
+    def test_the_targets_are_bound_and_answered_by_functions_of_their_own(self):
+        bind = self.body('void jet2dev_bind_targets(XPixelContainer * colour, XPixelContainer * depth) {')
+        lines = self.body('void __stdcall D3DDevice_SetRenderTarget(').split('\n')
+        # the viewport as Jet2's function ends: its last two lines, verbatim
+        self.assertEqual(bind, '\ts_renderTarget = colour;\n\ts_depthStencil = depth;\n' + '\n'.join(lines[-2:]))
+        bound = self.body('void jet2dev_bound_targets(XPixelContainer ** colour, XPixelContainer ** depth) {')
+        self.assertEqual(bound, '\t*colour = s_renderTarget;\n\t*depth = s_depthStencil;')
+        # in the same extern "C" block as Jet2's function: after it, before the block's next function
+        start = self.text.index('void __stdcall D3DDevice_SetRenderTarget(')
+        self.assertTrue(start < self.text.index('void jet2dev_bind_targets(') <
+                        self.text.index('void __stdcall D3DDevice_SetViewport('))
+
+    def test_reset_sizes_tells_the_engine_the_bound_targets(self):
+        reset = self.body('static void ResetSizes(')
+        self.assertIn('D3DResource_AddRef((XResource *)s_depthStencil);\n'
+                      '\tjet2_calls_targets_bound(s_renderTarget, s_depthStencil);', reset)
+        self.assertEqual(self.text.count('jet2_calls_targets_bound('), 1)
+
+    def test_the_bars_question_is_answered_from_a_given_target(self):
+        answer = self.body('extern "C" float jet2game_bar(const XPixelContainer * colour, int hud) {')
+        self.assertIn('if ((hud && s_menu) || s_wideScale >= 1.0f) return 0;', answer)
+        self.assertIn('XDecodeTexture(colour)', answer)
+        self.assertIn('HostSizeOf(info.width, info.height, width, height, wide, s_sceneTargets.count(colour->Data) '
+                      '!= 0);', answer)
+        self.assertIn('return HudOut();', answer)
+        for touched in ('CurrentTargets', 'ColourTarget', 's_colourTargets', 's_renderTarget'):
+            self.assertNotIn(touched, answer)
 
     def test_the_entry_points_header_is_included_once(self):
         self.assertEqual(self.text.count(f'#include "{calls_patches.DEVICE_SIDE}"'), 1)

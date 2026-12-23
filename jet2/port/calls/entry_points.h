@@ -1,6 +1,6 @@
-// The names the game calls that our code defines (entry_points.cpp and entry_points_cxx.cpp): the recorded entries,
-// D3DDevice_GetTransform and the four typed waiting entries, with Jet2's prototypes in plain types. The other waiting
-// entries are the build's trampolines.
+// The names the game calls that our code defines (entry_points.cpp, entry_points_resources.cpp and
+// entry_points_cxx.cpp): the recorded entries, D3DDevice_GetTransform, the split entries and the four typed waiting
+// entries, with Jet2's prototypes in plain types. The other waiting entries are the build's trampolines.
 #pragma once
 
 #include <stdint.h>
@@ -29,6 +29,13 @@ void D3DDevice_SetViewport(const void* viewport);
 void D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, uint32_t colour, float z, uint32_t stencil);
 void HostBackdrop(int on);
 void HostEndScene(void);
+
+// The split entries (spec M30 section 11; entry_points_resources.cpp).
+void D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b);
+uint32_t D3DResource_Release(void* resource);
+void D3DDevice_SetRenderTarget(void* colour, void* depth);
+float HostWindowBar(void);
+float HostHudBar(void);
 
 }  // extern "C"
 

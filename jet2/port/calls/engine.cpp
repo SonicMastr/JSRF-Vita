@@ -47,6 +47,9 @@ DrawAction s_sent_action;
 DeviceThread s_device;
 ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
+GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
+VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
+bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_counters;
 Counters s_reported;   // the counts at the last line
 uint32_t s_interval_frames = 0;
@@ -129,6 +132,12 @@ void check_reads() {
     s_using_reads = false;
 }
 
+// A record written into the ring, for the calls line.
+void count_record(uint32_t bytes) {
+    s_counters.records++;
+    s_counters.record_bytes += bytes;
+}
+
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
 // and the game thread's transforms become identity, as InitState makes the device layer's.
 void take_initial_state() {
@@ -151,6 +160,9 @@ void start(const Options& options, Platform* platform) {
     reset_played();
     s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
+    s_game_copies = GameCopies{};
+    s_vertex_buffers.clear();
+    s_reads_unnoted = false;
     s_counters = Counters{};
     s_counters.waits.assign(JET2_WAITING_COUNT, 0);
     s_reported = s_counters;
@@ -179,6 +191,7 @@ const Counters& counters() {
 
 void frame_end() {
     if (!is_game_thread()) return;   // before start(), after stop(), or another thread
+    s_vertex_buffers.next_frame();
     s_interval_frames++;
     const uint64_t now_us = s_platform->now_us();
     if (now_us - s_interval_start_us < kReportUs) return;
@@ -212,8 +225,7 @@ void sync_point() {
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes) {
     if (s_mode != Mode::Thread) return false;   // the caller makes the call
     if (const uint32_t bytes = s_device.write(type, record, record_bytes, tail, tail_bytes)) {
-        s_counters.records++;
-        s_counters.record_bytes += bytes;
+        count_record(bytes);
         return true;
     }
     // Too large for the ring (a large UP draw): the caller makes the call itself, once everything before it has been
@@ -221,6 +233,36 @@ bool write_record(RecordType type, const void* record, uint32_t record_bytes, co
     s_device.wait_until_played();
     return false;
 }
+
+uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes) {
+    if (s_mode != Mode::Thread) return nullptr;   // the caller makes the call
+    if (uint8_t* tail = s_device.reserve(type, record, record_bytes, tail_bytes)) {
+        count_record(static_cast<uint32_t>(record_size(record_bytes, tail_bytes)));
+        return tail;
+    }
+    s_device.wait_until_played();   // too large for the ring, as in write_record()
+    return nullptr;
+}
+
+void commit_record() { s_device.commit(); }
+
+GameCopies& game_copies() { return s_game_copies; }
+VertexBuffers& vertex_buffers() { return s_vertex_buffers; }
+
+void count_dynamic_lock() { s_counters.dynamic_locks++; }
+void count_copied_draw(uint64_t bytes) {
+    s_counters.copied_draws++;
+    s_counters.copied_bytes += bytes;
+}
+void count_answer_differing() { s_counters.answers_differing++; }
+
+void wait_before_reference_draw() {
+    check_reads();
+    if (s_mode == Mode::Thread) s_device.wait_until_played();
+}
+
+UnnotedReads::UnnotedReads() { s_reads_unnoted = true; }
+UnnotedReads::~UnnotedReads() { s_reads_unnoted = false; }
 
 void keep_transform(uint32_t state, const void* matrix) {
     if (state < kTransforms) memcpy(s_transforms[state], matrix, kMatrixBytes);
@@ -237,6 +279,12 @@ void copy_transform(uint32_t state, void* matrix) {
 using namespace jet2::calls;
 
 extern "C" {
+
+// Jet2's ResetSizes has bound the device's own two targets, inside CreateDevice or Reset (spec M30-D14).
+void jet2_calls_targets_bound(void* colour, void* depth) {
+    s_game_copies.colour = colour;
+    s_game_copies.depth = depth;
+}
 
 void jet2_calls_state_initialised(void) {
     // The caller is inside Direct3D_CreateDevice or D3DDevice_Reset, both waiting: it holds the device layer.
@@ -255,7 +303,7 @@ void* jet2_calls_draw_caller(void* fallback) {
 
 void jet2_calls_read(const void* memory, size_t bytes) {
     // every draw of the thread mode calls this too: the mode is the first thing looked at
-    if (s_mode != Mode::Check || !is_game_thread()) return;
+    if (s_mode != Mode::Check || s_reads_unnoted || !is_game_thread()) return;
     s_using_reads = true;   // a check in the middle of a note would forget what is being added
     s_reads.note(memory, bytes, played_draws(), played_caller());
     s_using_reads = false;
