@@ -1,6 +1,7 @@
 #pragma once
 // Frame slot allocation: the memory a frame's dynamic vertices, indices and uniform blocks are written into, read by
-// the GPU until that frame's fragments are done. The Recorder (encode.h) is its only writer.
+// the GPU until that frame's fragments are done. Only the Recorder (encode.h) allocates in it; the blocks are written by
+// the render thread, from the recorder's fill records (records.h), or by the recorder itself.
 //
 // Memory: one block of kSlots * slot_bytes, mapped once for the GPU (read), uncached main memory (the CPU writes it
 // every frame; memory.h's frame-slot budget). Offsets are from the block's start: base() + offset is the pointer.

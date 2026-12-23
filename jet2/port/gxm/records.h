@@ -31,6 +31,11 @@
 //                                vertices, indices             bytes, slot     s_fetched/s_expanded, as above
 //   EndFrame (:130)              back                          handle
 //
+// A draw's bytes for the slot travel as FillSlot and FillConstants records before its Draw record: the recorder takes the
+// block in the slot, and the render thread writes it (writing the slot's uncached memory is slow, and the device thread
+// is the saturated one). The vertex constants travel as what differs from the block before (constants_mirror.h). The
+// recorder writes a block itself only when it does not fit a record, or with JET2_GXM_SLOT_FILL=device.
+//
 // Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the game thread; SetHdr/
 // SetHdrMetadata keep gpu.h's defaults (no HDR); Resize is a no-op (design table, section 1); DisplayHdr,
 // FloatToBgra and ShaderCachePath are free functions.
@@ -68,6 +73,8 @@ enum class RecordType : uint16_t {
     Present,
     SetVSync,
     Shutdown,
+    FillSlot,       // bytes of the next draw's block in the frame slot
+    FillConstants,  // the next draw's vertex constants, as the rows that changed
 };
 
 // A pointer kept as words, so that records stay 4-byte aligned on a 64-bit PC. One word on the Vita.
@@ -94,7 +101,8 @@ struct ReadResult {
 
 // gpu.h Submit(const Draw &) (:115; struct Draw :68). Followed by one DrawTexture for each bit of texture_mask, lowest
 // first: "samplers of the stages with a texture: the others' are not looked at" (:72).
-// Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
+// Vertices, indices and constants are in the frame slot, written by the fill records before this one or at once by the
+// recorder; they stay valid until the frame's fragment notification
 // (SDK reference, Graphics Internals Guide 3.7: vertex data until vertex processing ends, uniform buffers read by the
 // fragment program until fragment processing ends).
 struct DrawRecord {
@@ -127,6 +135,26 @@ struct DrawRecord {
     RECT scissor;
     gpu::State state;  // topology TOPOLOGY_LINES where the recorder expanded a line strip
     float blend_factor[4];
+};
+
+// The most bytes of a block that one record carries. A record's size is 16 bits, and a larger stream is rare: the
+// recorder writes it into the slot itself.
+constexpr uint32_t kFillSlotInlineBytes = 16u << 10;
+
+// `bytes` for the frame slot at `to`, then `zeros` zero bytes (a constants block past what the game sent). The bytes
+// follow the record, rounded up to 4 as every record is.
+struct FillSlotRecord {
+    RecordHeader header;
+    RecordPtr<uint8_t> to;
+    uint32_t bytes, zeros;
+};
+
+// A draw's vertex constants for the frame slot at `to`: `bytes` of them, then `zeros` zero bytes. The record is followed
+// by the runs of the rows that differ from the block before (constants_mirror.h), rounded up to 4.
+struct FillConstantsRecord {
+    RecordHeader header;
+    RecordPtr<uint8_t> to;
+    uint16_t bytes, zeros;
 };
 
 struct DrawTexture {
@@ -240,6 +268,7 @@ static_assert(kIsRecord<ReleaseShaderRecord> && kIsRecord<CreateGeometryRecord> 
 static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord<SetVSyncRecord> &&
                   kIsRecord<ShutdownRecord>,
               "");
+static_assert(kIsRecord<FillSlotRecord> && kIsRecord<FillConstantsRecord>, "");
 // gpu.h compares these as bytes: copied as they are.
 static_assert(sizeof(gpu::State) == 24 && sizeof(gpu::Sampler) == 32, "gpu.h's State and Sampler have changed");
 // On the Vita (32-bit pointers) a draw is 132 bytes and 36 a texture.
