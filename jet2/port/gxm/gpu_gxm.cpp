@@ -386,9 +386,18 @@ AlphaBounds alpha_bounds(const gpu::Draw& draw, const DrawInfo& info, const Alph
     return bounds;
 }
 
-// Replaces, in `bounds`, the smallest alpha of each texture whose grid and coordinate box are both known by that of the
-// texels the draw can read (region.h). False when there was no such texture.
-bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula, AlphaBounds& bounds) {
+// The triangles a draw makes of its kept geometry's indices (region.h): the sink draws them all, in this topology.
+CellOrder cell_order(const gpu::State& state) {
+    if (state.wireframe) return CellOrder::kNone;   // the edges of a triangle of no area are drawn too
+    if (state.topology == gpu::TOPOLOGY_TRIANGLES) return CellOrder::kList;
+    return state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP ? CellOrder::kStrip : CellOrder::kNone;
+}
+
+// Replaces the smallest alpha of each texture whose grid and coordinate box are both known by that of the texels the draw
+// can read (region.h): in `by_box` as the box of its coordinates bounds them, in `by_triangles` as its triangles do too,
+// which is never less. False when there was no such texture.
+bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula, AlphaBounds& by_box,
+                     AlphaBounds& by_triangles) {
     if (draw.geometry == nullptr) return false;
     bool bounded = false;
     const uint16_t mask = draw.vertexShader->ref.mask;
@@ -414,10 +423,11 @@ bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFor
         const uint32_t slot = attribute_offset(mask, static_cast<uint8_t>(attribute)) / kVertexVectorBytes;
         const CoordinateBox& box = draw.geometry->boxes[slot];
         if (!box.known || !(scale[0] >= 0) || !(scale[1] >= 0)) continue;
-        bounds.texture[unit] = remembered_min_alpha(draw.geometry->region_memo[unit], *texture->alpha_grid,
-                                                    texture->desc.width, texture->desc.height, box, slot, scale[0],
-                                                    scale[1], repeats(u), repeats(v)) /
-                               255.0f;
+        const RegionBounds smallest = remembered_min_alpha(
+            draw.geometry->region_memo[unit], *texture->alpha_grid, texture->desc.width, texture->desc.height, box, slot,
+            scale[0], scale[1], repeats(u), repeats(v), draw.geometry->triangle_cells, cell_order(draw.state));
+        by_box.texture[unit] = smallest.box / 255.0f;
+        by_triangles.texture[unit] = smallest.triangles / 255.0f;
         bounded = true;
     }
     return bounded;
@@ -446,10 +456,15 @@ AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool kee
     bool unkept = false;
     AlphaBounds bounds = alpha_bounds(draw, info, formula, unkept);
     AlphaDecision decision = prove_alpha_test(formula, bounds, static_cast<uint32_t>(reference));
-    if (decision == AlphaDecision::kKeptTexture && bound_by_region(draw, info, formula, bounds)) {
+    AlphaBounds by_triangles = bounds;
+    if (decision == AlphaDecision::kKeptTexture && bound_by_region(draw, info, formula, bounds, by_triangles)) {
         decision = prove_alpha_test(formula, bounds, static_cast<uint32_t>(reference));
         if (decision == AlphaDecision::kRemovedOpaque) return AlphaDecision::kRemovedRegion;
-        if (decision == AlphaDecision::kKeptTexture) return AlphaDecision::kKeptRegion;
+        if (decision == AlphaDecision::kKeptTexture) {
+            decision = prove_alpha_test(formula, by_triangles, static_cast<uint32_t>(reference));
+            if (decision == AlphaDecision::kRemovedOpaque) return AlphaDecision::kRemovedTriangles;
+            if (decision == AlphaDecision::kKeptTexture) return AlphaDecision::kKeptRegion;
+        }
     }
     return decision == AlphaDecision::kKeptVertex && unkept ? AlphaDecision::kKeptUnkept : decision;
 }
@@ -568,9 +583,12 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     auto geometry = std::make_unique<gpu::Geometry>();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
     smallest_w(vertices, stride, vertex_count, geometry->min_w);
-    const uint32_t floats = stride / sizeof(float);
-    for (uint32_t slot = 0; slot < std::min(floats / 4, 16u); ++slot)
+    const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
+    for (uint32_t slot = 0; slot < slots; ++slot)
         geometry->boxes[slot] = coordinate_box(vertices + 4 * slot, floats, vertex_count);
+    if (geometry->kept)
+        geometry->triangle_cells =
+            triangle_cells(vertices, floats, slots, vertex_count, indices, index_count, geometry->boxes);
     if (geometry->kept &&
         !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire

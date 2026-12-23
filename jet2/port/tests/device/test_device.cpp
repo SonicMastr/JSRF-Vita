@@ -123,6 +123,35 @@ struct CutoutScene : Scene {
     gpu::Geometry* geometry = nullptr;
 };
 
+// A cut-out of kept geometry whose two triangles lie on both sides of the hole in the middle of its 256x256 texture:
+// the box of their coordinates holds it, they do not.
+struct SurroundedScene : CutoutScene {
+    explicit SurroundedScene(Harness& harness) : CutoutScene(harness) {
+        texture = make_holed_middle(256);
+        draw.textures[0] = texture;
+        // position, then the coordinate set: a triangle near (0.15, 0.15) and one near (0.85, 0.85)
+        const std::vector<float> corners = {0,   0,   0, 1, 0.1f, 0.1f, 0, 1,   100, 0,   0, 1, 0.2f, 0.1f, 0, 1,
+                                            0,   100, 0, 1, 0.1f, 0.2f, 0, 1,   200, 200, 0, 1, 0.8f, 0.8f, 0, 1,
+                                            300, 200, 0, 1, 0.9f, 0.8f, 0, 1,   200, 300, 0, 1, 0.8f, 0.9f, 0, 1};
+        const std::vector<uint32_t> six = {0, 1, 2, 3, 4, 5};
+        geometry = harness.device->CreateGeometry(corners.data(), 32, 6, six.data(), 6);
+        draw.geometry = geometry;
+        draw.vertexCount = 6;
+        draw.indexCount = 6;
+        draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+    }
+    // `size` x `size`, opaque but for the texel in its middle.
+    gpu::Texture* make_holed_middle(uint32_t size) {
+        gpu::TextureDesc desc;
+        desc.width = size;
+        desc.height = size;
+        std::vector<uint8_t> texels(static_cast<size_t>(size) * size * 4, 255);
+        texels[(static_cast<size_t>(size) / 2 * size + size / 2) * 4 + 3] = 0;
+        const gpu::SubData data{texels.data(), size * 4, size * size * 4};
+        return harness.device->CreateTexture(desc, &data);
+    }
+};
+
 std::string file_text(const std::string& path) {
     std::ifstream file(path);
     std::stringstream text;
@@ -595,6 +624,49 @@ TEST_CASE("device: a cut-out of a texture with further levels is judged by the t
     REQUIRE(draws.size() == 2);
     CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
     CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
+}
+
+TEST_CASE("device: a cut-out whose triangles surround a hole of their box loses its alpha test") {
+    Harness h;
+    SurroundedScene s(h);
+    h.device->Submit(s.draw);
+    s.draw.state.topology = gpu::TOPOLOGY_TRIANGLE_STRIP;   // as a strip its triangles cross the hole
+    h.device->Submit(s.draw);
+    s.draw.state.topology = gpu::TOPOLOGY_LINES;            // lines and points have only the box
+    h.device->Submit(s.draw);
+    s.draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+    s.draw.state.wireframe = 1;                             // and so has wireframe
+    h.device->Submit(s.draw);
+    s.draw.state.wireframe = 0;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 5);
+    const auto decision = [&](size_t n) { return static_cast<jet2::gxm::AlphaDecision>(draws[n].alpha); };
+    CHECK(decision(0) == jet2::gxm::AlphaDecision::kRemovedTriangles);
+    CHECK(decision(1) == jet2::gxm::AlphaDecision::kKeptRegion);
+    CHECK(decision(2) == jet2::gxm::AlphaDecision::kKeptRegion);
+    CHECK(decision(3) == jet2::gxm::AlphaDecision::kKeptRegion);
+    CHECK(decision(4) == jet2::gxm::AlphaDecision::kRemovedTriangles);
+}
+
+TEST_CASE("device: a cut-out is proven by its triangles only for textures and coordinates the cells hold for") {
+    Harness h;
+    SurroundedScene s(h);
+    s.draw.textures[0] = s.make_holed_middle(128);   // under the cells' size
+    h.device->Submit(s.draw);
+    s.draw.textures[0] = s.make_holed_middle(512);
+    h.device->Submit(s.draw);
+    const float scaled[4] = {1.5f, 1.5f, 0, 0};
+    std::memcpy(s.constants_p.data() + 336, scaled, sizeof scaled);
+    s.draw.pixelConstantsGeneration = 2;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 3);
+    CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
+    CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedTriangles));
+    CHECK(draws[2].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
 }
 
 TEST_CASE("device: the boot log says where the geometry pool is") {

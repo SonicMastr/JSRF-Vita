@@ -122,6 +122,30 @@ TEST_CASE("census: what keeps the test in blended draws, and a long frame's orde
     CHECK(*(order + 1) == "gxm census order, continued: b4 B2 b4 B2 b4 B2 b4 B2 b4 B2 b2");
 }
 
+TEST_CASE("census: a draw whose triangles prove its test away has its own name and does not discard") {
+    int texture = 0;
+    CensusDraw draw;
+    draw.program = 0x5;
+    draw.indices = 30;
+    draw.discard.bits = kAlphaTest;
+    draw.discard.greater = true;
+    draw.decision = AlphaDecision::kRemovedTriangles;
+    draw.texture = &texture;
+    DrawCensus census;
+    census.add(draw);
+    std::vector<std::string> lines;
+    census.report(
+        [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
+        &lines, 4);
+    const auto has = [&](const std::string& text) {
+        return std::any_of(lines.begin(), lines.end(),
+                           [&](const std::string& line) { return line.find(text) != std::string::npos; });
+    };
+    CHECK(has("opaque 1, opaque with discard 0"));
+    CHECK(has("gxm census alpha test (draws/indices): removed triangles 1/30,"));
+    CHECK(has("1 draws 30 indices, 0 proven by region, 1 by triangles"));
+}
+
 TEST_CASE("census: the draws whose vertex program was trimmed, and their vertices") {
     DrawCensus census;
     CensusDraw whole;

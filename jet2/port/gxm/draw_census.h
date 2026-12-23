@@ -94,7 +94,7 @@ private:
     };
     struct Cutout {
         CensusDraw facts;
-        uint32_t draws = 0, indices = 0, region = 0;
+        uint32_t draws = 0, indices = 0, region = 0, triangles = 0;
         uint32_t kept_draws = 0, kept_indices = 0;   // of those, the ones drawn with their alpha test
         std::vector<Pair> pairs;                     // those by (vertex program, pixel program)
     };

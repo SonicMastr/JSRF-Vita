@@ -630,6 +630,12 @@ TEST_CASE("a program that can discard keeps running; without its alpha test it n
     rig.submit(d);
     CHECK(fake_gxm::lines("fprog") == Lines{"fprog f106:m15"});
     CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+    // the same for a test removed by the draw's triangles (region.h); the program without it is bound already
+    fake_gxm::clear_log();
+    rig.alpha = static_cast<uint8_t>(AlphaDecision::kRemovedTriangles);
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fprog").empty());
+    CHECK(fake_gxm::lines("fragment_enable").empty());
 }
 
 TEST_CASE("the measurement switch leaves out the draws of one pass type and counts them") {

@@ -20,19 +20,31 @@ void lower(AlphaGrid& grid, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
 // floor(a / b) for b > 0: C++ rounds the quotient of a negative a towards zero.
 int32_t floor_div(int32_t a, int32_t b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
 
+// floor(x) for a small x, without a call into libm: the conversion truncates, which rounds a negative x up.
+int32_t floor_of(float x) {
+    const int32_t truncated = static_cast<int32_t>(x);
+    return x < static_cast<float>(truncated) ? truncated - 1 : truncated;
+}
+
+// The cells `first` to `last` of one axis, one bit each. A cell past an edge is that of the other side.
+uint32_t wrapped_cells(int32_t first, int32_t last) {
+    constexpr uint32_t all = (1u << kCells) - 1;
+    const int32_t count = last - first + 1;
+    if (count >= static_cast<int32_t>(kCells)) return all;
+    const uint32_t bits = (1u << count) - 1;
+    const uint32_t at = static_cast<uint32_t>(first) % kCells;   // right for a negative first: 16 divides 2^32
+    return (bits << at | bits >> (kCells - at)) & all;
+}
+
 // The cells of one axis, one bit each, where a sample can read texel `x` of a level of `size` texels. With the margin
 // (fold_alpha_level) the sample's coordinate is in [(x - 1.5) / size, (x + 2.5) / size), and a cell is 1/16 wide. The
-// last cell is taken whole even when the range ends at its start. Cells past an edge are those of the other side.
+// last cell is taken whole even when the range ends at its start.
 uint32_t cells_reading(uint32_t x, uint32_t size) {
     const int32_t cells = static_cast<int32_t>(kCells);
     const int32_t texel = static_cast<int32_t>(x), texels = static_cast<int32_t>(size);
     const int32_t first = floor_div((2 * texel - 3) * (cells / 2), texels);
     const int32_t last = floor_div((2 * texel + 5) * (cells / 2), texels);
-    if (last - first + 1 >= cells) return (1u << kCells) - 1;
-    uint32_t bits = 0;
-    for (int32_t cell = first; cell <= last; ++cell)
-        bits |= 1u << static_cast<uint32_t>((cell % cells + cells) % cells);
-    return bits;
+    return wrapped_cells(first, last);
 }
 
 void lower_cells(AlphaGrid& grid, uint32_t rows, uint32_t columns, uint8_t alpha) {
@@ -63,6 +75,100 @@ uint32_t cells_of(float first, float last, uint32_t size, bool wrap) {
     const uint32_t to = from + static_cast<uint32_t>(last - first);
     if (to < size) return span(from, to);
     return span(from, size - 1) | span(0, to - size);
+}
+
+// Adds to `set` every cell in one of the `rows` and one of the `columns`, one bit each.
+void add_cells(CellSet& set, uint32_t rows, uint32_t columns) {
+    for (uint32_t row = 0; rows >> row != 0; ++row)
+        if (rows >> row & 1) set.rows[row] = static_cast<uint16_t>(set.rows[row] | columns);
+}
+
+bool same_cells(const CellSet& a, const CellSet& b) { return std::memcmp(a.rows, b.rows, sizeof a.rows) == 0; }
+
+// The smallest alpha of the cells of `set`; 255 for none.
+uint8_t smallest_in(const AlphaGrid& grid, const CellSet& set) {
+    uint8_t smallest = 255;
+    for (uint32_t row = 0; row < kCells && smallest != 0; ++row) {   // nothing is smaller than 0
+        if (set.rows[row] == 0) continue;
+        for (uint32_t column = 0; column < kCells; ++column)
+            if (set.rows[row] >> column & 1) smallest = std::min(smallest, grid.smallest[row][column]);
+    }
+    return smallest;
+}
+
+// The cells of the texels that the box proof takes for a sample inside `box`: the two of a bilinear sample and one more
+// on each side.
+CellSet box_proof_cells(uint32_t width, uint32_t height, const CoordinateBox& box, bool wrap_u, bool wrap_v) {
+    // the two texels of a bilinear sample at u are floor(u * size - 0.5) and the next
+    const auto first = [](float low, uint32_t size) { return std::floor(low * static_cast<float>(size) - 0.5f) - 1; };
+    const auto last = [](float high, uint32_t size) { return std::floor(high * static_cast<float>(size) - 0.5f) + 2; };
+    CellSet set;
+    add_cells(set, cells_of(first(box.v0, height), last(box.v1, height), height, wrap_v),
+              cells_of(first(box.u0, width), last(box.u1, width), width, wrap_u));
+    return set;
+}
+
+// The triangles' cells (triangle_cells below) bound the texels that a sample of a triangle can read, as the box proof's
+// do for the whole draw, but with a margin that does not depend on the texture:
+// - Margin. A sample at coordinate u reads the two texels floor(u * size - 0.5) and the next, and the proof takes one
+//   more on each side, so their texels start no further than 2.5 / size below u and 2.5 / size above. That is at most
+//   2.5 / kCellsSmallestSide for a texture at least that large, so the cells of [low - margin, high + margin] hold every
+//   level 0 texel of a sample inside [low, high]. The further levels are folded by the coordinate of the sample
+//   (fold_alpha_level), so the cell of the coordinate itself, which is in the range, holds them.
+// - Triangle. A sample of a triangle has a coordinate inside the triangle's box: it is a convex combination of the
+//   three corners' coordinates (a sample is inside the triangle; the port draws without multisampling).
+// - Wrap. A repeating axis samples the fraction of the coordinate, so a cell is taken modulo 16.
+// - Clamp. A clamped axis reads the edge texels past an edge, which the other side's cells do not stand for: the cells
+//   are used there only while every coordinate is inside [0, 1] (usable_cells), where the margin covers the edges.
+constexpr float kCellsMargin = 2.5f * kCells / kCellsSmallestSide;   // in cells: 0.15625
+
+// The coordinate past which no cells are built: near it a float still keeps a coordinate to a small part of a texel.
+constexpr float kCellsCoordinateLimit = 1024;
+
+// The cells of one axis, one bit each, for coordinates from `low` to `high`.
+uint32_t coordinate_cells(float low, float high) {
+    return wrapped_cells(floor_of(low * kCells - kCellsMargin), floor_of(high * kCells + kCellsMargin));
+}
+
+bool cells_built_for(const CoordinateBox& box) {
+    return box.known && box.u0 >= -kCellsCoordinateLimit && box.v0 >= -kCellsCoordinateLimit &&
+           box.u1 <= kCellsCoordinateLimit && box.v1 <= kCellsCoordinateLimit;
+}
+
+// The cells of one slot's coordinates `uv` (the first vertex's; `stride_floats` apart) for the indices as a list and as
+// a strip, each triangle by its own box. Stops where the list's cells are `whole`: a strip has the list's triangles too,
+// so neither can then say more than the box.
+void slot_cells(const float* uv, uint32_t stride_floats, const uint32_t* indices, uint32_t index_count,
+                const CellSet& whole, CellSet& list, CellSet& strip) {
+    for (uint32_t i = 0; i + 2 < index_count; ++i) {
+        const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
+        // a vertex twice: no area, so nothing is drawn (strips are joined by such triangles: SDK reference, Graphics
+        // Internals Guide line 293)
+        if (a == b || b == c || a == c) continue;
+        const float* const p = uv + static_cast<size_t>(a) * stride_floats;
+        const float* const q = uv + static_cast<size_t>(b) * stride_floats;
+        const float* const r = uv + static_cast<size_t>(c) * stride_floats;
+        const uint32_t rows = coordinate_cells(std::min({p[1], q[1], r[1]}), std::max({p[1], q[1], r[1]}));
+        const uint32_t columns = coordinate_cells(std::min({p[0], q[0], r[0]}), std::max({p[0], q[0], r[0]}));
+        add_cells(strip, rows, columns);
+        if (i % 3 != 0) continue;   // a list's triangles are every third window of a strip's
+        add_cells(list, rows, columns);
+        if (same_cells(list, whole)) return;
+    }
+}
+
+// The triangles' cells of `slot` for a draw that makes `order` of the indices, or null where they do not hold: a texture
+// smaller than their margin's, coordinates that are scaled (they are built for them as they are), or a clamped axis with
+// coordinates past an edge.
+const TriangleCells* usable_cells(const std::vector<TriangleCells>& cells, uint32_t width, uint32_t height,
+                                  const CoordinateBox& box, uint32_t slot, float scale_u, float scale_v, bool wrap_u,
+                                  bool wrap_v, CellOrder order) {
+    if (width < kCellsSmallestSide || height < kCellsSmallestSide || scale_u != 1 || scale_v != 1) return nullptr;
+    if (!wrap_u && !(box.u0 >= 0 && box.u1 <= 1)) return nullptr;
+    if (!wrap_v && !(box.v0 >= 0 && box.v1 <= 1)) return nullptr;
+    for (const TriangleCells& kept : cells)
+        if (kept.slot == slot && kept.order == order) return &kept;
+    return nullptr;
 }
 
 std::string_view trimmed(std::string_view s) {
@@ -229,34 +335,58 @@ CoordinateBox coordinate_box(const float* uv, uint32_t stride_floats, uint32_t c
 uint8_t region_min_alpha(const AlphaGrid& grid, uint32_t width, uint32_t height, const CoordinateBox& box, bool wrap_u,
                          bool wrap_v) {
     if (!box.known) return 0;
-    // the two texels of a bilinear sample at u are floor(u * size - 0.5) and the next
-    const auto first = [](float low, uint32_t size) { return std::floor(low * static_cast<float>(size) - 0.5f) - 1; };
-    const auto last = [](float high, uint32_t size) { return std::floor(high * static_cast<float>(size) - 0.5f) + 2; };
-    const uint32_t columns = cells_of(first(box.u0, width), last(box.u1, width), width, wrap_u);
-    const uint32_t rows = cells_of(first(box.v0, height), last(box.v1, height), height, wrap_v);
-    uint8_t smallest = 255;
-    for (uint32_t row = 0; row < kCells && smallest != 0; ++row) {   // nothing is smaller than 0
-        if ((rows >> row & 1) == 0) continue;
-        for (uint32_t column = 0; column < kCells; ++column)
-            if (columns >> column & 1) smallest = std::min(smallest, grid.smallest[row][column]);
-    }
-    return smallest;
+    return smallest_in(grid, box_proof_cells(width, height, box, wrap_u, wrap_v));
 }
 
-uint8_t remembered_min_alpha(RegionMemo& memo, const AlphaGrid& grid, uint32_t width, uint32_t height,
-                             const CoordinateBox& box, uint32_t slot, float scale_u, float scale_v, bool wrap_u,
-                             bool wrap_v) {
+std::vector<TriangleCells> triangle_cells(const float* vertices, uint32_t stride_floats, uint32_t slots,
+                                          uint32_t vertex_count, const uint32_t* indices, uint32_t index_count,
+                                          const CoordinateBox* boxes) {
+    std::vector<TriangleCells> found;
+    if (index_count < 3) return found;
+    // an index that names no vertex: the geometry is never drawn (resources.cpp), and there is nothing to read
+    for (uint32_t i = 0; i < index_count; ++i)
+        if (indices[i] >= vertex_count) return found;
+    for (uint32_t slot = 0; slot < slots; ++slot) {
+        const CoordinateBox& box = boxes[slot];
+        if (!cells_built_for(box)) continue;
+        CellSet whole, list, strip;
+        add_cells(whole, coordinate_cells(box.v0, box.v1), coordinate_cells(box.u0, box.u1));
+        slot_cells(vertices + 4 * slot, stride_floats, indices, index_count, whole, list, strip);
+        if (same_cells(list, whole)) continue;
+        found.push_back(TriangleCells{static_cast<uint8_t>(slot), CellOrder::kList, list});
+        if (!same_cells(strip, whole))
+            found.push_back(TriangleCells{static_cast<uint8_t>(slot), CellOrder::kStrip, strip});
+    }
+    found.shrink_to_fit();
+    return found;
+}
+
+RegionBounds remembered_min_alpha(RegionMemo& memo, const AlphaGrid& grid, uint32_t width, uint32_t height,
+                                  const CoordinateBox& box, uint32_t slot, float scale_u, float scale_v, bool wrap_u,
+                                  bool wrap_v, const std::vector<TriangleCells>& cells, CellOrder order) {
     uint32_t bits_u, bits_v;
     std::memcpy(&bits_u, &scale_u, sizeof bits_u);
     std::memcpy(&bits_v, &scale_v, sizeof bits_v);
     const uint8_t wrap = static_cast<uint8_t>((wrap_u ? 1 : 0) | (wrap_v ? 2 : 0));
-    if (grid.serial != 0 && memo.grid == grid.serial && memo.slot == slot && memo.wrap == wrap &&
+    if (grid.serial != 0 && memo.grid == grid.serial && memo.slot == slot && memo.wrap == wrap && memo.order == order &&
         memo.scale_u == bits_u && memo.scale_v == bits_v)
         return memo.smallest;
-    const CoordinateBox scaled{box.u0 * scale_u, box.v0 * scale_v, box.u1 * scale_u, box.v1 * scale_v, box.known};
-    memo = RegionMemo{grid.serial, bits_u, bits_v, static_cast<uint8_t>(slot), wrap,
-                      region_min_alpha(grid, width, height, scaled, wrap_u, wrap_v)};
-    return memo.smallest;
+    RegionBounds bounds;
+    if (box.known) {
+        const CoordinateBox scaled{box.u0 * scale_u, box.v0 * scale_v, box.u1 * scale_u, box.v1 * scale_v, true};
+        CellSet read = box_proof_cells(width, height, scaled, wrap_u, wrap_v);
+        bounds.box = bounds.triangles = smallest_in(grid, read);
+        const TriangleCells* const kept =
+            usable_cells(cells, width, height, box, slot, scale_u, scale_v, wrap_u, wrap_v, order);
+        if (kept != nullptr && bounds.box != 255) {
+            // both sets hold the cell of every texel a sample reads, so what they share does too
+            for (uint32_t row = 0; row < kCells; ++row)
+                read.rows[row] = static_cast<uint16_t>(read.rows[row] & kept->cells.rows[row]);
+            bounds.triangles = smallest_in(grid, read);
+        }
+    }
+    memo = RegionMemo{grid.serial, bits_u, bits_v, static_cast<uint8_t>(slot), wrap, order, bounds};
+    return bounds;
 }
 
 int coordinate_attribute(std::string_view vertex_hlsl, int set) {
