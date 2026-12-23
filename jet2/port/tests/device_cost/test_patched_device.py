@@ -85,6 +85,21 @@ class PatchedDevice(unittest.TestCase):
         self.assertLess(skip, submit)
         self.assertEqual(placed.count('g_gpu->Submit(d);'), 2)
 
+    def test_the_reversed_depth_is_made_again_only_after_a_write_of_the_projection(self):
+        device = patched('device.cpp')
+        self.assertIn('static uint32_t s_projectionWrites = 1;', device)
+        reverse = function(device, 'static void ReverseDepth(float out[4]) {')
+        made = reverse.index('if (jet2_madeFor != s_projectionWrites) {')
+        matrix = reverse.index('const XMatrix & p = s_transforms[TS_PROJECTION];')
+        kept = reverse.index('memcpy(jet2_made, out, sizeof jet2_made);\n\t}\n')
+        given = reverse.index('memcpy(out, jet2_made, sizeof jet2_made);')
+        bias = reverse.index('out[3] = ')
+        self.assertTrue(made < matrix < kept < given < bias)
+        # both writers of the projection count
+        self.assertEqual(device.count('s_projectionWrites++;'), 2)
+        set_transform = function(device, 'void __stdcall D3DDevice_SetTransform(DWORD state, const XMatrix * matrix) {')
+        self.assertIn('if (state == TS_PROJECTION) s_projectionWrites++;', set_transform)
+
 
 if __name__ == '__main__':
     unittest.main()

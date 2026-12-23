@@ -335,6 +335,24 @@ PER_DRAW = [
            '\t\telse {\n', 'no switch is on in play'),
     ('device.cpp', '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n',
      '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n\t\t}\n', 1, 'the end of it'),
+    # C4: the reversed depth's first three numbers come from the projection alone; both of its writers count
+    after('device.cpp', 'static XMatrix s_transforms[TS_MAX];\n',
+          'static uint32_t s_projectionWrites = 1;   // [jet2/port] the writes of s_transforms[TS_PROJECTION] '
+          '(ReverseDepth)\n', "the count of the projection's writes"),
+    after('device.cpp', 'memset(&s_transforms[i], 0, sizeof(XMatrix));\n', '\t\ts_projectionWrites++;\n',
+          'the initialiser writes every transform'),
+    before('device.cpp',
+           '\t// the game culls against the 4:3 view it asked for: widen its two side planes to what the window shows\n',
+           '\tif (state == TS_PROJECTION) s_projectionWrites++;   // [jet2/port] ReverseDepth makes its numbers again\n',
+           'the setter'),
+    before('device.cpp', '\tconst XMatrix & p = s_transforms[TS_PROJECTION];\n\tbool perspective = ',
+           '\t// [jet2/port] asked for every draw: made again only after a write of the projection (the count above)\n'
+           '\tstatic uint32_t jet2_madeFor;\n\tstatic float jet2_made[3];\n'
+           '\tif (jet2_madeFor != s_projectionWrites) {\n\tjet2_madeFor = s_projectionWrites;\n',
+           'the memo of the three numbers'),
+    after('device.cpp', '\tout[2] = perspective;\n',
+          '\tmemcpy(jet2_made, out, sizeof jet2_made);\n\t}\n\tmemcpy(out, jet2_made, sizeof jet2_made);\n',
+          'kept, and given to every draw'),
 ]
 
 HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
