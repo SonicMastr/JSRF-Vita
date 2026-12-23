@@ -8,7 +8,11 @@ PORT = REPO / 'jet2' / 'port'
 VITA = REPO / 'jet2' / 'vita'   # the earlier Vita build's pieces this one reuses (patch_xdk.py, engine/, ...)
 # Modules of further host file changes, applied in this order after edits.HOST_EDITS (edits.patch_list_edits).
 PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py',
-               PORT / 'audio' / 'sound_patches.py']
+               PORT / 'audio' / 'sound_patches.py', PORT / 'game' / 'game_patches.py']
+# Cross-unit inlining of the game's units (thinlto.py). JET2_LTO=0 builds without it, to compare on the device.
+GAME_LTO = os.environ.get('JET2_LTO', '1') != '0'
+# Flags added to every game unit, for diagnostic builds (check_waits.py).
+EXTRA_GAME_FLAGS = os.environ.get('JET2_GAME_FLAGS', '').split()
 
 
 def environment_path(name, default=None):

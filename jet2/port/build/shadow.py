@@ -78,6 +78,13 @@ def apply_vita_edits(patch_source, source):
         patch_source.declare_assembly_functions(source / name, expected)
     for name, old, new, count, why in choice.PORT_EDITS:
         patch_source.replace(source / name, old, new, count, why)
+    for rewrite, sites, why in choice.GAME_REWRITES:
+        for name, expected in sites.items():
+            path = source / name
+            text, count = rewrite(path.read_text(encoding='latin-1'))
+            if count != expected:
+                raise SystemExit(f'shadow: {name}: {count} rewrites, expected {expected} ({why})')
+            path.write_text(text, encoding='latin-1', newline='\n')
     # libstdc++'s std::vector is 12 bytes, the 2002 library's 16: checks behind a vector member cannot hold.
     for name, checks in patch_source.STALE_CHECKS:
         path = source / name

@@ -5,10 +5,12 @@ import argparse
 
 import compiler
 import config
+import flags
 import jet2_scripts
 import link
 import report
 import shadow
+import thinlto
 import virtual_alias
 import xdk
 
@@ -36,6 +38,8 @@ def main():
     report.compile_failures(paths, failed)
     if args.no_link:
         return
+    if config.GAME_LTO:
+        game_objects = thinlto.native(paths, game_objects, host_objects, flags.game(paths))
     status = link.attempt(build, paths, game_objects, host_objects)
     raise SystemExit(status)
 

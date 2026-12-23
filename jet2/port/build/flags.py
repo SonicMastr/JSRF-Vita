@@ -4,16 +4,23 @@ The game's flags are those of the earlier Vita build that reached the title stag
 what Jet2's own build.py passes for behaviour (packing by four, zeroed locals, no vectorising)."""
 import config
 
-# A switch: the single-word unaligned loads and stores, and no frame pointer. Without -munaligned-access clang builds
-# every load through a pointer of alignment 1 out of bytes (claude/wt-jet2-game 29fb8630, 7d24907c). Not yet proven
-# on the device; set to [] to take both out.
-ARM_SPEED = ['-munaligned-access', '-fomit-frame-pointer']
+# The speed switches of the earlier Vita build, for every unit:
+#   -munaligned-access, -fomit-frame-pointer   without the first clang builds every load through a pointer of alignment 1
+#                                              out of bytes (claude/wt-jet2-game 29fb8630, 7d24907c)
+#   -mthumb                                    Thumb-2, as VitaSDK's GCC builds every library; clang's default here is
+#                                              ARM mode, whose code is larger for the 32 KB instruction cache (0d263b5a)
+#   -fno-math-errno                            sqrtf is VSQRT alone; nothing reads errno after the maths functions
+ARM_SPEED = ['-munaligned-access', '-fomit-frame-pointer', '-mthumb', '-fno-math-errno']
+TRIPLE = 'armv7a-none-eabi'
+# The game's units' triple: with hard floats in the name, the calls ThinLTO's back end makes to the C library (floorf)
+# pass floats in VFP registers too, as -mfloat-abi=hard makes the compiler's. The back end does not see that switch.
+GAME_TRIPLE = 'armv7a-none-eabihf'
 
 
-def target(paths):
+def target(paths, triple=TRIPLE):
     include = paths.sdk / 'arm-vita-eabi' / 'include'
     cxx = sorted((include / 'c++').iterdir(), key=lambda p: [int(n) for n in p.name.split('.')])[-1]
-    return ['--target=armv7a-none-eabi', '-mcpu=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard', '-D__vita__',
+    return [f'--target={triple}', '-mcpu=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard', '-D__vita__',
             f'--sysroot={paths.sdk}/arm-vita-eabi', '-isystem', str(cxx), '-isystem', str(cxx / 'arm-vita-eabi'),
             '-isystem', str(include)]
 
@@ -36,9 +43,10 @@ HOST_ALIGN = '-fmax-type-align=4'
 
 def game(paths):
     """Flags shared by C and C++ game units (the language standard is added per suffix in compile.py)."""
-    return [*target(paths), '-D_XBOX', *COMMON, GAME_ALIGN,
+    return [*target(paths, GAME_TRIPLE), '-D_XBOX', *COMMON, GAME_ALIGN,
             '-fshort-wchar',                     # wchar_t is 16 bits to the game's structures
             '-fpack-struct=4',                   # Jet2's /Zp4, for every game unit
+            *config.EXTRA_GAME_FLAGS,
             '-fno-strict-return', '-ftrivial-auto-var-init=zero', '-fno-vectorize', '-fno-slp-vectorize',   # Jet2's
             # Jet2's too: what the 2002 compiler took (clang 18 makes some of these errors even under -w)
             '-Wno-incompatible-pointer-types', '-Wno-implicit-function-declaration', '-Wno-int-conversion',

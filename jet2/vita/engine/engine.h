@@ -72,4 +72,17 @@ inline int32_t round_to_int32_in_range(float x) {
 #endif
 }
 
+// The same for a double (FISTP of an x87 product).
+inline int32_t round_to_int32_in_range(double x) {
+#if defined(__arm__)
+    float bits;
+    __asm__("vcvtr.s32.f64 %0, %P1" : "=t"(bits) : "w"(x));
+    int32_t result;
+    memcpy(&result, &bits, sizeof result);
+    return result;
+#else
+    return (int32_t)lrint(x);
+#endif
+}
+
 }  // namespace engine

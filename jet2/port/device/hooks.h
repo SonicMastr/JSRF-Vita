@@ -20,10 +20,12 @@
 #include <stdint.h>
 
 #include "compare.h"
+#include "constants_memo.h"
 #include "fast_hash.h"
 #include "handle_memo.h"
 #include "phases.h"
 #include "placement.h"
+#include "recent.h"
 #include "tracker.h"
 
 // For the game's sources, which know nothing of the rest.

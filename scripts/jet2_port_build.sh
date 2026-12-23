@@ -8,11 +8,13 @@
 #   XDK_INCLUDE      the XDK 4361's headers (default: xdk/include beside the clone). Never committed.
 #   JET2_PORT_BUILD  where everything is written (default $HOME/.cache/jet2-port; not inside the repository or clone)
 #   JET2_JOBS        compilers at a time (default and maximum 8)
+#   JET2_LTO         0 builds the game's units without cross-unit inlining (jet2/port/build/thinlto.py), to compare
+#   JET2_GAME_FLAGS  flags added to every game unit, for diagnostic builds (jet2/port/build/check_waits.py)
 #   VITASDK          default /usr/local/vitasdk
 #
-# Needs: VitaSDK with SDL3, clang 18, python3. Results in the output folder: eboot.bin (not packaged), link/jet2.elf,
-# compile-failures.txt, undefined.txt (empty when the link succeeds), duplicates.txt, link/link.log. Exit 2 when the
-# link fails. It holds no game data; nothing is run.
+# Needs: VitaSDK with SDL3, clang 18, LLVM 18's libLTO (/usr/lib/llvm-18/lib), python3. Results in the output folder:
+# eboot.bin (not packaged), link/jet2.elf, compile-failures.txt, undefined.txt (empty when the link succeeds),
+# duplicates.txt, link/link.log. Exit 2 when the link fails. It holds no game data; nothing is run.
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

@@ -144,6 +144,14 @@ DRAW_PATH = [
      'looked up again only after a handle was forgotten or reused'),
     after('device.cpp', 's_handleFree.pop_back();', '\n\t\tjet2::device::handles.changed();', 'an index reused'),
     after('device.cpp', 's_handleFree.push_back(index);', '\n\t\tjet2::device::handles.changed();', 'a handle forgotten'),
+    # the kept geometry's entry, looked up for every kept draw: libstdc++ divides by a prime to find the bucket and
+    # hashes each node it passes again (recent.h)
+    after('device.cpp', 'static std::unordered_map<GeometryKey, GeometryEntry, GeometryKeyHash> s_geometry;\n',
+          'static jet2::device::Recent<decltype(s_geometry), 2048> s_recentGeometry;\n', 'its recent entries'),
+    ('device.cpp', 'GeometryEntry & e = s_geometry[key];',
+     'GeometryEntry & e = s_recentGeometry.of(s_geometry, key, GeometryKeyHash()(key));', 1, 'the recent entry'),
+    before('device.cpp', 'for (auto it = s_geometry.begin(); it != s_geometry.end();) {',
+           's_recentGeometry.forget();   // the sweep erases entries\n\t', 'no entry outlives its erasure'),
     # state blocks compared sixteen bytes at a time
     ('device.cpp', 'return !memcmp(this, &o, sizeof *this); }',
      'return !jet2::device::words_differ(this, &o, sizeof *this); }', 2,
@@ -184,6 +192,21 @@ AFTER_GXM = [
      "the pixel constants' inputs, compared every draw"),
     ('device.cpp', 'memcmp(&key, &last, sizeof key)', 'jet2::device::words_differ(&key, &last, sizeof key)', 1,
      "the key of the GXM renderer's vertex constants, compared every draw"),
+    # the setters' compare, run for every matrix, constant, light and material the game sets
+    ('device.cpp', 'if (memcmp(to, from, bytes)) {', 'if (jet2::device::words_differ(to, from, bytes)) {', 1,
+     'compared sixteen bytes at a time'),
+    # Every write of s_constants and s_transforms goes through GxmSet or a reset, each counted in s_gxmState, and
+    # only Prepare writes the two structs: while the count stands, what they hold stands.
+    ('device.cpp', 'memcpy(s_programConstants.c, s_constants, count * 16);',
+     'static jet2::device::CopiedRegisters copied;\n\t\t'
+     'if (copied.stale(s_gxmState, count, s_constantMode)) memcpy(s_programConstants.c, s_constants, count * 16);', 1,
+     'the registers are copied only after a change (58 and 59 are written again below as before)'),
+    ('device.cpp', 'XMatrix worldView = Multiply(s_transforms[TS_WORLD], s_transforms[TS_VIEW]);',
+     'static uint32_t jet2_matrices;\n\t\t\tif (jet2_matrices != s_gxmState) {\n\t\t\tjet2_matrices = s_gxmState;\n\t\t\t'
+     'XMatrix worldView = Multiply(s_transforms[TS_WORLD], s_transforms[TS_VIEW]);', 1,
+     "the fixed pipeline's matrices are made again only after a change"),
+    after('device.cpp', 'for (int s = 0; s < 4; s++) vc.texture[s] = s_transforms[TS_TEXTURE0 + s];', '\n\t\t\t}',
+          'the end of it'),
 ]
 
 HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + AFTER_GXM

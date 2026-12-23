@@ -28,10 +28,13 @@ inline int convert_truncated(float x) {
 }
 
 // FMUL dword [scale]; FISTP dword [g_floatResults]; MOV EAX: radians to the 16-bit angle unit, rounded to nearest
-// even. The integer is left in the scratch cell. A NaN angle stores the x87's integer indefinite (0x80000000).
+// even. The integer is left in the scratch cell. A NaN angle, or one that rounds outside the int range, stores the
+// x87's integer indefinite (0x80000000).
 inline int store_angle(double radians, float scale) {
     const double scaled = radians * (double)scale;
-    const int angle = scaled == scaled ? (int)lrint(scaled) : INT_MIN;
+    // (-2147483648.5 rounds to even, down to INT_MIN; 2147483647.5 rounds up, out of range)
+    const bool in_range = scaled >= -2147483648.5 && scaled < 2147483647.5;
+    const int angle = in_range ? engine::round_to_int32_in_range(scaled) : INT_MIN;
     memcpy(&g_floatResults[0], &angle, sizeof angle);
     return angle;
 }

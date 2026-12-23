@@ -41,8 +41,10 @@ def run(command, log):
 
 
 def compile_game_unit(paths, source, obj, log, base):
-    """Optimized IR, then jet2/vita/x86_float_casts.py, then code generation alone (no IR passes again, which could
-    fold the rewritten conversions back)."""
+    """Optimized IR, then jet2/vita/x86_float_casts.py, then code generation alone (no IR passes again). With
+    config.GAME_LTO the last step makes ThinLTO bitcode instead, which needs the passes (they name the aliases its
+    summary lists); they and ThinLTO's cannot fold the rewritten conversions back, which would make a value defined
+    where the rewrite's is (negative input) into an undefined one."""
     if source.suffix == '.cpp':
         compiler = ['clang++', '-std=gnu++17', '-Wno-c++11-narrowing']
     else:
@@ -51,10 +53,14 @@ def compile_game_unit(paths, source, obj, log, base):
     try:
         return (run([*compiler, *base, '-emit-llvm', '-S', str(source), '-o', str(ir)], log)
                 and run(['python3', str(config.VITA / 'x86_float_casts.py'), str(ir), str(fixed)], log)
-                and run(['clang', *base, '-Xclang', '-disable-llvm-passes', '-c', '-x', 'ir', str(fixed), '-o', str(obj)], log))
+                and run(['clang', *base, *last_step(), '-c', '-x', 'ir', str(fixed), '-o', str(obj)], log))
     finally:
         ir.unlink(missing_ok=True)
         fixed.unlink(missing_ok=True)
+
+
+def last_step():
+    return ['-flto=thin'] if config.GAME_LTO else ['-Xclang', '-disable-llvm-passes']
 
 
 def compile_all(build, paths, kind):
@@ -72,6 +78,7 @@ def compile_all(build, paths, kind):
     out.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
     shared = shared_digest(paths)
+    bitcode = kind == 'game' and config.GAME_LTO
 
     def relative(source):
         return source.relative_to(root or units.host_root(paths, source))
@@ -79,11 +86,15 @@ def compile_all(build, paths, kind):
     def name_of(source):
         return units.object_name(source, root or units.host_root(paths, source))
 
+    def artifact_of(source):   # what the unit is compiled to: an object, or ThinLTO's bitcode
+        name = name_of(source)
+        return name[:-2] + '.bc' if bitcode else name
+
     def one(source):
-        obj = out / name_of(source)
-        log = logs / (obj.name[:-2] + '.err')
+        obj = out / artifact_of(source)
+        log = logs / (name_of(source)[:-2] + '.err')
         stamp = obj.with_suffix('.key')
-        key = key_of(build, base, source, shared)
+        key = key_of(build, [*base, *(last_step() if kind == 'game' else [])], source, shared)
         log.unlink(missing_ok=True)
         if obj.exists() and stamp.exists() and stamp.read_text() == key:
             return source, obj
@@ -103,8 +114,8 @@ def compile_all(build, paths, kind):
     failed = {relative(source).as_posix(): logs / (name_of(source)[:-2] + '.err')
               for source, obj in results if not obj}
     # An object of a source that is gone must not be linked.
-    wanted = {name_of(source) for source in sources}
-    for stale in out.glob('*.o'):
+    wanted = {artifact_of(source) for source in sources}
+    for stale in [*out.glob('*.o'), *out.glob('*.bc')]:
         if stale.name not in wanted:
             stale.unlink()
     print(f'{kind}: {len(objects)} of {len(sources)} units compiled')
