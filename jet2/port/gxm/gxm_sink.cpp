@@ -452,6 +452,7 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_o
     const gpu::Shader& pixel = *draw.pixel_shader;
     CensusDraw seen;
     seen.program = pixel.ref.hash;
+    seen.vertex_program = draw.vertex_shader->ref.hash;
     seen.discard = pixel.discard;
     seen.noblur = draw.without_blur && pixel.ref.noblur >= 0;
     seen.blend_off = draw.blend_off;
@@ -471,6 +472,17 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_o
         if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;
         seen.texture = texture;
         seen.unit = static_cast<uint32_t>(unit);
+        seen.coordinate = draw.vertex_shader->coordinates[unit];
+        seen.plain = (pixel.formula.plain >> unit & 1) != 0;
+        // A target's content changes under the game thread and it has no grid: only a texture's grid is read here.
+        if (!texture->desc.target && texture->alpha_grid) {
+            seen.has_grid = true;
+            seen.grid = *texture->alpha_grid;
+        }
+        // PixelConstants.textureScale (Jet2 shaders.cpp), four float4 at byte 336
+        constexpr uint32_t kTextureScale = 336;
+        if (draw.pixel_constants != nullptr && draw.pixel_constant_bytes >= kTextureScale + 16 * (unit + 1u))
+            std::memcpy(seen.scale, draw.pixel_constants + kTextureScale + 16 * unit, sizeof seen.scale);
         if (draw.samplers[unit] != nullptr) {
             seen.address_u = draw.samplers[unit]->address[0];
             seen.address_v = draw.samplers[unit]->address[1];
@@ -484,6 +496,12 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_o
         seen.zero_rest = texture->zero_rest;
         seen.texels_rest = texture->texels_rest;
         break;
+    }
+    // The vertex constants c[98] and c[99]: Jet2's shaders.cpp puts c[] after 20 float4 of its own (VertexHeader).
+    constexpr uint32_t kConstant98 = (20 + 98) * 16;
+    if (draw.vertex_constants != nullptr && draw.vertex_constant_bytes >= kConstant98 + sizeof seen.constants) {
+        std::memcpy(seen.constants, draw.vertex_constants + kConstant98, sizeof seen.constants);
+        seen.has_constants = true;
     }
     seen.decision = static_cast<AlphaDecision>(draw.alpha);
     seen.zero_alpha = zero_alpha(*draw.state, draw.depth != nullptr);

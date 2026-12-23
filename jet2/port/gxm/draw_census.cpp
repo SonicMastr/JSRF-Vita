@@ -12,6 +12,9 @@ DiscardFacts discard_facts(std::string_view hlsl) {
     if (test != std::string_view::npos) {
         facts.bits |= kAlphaTest;
         facts.greater = hlsl.compare(test + 8, 3, "> r") == 0;
+        const size_t right = hlsl.find(" r", test + 8);   // after the comparison of "a > r" or "a >= r"
+        if (right != std::string_view::npos && right - (test + 8) < sizeof facts.compare)
+            hlsl.copy(facts.compare, right - (test + 8), test + 8);
     }
     if (hlsl.find(".a == 0) discard") != std::string_view::npos) facts.bits |= kAlphaKill;
     if (hlsl.find("clip(") != std::string_view::npos) facts.bits |= kClipPlane;
@@ -55,6 +58,7 @@ void DrawCensus::add(const CensusDraw& draw) {
         ++cutout.draws;
         cutout.region += draw.decision == AlphaDecision::kRemovedRegion;
         cutout.indices += draw.indices;
+        if (draw.decision != AlphaDecision::kRemovedRegion) add_pair(cutout, draw);
     }
     Program& program = programs_[draw.program];
     ++program.draws;
@@ -62,6 +66,62 @@ void DrawCensus::add(const CensusDraw& draw) {
     program.blended += draw.blended;
     program.discard = draw.discard.bits;
     program.noblur = draw.noblur;
+}
+
+void DrawCensus::add_pair(Cutout& cutout, const CensusDraw& draw) {
+    ++cutout.kept_draws;
+    cutout.kept_indices += draw.indices;
+    for (Pair& pair : cutout.pairs) {
+        if (pair.first.vertex_program != draw.vertex_program || pair.first.program != draw.program) continue;
+        ++pair.draws;
+        pair.indices += draw.indices;
+        return;
+    }
+    cutout.pairs.push_back(Pair{draw, 1, draw.indices});
+}
+
+void DrawCensus::report_top(void (*log)(void* context, const char* line), void* context) const {
+    const std::pair<const void* const, Cutout>* top = nullptr;
+    for (const auto& entry : cutouts_)
+        if (top == nullptr || entry.second.kept_indices > top->second.kept_indices) top = &entry;
+    if (top == nullptr || top->second.kept_indices == 0) return;
+    const Cutout& cutout = top->second;
+    char line[400];
+    std::snprintf(line, sizeof line,
+                  "gxm census top texture %p (most indices kept for its alpha): %u draws %u indices, %u program pairs",
+                  top->first, cutout.kept_draws, cutout.kept_indices, static_cast<unsigned>(cutout.pairs.size()));
+    log(context, line);
+    std::vector<Pair> pairs = cutout.pairs;
+    std::sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.indices > b.indices; });
+    for (const Pair& pair : pairs) {
+        const CensusDraw& draw = pair.first;
+        char coordinates[16] = "computed";
+        if (draw.coordinate >= 0) std::snprintf(coordinates, sizeof coordinates, "ATTR%d", draw.coordinate);
+        std::snprintf(line, sizeof line,
+                      "gxm census   pair vs %016llx ps %016llx: %u draws %u indices; coordinates %s%s; keeps a %s %u/255; "
+                      "scale %g %g",
+                      static_cast<unsigned long long>(draw.vertex_program),
+                      static_cast<unsigned long long>(draw.program), pair.draws, pair.indices, coordinates,
+                      draw.plain ? "" : " (not sampled plainly)", draw.discard.compare, draw.alpha_reference,
+                      draw.scale[0], draw.scale[1]);
+        log(context, line);
+        if (!draw.has_constants) continue;
+        const float(&c)[2][4] = draw.constants;
+        std::snprintf(line, sizeof line, "gxm census   pair constants: c98 %g %g %g %g; c99 %g %g %g %g", c[0][0],
+                      c[0][1], c[0][2], c[0][3], c[1][0], c[1][1], c[1][2], c[1][3]);
+        log(context, line);
+    }
+    const CensusDraw& first = pairs.front().first;
+    if (!first.has_grid) {
+        log(context, "gxm census   no alpha grid (not one level of BGRA8 or BC)");
+        return;
+    }
+    for (uint32_t row = 0; row < AlphaGrid::kCells; ++row) {
+        int used = std::snprintf(line, sizeof line, "gxm census   grid row %2u:", row);
+        for (uint32_t column = 0; column < AlphaGrid::kCells; ++column)
+            used += std::snprintf(line + used, sizeof line - used, " %02x", first.grid.smallest[row][column]);
+        log(context, line);
+    }
 }
 
 void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
@@ -116,6 +176,7 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                           p.indices, p.discard);
             log(context, line);
         }
+        report_top(log, context);
     }
     DrawCensus next;
     next.logged_ = std::move(logged_);

@@ -8,8 +8,10 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "alpha.h"
+#include "region.h"
 
 namespace jet2::gxm {
 
@@ -22,6 +24,7 @@ enum DiscardBit : uint8_t {
 struct DiscardFacts {
     uint8_t bits = 0;
     bool greater = false;   // the alpha test keeps a > r, the usual one
+    char compare[3] = {};   // the alpha test's comparison, ">" or ">="
 };
 DiscardFacts discard_facts(std::string_view hlsl);
 
@@ -41,6 +44,15 @@ struct CensusDraw {
     uint32_t width = 0, height = 0, levels = 0, format = 0;
     uint32_t unit = 0, address_u = 0, address_v = 0;   // its stage and gpu::ADDRESS_* there
     uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
+    // of the vertex program and that texture's unit, for the report of the texture that keeps the most
+    uint64_t vertex_program = 0;
+    int coordinate = -1;          // the attribute coordinate set `unit` is handed through from; -1: computed
+    bool plain = false;           // the texture is read at that set as it is, times textureScale (alpha.h)
+    float scale[2] = {};          // textureScale[unit].xy
+    bool has_constants = false;
+    float constants[2][4] = {};   // the vertex constants c[98] and c[99]
+    bool has_grid = false;
+    AlphaGrid grid{};             // the texture's smallest alpha in 16x16 cells (region.h)
 };
 
 class DrawCensus {
@@ -56,10 +68,19 @@ private:
         bool noblur = false;
     };
     std::unordered_map<uint64_t, Program> programs_;
+    struct Pair {
+        CensusDraw first;   // one of the pair's draws
+        uint32_t draws = 0, indices = 0;
+    };
     struct Cutout {
         CensusDraw facts;
         uint32_t draws = 0, indices = 0, region = 0;
+        uint32_t kept_draws = 0, kept_indices = 0;   // of those, the ones drawn with their alpha test
+        std::vector<Pair> pairs;                     // those by (vertex program, pixel program)
     };
+    static void add_pair(Cutout& cutout, const CensusDraw& draw);
+    // The texture with the most indices kept for its alpha: its program pairs and its alpha grid.
+    void report_top(void (*log)(void* context, const char* line), void* context) const;
     std::unordered_map<const void*, Cutout> cutouts_;
     std::unordered_set<const void*> logged_;   // textures already described
     uint32_t draws_ = 0, passes_[4] = {}, switches_ = 0;
