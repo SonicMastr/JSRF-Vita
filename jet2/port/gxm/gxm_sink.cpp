@@ -46,7 +46,8 @@ private:
 
 const char* skip_name(Skip skip) {
     static const char* const kNames[] = {"no_shader", "no_target",   "no_programs", "points", "scissor",
-                                         "no_vertices", "no_geometry", "scratch_full", "empty"};
+                                         "no_vertices", "no_geometry", "scratch_full", "empty",
+                                         "measurement"};
     static_assert(sizeof kNames / sizeof kNames[0] == static_cast<int>(Skip::kCount), "a name a reason");
     return kNames[static_cast<int>(skip)];
 }
@@ -503,6 +504,9 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
+    if (skipped_pass_ != PassType::kCount &&
+        pass_type(setup.state->blendEnable != 0, programs.fragment_discards_or_writes_depth) == skipped_pass_)
+        return skip(Skip::kMeasurement);
     if (reference_programs_) count_reference_draw(setup, programs, draw);
 
     state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);

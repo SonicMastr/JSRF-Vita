@@ -597,6 +597,32 @@ TEST_CASE("a program that can discard keeps running; without its alpha test it n
     CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
 }
 
+TEST_CASE("the measurement switch leaves out the draws of one pass type and counts them") {
+    Rig rig;
+    MainTargets main(rig);
+    rig.sink->skip_pass(PassType::kBlended);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    rig.submit(d);                    // opaque: drawn
+    d.state.blendEnable = 1;
+    rig.submit(d);                    // blended: left out
+    d.pixelShader = &rig.cut_shader;
+    rig.submit(d);                    // blended, and its program can discard: another pass type, drawn
+    CHECK(fake_gxm::lines("draw ").size() == 2);
+    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kMeasurement)] == 1);
+    CHECK(std::string(skip_name(Skip::kMeasurement)) == "measurement");
+
+    CHECK(pass_type(false, false) == PassType::kOpaque);
+    CHECK(pass_type(false, true) == PassType::kOpaqueDiscard);
+    CHECK(pass_type(true, false) == PassType::kBlended);
+    CHECK(pass_type(true, true) == PassType::kBlendedDiscard);
+    CHECK(pass_type_named("opaque") == PassType::kOpaque);
+    CHECK(pass_type_named("opaque-discard") == PassType::kOpaqueDiscard);
+    CHECK(pass_type_named("blended") == PassType::kBlended);
+    CHECK(pass_type_named("blended-discard") == PassType::kBlendedDiscard);
+    CHECK(pass_type_named("all") == PassType::kCount);     // nothing is left out
+    CHECK(pass_type_named(nullptr) == PassType::kCount);
+}
+
 TEST_CASE("the frame check's second drawing runs every fragment program") {
     Rig rig;
     MainTargets main(rig);

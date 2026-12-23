@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "draw_census.h"
+#include "pass_type.h"
 #include "scene_times.h"
 #include "decode.h"
 #include "frame_memory.h"
@@ -59,6 +60,7 @@ enum class Skip : uint8_t {
     kNoGeometry,    // kept geometry with an index naming a missing vertex
     kScratchFull,   // the frame's scratch memory is used up
     kEmpty,         // nothing to draw
+    kMeasurement,   // its pass type is left out (JET2_GXM_SKIP_PASS)
     kCount
 };
 const char* skip_name(Skip skip);
@@ -120,6 +122,9 @@ public:
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
     void keep_alpha_test(bool keep) override;
+    // JET2_GXM_SKIP_PASS, a measurement of what each pass type costs the GPU: the draws of one are left out, and
+    // counted as skipped. kCount leaves nothing out.
+    void skip_pass(PassType pass) { skipped_pass_ = pass; }
     void use_reference_programs(bool use) override;
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
@@ -193,6 +198,7 @@ private:
     SceneInfo scene_info_;
     uint32_t scene_place_ = 0;
     bool keep_alpha_test_ = false;
+    PassType skipped_pass_ = PassType::kCount;
     bool reference_programs_ = false;  // the frame compare's second drawing (ShotCompare)
     // of that drawing: its draws, and those that took another program than the first drawing's
     uint32_t reference_draws_ = 0, reference_draws_changed_ = 0;

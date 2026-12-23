@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "pass_type.h"
+
 namespace jet2::gxm {
 
 DiscardFacts discard_facts(std::string_view hlsl) {
@@ -38,7 +40,7 @@ void DrawCensus::add(const CensusDraw& draw) {
         ++blend_off_;
         blend_off_indices_ += draw.indices;
     }
-    const int pass = (draw.blended ? 2 : 0) + (discards ? 1 : 0);
+    const int pass = static_cast<int>(pass_type(draw.blended, discards));
     ++passes_[pass];
     if (last_pass_ >= 0 && pass != last_pass_) ++switches_;
     last_pass_ = pass;

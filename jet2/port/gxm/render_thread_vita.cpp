@@ -126,6 +126,10 @@ void RenderThread::run() {
     const auto sink = std::make_unique<GxmSink>(config, SinkServices{setup_->memory, setup_->staging, setup_->worker,
                                                                      setup_->bank, *programs, setup_->progress,
                                                                      times.get()});
+    const char* skipped_pass = std::getenv("JET2_GXM_SKIP_PASS");
+    sink->skip_pass(pass_type_named(skipped_pass));
+    if (pass_type_named(skipped_pass) != PassType::kCount && args_.log != nullptr)
+        args_.log(args_.log_context, "gxm: the draws of one pass type are left out (JET2_GXM_SKIP_PASS, a measurement)");
     log_stack(args_);
     initialized_ = sink->init(error_);
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
