@@ -9,17 +9,87 @@
 using jet2::device::CopiedRegisters;
 using jet2::device::Recent;
 
-TEST_CASE("registers are copied again only when the state, the mode or a larger count asks for it") {
+namespace {
+
+// What Prepare does with the answer, on stand-ins for s_constants and s_programConstants.c: 192 rows of one float.
+struct Registers {
+    float game[192] = {};     // s_constants
+    float program[192] = {};  // s_programConstants.c
     CopiedRegisters copied;
-    CHECK(copied.stale(1, 96, 0));
-    CHECK_FALSE(copied.stale(1, 96, 0));
-    CHECK_FALSE(copied.stale(1, 40, 0));    // the first 40 of the 96 are still there
-    CHECK_FALSE(copied.stale(1, 96, 0));    // and the smaller draw did not forget the other 56
-    CHECK(copied.stale(1, 97, 0));
-    CHECK(copied.stale(2, 40, 0));          // the state changed
-    CHECK(copied.stale(2, 96, 0));          // only 40 are of this state
-    CHECK(copied.stale(2, 96, 0x10));       // the mode decides what registers 58 and 59 hold
-    CHECK_FALSE(copied.stale(2, 96, 0x10));
+    uint32_t rows_copied = 0;
+
+    void set(uint32_t first, uint32_t count, float value) {
+        for (uint32_t row = first; row < first + count; row++) game[row] = value + static_cast<float>(row);
+        copied.written(first, count);
+    }
+    // A programmed draw whose program has `count` registers. True when the program's rows are the game's after it.
+    bool draw(uint32_t count, uint32_t mode = 0) {
+        const CopiedRegisters::Rows rows = copied.stale(count, mode);
+        for (uint32_t row = rows.first; row < rows.first + rows.count; row++) program[row] = game[row];
+        rows_copied += rows.count;
+        for (uint32_t row = 0; row < count; row++)
+            if (program[row] != game[row]) return false;
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a draw copies the registers written since the last copy, and no others") {
+    Registers r;
+    r.set(0, 192, 1.0f);
+    CHECK(r.draw(96));
+    CHECK(r.rows_copied == 96);          // the first draw: all its program has
+    CHECK(r.draw(96));
+    CHECK(r.rows_copied == 96);          // nothing was written: nothing is copied
+    r.set(40, 4, 2.0f);                  // a matrix
+    CHECK(r.draw(96));
+    CHECK(r.rows_copied == 100);         // its four rows
+    CHECK(r.draw(40));
+    CHECK(r.rows_copied == 100);         // a smaller program after it finds its rows there
+}
+
+TEST_CASE("rows written past a draw's program stay written for the next larger one") {
+    Registers r;
+    r.set(0, 192, 1.0f);
+    CHECK(r.draw(120));
+    r.set(30, 2, 3.0f);
+    r.set(100, 4, 3.0f);                 // written rows 30..103, as one span
+    CHECK(r.draw(64));                   // copies 30..63
+    CHECK(r.rows_copied == 120 + 34);
+    CHECK(r.draw(64));
+    CHECK(r.rows_copied == 120 + 34);    // and not again
+    CHECK(r.draw(120));                  // the rest of the span: 64..103
+    CHECK(r.rows_copied == 120 + 34 + 40);
+    CHECK(r.draw(120));
+    CHECK(r.rows_copied == 120 + 34 + 40);
+}
+
+TEST_CASE("a larger program or another constant mode copies everything the program has") {
+    Registers r;
+    r.set(0, 192, 1.0f);
+    CHECK(r.draw(96));
+    CHECK(r.draw(97));                   // row 96 was never copied
+    CHECK(r.rows_copied == 96 + 97);
+    r.set(10, 1, 4.0f);
+    CHECK(r.draw(60, 0x10));             // the mode decides what rows 58 and 59 hold: all 60 again
+    CHECK(r.rows_copied == 96 + 97 + 60);
+    CHECK(r.draw(60, 0x10));
+    CHECK(r.rows_copied == 96 + 97 + 60);
+    CHECK(r.draw(97, 0x10));             // only 60 rows are of this mode
+    CHECK(r.rows_copied == 96 + 97 + 60 + 97);
+}
+
+TEST_CASE("a write of no rows and a program of no registers copy nothing") {
+    Registers r;
+    r.copied.written(5, 0);
+    CHECK(r.draw(0));
+    CHECK(r.rows_copied == 0);
+    r.set(5, 1, 1.0f);
+    CHECK(r.draw(0));
+    CHECK(r.rows_copied == 0);
+    CHECK(r.draw(8));                    // the first draw with registers
+    CHECK(r.rows_copied == 8);
 }
 
 struct ChainedHash {

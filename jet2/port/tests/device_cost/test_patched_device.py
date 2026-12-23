@@ -71,6 +71,28 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('__attribute__((noinline))\nstatic void CheckAddressRegister(', device)
         self.assertIn('__attribute__((always_inline))\nstatic void Submit(', device)
 
+    def test_a_draw_copies_the_registers_written_since_its_last_copy(self):
+        device = patched('device.cpp')
+        prepare = function(device, 'static bool Prepare(')
+        self.assertIn('const jet2::device::CopiedRegisters::Rows rows = '
+                      'jet2::device::copied_registers.stale(count, s_constantMode);\n\t\t'
+                      'if (rows.count) memcpy(s_programConstants.c[rows.first], s_constants[rows.first], '
+                      'rows.count * 16);', prepare)
+        self.assertNotIn('memcpy(s_programConstants.c, s_constants', device)
+        # every write of the registers goes through the setter that tells the rows it changed
+        setter = function(device, 'static void GxmSetRegisters(size_t first, const void * from, size_t bytes) {')
+        self.assertIn('GxmSet(s_constants[first], from, bytes);', setter)
+        self.assertIn('jet2::device::copied_registers.written((uint32_t)first, (uint32_t)((bytes + 15) / 16));',
+                      setter)
+        self.assertIn('\tGxmSetRegisters(first, data, count * 16);\n}', device)
+        self.assertIn('GxmSetRegisters(address, values.data(), values.size() * 4);', device)
+        # and nothing else writes them but placement's two rows, which it puts back (TemporaryRows)
+        writes = [line.strip() for line in device.splitlines()
+                  if 'GxmSet(s_constants' in line or 'memcpy(s_constants' in line or 'memset(s_constants' in line
+                  or 'viewportRows.write(s_constants' in line]
+        self.assertEqual(writes, ['GxmSet(s_constants[first], from, bytes);',
+                                  'viewportRows.write(s_constants + 58, scale, offset);'])
+
     def test_a_draw_steps_over_the_debug_paths_nothing_switched_on(self):
         device = patched('device.cpp')
         # the test that says no is inline; the rest of Dumping stays a call

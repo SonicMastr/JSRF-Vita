@@ -308,12 +308,27 @@ AFTER_GXM = [
     # the setters' compare, run for every matrix, constant, light and material the game sets
     ('device.cpp', 'if (memcmp(to, from, bytes)) {', 'if (jet2::device::words_differ(to, from, bytes)) {', 1,
      'compared sixteen bytes at a time'),
-    # Every write of s_constants and s_transforms goes through GxmSet or a reset, each counted in s_gxmState, and
-    # only Prepare writes the two structs: while the count stands, what they hold stands.
+    # A draw copies the registers written since the last copy, not all of them (constants_memo.h). s_constants is
+    # written in two places, both through GxmSet; the helper tells the rows of a write that changed something.
+    after('device.cpp', '\t\tmemcpy(to, from, bytes);\n\t\ts_gxmState++;\n\t}\n}\n',
+          '// [device] GxmSet for the vertex program registers: a write that changes them tells Prepare which rows\n'
+          '// (jet2/port/device/constants_memo.h).\n'
+          'static void GxmSetRegisters(size_t first, const void * from, size_t bytes) {\n'
+          '\tconst uint32_t before = s_gxmState;\n'
+          '\tGxmSet(s_constants[first], from, bytes);\n'
+          '\tif (s_gxmState != before)\n'
+          '\t\tjet2::device::copied_registers.written((uint32_t)first, (uint32_t)((bytes + 15) / 16));\n'
+          '}\n',
+          'the setter of the registers'),
+    ('device.cpp', 'GxmSet(s_constants[first], data, count * 16);', 'GxmSetRegisters(first, data, count * 16);', 1,
+     "the game's constants"),
+    ('device.cpp', 'GxmSet(s_constants[address], values.data(), values.size() * 4);',
+     'GxmSetRegisters(address, values.data(), values.size() * 4);', 1, "a program's own constants"),
+    # Only Prepare writes s_programConstants.c, and it writes rows 58 and 59 again below after every draw's copy.
     ('device.cpp', 'memcpy(s_programConstants.c, s_constants, count * 16);',
-     'static jet2::device::CopiedRegisters copied;\n\t\t'
-     'if (copied.stale(s_gxmState, count, s_constantMode)) memcpy(s_programConstants.c, s_constants, count * 16);', 1,
-     'the registers are copied only after a change (58 and 59 are written again below as before)'),
+     'const jet2::device::CopiedRegisters::Rows rows = jet2::device::copied_registers.stale(count, s_constantMode);\n\t\t'
+     'if (rows.count) memcpy(s_programConstants.c[rows.first], s_constants[rows.first], rows.count * 16);', 1,
+     'the rows written since the last copy'),
     ('device.cpp', 'XMatrix worldView = Multiply(s_transforms[TS_WORLD], s_transforms[TS_VIEW]);',
      'static uint32_t jet2_matrices;\n\t\t\tif (jet2_matrices != s_gxmState) {\n\t\t\tjet2_matrices = s_gxmState;\n\t\t\t'
      'XMatrix worldView = Multiply(s_transforms[TS_WORLD], s_transforms[TS_VIEW]);', 1,
