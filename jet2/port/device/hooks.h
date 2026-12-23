@@ -42,6 +42,8 @@ extern "C" void jet2_memory_releasing(const void * block, size_t bytes);
 
 // A draw call of the game thread's, for the frame phases (phase_marks.cpp): the first after a present ends the update.
 void jet2_phase_first_draw(void);
+// A tick of the game's logic, drawn or not (HostSkipDraw): the frame phases line counts them.
+void jet2_phase_tick(void);
 
 namespace jet2::device {
 

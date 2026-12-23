@@ -421,9 +421,13 @@ PER_DRAW = [
      '\tReadOptions();\n', 1, 'a setting changes with the device thread idle'),
 ]
 
-# Testing: a run whose frames another run can be compared with (docs/superpowers/specs/2026-12-23-m30-device-thread-
-# design.md, section 4). HostSkipDraw has counted the tick by then, so only the decision to skip changes.
+# The count of the ticks of logic for the frame phases line, and testing: JET2_EVERY_TICK makes a run whose frames another
+# run can be compared with (docs/superpowers/specs/2026-12-23-m30-device-thread-design.md, section 4). HostSkipDraw has
+# counted the tick by then, so only the decision to skip changes.
 PACING = [
+    after('device.cpp', '\ts_ticks++;\n\ts_ticked = true;\n',
+          '\tjet2_phase_tick();   // [jet2/port] the frame phases line counts the ticks of logic\n',
+          'every tick is counted'),
     before('device.cpp', '\tif (!s_device || s_fast || net::Session()) return 0;\n',
            '\tif (jet2::device::every_tick()) return 0;   // [jet2/port] JET2_EVERY_TICK: a tick is a frame\n',
            'no tick goes undrawn'),

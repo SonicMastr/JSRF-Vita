@@ -174,6 +174,15 @@ class PatchedDevice(unittest.TestCase):
         self.assertTrue(body.index('ApplyTickRate();') < asked <
                         body.index('if (!s_device || s_fast || net::Session()) return 0;'))
 
+    def test_every_tick_is_counted_for_the_frame_phases_line(self):
+        device = patched('device.cpp')
+        body = function(device, 'extern "C" int HostSkipDraw(void) {')
+        # before anything that leaves the function, so drawn and undrawn ticks count alike
+        counted = body.index('jet2_phase_tick();')
+        self.assertLess(body.index('s_ticked = true;'), counted)
+        self.assertLess(counted, body.index('if (jet2::device::every_tick()) return 0;'))
+        self.assertEqual(device.count('jet2_phase_tick();'), 1)
+
     def test_the_draw_distance_factor_is_kept_with_its_distance(self):
         window = patched('window.cpp')
         distance = function(window, 'extern "C" float HostDrawDistance(void) {')
