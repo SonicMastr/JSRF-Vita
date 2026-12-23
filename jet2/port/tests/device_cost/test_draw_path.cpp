@@ -1,0 +1,82 @@
+// The cheaper forms of what every draw asks in host/device.cpp: comparing state blocks, looking up the vertex
+// program's object, and whether widescreen placement needs to run the program over the vertices.
+#include "doctest.h"
+
+#include <string.h>
+
+#include <vector>
+
+#include "compare.h"
+#include "handle_memo.h"
+#include "placement.h"
+
+using namespace jet2::device;
+
+TEST_CASE("two blocks differ exactly when a byte of them does, at every length and alignment") {
+    std::vector<uint8_t> a(300), b(300);
+    for (size_t i = 0; i < a.size(); i++) a[i] = b[i] = uint8_t(i * 7);
+    for (size_t offset = 0; offset < 4; offset++)
+        for (size_t length = 0; length <= 208; length++) {
+            CHECK_FALSE(words_differ(a.data() + offset, b.data() + offset, length));
+            if (!length) continue;
+            for (size_t at : { size_t(0), length / 2, length - 1 }) {
+                b[offset + at] ^= 0x80;
+                CHECK(words_differ(a.data() + offset, b.data() + offset, length));
+                b[offset + at] ^= 0x80;
+            }
+            b[offset + length] ^= 1;   // past the end
+            CHECK_FALSE(words_differ(a.data() + offset, b.data() + offset, length));
+            b[offset + length] ^= 1;
+        }
+}
+
+TEST_CASE("a handle's object is looked up once until the handles change") {
+    HandleGenerations handles;
+    HandleMemo memo;
+    int first = 0, second = 0, lookups = 0;
+    void * current = &first;
+    const auto look_up = [&](uint32_t) {
+        lookups++;
+        return current;
+    };
+    CHECK(memo.find(handles, 0x10, look_up) == &first);
+    CHECK(memo.find(handles, 0x10, look_up) == &first);
+    CHECK(lookups == 1);
+    CHECK(memo.find(handles, 0x20, look_up) == &first);
+    CHECK(lookups == 2);
+    // the handle's object is deleted and its index given to another
+    current = &second;
+    handles.changed();
+    CHECK(memo.find(handles, 0x20, look_up) == &second);
+    CHECK(lookups == 3);
+}
+
+TEST_CASE("handle 0 is looked up like any other") {
+    HandleGenerations handles;
+    HandleMemo memo;
+    int lookups = 0;
+    memo.find(handles, 0, [&](uint32_t) {
+        lookups++;
+        return nullptr;
+    });
+    CHECK(lookups == 1);
+}
+
+TEST_CASE("only a picture of the scene, or a flat full-view quad of one colour, may be stretched") {
+    // textured: stretched only when it shows the scene, whatever the rest
+    CHECK(may_stretch(true, true, false, false, true, false));
+    CHECK_FALSE(may_stretch(true, false, true, true, false, true));
+    // of one colour: needs the whole viewport, and a quad transformed by the game, unlit, or a menu's
+    CHECK(may_stretch(false, false, true, true, true, false));
+    CHECK(may_stretch(false, false, true, false, false, false));
+    CHECK(may_stretch(false, false, true, false, true, true));
+    CHECK_FALSE(may_stretch(false, false, true, false, true, false));
+    CHECK_FALSE(may_stretch(false, false, false, true, false, true));
+}
+
+TEST_CASE("a draw with a vertex on the picture cannot lie off it") {
+    CHECK(on_picture(-5, 3, 640));
+    CHECK(on_picture(600, 700, 640));
+    CHECK_FALSE(on_picture(-50, 0, 640));
+    CHECK_FALSE(on_picture(640, 700, 640));
+}
