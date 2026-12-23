@@ -24,7 +24,8 @@ def shared_digest(paths):
     """What every unit sees besides its own includes: the forced headers and the XDK's."""
     digest = hashlib.sha256()
     folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy, config.VITA / 'include',
-               paths.jet2 / 'host', paths.host_patched, config.PORT / 'platform', config.PORT / 'gxm', config.PORT / 'host', config.PORT / 'device']
+               paths.jet2 / 'host', paths.host_patched, config.PORT / 'platform', config.PORT / 'gxm', config.PORT / 'host', config.PORT / 'device',
+               config.PORT / 'digest']
     for folder in folders:
         for path in sorted(folder.rglob('*.h')):
             digest.update(path.name.encode())

@@ -1,10 +1,12 @@
 // The renderer the run uses, made where host/device.cpp makes its Vulkan device (edits.HOST_EDITS):
 //   --renderer null   counts what the game asks for and draws nothing (gxm/null_device_vita.cpp), the default
 //   --renderer gxm    libgxm (gxm/gpu_gxm_vita.cpp), with the shader bank of --bank
+// With --env JET2_DIGEST=<first tick>-<last tick> either is put behind the frame digest (jet2/port/digest).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../digest/digest_device.h"
 #include "gpu.h"
 #include "host.h"
 
@@ -13,9 +15,23 @@ Device * CreateNull(SDL_Window *, UINT, UINT);        // gxm/null_device_vita.cp
 Device * CreateGxmDevice(SDL_Window *, UINT, UINT);   // gxm/gpu_gxm_vita.cpp
 }
 
+unsigned long HostTicks();   // host/device.cpp: the ticks of the game's logic so far
+
+// JET2_DIGEST=<first>-<last>: the renderer behind the device that logs a hash of each frame of those ticks.
+static gpu::Device * with_digest(gpu::Device * device) {
+	const char * text = getenv("JET2_DIGEST");
+	if (!text) return device;
+	jet2::digest::Window window;
+	if (!jet2::digest::parse_window(text, window))
+		HostFatal("JET2_DIGEST is <first tick>-<last tick>, not \"%s\"", text);
+	HostLog("digest: ticks %lu to %lu", window.first, window.last);
+	return jet2::digest::wrap(device, window, [] { return HostTicks(); },
+	                          [](const std::string & line) { HostLog("%s", line.c_str()); });
+}
+
 gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height) {
 	const char * renderer = getenv("JET2_RENDERER");
-	if (!renderer || strcmp(renderer, "gxm")) return gpu::CreateNull(window, width, height);
+	if (!renderer || strcmp(renderer, "gxm")) return with_digest(gpu::CreateNull(window, width, height));
 	const char * bank = getenv("JET2_BANK");
 	if (!bank) bank = "ux0:data/jsrf/bank.jet2gxm";
 	FILE * file = fopen(bank, "rb");
@@ -25,5 +41,5 @@ gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height)
 	fclose(file);
 	gpu::Device * device = gpu::CreateGxmDevice(window, width, height);
 	if (!device) HostFatal("the GXM renderer did not start: the lines above say why");
-	return device;
+	return with_digest(device);
 }
