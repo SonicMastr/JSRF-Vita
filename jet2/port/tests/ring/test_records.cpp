@@ -368,6 +368,7 @@ TEST_CASE("records: the device's textures, samplers and blur choice replace the 
     info.textures[1] = &g_textures[7];
     info.samplers[1] = &sampler;
     info.without_blur = true;
+    info.without_scale = true;
     path.recorder.submit(sample.draw, info);
     path.play();
     const CapturedDraw& got = path.sink.draws.at(0);
@@ -376,6 +377,7 @@ TEST_CASE("records: the device's textures, samplers and blur choice replace the 
     CHECK(same_bytes(got.samplers[1], sampler));
     CHECK(got.textures[2] == sample.draw.textures[2]);
     CHECK(got.without_blur);
+    CHECK(got.without_scale);
 }
 
 TEST_CASE("records: a draw that finds the frame's slot full is dropped and counted") {

@@ -112,6 +112,7 @@ struct CapturedDraw {
     float blend_factor[4];
     uint8_t stencil_ref;
     bool without_blur;
+    bool without_scale;
 };
 
 // One call of the Sink, other than a draw.
@@ -227,6 +228,7 @@ public:
         std::memcpy(c.blend_factor, d.blend_factor, 16);
         c.stencil_ref = d.stencil_ref;
         c.without_blur = d.without_blur;
+        c.without_scale = d.without_scale;
         if (keep_draws) draws.push_back(std::move(c));
         if (on_draw) on_draw(keep_draws ? draws.back() : c);
         if (keep_draws) add("draw");

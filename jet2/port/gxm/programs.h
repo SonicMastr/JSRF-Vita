@@ -35,6 +35,8 @@ struct ShaderRef {
     int32_t noblur = -1;     // the pixel program without blur taps, or -1
     // the pixel program and its noblur one without the alpha test's discard (alpha.h), or -1
     int32_t notest = -1, noblur_notest = -1;
+    // noblur and noblur_notest with each plain read's coordinate as it is, without the texture scale, or -1
+    int32_t noblur_noscale = -1, noblur_notest_noscale = -1;
 };
 
 // Thread-safe.
@@ -52,6 +54,10 @@ ShaderRef resolve_reference(const Bank& bank, const Bank& reference, const Shade
 // Whether a draw with this pixel shader and these pixel constants may use the program without blur taps: there is one,
 // and every stage the shader samples has textureScale[stage].z == 0 (byte 336 + 16 * stage + 8 of the constants).
 bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes);
+
+// Whether a draw that takes the program without blur taps may also take it without the texture scale: there is one, and
+// every 2D unit the program samples has textureScale[unit].xy == (1, 1) (a cube's coordinate is not scaled).
+bool scale_is_one(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes);
 
 // SceGxmOutputRegisterFormat values (programs_vita.cpp checks them, as it checks the blend ones).
 enum class OutputFormat : uint8_t { kUchar4 = 1, kHalf4 = 5 };
@@ -156,6 +162,7 @@ struct DrawSetup {
     bool index32 = false;
     bool without_blur = false;  // blur_is_off(...)
     bool without_test = false;  // the alpha test cannot fail (alpha.h)
+    bool without_scale = false;  // scale_is_one(...), used with without_blur
 };
 
 struct DrawPrograms {

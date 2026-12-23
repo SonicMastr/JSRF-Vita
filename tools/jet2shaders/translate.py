@@ -16,6 +16,7 @@ Rule list, in the order translate() applies them:
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
   rule_drop_blur               (variant) texture reads without the blur taps
+  rule_plain_reads             (variant) 2D reads of a pixel input without the texture scale (guide 307)
   rule_constant_blocks         cbuffer -> uniforms of user uniform buffer 0 (guide 5.6)
   rule_texture_declarations    Texture2D/TextureCube/Texture3D -> sampler on TEXUNIT (guide 5.6)
   rule_sampler_states          SamplerState declarations removed
@@ -615,16 +616,37 @@ def rule_parallel_vertex(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The variant without the texture scale
+
+# A 2D read of a pixel input, its coordinate scaled for the host's textures of another size (Jet2 host/shaders.cpp
+# TextureFetch). The multiply makes the read dependent: the PDS prefetches a read only when the coordinate comes from
+# the interpolator as it is (Graphics Internals Guide, line 307). The scale is (1, 1) for every texture but a linear one
+# (Jet2 host/textures.cpp:596-597: sampled render targets and video).
+PLAIN_READ = re.compile(r'\bFetch(\d)\(\(i\.t(\d)\)\.xy \* textureScale\[\1\]\.xy\)')
+
+
+def has_plain_read(source):
+    return PLAIN_READ.search(source) is not None
+
+
+def rule_plain_reads(source):
+    """For draws whose every sampled 2D stage has the scale (1, 1) (jet2/port/gxm/programs.h scale_is_one): the read
+    takes the interpolator's .xy as it is. A projected read keeps its division and its scale."""
+    return PLAIN_READ.sub(r'Fetch\1((i.t\2).xy)', source)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
 LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)\w*|Buffer\s*<|StructuredBuffer|'
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True, alpha_test=True, reference=False):
+def translate(source, blur=True, alpha_test=True, reference=False, scale=True):
     """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
     one without the alpha test. reference=True leaves out the cost rules of M29b: the programs as they were before them,
-    the second set of the device's frame compare (build_bank.py --reference)."""
+    the second set of the device's frame compare (build_bank.py --reference). scale=False makes the variant whose plain
+    2D reads take no texture scale."""
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)
@@ -638,6 +660,8 @@ def translate(source, blur=True, alpha_test=True, reference=False):
     cg = rule_zero_product(cg)
     if not blur:
         cg = rule_drop_blur(cg)
+    if not scale:
+        cg = rule_plain_reads(cg)
     cg = rule_constant_blocks(cg)
     cg, samplers = rule_texture_declarations(cg)
     cg = rule_sampler_states(cg)

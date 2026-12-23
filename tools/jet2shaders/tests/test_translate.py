@@ -460,5 +460,20 @@ class ParallelVertexTest(unittest.TestCase):
         self.assertIn('return q > 0 ? above : below;', translate.translate(source).cg)
 
 
+class PlainReadTest(unittest.TestCase):
+    def test_a_plain_read_takes_the_coordinate_as_it_is(self):
+        self.assertEqual(translate.rule_plain_reads('t1 = Fetch1((i.t1).xy * textureScale[1].xy);'),
+                         't1 = Fetch1((i.t1).xy);')
+
+    def test_a_projected_read_keeps_its_arithmetic(self):
+        source = 't0 = Fetch0((i.t0).xy / (i.t0).w * textureScale[0].xy);'
+        self.assertEqual(translate.rule_plain_reads(source), source)
+        self.assertFalse(translate.has_plain_read(source))
+
+    def test_a_read_of_another_coordinate_keeps_its_scale(self):
+        source = 't2 = Fetch2((offset).xy * textureScale[2].xy);'
+        self.assertEqual(translate.rule_plain_reads(source), source)
+
+
 if __name__ == '__main__':
     unittest.main()

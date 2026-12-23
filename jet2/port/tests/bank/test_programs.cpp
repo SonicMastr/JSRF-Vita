@@ -106,7 +106,7 @@ gpu::State opaque_state() {
 
 // A bank of the three game programs and the fallbacks, a cache over it, and a draw with the game's two shaders.
 struct Fixture {
-    Image image{game_programs()};
+    Image image;
     Bank bank;
     LookupLog log{nullptr};
     FakeBackend backend;
@@ -115,7 +115,7 @@ struct Fixture {
     gpu::State state = opaque_state();
     DrawSetup setup;
 
-    Fixture() {
+    explicit Fixture(std::vector<Program> programs = game_programs()) : image(std::move(programs)) {
         REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
         cache = std::make_unique<ProgramCache>(bank, backend);
         vertex = resolve_shader(bank, log, gpu::STAGE_VERTEX, kVertexSource, 0x020B);
@@ -414,6 +414,74 @@ TEST_CASE("the cache draws a reference shader with the reference bank's program,
     CHECK(f.backend.registered_tags == std::vector<uint8_t>{0x10, 0x20, 0x30});
     f.cache.reset();
     CHECK(f.backend.ids.empty());
+}
+
+// game_programs() and the two pixel programs without the texture scale.
+std::vector<Program> programs_with_noscale() {
+    std::vector<Program> programs = game_programs();
+    Program unscaled = programs[1];
+    unscaled.variant = 5;
+    unscaled.tag = 0x24;
+    Program untested_unscaled = programs[1];
+    untested_unscaled.variant = 6;
+    untested_unscaled.tag = 0x25;
+    programs.push_back(unscaled);
+    programs.push_back(untested_unscaled);
+    return programs;
+}
+
+// Pixel constants with every stage's textureScale.xy (1, 1).
+std::vector<float> unscaled_constants() {
+    std::vector<float> constants(528 / 4, 0.0f);
+    for (int unit = 0; unit < 4; ++unit) constants[336 / 4 + 4 * unit] = constants[336 / 4 + 4 * unit + 1] = 1.0f;
+    return constants;
+}
+
+TEST_CASE("the scale is one only when every sampled 2D unit has textureScale.xy (1, 1)") {
+    Fixture f{programs_with_noscale()};
+    std::vector<float> constants = unscaled_constants();
+    float* texture_scale = constants.data() + 336 / 4;
+    auto one = [&] { return scale_is_one(f.bank, f.pixel, constants.data(), constants.size() * 4); };
+    CHECK(one());
+    texture_scale[4 * 2] = 0.5f;             // stage 2 is not sampled (samplers 0x3)
+    CHECK(one());
+    texture_scale[4 * 1 + 1] = 1.0f / 64;    // stage 1 is
+    CHECK_FALSE(one());
+    texture_scale[4 * 1 + 1] = 1.0f;
+    CHECK_FALSE(scale_is_one(f.bank, f.pixel, constants.data(), 336));   // the constants stop short
+    CHECK_FALSE(scale_is_one(f.bank, f.vertex, constants.data(), constants.size() * 4));   // no such variant
+}
+
+TEST_CASE("a cube unit's scale is not read") {
+    std::vector<Program> programs = programs_with_noscale();
+    programs[1].cubes = 0x2;
+    Fixture f{programs};
+    std::vector<float> constants = unscaled_constants();
+    constants[336 / 4 + 4 * 1] = 0.0f;
+    CHECK(scale_is_one(f.bank, f.pixel, constants.data(), constants.size() * 4));
+}
+
+TEST_CASE("a draw without blur whose scale is one takes the program without the scale, with and without the test") {
+    Fixture f{programs_with_noscale()};
+    f.setup.without_scale = true;
+    f.draw();                      // a blurred draw keeps the scale
+    f.setup.without_blur = true;
+    f.draw();
+    f.setup.without_test = true;
+    f.draw();
+    CHECK(f.backend.fragment_tags == std::vector<uint8_t>{0x20, 0x24, 0x25});
+}
+
+TEST_CASE("a reference shader takes no program without the scale that its bank does not hold") {
+    Fixture f{programs_with_noscale()};
+    Image image{game_programs()};
+    Bank reference;
+    REQUIRE(reference.open(image.data(), image.size()));
+    bool covered = false;
+    const ShaderRef pixel = resolve_reference(f.bank, reference, f.pixel, &covered);
+    CHECK(covered);
+    CHECK(pixel.noblur_noscale == -1);
+    CHECK(pixel.noblur_notest_noscale == -1);
 }
 
 TEST_CASE("the table refuses to fill up and finds what it holds") {

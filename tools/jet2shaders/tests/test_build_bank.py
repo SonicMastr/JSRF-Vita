@@ -35,6 +35,27 @@ PIXEL = (
     '}\n'
     'float4 main(Out i) : SV_Target { return Tap(i.uv.xy); }\n')
 
+def scaled(body):
+    """A pixel program with a blurred fetch and `body` as its main, in the generator's shape."""
+    return ('struct V2P { float4 place : SV_Position; float4 t0 : TEXCOORD0; };\n'
+            'cbuffer C : register(b1) { float4 textureScale[4]; };\n'
+            'SamplerState ps : register(s0);\n'
+            'Texture2D paint : register(t0);\n'
+            'float4 Fetch0(float2 at) {\n'
+            '\tfloat2 spread = textureScale[0].zw;\n'
+            '\tfloat4 total = paint.Sample(ps, at);\n'
+            '\tif (spread.x == 0) return total;\n'
+            '\treturn total + paint.Sample(ps, at + spread);\n'
+            '}\n'
+            'float4 main(V2P i) : SV_Target {\n' + body + '}\n')
+
+
+SCALED = scaled('\treturn Fetch0((i.t0).xy * textureScale[0].xy);\n')
+SCALED_AND_TESTED = scaled('\tfloat4 result = Fetch0((i.t0).xy * textureScale[0].xy);\n'
+                           '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+                           '\t\tif (!(a > r)) discard;\n\t}\n'
+                           '\treturn result;\n')
+
 CGNM = ('#attr <name> <semantic> <type> <resource>\n'
         'attr i.point ATTR0 float4 0\nattr i.shade ATTR3 float4 4\n'
         '#unibuf <resource> <byte_size>\nunibuf 0 48\n'
@@ -259,6 +280,30 @@ class ParallelModeTest(unittest.TestCase):
         self.assertEqual(again.measured, [])
 
 
+class NoScaleVariantTest(unittest.TestCase):
+    def test_a_source_with_a_plain_read_gets_the_variants_without_the_scale(self):
+        self.assertEqual(build_bank.variants_of(SCALED), ('full', 'noblur', 'noblur-noscale'))
+        self.assertEqual(build_bank.variants_of(SCALED_AND_TESTED),
+                         ('full', 'noblur', 'notest', 'noblur-notest', 'noblur-noscale', 'noblur-notest-noscale'))
+
+    def test_a_reference_build_and_a_source_without_a_plain_read_get_none(self):
+        self.assertEqual(build_bank.variants_of(SCALED, reference=True), ('full', 'noblur'))
+        self.assertEqual(build_bank.variants_of(PIXEL), ('full', 'noblur'))
+
+    def test_the_variant_reads_the_coordinate_as_it_is_and_is_packed_as_5(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'hlsl').mkdir()
+            (root / 'hlsl' / 'b.hlsl').write_bytes(SCALED.encode())
+            build_bank.build(root / 'hlsl', root / 'bank', FakeTools(), jobs=1, fallbacks=False,
+                             log=lambda text: None)
+            name = build_bank.bank_name(SCALED.encode()) + '-noblur-noscale'
+            cg = (root / 'bank' / 'work' / name / 'program.cg').read_text()
+            self.assertIn('Fetch0((i.t0).xy);', cg)
+            _, entries = read_bank((root / 'bank' / build_bank.BANK_FILE).read_bytes())
+            self.assertEqual(sorted(e['variant'] for e in entries), [0, 1, 5])
+
+
 class MissFileTest(unittest.TestCase):
     def record(self, data, stage='pixel', mask=0, digest=None):
         return ('miss %s %04x %s %d\n' % (stage, mask, digest or build_bank.bank_name(data), len(data))).encode() \
@@ -374,6 +419,19 @@ class RealCompilerTest(unittest.TestCase):
             self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
             self.assertEqual(len(manifest['entries']), 3 + len(build_bank.FALLBACKS))
             self.assertTrue((root / 'bank' / build_bank.BANK_FILE).is_file())
+
+    def test_the_variant_without_the_scale_reads_without_dependence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'hlsl').mkdir()
+            (root / 'hlsl' / 'b.hlsl').write_bytes(SCALED.encode())
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            manifest = build_bank.build(root / 'hlsl', root / 'bank', tools, jobs=3, perf=True, fallbacks=False,
+                                        log=lambda text: None)
+            reads = {e['variant']: e['perf']['texture_reads'] for e in manifest['entries']}
+            self.assertEqual(reads['noblur']['non_dependent'], 0)
+            self.assertEqual(reads['noblur-noscale']['non_dependent'], 1)
+            self.assertEqual(reads['noblur-noscale']['dependent_unconditional'], 0)
 
     def test_the_float_alpha_test_compiles_for_every_compare_function_and_costs_less(self):
         program = ('struct V2P { float4 place : SV_Position; float4 tint : COLOR0; };\n'

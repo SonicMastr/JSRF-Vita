@@ -48,6 +48,7 @@ void FrameStats::add(const FrameStats& other) {
     scenes += other.scenes;
     blur_draws += other.blur_draws;
     noblur_draws += other.noblur_draws;
+    noscale_draws += other.noscale_draws;
     indices += other.indices;
     copies += other.copies;
     reads += other.reads;
@@ -419,6 +420,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.index32 = stream.index32;
     setup.without_blur = draw.without_blur;
+    setup.without_scale = draw.without_scale;
     setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
@@ -447,6 +449,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
     if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
+    if (setup.without_blur && setup.without_scale && pixel->noblur_noscale >= 0) ++current_frame_.noscale_draws;
     return true;
 }
 
@@ -730,9 +733,9 @@ void GxmSink::report(uint32_t frame) {
     const auto mean = [](uint64_t sum) { return static_cast<unsigned>(sum / kLogFrames); };
     char text[900];
     int at = std::snprintf(text, sizeof text,
-                           "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur, %u copies, %u reads; cpu1 us: decode %u, state %u, draw %u, "
+                           "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur (%u noscale), %u copies, %u reads; cpu1 us: decode %u, state %u, draw %u, "
                            "scene %u, gpu wait %u, queue wait %u, upload %u, idle %u, wall %u; errors %u, failed calls %u",
-                           frame, mean(w.scenes), mean(w.draws), mean(w.indices), mean(w.blur_draws), mean(w.noblur_draws), mean(w.copies), mean(w.reads), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
+                           frame, mean(w.scenes), mean(w.draws), mean(w.indices), mean(w.blur_draws), mean(w.noblur_draws), mean(w.noscale_draws), mean(w.copies), mean(w.reads), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
                            mean(w.scene_us), mean(w.wait_us), mean(w.queue_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
                            stats_.errors, failed_calls());
     for (int i = 0; i < static_cast<int>(Skip::kCount) && at < static_cast<int>(sizeof text); ++i)

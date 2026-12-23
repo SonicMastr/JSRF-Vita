@@ -446,6 +446,21 @@ TEST_CASE("device: the blur taps are skipped when every sampled stage has no blu
     CHECK_FALSE(draws[1].without_blur);
 }
 
+TEST_CASE("device: a draw without blur reads without the scale only when every sampled stage's scale is one") {
+    Harness h;
+    Scene s(h);
+    h.device->Submit(s.draw);  // textureScale is all zero
+    const float one[2] = {1.0f, 1.0f};
+    std::memcpy(&s.constants_p[336], one, sizeof one);
+    s.draw.pixelConstantsGeneration = 2;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK_FALSE(draws[0].without_scale);
+    CHECK(draws[1].without_scale);
+}
+
 TEST_CASE("device: a full slot continues in the next without losing a draw") {
     Harness h(8192);
     Scene s(h);
