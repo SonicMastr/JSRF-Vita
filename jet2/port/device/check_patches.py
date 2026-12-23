@@ -74,7 +74,7 @@ def main():
             apply(files, edits, order, errors)
         if order == 'build, gxm, device' and args.out:
             args.out.mkdir(parents=True, exist_ok=True)
-            for name in ('device.cpp', 'textures.cpp'):
+            for name in ('device.cpp', 'textures.cpp', 'shaders.cpp'):
                 (args.out / name).write_text(files[name], encoding='latin-1')
 
     checked = len(device_patches.HOST_EDITS)

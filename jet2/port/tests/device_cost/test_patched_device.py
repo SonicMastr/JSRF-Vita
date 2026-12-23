@@ -57,6 +57,20 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(device.count('jet2::device::may_stretch('), 1)
         self.assertIn('const bool jet2_stretchable = StateMayStretch(jet2_target, transformed);', place_of)
 
+    def test_the_address_check_sees_every_draws_vertices_and_every_relative_read(self):
+        device = patched('device.cpp')
+        self.assertIn('if (Dumping() || jet2::device::address_check.on) return false;',
+                      function(device, 'static bool DrawKept('))
+        self.assertIn('if (jet2::device::address_check.on) CheckAddressRegister(attributes, vertexCount);',
+                      function(device, 'static void Submit('))
+        self.assertIn('RunVertexProgram(object->program.data(), instructions, v, c, pos);',
+                      function(device, 'static void CheckAddressRegister('))
+        self.assertIn('jet2::device::address_check.read(a0, index);', patched('shaders.cpp'))
+        # with the check off a draw pays for the flag alone: the check stays out of line, and Submit stays inlined in
+        # the draw calls, which clang stops doing once Submit holds the test and the call
+        self.assertIn('__attribute__((noinline))\nstatic void CheckAddressRegister(', device)
+        self.assertIn('__attribute__((always_inline))\nstatic void Submit(', device)
+
 
 if __name__ == '__main__':
     unittest.main()

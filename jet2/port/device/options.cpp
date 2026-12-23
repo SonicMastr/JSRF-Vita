@@ -33,6 +33,7 @@ bool apply_option(Options & options, const std::string & name, const std::string
     if (name == "--device-timing") return apply_switch(options.timing, value);
     if (name == "--verify-thread") return apply_switch(options.verify_thread, value);
     if (name == "--verify-kept") return apply_verify(options, value);
+    if (name == "--check-address") return apply_switch(options.check_address, value);
     return false;
 }
 
