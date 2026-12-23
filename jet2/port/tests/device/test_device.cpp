@@ -398,6 +398,16 @@ TEST_CASE("device: a shader takes its buffer size and sampled units from both va
     CHECK(cube->cubes == 2);
 }
 
+TEST_CASE("device: with a reference bank a shader also gets the reference programs that differ") {
+    const std::string reference = write_reference_bank(JET2_TEST_FOLDER "/reference.jet2gxm");
+    Harness h(1u << 20, JET2_TEST_FOLDER, reference);
+    gpu::Shader* pixel = h.device->CreateShader(gpu::STAGE_PIXEL, kPixelSource, 0);
+    CHECK(pixel->reference.full > pixel->ref.full);   // numbered after the main bank's entries
+    CHECK(pixel->reference.noblur == pixel->ref.noblur);
+    gpu::Shader* plain = h.device->CreateShader(gpu::STAGE_PIXEL, kPlainSource, 0);
+    CHECK(plain->reference.full == plain->ref.full);
+}
+
 TEST_CASE("device: a unit the program samples gets a white texture of its kind when the game has none") {
     Harness h;
     Scene s(h);

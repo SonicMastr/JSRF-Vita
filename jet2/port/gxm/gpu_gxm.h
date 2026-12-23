@@ -30,6 +30,7 @@ namespace jet2::gxm {
 
 struct GxmOptions {
     std::string bank_path;          // the shader bank (bank.h), built on the user's machine
+    std::string reference_bank_path;  // the frame compare's second programs (JET2_REFERENCE_BANK); empty: no compare
     std::string miss_path;          // where shaders missing from it are appended; empty: they are only counted
     uint32_t ring_bytes = 1u << 20;                       // a power of two (ring.h)
     uint32_t slot_bytes = jet2gxm::kFrameSlotBytes;       // one of the three frame slots (memory.h's budget)

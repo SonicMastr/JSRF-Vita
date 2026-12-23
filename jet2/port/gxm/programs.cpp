@@ -100,6 +100,29 @@ bool colour_unused(const gpu::State& state) {
            state.dstColour == gpu::BLEND_ONE && state.srcAlpha == gpu::BLEND_ZERO && state.dstAlpha == gpu::BLEND_ONE;
 }
 
+ShaderRef resolve_reference(const Bank& bank, const Bank& reference, const ShaderRef& main, bool* covered) {
+    ShaderRef found = main;
+    *covered = true;
+    if (main.fallback) return found;
+    const auto entry = [&](int32_t mine, ShaderVariant variant) -> int32_t {
+        if (mine < 0) return -1;
+        const int32_t other = reference.find(main.hash, main.stage, variant, main.mask);
+        if (other < 0) {
+            *covered = false;
+            return mine;
+        }
+        const BankProgram own = bank.at(static_cast<uint32_t>(mine));
+        const BankProgram theirs = reference.at(static_cast<uint32_t>(other));
+        if (own.gxp_size == theirs.gxp_size && std::memcmp(own.gxp, theirs.gxp, own.gxp_size) == 0) return mine;
+        return static_cast<int32_t>(bank.size()) + other;
+    };
+    found.full = entry(main.full, ShaderVariant::kFull);
+    found.noblur = entry(main.noblur, ShaderVariant::kNoBlur);
+    found.notest = entry(main.notest, ShaderVariant::kNoTest);
+    found.noblur_notest = entry(main.noblur_notest, ShaderVariant::kNoBlurNoTest);
+    return found;
+}
+
 bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
     if (pixel.noblur < 0 || pixel_constants == nullptr || bytes < kTextureScaleOffset + kTextureStages * 16)
         return false;
@@ -151,8 +174,17 @@ FragmentPatch fragment_patch(const gpu::State& state, gpu::Format target, bool* 
     return patch;
 }
 
-ProgramCache::ProgramCache(const Bank& bank, PatcherBackend& backend)
-    : bank_(bank), backend_(backend), ids_(bank.size()), registrations_(bank.size(), Registration::kNone) {}
+ProgramCache::ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference)
+    : bank_(bank),
+      reference_(reference),
+      backend_(backend),
+      ids_(bank.size() + (reference != nullptr ? reference->size() : 0)),
+      registrations_(ids_.size(), Registration::kNone) {}
+
+BankProgram ProgramCache::program_at(int32_t entry) const {
+    const uint32_t number = static_cast<uint32_t>(entry);
+    return number < bank_.size() ? bank_.at(number) : reference_->at(number - bank_.size());
+}
 
 ProgramCache::~ProgramCache() {
     vertex_programs_.for_each([this](void* program) { backend_.release_vertex_program(program); });
@@ -164,7 +196,7 @@ ProgramCache::~ProgramCache() {
 bool ProgramCache::registered(int32_t entry, uintptr_t* id) {
     Registration& registration = registrations_[static_cast<size_t>(entry)];
     if (registration == Registration::kNone) {
-        const BankProgram program = bank_.at(static_cast<uint32_t>(entry));
+        const BankProgram program = program_at(entry);
         const bool done = backend_.register_program(program.gxp, program.gxp_size, &ids_[static_cast<size_t>(entry)]);
         registration = done ? Registration::kDone : Registration::kFailed;
         if (done) ++stats_.registered;
@@ -181,7 +213,7 @@ void* ProgramCache::vertex_program(int32_t entry, uint16_t mask, uint16_t stride
     uintptr_t id;
     if (vertex_programs_.full() || !registered(entry, &id)) return nullptr;
 
-    const BankProgram program = bank_.at(static_cast<uint32_t>(entry));
+    const BankProgram program = program_at(entry);
     VertexPatch patch;
     patch.stride = stride;
     patch.index32 = index32;
@@ -244,8 +276,8 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
             ++stats_.failures;
             return false;
         }
-        const BankProgram vertex_info = bank_.at(static_cast<uint32_t>(vertex.full));
-        const BankProgram fragment_info = bank_.at(static_cast<uint32_t>(fragment_entry));
+        const BankProgram vertex_info = program_at(vertex.full);
+        const BankProgram fragment_info = program_at(fragment_entry);
         programs.vertex_buffer_bytes = vertex_info.buffer_bytes;
         programs.pixel_buffer_bytes = fragment_info.buffer_bytes;
         programs.samplers = fragment_info.samplers;

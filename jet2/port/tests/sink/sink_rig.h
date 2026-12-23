@@ -172,12 +172,17 @@ inline bank_image::Program game_pixel_cut_notest() {
 }
 
 struct Rig {
-    Rig()
+    // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK).
+    explicit Rig(std::vector<bank_image::Program> reference_programs = {})
         : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur()})), storage(memory), ring_memory(16384),
           ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
           recorder(ring, slots.slots, staging, progress) {
         REQUIRE(bank.open(image->data(), image->size()));
-        cache = std::make_unique<ProgramCache>(bank, patcher);
+        if (!reference_programs.empty()) {
+            reference_image = std::make_unique<bank_image::Image>(std::move(reference_programs));
+            REQUIRE(reference_bank.open(reference_image->data(), reference_image->size()));
+        }
+        cache = std::make_unique<ProgramCache>(bank, patcher, reference_image ? &reference_bank : nullptr);
         SinkConfig config;
         config.context = fake_gxm::context();
         config.render_targets = &render_targets;
@@ -187,6 +192,10 @@ struct Rig {
             config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i]};
         }
         config.notification_words = words;
+        config.log = [](void* lines, const char* line) {
+            static_cast<std::vector<std::string>*>(lines)->emplace_back(line);
+        };
+        config.log_context = &sink_lines;
         sink = std::make_unique<GxmSink>(config, SinkServices{memory, staging, worker, bank, *cache, progress});
         std::string err;
         REQUIRE_MESSAGE(sink->init(err), err);
@@ -210,6 +219,11 @@ struct Rig {
     // As the device makes them: the bank's program and what its variants read (gpu_gxm.cpp CreateShader).
     void create_shader(gpu::Shader& shader, gpu::Stage stage, const char* source, uint16_t mask) {
         shader.ref = resolve_shader(bank, log, stage, source, mask);
+        shader.reference = shader.ref;
+        if (reference_image) {
+            bool covered;
+            shader.reference = resolve_reference(bank, reference_bank, shader.ref, &covered);
+        }
         for (const int32_t entry : {shader.ref.full, shader.ref.noblur}) {
             if (entry < 0) continue;
             const BankProgram program = bank.at(static_cast<uint32_t>(entry));
@@ -333,6 +347,7 @@ struct Rig {
     }
 
     std::unique_ptr<bank_image::Image> image;   // first: resets the fake before anything is named
+    std::vector<std::string> sink_lines;        // what the sink logged; before the sink, which keeps a pointer to it
     NamedMemory memory;
     Storage storage;
     std::vector<uint32_t> ring_memory;
@@ -340,6 +355,8 @@ struct Rig {
     Staging staging;
     Worker worker;
     Bank bank;
+    std::unique_ptr<bank_image::Image> reference_image;
+    Bank reference_bank;
     Patcher patcher;
     std::unique_ptr<ProgramCache> cache;
     struct NoMisses : MissWriter {

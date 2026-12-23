@@ -3,6 +3,7 @@
 The inputs are written here by hand in the shape of the dialect (never copied from a generated or a game shader): AGENTS
 rule 3 keeps game data out of the repository.
 """
+import math
 import os
 import sys
 import unittest
@@ -169,16 +170,20 @@ class RelativeReadTest(unittest.TestCase):
         cg = translate.rule_relative_reads(
             CHECKED + 'at = (int)floor(f(x) + 0.5);\nr = Pick(3 + at) + Pick(10 + at);\n')
         # 3 + at >= 0 and 10 + at <= 41; written as comparisons so that a NaN takes the low end
-        self.assertIn('float address = floor(f(x) + 0.5); '
-                      'at = (int)(address >= -3.0 ? (address <= 31.0 ? address : 31.0) : -3.0);', cg)
+        self.assertIn('float address = floor(f(x) + 0.5); float top = min(address, 31.0); '
+                      'float pick = address >= -3.0 ? top : -3.0; at = (int)pick;', cg)
         self.assertIn('r = table[3 + at] + table[10 + at];', cg)
         self.assertIn(CHECKED, cg)
 
     def test_each_write_of_the_address_is_clamped(self):
         cg = translate.rule_relative_reads(
             CHECKED + 'at = 0;\nat = (int)floor(x);\nr = Pick(0 + at);\nat = (int)floor(y);\ns = Pick(0 + at);\n')
-        self.assertEqual(cg.count('at = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);'), 2)
+        self.assertEqual(cg.count('float pick = address >= 0.0 ? top : 0.0; at = (int)pick;'), 2)
         self.assertEqual(cg.count('{ float address = floor('), 2)
+
+    def test_the_reference_keeps_the_nested_selects(self):
+        cg = translate.rule_relative_reads(CHECKED + 'at = (int)floor(x);\nr = Pick(0 + at);\n', branchless=False)
+        self.assertIn('at = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);', cg)
 
     def test_a_read_of_another_shape_keeps_every_check(self):
         source = CHECKED + 'at = (int)floor(x);\nr = Pick(3 + at) + Pick(b * 2);\n'
@@ -321,6 +326,138 @@ class TranslateTest(unittest.TestCase):
     def test_a_construct_left_over_from_hlsl_is_refused(self):
         with self.assertRaises(translate.TranslateError):
             translate.translate('float4 main(float4 p : SV_Position) : SV_Target { uint2 q; Buffer<float4> b; }')
+
+
+def alpha_tested(compare):
+    """A pixel program with the generator's alpha test of `compare`, written here by hand."""
+    return ('float4 main(float4 tint : COLOR0) : SV_Target {\n'
+            '\tfloat4 result = tint;\n'
+            '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+            '\t\tif (!(%s)) discard;\n\t}\n'
+            '\treturn result;\n}\n' % compare)
+
+
+class AlphaCompareTest(unittest.TestCase):
+    def check(self, compare, discard):
+        cg = translate.translate(alpha_tested(compare)).cg
+        self.assertIn('float y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;', cg)
+        self.assertIn('if (%s) discard;' % discard, cg)
+        self.assertNotIn('(int)', cg)
+
+    def test_greater(self):
+        self.check('a > r', 'y < r + 1')
+
+    def test_greater_or_equal(self):
+        self.check('a >= r', 'y < r')
+
+    def test_less(self):
+        self.check('a < r', '!(y < r)')
+
+    def test_less_or_equal(self):
+        self.check('a <= r', '!(y < r + 1)')
+
+    def test_equal(self):
+        self.check('a == r', '!(y >= r && y < r + 1)')
+
+    def test_not_equal(self):
+        self.check('a != r', 'y >= r && y < r + 1')
+
+    def test_never_and_always_stay_as_written(self):
+        for compare in ('false', 'true'):
+            self.assertIn('if (!(%s)) discard;' % compare, translate.translate(alpha_tested(compare)).cg)
+
+    def test_a_reference_translation_keeps_the_integers(self):
+        cg = translate.translate(alpha_tested('a > r'), reference=True).cg
+        self.assertIn('int a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;', cg)
+
+    def test_the_variant_without_the_test_is_still_found_and_made(self):
+        source = alpha_tested('a >= r')
+        self.assertTrue(translate.has_alpha_test(source))
+        self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
+
+    def test_each_form_discards_exactly_when_the_integers_do(self):
+        values = [k + d for k in range(256) for d in (0.0, 0.001, 0.25, 0.5, 0.999)]
+        for compare, discard in translate.ALPHA_DISCARD.items():
+            new = discard.replace('!', 'not ').replace('&&', 'and')
+            for r in range(256):
+                for y in values[max(0, 5 * (r - 2)):5 * (r + 3)]:
+                    old = not eval(compare, {'a': math.floor(y), 'r': r})
+                    self.assertEqual(eval(new, {'y': y, 'r': r}), old, (compare, r, y))
+
+
+def stage(colour, alpha, target='current'):
+    """One texture stage as the stage path writes it."""
+    return ('\t{\n\t\tfloat4 colour = %s;\n\t\tfloat4 alpha = %s;\n'
+            '\t\t%s = saturate(float4(colour.rgb, alpha.a));\n\t}\n' % (colour, alpha, target))
+
+
+STAGES_HEAD = '\tfloat4 current = v0, temporary = 0;\n'
+PASSED = stage('current', 'current')
+MODULATE = stage('t0 * current', 't0 * current')
+
+
+class RepeatedSaturateTest(unittest.TestCase):
+    def test_a_pass_through_after_a_saturating_stage_is_dropped(self):
+        source = STAGES_HEAD + MODULATE + PASSED + PASSED + '\tfloat4 result = current;\n'
+        self.assertEqual(translate.rule_drop_repeated_saturate(source),
+                         STAGES_HEAD + MODULATE + '\tfloat4 result = current;\n')
+
+    def test_the_first_saturation_of_a_chain_stays(self):
+        self.assertEqual(translate.rule_drop_repeated_saturate(STAGES_HEAD + PASSED + PASSED), STAGES_HEAD + PASSED)
+
+    def test_a_write_of_temporary_does_not_saturate_current(self):
+        source = STAGES_HEAD + stage('t0', 't0', 'temporary') + PASSED
+        self.assertEqual(translate.rule_drop_repeated_saturate(source), source)
+
+    def test_a_stage_that_computes_something_is_kept(self):
+        for block in (stage('current', 't0'), stage('temporary', 'current'), stage('current', 'current', 'temporary')):
+            source = STAGES_HEAD + MODULATE + block
+            self.assertEqual(translate.rule_drop_repeated_saturate(source), source)
+
+    def test_translate_drops_it_except_in_the_reference(self):
+        source = ('float4 main(float4 v0 : COLOR0) : SV_Target {\n' + STAGES_HEAD
+                  + stage('v0 * v0', 'v0') + PASSED + '\treturn current;\n}\n')
+        self.assertEqual(translate.translate(source).cg.count('current = saturate('), 1)
+        self.assertEqual(translate.translate(source, reference=True).cg.count('current = saturate('), 2)
+
+
+RECIPROCAL = ('float Inverse(float v) {\n'
+              '\tfloat q = v == 0 ? 100.0 : 1.0 / v;\n'
+              '\treturn q > 0 ? clamp(q, 0.5, 100.0) : clamp(q, -100.0, -0.5);\n'
+              '}\n')
+
+
+class ParallelVertexTest(unittest.TestCase):
+    def test_the_clamped_reciprocal_selects_between_locals(self):
+        self.assertEqual(squeeze(translate.rule_parallel_vertex(RECIPROCAL)),
+                         'float Inverse(float v) { float inverse = 1.0 / v; float q = v == 0 ? 100.0 : inverse; '
+                         'float above = clamp(q, 0.5, 100.0); float below = clamp(q, -100.0, -0.5); '
+                         'return q > 0 ? above : below; }')
+
+    def test_the_attenuation_selects_a_quotient_computed_first(self):
+        cg = translate.rule_parallel_vertex(
+            '\t\tfloat atten = dist > lamps[2].reach.w ? 0 : 1.0 / max(dot(k, float3(1, dist, dist * dist)), 1e-6);\n')
+        self.assertEqual(cg, '\t\tfloat falloff = 1.0 / max(dot(k, float3(1, dist, dist * dist)), 1e-6);\n'
+                             '\t\tfloat atten = dist > lamps[2].reach.w ? 0 : falloff;\n')
+
+    def test_the_specular_term_is_summed_first_and_selected(self):
+        cg = translate.rule_parallel_vertex('\t\tif (nl > 0) specular += atten * tint * pow(x, 4);\n')
+        self.assertEqual(cg, '\t\tfloat3 litSpecular = specular + (atten * tint * pow(x, 4));\n'
+                             '\t\tspecular = nl > 0 ? litSpecular : specular;\n')
+
+    def test_the_edge_shift_is_assigned_under_ifs(self):
+        cg = translate.rule_parallel_vertex(
+            '\tfloat2 ndc = float2(v0.x * 2 - 1 + (v0.x <= 0 ? 0 : depthRange.z), '
+            '1 - v0.y * 2 - (v0.y <= 0 ? 0 : depthRange.w));\n')
+        self.assertEqual(cg, '\tfloat shiftX = depthRange.z, shiftY = depthRange.w;\n'
+                             '\tif (v0.x <= 0) shiftX = 0;\n'
+                             '\tif (v0.y <= 0) shiftY = 0;\n'
+                             '\tfloat2 ndc = float2(v0.x * 2 - 1 + shiftX, 1 - v0.y * 2 - shiftY);\n')
+
+    def test_a_reference_translation_keeps_the_ternaries(self):
+        source = RECIPROCAL + 'float4 main(float4 p : ATTR0) : SV_Position { return p * Inverse(p.w); }\n'
+        self.assertIn('return q > 0 ? clamp', translate.translate(source, reference=True).cg)
+        self.assertIn('return q > 0 ? above : below;', translate.translate(source).cg)
 
 
 if __name__ == '__main__':

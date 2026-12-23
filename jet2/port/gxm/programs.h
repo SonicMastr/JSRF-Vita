@@ -41,6 +41,14 @@ struct ShaderRef {
 ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std::string_view source,
                          uint16_t attributes);
 
+// The frame compare (JET2_REFERENCE_BANK): the same shader drawn with another bank's programs, built from the same
+// sources without the change under test (build_bank.py --reference). A variant whose program is the same bytes in both
+// keeps its main entry, so that the patcher registers it once (a second registration of one program is an error,
+// Graphics Internals Guide line 789); one that differs is numbered after the main bank's entries (bank.size() + its
+// index in the reference bank), which a ProgramCache given that bank reads. *covered is false when the reference bank
+// lacks a variant, which is then drawn with the main program. Fallbacks are not swapped.
+ShaderRef resolve_reference(const Bank& bank, const Bank& reference, const ShaderRef& main, bool* covered);
+
 // Whether a draw with this pixel shader and these pixel constants may use the program without blur taps: there is one,
 // and every stage the shader samples has textureScale[stage].z == 0 (byte 336 + 16 * stage + 8 of the constants).
 bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes);
@@ -171,7 +179,8 @@ class ProgramCache {
 public:
     static constexpr uint32_t kVertexSlots = 1024, kFragmentSlots = 2048, kPairSlots = 4096;
 
-    ProgramCache(const Bank& bank, PatcherBackend& backend);
+    // `reference`: the bank of the frame compare's second programs (resolve_reference), or null.
+    ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference = nullptr);
     ~ProgramCache();
     ProgramCache(const ProgramCache&) = delete;
     ProgramCache& operator=(const ProgramCache&) = delete;
@@ -189,13 +198,16 @@ private:
     };
     enum class Registration : uint8_t { kNone, kDone, kFailed };
 
+    // The program of an entry number: the main bank's below its size, the reference bank's from there.
+    BankProgram program_at(int32_t entry) const;
     bool registered(int32_t entry, uintptr_t* id);
     void* vertex_program(int32_t entry, uint16_t mask, uint16_t stride, bool index32);
     void* fragment_program(int32_t entry, const FragmentPatch& patch, bool approximated);
 
     const Bank& bank_;
+    const Bank* reference_;
     PatcherBackend& backend_;
-    std::vector<uintptr_t> ids_;   // by bank entry
+    std::vector<uintptr_t> ids_;   // by entry number (program_at)
     std::vector<Registration> registrations_;
     FlatTable<void*, kVertexSlots> vertex_programs_;
     FlatTable<void*, kFragmentSlots> fragment_programs_;

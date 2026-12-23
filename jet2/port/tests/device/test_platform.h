@@ -301,6 +301,23 @@ inline std::string write_bank(const char* path) {
     return path;
 }
 
+// JET2_REFERENCE_BANK's: the full program of kPixelSource differs (its tag), the rest are the same bytes.
+inline std::string write_reference_bank(const char* path) {
+    bank_image::Program changed = program(kPixelSource, 1, 0, 528, 1, 0);
+    changed.tag = 1;
+    bank_image::Image image({
+        program(kVertexSource, 0, 0, 400, 0, 0),
+        changed,
+        program(kPixelSource, 1, 1, 528, 1, 0),
+        program(kCubeSource, 1, 0, 0, 2, 2),
+        program(kPlainSource, 1, 0, 0, 0, 0),
+    });
+    std::FILE* file = std::fopen(path, "wb");
+    std::fwrite(image.data(), 1, image.size(), file);
+    std::fclose(file);
+    return path;
+}
+
 inline std::vector<std::string>& log_lines() {
     static std::vector<std::string> lines;
     return lines;
@@ -309,9 +326,11 @@ inline void keep_log(const char* line) { log_lines().push_back(line); }
 
 // A device over the harness. `folder` receives the bank and the miss file.
 struct Harness {
-    explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER) {
+    explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER,
+                     const std::string& reference = std::string()) {
         jet2::gxm::GxmOptions options;
         options.bank_path = write_bank((folder + "/test.jet2gxm").c_str());
+        options.reference_bank_path = reference;
         options.miss_path = folder + "/misses.txt";
         std::remove(options.miss_path.c_str());
         miss_path = options.miss_path;

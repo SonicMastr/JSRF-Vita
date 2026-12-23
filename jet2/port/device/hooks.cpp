@@ -2,6 +2,7 @@
 #include "hooks.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <jet2_platform.h>
 #include <psp2/kernel/processmgr.h>
@@ -30,6 +31,7 @@ void load_options() {
     if (const char * value = getenv("JET2_DEVICE_TIMING")) apply_option(options, "--device-timing", value);
     if (const char * value = getenv("JET2_VERIFY_KEPT")) apply_option(options, "--verify-kept", value);
     if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
+    if (const char * value = getenv("JET2_CHECK_ADDRESS")) apply_option(options, "--check-address", value);
     timing = options.timing;
     frame_dumps = getenv("JSRF_DUMP") != nullptr;
     tracker.schedule.set_interval(options.verify_interval);
@@ -39,6 +41,11 @@ void load_options() {
     if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier))
         tracker.verifier = &verifier;
     HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");
+    const char * renderer = getenv("JET2_RENDERER");   // host/renderer.cpp: anything but "gxm" is the null one
+    address_check.on = options.check_address && (!renderer || strcmp(renderer, "gxm"));
+    if (options.check_address)
+        HostLog("device: address register check %s",
+                address_check.on ? "on: no geometry is kept" : "off: it needs --renderer null");
 }
 
 // What a clock read costs says whether it enters the kernel, and what the sampled times carry.
@@ -82,6 +89,9 @@ void frame_end() {
     if (!loaded) {
         loaded = true;
         load_options();
+        // the NEON compare is reached by no PC test: checked here against the portable one, once (compare.h)
+        HostLog(compare_self_check() ? "device: compare self-check passed"
+                                     : "device: CRITICAL: the compare in use disagrees with the portable one");
         if (timing) log_clock_cost();
     }
     tracker.next_frame();                                     // takes what the worker found
@@ -89,6 +99,8 @@ void frame_end() {
     static char line[900];
     if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
         HostLog("%s", line);
+    static char check[200];
+    if (address_check.on && address_check.line(now_us(), check, sizeof check)) HostLog("%s", check);
 }
 
 }  // namespace jet2::device

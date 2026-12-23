@@ -31,6 +31,25 @@ TEST_CASE("two blocks differ exactly when a byte of them does, at every length a
         }
 }
 
+TEST_CASE("the portable compare and the one in use agree on every block") {
+    std::vector<uint8_t> a(300), b(300);
+    uint32_t state = 12345;
+    for (int round = 0; round < 2000; round++) {
+        for (size_t i = 0; i < a.size(); i++) {
+            state = state * 1664525u + 1013904223u;   // (a linear congruential step: any spread of bytes will do)
+            a[i] = uint8_t(state >> 24);
+            b[i] = (state & 0x700) ? a[i] : uint8_t(a[i] ^ 0x10);   // about one byte in eight differs
+        }
+        const size_t offset = state % 5, length = (state >> 8) % 257;
+        CHECK(words_differ(a.data() + offset, b.data() + offset, length) ==
+              words_differ_portable(a.data() + offset, b.data() + offset, length));
+    }
+}
+
+TEST_CASE("the self-check of the compare passes") {
+    CHECK(compare_self_check());
+}
+
 TEST_CASE("a handle's object is looked up once until the handles change") {
     HandleGenerations handles;
     HandleMemo memo;

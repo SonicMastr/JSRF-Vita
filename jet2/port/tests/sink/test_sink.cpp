@@ -353,6 +353,39 @@ TEST_CASE("a draw the device found free of blur takes the program without the ta
     CHECK(fake_gxm::lines("fprog") == Lines{"fprog f102"});
 }
 
+TEST_CASE("the frame compare's second drawing takes the reference bank's programs") {
+    bank_image::Program changed = sink_test::game_pixel();
+    changed.tag = 111;
+    Rig rig({sink_test::game_vertex(), changed, sink_test::game_pixel_noblur()});
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    fake_gxm::clear_log();
+    rig.sink->use_reference_programs(true);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f111"});
+}
+
+// Two pictures that match prove nothing unless the second one was drawn with other programs: the sink says how many of
+// its draws were.
+TEST_CASE("the frame compare says how many draws of the second drawing had another program") {
+    bank_image::Program changed = sink_test::game_pixel();
+    changed.tag = 111;
+    Rig rig({sink_test::game_vertex(), changed, sink_test::game_pixel_noblur()});
+    MainTargets main(rig);
+    rig.sink->use_reference_programs(true);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    rig.sink->use_reference_programs(false);
+    CHECK(rig.sink_lines.back() == "gxm: frame compare: 2 of 2 draws had another program in the reference bank");
+
+    Rig same({sink_test::game_vertex(), sink_test::game_pixel(), sink_test::game_pixel_noblur()});
+    MainTargets same_main(same);
+    same.sink->use_reference_programs(true);
+    same.submit(same.draw(&same_main.colour, &same_main.depth));
+    same.sink->use_reference_programs(false);
+    CHECK(same.sink_lines.back() == "gxm: frame compare: 0 of 1 draws had another program in the reference bank");
+}
+
 TEST_CASE("a kept line strip is drawn as the lines of its indices") {
     Rig rig;
     MainTargets main(rig);

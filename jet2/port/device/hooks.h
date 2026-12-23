@@ -18,10 +18,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "../profile/game_hooks.h"
+#include "address_check.h"
 #include "compare.h"
 #include "constants_memo.h"
+#include "draw_math.h"
 #include "fast_hash.h"
 #include "handle_memo.h"
 #include "phases.h"
@@ -54,6 +57,13 @@ uint64_t now_us();
 
 // The end of a frame (Present): the options are read at the first one, and the "device:" line is logged once a second.
 void frame_end();
+
+// JET2_EVERY_TICK=1: every tick of the game's logic is drawn, so a tick is a frame and two runs draw the same frames
+// (the frame digest compares them). The game then runs slower than real time below 60 frames a second.
+inline bool every_tick() {
+    static const bool on = [] { const char * v = getenv("JET2_EVERY_TICK"); return v && atoi(v) != 0; }();
+    return on;
+}
 
 // HashBytes of host/device.cpp: the hash, its time counted while timing.
 uint64_t timed_hash(const void * data, size_t bytes);

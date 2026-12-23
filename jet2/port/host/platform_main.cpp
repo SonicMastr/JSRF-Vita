@@ -6,7 +6,8 @@
 //   --userdata <folder>  the saves (and the cache below them); host0: puts them on the PC
 //   --cache <folder>     the game's Z: cache
 //   --log <file>         this run's log; the platform's platform.log lies beside it
-//   --env NAME=VALUE     a variable for Jet2's JSRF_ switches
+//   --env NAME=VALUE     a variable for Jet2's JSRF_ switches; JET2_DIGEST=<first>-<last> logs a hash of each
+//                        frame of those ticks of the game's logic (digest/digest_device.h)
 // and this program's own:
 //   --run-for <seconds>  end the process after so long
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
@@ -15,6 +16,8 @@
 //   --razor-frame <n>    which frame (default 1200)
 //   --shot-frames N,M    write these frames' finished pictures as BMP into --shot-dir (GXM renderer); with
 //                        --env JET2_GXM_DISCARD=check each is also drawn with every alpha test kept (-rules, -keep)
+//                        --env JET2_REFERENCE_BANK=<bank> each is also drawn with that bank's programs (-new,
+//                        -reference; build_bank.py --reference)
 //   --shot-dir <folder>  where (a host0: folder reaches the PC)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
 //   --sound-timing 1     the mixer's time a frame, to the log every 5 s (audio/sound_timing.h)
