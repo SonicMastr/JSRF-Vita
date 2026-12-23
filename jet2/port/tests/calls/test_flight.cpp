@@ -23,6 +23,7 @@
 
 using jet2::calls::Mode;
 using test::Engine;
+using test::Environment;
 using test::eventually;
 using test::returns_while_held;
 
@@ -52,18 +53,6 @@ private:
     void (*gate_)(bool);
     std::atomic<bool> released_{false};
     std::thread releaser_;
-};
-
-// Sets a variable of the environment while it lives.
-class Environment {
-public:
-    Environment(const char* name, const char* value) : name_(name) { setenv(name, value, 1); }
-    ~Environment() { unsetenv(name_); }
-    Environment(const Environment&) = delete;
-    Environment& operator=(const Environment&) = delete;
-
-private:
-    const char* name_;
 };
 
 std::vector<std::string> lines_with(const Engine& engine, const char* text) {

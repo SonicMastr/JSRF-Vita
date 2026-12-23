@@ -55,10 +55,11 @@ extern EngineState engine;   // engine.cpp alone writes mode and ring
 // played, after which the caller makes the call itself. A draw's sync point has already been made.
 __attribute__((noinline, cold)) void wait_for_a_record_too_large();
 
-// A record written into the ring, for the calls line.
-__attribute__((always_inline)) inline void count_record(uint32_t bytes) {
+// A record written into the ring, for the calls lines.
+__attribute__((always_inline)) inline void count_record(RecordType type, uint32_t bytes) {
     engine.counters.records++;
     engine.counters.record_bytes += bytes;
+    engine.counters.records_by_type[static_cast<uint32_t>(type)]++;
 }
 
 // write_record()'s body.
@@ -70,7 +71,7 @@ __attribute__((always_inline)) inline bool write(RecordType type, const void* re
         wait_for_a_record_too_large();
         return false;
     }
-    count_record(bytes);
+    count_record(type, bytes);
     return true;
 }
 

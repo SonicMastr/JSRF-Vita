@@ -51,6 +51,7 @@ Counters& s_counters = detail::engine.counters;
 
 Platform* s_platform = nullptr;
 bool s_flight = false;             // Swap leaves the frame in flight (spec M30-D20)
+bool s_call_types = false;         // JET2_CALL_TYPES=1: the calls line is followed by the records by type
 StateShadow s_shadow;
 DrawAction s_sent_action;
 uint32_t s_sent_ticks = 0;         // the game's ticks as last sent to the device thread (spec M30-D19)
@@ -214,6 +215,8 @@ void start(const Options& options, Platform* platform) {
     s_off_thread_logged.clear();
     game_stack = platform->current_stack();
     if (const char* name = s_called_before_start.exchange(nullptr)) log_off_game_thread(name);
+    const char* types = getenv("JET2_CALL_TYPES");   // read once, here, as JET2_FRAME_IN_FLIGHT is
+    s_call_types = types && strcmp(types, "1") == 0;
     set_mode(options, *platform);
     s_flight = s_mode == Mode::Thread && flight_wanted(*platform);
 }
@@ -242,6 +245,7 @@ void frame_end() {
     if (now_us - s_interval_start_us < kReportUs) return;
     refresh_counters();
     s_platform->log(report_line(s_mode, s_counters, s_reported, s_interval_frames, kJet2WaitingNames).c_str());
+    if (s_call_types) s_platform->log(records_by_type_line(s_counters, s_reported, s_interval_frames).c_str());
     s_reported = s_counters;
     s_interval_frames = 0;
     s_interval_start_us = now_us;
@@ -290,7 +294,7 @@ bool write_record(RecordType type, const void* record, uint32_t record_bytes, co
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes) {
     if (s_mode != Mode::Thread) return nullptr;   // the caller makes the call
     if (uint8_t* tail = s_device.reserve(type, record, record_bytes, tail_bytes)) {
-        detail::count_record(static_cast<uint32_t>(record_size(record_bytes, tail_bytes)));
+        detail::count_record(type, static_cast<uint32_t>(record_size(record_bytes, tail_bytes)));
         return tail;
     }
     detail::wait_for_a_record_too_large();   // as in write_record()
