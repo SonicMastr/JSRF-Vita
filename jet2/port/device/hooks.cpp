@@ -129,7 +129,11 @@ void jet2_memory_written(const void * memory) {
     jet2::device::written(reinterpret_cast<uintptr_t>(memory));
 }
 
+// Every free of the game's heap comes here (host/crt.cpp), most of them of small blocks, many a frame. Only one that
+// can unmap its memory waits for the device thread, as the verifier does: a smaller block stays mapped, so a record
+// that still names it reads the bytes it had, unless the game writes there again before the record is played, which is
+// what check mode looks for (spec M30-D8, D10).
 void jet2_memory_releasing(const void *, size_t bytes) {
-    jet2_calls_before_announcement();
+    if (bytes >= jet2::device::Verifier::UNMAPPABLE) jet2_calls_before_announcement();
     jet2::device::verifier.releasing(bytes);
 }
