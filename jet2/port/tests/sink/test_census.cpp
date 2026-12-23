@@ -41,7 +41,10 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     census.report(
         [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
         &lines, 7);
-    REQUIRE(lines.size() == 6);
+    REQUIRE(lines.size() == 7);
+    // the frame's draws in order, as runs of one pass type
+    CHECK(lines[2] == "gxm census order (O opaque, o with discard, B blended, b with discard; draws a run): O1 o2 B1");
+    lines.erase(lines.begin() + 2);
     CHECK(lines[4] == "gxm census pair vertex 0000000000000000 pixel 0000000000000011: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[5] == "gxm census pair vertex 0000000000000000 pixel 0000000000000022: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[1] ==
@@ -54,6 +57,54 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     CHECK(lines[2] == "gxm census program 0000000000000022: 2 draws (0 blended), 60 indices, discard bits 1");
     lines.clear();
     census.report([](void*, const char*) {}, nullptr, 8);
+}
+
+TEST_CASE("census: what keeps the test in blended draws, and a long frame's order on several lines") {
+    DrawCensus census;
+    CensusDraw leaf;   // blended, keeps its test for a texture, writes depth
+    leaf.program = 0x33;
+    leaf.indices = 12;
+    leaf.blended = true;
+    leaf.discard.bits = kAlphaTest;
+    leaf.discard.greater = true;
+    leaf.decision = AlphaDecision::kKeptTexture;
+    leaf.zero_alpha = ZeroAlpha::kWritesDepthOrStencil;
+    CensusDraw shade = leaf;   // the same for its vertex colour
+    shade.decision = AlphaDecision::kKeptVertex;
+    CensusDraw glass;
+    glass.program = 0x44;
+    glass.indices = 6;
+    glass.blended = true;
+    // 25 times leaf leaf, glass glass, shade shade: 51 runs, since a shade and the next leaf are one run of four.
+    // A line of the order holds 40 runs.
+    for (int i = 0; i < 25; ++i) {
+        census.add(leaf);
+        census.add(leaf);
+        census.add(glass);
+        census.add(glass);
+        census.add(shade);
+        census.add(shade);
+    }
+    std::vector<std::string> lines;
+    census.report(
+        [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
+        &lines, 9);
+    const auto starts = [&](const char* text) {
+        return std::find_if(lines.begin(), lines.end(),
+                            [&](const std::string& line) { return line.rfind(text, 0) == 0; });
+    };
+    const auto kept = starts("gxm census blended draws that keep the test");
+    REQUIRE(kept != lines.end());
+    CHECK(*kept == "gxm census blended draws that keep the test (draws/indices): kept texture alpha 50/600, "
+                   "kept vertex alpha 50/600");
+    const auto order = starts("gxm census order");
+    REQUIRE(order != lines.end());
+    std::string first = "gxm census order (O opaque, o with discard, B blended, b with discard; draws a run): b2";
+    for (int i = 0; i < 19; ++i) first += " B2 b4";
+    first += " B2";
+    CHECK(*order == first);
+    REQUIRE(order + 1 != lines.end());
+    CHECK(*(order + 1) == "gxm census order, continued: b4 B2 b4 B2 b4 B2 b4 B2 b4 B2 b2");
 }
 
 TEST_CASE("census: the pairs of programs that shade the most vertices, the busiest first") {

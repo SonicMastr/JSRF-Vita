@@ -31,6 +31,8 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (discards && draw.blended) {
         if (draw.zero_alpha == ZeroAlpha::kWritesDepthOrStencil) ++blended_depth_;
         if (draw.zero_alpha == ZeroAlpha::kBlendFactors) ++blended_factors_;
+        ++blended_kept_[static_cast<int>(draw.decision)];
+        blended_kept_indices_[static_cast<int>(draw.decision)] += draw.indices;
     }
     if (draw.cull_none) {
         ++cull_none_;
@@ -46,6 +48,8 @@ void DrawCensus::add(const CensusDraw& draw) {
     // Graphics Internals Guide line 303: a pass type that goes from Discard to Opaque or Translucent is a "Flush All",
     // a stall until the flushed pixels are shaded. Bit 0 of a pass type is "discards" (pass_type.h).
     if (last_pass_ >= 0 && (last_pass_ & 1) != 0 && (pass & 1) == 0) ++from_discard_;
+    if (pass != last_pass_) order_.push_back(Run{static_cast<uint8_t>(pass), 0});
+    ++order_.back().draws;
     last_pass_ = pass;
     if (draw.discard.bits & kAlphaTest) {
         if (!draw.discard.greater) ++other_test_;
@@ -136,6 +140,35 @@ void DrawCensus::report_top(void (*log)(void* context, const char* line), void* 
     }
 }
 
+namespace {
+// What was decided about a draw's alpha test, in AlphaDecision's order.
+const char* const kDecisionNames[] = {"no test", "removed proven", "removed blend", "removed region", "kept by switch",
+                                      "kept other discard", "kept no variant", "kept formula",
+                                      "kept texture alpha", "kept region", "kept vertex alpha",
+                                      "kept unkept vertex alpha", "kept factor"};
+static_assert(sizeof kDecisionNames / sizeof *kDecisionNames == static_cast<size_t>(AlphaDecision::kCount), "");
+}  // namespace
+
+// The runs of one pass type in the order drawn, kRunsALine a line: where a discard stands among the other draws is
+// what the hidden-surface removal pays for (Graphics Internals Guide line 303).
+void DrawCensus::report_order(void (*log)(void* context, const char* line), void* context) const {
+    static const char kLetters[] = {'O', 'o', 'B', 'b'};   // PassType's order
+    static_assert(sizeof kLetters == static_cast<size_t>(PassType::kCount), "a letter a pass type");
+    for (size_t start = 0; start < order_.size(); start += kRunsALine) {
+        char line[512];
+        int used = std::snprintf(line, sizeof line, "%s",
+                                 start == 0 ? "gxm census order (O opaque, o with discard, B blended, b with discard; "
+                                              "draws a run):"
+                                            : "gxm census order, continued:");
+        for (size_t i = start; i < order_.size() && i < start + kRunsALine; ++i) {
+            if (used >= static_cast<int>(sizeof line)) break;
+            const Run& run = order_[i];
+            used += std::snprintf(line + used, sizeof line - used, " %c%u", kLetters[run.pass], run.draws);
+        }
+        log(context, line);
+    }
+}
+
 void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
     if (log != nullptr && draws_ != 0) {
         char line[512];
@@ -161,11 +194,7 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                           t.unit, t.address_u, t.address_v, cutout.draws, cutout.indices, cutout.region);
             log(context, line);
         }
-        static const char* const names[] = {"no test", "removed proven", "removed blend", "removed region", "kept by switch",
-                                            "kept other discard", "kept no variant", "kept formula",
-                                            "kept texture alpha", "kept region", "kept vertex alpha", "kept unkept vertex alpha",
-                                            "kept factor"};
-        static_assert(sizeof names / sizeof *names == static_cast<size_t>(AlphaDecision::kCount), "");
+        const char* const* names = kDecisionNames;
         int used = std::snprintf(line, sizeof line, "gxm census alpha test (draws/indices):");
         for (int i = 0; i < static_cast<int>(AlphaDecision::kCount); ++i) {
             if (decisions_[i] == 0 || used >= static_cast<int>(sizeof line)) continue;
@@ -176,6 +205,18 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
             std::snprintf(line + used, sizeof line - used, " blended and kept: depth write %u, blend factors %u",
                           blended_depth_, blended_factors_);
         log(context, line);
+        if (blended_depth_ + blended_factors_ != 0) {
+            used = std::snprintf(line, sizeof line, "gxm census blended draws that keep the test (draws/indices):");
+            const char* separator = " ";
+            for (int i = 0; i < static_cast<int>(AlphaDecision::kCount); ++i) {
+                if (blended_kept_[i] == 0 || used >= static_cast<int>(sizeof line)) continue;
+                used += std::snprintf(line + used, sizeof line - used, "%s%s %u/%u", separator, names[i],
+                                      blended_kept_[i], blended_kept_indices_[i]);
+                separator = ", ";
+            }
+            log(context, line);
+        }
+        report_order(log, context);
         std::vector<std::pair<uint64_t, Program>> top(programs_.begin(), programs_.end());
         std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
             return a.second.draws != b.second.draws ? a.second.draws > b.second.draws : a.first < b.first;
