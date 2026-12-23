@@ -10,6 +10,8 @@
 #   JET2_JOBS        compilers at a time (default and maximum 8)
 #   JET2_LTO         0 builds the game's units without cross-unit inlining (jet2/port/build/thinlto.py), to compare
 #   JET2_GAME_FLAGS  flags added to every game unit, for diagnostic builds (jet2/port/build/check_waits.py)
+#   JET2_SAMPLE_PROFILE  a sample profile for clang, written by tools/razor/sample_profile.py from a Razor CPU capture
+#                    of an earlier build; a file outside the repository. The units are laid out and inlined by it.
 #   VITASDK          default /usr/local/vitasdk
 #
 # Needs: VitaSDK with SDL3, clang 18, LLVM 18's libLTO (/usr/lib/llvm-18/lib), python3. Results in the output folder:

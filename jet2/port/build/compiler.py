@@ -34,6 +34,8 @@ def shared_digest(paths):
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
     digest.update((config.VITA / 'x86_float_casts.py').read_bytes())
+    if config.SAMPLE_PROFILE:   # the flag names the file; a new profile at the same place compiles everything again
+        digest.update(config.SAMPLE_PROFILE.read_bytes())
     return digest.digest()
 
 

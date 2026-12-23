@@ -17,6 +17,25 @@ GAME_LTO = os.environ.get('JET2_LTO', '1') != '0'
 EXTRA_GAME_FLAGS = os.environ.get('JET2_GAME_FLAGS', '').split()
 
 
+def sample_profile_of(environment):
+    """JET2_SAMPLE_PROFILE: a sample profile for clang (tools/razor/sample_profile.py writes one from a Razor CPU
+    capture of an earlier build), or None. It is made from the game's code, so it is never inside the repository."""
+    given = environment.get('JET2_SAMPLE_PROFILE', '')
+    if not given:
+        return None
+    path = Path(given).resolve()
+    if not path.is_file():
+        sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is not a file')
+    if REPO in path.parents:
+        sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is inside the repository')
+    return path
+
+
+# The game's, the host's and the port's units are compiled with it (flags.profile_use); its bytes are part of every
+# unit's key (compiler.shared_digest).
+SAMPLE_PROFILE = sample_profile_of(os.environ)
+
+
 def environment_path(name, default=None):
     value = os.environ.get(name, default)
     if not value:

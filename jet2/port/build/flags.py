@@ -30,6 +30,13 @@ COMMON = ['-fms-extensions', '-fdeclspec', '-mms-bitfields', '-fno-short-enums',
           '-fno-strict-float-cast-overflow', '-ffp-contract=off', *ARM_SPEED, '-O2', '-g', '-w', '-ferror-limit=30']
 
 
+def profile_use(profile):
+    """With a sample profile (config.SAMPLE_PROFILE) clang lays the measured paths out first, inlines by measured heat
+    and names hot and cold functions' sections .text.hot and .text.unlikely, which ld's script groups. The profile says
+    nothing about what the code computes: the floats' rules above stay as they are."""
+    return [f'-fprofile-sample-use={profile}'] if profile else []
+
+
 # The alignment a pointer may be assumed to have, and the rule for it.
 # Game units follow the x86 ABI's habits: the game's structures are packed to four (and some pointers are not even
 # that), so no access may assume more than one byte; with -munaligned-access that is still a single load.
@@ -46,7 +53,7 @@ def game(paths):
     return [*target(paths, GAME_TRIPLE), '-D_XBOX', *COMMON, GAME_ALIGN,
             '-fshort-wchar',                     # wchar_t is 16 bits to the game's structures
             '-fpack-struct=4',                   # Jet2's /Zp4, for every game unit
-            *config.EXTRA_GAME_FLAGS,
+            *config.EXTRA_GAME_FLAGS, *profile_use(config.SAMPLE_PROFILE),
             '-fno-strict-return', '-ftrivial-auto-var-init=zero', '-fno-vectorize', '-fno-slp-vectorize',   # Jet2's
             # Jet2's too: what the 2002 compiler took (clang 18 makes some of these errors even under -w)
             '-Wno-incompatible-pointer-types', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
@@ -60,7 +67,8 @@ def host(paths):
     """Jet2's host units, compiled as C++ with the system's 32-bit wchar_t, as on Jet2's other systems."""
     version = (paths.jet2 / 'VERSION').read_text().strip()
     platform = config.PORT / 'platform' / 'include'
-    return [*target(paths), *COMMON, HOST_ALIGN, '-std=gnu++20', '-DNOMINMAX', f'-DJET2_VERSION="{version}"',
+    return [*target(paths), *COMMON, HOST_ALIGN, *profile_use(config.SAMPLE_PROFILE),
+            '-std=gnu++20', '-DNOMINMAX', f'-DJET2_VERSION="{version}"',
             # the online world's server and Discord's application, empty: there is no .local/online.txt
             '-DMOTHER_SERVER=""', '-DMOTHER_KEY=""', '-DDISCORD_APP=""',
             # newlib's malloc.h must come after stdlib.h (see include/posix.h); __rdtsc is not included by the host
