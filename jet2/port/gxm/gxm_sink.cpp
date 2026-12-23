@@ -1,5 +1,7 @@
 #include "gxm_sink.h"
 
+#include "shot.h"
+
 #include <cstdio>
 #include <cstring>
 
@@ -408,7 +410,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.index32 = stream.index32;
     setup.without_blur = draw.without_blur;
-    setup.without_test = removes_test(static_cast<AlphaDecision>(draw.alpha));
+    setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
 
@@ -560,6 +562,22 @@ void GxmSink::wait_for_frame(uint32_t frame) {
         check(calls::notification_wait(&done));
     }
     complete_finished_frames();
+}
+
+// The display buffer the last end_frame drew, as a BMP (top row first, BGRA).
+void GxmSink::write_shot(uint32_t frame, const char* name) {
+    if (config_.shot_folder == nullptr) return;
+    calls::finish(config_.context);
+    const DisplayBuffer& display = presenter_.drawing();
+    char path[256];
+    std::snprintf(path, sizeof path, "%s/frame%u-%s.bmp", config_.shot_folder, frame, name);
+    const bool ok = write_bmp(path, static_cast<const uint8_t*>(display.pixels), kDisplayWidth, kDisplayHeight,
+                              kDisplayWidth * 4);
+    if (config_.log != nullptr) {
+        char line[300];
+        std::snprintf(line, sizeof line, "gxm: shot %s %s", path, ok ? "written" : "could not be written");
+        config_.log(config_.log_context, line);
+    }
 }
 
 void GxmSink::present(uint32_t frame) {

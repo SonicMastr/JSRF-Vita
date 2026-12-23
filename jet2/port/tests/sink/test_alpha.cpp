@@ -1,7 +1,9 @@
+#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "alpha.h"
+#include "shot.h"
 #include "doctest.h"
 
 using namespace jet2::gxm;
@@ -127,4 +129,20 @@ TEST_CASE("alpha: the smallest alpha of each texture format") {
     bc3[1] = 200;
     bc3[2] = 6;   // texel 0 uses index 6: 0 in six-value mode
     CHECK(min_alpha_bc3(bc3.data(), 4, 4, 16) == 0);
+}
+
+TEST_CASE("shot: the display's RGBA rows as a top-down BGRA BMP") {
+    const uint8_t pixels[] = {1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99};   // one row of two pixels and padding
+    const char* path = "shot_test.bmp";
+    REQUIRE(write_bmp(path, pixels, 2, 1, 12));
+    std::FILE* file = std::fopen(path, "rb");
+    REQUIRE(file != nullptr);
+    uint8_t bytes[70] = {};
+    const size_t size = std::fread(bytes, 1, sizeof bytes, file);
+    std::fclose(file);
+    std::remove(path);
+    REQUIRE(size == 62);
+    CHECK(bytes[0] == 'B');
+    CHECK(bytes[25] == 0xFF);   // height -1
+    CHECK(std::vector<uint8_t>(bytes + 54, bytes + 62) == std::vector<uint8_t>{3, 2, 1, 255, 6, 5, 4, 255});
 }

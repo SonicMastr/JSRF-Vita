@@ -151,7 +151,8 @@ bool GxmDevice::make_stand_in_textures() {
     i.stand_in_sampler.maxAnisotropy = 1;
     const char* discard = std::getenv("JET2_GXM_DISCARD");
     i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
-    log(i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
+    log(discard != nullptr && std::strcmp(discard, "check") == 0 ? "gxm: alpha test check: shot frames are drawn twice"
+        : i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
                           : "gxm: alpha test removed from draws where it cannot fail");
     return i.white_2d && i.white_cube;
 }

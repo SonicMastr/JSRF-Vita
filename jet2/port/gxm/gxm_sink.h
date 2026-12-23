@@ -33,6 +33,7 @@ struct SinkConfig {
     LogFunction log = nullptr;
     void* log_context = nullptr;
     void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
+    const char* shot_folder = nullptr;             // where write_shot puts its files (a host0: folder reaches the PC)
 };
 
 // The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.
@@ -116,6 +117,8 @@ public:
     void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override;
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
+    void keep_alpha_test(bool keep) override { keep_alpha_test_ = keep; }
+    void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
 
     // Reports the presented frames the GPU has finished, without waiting; true while some presented frame is not.
@@ -168,6 +171,7 @@ private:
     SceneTimes* times_;
     SceneInfo scene_info_;
     uint32_t scene_place_ = 0;
+    bool keep_alpha_test_ = false;
     DrawCensus census_;
     bool census_frame_ = false;
     uint64_t census_at_us_ = 0;
