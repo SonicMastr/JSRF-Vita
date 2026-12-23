@@ -53,13 +53,18 @@ void SceneTimes::wait_stage(Stage stage) {
         Job& job = jobs_[next % kJobs];
         const Notification& n = job.notification[stage];
         if (stage == kFragment && job.shared_fragment) {
-            // waiting for the very value could miss it
-            while (static_cast<int32_t>(*n.address - n.value) < 0)
-                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            // waiting for the very value could miss it: looked at in steps (shared_poll_us)
+            while (static_cast<int32_t>(*n.address - n.value) < 0) {
+                const uint64_t now = calls::now_us();
+                const uint64_t waited = now > job.submit_us ? now - job.submit_us : 0;
+                std::this_thread::sleep_for(std::chrono::microseconds(shared_poll_us(waited, shared_took_us_)));
+            }
         } else {
             note_result("sceGxmNotificationWait", calls::notification_wait(&n));
         }
         job.done_us[stage] = calls::now_us();
+        if (stage == kFragment && job.shared_fragment)
+            shared_took_us_ = job.done_us[stage] > job.submit_us ? job.done_us[stage] - job.submit_us : 0;
         waited_[stage].store(next + 1, std::memory_order_release);
     }
 }

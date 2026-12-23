@@ -53,3 +53,31 @@ TEST_CASE("scene times: with every job waiting a scene goes untimed") {
     }
     CHECK_FALSE(times.prepare(vertex, fragment));
 }
+
+TEST_CASE("scene times: a shared word is looked at in halving steps, and finely once its time has come") {
+    using jet2::gxm::kFinestPollUs;
+    using jet2::gxm::shared_poll_us;
+    // the scene before took 16 ms: half of what is left each time
+    CHECK(shared_poll_us(0, 16000) == 8000);
+    CHECK(shared_poll_us(8000, 16000) == 4000);
+    CHECK(shared_poll_us(12000, 16000) == 2000);
+    // from 400 us before its time, and past it, the finest step
+    CHECK(shared_poll_us(15600, 16000) == kFinestPollUs);
+    CHECK(shared_poll_us(15900, 16000) == kFinestPollUs);
+    CHECK(shared_poll_us(16000, 16000) == kFinestPollUs);
+    CHECK(shared_poll_us(40000, 16000) == kFinestPollUs);
+    // nothing known of the scene before (the first one): the finest step
+    CHECK(shared_poll_us(0, 0) == kFinestPollUs);
+    // a scene that sat in the queue for seconds (a load) does not make the next one's steps long
+    CHECK(shared_poll_us(0, 3000000) == jet2::gxm::kLongestPollUs);
+
+    // The looks at a scene that takes as long as the one before: a handful, where the fixed step took 80.
+    uint64_t waited = 0;
+    int looks = 0;
+    while (waited < 16000) {
+        waited += shared_poll_us(waited, 16000);
+        ++looks;
+    }
+    CHECK(looks <= 8);
+    CHECK(waited - 16000 < kFinestPollUs);   // stamped within the finest step of its end
+}

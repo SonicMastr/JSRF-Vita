@@ -28,6 +28,22 @@ struct SceneInfo {
     uint32_t draws = 0, vertices = 0, indices = 0;
 };
 
+// A scene whose fragment notification is the frame's own word (its value only grows, so waiting for the very value
+// could miss it) is looked at from time to time instead. How long the waiter sleeps before its next look, `waited_us`
+// after the scene went to the GPU, when the shared scene before took `expected_us` from there to its end: half of what
+// is left of that time, at most kLongestPollUs, and kFinestPollUs once less than twice that is left or the time has
+// passed. A frame's last scene takes about as long as the last frame's did, so it is stamped within the finest step of
+// its end in a handful of looks; a look every kFinestPollUs was 80 of them a frame, 1.3 ms of core 2 at a priority
+// above the render thread's (Razor capture m30k-cpu). A scene that ends sooner than the one before is stamped late by
+// at most half the difference, and the next one's steps start from that stamp.
+constexpr uint32_t kFinestPollUs = 200;
+constexpr uint32_t kLongestPollUs = 8000;
+constexpr uint32_t shared_poll_us(uint64_t waited_us, uint64_t expected_us) {
+    const uint64_t half_left = expected_us > waited_us ? (expected_us - waited_us) / 2 : 0;
+    return half_left <= kFinestPollUs ? kFinestPollUs
+                                      : half_left >= kLongestPollUs ? kLongestPollUs : static_cast<uint32_t>(half_left);
+}
+
 class SceneTimes {
 public:
     static constexpr uint32_t kJobs = 64;              // scenes that may be with the GPU
@@ -77,6 +93,7 @@ private:
     uint32_t reported_ = 0;                        // jobs collected
     uint32_t serial_ = 0;                          // of the notifications' values
     uint64_t previous_us_[kStages] = {};
+    uint64_t shared_took_us_ = 0;                  // the fragment waiter's: the shared scene before, submit to end
     Sum sums_[kPlaces];
     uint32_t untimed_ = 0;
 };
