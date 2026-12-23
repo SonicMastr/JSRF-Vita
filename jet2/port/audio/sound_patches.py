@@ -1,7 +1,7 @@
 """The port's edits of Jet2's host/sound.cpp (build/config.py PATCH_LISTS): the effects processor is the port's engine
-(audio/gp_engine.h), the mixer thread calls the port's hooks (audio/sound_port.h), and its busiest float loops are
-vector ones (audio/mixer_math.h). Applied after the edits of
-build/edits.py, on the build's copy of the file."""
+(audio/gp_engine.h) with a direct path around it while its effects are idle (audio/effects_path.h), the mixer thread
+calls the port's hooks (audio/sound_port.h), and its busiest float loops are vector ones (audio/mixer_math.h). Applied
+after the edits of build/edits.py, on the build's copy of the file."""
 
 FILE = 'sound.cpp'
 
@@ -25,10 +25,33 @@ def host_edits():
         (FILE, '\tProcessorLocked processor;\n\tstatic float speakers[6][FRAME];\n',
          '\tjet2audio::sound::EffectsBegin();\n\tProcessorLocked processor;\n\tstatic float speakers[6][FRAME];\n', 1,
          'timing'),
-        (FILE, '\t\tif (s_gp->Call(PROCESS_FRAME, FRAME_BUDGET)) {\n',
-         '\t\tif (!jet2audio::sound::EffectsEnabled()) {\n'
-         '\t\t\t// --sound-effects off (a debugging aid): the dry bins below, the state loads above still served\n'
-         '\t\t} else if (s_gp->Call(PROCESS_FRAME, FRAME_BUDGET)) {\n', 1, '--sound-effects off'),
+        # the direct path, or the engine and then its verdict on the direct path
+        (FILE, '\t\tServiceStateLoad();\n\t\tuint32_t * x = &s_gp->x[0x1400];\n',
+         '\t\tServiceStateLoad();\n'
+         '\t\tran = jet2audio::sound::Direct(&bins[0][0], &speakers[0][0], *s_gp,\n'
+         '\t\t\ts_reverbIndex >= s_effects.size() ? 0\n'
+         '\t\t\t\t: s_effects[s_reverbIndex].stateWord + offsetof(ReverbParams, reflectionsOutputGain) / 4,\n'
+         '\t\t\tSCRATCH_DELAYS, s_listenerI3dl2.room);\n'
+         '\t\tif (!ran) {\n'
+         '\t\tuint32_t * x = &s_gp->x[0x1400];\n', 1, 'the direct path'),
+        (FILE, '\t\ts_stats.instructions += s_gp->executed - before;\n',
+         '\t\ts_stats.instructions += s_gp->executed - before;\n'
+         '\t\tif (ran) jet2audio::sound::EngineRan(&bins[0][0], &speakers[0][0]);\n'
+         '\t\t}\n', 1, 'the direct path'),
+        (FILE, '\ts_gp->Reset();\n', '\ts_gp->Reset();\n\tjet2audio::sound::ImageLoaded();\n', 1,
+         'a new effects image'),
+        (FILE, '\treturn SetEffectData(index, offset, data, bytes, (apply & 1) != 0) ? S_OK : 0x88780032;\n',
+         '\tjet2audio::sound::EffectDataWritten();\n'
+         '\treturn SetEffectData(index, offset, data, bytes, (apply & 1) != 0) ? S_OK : 0x88780032;\n', 1,
+         "the game's writes of effects' parameters"),
+        (FILE, '\tEnterCriticalSection(&s_lock);\n\tfor (Buffer * b : s_buffers) {\n\t\tif (!b->playing',
+         '\tEnterCriticalSection(&s_lock);\n\tjet2audio::sound::LockTaken();\n\tfor (Buffer * b : s_buffers) {\n\t\tif (!b->playing',
+         1, 'timing'),
+        # build/edits.py's Sleep(1) here costs a millisecond or more whenever the game is in a sound call
+        (FILE, '\twhile (s_waiting) Sleep(1);   // SwitchToThread does not give way to a lower-priority thread here\n',
+         '\twhile (s_waiting) jet2audio::sound::YieldToLockWaiter();\n', 1, 'a shorter yield to the lock'),
+        (FILE, '\tk.taps = 2 * k.half;\n', '\tk.taps = 2 * k.half;\n\tjet2audio::sound::ResamplerTableBuilt(step, k.taps);\n', 1,
+         'timing'),
         (FILE, '\tif (!ran) {\n\t\t// no image:',
          '\tjet2audio::sound::EffectsEnd(s_gp ? s_gp->executed : 0);\n\tif (!ran) {\n\t\t// no image:', 1, 'timing'),
         (FILE, '\t\ts_stats.frames++;\n\t}\n}\n',

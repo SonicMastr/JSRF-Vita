@@ -12,6 +12,8 @@
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
+//   --sound-timing 1     the mixer's time a frame, to the log every 5 s (audio/sound_timing.h)
+//   --sound-effects engine|direct|auto  the effects processor (audio/effects_path.h); auto is the default
 #include <jet2_platform.h>
 
 #include <psp2/io/stat.h>
@@ -117,6 +119,8 @@ Options ReadOptions(int argc, char ** argv) {
 		else if (name == "--run-for") options.runFor = static_cast<unsigned>(strtoul(value.c_str(), nullptr, 10));
 		else if (name == "--bank") options.bank = value;
 		else if (name == "--console") options.console = value != "0";
+		else if (name == "--sound-timing") setenv("JET2_SOUND_TIMING", value.c_str(), 1);  // audio/sound_glue.cpp
+		else if (name == "--sound-effects") setenv("JET2_SOUND_EFFECTS", value.c_str(), 1);
 		else printf("options: %s is not one of this port's\n", name.c_str());
 	}
 	return options;

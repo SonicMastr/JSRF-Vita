@@ -1,11 +1,11 @@
-// The port's side of the mixer thread (sound_port.h): the Vita's clock and floating point mode, the options from
-// jet2.cfg and the log. Only built for the Vita.
-#include <jet2_platform.h>
-
+// The port's side of the mixer thread (sound_port.h): the Vita's clock and floating point mode, the effects' path, the
+// run's options and the log. Only built for the Vita.
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <stdlib.h>
 
+#include "effects_path.h"
 #include "gp_engine.h"
 #include "host.h"
 #include "sound_port.h"
@@ -18,12 +18,16 @@ void GpLogLine(const char * line) { HostLog("%s", line); }
 namespace sound {
 namespace {
 
-constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";  // the file the platform's entry reads
-constexpr uint64_t REPORT_PERIOD_MICROS = 5000000;
+constexpr uint64_t REPORT_PERIOD_MICROS = 5000000, PACE_PERIOD_MICROS = 1000000;
 constexpr unsigned FRAMES_PER_SECOND = 48000 / 32;  // host/sound.cpp's RATE and FRAME
+// The wait for a thread that wants the mixer's lock: long enough to let one of a lower priority on this core run.
+constexpr unsigned YIELD_MICROS = 50;
 
 SoundOptions s_options;
+EffectsPath s_path;
 SoundTiming s_timing(REPORT_PERIOD_MICROS, FRAMES_PER_SECOND);
+PaceWatch s_pace(PACE_PERIOD_MICROS, FRAMES_PER_SECOND);
+bool s_direct;  // this frame's speakers came from the direct path
 
 uint64_t Now() { return sceKernelGetProcessTimeWide(); }  // microseconds since the process started
 
@@ -41,21 +45,43 @@ uint32_t FlushDenormals() {
 	return fpscr;
 }
 
+const char * Name(EffectsMode mode) {
+	return mode == EffectsMode::Engine ? "engine" : mode == EffectsMode::Direct ? "direct" : "auto";
+}
+
 }  // namespace
 
 void StartMixerThread() {
-	jet2::Config config;
-	jet2::read_config(CONFIG, config);
-	s_options = ParseSoundOptions(config.other, getenv("JET2_SOUND_TIMING"), getenv("JET2_SOUND_EFFECTS"));
+	s_options = ParseSoundOptions(getenv("JET2_SOUND_TIMING"), getenv("JET2_SOUND_EFFECTS"));
+	s_path.SetMode(s_options.effects);
 	uint32_t fpscr = FlushDenormals();
-	HostLog("sound: the port's DSP56300 engine; --sound-timing %s, --sound-effects %s; mixer FPSCR %08x",
-		s_options.timing ? "on" : "off", s_options.effects ? "on" : "off", (unsigned)fpscr);
+	HostLog("sound: the port's DSP56300 engine and direct path; --sound-timing %s, --sound-effects %s; mixer FPSCR %08x",
+		s_options.timing ? "on" : "off", Name(s_options.effects), (unsigned)fpscr);
 }
 
-bool EffectsEnabled() { return s_options.effects; }
+void YieldToLockWaiter() { sceKernelDelayThread(YIELD_MICROS); }
+
+void ImageLoaded() { s_path.ImageLoaded(); }
+void EffectDataWritten() { s_path.EffectDataWritten(); }
+
+bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room) {
+	s_direct = s_path.Direct(bins, speakers, gp, reverbGainsWord, delayLines, room);
+	if (const char * line = s_path.Message()) HostLog("%s", line);
+	return s_direct;
+}
+
+void EngineRan(const float * bins, const float * speakers) {
+	s_path.EngineRan(bins, speakers);
+	if (const char * line = s_path.Message()) HostLog("%s", line);
+}
 
 void FrameBegin() {
+	s_direct = false;
 	if (s_options.timing) s_timing.FrameBegin(Now());
+}
+
+void LockTaken() {
+	if (s_options.timing) s_timing.LockTaken(Now());
 }
 
 void EffectsBegin() {
@@ -66,17 +92,22 @@ void EffectsEnd(uint64_t instructionsExecuted) {
 	if (s_options.timing) s_timing.EffectsEnd(Now(), instructionsExecuted);
 }
 
-// The report is made here and not between blocks, so that it appears even when the mixer never catches up.
+// The reports are made here and not between blocks, so that they appear even when the mixer never catches up.
 void FrameEnd() {
-	if (!s_options.timing) return;
 	uint64_t now = Now();
-	s_timing.FrameEnd(now);
 	char line[512];
+	if (s_pace.Frame(now, line, sizeof line)) HostLog("%s", line);
+	if (!s_options.timing) return;
+	s_timing.FrameEnd(now, s_direct);
 	if (s_timing.Report(now, line, sizeof line)) HostLog("%s", line);
 }
 
 void Underrun() {
 	if (s_options.timing) s_timing.Underrun();
+}
+
+void ResamplerTableBuilt(double step, int taps) {
+	HostLog("sound: a resampler table of %d taps for a step of %.3f is being built", taps, step);
 }
 
 }  // namespace sound

@@ -6,18 +6,27 @@
 
 namespace jet2audio {
 
-SoundOptions ParseSoundOptions(const std::vector<std::pair<std::string, std::string>> & options,
-	const char * timingVariable, const char * effectsVariable) {
+SoundOptions ParseSoundOptions(const char * timingVariable, const char * effectsVariable) {
 	SoundOptions result;
-	auto timing = [&result](const std::string & value) { result.timing = value != "0"; };
-	auto effects = [&result](const std::string & value) { result.effects = value != "off" && value != "0"; };
-	for (const auto & [name, value] : options) {
-		if (name == "--sound-timing") timing(value);
-		else if (name == "--sound-effects") effects(value);
-	}
-	if (timingVariable) timing(timingVariable);
-	if (effectsVariable) effects(effectsVariable);
+	if (timingVariable) result.timing = strcmp(timingVariable, "0") != 0;
+	if (effectsVariable && !strcmp(effectsVariable, "engine")) result.effects = EffectsMode::Engine;
+	if (effectsVariable && !strcmp(effectsVariable, "direct")) result.effects = EffectsMode::Direct;
 	return result;
+}
+
+bool PaceWatch::Frame(uint64_t now, char * line, size_t size) {
+	if (!started_) {
+		started_ = true;
+		begin_ = now;
+	}
+	frames_++;
+	if (now - begin_ < period_) return false;
+	unsigned percent = (unsigned)(100.0 * frames_ / ((double)(now - begin_) / 1e6 * framesPerSecond_) + 0.5);
+	begin_ = now;
+	frames_ = 0;
+	if (percent >= 95) return false;
+	snprintf(line, size, "sound: THE MIXER IS BEHIND: it made %u%% of the sound it owed in the last second", percent);
+	return true;
 }
 
 SoundTiming::SoundTiming(uint64_t periodMicros, unsigned framesPerSecond)
@@ -25,7 +34,11 @@ SoundTiming::SoundTiming(uint64_t periodMicros, unsigned framesPerSecond)
 
 void SoundTiming::FrameBegin(uint64_t now) {
 	frameBegin_ = now;
-	effectsBegin_ = effectsEnd_ = now;
+	lockTaken_ = effectsBegin_ = effectsEnd_ = now;
+}
+
+void SoundTiming::LockTaken(uint64_t now) {
+	lockTaken_ = now;
 }
 
 void SoundTiming::EffectsBegin(uint64_t now) {
@@ -37,16 +50,19 @@ void SoundTiming::EffectsEnd(uint64_t now, uint64_t instructionsExecuted) {
 	executed_ = instructionsExecuted;
 }
 
-void SoundTiming::FrameEnd(uint64_t now) {
+void SoundTiming::FrameEnd(uint64_t now, bool direct) {
 	Parts frame;
-	frame.voices = effectsBegin_ - frameBegin_;
+	frame.wait = lockTaken_ - frameBegin_;
+	frame.voices = effectsBegin_ - lockTaken_;
 	frame.effects = effectsEnd_ - effectsBegin_;
 	frame.output = now - effectsEnd_;
+	sum_.wait += frame.wait;
 	sum_.voices += frame.voices;
 	sum_.effects += frame.effects;
 	sum_.output += frame.output;
 	if (frame.Total() > worst_.Total()) worst_ = frame;
 	frames_++;
+	direct_ += direct;
 }
 
 bool SoundTiming::Report(uint64_t now, char * line, size_t size) {
@@ -60,15 +76,16 @@ bool SoundTiming::Report(uint64_t now, char * line, size_t size) {
 	// 100% when the mixer keeps up with the output; less means it is starving the device
 	unsigned percent = (unsigned)(100.0 * frames_ / (seconds * framesPerSecond_) + 0.5);
 	snprintf(line, size,
-		"sound timing: %u frames in %.1f s (%u%% of the output's rate); us a frame: voices %u effects %u output %u; "
-		"worst frame %u us (voices %u effects %u output %u); %u DSP instructions a frame; %u underruns",
-		frames_, seconds, percent, (unsigned)(sum_.voices / frames_), (unsigned)(sum_.effects / frames_),
-		(unsigned)(sum_.output / frames_), (unsigned)worst_.Total(), (unsigned)worst_.voices,
-		(unsigned)worst_.effects, (unsigned)worst_.output, (unsigned)((executed_ - executedAtReport_) / frames_),
-		underruns_);
+		"sound timing: %u frames in %.1f s (%u%% of the output's rate); us a frame: lock wait %u voices %u effects %u "
+		"output %u; worst frame %u us (lock wait %u voices %u effects %u output %u); %u DSP instructions a frame; "
+		"%u direct frames; %u underruns",
+		frames_, seconds, percent, (unsigned)(sum_.wait / frames_), (unsigned)(sum_.voices / frames_),
+		(unsigned)(sum_.effects / frames_), (unsigned)(sum_.output / frames_), (unsigned)worst_.Total(),
+		(unsigned)worst_.wait, (unsigned)worst_.voices, (unsigned)worst_.effects, (unsigned)worst_.output,
+		(unsigned)((executed_ - executedAtReport_) / frames_), direct_, underruns_);
 	periodBegin_ = now;
 	executedAtReport_ = executed_;
-	frames_ = underruns_ = 0;
+	frames_ = direct_ = underruns_ = 0;
 	sum_ = worst_ = Parts();
 	return true;
 }
