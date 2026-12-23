@@ -19,6 +19,8 @@ Not Jet2's: the fixes for the single x86 instructions inside C++ functions, and 
 engine, which Jet2 replaces with SSE intrinsics (x64/MUSASHI) that need sse2neon. sse2neon is not on this machine,
 so the NEON versions of jet2/vita/engine are used, through jet2/vita/patch_source.py's tables.
 """
+import runpy
+
 import config
 
 # (file, text of Jet2's entry, why it is not for this target)
@@ -74,17 +76,17 @@ PORT_EDITS = [
 
 # Edits of host files, made on a copy in the output folder: (file of host/, text, replacement, occurrences, why)
 
-def patch_list_edits():
-    """The changes of host files that other parts of the port keep in their own modules (config.PATCH_LISTS): each
-    module gives host_edits(), entries like HOST_EDITS'. They are applied after HOST_EDITS, in the lists' order; every
-    entry's text must be found exactly as often as it says (patch_source.replace), so a change of Jet2's or of an
-    earlier list that moves an anchor stops the build."""
-    found = []
+def patch_lists():
+    """The changes that other parts of the port keep in their own modules (config.PATCH_LISTS): each module gives
+    host_edits(), entries like HOST_EDITS', and may give GAME_EDITS, entries like PORT_EDITS'. They are applied after
+    this file's, in the lists' order; every entry's text must be found exactly as often as it says
+    (patch_source.replace), so a change of Jet2's or of an earlier list that moves an anchor stops the build."""
+    host, game = [], []
     for path in config.PATCH_LISTS:
-        scope = {}
-        exec(compile(path.read_text(encoding='utf-8'), str(path), 'exec'), scope)
-        found += scope['host_edits']()
-    return found
+        module = runpy.run_path(str(path))
+        host += module['host_edits']()
+        game += module.get('GAME_EDITS', [])
+    return host, game
 
 
 HOST_EDITS = [
@@ -279,4 +281,7 @@ HOST_EDITS = [
      '//', 1, "the table of the game heap's blocks for overrun checks is 4 MB of BSS"),
 ]
 
-HOST_EDITS += patch_list_edits()
+BUILD_HOST_EDITS = list(HOST_EDITS)   # this file's own, for a list's check of its anchors against the others
+_host, _game = patch_lists()
+HOST_EDITS += _host
+PORT_EDITS += _game

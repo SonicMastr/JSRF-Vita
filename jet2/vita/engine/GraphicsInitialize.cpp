@@ -10,7 +10,7 @@ JET2_ENGINE_BEGIN
 // is written out.
 int ROUND(float value) {
     if (!(value >= -2147483648.0f && value < 2147483648.0f)) return (int)0x80000000u;
-    return (int)lrintf(value);
+    return engine::round_to_int32_in_range(value);
 }
 
 JET2_ENGINE_END
