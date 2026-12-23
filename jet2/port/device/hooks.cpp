@@ -1,11 +1,10 @@
 // The device layer's one tracker and its options, clock and log on the Vita (jet2/port/platform, host/log.cpp).
 #include "hooks.h"
 
-#include <windows.h>
-
 #include <stdlib.h>
 
 #include <jet2_platform.h>
+#include <psp2/kernel/processmgr.h>
 
 #include "host.h"
 #include "options.h"
@@ -41,16 +40,8 @@ Tracker tracker(&log_line);
 bool timing = false;
 const void * draw_caller = nullptr;
 
-uint64_t now_us() {
-    static LARGE_INTEGER frequency = [] {
-        LARGE_INTEGER f;
-        QueryPerformanceFrequency(&f);
-        return f;
-    }();
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return uint64_t(counter.QuadPart) / uint64_t(frequency.QuadPart / 1000000);
-}
+// Already in microseconds: no division, as it is read twice a draw while timing.
+uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
 uint64_t timed_hash(const void * data, size_t bytes) {
     HashScope scope;
