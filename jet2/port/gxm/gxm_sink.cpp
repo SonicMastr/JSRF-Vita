@@ -422,6 +422,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
+    if (reference_programs_) count_reference_draw(setup, programs, draw);
 
     state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
     state_.set_viewport(context, draw.viewport);
@@ -592,6 +593,31 @@ void GxmSink::wait_for_frame(uint32_t frame) {
         check(calls::notification_wait(&done));
     }
     complete_finished_frames();
+}
+
+// The frame compare's second drawing begins or ends (ShotCompare). At its end the log says how many of its draws took
+// another program than the first drawing's: two pictures that match show a change of the bank to be exact only when
+// the second was drawn with the programs from before the change.
+void GxmSink::use_reference_programs(bool use) {
+    if (reference_programs_ && !use && config_.log != nullptr) {
+        char line[120];
+        std::snprintf(line, sizeof line, "gxm: frame compare: %u of %u draws had another program in the reference bank",
+                      reference_draws_changed_, reference_draws_);
+        config_.log(config_.log_context, line);
+    }
+    reference_programs_ = use;
+    reference_draws_ = reference_draws_changed_ = 0;
+}
+
+// One draw of the second drawing, which took `taken`: asks for the programs the first drawing took (already made, so
+// this only looks them up) and counts the draw as changed when either differs.
+void GxmSink::count_reference_draw(DrawSetup setup, const DrawPrograms& taken, const SinkDraw& draw) {
+    setup.vertex = &draw.vertex_shader->ref;
+    setup.pixel = &draw.pixel_shader->ref;
+    DrawPrograms first;
+    ++reference_draws_;
+    if (!programs_.programs_for(setup, &first) || first.vertex != taken.vertex || first.fragment != taken.fragment)
+        ++reference_draws_changed_;
 }
 
 // The display buffer the last end_frame drew, as a BMP (top row first, BGRA).

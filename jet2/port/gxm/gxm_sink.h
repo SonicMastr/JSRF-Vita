@@ -118,7 +118,7 @@ public:
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
     void keep_alpha_test(bool keep) override { keep_alpha_test_ = keep; }
-    void use_reference_programs(bool use) override { reference_programs_ = use; }
+    void use_reference_programs(bool use) override;
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
 
@@ -166,6 +166,7 @@ private:
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
     void check(int result);
+    void count_reference_draw(DrawSetup setup, const DrawPrograms& taken, const SinkDraw& draw);
 
     SinkConfig config_;
     Staging& staging_;
@@ -174,6 +175,8 @@ private:
     uint32_t scene_place_ = 0;
     bool keep_alpha_test_ = false;
     bool reference_programs_ = false;  // the frame compare's second drawing (ShotCompare)
+    // of that drawing: its draws, and those that took another program than the first drawing's
+    uint32_t reference_draws_ = 0, reference_draws_changed_ = 0;
     DrawCensus census_;
     bool census_frame_ = false;
     uint64_t census_at_us_ = 0;

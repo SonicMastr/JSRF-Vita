@@ -176,6 +176,10 @@ struct Rig {
             config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i]};
         }
         config.notification_words = words;
+        config.log = [](void* lines, const char* line) {
+            static_cast<std::vector<std::string>*>(lines)->emplace_back(line);
+        };
+        config.log_context = &sink_lines;
         sink = std::make_unique<GxmSink>(config, SinkServices{memory, staging, worker, bank, *cache, progress});
         std::string err;
         REQUIRE_MESSAGE(sink->init(err), err);
@@ -323,6 +327,7 @@ struct Rig {
     }
 
     std::unique_ptr<bank_image::Image> image;   // first: resets the fake before anything is named
+    std::vector<std::string> sink_lines;        // what the sink logged; before the sink, which keeps a pointer to it
     NamedMemory memory;
     Storage storage;
     std::vector<uint32_t> ring_memory;
