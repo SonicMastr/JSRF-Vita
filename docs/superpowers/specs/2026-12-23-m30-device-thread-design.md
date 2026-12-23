@@ -1,0 +1,333 @@
+# M30: the device thread (design)
+
+Date: 2026-12-23. Branch: `claude/wt-jet2-port`. Base: the Jet2 port (`jet2/port`, Jet2 837fa76).
+
+The user's direction (2026-12-23): "Use those cores! Split as much as is possible to effectively use all available CPU
+resource and parallelism to cut down on per-frame times", and "remember we have NEON, and we can move anything that can
+be done on the GPU to the GPU. L1 is 64kb per core, 32 for data, 32 for instructions. And we have a shared 2MB L2 for
+all cores." The target is 60 frames a second on four cores (CapUnlocker); three cores need only a working fallback.
+
+Sources of the facts below: the call survey `jet2.out/opt/audit/d3d-call-survey.md` (outside the repository; its
+findings that this design rests on are repeated here), the CPU capture note
+`docs/superpowers/notes/2026-12-23-m29-cpu-capture-g1.md`, and the patched `host/device.cpp` that
+`jet2/port/device/check_patches.py --out` writes (line numbers are of that file at port a28f4b6b).
+
+## 1. Why
+
+The game thread is the frame. Measured on the title flyover (device, GXM renderer, bank-m29b):
+
+| What | ms a drawn frame |
+|---|---|
+| Game thread, all | 31 to 34 |
+| of it: the game's update, two ticks | 8.6 to 10.1 |
+| of it: the Direct3D draw calls (Jet2's device layer, our recorder, waits) | 16 to 19 |
+| of it: the game's own draw traversal | about 6 |
+| Core 1 (render thread) busy | 18% |
+| Core 2 (verify worker and others) busy | 15% |
+| Core 3 (mixer) busy | 25% |
+
+Three cores idle while one does everything. Jet2's device layer is the largest single block on the game thread, and it
+depends on the game only through the Direct3D calls and a small, known set of memory (section 3). It can run on its
+own core.
+
+Core 0's L1 is the second reason. A draw today runs the game's traversal, Jet2's `Prepare`, `DrawKept` and
+`DrawPlaced`, the device hooks and our GXM recorder one after the other, 620 times a frame, through one 32 KB
+instruction cache and one 32 KB data cache. With the split, core 0 keeps the game's code and data, and core 1 keeps the
+device layer's.
+
+## 2. What is built
+
+```
+core 0   game thread     update, the draw traversal; records each Direct3D call into the call ring
+core 1   device thread   plays the call ring into Jet2's device layer (host/device.cpp), which records GXM draws
+core 2   render thread   plays the GXM ring into libgxm (as today, moved from core 1)
+core 3   mixer, vblank, ADX, file and verify workers
+```
+
+Phase 1 (this spec's plan): the split itself, with the game thread waiting at `D3DDevice_Swap` until the device thread
+has played the frame. A frame is then update + max(traversal, device layer) instead of update + traversal + device
+layer. Phase 2 (planned from Phase 1's numbers, section 9): the device thread plays frame N while the game thread
+updates frame N+1.
+
+### D1. Three classes of entry
+
+Every symbol the device layer (`host/device.cpp`, `host/textures.cpp`, `host/shaders.cpp`) defines and another object
+file uses is in one table, `jet2/port/calls/entries.py`, with a class and a reason. There are 139 such symbols today
+(`nm` over the build's objects). A build check (`check_entries.py`) fails when a symbol is used from outside and is
+not in the table, so a new Jet2 version cannot add an unclassified one.
+
+| Class | What the game's call does | Which |
+|---|---|---|
+| direct | runs Jet2's function as today, on the caller's thread | only an entry that is hot on the game thread or is called from other threads, and that touches no state the device thread uses. The stores into the game's own state arrays (the 29 `STATE_SETTER`s, `SetRenderState_Simple`, the four `SetTextureState_*`); `SetPixelShader` and `SetPixelShaderConstant` (D5); header arithmetic (`D3DSurface_GetDesc`, `D3DTexture_GetLevelDesc`, `D3DResource_GetType`, the three `XGSet...Header`); constants (`Direct3DCreate8`, the caps and mode queries, tiles, gamma, `D3DDevice_AddRef`, `D3DDevice_Release`, `GetRasterStatus`); the clock and entries other threads call (`BlockUntilVerticalBlank`, `SetVerticalBlankCallback`, `HostGameSeconds`, `HostTicks`, `HostFast`, `HostTraceOn`, `HostLogAddressSpace`); the game thread's own state (`HostSkipDraw`, `HostFrameNumber`, `HostHudAway`); and two that read only mod files (`HostTitleOnlineDrawn`, `HostModGraffiti`) |
+| recorded | copies its arguments into the call ring and returns; the device thread calls Jet2's function | the hot calls of a frame: `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `Begin`, `SetVertexData2f`, `SetVertexData4f`, `End`, `SetTransform`, `SetTexture`, `SetStreamSource`, `SetIndices`, `SetVertexShader`, `SetVertexShaderConstant`, `SetLight`, `LightEnable`, `SetMaterial`, `SetViewport`, `Clear`, `HostBackdrop`, `HostEndScene` |
+| waiting | waits until the device thread has played everything recorded, then runs Jet2's function on the game thread | everything else: creates, `D3DResource_AddRef`, `D3DResource_Release`, `Register`, contiguous memory, every lock, `GetSurfaceLevel`, `GetBackBuffer`, `GetDepthStencilSurface`, `GetTexture2`, `GetTransform`, `SetRenderTarget`, `CopyRects`, `Swap`, `Reset`, `CreateDevice`, shader create and delete, `SetShaderConstantMode`, `DrawIndexedVerticesUP` (no caller), `HostHudBar`, `HostWindowBar`, `HostShrinkScene`, `HostGraphicsShowing`, `HostTextureMission`, and the settings entries of `host/window.cpp` (`HostApplyDisplaySettings`, `HostRemakeTargets`, `HostSetVSync`, `HostMaxSamples`, `HostSetTickRate`, `HostPendingTickRate`, the HDR ones) |
+
+A waiting entry is for the game thread. One called from another thread is logged once as an error and runs as it
+does today (the survey found none). Symbols that are not entries at all (data such as `g_burstRequested`, and the
+C++ runtime's shared template code that happens to be emitted in a device-layer object) are listed as such.
+
+The waiting class is what makes the design safe to build in steps: it is exact by construction (the device layer has
+one user at a time), it needs no knowledge of a function's arguments, and any entry can be put in it. Phase 1 puts the
+twenty hot calls in the recorded class and leaves the rest waiting. A wait in the middle of a frame costs little in
+Phase 1: the game thread records faster than the device thread plays, so the device thread is busy from the frame's
+first record to its last either way (the same total as one wait at `Swap`).
+
+### D2. How the build puts our code between the game and the device layer
+
+The game's objects call `D3DDevice_SetTransform`; `host/device.cpp` defines it. Both are `extern "C"`, so only the name
+joins them.
+
+- The three device-layer files are compiled with a generated header forced in (`-include`), which renames each
+  recorded and waiting symbol: `#define D3DDevice_SetTransform jet2dev_D3DDevice_SetTransform`. Jet2's function is
+  then `jet2dev_D3DDevice_SetTransform`, and so is every call of it from inside the device layer, which is right: the
+  device layer calls itself on whichever thread holds it.
+- Recorded entries: `jet2/port/calls/entry_points.cpp` defines the real names. Each copies its arguments into the call
+  ring (D3). `jet2/port/calls/replay.cpp`, compiled with the same forced header, calls Jet2's functions.
+- Waiting entries: a generated assembly file defines each real name as six instructions: save the argument registers
+  (`r0`-`r3`, `d0`-`d7`), call `jet2_calls_enter_waiting`, restore, and branch to `jet2dev_<name>`. So a waiting
+  entry needs no prototype, and Jet2's function returns straight to the game.
+- Direct entries are not renamed.
+
+The header and the assembly file are generated from `entries.py` at build time; nothing of Jet2 is copied.
+
+### D3. The call ring
+
+The existing `jet2::gxm::Ring` (single producer, single consumer, variable-length records, tested under
+ThreadSanitizer) carries the calls. One instance, 128 KB by default (`JET2_CALL_RING_KB`), producer the game thread,
+consumer the device thread. A full ring makes the game thread wait. Records hold copies of everything the call's
+pointers pointed at that can change before the replay: matrices, constants, lights, the material, the viewport, clear
+rectangles, `UP` vertices. A record that would not fit (`UP` vertices over the ring's record limit) is not recorded:
+the entry waits and calls directly.
+
+The device thread sleeps on the ring's wake signal and spins briefly before sleeping, so a wait from the game thread
+costs microseconds when the ring is nearly empty.
+
+Cache: a title frame's records are estimated at 60 to 120 KB (620 draws, about 190 constant blocks, the state words);
+the plan measures it. The ring is the only memory both threads touch per call. It stays inside the 2 MB L2; each
+side's own words of the ring are on their own cache lines already.
+
+### D4. The state arrays: the game's and the device's
+
+The game writes `D3D__RenderState[146]` and `D3D__TextureState[4][32]` directly (102 write lines and 98 helper calls
+in the game, survey Part C), and Jet2's device layer reads them at each draw. So they cannot be recorded as calls.
+
+- The forced header renames both arrays, and `D3D__IndexData`, in the device-layer files. The device layer then reads
+  its own arrays (`jet2dev_RenderState`, `jet2dev_TextureState`, `jet2dev_IndexData`, defined in `replay.cpp`).
+- Before each recorded entry that can draw (the draws, `End`, `Clear`, `HostEndScene`) and before each waiting
+  entry, the game thread compares the game's arrays with a shadow of what the device's arrays hold (64 bytes at a
+  time with `words_differ`) and records the words that differ. The replay stores them. Equal arrays record nothing.
+- The functions that write the game's arrays for the game stay direct and keep writing the game's arrays: in
+  `device.cpp` the region of the `STATE_SETTER`s and `SetTextureState_*`, the pixel shader region (D5) and
+  `InitState` are compiled with the renames switched off (`#pragma push_macro`, `#undef`, `#pragma pop_macro`).
+- The device layer's own write, the temporary `FOGENABLE = 0` of the "no fog" option in `DrawPlaced`, lands in the
+  device's array, which is where the draw reads it.
+
+The game's arrays therefore hold exactly what Jet2's single array held at every moment, and the device's arrays hold
+at each replayed draw what the game's held when that draw was called.
+
+### D5. The game thread's halves
+
+Three recorded or direct entries change something the game reads before the replay would get there.
+
+| Entry | What the game needs at once | How |
+|---|---|---|
+| `SetIndices` | `D3D__IndexData`, which the game reads in its next statement | the entry point stores the index buffer's `Data` in the game's `D3D__IndexData`; the replay sets the device's copy and `s_baseVertex` |
+| `SetTransform` | `g_viewVolume`, which Jet2 widens for the wide screen when the projection is set and the game's culling reads later in the frame | an anchored edit ends `D3DDevice_SetTransform` before that block and makes the block a function of its own, `jet2_SetTransform_game`, which the entry point calls on the game thread. It reads `s_wideScale`, which changes only inside waiting entries |
+| `SetPixelShader`, `SetPixelShaderConstant` | the render state words 0 to 56 and the three after, which Jet2 copies from the shader's definition | both stay direct and run whole on the game thread, on the game's array and on a game-side copy of `s_pixelShader` (the same macro region as D4). One inserted line at the end of `SetPixelShader` records "the device's `s_pixelShader` is this definition" (`jet2dev_set_pixel_shader`); the words reach the device with the next draw's state words. `DeletePixelShader` (waiting) also clears the game-side copy |
+
+`GetTransform` and `GetTexture2` wait in Phase 1.
+
+### D6. What the device layer reads from the game during a draw
+
+`nm` shows the whole list of game symbols the device-layer files use: `HostCurrentDrawAction`,
+`HostDrawActionObject`, `HostPlayerState`, `HostStateHash`, `g_projectionBuffer`, `g_viewVolume`.
+
+- `HostCurrentDrawAction` (the title's strips, `TitleDraw`) and `HostDrawActionObject` (the start of the HUD) are
+  read in the middle of a draw and name the action being drawn, which is another one, or none, by the time of the
+  replay. The game thread calls both before each recorded draw and each waiting entry, and records them when they
+  differ from the last ones recorded (a context record: the action's id, its vtable, whether there is an object). The forced header renames both in the
+  device-layer files to functions of `replay.cpp` that answer from the last context record played.
+- `g_projectionBuffer` is used for its address only; `g_viewVolume` is written only by the game's half (D5).
+- `HostPlayerState` and `HostStateHash` are called from `HostSkipDraw`, the crash report and `Present`: game thread.
+
+The draw's caller (`__builtin_return_address(0)` in `DrawScope`, which the verifier's log names) is recorded with each
+draw and handed to `DrawScope` at the replay.
+
+### D7. Who holds the device layer
+
+One thread at a time runs Jet2's device layer and the GXM recorder under it:
+
+- the device thread, while the call ring holds records;
+- the game thread, inside a waiting entry, after `Ring::drain()` has returned (the ring is empty and the device
+  thread is back in its sleep, touching nothing but the ring).
+
+The hand-over is ordered by the ring's atomics, so each side sees the other's writes. `D3DDevice_Swap` is a waiting
+entry: `Present` runs whole on the game thread in Phase 1, with the pacing, the tick count, the event pump and the
+settings exactly as today.
+
+### D8. Memory the game rewrites
+
+Dynamic geometry is locked, written and drawn many times a frame from the same buffer (quad batches, text, particles,
+trails, lens flare, shadow volumes; survey Part E), and Jet2 reads vertex memory when the draw is played, not when it
+is called.
+
+- `D3DVertexBuffer_Lock` and the texture locks are waiting entries: the device thread has played every earlier draw
+  before the game gets the pointer.
+- The game's own announcements, `jet2_memory_written` (index data, wrapped buffers, the swizzle at `Unlock`) and
+  `jet2_memory_releasing` (a free that can unmap), wait in the same way when called on the game thread while records
+  are unplayed.
+- `UP` vertices and `Begin`/`End` values are copied into their records.
+
+What is not covered is a write with no announcement at all between a draw's call and its replay. The survey found no
+such producer. A check mode (D10) looks for one on the device.
+
+### D9. Modes
+
+`--device-thread <mode>` (`JET2_DEVICE_THREAD`):
+
+- `inline`: no device thread. Recorded entries apply the state words and call Jet2's functions at once; waiting
+  entries call them. This is the whole mechanism of D2, D4, D5 and D6 with no threading, and it must draw exactly
+  what the build before it draws.
+- `thread`: as designed above.
+
+The default is `inline` until the device checks of section 8 pass, and `thread` after. Without CapUnlocker (three
+cores) the mode is `inline` and the threads are placed as today.
+
+### D10. The check mode
+
+`JET2_CALL_CHECK=1`, for runs that look for D8's gap: at each recorded draw from a vertex buffer the game thread
+hashes the bytes the draw names (the vertex range for `DrawVertices`; the indices, and the vertex bytes between the
+lowest and highest index, for `DrawIndexedVertices`) and puts the hash in the record. The replay hashes again before it
+draws. A difference is logged once per caller with both hashes and counted; the run's last log line of the mechanism
+gives the count. It is slow and never on by default.
+
+### D11. Thread placement
+
+With the fourth core:
+
+| Core | Threads (priority) |
+|---|---|
+| 0 | game (96) |
+| 1 | device (96) |
+| 2 | render (96), display queue (64) |
+| 3 | vblank (70), mixer (72), ADX vsync (81, 82), ADX idle (85), watchdog (90), ADX safe (103), file stream (112), file io (112) |
+| 2 or 3 | worker (140: the verify worker and the event thread) |
+
+Without it: the table of today (render on core 1, the rest on core 2), and `inline` mode.
+
+### D12. What the log says
+
+Every two seconds, with the other frame lines: records and KB a frame, state words a frame, waiting calls a frame with
+the three most frequent entries by name, the game thread's wait in them (ms a frame), the device thread's busy time
+(ms a frame), and the ring-full waits. These numbers decide Phase 2's conversions.
+
+## 3. Why the replay draws the same picture
+
+The survey's hazards for a replay later in the same frame, and where each is settled:
+
+| # | Hazard | Settled by |
+|---|---|---|
+| 1 | Renderer and device state touched from the game thread | D1: every such entry is waiting; D7 |
+| 2 | A resource destroyed while a record still names it | `D3DResource_Release`, shader deletes, frees: waiting |
+| 3 | The state arrays change between call and replay | D4 |
+| 4 | Arguments that do not outlive the call | D3: copied |
+| 5 | Vertex and index memory rewritten after its draw | D8; D10 looks for what it misses |
+| 6 | `D3D__IndexData` read live by `DrawKept` and `Watch` | D4: the device's own copy |
+| 7 | A generation read live stamps new bytes as old | D8: the announcement waits first, so no unplayed draw is left to read the generation it raises |
+| 8 | The draw's action read from the game mid-draw | D6 |
+| 9 | Values the game reads that the replay would set late | D5; `GetTransform`, `GetTexture2`, descriptions: waiting or direct |
+| 10 | "No fog" writes the state array during a draw | D4 |
+| 11 | Counts that are not atomic (`Common`, `g_textureEpoch`, `s_targetEpoch`) | one holder at a time (D7): every entry that touches them is waiting |
+
+Frame order: `Swap` waits, so no draw of frame N is played after frame N's `Present` or during frame N+1's update.
+
+## 4. Showing it on the device: the frame digest
+
+Screenshots of four frames are not enough for a change of this size, and the title's content follows the game's ticks,
+not the frame number, so two runs do not show the same thing in the same frame. Two additions make runs comparable:
+
+- **Every tick drawn** (`JET2_EVERY_TICK=1`): `HostSkipDraw` never skips, as in Jet2's own fast test mode. The game
+  runs slower than real time below 60 frames a second, and each tick is one frame.
+- **The frame digest** (`JET2_DIGEST=<first tick>-<last tick>`): for each drawn frame in the window, one log line with
+  the tick, the number of draws and a 64-bit hash of everything the device layer handed the renderer in that frame:
+  each draw's states, samplers, viewport, scissor, blend factor, stencil reference, constants, sent vertices and
+  indices, and for each shader, texture and kept geometry a content id made when it was created (the source's hash;
+  the description and the texels; the vertices and indices), plus the clears and copies. No pointer goes into it.
+- **Shots by tick** (`--shot-ticks`): the picture of the first frame at or after each listed tick.
+
+Two runs with equal digest lines sent the renderer the same frames. The first device run is a control: the same build
+twice. If the control differs (the game or the device layer is not a function of the tick count), the lines say at
+which tick and in which frame, and the tool is narrowed before it is used as evidence.
+
+## 5. Tests (PC, `jet2/port/tests/calls/run.sh`)
+
+- The record formats: each recorded entry's record round-trips its arguments, including a `UP` draw's vertices and a
+  constant block of 96 registers; an oversized `UP` draw takes the waiting path.
+- The state words: no difference records nothing; a difference in any one word of either array is recorded and
+  applied; the shadow follows; two writes that restore a word record nothing.
+- Order: a script of calls played through `inline` and through `thread` (a real second thread, a small ring so that
+  it fills) reaches a fake device layer in the same order with the same bytes. Run under ThreadSanitizer as well.
+- The context record: recorded when the action changes, not otherwise.
+- The check mode: a vertex byte changed between record and replay is reported with the draw's caller; unchanged
+  bytes are not.
+- `entries.py`: every symbol has one class and a reason; the generated header and assembly name exactly the recorded
+  and waiting symbols; `check_entries.py` fails on a symbol that is not in the table (a made-up `nm` listing).
+- The anchored edits: `check_patches.py` applies them in its three orders, and text tests assert the regions (the
+  macro regions' ends, the function boundary in `SetTransform`, the inserted line in `SetPixelShader`).
+- The digest: equal input gives equal lines; a change in any hashed field changes the hash; pointers do not.
+
+## 6. Options and log lines added
+
+`--device-thread inline|thread`, `--shot-ticks a,b,c`, and the environment switches `JET2_EVERY_TICK`, `JET2_DIGEST`,
+`JET2_CALL_CHECK`, `JET2_CALL_RING_KB`. Log: `calls: mode ...` once at the start, the two-second line of D12, the
+digest lines, and the check mode's lines.
+
+## 7. What does not change
+
+Jet2's clone and the ISO are not modified; nothing of Jet2 is copied into the repository (the edits are anchored
+insertions of our own text, the tables hold names). The GXM renderer, the bank and the sound are untouched except for
+the digest's hashing in `GxmDevice` and the render thread's core. The pacing, the tick rule and `Present` are
+untouched in Phase 1.
+
+## 8. Device checks, in order
+
+1. Control: the build with the digest and no device thread yet, twice, `JET2_EVERY_TICK=1`, the same window of ticks
+   in the flyover: equal digest lines.
+2. The digest build before M30 against the M30 build in `inline` mode: equal digest lines, equal shots by tick.
+3. `inline` against `thread`: equal digest lines, equal shots; no critical error; a clean exit.
+4. `thread` with `JET2_CALL_CHECK=1`, title: 0 differences.
+5. Timing at real pace (`JET2_EVERY_TICK` off), `thread` against `inline`, content matched by draws and indices of
+   scene 0: the game thread's milliseconds a drawn frame, the frame rate, the D12 line; a Razor CPU capture with
+   symbols (the thread table must show the device thread on core 1 and the render thread on core 2) and a GPU capture.
+6. A stage (a mission, if Jet2's skip to a mission works on the port): load, play for a minute, exit; no critical
+   error, `JET2_CALL_CHECK` 0 differences.
+
+Success for Phase 1: checks 1 to 4 and 6 pass, and check 5 shows the game thread at least 5 ms a drawn frame shorter
+in the flyover.
+
+## 9. Phase 2 (outline; planned after Phase 1's numbers)
+
+The device thread plays frame N while the game thread updates frame N+1. A frame is then
+max(update + traversal, device layer). What it needs, from the survey's second hazard table:
+
+- `Present` split at a function boundary: the renderer's part is recorded; the pacing, the tick and frame counts, the
+  event pump, the tests and the settings stay on the game thread; `s_menu` and `s_stage` travel with the frame.
+- One frame in flight: `Swap` waits for the replay of the frame before.
+- Dynamic geometry by copy: a draw from a buffer that was locked after its first use carries its vertex and index
+  bytes in the record, so a lock no longer waits.
+- The per-frame waiting entries that D12 shows on the flyover and in play (expected: `SetRenderTarget`, the vertex
+  buffer lock, `Release`, `GetTransform`, the HUD bars) get game-thread halves and become recorded.
+- Frees and unmaps during update wait for the replay.
+
+After Phase 2 the stages are measured again and the slowest is split further (the device layer's own stages, load-time
+texture work on the worker cores).
+
+## 10. Risks
+
+- A device-layer function that is direct and should not be. The class table carries a reason for each; the reviewer
+  checks every direct entry against the patched source.
+- The GXM recorder's producer side changes thread between the device thread and the game thread (waiting entries).
+  The plan checks it for anything tied to a thread's identity.
+- The verify worker reads kept geometry while the game runs, as today; nothing changes for it in Phase 1.
+- The digest may not be stable between runs (check 1). Then pictures by tick are the evidence and the digest is
+  narrowed to what is stable.
