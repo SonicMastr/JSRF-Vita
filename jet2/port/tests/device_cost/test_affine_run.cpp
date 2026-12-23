@@ -354,6 +354,41 @@ TEST_CASE("a number is made exactly as the CPU run makes it, for every operation
     }
 }
 
+TEST_CASE("an infinity or NaN that the GPU might turn into another number than the CPU is unknown") {
+    // the GPU's MUL makes 0 * infinity 0 (host/shaders.cpp Mul), the CPU run NaN, and a MIN after it hides the
+    // difference: the CPU's min(5, NaN) is 5, the GPU's min(5, 0) is 0
+    Constants set;
+    set.c[1][0] = INFINITY;
+    set.c[2][0] = 0;
+    set.c[3][0] = 5;
+    Instruction big = to_temp(kMov, constant(), {}, {}, 2);
+    big.constant = 1;
+    Instruction times = to_temp(kMul, temp(2), constant(), {}, 0);
+    times.constant = 2;
+    Instruction least = to_temp(kMin, constant(), temp(0), {}, 0);
+    least.constant = 3;
+    CHECK(set.affine(with_end({ big, times }), set.inputs()).failure == AffineFailure::kUnknownLane);
+    CHECK(set.affine(with_end({ big, times, least }), set.inputs()).failure == AffineFailure::kUnknownLane);
+    for (Mac mac : { kMin, kMax, kSlt, kSge }) {
+        CAPTURE(int(mac));
+        Instruction i = to_temp(mac, temp(2), constant(), {}, 0);
+        i.constant = 3;
+        CHECK(set.affine(with_end({ big, i }), set.inputs()).failure == AffineFailure::kUnknownLane);
+    }
+    for (Ilu ilu : { kRcp, kRcc, kRsq, kExp, kLog, kLit }) {
+        CAPTURE(int(ilu));
+        Instruction i;
+        i.ilu = ilu;
+        i.c = temp(2);
+        i.temp = 0;
+        i.ilu_mask = kAll;
+        CHECK(set.affine(with_end({ big, i }), set.inputs()).failure == AffineFailure::kUnknownLane);
+    }
+    // a copy keeps it, and the box test then finds it (not finite)
+    CHECK(set.affine(with_end({ big, to_temp(kMov, temp(2), {}, {}, 0) }), set.inputs()).failure ==
+          AffineFailure::kNone);
+}
+
 TEST_CASE("RCC of a number the GPU would clamp differently from RCP is unknown") {
     Constants set;
     set.c[2][0] = 0.0f;

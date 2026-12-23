@@ -13,7 +13,9 @@
 //
 // The operations (PositionProgram's numbers; NV2A, as position_program.cpp's run() and host/shaders.cpp's
 // ProgramBody write them), and what each does to affine lanes and number lanes. "number op" means run()'s own float
-// operation on two numbers.
+// operation on two numbers. An infinity or a NaN goes on only through copies and sums: any other operation on one is
+// unknown, since the GPU's MUL makes 0 * infinity 0 (host/shaders.cpp Mul) where run() makes NaN, and MIN, MAX or a
+// compare can then turn the NaN into an ordinary number.
 //   multiply half
 //     1  MOV      A                        keeps what A is
 //     2  MUL      A*B                      number op; affine*number stays affine; affine*affine is unknown
