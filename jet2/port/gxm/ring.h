@@ -2,12 +2,30 @@
 // thread that calls libgxm (CPU1). Design: renderer-design.md section 5.
 //
 // - A record is never split: what does not fit before the end of the memory is skipped with a padding record.
-// - The producer publishes with a release store; no locks, and after construction no allocation.
+// - Each side publishes its position in groups, so that the other core's copy of it is taken away once a group and not
+//   once a record (spec M30-D17). No locks, and after construction no allocation.
+// - The producer publishes with a release store every publish_every records, and at publish() and wake(). So a record
+//   is seen at the latest once publish_every - 1 more are committed, or at once after publish() or wake(); a producer
+//   that stops for long must call wake(), as before. publish_every 1 publishes every record.
+// - The consumer publishes what it popped (a padding record counts as one) every kPublishPops records, as soon as it
+//   has popped all it has seen (so before front() finds nothing and before it can sleep), and as soon as it reaches the
+//   position a sleeping producer waits for.
 // - The consumer sleeps on a WakeSignal. The producer signals it once every wake_every records, at a frame's end and
-//   before the producer itself waits, not for every record. So a sleeping consumer may leave the last few records
-//   unplayed until then: a producer that stops for long must call wake().
+//   before the producer itself waits; not for every record, and not at publish(). So a sleeping consumer may leave the
+//   last few records unplayed until then.
 // - A full ring makes the producer wait; so does ending a frame while the consumer is still on the frame before.
 // Positions count bytes since the start and wrap at 2^32; only their differences are used.
+//
+// Why neither side sleeps for ever, and drained() is never early (spec M30-D17). The sleeping protocol itself is
+// described in ring.cpp.
+// (a) A producer sleeps for a position no later than what the wake() before its sleep published. The consumer gets
+//     there, since it has records until then and so does not sleep, and it publishes once it has popped all it has seen,
+//     if not before. The sleeping protocol then wakes the producer.
+// (b) A consumer sleeps only when it has popped all it found published, and only wake() wakes it (publish() does not).
+//     A record committed after that is followed by a wake() within wake_every records, at a frame's end or before the
+//     producer waits; wake() publishes everything and, by the sleeping protocol, the consumer sees it or is posted.
+// (c) drained() is "the published tail equals the producer's own position", which counts every committed record,
+//     published or not. The tail never passes a record that was not popped, and only a published record can be popped.
 #pragma once
 
 #include <atomic>
@@ -36,10 +54,12 @@ struct RingStats {
 class Ring {
 public:
     static constexpr uint32_t kDefaultWakeEvery = 32;
+    static constexpr uint32_t kDefaultPublishEvery = 8;   // records the producer publishes at a time
+    static constexpr uint32_t kPublishPops = 16;          // records the consumer publishes at a time
 
     // memory: capacity bytes, 4-byte aligned, which outlive the ring. capacity: a power of two from 64 to 2^30.
     Ring(void* memory, uint32_t capacity, WakeSignal& consumer_wake, WakeSignal& producer_wake,
-         uint32_t wake_every = kDefaultWakeEvery);
+         uint32_t wake_every = kDefaultWakeEvery, uint32_t publish_every = kDefaultPublishEvery);
     Ring(const Ring&) = delete;
     Ring& operator=(const Ring&) = delete;
 
@@ -51,8 +71,9 @@ public:
     // Room for a record of `bytes` (a multiple of 4, at most max_record_bytes()), 4-byte aligned; waits until the
     // consumer has freed it. The caller writes the whole record, header included, then commit()s it.
     void* reserve(uint32_t bytes);
-    void commit();
-    void wake();       // wakes the consumer now if it sleeps
+    void commit();     // the consumer sees the record when its group is published (above)
+    void publish();    // the consumer sees every committed record now; does not wake it
+    void wake();       // publishes, and wakes the consumer if it sleeps
     void end_frame();  // after the frame's last record: wake, then wait until the consumer finished the frame before
     void drain();      // waits until the consumer has popped every record
     bool drained() const;   // true when it has, so drain() would not wait (spec M30-D7)
@@ -67,10 +88,12 @@ public:
 
 private:
     void wait_for_tail(uint32_t target, uint64_t& waits, uint64_t& wait_ns);
-    void advance(uint32_t bytes);
+    void advance(uint32_t bytes);             // the consumer is done with `bytes` at read_: a record, or padding
+    bool producer_waits_for_read() const;     // a hint for advance()
+    void publish_popped();                    // tail_ = read_, and the producer is woken if that is its position
 
     uint8_t* const memory_;
-    const uint32_t capacity_, mask_, wake_every_;
+    const uint32_t capacity_, mask_, wake_every_, publish_every_;
     WakeSignal& consumer_wake_;
     WakeSignal& producer_wake_;
 
@@ -85,11 +108,13 @@ private:
     uint32_t tail_seen_ = 0;               // tail_ as the producer last read it
     uint32_t reserved_ = 0;                // bytes of the record reserved and not committed
     uint32_t since_wake_ = 0;              // records committed since the last wake()
+    uint32_t since_publish_ = 0;           // records committed since the last publish
     uint32_t frame_end_ = 0;               // head_ at the last end_frame()
     RingStats stats_;
 
     alignas(64) uint32_t read_ = 0;  // the consumer's own
     uint32_t head_seen_ = 0;         // head_ as the consumer last read it
+    uint32_t unpublished_pops_ = 0;  // records and padding popped and not yet in tail_
 };
 
 }  // namespace jet2::gxm

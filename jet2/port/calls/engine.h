@@ -13,7 +13,7 @@ enum class Mode { Inline, Thread, Check };
 
 struct Options {
     Mode mode = Mode::Inline;
-    uint32_t ring_bytes = 128 * 1024;
+    uint32_t ring_bytes = 256 * 1024;
 };
 
 struct Platform;   // platform.h

@@ -289,7 +289,9 @@ struct Path {
           recorder(ring, slots, staging, progress),
           player(ring, sink) {}
 
+    // The producer and the consumer are this one thread, so what was recorded is published before it is played.
     void play() {
+        ring.publish();
         while (player.step()) {
         }
     }

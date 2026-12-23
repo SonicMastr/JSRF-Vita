@@ -22,12 +22,13 @@ public:
     void stop();
 
     // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
-    // would be larger than the ring takes.
+    // would be larger than the ring takes. The device thread sees it when its group is published (gxm/ring.h), or at
+    // once when it can draw.
     uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
     // Game thread. As write(), for a tail the caller fills in place before commit(): answers where the tail starts, or
     // null, with nothing written, when the record would be larger than the ring takes (spec M30-D13).
     uint8_t* reserve(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
-    void commit() { ring_->commit(); }
+    void commit();
     // Game thread. Returns once every record written has been played; after that the device thread sleeps or looks
     // at the empty ring until the next one. True when it had to wait.
     bool wait_until_played();
@@ -54,6 +55,7 @@ private:
     std::atomic<bool> stop_{false};
     uint32_t float_control_ = 0;
     uint64_t full_waits_at_stop_ = 0;
+    RecordType reserved_type_ = RecordType::kRecordTypes;   // of the record reserve() last made room for; game thread
     // written by the device thread, on a cache line of its own
     alignas(64) std::atomic<uint32_t> busy_us_{0};
 };

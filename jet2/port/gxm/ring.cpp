@@ -24,16 +24,18 @@ uint64_t now_ns() {
 
 }  // namespace
 
-Ring::Ring(void* memory, uint32_t capacity, WakeSignal& consumer_wake, WakeSignal& producer_wake, uint32_t wake_every)
+Ring::Ring(void* memory, uint32_t capacity, WakeSignal& consumer_wake, WakeSignal& producer_wake, uint32_t wake_every,
+           uint32_t publish_every)
     : memory_(static_cast<uint8_t*>(memory)),
       capacity_(capacity),
       mask_(capacity - 1),
       wake_every_(wake_every),
+      publish_every_(publish_every),
       consumer_wake_(consumer_wake),
       producer_wake_(producer_wake) {
     assert(capacity >= 64 && capacity <= (1u << 30) && (capacity & (capacity - 1)) == 0);
     assert(reinterpret_cast<uintptr_t>(memory) % 4 == 0);
-    assert(wake_every > 0);
+    assert(wake_every > 0 && publish_every > 0);
 }
 
 uint32_t Ring::max_record_bytes() const {
@@ -66,12 +68,19 @@ void* Ring::reserve(uint32_t bytes) {
 void Ring::commit() {
     head_local_ += reserved_;
     reserved_ = 0;
+    since_publish_++;
+    if (++since_wake_ >= wake_every_) wake();   // publishes too
+    else if (since_publish_ >= publish_every_) publish();
+}
+
+void Ring::publish() {
+    since_publish_ = 0;
     head_.store(head_local_, std::memory_order_release);
-    if (++since_wake_ >= wake_every_) wake();
 }
 
 void Ring::wake() {
     since_wake_ = 0;
+    since_publish_ = 0;
     head_.store(head_local_, std::memory_order_seq_cst);
     if (consumer_asleep_.load(std::memory_order_seq_cst) && consumer_asleep_.exchange(false)) consumer_wake_.post();
 }
@@ -131,12 +140,31 @@ void Ring::pop() {
 
 void Ring::advance(uint32_t bytes) {
     read_ += bytes;
+    unpublished_pops_++;
+    // All that was seen is popped: front() finds nothing next unless more has come. The consumer may also never look
+    // again (Player::run stops after the shutdown record, while Recorder::shutdown() drains), so this cannot wait for it.
+    const bool popped_all_seen = read_ == head_seen_;
+    if (unpublished_pops_ >= kPublishPops || popped_all_seen || producer_waits_for_read()) publish_popped();
+}
+
+// Read without ordering: it only says when to publish, and publish_popped() looks again by the sleeping protocol. A
+// producer missed here is woken at the next group or when all that was seen is popped. Without this a producer at a
+// frame's end would sleep until up to a group of records into the next frame had been popped.
+bool Ring::producer_waits_for_read() const {
+    return producer_asleep_.load(std::memory_order_relaxed) &&
+           reached(read_, wake_at_.load(std::memory_order_relaxed));
+}
+
+void Ring::publish_popped() {
+    unpublished_pops_ = 0;
     tail_.store(read_, std::memory_order_seq_cst);
     if (producer_asleep_.load(std::memory_order_seq_cst) && reached(read_, wake_at_.load(std::memory_order_relaxed)) &&
         producer_asleep_.exchange(false))
         producer_wake_.post();
 }
 
+// Nothing is left to publish here: advance() publishes as soon as all that was seen is popped, and a consumer that has
+// not popped all it saw has a record, so it does not sleep.
 void Ring::sleep(const std::atomic<bool>* stop) {
     while (read_ == head_.load(std::memory_order_acquire)) {
         if (stop != nullptr && stop->load(std::memory_order_seq_cst)) break;

@@ -18,10 +18,15 @@ class StateShadow {
 public:
     // Calls emit(first, values, count) for each run of words that differ, lowest first, and makes the shadow equal.
     // A run is consecutive differing words and does not cross from the render states into the texture states.
+    // It runs before every draw and almost always finds nothing, so each array is first compared whole, in one pass with
+    // no branch inside it, and only an array that differs is walked block by block (spec M30-D17).
     template <typename Emit>
     void flush(const uint32_t* render, const uint32_t* texture, Emit&& emit) {
-        flush_array(render, 0, kRenderStateWords, emit);
-        flush_array(texture, kRenderStateWords, kTextureStateWords, emit);
+        const bool render_differs = device::words_differ(render, words_, kRenderStateWords * sizeof(uint32_t));
+        const bool texture_differs =
+            device::words_differ(texture, words_ + kRenderStateWords, kTextureStateWords * sizeof(uint32_t));
+        if (render_differs) flush_array(render, 0, kRenderStateWords, emit);
+        if (texture_differs) flush_array(texture, kRenderStateWords, kTextureStateWords, emit);
     }
     // The shadow is these words now; nothing is emitted.
     void assume(const uint32_t* render, const uint32_t* texture);

@@ -16,6 +16,24 @@ constexpr uint64_t kSpinUs = 50;
 // The ring's memory starts on a cache line.
 constexpr size_t kMemoryAlignment = 64;
 
+// The records after which the device thread is to see everything written at once, not when its group is published: the
+// ones that can draw, and a frame's end (spec M30-D17). A record type that can draw and is added to records.h belongs
+// here too.
+bool published_at_once(RecordType type) {
+    switch (type) {
+    case RecordType::kDrawVertices:
+    case RecordType::kDrawIndexedVertices:
+    case RecordType::kDrawVerticesUP:
+    case RecordType::kDrawIndexedVerticesUP:
+    case RecordType::kEnd:
+    case RecordType::kClear:
+    case RecordType::kEndScene:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Looks at `done` for about kSpinUs (spin.h). True when `done` held in time.
 template <class Done>
 bool spin_for(Platform& platform, Done done) {
@@ -68,6 +86,7 @@ uint32_t DeviceThread::write(RecordType type, const void* record, uint32_t recor
     memcpy(at, &header, sizeof header);
     if (tail_bytes != 0) memcpy(at + record_bytes, tail, static_cast<size_t>(tail_bytes));
     ring_->commit();
+    if (published_at_once(type)) ring_->publish();   // does not wake a sleeping device thread: kWakeEvery does
     return static_cast<uint32_t>(bytes);
 }
 
@@ -78,7 +97,13 @@ uint8_t* DeviceThread::reserve(RecordType type, const void* record, uint32_t rec
     memcpy(at, record, record_bytes);
     const RecordHeader header{static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
     memcpy(at, &header, sizeof header);
+    reserved_type_ = type;
     return at + record_bytes;
+}
+
+void DeviceThread::commit() {
+    ring_->commit();
+    if (published_at_once(reserved_type_)) ring_->publish();   // as write() does
 }
 
 bool DeviceThread::wait_until_played() {

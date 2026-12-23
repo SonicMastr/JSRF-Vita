@@ -9,6 +9,8 @@ namespace jet2::calls {
 namespace {
 
 constexpr unsigned long kLeastRingKb = 64, kMostRingKb = 1024;
+// What JET2_CALL_RING_KB gives when it is not given (spec M30-D17).
+constexpr uint32_t kDefaultRingKb = 256;
 
 bool given(const char* text) { return text && *text; }
 
@@ -45,6 +47,7 @@ void read_ring_size(const char* text, uint32_t& ring_bytes, void (*report)(const
 
 Options read_options(const char* option, const char* environment, const char* ring_kb, void (*report)(const char*)) {
     Options options;
+    options.ring_bytes = kDefaultRingKb * 1024;
     const char* mode = given(environment) ? environment : option;
     if (given(mode)) read_mode(mode, options.mode, report);
     if (given(ring_kb)) read_ring_size(ring_kb, options.ring_bytes, report);

@@ -214,6 +214,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         texture += sizeof(DrawTexture);
     }
     ring_.commit();
+    ring_.publish();  // the render thread is to see a draw at once; other records wait for their group (spec M30-D17)
     stats_.draws++;
     return true;
 }
