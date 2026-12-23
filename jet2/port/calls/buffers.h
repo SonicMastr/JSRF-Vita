@@ -1,0 +1,48 @@
+// What the game thread knows of each vertex buffer (spec M30-D13): which of them the game writes again after a draw has
+// used them. A lock of such a buffer answers without a wait, and the draws from it carry a copy of their vertices.
+// Only the game thread uses the table.
+#pragma once
+
+#include <stdint.h>
+
+#include <unordered_map>
+
+namespace jet2::calls {
+
+// What the game thread knows of a vertex buffer (spec M30-D13).
+struct BufferFacts {
+    bool drawn = false;        // a recorded draw named it as stream 0
+    bool dynamic = false;      // the game locked it again after a draw: its draws carry their bytes
+    bool shared = false;       // it was bound to a stream above 0 once: never dynamic, since only stream 0 is copied
+    uint32_t locked_frame = 0; // the frame of its last lock
+};
+
+constexpr uint32_t kDynamicIdleFrames = 120;   // a dynamic buffer not locked for this long is static again
+
+class VertexBuffers {
+public:
+    // By the buffer's memory (its header's Data), so that two headers over the same memory share their facts.
+    // Never null; the pointer stays valid until forget() of the same memory.
+    BufferFacts* facts(uint32_t data) { return &by_data_[data]; }
+    void forget(uint32_t data) { by_data_.erase(data); }   // the buffer's last reference went
+    void bound_above_stream_0(BufferFacts& facts);         // shared from now on, and no longer dynamic
+    void clear();
+
+    void next_frame() { frame_++; }
+    uint32_t frame() const { return frame_; }
+
+    // At a lock: true when the game gets its pointer without a wait (the buffer is dynamic). Otherwise the caller
+    // waits, then calls locked_after_wait().
+    bool lock_is_dynamic(BufferFacts& facts);
+    void locked_after_wait(BufferFacts& facts);   // drawn and not shared: dynamic from now on
+
+    // At a draw from this buffer as stream 0: true when the draw carries its bytes. A dynamic buffer idle for
+    // kDynamicIdleFrames becomes static here; a buffer that is not dynamic is marked drawn.
+    bool draw_is_copied(BufferFacts& facts);
+
+private:
+    std::unordered_map<uint32_t, BufferFacts> by_data_;   // node-based: a pointer to facts survives other changes
+    uint32_t frame_ = 0;
+};
+
+}  // namespace jet2::calls

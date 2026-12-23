@@ -1,0 +1,134 @@
+// The game thread's table of vertex buffers (spec M30-D13): which buffers are dynamic, so that their locks do not wait
+// and their draws carry their bytes.
+#include <stdint.h>
+
+#include "buffers.h"
+#include "doctest.h"
+
+using jet2::calls::BufferFacts;
+using jet2::calls::kDynamicIdleFrames;
+using jet2::calls::VertexBuffers;
+
+namespace {
+
+// A lock as the entry point makes it: it answers whether the game got its pointer without a wait.
+bool lock(VertexBuffers& buffers, BufferFacts& facts) {
+    if (buffers.lock_is_dynamic(facts)) return true;
+    buffers.locked_after_wait(facts);
+    return false;
+}
+
+// A buffer the game has written, drawn and written again: dynamic.
+BufferFacts* dynamic_buffer(VertexBuffers& buffers, uint32_t data) {
+    BufferFacts* facts = buffers.facts(data);
+    lock(buffers, *facts);
+    buffers.draw_is_copied(*facts);
+    lock(buffers, *facts);
+    REQUIRE(facts->dynamic);
+    return facts;
+}
+
+}  // namespace
+
+TEST_CASE("buffers: a new buffer's lock waits") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    CHECK_FALSE(buffers.lock_is_dynamic(*facts));
+}
+
+TEST_CASE("buffers: a lock after a draw waits once, and the next one does not") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    CHECK_FALSE(lock(buffers, *facts));
+    CHECK_FALSE(buffers.draw_is_copied(*facts));
+    CHECK_FALSE(buffers.lock_is_dynamic(*facts));
+    CHECK_FALSE(facts->dynamic);
+    buffers.locked_after_wait(*facts);
+    CHECK(buffers.lock_is_dynamic(*facts));
+}
+
+TEST_CASE("buffers: a buffer that is never drawn never becomes dynamic") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    for (int i = 0; i < 3; i++) CHECK_FALSE(lock(buffers, *facts));
+    CHECK_FALSE(facts->dynamic);
+}
+
+TEST_CASE("buffers: a draw from a static buffer is by reference and marks it drawn") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    CHECK_FALSE(facts->drawn);
+    CHECK_FALSE(buffers.draw_is_copied(*facts));
+    CHECK(facts->drawn);
+}
+
+TEST_CASE("buffers: a dynamic buffer is copied until it has been idle") {
+    VertexBuffers buffers;
+    BufferFacts* facts = dynamic_buffer(buffers, 0x1000);
+    CHECK(buffers.draw_is_copied(*facts));
+    for (uint32_t i = 1; i < kDynamicIdleFrames; i++) buffers.next_frame();
+    CHECK(buffers.draw_is_copied(*facts));   // one frame short
+    buffers.next_frame();
+    CHECK_FALSE(buffers.draw_is_copied(*facts));
+    CHECK_FALSE(facts->dynamic);
+    CHECK(facts->drawn);
+    // its next lock waits once and makes it dynamic again
+    CHECK_FALSE(lock(buffers, *facts));
+    CHECK(lock(buffers, *facts));
+}
+
+TEST_CASE("buffers: a lock restarts the idle time, a lock that waited included") {
+    VertexBuffers buffers;
+    BufferFacts* facts = dynamic_buffer(buffers, 0x1000);
+    for (uint32_t i = 1; i < kDynamicIdleFrames; i++) buffers.next_frame();
+    CHECK(lock(buffers, *facts));
+    CHECK(facts->locked_frame == buffers.frame());
+    buffers.next_frame();
+    CHECK(buffers.draw_is_copied(*facts));
+
+    BufferFacts* other = buffers.facts(0x2000);
+    for (int i = 0; i < 7; i++) buffers.next_frame();
+    buffers.locked_after_wait(*other);
+    CHECK(other->locked_frame == buffers.frame());
+}
+
+TEST_CASE("buffers: a buffer a higher stream names is never dynamic") {
+    VertexBuffers buffers;
+    BufferFacts* shared = buffers.facts(0x1000);
+    buffers.bound_above_stream_0(*shared);
+    CHECK_FALSE(lock(buffers, *shared));
+    CHECK_FALSE(buffers.draw_is_copied(*shared));
+    CHECK_FALSE(lock(buffers, *shared));
+    CHECK_FALSE(shared->dynamic);
+
+    BufferFacts* dynamic = dynamic_buffer(buffers, 0x2000);
+    buffers.bound_above_stream_0(*dynamic);
+    CHECK_FALSE(dynamic->dynamic);
+    CHECK_FALSE(lock(buffers, *dynamic));
+    CHECK_FALSE(buffers.draw_is_copied(*dynamic));
+    CHECK_FALSE(lock(buffers, *dynamic));
+}
+
+TEST_CASE("buffers: forgetting a buffer gives its address fresh facts and leaves the others") {
+    VertexBuffers buffers;
+    BufferFacts* first = dynamic_buffer(buffers, 0x1000);
+    BufferFacts* second = dynamic_buffer(buffers, 0x2000);
+    for (uint32_t i = 0; i < 1000; i++) buffers.facts(0x100000 + i * 16);   // the table grows
+    CHECK(buffers.facts(0x1000) == first);
+    buffers.forget(0x1000);
+    CHECK(buffers.facts(0x2000) == second);
+    CHECK(second->dynamic);
+    BufferFacts* again = buffers.facts(0x1000);
+    CHECK_FALSE(again->drawn);
+    CHECK_FALSE(again->dynamic);
+    CHECK_FALSE(again->shared);
+}
+
+TEST_CASE("buffers: clear forgets everything and starts the frames again") {
+    VertexBuffers buffers;
+    dynamic_buffer(buffers, 0x1000);
+    buffers.next_frame();
+    buffers.clear();
+    CHECK(buffers.frame() == 0);
+    CHECK_FALSE(buffers.facts(0x1000)->dynamic);
+}

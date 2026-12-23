@@ -21,7 +21,8 @@ includes=(-I"$calls" -I"$here" -I"$repo/external/doctest/doctest")
 tests=("$here"/*.cpp)
 sources=("$calls/state_words.cpp" "$calls/engine.cpp" "$calls/entry_points.cpp" "$calls/replay.cpp"
          "$calls/device_state.cpp" "$calls/device_thread.cpp" "$calls/read_check.cpp" "$calls/report.cpp"
-         "$calls/entry_points_cxx.cpp" "$calls/platform_std.cpp" "$calls/option.cpp" "$repo/jet2/port/gxm/ring.cpp")
+         "$calls/entry_points_cxx.cpp" "$calls/platform_std.cpp" "$calls/option.cpp" "$repo/jet2/port/gxm/ring.cpp"
+         "$calls/buffers.cpp")
 
 echo "== optimised"
 g++ -std=c++17 -O2 "${warnings[@]}" -pthread "${includes[@]}" "${tests[@]}" "${sources[@]}" -o "$out/calls_tests"
