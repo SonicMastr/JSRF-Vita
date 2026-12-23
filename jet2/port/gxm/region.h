@@ -1,6 +1,7 @@
 // The region certificate: a draw whose texture has some texels of alpha 0 still passes its alpha test when every texel
-// it can read is opaque enough. The texels it can read are bounded twice, both for kept geometry whose vertex program
-// hands an attribute through as the coordinates (M27-D3 of the older renderer bounds the same way):
+// it can read is opaque enough, and one whose texture has alpha below 255 somewhere can still be drawn without blending
+// when every texel it can read is 255. The texels it can read are bounded twice, both for kept geometry whose vertex
+// program hands an attribute through as the coordinates (M27-D3 of the older renderer bounds the same way):
 // - by the box of all the draw's texture coordinates;
 // - by the cells of the alpha grid that the coordinates of each triangle's own box fall in, which is finer where the
 //   triangles lie around a hole of the texture that the one box covers.

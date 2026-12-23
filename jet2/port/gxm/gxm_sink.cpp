@@ -549,6 +549,7 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
     seen.discard = pixel.discard;
     seen.noblur = draw.without_blur && pixel.ref.noblur >= 0;
     seen.blend_off = draw.blend_off;
+    seen.blend_off_by_region = draw.blend_off_by_region;
     seen.cull_none = draw.state->cull != gpu::CULL_FRONT && draw.state->cull != gpu::CULL_BACK;
     seen.blended = draw.state->blendEnable != 0 && !draw.blend_off;
     seen.depth_write = draw.depth != nullptr && draw.state->depthEnable != 0 && draw.state->depthWrite != 0;

@@ -41,6 +41,7 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (draw.blend_off) {
         ++blend_off_;
         blend_off_indices_ += draw.indices;
+        blend_off_by_region_ += draw.blend_off_by_region;
     }
     const int pass = static_cast<int>(pass_type(draw.blended, discards));
     ++passes_[pass];
@@ -213,9 +214,10 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
         char line[640];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
-                      "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u (%u from a discard); alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
+                      "discard %u; blending turned off %u/%u indices (%u by region); no culling %u/%u indices; pass type changes %u (%u from a discard); alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
                       "opaque discard writing depth %u; fragment program off %u; vertex outputs trimmed %u draws, %u vertices",
-                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, from_discard_, greater_zero_,
+                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_,
+                      blend_off_by_region_, cull_none_, cull_none_indices_, switches_, from_discard_, greater_zero_,
                       greater_, other_test_, kills_, clips_, discard_depth_, fragment_off_, trimmed_,
                       trimmed_vertices_);
         log(context, line);

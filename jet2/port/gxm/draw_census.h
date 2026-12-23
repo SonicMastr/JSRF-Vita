@@ -33,6 +33,7 @@ struct CensusDraw {
     DiscardFacts discard;
     bool noblur = false, blended = false, depth_write = false;
     bool blend_off = false;         // blended by the game, drawn without
+    bool blend_off_by_region = false;   // of those, proven only by the region the draw reads (region.h)
     bool cull_none = false;         // both faces go to the tiler
     bool fragment_off = false;      // drawn without its fragment program (state.h set_fragment_off)
     bool vertex_trimmed = false;    // its vertex program writes only what the pixel program reads (programs.h)
@@ -122,7 +123,7 @@ private:
     uint32_t blended_depth_ = 0, blended_factors_ = 0;   // blended draws kept by rule 1 that rule 2 did not cover
     // of the draws with an alpha test: keeping a > 0, a > r, another comparison; then alpha kill and clip planes
     uint32_t greater_zero_ = 0, greater_ = 0, other_test_ = 0, kills_ = 0, clips_ = 0;
-    uint32_t blend_off_ = 0, blend_off_indices_ = 0;
+    uint32_t blend_off_ = 0, blend_off_indices_ = 0, blend_off_by_region_ = 0;
     uint32_t cull_none_ = 0, cull_none_indices_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
     uint32_t fragment_off_ = 0;    // drawn without a fragment program

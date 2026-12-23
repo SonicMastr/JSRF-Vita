@@ -421,6 +421,24 @@ TEST_CASE("the census counts the draws whose vertex program was trimmed, and the
     CHECK(census.find("; vertex outputs trimmed 1 draws, 3 vertices") != std::string::npos);
 }
 
+TEST_CASE("the census says how many draws only the region they read drew without blending") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+    rig.end_frame(main.colour, 640, 480);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.blendEnable = 1;
+    rig.blend_off_by_region = true;
+    rig.submit(d, false, true);
+    rig.blend_off_by_region = false;
+    rig.submit(d, false, true);
+    rig.end_frame(main.colour, 640, 480);
+    std::string census;
+    for (const std::string& line : rig.sink_lines)
+        if (line.rfind("gxm census of frame", 0) == 0) census = line;
+    CHECK(census.find("; blending turned off 2/6 indices (1 by region);") != std::string::npos);
+}
+
 TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {
     Rig rig;
     MainTargets main(rig);

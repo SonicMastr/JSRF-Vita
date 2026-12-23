@@ -44,6 +44,7 @@ struct Call {
     uint32_t stride = 0, index_count = 0, frame = 0;
     bool without_blur = false;
     bool without_scale = false;
+    bool blend_off = false, blend_off_by_region = false;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
     // of creations
     gpu::TextureDesc desc;
@@ -172,6 +173,8 @@ public:
         call.index_count = d.index_count;
         call.without_blur = d.without_blur;
         call.without_scale = d.without_scale;
+        call.blend_off = d.blend_off;
+        call.blend_off_by_region = d.blend_off_by_region;
         call.alpha = d.alpha;
         add(std::move(call));
     }

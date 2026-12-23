@@ -470,13 +470,24 @@ AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool kee
 }
 
 // Whether a blended draw can be drawn without blending: its blend copies the source at alpha 1, every fragment's alpha
-// is 1, and no discard is left to make it punch-through anyway.
-bool blend_is_off(const gpu::Draw& draw, const DrawInfo& info, AlphaDecision decision, bool keep) {
+// is 1, and no discard is left to make it punch-through anyway. `by_region`: the whole textures do not show the alpha to
+// be 1, the region the draw can read does (region.h).
+bool blend_is_off(const gpu::Draw& draw, const DrawInfo& info, AlphaDecision decision, bool keep, bool& by_region) {
+    by_region = false;
     if (keep || !blend_copies_at_alpha_one(draw.state)) return false;
     if (decision != AlphaDecision::kNoTest && !removes_test(decision)) return false;
-    bool unkept = false;
     const AlphaFormula& formula = draw.pixelShader->formula;
-    return formula.known && alpha_is_one(formula, alpha_bounds(draw, info, formula, unkept));
+    if (!formula.known) return false;
+    bool unkept = false;
+    AlphaBounds bounds = alpha_bounds(draw, info, formula, unkept);
+    if (alpha_is_one(formula, bounds)) return true;
+    // The grid holds the smallest alpha of each cell over every level, with the levels' margins. So where the cells that
+    // the draw's coordinates can read are all 255, every texel that any sample of the draw can touch is 255, and a
+    // filtered sample of such texels is 1: what the whole-texture rule assumes too. The triangles' bound is never below
+    // the box's, so it alone decides.
+    AlphaBounds by_box = bounds;
+    by_region = bound_by_region(draw, info, formula, by_box, bounds) && alpha_is_one(formula, bounds);
+    return by_region;
 }
 
 }  // namespace
@@ -488,9 +499,10 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
     if (!desc.target && initial) texture->min_alpha = min_alpha_of(*texture, initial);
-    // A grid for a texture whose every level is given: the levels the GPU makes itself (generateMips) are not known
-    // here, and neither is the level a sample reads, so the grid holds all of them (region.h fold_alpha_level).
-    if (!desc.target && initial && texture->min_alpha == 0 && desc.kind == gpu::KIND_2D && desc.levels >= 1 &&
+    // A grid for a texture with alpha below 255 somewhere (the test's proof and the blend's both look at it) whose every
+    // level is given: the levels the GPU makes itself (generateMips) are not known here, and neither is the level a
+    // sample reads, so the grid holds all of them (region.h fold_alpha_level).
+    if (!desc.target && initial && texture->min_alpha < 255 && desc.kind == gpu::KIND_2D && desc.levels >= 1 &&
         !desc.generateMips) {
         auto grid = std::make_unique<AlphaGrid>();
         bool built = build_alpha_grid(*grid, desc.format, static_cast<const uint8_t*>(initial->data), desc.width,
@@ -651,7 +663,9 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     if (pixel.samplers) fill_sampled_units(pixel, info);
     const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test, i.blended_test);
     info.alpha = static_cast<uint8_t>(decision);
-    info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test);
+    bool by_region = false;
+    info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test, by_region);
+    info.blend_off_by_region = by_region;
 
     note_use(draw.colour);
     note_use(draw.depth);

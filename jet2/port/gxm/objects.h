@@ -34,7 +34,7 @@ struct Texture {
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
     // for the census: texels of alpha 0 and all texels, of the first level and of the others
     uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
-    // of a single-level 2D texture with texels of alpha 0 (region.h); null for any other
+    // of a 2D texture with alpha below 255 somewhere and every level given (region.h); null for any other
     std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
 };
 

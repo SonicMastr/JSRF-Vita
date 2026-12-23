@@ -120,6 +120,34 @@ struct CutoutScene : Scene {
         const gpu::SubData data[3] = {{first.data(), 256, 16384}, {second.data(), 128, 4096}, {third.data(), 64, 1024}};
         return harness.device->CreateTexture(desc, data);
     }
+    // 256x256, opaque but for its bottom right corner, texels 192 to 255 on both axes, whose alpha is `alpha`.
+    gpu::Texture* make_corner(uint8_t alpha) {
+        gpu::TextureDesc desc;
+        desc.width = 256;
+        desc.height = 256;
+        std::vector<uint8_t> texels(256 * 256 * 4, 255);
+        for (uint32_t y = 192; y < 256; ++y)
+            for (uint32_t x = 192; x < 256; ++x) texels[(y * 256 + x) * 4 + 3] = alpha;
+        const gpu::SubData data{texels.data(), 256 * 4, 256 * 256 * 4};
+        return harness.device->CreateTexture(desc, &data);
+    }
+    // Draws a list of triangles of kept geometry with these coordinates, u and v a corner. The positions are far apart,
+    // so only the coordinates can have cells (region.h).
+    void use_triangles(const std::vector<float>& uv) {
+        std::vector<float> corners;
+        std::vector<uint32_t> list;
+        for (uint32_t i = 0; i < uv.size() / 2; ++i) {
+            const float at = 100.0f * static_cast<float>(i);
+            corners.insert(corners.end(), {at, -at, 7, 1, uv[2 * i], uv[2 * i + 1], 0, 1});
+            list.push_back(i);
+        }
+        const uint32_t count = static_cast<uint32_t>(list.size());
+        geometry = harness.device->CreateGeometry(corners.data(), 32, count, list.data(), count);
+        draw.geometry = geometry;
+        draw.vertexCount = count;
+        draw.indexCount = count;
+        draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+    }
     gpu::Geometry* geometry = nullptr;
 };
 
@@ -129,16 +157,8 @@ struct SurroundedScene : CutoutScene {
     explicit SurroundedScene(Harness& harness) : CutoutScene(harness) {
         texture = make_holed_middle(256);
         draw.textures[0] = texture;
-        // position, then the coordinate set: a triangle near (0.15, 0.15) and one near (0.85, 0.85)
-        const std::vector<float> corners = {0,   0,   0, 1, 0.1f, 0.1f, 0, 1,   100, 0,   0, 1, 0.2f, 0.1f, 0, 1,
-                                            0,   100, 0, 1, 0.1f, 0.2f, 0, 1,   200, 200, 0, 1, 0.8f, 0.8f, 0, 1,
-                                            300, 200, 0, 1, 0.9f, 0.8f, 0, 1,   200, 300, 0, 1, 0.8f, 0.9f, 0, 1};
-        const std::vector<uint32_t> six = {0, 1, 2, 3, 4, 5};
-        geometry = harness.device->CreateGeometry(corners.data(), 32, 6, six.data(), 6);
-        draw.geometry = geometry;
-        draw.vertexCount = 6;
-        draw.indexCount = 6;
-        draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+        // a triangle near (0.15, 0.15) and one near (0.85, 0.85)
+        use_triangles({0.1f, 0.1f, 0.2f, 0.1f, 0.1f, 0.2f, 0.8f, 0.8f, 0.9f, 0.8f, 0.8f, 0.9f});
     }
     // `size` x `size`, opaque but for the texel in its middle.
     gpu::Texture* make_holed_middle(uint32_t size) {
@@ -667,6 +687,58 @@ TEST_CASE("device: a cut-out is proven by its triangles only for textures and co
     CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
     CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedTriangles));
     CHECK(draws[2].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
+}
+
+TEST_CASE("device: a blended draw that reads only alpha 1 of its texture is drawn without blending") {
+    for (const uint8_t corner : {uint8_t{128}, uint8_t{0}}) {
+        CAPTURE(int{corner});
+        Harness h;
+        CutoutScene s(h);
+        s.draw.textures[0] = s.make_corner(corner);
+        s.draw.state.blendEnable = 1;
+        s.draw.state.blendOp = gpu::OP_ADD;
+        s.draw.state.srcColour = s.draw.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+        s.draw.state.dstColour = s.draw.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+        // depth is written, so a test of corner 0 is removed only by a proof, not by the blend
+        s.draw.state.depthEnable = s.draw.state.depthWrite = 1;
+        // at the top left: the box of the coordinates proves it
+        s.use_triangles({0.1f, 0.1f, 0.2f, 0.1f, 0.1f, 0.2f, 0.3f, 0.3f, 0.4f, 0.3f, 0.3f, 0.4f});
+        h.device->Submit(s.draw);
+        // one triangle in the corner
+        s.use_triangles({0.1f, 0.1f, 0.2f, 0.1f, 0.1f, 0.2f, 0.8f, 0.8f, 0.9f, 0.8f, 0.8f, 0.9f});
+        h.device->Submit(s.draw);
+        // around it: the box holds the corner, no triangle reads it
+        s.use_triangles({0.8f, 0.1f, 0.9f, 0.1f, 0.8f, 0.2f, 0.1f, 0.8f, 0.2f, 0.8f, 0.1f, 0.9f});
+        h.device->Submit(s.draw);
+        s.draw.state.topology = gpu::TOPOLOGY_TRIANGLE_STRIP;   // as a strip the same crosses it
+        h.device->Submit(s.draw);
+        h.drain();
+        const auto draws = h.render.named("draw");
+        REQUIRE(draws.size() == 4);
+        CHECK(draws[0].blend_off);
+        CHECK(draws[0].blend_off_by_region);
+        CHECK_FALSE(draws[1].blend_off);
+        CHECK_FALSE(draws[1].blend_off_by_region);
+        CHECK(draws[2].blend_off);
+        CHECK(draws[2].blend_off_by_region);
+        CHECK_FALSE(draws[3].blend_off);
+    }
+}
+
+TEST_CASE("device: blending is turned off without the region proof where the whole texture allows it") {
+    Harness h;
+    CutoutScene s(h);
+    s.draw.textures[0] = s.make_corner(255);
+    s.draw.state.blendEnable = 1;
+    s.draw.state.blendOp = gpu::OP_ADD;
+    s.draw.state.srcColour = s.draw.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    s.draw.state.dstColour = s.draw.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].blend_off);
+    CHECK_FALSE(draws[0].blend_off_by_region);
 }
 
 TEST_CASE("device: the boot log says where the geometry pool is") {

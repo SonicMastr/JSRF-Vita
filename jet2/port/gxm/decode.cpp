@@ -53,6 +53,7 @@ void Player::draw(const DrawRecord& r) {
     d.without_blur = r.without_blur != 0;
     d.without_scale = r.without_scale != 0;
     d.blend_off = r.blend_off != 0;
+    d.blend_off_by_region = r.blend_off_by_region != 0;
     d.alpha = r.alpha;
     sink_.draw(d);
 }
