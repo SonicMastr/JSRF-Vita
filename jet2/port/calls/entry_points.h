@@ -32,6 +32,10 @@ void HostEndScene(void);
 
 // The split entries (spec M30 section 11; entry_points_resources.cpp).
 void D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b);
+uint32_t D3DResource_Release(void* resource);
+void D3DDevice_SetRenderTarget(void* colour, void* depth);
+float HostWindowBar(void);
+float HostHudBar(void);
 
 }  // extern "C"
 

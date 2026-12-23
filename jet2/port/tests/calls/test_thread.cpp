@@ -18,10 +18,12 @@
 #include "doctest.h"
 #include "entry_points.h"
 #include "game_side.h"
+#include "recording.h"
 #include "test_engine.h"
 #include "waiting_names.h"
 
 using jet2::calls::Mode;
+using test::bound_targets;
 using test::Engine;
 using test::eventually;
 using test::kDynamicStride;
@@ -454,5 +456,167 @@ TEST_CASE("thread: a buffer a stream above 0 named keeps waiting at every lock")
     CHECK(jet2::calls::counters().dynamic_locks == 0);
     D3DDevice_DrawVertices(4, 0, 3);
     jet2::calls::stop();
+    CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
+}
+
+// ---- reference counts, render targets and the bars (spec M30-D14, D15) ----------------------------------------------
+
+namespace {
+
+uint64_t waits_of(uint32_t index) { return jet2::calls::counters().waits[index]; }
+
+// The text of the device layer's call `back` calls before the last.
+std::string call_before_last(size_t back) {
+    const std::vector<fake::Call>& calls = fake::device_calls();
+    REQUIRE(calls.size() > back);
+    return calls[calls.size() - 1 - back].text;
+}
+
+std::string pair_text(const std::string& name, const void* colour, const void* depth) {
+    return name + " " + fake::hex_text(colour) + " " + fake::hex_text(depth);
+}
+
+}  // namespace
+
+TEST_CASE("thread: a release that leaves references only counts, on the game thread") {
+    Engine engine(Mode::Thread);
+    Resource resource{0x01000003, 0x1000, 0};   // 3 references; the flags above the count stay
+    uint32_t answer = 0;
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        answer = D3DResource_Release(&resource);
+    }));
+    CHECK(answer == 2);
+    CHECK(resource.common == 0x01000002);
+    CHECK(waits_of(JET2_WAITING_D3DResource_Release) == 0);
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    for (const fake::Call& call : fake::device_calls()) CHECK(call.text.find("D3DResource_Release") != 0);
+}
+
+TEST_CASE("thread: a buffer's last release waits, runs Jet2's and forgets the buffer") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    CHECK(D3DResource_Release(&buffer) == 0);
+    CHECK(waits_of(JET2_WAITING_D3DResource_Release) == 1);
+    CHECK(last_call().text == "D3DResource_Release " + fake::hex_text(&buffer));
+    CHECK(last_call().on_game_thread);
+    CHECK(jet2::calls::game_copies().stream_buffer == nullptr);   // stream 0 named it
+    Resource again{1, memory.address(), 0};   // a new buffer at the same address: nothing is known of it
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&again, 0, 0, &data, 0);
+    CHECK(lock_waits() == 3);
+    CHECK(jet2::calls::counters().dynamic_locks == 0);
+}
+
+TEST_CASE("thread: a release of nothing, or of a count already 0, waits and answers what Jet2's does") {
+    Engine engine(Mode::Thread);
+    Resource gone{0, 0x1000, 0};
+    CHECK(D3DResource_Release(nullptr) == 0);
+    CHECK(D3DResource_Release(&gone) == 0);
+    CHECK(waits_of(JET2_WAITING_D3DResource_Release) == 2);
+    CHECK(fake::device_calls().size() == 2);
+}
+
+TEST_CASE("thread: SetRenderTarget takes and drops the references on the game thread, and the replay binds") {
+    Engine engine(Mode::Thread);
+    Resource a{1, 0x1000, 0}, b{2, 0x2000, 0}, depth{2, 0x3000, 0};
+    bound_targets(b, depth);
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        D3DDevice_SetRenderTarget(&a, &depth);
+        D3DDevice_DrawVertices(4, 0, 0);
+    }));
+    CHECK(a.common == 2);
+    CHECK(b.common == 1);
+    CHECK(depth.common == 2);   // unchanged
+    CHECK(waits_of(JET2_WAITING_D3DDevice_SetRenderTarget) == 0);
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(call_before_last(0) == "D3DDevice_DrawVertices 0x4 0x0 0x0");
+    CHECK(call_before_last(1) == pair_text("bind_targets", &a, &depth));
+    CHECK(call_before_last(2) == "D3DDevice_DrawVertices 0x4 0x0 0x0");
+}
+
+TEST_CASE("thread: an old target that only the device held is released after the replay bound the new one") {
+    Engine engine(Mode::Thread);
+    Resource a{1, 0x1000, 0}, b{1, 0x2000, 0}, depth{2, 0x3000, 0};
+    bound_targets(b, depth);
+    D3DDevice_DrawVertices(4, 0, 3);
+    D3DDevice_SetRenderTarget(&a, &depth);
+    CHECK(waits_of(JET2_WAITING_D3DDevice_SetRenderTarget) == 1);
+    CHECK(b.common == 0);
+    CHECK(fake::destroyed() == std::vector<const void*>{&b});
+    CHECK(call_before_last(0) == "D3DResource_Release " + fake::hex_text(&b));
+    CHECK(call_before_last(1) == pair_text("bind_targets", &a, &depth));
+    CHECK(last_call().on_game_thread);
+}
+
+TEST_CASE("thread: a null colour keeps the bound one, and an unchanged pair changes no count") {
+    Engine engine(Mode::Thread);
+    Resource a{2, 0x1000, 0}, depth{2, 0x3000, 0}, other{1, 0x4000, 0};
+    bound_targets(a, depth);
+    D3DDevice_SetRenderTarget(nullptr, &depth);
+    D3DDevice_SetRenderTarget(&a, &depth);
+    CHECK(a.common == 2);
+    CHECK(depth.common == 2);
+    D3DDevice_SetRenderTarget(&a, nullptr);   // no depth target: the old one is dropped
+    CHECK(depth.common == 1);
+    D3DDevice_SetRenderTarget(&a, &other);
+    CHECK(other.common == 2);
+    jet2::calls::stop();
+    CHECK(call_before_last(3) == pair_text("bind_targets", &a, &depth));
+    CHECK(call_before_last(2) == pair_text("bind_targets", &a, &depth));
+    CHECK(call_before_last(1) == pair_text("bind_targets", &a, nullptr));
+    CHECK(call_before_last(0) == pair_text("bind_targets", &a, &other));
+    CHECK(jet2::calls::counters().waits[JET2_WAITING_D3DDevice_SetRenderTarget] == 0);
+}
+
+TEST_CASE("thread: the bars are answered from the game thread's target, without a wait") {
+    Engine engine(Mode::Thread);
+    Resource a{1, 0x1000, 0}, b{2, 0x2000, 0}, depth{2, 0x3000, 0};
+    bound_targets(b, depth);
+    fake::set_bars(7.0f, 3.5f);
+    float window = 0, hud = 0;
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        D3DDevice_SetRenderTarget(&a, &depth);
+        window = HostWindowBar();
+        hud = HostHudBar();
+    }));
+    CHECK(window == 3.5f);
+    CHECK(hud == 3.5f);
+    const std::vector<fake::Call>& asked = fake::game_calls();
+    REQUIRE(asked.size() == 2);
+    CHECK(asked[0].text == "game_bar " + fake::hex_text(&a) + " 0x0");
+    CHECK(asked[1].text == "game_bar " + fake::hex_text(&a) + " 0x1");
+    CHECK(waits_of(JET2_WAITING_HostWindowBar) == 0);
+    CHECK(waits_of(JET2_WAITING_HostHudBar) == 0);
+    fake::hold_draws(false);
+}
+
+TEST_CASE("thread: the targets ResetSizes binds are the game thread's copy") {
+    Engine engine(Mode::Thread);
+    Resource a{1, 0x1000, 0}, depth{1, 0x3000, 0};
+    jet2_calls_targets_bound(&a, &depth);
+    HostWindowBar();
+    REQUIRE(fake::game_calls().size() == 1);
+    CHECK(fake::game_calls()[0].text == "game_bar " + fake::hex_text(&a) + " 0x0");
+}
+
+TEST_CASE("thread: a dynamic buffer not locked for 120 frames is static again") {
+    Engine engine(Mode::Thread, true);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    for (uint32_t i = 1; i < jet2::calls::kDynamicIdleFrames; i++) jet2::calls::frame_end();
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_Swap);
+    CHECK(last_call().text.find("D3DDevice_DrawVerticesUP ") == 0);
+    jet2::calls::frame_end();
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_Swap);
     CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
 }

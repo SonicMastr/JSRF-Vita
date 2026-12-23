@@ -60,6 +60,8 @@ struct GameCopies {
     BufferFacts* stream_facts = nullptr;
     uint32_t base_vertex = 0;            // SetIndices'
     uint32_t vertex_shader = 2;          // SetVertexShader's; Jet2's handle starts at 2, D3DFVF_XYZ
+    void* colour = nullptr;              // the bound targets as Jet2's device layer has them once all is played (D14)
+    void* depth = nullptr;
 };
 GameCopies& game_copies();
 VertexBuffers& vertex_buffers();

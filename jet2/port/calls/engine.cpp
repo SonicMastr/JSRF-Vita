@@ -191,6 +191,7 @@ const Counters& counters() {
 
 void frame_end() {
     if (!is_game_thread()) return;   // before start(), after stop(), or another thread
+    s_vertex_buffers.next_frame();
     s_interval_frames++;
     const uint64_t now_us = s_platform->now_us();
     if (now_us - s_interval_start_us < kReportUs) return;
@@ -278,6 +279,12 @@ void copy_transform(uint32_t state, void* matrix) {
 using namespace jet2::calls;
 
 extern "C" {
+
+// Jet2's ResetSizes has bound the device's own two targets, inside CreateDevice or Reset (spec M30-D14).
+void jet2_calls_targets_bound(void* colour, void* depth) {
+    s_game_copies.colour = colour;
+    s_game_copies.depth = depth;
+}
 
 void jet2_calls_state_initialised(void) {
     // The caller is inside Direct3D_CreateDevice or D3DDevice_Reset, both waiting: it holds the device layer.

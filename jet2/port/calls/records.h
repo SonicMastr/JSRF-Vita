@@ -43,6 +43,7 @@ enum class RecordType : uint16_t {
     kPixelShader,
     kLockVertexBuffer,
     kDrawIndexedVerticesUP,
+    kBindTargets,
     kRecordTypes   // one past the last
 };
 
@@ -229,6 +230,14 @@ struct LockVertexBuffer {
     uint32_t offset;
 };
 
+// The two targets SetRenderTarget bound (spec M30-D14). The game thread has counted the references already.
+struct BindTargets {
+    static constexpr RecordType kType = RecordType::kBindTargets;
+    RecordHeader header;
+    void* colour;
+    void* depth;
+};
+
 // A dynamic buffer's indexed draw, with its bytes (spec M30-D13). The tail: count 16-bit indices, counted from the
 // first vertex copied, padded to a multiple of 4 bytes, then vertex_bytes bytes of vertices.
 struct DrawIndexedVerticesUP {
@@ -248,7 +257,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 27, "26 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 28, "27 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -258,7 +267,7 @@ static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, Dra
                                           VertexData2f, VertexData4f, End, SetTransform, SetTexture, SetStreamSource,
                                           SetIndices, SetVertexShader, SetVertexShaderConstant, SetShaderConstantMode,
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
-                                          PixelShader, LockVertexBuffer, DrawIndexedVerticesUP>(),
+                                          PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

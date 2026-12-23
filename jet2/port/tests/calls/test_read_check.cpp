@@ -208,6 +208,43 @@ TEST_CASE("check: a dynamic draw made by reference looks at the reads and notes 
     CHECK(differences() == 1);   // thread mode made it at once
 }
 
+TEST_CASE("check: each split entry counts an answer that is not Jet2's") {
+    Engine engine(Mode::Check);
+    test::Resource a{3, 0x1000, 0}, b{3, 0x2000, 0}, depth{3, 0x3000, 0};
+    test::bound_targets(a, depth);
+    fake::set_bars(2.0f, 2.0f);
+    CHECK(D3DResource_Release(&b) == 2);
+    D3DDevice_SetRenderTarget(&b, &depth);
+    CHECK(HostWindowBar() == 2.0f);
+    CHECK(HostHudBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 0);
+
+    fake::set_release_answer_shift(1);
+    CHECK(D3DResource_Release(&b) == 3);   // the game has Jet2's answer
+    CHECK(jet2::calls::counters().answers_differing == 1);
+    fake::set_render_target_ignored(true);
+    D3DDevice_SetRenderTarget(&a, &depth);
+    CHECK(jet2::calls::counters().answers_differing == 2);
+    fake::set_bars(2.0f, 3.0f);
+    CHECK(HostWindowBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 3);
+    CHECK(HostHudBar() == 2.0f);
+    CHECK(jet2::calls::counters().answers_differing == 4);
+}
+
+TEST_CASE("check: SetRenderTarget does not look at the reads") {
+    Engine engine(Mode::Check);
+    test::Resource a{1, 0x1000, 0}, b{2, 0x2000, 0}, depth{2, 0x3000, 0};
+    test::bound_targets(b, depth);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, sizeof s_vertices, 1);
+    draw();
+    D3DDevice_SetRenderTarget(&a, &depth);
+    s_vertices[0] = 2;
+    wait_here();
+    CHECK(differences() == 1);
+}
+
 TEST_CASE("check: a lock that answers another pointer than Jet2's is counted") {
     Engine engine(Mode::Check);
     test::LowMemory memory;

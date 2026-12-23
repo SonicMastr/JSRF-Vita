@@ -13,6 +13,7 @@
 #include "doctest.h"
 #include "entry_points.h"
 #include "game_side.h"
+#include "recording.h"
 #include "test_engine.h"
 #include "waiting_names.h"
 
@@ -339,4 +340,22 @@ TEST_CASE("inline: a rewritten buffer's locks and draws are Jet2's functions, an
     CHECK(jet2::calls::counters().dynamic_locks == 0);
     CHECK(jet2::calls::counters().copied_draws == 0);
     CHECK(jet2::calls::counters().waits[JET2_WAITING_D3DVertexBuffer_Lock] == 0);
+}
+
+TEST_CASE("inline: the reference counts, the targets and the bars are Jet2's functions") {
+    Engine engine;
+    Resource a{1, 0x1000, 0}, b{3, 0x2000, 0}, depth{2, 0x3000, 0};
+    test::bound_targets(b, depth);
+    fake::set_bars(2.0f, 3.0f);
+    CHECK(D3DResource_Release(&b) == 2);
+    D3DDevice_SetRenderTarget(&a, &depth);
+    CHECK(HostWindowBar() == 2.0f);
+    CHECK(HostHudBar() == 2.0f);
+    CHECK(fake::device_texts() ==
+          std::vector<std::string>{"D3DResource_Release " + hex_text(&b),
+                                   "D3DDevice_SetRenderTarget " + hex_text(&a) + " " + hex_text(&depth),
+                                   "HostWindowBar", "HostHudBar"});
+    CHECK(fake::game_calls().empty());
+    CHECK(jet2::calls::game_copies().colour == &a);
+    CHECK(jet2::calls::game_copies().depth == &depth);
 }

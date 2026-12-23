@@ -43,11 +43,11 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
     }
     if (names.empty()) names = "none";
 
-    char line[768];   // eight names of up to 40 characters and their counts, and some 300 of the rest
+    char line[1024];   // eight names of up to 40 characters and their counts, and some 450 of the rest
     snprintf(line, sizeof line,
              "calls: %s; a frame: %.1f records, %.1f KB, %.1f state words in %.1f runs, %.1f contexts; %.1f waits "
              "%.1f ms (%s); %.1f announcements waited %.1f ms; ring full %llu; device thread %.1f ms busy; check %llu "
-             "changed",
+             "changed; %.1f dynamic locks, %.1f draws copied %.1f KB; %llu answers differing",
              name_of(mode), a_frame(now.records - before.records),
              a_frame(now.record_bytes - before.record_bytes) / 1024.0, a_frame(now.state_words - before.state_words),
              a_frame(now.state_word_runs - before.state_word_runs), a_frame(now.contexts - before.contexts),
@@ -56,7 +56,10 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
              a_frame(now.announcement_us - before.announcement_us) / 1000.0,
              static_cast<unsigned long long>(now.ring_full_waits - before.ring_full_waits),
              a_frame(static_cast<uint32_t>(now.device_busy_us - before.device_busy_us)) / 1000.0,
-             static_cast<unsigned long long>(now.check_differences));
+             static_cast<unsigned long long>(now.check_differences),
+             a_frame(now.dynamic_locks - before.dynamic_locks), a_frame(now.copied_draws - before.copied_draws),
+             a_frame(now.copied_bytes - before.copied_bytes) / 1024.0,
+             static_cast<unsigned long long>(now.answers_differing));
     return line;
 }
 

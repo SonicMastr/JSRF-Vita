@@ -146,6 +146,11 @@ void play(const RecordHeader& header) {
     case RecordType::kPixelShader:
         jet2dev_set_pixel_shader(as<PixelShader>(header).definition);
         break;
+    case RecordType::kBindTargets: {
+        const BindTargets& r = as<BindTargets>(header);
+        jet2dev_bind_targets(r.colour, r.depth);
+        break;
+    }
     case RecordType::kLockVertexBuffer: {
         const LockVertexBuffer& r = as<LockVertexBuffer>(header);
         uint8_t* unused;   // the game has had its pointer since the record was made

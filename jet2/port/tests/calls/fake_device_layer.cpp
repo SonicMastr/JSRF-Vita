@@ -58,6 +58,36 @@ uint8_t* memory_of(const void* resource) {
     return reinterpret_cast<uint8_t*>(uintptr_t(data));
 }
 
+int s_release_answer_shift = 0;
+std::vector<const void*> s_destroyed;
+void* s_colour = nullptr;   // the fake device layer's bound targets
+void* s_depth = nullptr;
+bool s_render_target_ignored = false;
+float s_jet2_bar = 0, s_game_bar = 0;
+
+// Jet2's reference counting on an XResource's Common, its first word: AddRef adds one, Release takes one and destroys
+// at the last. Both answer the new count.
+uint32_t add_reference(void* resource) {
+    uint32_t common;
+    memcpy(&common, resource, sizeof common);
+    common++;
+    memcpy(resource, &common, sizeof common);
+    return common & 0xFFFF;
+}
+uint32_t release_reference(void* resource) {
+    if (!resource) return 0;
+    uint32_t common;
+    memcpy(&common, resource, sizeof common);
+    if ((common & 0xFFFF) == 0) return 0;
+    common--;
+    memcpy(resource, &common, sizeof common);
+    if ((common & 0xFFFF) == 0) s_destroyed.push_back(resource);
+    return common & 0xFFFF;
+}
+
+// Jet2's bar, noted as a call of the device layer's.
+float jet2_bar(const char* name);
+
 int s_action = -1;   // the game's, set by the test on the game thread
 void* s_vtable = nullptr;
 void* s_object = nullptr;
@@ -129,6 +159,11 @@ void reset() {
     s_single_stream = true;
     s_single_stream_asked = 0;
     s_lock_answer_shift = 0;
+    s_release_answer_shift = 0;
+    s_destroyed.clear();
+    s_colour = s_depth = nullptr;
+    s_render_target_ignored = false;
+    s_jet2_bar = s_game_bar = 0;
     s_stream_buffer = nullptr;
     s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
@@ -151,6 +186,17 @@ void keep_drawn_vertices(bool keep) { s_keep_vertices = keep; }
 void set_single_stream(bool single) { s_single_stream = single; }
 uint32_t single_stream_asked() { return s_single_stream_asked; }
 void set_lock_answer_shift(int shift) { s_lock_answer_shift = shift; }
+void set_release_answer_shift(int shift) { s_release_answer_shift = shift; }
+const std::vector<const void*>& destroyed() { return s_destroyed; }
+void set_bound_targets(void* colour, void* depth) {
+    s_colour = colour;
+    s_depth = depth;
+}
+void set_render_target_ignored(bool ignored) { s_render_target_ignored = ignored; }
+void set_bars(float jet2s, float games) {
+    s_jet2_bar = jet2s;
+    s_game_bar = games;
+}
 
 void set_draw_reads(const void* memory, size_t bytes, int times) {
     s_read_memory = memory;
@@ -310,7 +356,61 @@ void jet2_SetTransform_game(uint32_t state, const void* matrix) {
     s_game_calls.push_back(std::move(call));
 }
 
+uint32_t D3DResource_AddRef(void* resource) { return add_reference(resource); }   // Jet2's own, under its name
+uint32_t jet2dev_D3DResource_Release(void* resource) {
+    note("D3DResource_Release", {value_of(resource)});
+    return release_reference(resource) + s_release_answer_shift;
+}
+// As Jet2's: the targets change and their references with them.
+void jet2dev_D3DDevice_SetRenderTarget(void* colour, void* depth) {
+    note("D3DDevice_SetRenderTarget", {value_of(colour), value_of(depth)});
+    if (s_render_target_ignored) return;
+    if (colour && colour != s_colour) {
+        add_reference(colour);
+        void* old = s_colour;
+        s_colour = colour;
+        if (old) release_reference(old);
+    }
+    if (depth != s_depth) {
+        if (depth) add_reference(depth);
+        void* old = s_depth;
+        s_depth = depth;
+        if (old) release_reference(old);
+    }
+}
+void jet2dev_bind_targets(void* colour, void* depth) {
+    note("bind_targets", {value_of(colour), value_of(depth)});
+    s_colour = colour;
+    s_depth = depth;
+}
+void jet2dev_bound_targets(void** colour, void** depth) {
+    *colour = s_colour;
+    *depth = s_depth;
+}
+// The game thread calls it, so it is logged on the game's side.
+float jet2game_bar(const void* colour, int hud) {
+    fake::Call call;
+    call.text = "game_bar " + fake::hex_text(colour) + " " + ::hex_text(uint64_t(hud));
+    call.words = {};
+    call.caller = nullptr;
+    call.sequence = s_sequence++;
+    call.on_game_thread = std::this_thread::get_id() == s_game_thread;
+    s_game_calls.push_back(std::move(call));
+    return s_game_bar;
+}
+float jet2dev_HostWindowBar(void) { return jet2_bar("HostWindowBar"); }
+float jet2dev_HostHudBar(void) { return jet2_bar("HostHudBar"); }
+
 }  // extern "C"
+
+namespace {
+
+float jet2_bar(const char* name) {
+    note(name, {});
+    return s_jet2_bar;
+}
+
+}  // namespace
 
 // Jet2's four typed entries, C++ linkage.
 void jet2dev_HostSetVSync(bool on) { note("HostSetVSync", {uint32_t(on)}); }

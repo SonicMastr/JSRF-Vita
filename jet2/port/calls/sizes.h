@@ -12,7 +12,9 @@ constexpr uint32_t kViewportBytes = 24;      // XViewport: X, Y, Width, Height, 
 constexpr uint32_t kRectBytes = 16;          // XRect: x1, y1, x2, y2
 constexpr uint32_t kMatrixBytes = 64;        // XMatrix: float m[4][4]
 constexpr uint32_t kTransforms = 10;         // TS_MAX: the transform states 0..9
-constexpr uint32_t kResourceDataOffset = 4;  // XResource: Common, then Data (32 bits on the Vita), then Lock
+constexpr uint32_t kResourceCommonOffset = 0;   // XResource: Common, then Data (32 bits on the Vita), then Lock
+constexpr uint32_t kResourceDataOffset = 4;
+constexpr uint32_t kCommonRefcountMask = 0x0000FFFF;   // Common's reference count (spec M30-D14)
 
 // D3DDevice_SetVertexShaderConstant stores registers index + 96 .. index + 96 + count - 1 of these 192.
 constexpr int32_t kConstantRegisters = 192;

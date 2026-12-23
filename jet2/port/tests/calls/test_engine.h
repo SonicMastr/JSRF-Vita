@@ -9,6 +9,8 @@
 #include <chrono>
 #include <thread>
 
+#include "device_layer.h"
+#include "device_side.h"
 #include "doctest.h"
 #include "engine.h"
 #include "entry_points.h"
@@ -98,6 +100,12 @@ bool returns_while_held(Call call) {
     returned = true;
     guard.join();
     return !let_through;
+}
+
+// The device layer and the game thread's copy bound to these targets, as ResetSizes leaves them.
+inline void bound_targets(Resource& colour, Resource& depth) {
+    fake::set_bound_targets(&colour, &depth);
+    jet2_calls_targets_bound(&colour, &depth);
 }
 
 // The stride of the vertices that make_dynamic() draws.

@@ -44,6 +44,16 @@ void set_single_stream(bool single);
 uint32_t single_stream_asked();
 // Every later D3DVertexBuffer_Lock answers this many bytes past Jet2's pointer.
 void set_lock_answer_shift(int shift);
+// Every later D3DResource_Release answers this much more than Jet2's count.
+void set_release_answer_shift(int shift);
+// The resources a release destroyed (their last reference went).
+const std::vector<const void*>& destroyed();
+// The device layer's bound targets, as ResetSizes leaves them.
+void set_bound_targets(void* colour, void* depth);
+// Jet2's SetRenderTarget binds nothing while set: an answer check mode is to notice.
+void set_render_target_ignored(bool ignored);
+// What Jet2's HostWindowBar and HostHudBar answer, and what jet2game_bar answers (its target is in game_calls()).
+void set_bars(float jet2s, float games);
 
 // The jet2dev_ calls (on the device thread in thread mode) and the game's side (on the game thread).
 const std::vector<Call>& device_calls();

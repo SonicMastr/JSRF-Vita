@@ -136,7 +136,8 @@ TEST_CASE("counters: a line every two seconds, per frame, with the waiting entri
           std::vector<std::string>{
               "calls: inline; a frame: 0.0 records, 0.0 KB, 1.5 state words in 1.0 runs, 0.5 contexts; 3.5 waits 0.0 ms "
               "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5, HostSetVSync 0.5); 0.0 "
-              "announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed"});
+              "announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed; 0.0 dynamic "
+              "locks, 0.0 draws copied 0.0 KB; 0 answers differing"});
 
     // the next interval counts only itself: one frame and no waits
     D3DDevice_DrawVertices(4, 0, 3);
@@ -145,7 +146,8 @@ TEST_CASE("counters: a line every two seconds, per frame, with the waiting entri
     REQUIRE(counter_lines(engine).size() == 2);
     CHECK(counter_lines(engine)[1] ==
           "calls: inline; a frame: 0.0 records, 0.0 KB, 0.0 state words in 0.0 runs, 0.0 contexts; 0.0 waits 0.0 ms "
-          "(none); 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed");
+          "(none); 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed; 0.0 "
+          "dynamic locks, 0.0 draws copied 0.0 KB; 0 answers differing");
 }
 
 TEST_CASE("counters: the line names eight waiting entries at most, so that it stays one line") {
@@ -186,6 +188,32 @@ TEST_CASE("counters: the line of thread mode carries the records, and check mode
         REQUIRE(counter_lines(engine).size() == 1);
         CHECK(counter_lines(engine)[0].find("check 1 changed") != std::string::npos);
     }
+}
+
+TEST_CASE("counters: the line ends with the dynamic locks and draws copied a frame and the answers that differed") {
+    Engine engine(Mode::Check, true);
+    test::LowMemory memory;
+    test::Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    uint8_t* data = nullptr;
+    fake::set_lock_answer_shift(4);
+    for (int i = 0; i < 3; i++) D3DVertexBuffer_Lock(&buffer, 0, 0, &data, 0);   // 3 dynamic locks, 3 differing
+    fake::set_lock_answer_shift(0);
+    D3DDevice_DrawVertices(4, 0, 100);   // 1200 bytes copied
+    D3DDevice_DrawVertices(4, 0, 100);
+    engine.platform.fake_time_us = 1999000;
+    jet2::calls::frame_end();
+    engine.platform.fake_time_us = 2000000;
+    jet2::calls::frame_end();
+    REQUIRE(counter_lines(engine).size() == 1);
+    CHECK(counter_lines(engine)[0].find("check 0 changed; 1.5 dynamic locks, 1.0 draws copied 1.2 KB; 3 answers "
+                                        "differing") != std::string::npos);
+    // the next interval: the counts a frame are its own, the answers since the start
+    engine.platform.fake_time_us = 4100000;
+    jet2::calls::frame_end();
+    REQUIRE(counter_lines(engine).size() == 2);
+    CHECK(counter_lines(engine)[1].find("0.0 dynamic locks, 0.0 draws copied 0.0 KB; 3 answers differing") !=
+          std::string::npos);
 }
 
 TEST_CASE("counters: the four typed waiting entries reach the device layer and are counted") {
