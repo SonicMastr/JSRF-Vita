@@ -365,6 +365,17 @@ PER_DRAW = [
      '\tstatic_assert(PIXEL_KEY_USED == 48, "[jet2/port] the words MakePixelKey clears (shaders.cpp)");\n'
      '\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];   // [jet2/port] zero past the words MakePixelKey clears and writes\n',
      1, 'zero once'),
+    # C2: asked for every effect element and stage object. The factor is a function of the distance alone, so it is
+    # kept with the distance it was made from; -1 is no distance, so the first call reads the options as before.
+    ('window.cpp', 'extern "C" float HostDrawDistance(void) {\n\tReadOptions();\n',
+     'extern "C" float HostDrawDistance(void) {\n'
+     '\tstatic int jet2_distance = -1;   // [jet2/port] the distance jet2_factor was made from\n'
+     '\tstatic float jet2_factor;\n'
+     '\tif (g_options.objectDistance == jet2_distance) return jet2_factor;\n'
+     '\tReadOptions();\n', 1, 'the kept factor'),
+    ('window.cpp', '\treturn g_options.objectDistance / 500.0f;\n',
+     '\tjet2_distance = g_options.objectDistance;\n\treturn jet2_factor = g_options.objectDistance / 500.0f;\n', 1,
+     'made again when the distance differs'),
 ]
 
 HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM

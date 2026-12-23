@@ -116,6 +116,16 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];', device)
         self.assertEqual(device.count('MakePixelKey('), 1)
 
+    def test_the_draw_distance_factor_is_kept_with_its_distance(self):
+        window = patched('window.cpp')
+        distance = function(window, 'extern "C" float HostDrawDistance(void) {')
+        kept = distance.index('if (g_options.objectDistance == jet2_distance) return jet2_factor;')
+        read = distance.index('ReadOptions();')
+        made = distance.index('jet2_distance = g_options.objectDistance;\n'
+                              '\treturn jet2_factor = g_options.objectDistance / 500.0f;')
+        self.assertTrue(kept < read < made)
+        self.assertIn('static int jet2_distance = -1;', distance)
+
 
 if __name__ == '__main__':
     unittest.main()
