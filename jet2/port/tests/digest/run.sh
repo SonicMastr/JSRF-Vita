@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds and runs the PC tests of the frame digest (jet2/port/digest), then compiles it for the Vita. Run in WSL:
+# Builds and runs the PC tests of the frame digest (jet2/port/digest) and of the tool that compares two runs' digest
+# lines (digest/compare_runs.py), then compiles the digest for the Vita. Run in WSL:
 #   bash jet2/port/tests/digest/run.sh
 #
 # JET2 names the user's Jet2 clone: only its headers are used (host/gpu.h, host/posix/windows.h); Jet2 has no licence
@@ -15,6 +16,9 @@ VITASDK="${VITASDK:-/usr/local/vitasdk}"
 # The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
 # testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
 out="$repo/build/jet2-digest-tests"
+
+echo "== compare_runs.py"
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$here" -p 'test_*.py'
 
 if [ ! -f "$JET2/host/gpu.h" ]; then
     echo "SKIP: $JET2/host/gpu.h not found; set JET2 to the Jet2 clone"
