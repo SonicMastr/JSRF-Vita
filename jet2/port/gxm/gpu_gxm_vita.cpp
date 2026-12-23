@@ -46,6 +46,7 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
     const char* reference = std::getenv("JET2_REFERENCE_BANK");
     if (reference) options.reference_bank_path = reference;
     options.log = jet2::gxm::log_line;
+    jet2::gxm::read_renderer_options(std::getenv("JET2_GXM_SLOT_FILL"), std::getenv("JET2_GXM_RING_KB"), options);
     return jet2::gxm::make_gxm_device(std::move(platform), options, width, height).release();
 }
 

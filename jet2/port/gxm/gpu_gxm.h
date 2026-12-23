@@ -32,11 +32,17 @@ struct GxmOptions {
     std::string bank_path;          // the shader bank (bank.h), built on the user's machine
     std::string reference_bank_path;  // the frame compare's second programs (JET2_REFERENCE_BANK); empty: no compare
     std::string miss_path;          // where shaders missing from it are appended; empty: they are only counted
-    uint32_t ring_bytes = 1u << 20;                       // a power of two (ring.h)
+    uint32_t ring_bytes = 1u << 20;                       // a power of two (ring.h); JET2_GXM_RING_KB
+    SlotFill slot_fill = SlotFill::kRender;               // who writes the frame slots; JET2_GXM_SLOT_FILL
     uint32_t slot_bytes = jet2gxm::kFrameSlotBytes;       // one of the three frame slots (memory.h's budget)
     void (*log)(const char* line) = nullptr;              // null: nothing is logged
     uint64_t stats_interval_ns = 1000000000u;             // jet2_gxm_log_stats
 };
+
+// JET2_GXM_SLOT_FILL (render, the default, or device) and JET2_GXM_RING_KB (a power of two from 256 to 4096; 1024
+// without it), each null or empty when not given, into `options`. A value that is not one is reported to options.log and
+// the default is used.
+void read_renderer_options(const char* slot_fill, const char* ring_kb, GxmOptions& options);
 
 // Texture and geometry data on its way to the render thread: plain cached heap memory.
 class HeapStaging : public Staging {

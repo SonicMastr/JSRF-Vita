@@ -330,8 +330,10 @@ inline void keep_log(const char* line) { log_lines().push_back(line); }
 // A device over the harness. `folder` receives the bank and the miss file.
 struct Harness {
     explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER,
-                     const std::string& reference = std::string()) {
+                     const std::string& reference = std::string(),
+                     jet2::gxm::SlotFill fill = jet2::gxm::SlotFill::kRender) {
         jet2::gxm::GxmOptions options;
+        options.slot_fill = fill;
         options.bank_path = write_bank((folder + "/test.jet2gxm").c_str());
         options.reference_bank_path = reference;
         options.miss_path = folder + "/misses.txt";

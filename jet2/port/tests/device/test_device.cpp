@@ -216,10 +216,18 @@ TEST_CASE("device: the stats line splits the slot bytes into vertex constants, p
     CHECK(stats.pixel_constant_bytes == 528);
     CHECK(stats.stream_blocks == 2);
     CHECK(stats.stream_bytes == 128);
+    // what the render thread fills: the pixel block and two draws' vertices and indices as copies, the vertex
+    // constants as their 21 rows of 16 bytes
+    CHECK(stats.fill_slot_records == 5);
+    CHECK(stats.fill_slot_bytes == 528 + 2 * (48 + 6));
+    CHECK(stats.fill_constant_records == 1);
+    CHECK(stats.fill_constant_rows == 21);
     // no frame was presented, so the line's "per frame" numbers are the totals
     const std::string line = jet2::gxm::stats_line(stats, 1000000000u);
     CHECK(line.find("per frame 2.0 draws, 1.0 KB to slots (vertex constants 0.4 KB in 1.0 blocks, pixel constants "
                     "0.5 KB in 1.0, vertices and indices 0.1 KB in 2.0), game thread waited") != std::string::npos);
+    CHECK(line.find("; filled by the render thread: 5.0 copies of 0.6 KB, 1.0 constant blocks of 21.0 rows") !=
+          std::string::npos);
     h.drain();
 }
 
@@ -601,4 +609,87 @@ TEST_CASE("device: the boot log says where the geometry pool is") {
     Harness h;
     const auto& lines = log_lines();
     CHECK(std::find(lines.begin(), lines.end(), "gxm memory: gxm-geometry cdram 8388608") != lines.end());
+}
+
+TEST_CASE("device: JET2_GXM_SLOT_FILL says which thread writes the frame slots, render by default") {
+    using jet2::gxm::SlotFill;
+    log_lines().clear();
+    jet2::gxm::GxmOptions options;
+    options.log = keep_log;
+    jet2::gxm::read_renderer_options(nullptr, nullptr, options);
+    CHECK(options.slot_fill == SlotFill::kRender);
+    jet2::gxm::read_renderer_options("", "", options);
+    CHECK(options.slot_fill == SlotFill::kRender);
+    jet2::gxm::read_renderer_options("device", nullptr, options);
+    CHECK(options.slot_fill == SlotFill::kDevice);
+    jet2::gxm::read_renderer_options("render", nullptr, options);
+    CHECK(options.slot_fill == SlotFill::kRender);
+    CHECK(log_lines().empty());
+    for (const char* wrong : {"thread", "Render", "device "}) {
+        CAPTURE(std::string(wrong));
+        log_lines().clear();
+        options.slot_fill = SlotFill::kRender;
+        jet2::gxm::read_renderer_options(wrong, nullptr, options);
+        CHECK(options.slot_fill == SlotFill::kRender);
+        REQUIRE(log_lines().size() == 1);
+        CHECK(log_lines()[0].find(std::string("gxm: JET2_GXM_SLOT_FILL ") + wrong) == 0);
+    }
+}
+
+TEST_CASE("device: JET2_GXM_RING_KB takes a power of two from 256 to 4096") {
+    log_lines().clear();
+    jet2::gxm::GxmOptions options;
+    options.log = keep_log;
+    CHECK(options.ring_bytes == 1024u * 1024);
+    for (const uint32_t kb : {256u, 512u, 1024u, 2048u, 4096u}) {
+        CAPTURE(kb);
+        jet2::gxm::read_renderer_options(nullptr, std::to_string(kb).c_str(), options);
+        CHECK(options.ring_bytes == kb * 1024);
+    }
+    CHECK(log_lines().empty());
+    // a value that is not one is logged and the default is used, whatever was there
+    for (const char* wrong : {"128", "8192", "300", "1000", "0", "abc", "1024KB", " 512", "+512", "-512",
+                              "99999999999999999999"}) {
+        CAPTURE(std::string(wrong));
+        log_lines().clear();
+        options.ring_bytes = 4096u * 1024;
+        jet2::gxm::read_renderer_options(nullptr, wrong, options);
+        CHECK(options.ring_bytes == 1024u * 1024);
+        REQUIRE(log_lines().size() == 1);
+        CHECK(log_lines()[0].find(std::string("gxm: JET2_GXM_RING_KB ") + wrong) == 0);
+    }
+}
+
+TEST_CASE("device: both ways of filling the slots give the draws the same bytes, and the start says which") {
+    using jet2::gxm::SlotFill;
+    std::vector<Call> seen[2];
+    for (const SlotFill fill : {SlotFill::kRender, SlotFill::kDevice}) {
+        const bool render = fill == SlotFill::kRender;
+        Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), fill);
+        REQUIRE(h.device);
+        const std::string start = render ? "gxm: ring 1024 KB; the render thread fills the frame slots "
+                                           "(JET2_GXM_SLOT_FILL=render)"
+                                         : "gxm: ring 1024 KB; the device thread fills the frame slots "
+                                           "(JET2_GXM_SLOT_FILL=device)";
+        CHECK(std::find(log_lines().begin(), log_lines().end(), start) != log_lines().end());
+        Scene s(h);
+        h.device->Submit(s.draw);
+        s.constants_v[40] ^= 1;
+        s.draw.vertexConstantsGeneration = 2;
+        h.device->Submit(s.draw);
+        const jet2::gxm::Stats stats = h.device->stats();
+        CHECK((stats.fill_slot_records != 0) == render);
+        CHECK((stats.fill_constant_records != 0) == render);
+        h.drain();
+        seen[render ? 0 : 1] = h.render.named("draw");
+    }
+    REQUIRE(seen[0].size() == 2);
+    REQUIRE(seen[1].size() == 2);
+    for (int i = 0; i < 2; i++) {
+        CAPTURE(i);
+        CHECK(seen[0][i].vertex_constants == seen[1][i].vertex_constants);
+        CHECK(seen[0][i].pixel_constants == seen[1][i].pixel_constants);
+        CHECK(seen[0][i].vertices == seen[1][i].vertices);
+        CHECK(seen[0][i].indices == seen[1][i].indices);
+    }
 }

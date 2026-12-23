@@ -1,6 +1,7 @@
 #include "gpu_gxm.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +45,24 @@ public:
     bool append(const void*, size_t) override { return false; }
 };
 
+constexpr uint32_t kLeastRingKb = 256, kMostRingKb = 4096;
+
+bool given(const char* text) { return text != nullptr && *text != 0; }
+
+void report(const GxmOptions& options, const std::string& line) {
+    if (options.log) options.log(line.c_str());
+}
+
+// A power of two of kilobytes from kLeastRingKb to kMostRingKb; 0 for anything else.
+uint32_t ring_kb_of(const char* text) {
+    char* end = nullptr;
+    const unsigned long kb = std::strtoul(text, &end, 10);
+    // strtoul also takes a sign and leading spaces: a count of KB starts with a digit
+    if (!std::isdigit(static_cast<unsigned char>(text[0])) || *end != 0) return 0;
+    if (kb < kLeastRingKb || kb > kMostRingKb || (kb & (kb - 1)) != 0) return 0;
+    return static_cast<uint32_t>(kb);
+}
+
 uint64_t now_ns() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now().time_since_epoch())
@@ -53,6 +72,27 @@ uint64_t now_ns() {
 GxmDevice* g_live_device = nullptr;  // for jet2_gxm_log_stats
 
 }  // namespace
+
+void read_renderer_options(const char* slot_fill, const char* ring_kb, GxmOptions& options) {
+    if (given(slot_fill)) {
+        if (std::strcmp(slot_fill, "device") == 0) options.slot_fill = SlotFill::kDevice;
+        else if (std::strcmp(slot_fill, "render") == 0) options.slot_fill = SlotFill::kRender;
+        else {
+            options.slot_fill = SlotFill::kRender;
+            report(options, std::string("gxm: JET2_GXM_SLOT_FILL ") + slot_fill +
+                                " is not render or device: render is used");
+        }
+    }
+    if (given(ring_kb)) {
+        const uint32_t kb = ring_kb_of(ring_kb);
+        const GxmOptions defaults;
+        options.ring_bytes = kb ? kb * 1024 : defaults.ring_bytes;
+        if (!kb)
+            report(options, std::string("gxm: JET2_GXM_RING_KB ") + ring_kb + " is not a power of two from " +
+                                std::to_string(kLeastRingKb) + " to " + std::to_string(kMostRingKb) + ": " +
+                                std::to_string(defaults.ring_bytes / 1024) + " is used");
+    }
+}
 
 void* HeapStaging::allocate(uint32_t bytes) { return std::malloc(bytes); }
 void HeapStaging::release(void* block) { std::free(block); }
@@ -193,6 +233,10 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     }
     i.ring_memory.resize(i.options.ring_bytes / 4);
     i.ring = std::make_unique<Ring>(i.ring_memory.data(), i.options.ring_bytes, *i.consumer_wake, *i.producer_wake);
+    const bool render_fills = i.options.slot_fill == SlotFill::kRender;
+    log("gxm: ring " + std::to_string(i.options.ring_bytes / 1024) + " KB; the " +
+        (render_fills ? "render" : "device") + " thread fills the frame slots (JET2_GXM_SLOT_FILL=" +
+        (render_fills ? "render)" : "device)"));
 
     // The frame slots: written once a frame by the CPU, so uncached main memory the GPU only reads (memory.h).
     std::string error;
@@ -215,7 +259,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
         log(jet2gxm::budget_line({spec.name, spec.primary_kind, spec.primary_bytes, ""}));
     i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
-    i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
+    i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress, i.options.slot_fill);
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
@@ -700,6 +744,10 @@ Stats GxmDevice::stats() const {
     stats.pixel_constant_blocks = recorder.pixel_constant_blocks;
     stats.stream_bytes = recorder.stream_bytes;
     stats.stream_blocks = recorder.stream_blocks;
+    stats.fill_slot_records = recorder.fill_slot_records;
+    stats.fill_slot_bytes = recorder.fill_slot_bytes;
+    stats.fill_constant_records = recorder.fill_constant_records;
+    stats.fill_constant_rows = recorder.fill_constant_rows;
     stats.slot_overflows = recorder.slot_overflows;
     stats.gpu_waits = recorder.gpu_waits;
     stats.gpu_wait_ns = recorder.gpu_wait_ns;

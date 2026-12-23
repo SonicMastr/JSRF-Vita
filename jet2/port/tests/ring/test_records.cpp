@@ -1124,3 +1124,34 @@ TEST_CASE("records: a shot frame's second drawing reads the blocks the first fil
     path.play();
     CHECK(d.at(5).vertex_constants == sample.constants_v);
 }
+
+TEST_CASE("records: what the render thread is left to fill is counted, the constants in rows") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    info.pixel_generation = 1;
+    path.recorder.submit(sample.draw, info);
+    jet2::gxm::RecorderStats stats = path.recorder.stats();
+    CHECK(stats.fill_slot_records == 3);  // pixel constants, vertices and indices
+    CHECK(stats.fill_slot_bytes == 528 + 128 + 12);
+    CHECK(stats.fill_constant_records == 1);
+    CHECK(stats.fill_constant_rows == 21);  // 336 bytes
+    sample.constants_v[16] ^= 1;
+    info.vertex_generation = 2;
+    path.recorder.submit(sample.draw, info);
+    stats = path.recorder.stats();
+    CHECK(stats.fill_slot_records == 5);
+    CHECK(stats.fill_constant_records == 2);
+    CHECK(stats.fill_constant_rows == 22);
+    CHECK(stats.slot_bytes == path.recorder.stats().vertex_constant_bytes + stats.pixel_constant_bytes +
+                                  stats.stream_bytes);
+    // with the device thread filling there are none
+    Path device(1u << 16, 1u << 20, jet2::gxm::SlotFill::kDevice);
+    SampleDraw again;
+    device.recorder.submit(again.draw);
+    CHECK(device.recorder.stats().fill_slot_records == 0);
+    CHECK(device.recorder.stats().fill_slot_bytes == 0);
+    CHECK(device.recorder.stats().fill_constant_records == 0);
+    CHECK(device.recorder.stats().fill_constant_rows == 0);
+}

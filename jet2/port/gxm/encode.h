@@ -32,6 +32,10 @@ struct RecorderStats {
     uint64_t vertex_constant_bytes = 0, vertex_constant_blocks = 0;
     uint64_t pixel_constant_bytes = 0, pixel_constant_blocks = 0;
     uint64_t stream_bytes = 0, stream_blocks = 0;  // the vertices and indices of draws that bring them
+    // What of it the render thread is left to write: the FillSlot records and their bytes, and the FillConstants records
+    // and the rows they carry (a block's rows that changed)
+    uint64_t fill_slot_records = 0, fill_slot_bytes = 0;
+    uint64_t fill_constant_records = 0, fill_constant_rows = 0;
     uint64_t slot_overflows = 0;  // extra slots taken by frames that filled theirs
     uint64_t gpu_waits = 0;       // times the game thread waited for the GPU to leave a slot
     uint64_t gpu_wait_ns = 0;

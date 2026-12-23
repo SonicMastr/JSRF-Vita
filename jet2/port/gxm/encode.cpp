@@ -86,6 +86,8 @@ uint8_t* Recorder::begin_fill(uint8_t* to, uint32_t bytes, uint32_t zeros) {
     r->to.set(to);
     r->bytes = bytes;
     r->zeros = zeros;
+    stats_.fill_slot_records++;
+    stats_.fill_slot_bytes += bytes;
     return reinterpret_cast<uint8_t*>(r + 1);
 }
 
@@ -114,6 +116,8 @@ void Recorder::write_vertex_constants(uint8_t* to, const void* constants, uint32
     r->zeros = static_cast<uint16_t>(zeros);
     if (diff.bytes) std::memcpy(r + 1, runs_.data(), diff.bytes);
     ring_.commit();
+    stats_.fill_constant_records++;
+    stats_.fill_constant_rows += diff.rows;
 }
 
 void Recorder::write_indices(uint8_t* to, const gpu::Draw& d, uint32_t index_count, bool strip, bool index32,
