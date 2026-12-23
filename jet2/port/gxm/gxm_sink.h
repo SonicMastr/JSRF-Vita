@@ -204,6 +204,8 @@ private:
     // of that drawing: its draws, and those that took another program than the first drawing's
     uint32_t reference_draws_ = 0, reference_draws_changed_ = 0;
     DrawCensus census_;
+    // The kept geometries with triangle cells, and their cells' bytes, by their create and release records (census).
+    uint32_t cells_held_ = 0, cells_held_bytes_ = 0;
     bool census_frame_ = false;
     uint64_t census_at_us_ = 0;
     uint64_t times_logged_us_ = 0;

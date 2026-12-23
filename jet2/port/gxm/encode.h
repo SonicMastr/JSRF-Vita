@@ -52,6 +52,7 @@ struct DrawInfo {
     bool without_blur = false;                  // DrawRecord::without_blur
     bool without_scale = false;                 // DrawRecord::without_scale
     bool blend_off = false;                     // DrawRecord::blend_off
+    bool blend_off_by_region = false;           // DrawRecord::blend_off_by_region
     uint8_t alpha = 0;                          // DrawRecord::alpha
     gpu::Texture* textures[4] = {};             // instead of the draw's (white stand-ins)
     const gpu::Sampler* samplers[4] = {};       // for each texture that is set; valid during submit

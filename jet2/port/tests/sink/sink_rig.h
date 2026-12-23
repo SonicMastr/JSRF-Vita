@@ -328,6 +328,7 @@ struct Rig {
         info.without_blur = without_blur;
         info.without_scale = without_scale;
         info.blend_off = blend_off;
+        info.blend_off_by_region = blend_off_by_region;
         info.alpha = alpha;
         info.vertex_generation = info.pixel_generation = generation;
         CHECK(recorder.submit(d, info));
@@ -402,6 +403,7 @@ struct Rig {
 
     gpu::Shader vertex_shader, pixel_shader, cut_shader;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision of the next submit
+    bool blend_off_by_region = false;   // and whether only the region it reads turned its blending off
     uint32_t generation = 0;   // of the constants (encode.h DrawInfo); 0: unknown, so each draw brings new blocks
     float vertex_constants[16] = {1, 2, 3, 4};
     float pixel_constants[12] = {5, 6, 7, 8};

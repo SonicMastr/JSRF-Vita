@@ -421,6 +421,50 @@ TEST_CASE("the census counts the draws whose vertex program was trimmed, and the
     CHECK(census.find("; vertex outputs trimmed 1 draws, 3 vertices") != std::string::npos);
 }
 
+TEST_CASE("the census says how many draws only the region they read drew without blending") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+    rig.end_frame(main.colour, 640, 480);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.blendEnable = 1;
+    rig.blend_off_by_region = true;
+    rig.submit(d, false, true);
+    rig.blend_off_by_region = false;
+    rig.submit(d, false, true);
+    rig.end_frame(main.colour, 640, 480);
+    std::string census;
+    for (const std::string& line : rig.sink_lines)
+        if (line.rfind("gxm census of frame", 0) == 0) census = line;
+    CHECK(census.find("; blending turned off 2/6 indices (1 by region);") != std::string::npos);
+}
+
+TEST_CASE("the census says how many kept geometries hold triangle cells, and their bytes") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    gpu::Geometry held, bare;
+    held.triangle_cells.assign(2, jet2::gxm::TriangleCells{});
+    float vertices[32] = {};
+    const uint32_t indices[3] = {0, 1, 2};
+    rig.create_geometry(held, vertices, 4, indices, 3);
+    rig.create_geometry(bare, vertices, 4, indices, 3);
+    // the alpha test line of the census of a frame with one draw
+    const auto counted = [&] {
+        fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+        rig.end_frame(main.colour, 640, 480);
+        rig.sink_lines.clear();
+        rig.submit(rig.draw(&main.colour, &main.depth));
+        rig.end_frame(main.colour, 640, 480);
+        for (const std::string& line : rig.sink_lines)
+            if (line.rfind("gxm census alpha test", 0) == 0) return line;
+        return std::string();
+    };
+    CHECK(counted().find("; triangle cells held by 1 geometries, 68 bytes") != std::string::npos);
+    rig.recorder.release_geometry(&held);
+    rig.play();
+    CHECK(counted().find("; triangle cells held by 0 geometries, 0 bytes") != std::string::npos);
+}
+
 TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {
     Rig rig;
     MainTargets main(rig);
@@ -630,6 +674,12 @@ TEST_CASE("a program that can discard keeps running; without its alpha test it n
     rig.submit(d);
     CHECK(fake_gxm::lines("fprog") == Lines{"fprog f106:m15"});
     CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+    // the same for a test removed by the draw's triangles (region.h); the program without it is bound already
+    fake_gxm::clear_log();
+    rig.alpha = static_cast<uint8_t>(AlphaDecision::kRemovedTriangles);
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fprog").empty());
+    CHECK(fake_gxm::lines("fragment_enable").empty());
 }
 
 TEST_CASE("the measurement switch leaves out the draws of one pass type and counts them") {

@@ -58,6 +58,7 @@ enum class AlphaDecision : uint8_t {
     kRemovedOpaque,    // the alpha cannot be 0: the program without the test
     kRemovedBlend,     // blended so that a fragment with alpha 0 changes nothing
     kRemovedRegion,    // the alpha cannot be 0 where the draw's coordinates are (region.h)
+    kRemovedTriangles, // the alpha cannot be 0 where the coordinates of the draw's triangles are (region.h)
     kKeptSwitch,       // JET2_GXM_DISCARD=keep
     kKeptOtherDiscard, // alpha kill, clip planes, or another comparison
     kKeptNoVariant,    // the bank has no program without the test
@@ -70,7 +71,8 @@ enum class AlphaDecision : uint8_t {
     kCount
 };
 inline bool removes_test(AlphaDecision d) {
-    return d == AlphaDecision::kRemovedOpaque || d == AlphaDecision::kRemovedBlend || d == AlphaDecision::kRemovedRegion;
+    return d == AlphaDecision::kRemovedOpaque || d == AlphaDecision::kRemovedBlend ||
+           d == AlphaDecision::kRemovedRegion || d == AlphaDecision::kRemovedTriangles;
 }
 
 // JET2_GXM_DISCARD=keep-blended and drop-blended: two measurements of what the alpha test's discard costs in a blended

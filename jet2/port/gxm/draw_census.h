@@ -33,6 +33,7 @@ struct CensusDraw {
     DiscardFacts discard;
     bool noblur = false, blended = false, depth_write = false;
     bool blend_off = false;         // blended by the game, drawn without
+    bool blend_off_by_region = false;   // of those, proven only by the region the draw reads (region.h)
     bool cull_none = false;         // both faces go to the tiler
     bool fragment_off = false;      // drawn without its fragment program (state.h set_fragment_off)
     bool vertex_trimmed = false;    // its vertex program writes only what the pixel program reads (programs.h)
@@ -60,6 +61,11 @@ struct CensusDraw {
 class DrawCensus {
 public:
     void add(const CensusDraw& draw);
+    // How many kept geometries hold triangle cells (region.h) now, and the bytes of all their cells, for the report.
+    void set_cells_held(uint32_t geometries, uint32_t bytes) {
+        cells_geometries_ = geometries;
+        cells_bytes_ = bytes;
+    }
     // Writes the lines and starts again.
     void report(void (*log)(void* context, const char* line), void* context, uint32_t frame);
 
@@ -94,7 +100,7 @@ private:
     };
     struct Cutout {
         CensusDraw facts;
-        uint32_t draws = 0, indices = 0, region = 0;
+        uint32_t draws = 0, indices = 0, region = 0, triangles = 0;
         uint32_t kept_draws = 0, kept_indices = 0;   // of those, the ones drawn with their alpha test
         std::vector<Pair> pairs;                     // those by (vertex program, pixel program)
     };
@@ -122,11 +128,12 @@ private:
     uint32_t blended_depth_ = 0, blended_factors_ = 0;   // blended draws kept by rule 1 that rule 2 did not cover
     // of the draws with an alpha test: keeping a > 0, a > r, another comparison; then alpha kill and clip planes
     uint32_t greater_zero_ = 0, greater_ = 0, other_test_ = 0, kills_ = 0, clips_ = 0;
-    uint32_t blend_off_ = 0, blend_off_indices_ = 0;
+    uint32_t blend_off_ = 0, blend_off_indices_ = 0, blend_off_by_region_ = 0;
     uint32_t cull_none_ = 0, cull_none_indices_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
     uint32_t fragment_off_ = 0;    // drawn without a fragment program
     uint32_t trimmed_ = 0, trimmed_vertices_ = 0;   // drawn with a trimmed vertex program
+    uint32_t cells_geometries_ = 0, cells_bytes_ = 0;   // set_cells_held
 };
 
 }  // namespace jet2::gxm

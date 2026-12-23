@@ -41,6 +41,7 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (draw.blend_off) {
         ++blend_off_;
         blend_off_indices_ += draw.indices;
+        blend_off_by_region_ += draw.blend_off_by_region;
     }
     const int pass = static_cast<int>(pass_type(draw.blended, discards));
     ++passes_[pass];
@@ -64,14 +65,18 @@ void DrawCensus::add(const CensusDraw& draw) {
         ++trimmed_;
         trimmed_vertices_ += draw.vertices;
     }
-    if ((draw.decision == AlphaDecision::kKeptTexture || draw.decision == AlphaDecision::kKeptRegion ||
-         draw.decision == AlphaDecision::kRemovedRegion) && draw.texture != nullptr) {
+    const bool proven_region = draw.decision == AlphaDecision::kRemovedRegion;
+    const bool proven_triangles = draw.decision == AlphaDecision::kRemovedTriangles;
+    const bool kept_for_texture =
+        draw.decision == AlphaDecision::kKeptTexture || draw.decision == AlphaDecision::kKeptRegion;
+    if ((kept_for_texture || proven_region || proven_triangles) && draw.texture != nullptr) {
         Cutout& cutout = cutouts_[draw.texture];
         cutout.facts = draw;
         ++cutout.draws;
-        cutout.region += draw.decision == AlphaDecision::kRemovedRegion;
+        cutout.region += proven_region;
+        cutout.triangles += proven_triangles;
         cutout.indices += draw.indices;
-        if (draw.decision != AlphaDecision::kRemovedRegion) add_pair(cutout, draw);
+        if (kept_for_texture) add_pair(cutout, draw);
     }
     auto shaded = std::find_if(shaded_.begin(), shaded_.end(), [&](const Shaded& pair) {
         return pair.vertex == draw.vertex_program && pair.pixel == draw.program;
@@ -156,9 +161,9 @@ void DrawCensus::report_top(void (*log)(void* context, const char* line), void* 
 
 namespace {
 // What was decided about a draw's alpha test, in AlphaDecision's order.
-const char* const kDecisionNames[] = {"no test", "removed proven", "removed blend", "removed region", "kept by switch",
-                                      "kept other discard", "kept no variant", "kept formula",
-                                      "kept texture alpha", "kept region", "kept vertex alpha",
+const char* const kDecisionNames[] = {"no test", "removed proven", "removed blend", "removed region",
+                                      "removed triangles", "kept by switch", "kept other discard", "kept no variant",
+                                      "kept formula", "kept texture alpha", "kept region", "kept vertex alpha",
                                       "kept unkept vertex alpha", "kept factor"};
 static_assert(sizeof kDecisionNames / sizeof *kDecisionNames == static_cast<size_t>(AlphaDecision::kCount), "");
 }  // namespace
@@ -209,9 +214,10 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
         char line[640];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
-                      "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u (%u from a discard); alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
+                      "discard %u; blending turned off %u/%u indices (%u by region); no culling %u/%u indices; pass type changes %u (%u from a discard); alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
                       "opaque discard writing depth %u; fragment program off %u; vertex outputs trimmed %u draws, %u vertices",
-                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, from_discard_, greater_zero_,
+                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_,
+                      blend_off_by_region_, cull_none_, cull_none_indices_, switches_, from_discard_, greater_zero_,
                       greater_, other_test_, kills_, clips_, discard_depth_, fragment_off_, trimmed_,
                       trimmed_vertices_);
         log(context, line);
@@ -224,10 +230,12 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
             const CensusDraw& t = cutout.facts;
             std::snprintf(line, sizeof line,
                           "gxm census texture %p: format %u %ux%u levels %u; alpha 0 texels level 0 %u/%u (%.2f%%), "
-                          "other levels %u/%u; unit %u wrap %u/%u; %u draws %u indices, %u proven by region",
+                          "other levels %u/%u; unit %u wrap %u/%u; %u draws %u indices, %u proven by region, "
+                          "%u by triangles",
                           texture, t.format, t.width, t.height, t.levels, t.zero_first, t.texels_first,
                           t.texels_first != 0 ? 100.0 * t.zero_first / t.texels_first : 0.0, t.zero_rest, t.texels_rest,
-                          t.unit, t.address_u, t.address_v, cutout.draws, cutout.indices, cutout.region);
+                          t.unit, t.address_u, t.address_v, cutout.draws, cutout.indices, cutout.region,
+                          cutout.triangles);
             log(context, line);
         }
         const char* const* names = kDecisionNames;
@@ -238,8 +246,10 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                                   decision_indices_[i]);
         }
         if (used < static_cast<int>(sizeof line))
-            std::snprintf(line + used, sizeof line - used, " blended and kept: depth write %u, blend factors %u",
-                          blended_depth_, blended_factors_);
+            std::snprintf(line + used, sizeof line - used,
+                          " blended and kept: depth write %u, blend factors %u; triangle cells held by %u geometries, "
+                          "%u bytes",
+                          blended_depth_, blended_factors_, cells_geometries_, cells_bytes_);
         log(context, line);
         if (blended_depth_ + blended_factors_ != 0) {
             used = std::snprintf(line, sizeof line, "gxm census blended draws that keep the test (draws/indices):");

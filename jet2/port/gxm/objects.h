@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "alpha.h"
 #include "draw_census.h"
@@ -33,7 +34,7 @@ struct Texture {
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
     // for the census: texels of alpha 0 and all texels, of the first level and of the others
     uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
-    // of a single-level 2D texture with texels of alpha 0 (region.h); null for any other
+    // of a 2D texture with alpha below 255 somewhere and every level given (region.h); null for any other
     std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
 };
 
@@ -60,6 +61,7 @@ struct Geometry {
     void* render = nullptr;                 // the render thread's
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
+    std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)
 };
 

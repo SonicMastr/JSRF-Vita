@@ -1,5 +1,6 @@
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alpha.h"
@@ -214,7 +215,8 @@ TEST_CASE("region: a remembered answer is reused only while nothing it depends o
     const CoordinateBox near_hole = texels(36, 4, 39, 7);
     RegionMemo memo;
     const auto ask = [&](uint32_t slot, float scale, bool wrap) {
-        return remembered_min_alpha(memo, grid, 64, 64, near_hole, slot, scale, scale, wrap, wrap);
+        return remembered_min_alpha(memo, grid, 64, 64, near_hole, slot, scale, scale, wrap, wrap, {}, CellOrder::kNone)
+            .box;
     };
     CHECK(ask(1, 1.0f, false) == 0);
     grid.smallest[2][10] = 255;          // the same serial: the grid is not looked at again
@@ -234,4 +236,306 @@ TEST_CASE("region: a remembered answer is reused only while nothing it depends o
     CHECK(ask(2, 1.0f, true) == 0);
     grid.smallest[2][10] = 255;
     CHECK(ask(2, 1.0f, true) == 255);
+}
+
+namespace {
+// A BGRA8 level of `width` x `height` texels, opaque but for the texel (x, y): its grid.
+AlphaGrid grid_holed_at(uint32_t width, uint32_t height, uint32_t x, uint32_t y) {
+    std::vector<uint8_t> data(static_cast<size_t>(width) * height * 4, 255);
+    data[(static_cast<size_t>(y) * width + x) * 4 + 3] = 0;
+    AlphaGrid grid;
+    REQUIRE(build_alpha_grid(grid, gpu::FORMAT_BGRA8, data.data(), width, height, width * 4));
+    return grid;
+}
+// The texture of most tests below: 256x256 with a hole in its middle, the texel (128, 128). Its cell is (8, 8), which
+// is u and v from 0.5 to 0.5625.
+AlphaGrid grid_holed_in_the_middle() { return grid_holed_at(256, 256, 128, 128); }
+
+// Kept geometry of two float4s a vertex, as device.cpp keeps it: a position, then texture coordinates (u, v, 0, 1) in
+// slot 1. The positions are a hundred units apart, as a world's are, so no cells can come of slot 0.
+struct Mesh {
+    std::vector<float> vertices;
+    std::vector<uint32_t> indices;
+    uint32_t count() const { return static_cast<uint32_t>(vertices.size() / 8); }
+    uint32_t vertex(float u, float v) {
+        const float at = 100.0f * static_cast<float>(count());
+        vertices.insert(vertices.end(), {at, -at, 7, 1, u, v, 0, 1});
+        return count() - 1;
+    }
+    Mesh& triangle(float u0, float v0, float u1, float v1, float u2, float v2) {
+        for (const auto& [u, v] : {std::pair{u0, v0}, std::pair{u1, v1}, std::pair{u2, v2}})
+            indices.push_back(vertex(u, v));
+        return *this;
+    }
+    // Of the coordinates (slot 1).
+    CoordinateBox box() const { return coordinate_box(vertices.data() + 4, 8, count()); }
+};
+// Two triangles, one on each side of the middle: their box holds it, they do not.
+Mesh around_the_middle() {
+    Mesh mesh;
+    mesh.triangle(0.1f, 0.1f, 0.2f, 0.1f, 0.1f, 0.2f).triangle(0.8f, 0.8f, 0.9f, 0.8f, 0.8f, 0.9f);
+    return mesh;
+}
+
+std::vector<TriangleCells> cells_of_mesh(const Mesh& mesh) {
+    const CoordinateBox boxes[2] = {coordinate_box(mesh.vertices.data(), 8, mesh.count()), mesh.box()};
+    return triangle_cells(mesh.vertices.data(), 8, 2, mesh.count(), mesh.indices.data(),
+                          static_cast<uint32_t>(mesh.indices.size()), boxes);
+}
+// The two bounds of the mesh's coordinates on a `size` x `size` texture, `wrap` on both axes.
+RegionBounds bounds_of(const Mesh& mesh, const AlphaGrid& grid, uint32_t size, bool wrap,
+                       CellOrder order = CellOrder::kList, float scale = 1) {
+    RegionMemo memo;
+    return remembered_min_alpha(memo, grid, size, size, mesh.box(), 1, scale, scale, wrap, wrap, cells_of_mesh(mesh),
+                                order);
+}
+}  // namespace
+
+TEST_CASE("region: triangles on both sides of a hole do not read it, though their box holds it") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    const Mesh mesh = around_the_middle();
+    for (const bool wrap : {false, true}) {
+        const RegionBounds bounds = bounds_of(mesh, grid, 256, wrap);
+        CHECK(bounds.box == 0);
+        CHECK(bounds.triangles == 255);
+    }
+    // cells are kept for the coordinates only, once for the indices as a list and once as a strip
+    const std::vector<TriangleCells> cells = cells_of_mesh(mesh);
+    REQUIRE(cells.size() == 2);
+    CHECK(cells[0].slot == 1);
+    CHECK(cells[0].order == CellOrder::kList);
+    CHECK(cells[1].slot == 1);
+    CHECK(cells[1].order == CellOrder::kStrip);
+    CHECK(cells.size() * sizeof(TriangleCells) <= 200);   // bytes a geometry, in the usual case
+}
+
+TEST_CASE("region: a triangle within the margin of a hole's cell reads it") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    const float texel = 1.0f / 256;
+    // A triangle that stops short of the hole's cell (u from 0.5) by `gap` texels, with one beyond it so that the box
+    // holds the cell either way
+    const auto left_of = [&](float gap) {
+        Mesh mesh;
+        mesh.triangle(0.1f, 0.52f, 0.5f - gap * texel, 0.52f, 0.1f, 0.55f)
+            .triangle(0.8f, 0.52f, 0.9f, 0.52f, 0.8f, 0.55f);
+        return bounds_of(mesh, grid, 256, false);
+    };
+    CHECK(left_of(2).box == 0);
+    CHECK(left_of(2).triangles == 0);       // two texels short: within the margin of 2.5
+    CHECK(left_of(3).triangles == 255);     // three: past it
+    // the same on the other side, where the cell ends at 0.5625, and above it in v
+    const auto right_of = [&](float gap) {
+        Mesh mesh;
+        mesh.triangle(0.5625f + gap * texel, 0.52f, 0.7f, 0.52f, 0.5625f + gap * texel, 0.55f)
+            .triangle(0.1f, 0.52f, 0.2f, 0.52f, 0.1f, 0.55f);
+        return bounds_of(mesh, grid, 256, false);
+    };
+    CHECK(right_of(2).triangles == 0);
+    CHECK(right_of(3).triangles == 255);
+    const auto above = [&](float gap) {
+        Mesh mesh;
+        mesh.triangle(0.52f, 0.1f, 0.55f, 0.1f, 0.52f, 0.5f - gap * texel)
+            .triangle(0.52f, 0.8f, 0.55f, 0.8f, 0.52f, 0.9f);
+        return bounds_of(mesh, grid, 256, false);
+    };
+    CHECK(above(2).triangles == 0);
+    CHECK(above(3).triangles == 255);
+}
+
+TEST_CASE("region: a triangle that spans a period reads every cell of that axis") {
+    // a hole in the middle column, near the top: (128, 40) is cell column 8, row 2
+    const AlphaGrid grid = grid_holed_at(256, 256, 128, 40);
+    // a triangle of rows 1 to 3 from u = 0.6 to `u1`, and one of rows 7 to 9 that puts the box over column 8
+    const auto reaching = [&](float u1) {
+        Mesh mesh;
+        mesh.triangle(0.6f, 0.1f, u1, 0.1f, 0.6f, 0.2f).triangle(0.5f, 0.5f, 0.55f, 0.5f, 0.5f, 0.6f);
+        return bounds_of(mesh, grid, 256, true);
+    };
+    CHECK(reaching(1.45f).box == 0);
+    CHECK(reaching(1.45f).triangles == 255);   // 15 of the 16 columns, not the hole's
+    CHECK(reaching(1.55f).triangles == 0);     // a whole period: every column
+}
+
+TEST_CASE("region: coordinates past 1 repeat on a wrapped axis and send a clamped one back to the box") {
+    // column 0: a clamped coordinate below 0 reads it, a repeated one reads the column of its fraction
+    const AlphaGrid left = grid_holed_at(256, 256, 4, 128);
+    Mesh below;
+    below.triangle(-0.6f, 0.5f, -0.5f, 0.5f, -0.6f, 0.55f).triangle(0.8f, 0.5f, 0.9f, 0.5f, 0.8f, 0.55f);
+    CHECK(bounds_of(below, left, 256, true).box == 0);
+    CHECK(bounds_of(below, left, 256, true).triangles == 255);
+    CHECK(bounds_of(below, left, 256, false).box == 0);
+    CHECK(bounds_of(below, left, 256, false).triangles == 0);
+    // column 15, past 1: the same
+    const AlphaGrid right = grid_holed_at(256, 256, 250, 128);
+    Mesh above;
+    above.triangle(0.1f, 0.5f, 0.2f, 0.5f, 0.1f, 0.55f).triangle(1.5f, 0.5f, 1.6f, 0.5f, 1.5f, 0.55f);
+    CHECK(bounds_of(above, right, 256, true).triangles == 255);
+    CHECK(bounds_of(above, right, 256, false).triangles == 0);
+    // rows, with coordinates below 0 in v
+    const AlphaGrid top = grid_holed_at(256, 256, 128, 4);
+    Mesh over;
+    over.triangle(0.5f, -0.6f, 0.5f, -0.5f, 0.55f, -0.6f).triangle(0.5f, 0.8f, 0.5f, 0.9f, 0.55f, 0.8f);
+    CHECK(bounds_of(over, top, 256, true).triangles == 255);
+    CHECK(bounds_of(over, top, 256, false).triangles == 0);
+    // coordinates within [0, 1], ends included, keep the cells on a clamped axis
+    Mesh whole;
+    whole.triangle(0.0f, 0.5f, 0.1f, 0.5f, 0.0f, 0.55f).triangle(0.9f, 0.5f, 1.0f, 0.5f, 0.9f, 0.55f);
+    const AlphaGrid middle = grid_holed_in_the_middle();
+    CHECK(bounds_of(whole, middle, 256, false).box == 0);
+    CHECK(bounds_of(whole, middle, 256, false).triangles == 255);
+}
+
+TEST_CASE("region: the triangles' cells are not for a texture smaller than their margin") {
+    const Mesh mesh = around_the_middle();
+    RegionMemo memo;
+    const auto ask = [&](uint32_t width, uint32_t height) {
+        const AlphaGrid grid = grid_holed_at(width, height, width / 2, height / 2);
+        memo = {};
+        return remembered_min_alpha(memo, grid, width, height, mesh.box(), 1, 1, 1, false, false, cells_of_mesh(mesh),
+                                    CellOrder::kList);
+    };
+    CHECK(ask(128, 256).triangles == 0);
+    CHECK(ask(256, 128).triangles == 0);
+    CHECK(ask(256, 256).triangles == 255);
+    CHECK(ask(512, 512).triangles == 255);
+    CHECK(ask(512, 256).triangles == 255);
+}
+
+TEST_CASE("region: the triangles' cells are of the coordinates as they are: a scale leaves the box proof") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    const Mesh mesh = around_the_middle();
+    CHECK(bounds_of(mesh, grid, 256, false).triangles == 255);
+    const RegionBounds larger = bounds_of(mesh, grid, 256, false, CellOrder::kList, 1.001f);
+    CHECK(larger.box == 0);
+    CHECK(larger.triangles == 0);
+    // half the size misses the hole even by its box
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kList, 0.5f).box == 255);
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kList, 0.5f).triangles == 255);
+    // a scale on one axis alone
+    for (const auto& [u, v] : {std::pair{1.001f, 1.0f}, std::pair{1.0f, 1.001f}}) {
+        RegionMemo memo;
+        CHECK(remembered_min_alpha(memo, grid, 256, 256, mesh.box(), 1, u, v, false, false, cells_of_mesh(mesh),
+                                   CellOrder::kList)
+                  .triangles == 0);
+    }
+}
+
+TEST_CASE("region: a slot with a coordinate that is no number, or far from the texture, has no cells") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    Mesh nan = around_the_middle();
+    nan.vertices[8 * 2 + 4] = NAN;
+    CHECK(cells_of_mesh(nan).empty());
+    CHECK(bounds_of(nan, grid, 256, false).box == 0);
+    CHECK(bounds_of(nan, grid, 256, false).triangles == 0);
+    // beyond the coordinates the cells are built for
+    Mesh far = around_the_middle();
+    far.vertex(5000.0f, 0.15f);
+    CHECK(far.box().known);
+    CHECK(cells_of_mesh(far).empty());
+    // an index that names no vertex
+    Mesh broken = around_the_middle();
+    broken.indices[4] = 6;
+    CHECK(cells_of_mesh(broken).empty());
+}
+
+TEST_CASE("region: a strip's triangles are every three indices in a row") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    const Mesh mesh = around_the_middle();   // as a strip it has a triangle from (0.2, 0.1) to (0.8, 0.8)
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kList).triangles == 255);
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kStrip).triangles == 0);
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kNone).triangles == 0);   // lines, points: the box
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kNone).box == 0);
+}
+
+TEST_CASE("region: a triangle that names a vertex twice draws nothing and reads nothing") {
+    const AlphaGrid grid = grid_holed_in_the_middle();
+    Mesh mesh = around_the_middle();
+    mesh.indices = {0, 1, 2, 2, 3, 3, 4, 5};   // one strip: the two triangles joined by triangles of no area
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kStrip).box == 0);
+    CHECK(bounds_of(mesh, grid, 256, false, CellOrder::kStrip).triangles == 255);
+}
+
+TEST_CASE("region: cells that say no more than the box are not kept") {
+    Mesh one;
+    one.triangle(0.1f, 0.1f, 0.9f, 0.1f, 0.1f, 0.9f);
+    CHECK(cells_of_mesh(one).empty());
+    // a grid of quads over the whole texture: its triangles read what its box reads
+    Mesh sheet;
+    for (uint32_t y = 0; y < 4; ++y)
+        for (uint32_t x = 0; x < 4; ++x) {
+            const float u = x / 4.0f, v = y / 4.0f, w = 0.25f;
+            sheet.triangle(u, v, u + w, v, u, v + w).triangle(u + w, v, u + w, v + w, u, v + w);
+        }
+    CHECK(cells_of_mesh(sheet).empty());
+    Mesh no_triangles;
+    no_triangles.vertex(0.1f, 0.1f);
+    CHECK(cells_of_mesh(no_triangles).empty());
+}
+
+TEST_CASE("region: of a vertex's float4s only those whose cells say more than their box are kept") {
+    // as a stage's geometry: a world position, one normal, one colour, and coordinates that miss the middle
+    const float uv[6][2] = {{0.1f, 0.1f}, {0.2f, 0.1f}, {0.1f, 0.2f}, {0.8f, 0.8f}, {0.9f, 0.8f}, {0.8f, 0.9f}};
+    std::vector<float> vertices;
+    for (int i = 0; i < 6; ++i) {
+        const float x = 100.0f * static_cast<float>(i);
+        vertices.insert(vertices.end(), {x, -x, 250, 1, 0, 0, 1, 1, 1, 0.5f, 0.25f, 1, uv[i][0], uv[i][1], 0, 1});
+    }
+    CoordinateBox boxes[4];
+    for (uint32_t slot = 0; slot < 4; ++slot) boxes[slot] = coordinate_box(vertices.data() + 4 * slot, 16, 6);
+    const uint32_t indices[] = {0, 1, 2, 3, 4, 5};
+    const std::vector<TriangleCells> cells = triangle_cells(vertices.data(), 16, 4, 6, indices, 6, boxes);
+    REQUIRE(cells.size() == 2);
+    CHECK(cells[0].slot == 3);
+    CHECK(cells[1].slot == 3);
+    CHECK(cells.size() * sizeof(TriangleCells) <= 200);
+}
+
+// The cells are built for a slot that looks like a coordinate of two floats (the fetch makes its z 0 and its w 1) near
+// the texture, and for no other: a filter for cost, since the walk over the triangles is paid once a geometry.
+TEST_CASE("region: only a slot that looks like a coordinate of two floats has cells") {
+    // the coordinates' slot (slot 1) of a mesh that misses the hole, with one of its four components changed
+    const auto with = [](int component, float value) {
+        Mesh mesh = around_the_middle();
+        for (uint32_t i = 0; i < mesh.count(); ++i) mesh.vertices[8 * i + 4 + component] = value;
+        return mesh;
+    };
+    CHECK(cells_of_mesh(with(2, 1.0f)).empty());   // as a normal: z is not 0
+    CHECK(cells_of_mesh(with(3, 0.5f)).empty());   // as a colour: w is not 1
+    Mesh one_vertex = around_the_middle();
+    one_vertex.vertices[8 * 4 + 6] = 0.25f;        // one vertex's z is enough
+    CHECK(cells_of_mesh(one_vertex).empty());
+
+    // far from the texture, though a repeated texture would read the same cells
+    const auto moved = [](float u, float v) {
+        Mesh mesh = around_the_middle();
+        for (uint32_t i = 0; i < mesh.count(); ++i) {
+            mesh.vertices[8 * i + 4] += u;
+            mesh.vertices[8 * i + 5] += v;
+        }
+        return mesh;
+    };
+    CHECK(cells_of_mesh(moved(9, 0)).empty());
+    CHECK(cells_of_mesh(moved(-9, 0)).empty());
+    CHECK(cells_of_mesh(moved(0, 9)).empty());
+    CHECK(cells_of_mesh(moved(0, -9)).empty());
+    // within [-8, 8] they are built
+    CHECK(cells_of_mesh(moved(7, -7)).size() == 2);
+}
+
+TEST_CASE("region: a remembered answer is the order's too") {
+    AlphaGrid grid = grid_holed_in_the_middle();
+    grid.serial = 3;
+    const Mesh mesh = around_the_middle();
+    const std::vector<TriangleCells> cells = cells_of_mesh(mesh);
+    RegionMemo memo;
+    const auto ask = [&](CellOrder order) {
+        return remembered_min_alpha(memo, grid, 256, 256, mesh.box(), 1, 1, 1, false, false, cells, order).triangles;
+    };
+    CHECK(ask(CellOrder::kList) == 255);
+    CHECK(ask(CellOrder::kStrip) == 0);
+    CHECK(ask(CellOrder::kNone) == 0);
+    CHECK(ask(CellOrder::kList) == 255);
+    CHECK(ask(CellOrder::kStrip) == 0);
+    grid.smallest[8][8] = 255;   // remembered: the grid is not looked at again
+    CHECK(ask(CellOrder::kStrip) == 0);
 }

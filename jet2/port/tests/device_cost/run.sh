@@ -4,8 +4,8 @@
 # program, then checks that the patch list matches the Jet2 clone. Run in WSL:
 #   bash jet2/port/tests/device_cost/run.sh
 #
-# JET2 names the user's Jet2 clone (read only). Without it the comparison and the patch check are skipped with a
-# message.
+# JET2 names the user's Jet2 clone (read only). Without it the region proof's cost, the comparison and the patch check
+# are skipped with a message.
 set -eu
 
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -30,6 +30,17 @@ done
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" -I "$doctest" "$tests_dir"/test_*.cpp "${pure[@]}" \
     -o "$out/tests" -pthread
 "$out/tests"
+
+# The cost of the region proof's walk over a geometry's triangles (gxm/region.cpp), in a binary of its own: region.h
+# takes gpu.h from the Jet2 clone (its headers only, as the sink tests do).
+if [ -f "$JET2/host/gpu.h" ]; then
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$port_dir/gxm" -I "$doctest" -isystem "$JET2/host" \
+        -isystem "$JET2/host/posix" "$tests_dir/region_cost.cpp" "$port_dir/gxm/region.cpp" "$port_dir/gxm/alpha.cpp" \
+        -o "$out/region_cost"
+    "$out/region_cost"
+else
+    echo "SKIP: $JET2/host/gpu.h not found; the region proof's cost is not measured"
+fi
 
 if [ -f "$JET2/host/shaders.cpp" ]; then
     # Jet2's own CPU run of a vertex program beside position_program.cpp, on programs made by chance. Its text is
