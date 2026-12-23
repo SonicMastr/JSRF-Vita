@@ -127,6 +127,21 @@ TEST_CASE("a bank answers by hash, stage, variant and mask") {
     CHECK(bank.find(~uint64_t{0}, ShaderStage::kPixel, ShaderVariant::kFull, 0) < 0);
 }
 
+TEST_CASE("a bank holds the variants without the texture scale, and no variant past them") {
+    std::vector<Program> programs = three_programs();
+    programs.push_back(pixel_program(0x5000u, 5, 0x5, 0x22));
+    programs.push_back(pixel_program(0x5000u, 6, 0x5, 0x23));
+    Image image(programs);
+    Bank bank;
+    REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlurNoScale, 0) >= 0);
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlurNoTestNoScale, 0) >= 0);
+    programs.push_back(pixel_program(0x5000u, 7, 0x5, 0x24));
+    Image too_far(programs);
+    Bank refused;
+    CHECK_FALSE(refused.open(too_far.data(), too_far.size()));
+}
+
 TEST_CASE("a damaged bank is refused as a whole") {
     CHECK(opens_after([](uint8_t*) {}));
     CHECK_FALSE(opens_after([](uint8_t* image) { image[0] = 'X'; }));

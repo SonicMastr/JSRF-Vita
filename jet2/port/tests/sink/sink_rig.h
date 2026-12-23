@@ -154,6 +154,13 @@ inline bank_image::Program game_pixel_noblur() {
     program.tag = 102;
     return program;
 }
+// And that one without the texture scale.
+inline bank_image::Program game_pixel_noscale() {
+    bank_image::Program program = game_pixel();
+    program.variant = 5;
+    program.tag = 103;
+    return program;
+}
 
 // A pixel program that discards, and its variant without the alpha test.
 inline bank_image::Program game_pixel_cut() {
@@ -174,7 +181,8 @@ inline bank_image::Program game_pixel_cut_notest() {
 struct Rig {
     // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK).
     explicit Rig(std::vector<bank_image::Program> reference_programs = {})
-        : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur()})), storage(memory), ring_memory(16384),
+        : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur(), game_pixel_noscale()})), storage(memory),
+          ring_memory(16384),
           ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
           recorder(ring, slots.slots, staging, progress) {
         REQUIRE(bank.open(image->data(), image->size()));
@@ -224,7 +232,7 @@ struct Rig {
             bool covered;
             shader.reference = resolve_reference(bank, reference_bank, shader.ref, &covered);
         }
-        for (const int32_t entry : {shader.ref.full, shader.ref.noblur}) {
+        for (const int32_t entry : {shader.ref.full, shader.ref.noblur, shader.ref.noblur_noscale}) {
             if (entry < 0) continue;
             const BankProgram program = bank.at(static_cast<uint32_t>(entry));
             if (program.buffer_bytes > shader.buffer_bytes) shader.buffer_bytes = program.buffer_bytes;
@@ -298,11 +306,12 @@ struct Rig {
         return d;
     }
     // With what the device adds to a draw (gpu_gxm.cpp Submit).
-    void submit(const gpu::Draw& d, bool without_blur = false, bool blend_off = false) {
+    void submit(const gpu::Draw& d, bool without_blur = false, bool blend_off = false, bool without_scale = false) {
         DrawInfo info(d);
         info.vertex_buffer_bytes = d.vertexShader->buffer_bytes;
         info.pixel_buffer_bytes = d.pixelShader->buffer_bytes;
         info.without_blur = without_blur;
+        info.without_scale = without_scale;
         info.blend_off = blend_off;
         info.alpha = alpha;
         info.vertex_generation = info.pixel_generation = generation;

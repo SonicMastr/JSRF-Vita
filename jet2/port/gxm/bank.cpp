@@ -49,7 +49,8 @@ auto key(const Entry& entry) { return key(entry.hash, entry.stage, entry.variant
 bool inside(uint64_t offset, uint64_t bytes, uint64_t size) { return offset <= size && bytes <= size - offset; }
 
 const char* check_entry(const uint8_t* image, const Header& header, const Entry& entry) {
-    if (entry.stage > 1 || entry.variant > 4) return "an entry has an unknown stage or variant";
+    if (entry.stage > 1 || entry.variant > static_cast<uint8_t>(ShaderVariant::kNoBlurNoTestNoScale))
+        return "an entry has an unknown stage or variant";
     if (entry.program_offset % kProgramAlignment != 0) return "a program is not 16-byte aligned";
     if (!inside(entry.program_offset, entry.program_size, header.file_size)) return "a program is outside the file";
     if (entry.program_size < kGxpHeaderBytes) return "a program is smaller than a GXP header";

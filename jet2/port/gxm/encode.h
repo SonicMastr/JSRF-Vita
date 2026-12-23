@@ -50,6 +50,7 @@ struct DrawInfo {
     // past the draw's constants.
     uint32_t vertex_buffer_bytes = 0, pixel_buffer_bytes = 0;
     bool without_blur = false;                  // DrawRecord::without_blur
+    bool without_scale = false;                 // DrawRecord::without_scale
     bool blend_off = false;                     // DrawRecord::blend_off
     uint8_t alpha = 0;                          // DrawRecord::alpha
     gpu::Texture* textures[4] = {};             // instead of the draw's (white stand-ins)

@@ -43,6 +43,7 @@ struct Call {
     std::vector<uint32_t> indices;
     uint32_t stride = 0, index_count = 0, frame = 0;
     bool without_blur = false;
+    bool without_scale = false;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
     // of creations
     gpu::TextureDesc desc;
@@ -170,6 +171,7 @@ public:
         call.stride = d.stride;
         call.index_count = d.index_count;
         call.without_blur = d.without_blur;
+        call.without_scale = d.without_scale;
         call.alpha = d.alpha;
         add(std::move(call));
     }
@@ -289,6 +291,7 @@ inline std::string write_bank(const char* path) {
         program(kVertexSource, 0, 0, 400, 0, 0),
         program(kPixelSource, 1, 0, 528, 1, 0),   // samples unit 0
         program(kPixelSource, 1, 1, 528, 1, 0),   // and without the blur taps
+        program(kPixelSource, 1, 5, 528, 1, 0),   // and without the texture scale
         program(kCubeSource, 1, 0, 0, 2, 2),      // samples unit 1 as a cube, reads no uniform
         program(kPlainSource, 1, 0, 0, 0, 0),
         coordinate_program(),

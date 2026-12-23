@@ -48,6 +48,7 @@ struct SinkDraw {
     uint8_t stencil_ref;
     // DrawSetup::without_blur for the program cache (programs.h).
     bool without_blur;
+    bool without_scale;   // DrawSetup::without_scale
     bool blend_off;   // DrawRecord::blend_off
     uint8_t alpha;   // jet2::gxm::AlphaDecision (alpha.h)
 };

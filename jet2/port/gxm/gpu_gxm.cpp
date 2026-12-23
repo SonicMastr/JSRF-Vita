@@ -522,7 +522,8 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
     // Every program a draw with this shader may take, the frame compare's included, draws with what the device sets up
     // for any of them.
     for (const ShaderRef* ref : {&shader->ref, &shader->reference}) {
-        for (const int32_t entry : {ref->full, ref->noblur, ref->notest, ref->noblur_notest}) {
+        for (const int32_t entry : {ref->full, ref->noblur, ref->notest, ref->noblur_notest, ref->noblur_noscale,
+                                    ref->noblur_notest_noscale}) {
             if (entry < 0) continue;
             const uint32_t number = static_cast<uint32_t>(entry);
             const BankProgram program =
@@ -604,6 +605,8 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     // Decided here, from the game's constants in cached memory (programs.h).
     info.without_blur =
         pixel.ref.noblur >= 0 && blur_is_off(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
+    info.without_scale =
+        info.without_blur && scale_is_one(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
     if (pixel.samplers) fill_sampled_units(pixel, info);
     const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test);
     info.alpha = static_cast<uint8_t>(decision);

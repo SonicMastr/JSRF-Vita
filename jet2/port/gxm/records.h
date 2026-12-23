@@ -104,9 +104,10 @@ struct DrawRecord {
     // Of the slot's indices: SCE_GXM_INDEX_FORMAT_U32, else _U16; also part of the vertex program (its streams'
     // indexSource). For kept geometry the device knows its own.
     uint8_t index32;
-    // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur). The
-    // game thread decides it, from the constants while they are still in cached memory.
-    uint8_t without_blur;
+    // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur), and of
+    // that one the variant without the texture scale (scale_is_one). The game thread decides both, from the constants
+    // while they are still in cached memory. Bit-fields: the record is 132 bytes on the Vita with no spare byte.
+    uint8_t without_blur : 1, without_scale : 1;
     RecordPtr<gpu::Texture> colour, depth;
     RecordPtr<gpu::Shader> vertex_shader, pixel_shader;
     RecordPtr<gpu::Geometry> geometry;  // or null: vertices and indices below

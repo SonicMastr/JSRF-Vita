@@ -69,6 +69,7 @@ const char* skip_name(Skip skip);
 struct FrameStats {
     uint32_t draws = 0, scenes = 0;
     uint32_t blur_draws = 0, noblur_draws = 0;   // of pixel programs that have both variants
+    uint32_t noscale_draws = 0;                  // of those without blur, drawn without the texture scale
     uint32_t indices = 0, copies = 0, reads = 0;
     uint64_t state_us = 0;    // from a draw's records to its sceGxmDraw
     uint64_t draw_us = 0;     // sceGxmDraw

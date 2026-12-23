@@ -386,6 +386,15 @@ TEST_CASE("the frame compare says how many draws of the second drawing had anoth
     CHECK(same.sink_lines.back() == "gxm: frame compare: 0 of 1 draws had another program in the reference bank");
 }
 
+TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {
+    Rig rig;
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    fake_gxm::clear_log();
+    rig.submit(rig.draw(&main.colour, &main.depth), true, false, true);
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f103"});
+}
+
 TEST_CASE("a kept line strip is drawn as the lines of its indices") {
     Rig rig;
     MainTargets main(rig);

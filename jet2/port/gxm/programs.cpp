@@ -75,6 +75,9 @@ ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std
             ref.noblur = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlur, ref.mask);
             ref.notest = bank.find(ref.hash, ref.stage, ShaderVariant::kNoTest, ref.mask);
             ref.noblur_notest = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlurNoTest, ref.mask);
+            ref.noblur_noscale = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlurNoScale, ref.mask);
+            ref.noblur_notest_noscale =
+                bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlurNoTestNoScale, ref.mask);
         }
         return ref;
     }
@@ -120,6 +123,12 @@ ShaderRef resolve_reference(const Bank& bank, const Bank& reference, const Shade
     found.noblur = entry(main.noblur, ShaderVariant::kNoBlur);
     found.notest = entry(main.notest, ShaderVariant::kNoTest);
     found.noblur_notest = entry(main.noblur_notest, ShaderVariant::kNoBlurNoTest);
+    // A reference build has no program without the scale, and its draws then take the one without blur.
+    const auto if_held = [&](int32_t mine, ShaderVariant variant) -> int32_t {
+        return reference.find(main.hash, main.stage, variant, main.mask) < 0 ? -1 : entry(mine, variant);
+    };
+    found.noblur_noscale = if_held(main.noblur_noscale, ShaderVariant::kNoBlurNoScale);
+    found.noblur_notest_noscale = if_held(main.noblur_notest_noscale, ShaderVariant::kNoBlurNoTestNoScale);
     return found;
 }
 
@@ -133,6 +142,22 @@ bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_con
         float step;   // textureScale[stage].z
         std::memcpy(&step, constants + kTextureScaleOffset + 16 * stage + 8, sizeof step);
         if (step != 0.0f) return false;
+    }
+    return true;
+}
+
+bool scale_is_one(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
+    if (pixel.noblur_noscale < 0 || pixel_constants == nullptr ||
+        bytes < kTextureScaleOffset + kTextureStages * 16)
+        return false;
+    const BankProgram program = bank.at(static_cast<uint32_t>(pixel.full));
+    const unsigned sampled = program.samplers & ~program.cubes;
+    const uint8_t* constants = static_cast<const uint8_t*>(pixel_constants);
+    for (unsigned stage = 0; stage < kTextureStages; ++stage) {
+        if (!(sampled >> stage & 1)) continue;
+        float scale[2];   // textureScale[stage].xy
+        std::memcpy(scale, constants + kTextureScaleOffset + 16 * stage, sizeof scale);
+        if (scale[0] != 1.0f || scale[1] != 1.0f) return false;
     }
     return true;
 }
@@ -251,7 +276,11 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     const bool noblur = setup.without_blur && pixel.noblur >= 0;
     int32_t fragment_entry = noblur ? pixel.noblur : pixel.full;
     const int32_t untested = noblur ? pixel.noblur_notest : pixel.notest;
-    if (setup.without_test && untested >= 0) fragment_entry = untested;
+    const bool without_test = setup.without_test && untested >= 0;
+    if (without_test) fragment_entry = untested;
+    // The same program without the texture scale, where the bank holds one and the draw allows it (scale_is_one).
+    const int32_t unscaled = without_test ? pixel.noblur_notest_noscale : pixel.noblur_noscale;
+    if (noblur && setup.without_scale && unscaled >= 0) fragment_entry = unscaled;
     bool approximated;
     const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
 
