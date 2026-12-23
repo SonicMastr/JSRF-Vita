@@ -1,6 +1,8 @@
-"""Changes of the game's C++ for speed, and the one that cross-unit inlining needs (config.PATCH_LISTS). The NEON
-routines the edits call are jet2/vita/engine/GameLoops.cpp's, from the earlier Vita build (claude/wt-jet2 6dd4a6d9)."""
+"""Changes of the game's C++ for speed, the one that cross-unit inlining needs (config.PATCH_LISTS), and what late
+ticks need (jet2/port/device/late_ticks.h). The NEON routines the edits call are jet2/vita/engine/GameLoops.cpp's, from
+the earlier Vita build (claude/wt-jet2 6dd4a6d9)."""
 import re
+from pathlib import Path
 
 
 def host_edits():
@@ -63,6 +65,123 @@ GAME_EDITS = [
      '\t\t// else reads the ramp (jet2/port/game/game_patches.py).\n'
      '#ifndef __vita__\n' + GAMMA_RAMP + '#endif\n', 1,
      'no gamma ramp is built for a function that does nothing'),
+]
+
+
+# Late ticks (jet2/port/device/late_ticks.h). A draw marks what it drew; the next tick's steps read the marks (stage
+# objects and pickups take part in that tick's collisions only if drawn) and clear them for the next draw. A late tick
+# is not drawn, so its steps must leave the marks as the last drawn tick left them. Every site where a step clears or
+# moves a mark that a draw sets is below; a new one in Jet2's text needs an edit here.
+LATE_TICKS = (Path(__file__).resolve().parents[1] / 'device' / 'late_ticks.h').as_posix()
+LATE_INCLUDE = f'#include "{LATE_TICKS}"   // jet2/port/device: what a late tick leaves alone\n'
+KEPT = '   // [jet2/port/game] a late tick keeps the draws\' marks (late_ticks.h)'
+
+
+def late_include(rel, function):
+    """late_ticks.h in front of the first function of a file that needs it."""
+    return (rel, function, LATE_INCLUDE + function, 1, 'late_ticks.h for the steps')
+
+
+def unless_kept(rel, before, lines, after):
+    """The lines that clear marks, run only when the tick does not keep them. `before` and `after` are the lines around
+    them, which make the anchor one of a kind."""
+    indent = lines[:len(lines) - len(lines.lstrip('\t'))]
+    body = ''.join('\t' + line for line in lines.splitlines(keepends=True))
+    return (rel, before + lines + after,
+            before + f'{indent}if (!jet2_flags_kept()) {{{KEPT}\n{body}{indent}}}\n' + after, 1,
+            "a late tick keeps the draws' marks")
+
+
+def only_unless_kept(rel, before, condition, after):
+    """A clear the game already makes under `condition`: it now also needs that the tick does not keep the marks."""
+    return (rel, f'{before}if ({condition}) {{\n{after}',
+            f'{before}if ({condition} && !jet2_flags_kept()) {{{KEPT}\n{after}', 1, "a late tick keeps the draws' marks")
+
+
+# The eight files that keep a mark for "drawn in the last 60 Hz frame" (Jet2's Seen and SeenFrameEnd): the collisions
+# of moving, swinging, bouncing and knockable stage objects, and the life of a flying model.
+SEEN_FRAME_END = ('static inline void SeenFrameEnd(int * flag) {\n'
+                  '\tif (g_frame) *flag = (*flag & 1) ? 2 : 0;\n'
+                  '}\n')
+SEEN_FILES = ['JSRF/Actor/CBouncingStageObjects.cpp', 'JSRF/Actor/CKnockableObject.cpp',
+              'JSRF/Actor/CSwingDoors_MAYBE.cpp', 'JSRF/Stage/CAnimatedStageObject.cpp',
+              'JSRF/Stage/CFlyingModel.cpp', 'JSRF/Stage/CMotionStageObject.cpp',
+              'JSRF/Stage/CMotionStageObjects.cpp', 'JSRF/Stage/CStageHitObject.cpp']
+GAME_EDITS += [(rel, SEEN_FRAME_END,
+                LATE_INCLUDE + 'static inline void SeenFrameEnd(int * flag) {\n'
+                '\t// [jet2/port/game] a late tick keeps the frame\'s mark as well (late_ticks.h)\n'
+                '\tif (g_frame) *flag = jet2_flag_frame_end(*flag);\n'
+                '}\n', 1, 'a late tick keeps what the last draw saw') for rel in SEEN_FILES]
+
+# Pickups, graffiti souls and collectibles have marks of their own (CPlayer.cpp).
+PLAYER = 'JSRF/Player/CPlayer.cpp'
+GAME_EDITS += [
+    late_include(PLAYER, 'void PickupList::Exec1Default() {\n'),
+    only_unless_kept(PLAYER, '\t\t', 'g_frame', '\t\t\tthis->allocatedPickups[i].drawn = FALSE;\n'),
+    only_unless_kept(PLAYER, '\t// in view on any tick of the 60 Hz frame counts for the next\n\t', 'g_frame',
+                     '\t\tthis->inView = FALSE;\n'),
+    only_unless_kept(PLAYER, '\tif (this->notCollected) {\n\t\t', 'g_frame', '\t\t\tthis->inView = FALSE;\n'),
+]
+
+# Stage objects that clear their marks at the end of every step: cloth, the pieces that answer a hit, and the parents of
+# breakable objects. Jet2 has not converted these classes to tick rates, so they have no g_frame.
+for rel, name in [('JSRF/Effect/CClothStageObject.cpp', 'CClothStageObject'),
+                  ('JSRF/Effect/CStageHitEffect.cpp', 'CStageHitEffect'),
+                  ('JSRF/Stage/CStageParentObject.cpp', 'CStageParentObject')]:
+    GAME_EDITS += [late_include(rel, f'void {name}::Exec1Default() {{\n'),
+                   unless_kept(rel, '', '\tthis->drawn = 0;\n\tthis->visible = 0;\n', '}')]
+
+# Shards, sparks and falling stage objects: what is out of view is removed or left alone by their steps.
+SHARDS = 'JSRF/Effect/ShardsUpdate.cpp'
+SPARKS = 'JSRF/Effect/SparksUpdate.cpp'
+FALLING = 'JSRF/Stage/FallingStageObjectsExec.cpp'
+GAME_EDITS += [
+    late_include(SHARDS, 'void CShards::Exec1Default() {\n'),
+    only_unless_kept(SHARDS, '\t\t', 'g_frame', '\t\t\tthis->objects[i].regionVisible = 0;\n'),
+
+    late_include(SPARKS, 'void CSparks::Exec1Default() {\n'),
+    unless_kept(SPARKS, '',
+                '\t\t\t\tthis->objects[i].drawn_MAYBE = 0;\n\t\t\t\tthis->objects[i].regionVisible = 0;\n',
+                '\t\t\t}\n\t\t} else {\n'),
+    only_unless_kept(SPARKS, '\t\t\t', 'g_frame', '\t\t\t\tthis->objects[i].regionVisible = 0;\n'),
+
+    late_include(FALLING, 'void CFallingStageObjects::Exec1Default() {\n'),
+    unless_kept(FALLING, '', '\t\t\tthis->objects[i].drawn_MAYBE = 0;\n\t\t\tthis->objects[i].regionVisible = 0;\n',
+                '\t\t} else {\n'),
+    unless_kept(FALLING, '',
+                '\t\t\tthis->objects[i].regionVisible = 0;\n\t\t\tthis->objects[i].drawn_MAYBE = 0;\n'
+                '\t\t\tthis->objects[i].inView_MAYBE = 0;\n', '\t\t}\n'),
+]
+
+# A particle system only ages while no draw counted it. Its step runs before the mission's, which may hide the frame: a
+# tick that is both late and hidden then moves the particles once where the original would only have aged them.
+PARTICLES = 'JSRF/Effect/CParticleSystem.cpp'
+GAME_EDITS += [
+    late_include(PARTICLES, 'void CParticleSystem::Exec0Default() {\n'),
+    (PARTICLES, '\tthis->age++;\n\tthis->drawnSinceUpdate = 0;\n',
+     '\tthis->age++;\n'
+     f'\tif (!jet2_flags_kept()) this->drawnSinceUpdate = 0;{KEPT}\n', 1, "a late tick keeps the draws' count"),
+]
+
+# CActMan::IdleSub says before the actions step whether this tick is late, and the two ways the game itself leaves a tick
+# undrawn keep the original's behaviour: the mission hides the frame (DrawSkip), or nothing is drawn at all.
+ACTMAN = 'JSRF/Event/ActMan.cpp'
+GAME_EDITS += [
+    (ACTMAN, '#include "../Core/TickRate.hpp"\n', '#include "../Core/TickRate.hpp"\n' + LATE_INCLUDE, 1,
+     'late_ticks.h for the update'),
+    (ACTMAN, '\tif (g_tick60) s_hidden = FALSE;\n',
+     '\tif (g_tick60) s_hidden = FALSE;\n'
+     '\t// [jet2/port/game] a late tick keeps the draws\' marks, unless the game would not draw it anyway (late_ticks.h)\n'
+     '\tjet2_late_tick_begins(skip && !s_hidden && this->m_DrawMode == eDRAWMODE_YES, g_tickRate == 60);\n', 1,
+     'the steps learn that the tick is not drawn'),
+    (ACTMAN, 'void CActMan::DrawSkip() {\n\tthis->m_bSkipDraw = TRUE;\n',
+     'void CActMan::DrawSkip() {\n\tthis->m_bSkipDraw = TRUE;\n'
+     '\tjet2_late_tick_hidden();   // [jet2/port/game] the mission hides the frame: nothing is kept (late_ticks.h)\n', 1,
+     'a hidden frame is as the original has it'),
+    (ACTMAN, 'void CActMan::SetDrawMode(eDRAWMODE Mode) {\n\tthis->m_DrawMode = Mode;\n',
+     'void CActMan::SetDrawMode(eDRAWMODE Mode) {\n\tthis->m_DrawMode = Mode;\n'
+     '\tif (Mode != eDRAWMODE_YES) jet2_late_tick_draws_nothing();   // [jet2/port/game] nothing is drawn\n', 1,
+     'a tick that draws nothing is as the original has it'),
 ]
 
 

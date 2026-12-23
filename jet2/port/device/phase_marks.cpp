@@ -1,5 +1,6 @@
 // The marks of the game thread's frame (phases.h): the two ends of the present, which Jet2's patched Present
-// (build/edits.py) and our Swap make, and each draw call, of which the first ends the update.
+// (build/edits.py) and our Swap make, each draw call, of which the first ends the update, and each tick of the logic
+// (the patched HostSkipDraw, device_patches.py).
 //
 // Only the game thread's marks count (spec M30-D20): the device thread plays the draws and the device's part of Present,
 // which make the same calls. The thread is looked at before anything else, so that the device thread reads none of what
@@ -37,4 +38,9 @@ void jet2_phase_first_draw(void) {
     if (!jet2::calls::is_game_thread()) return;
     if (jet2::device::frame_phases && jet2::device::phases.waiting_for_draw())
         jet2::device::phases.first_draw(jet2::device::now_us());
+}
+
+void jet2_phase_tick(void) {
+    if (!jet2::calls::is_game_thread()) return;
+    if (jet2::device::frame_phases) jet2::device::phases.tick();
 }

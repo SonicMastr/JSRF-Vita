@@ -22,14 +22,16 @@ bool Phases::present_end(uint64_t now_us, char * line, size_t size) {
     } else {
         began_ = true;
         since_ = now_us;
+        ticks_ = 0;   // the ticks before the clock started belong to no line
     }
     frame_start_ = now_us;
     waiting_ = true;
     if (now_us - since_ < 1000000 || !frames_) return false;
-    snprintf(line, size, "frame phases: %u frames, a frame: update %.1f ms, draw %.1f ms, present %.1f ms", frames_,
-             update_us_ / 1000.0 / frames_, draw_us_ / 1000.0 / frames_, present_us_ / 1000.0 / frames_);
+    snprintf(line, size,
+             "frame phases: %u frames, %u ticks, a frame: update %.1f ms, draw %.1f ms, present %.1f ms", frames_,
+             ticks_, update_us_ / 1000.0 / frames_, draw_us_ / 1000.0 / frames_, present_us_ / 1000.0 / frames_);
     update_us_ = draw_us_ = present_us_ = 0;
-    frames_ = 0;
+    frames_ = ticks_ = 0;
     since_ = now_us;
     return true;
 }

@@ -15,6 +15,7 @@
 void jet2_phase_present_begin(void);   // phase_marks.cpp
 void jet2_phase_present_end(void);
 void jet2_phase_first_draw(void);
+void jet2_phase_tick(void);
 
 namespace {
 
@@ -72,7 +73,9 @@ TEST_CASE("phase marks: only the game thread's change anything") {
     // the same frames as test_phases.cpp, with marks of the device thread in between
     here(1000, jet2_phase_present_begin);
     here(2000, jet2_phase_present_end);   // only starts the clock
+    here(3000, jet2_phase_tick);
     elsewhere(5000, jet2_phase_first_draw);
+    elsewhere(6000, jet2_phase_tick);
     here(12000, jet2_phase_first_draw);
     elsewhere(13000, jet2_phase_present_begin);
     elsewhere(14000, jet2_phase_present_end);
@@ -80,10 +83,12 @@ TEST_CASE("phase marks: only the game thread's change anything") {
     here(42000, jet2_phase_present_begin);
     here(47000, jet2_phase_present_end);
     elsewhere(48000, jet2_phase_present_end);
+    here(50000, jet2_phase_tick);
+    here(60000, jet2_phase_tick);
     here(1057000, jet2_phase_present_begin);
     here(1058000, jet2_phase_present_end);
     CHECK(s_lines == std::vector<std::string>{
-        "frame phases: 2 frames, a frame: update 510.0 ms, draw 15.0 ms, present 3.0 ms"});
+        "frame phases: 2 frames, 3 ticks, a frame: update 510.0 ms, draw 15.0 ms, present 3.0 ms"});
     CHECK(s_presented == 3);   // the game thread's presents
     jet2::calls::game_stack = {0, 0};
 }

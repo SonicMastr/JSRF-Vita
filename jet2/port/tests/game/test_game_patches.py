@@ -1,16 +1,111 @@
 """jet2/port/game/game_patches.py's edits: the texture-change rewrite on sample text shaped like the game's draw code,
-and the gamma ramp edit on the clone's file."""
+the gamma ramp edit on the clone's file, and the late-tick edits on the game's files as the shadow tree has them."""
+import functools
 import os
 import runpy
+import sys
+import types
 import unittest
 from pathlib import Path
 
-PATCHES = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'game' / 'game_patches.py'))
+PORT = Path(__file__).resolve().parents[2]
+PATCHES = runpy.run_path(str(PORT / 'game' / 'game_patches.py'))
 once = PATCHES['ask_for_texture_once']
 
 JET2 = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2'))
 # the game file the build compiles: Jet2's overlay over the decompiled one
 ACTMAN = JET2 / 'src' / 'JSRF' / 'Event' / 'ActMan.cpp'
+
+
+@functools.lru_cache(maxsize=None)
+def shadow_text(rel):
+    """<rel> of the game as the shadow tree has it: Jet2's text after the build's own rewrite (build/shadow.py) and
+    every patch list's edits, each anchor found as often as its entry says. Nothing is written."""
+    sys.dont_write_bytecode = True   # the clone's scripts are loaded, and the clone is only read
+    sys.path.insert(0, str(PORT / 'build'))
+    import edits
+    import shadow
+    from jet2_scripts import load_jet2_build
+    paths = types.SimpleNamespace(jet2=JET2)
+    build = load_jet2_build(paths)
+    wanted, fixes = shadow.selected_edits(build, paths)
+    rewrite = shadow.make_rewrite(build)
+    overlay = JET2 / 'src' / rel
+    source = overlay if overlay.is_file() else JET2 / 'Jet2Decomp' / 'src' / rel
+    text = rewrite(rel, source.read_bytes().decode('latin-1'), {} if overlay.is_file() else wanted, fixes)
+    for name, old, new, count, why in edits.PORT_EDITS:
+        if name == rel:
+            found = text.count(old)
+            if found != count:
+                raise AssertionError(f'{rel}: {found} of the {count} places for: {why}')
+            text = text.replace(old, new)
+    return text
+
+
+def function_text(text, signature):
+    """One function, from its signature to the brace that closes it at the start of a line."""
+    start = text.index(signature)
+    return text[start:text.index('\n}', start) + 2]
+
+
+def guards_of(function, statement):
+    """For each place of a statement in a function: its own line and the line that opens the block it is in."""
+    found = []
+    at = function.find(statement)
+    while at >= 0:
+        line = function[function.rfind('\n', 0, at) + 1:at]
+        depth, brace = 0, at
+        while brace > 0:
+            brace -= 1
+            if function[brace] == '}':
+                depth += 1
+            elif function[brace] == '{':
+                if depth == 0:
+                    break
+                depth -= 1
+        opening = function[function.rfind('\n', 0, brace) + 1:brace]
+        found.append((line, opening))
+        at = function.find(statement, at + 1)
+    return found
+
+
+INCLUDE = f'#include "{(PORT / "device" / "late_ticks.h").as_posix()}"'
+
+# The game files whose SeenFrameEnd moves a "drawn in the last 60 Hz frame" flag.
+SEEN_FILES = ['JSRF/Actor/CBouncingStageObjects.cpp', 'JSRF/Actor/CKnockableObject.cpp',
+              'JSRF/Actor/CSwingDoors_MAYBE.cpp', 'JSRF/Stage/CAnimatedStageObject.cpp',
+              'JSRF/Stage/CFlyingModel.cpp', 'JSRF/Stage/CMotionStageObject.cpp',
+              'JSRF/Stage/CMotionStageObjects.cpp', 'JSRF/Stage/CStageHitObject.cpp']
+
+# The steps that clear a flag a draw sets: (file, function, the statement that clears, how often the function has it).
+CLEARS = [
+    ('JSRF/Player/CPlayer.cpp', 'void PickupList::Exec1Default()', 'this->allocatedPickups[i].drawn = FALSE;', 1),
+    ('JSRF/Player/CPlayer.cpp', 'void CSpawnedGraffitiSoul::Exec1Default()', 'this->inView = FALSE;', 1),
+    ('JSRF/Player/CPlayer.cpp', 'void CCollectible::Exec1Default()', 'this->inView = FALSE;', 1),
+    ('JSRF/Effect/CClothStageObject.cpp', 'void CClothStageObject::Exec1Default()', 'this->drawn = 0;', 1),
+    ('JSRF/Effect/CClothStageObject.cpp', 'void CClothStageObject::Exec1Default()', 'this->visible = 0;', 1),
+    ('JSRF/Effect/CStageHitEffect.cpp', 'void CStageHitEffect::Exec1Default()', 'this->drawn = 0;', 1),
+    ('JSRF/Effect/CStageHitEffect.cpp', 'void CStageHitEffect::Exec1Default()', 'this->visible = 0;', 1),
+    ('JSRF/Stage/CStageParentObject.cpp', 'void CStageParentObject::Exec1Default()', 'this->drawn = 0;', 1),
+    ('JSRF/Stage/CStageParentObject.cpp', 'void CStageParentObject::Exec1Default()', 'this->visible = 0;', 1),
+    ('JSRF/Effect/ShardsUpdate.cpp', 'void CShards::Exec1Default()', 'this->objects[i].regionVisible = 0;', 1),
+    ('JSRF/Effect/ShardsUpdate.cpp', 'void CShards::Exec1Default()', 'this->objects[i].inView_MAYBE = 0;', 1),
+    ('JSRF/Effect/SparksUpdate.cpp', 'void CSparks::Exec1Default()', 'this->objects[i].drawn_MAYBE = 0;', 2),
+    ('JSRF/Effect/SparksUpdate.cpp', 'void CSparks::Exec1Default()', 'this->objects[i].regionVisible = 0;', 2),
+    ('JSRF/Effect/SparksUpdate.cpp', 'void CSparks::Exec1Default()', 'this->objects[i].inView_MAYBE = 0;', 1),
+    ('JSRF/Stage/FallingStageObjectsExec.cpp', 'void CFallingStageObjects::Exec1Default()',
+     'this->objects[i].drawn_MAYBE = 0;', 2),
+    ('JSRF/Stage/FallingStageObjectsExec.cpp', 'void CFallingStageObjects::Exec1Default()',
+     'this->objects[i].regionVisible = 0;', 2),
+    ('JSRF/Stage/FallingStageObjectsExec.cpp', 'void CFallingStageObjects::Exec1Default()',
+     'this->objects[i].inView_MAYBE = 0;', 1),
+    ('JSRF/Effect/CParticleSystem.cpp', 'void CParticleSystem::Exec0Default()', 'this->drawnSinceUpdate = 0;', 1),
+]
+
+CHANGE = ('\t\tif (g_texIndexPerStage[0] != slots->getTexIndex(part->name)) {\n'
+          '\t\t\tg_texIndexPerStage[0] = slots->getTexIndex(part->name);\n'
+          '\t\t\tg_pMGameGLInterface->setTextureByIndex(0, slots->getTexIndex(part->name));\n'
+          '\t\t}\n')
 
 CHANGE = ('\t\tif (g_texIndexPerStage[0] != slots->getTexIndex(part->name)) {\n'
           '\t\t\tg_texIndexPerStage[0] = slots->getTexIndex(part->name);\n'
@@ -46,7 +141,8 @@ class TextureOnce(unittest.TestCase):
 class GammaRamp(unittest.TestCase):
     def test_the_vita_build_leaves_the_ramp_out_of_the_tick(self):
         text = ACTMAN.read_text(encoding='latin-1')   # universal newlines: LF, as in the shadow tree
-        edits = [edit for edit in PATCHES['GAME_EDITS'] if edit[0] == 'JSRF/Event/ActMan.cpp']
+        edits = [edit for edit in PATCHES['GAME_EDITS']
+                 if edit[0] == 'JSRF/Event/ActMan.cpp' and edit[1] == PATCHES['GAMMA_RAMP']]
         self.assertEqual(len(edits), 1)
         _, old, new, count, _ = edits[0]
         self.assertEqual((text.count(old), count), (1, 1))
@@ -56,6 +152,45 @@ class GammaRamp(unittest.TestCase):
         for call in ('setGammaRampChannel(', 'commitGammaRamp()'):
             self.assertIn(call, guarded)
             self.assertNotIn(call, before + after)
+
+
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class LateTicks(unittest.TestCase):
+    """device/late_ticks.h: the steps of a late, undrawn tick leave the flags the draws set."""
+
+    def test_a_frames_end_is_the_rule_of_late_ticks_in_each_file(self):
+        for rel in SEEN_FILES:
+            with self.subTest(rel):
+                text = shadow_text(rel)
+                self.assertEqual(text.count(INCLUDE), 1)
+                self.assertEqual(text.count('if (g_frame) *flag = jet2_flag_frame_end(*flag);'), 1)
+                self.assertNotIn('(*flag & 1) ? 2 : 0', text)
+
+    def test_a_step_clears_its_draws_flags_only_when_they_are_not_kept(self):
+        for rel, signature, statement, times in CLEARS:
+            with self.subTest(f'{signature} {statement}'):
+                text = shadow_text(rel)
+                self.assertEqual(text.count(INCLUDE), 1)
+                guards = guards_of(function_text(text, signature), statement)
+                self.assertEqual(len(guards), times)
+                for line, opening in guards:
+                    self.assertIn('!jet2_flags_kept()', line + opening)
+
+    def test_the_update_says_that_the_tick_is_late_before_its_actions(self):
+        text = shadow_text('JSRF/Event/ActMan.cpp')
+        self.assertEqual(text.count(INCLUDE), 1)
+        idle = function_text(text, 'void CActMan::IdleSub()')
+        begins = 'jet2_late_tick_begins(skip && !s_hidden && this->m_DrawMode == eDRAWMODE_YES, g_tickRate == 60);'
+        self.assertEqual(text.count('jet2_late_tick_begins('), 1)
+        self.assertLess(idle.index('BOOL skip = HostSkipDraw()'), idle.index(begins))
+        self.assertLess(idle.index('if (g_tick60) s_hidden = FALSE;'), idle.index(begins))
+        self.assertLess(idle.index(begins), idle.index('this->ActionExec();'))
+
+    def test_a_frame_the_game_would_not_draw_keeps_nothing(self):
+        text = shadow_text('JSRF/Event/ActMan.cpp')
+        self.assertIn('jet2_late_tick_hidden();', function_text(text, 'void CActMan::DrawSkip()'))
+        self.assertIn('if (Mode != eDRAWMODE_YES) jet2_late_tick_draws_nothing();',
+                      function_text(text, 'void CActMan::SetDrawMode(eDRAWMODE Mode)'))
 
 
 if __name__ == '__main__':
