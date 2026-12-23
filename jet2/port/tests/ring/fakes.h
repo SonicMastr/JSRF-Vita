@@ -231,6 +231,12 @@ public:
         if (on_draw) on_draw(keep_draws ? draws.back() : c);
         if (keep_draws) add("draw");
     }
+    void keep_alpha_test(bool keep) override { add("keep_alpha_test").on = keep; }
+    void write_shot(uint32_t frame, const char* name) override {
+        Call& call = add("write_shot");
+        call.frame = frame;
+        call.data.assign(name, name + std::strlen(name));
+    }
     void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override {
         Call& call = add("end_frame");
         call.texture = back;

@@ -1,6 +1,8 @@
 #include "decode.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <new>
 
 namespace jet2::gxm {
@@ -53,9 +55,17 @@ void Player::draw(const DrawRecord& r) {
     sink_.draw(d);
 }
 
-bool Player::step() {
-    const RecordHeader* header = ring_.front();
-    if (!header) return false;
+bool Player::shooting() const {
+    return std::find(shots_.begin(), shots_.end(), frame_) != shots_.end();
+}
+
+std::unique_ptr<uint64_t[]> Player::copy_of(const RecordHeader* header) {
+    auto copy = std::make_unique<uint64_t[]>((header->size + 7) / 8);
+    std::memcpy(copy.get(), header, header->size);
+    return copy;
+}
+
+void Player::play(const RecordHeader* header) {
     switch (static_cast<RecordType>(header->type)) {
         case RecordType::Draw:
             draw(as<DrawRecord>(header));
@@ -130,6 +140,40 @@ bool Player::step() {
             assert(false);
             break;
     }
+}
+
+// The frame has been drawn and blitted to the display buffer: write it, and draw it again with the alpha test.
+void Player::shoot(const RecordHeader* end_frame) {
+    sink_.write_shot(frame_, compare_ ? "rules" : "shot");
+    if (compare_) {
+        sink_.keep_alpha_test(true);
+        for (const auto& record : replay_) play(reinterpret_cast<const RecordHeader*>(record.get()));
+        play(end_frame);
+        sink_.write_shot(frame_, "keep");
+        sink_.keep_alpha_test(false);
+    }
+    for (const auto& record : releases_) play(reinterpret_cast<const RecordHeader*>(record.get()));
+    replay_.clear();
+    releases_.clear();
+}
+
+bool Player::step() {
+    const RecordHeader* header = ring_.front();
+    if (!header) return false;
+    const RecordType type = static_cast<RecordType>(header->type);
+    bool held = false;
+    if (!shots_.empty() && shooting()) {
+        if (compare_ && (type == RecordType::Draw || type == RecordType::ClearColour ||
+                         type == RecordType::ClearDepth || type == RecordType::Copy)) {
+            replay_.push_back(copy_of(header));
+        } else if (type == RecordType::ReleaseTexture || type == RecordType::ReleaseShader ||
+                   type == RecordType::ReleaseGeometry) {
+            releases_.push_back(copy_of(header));
+            held = true;
+        }
+    }
+    if (!held) play(header);
+    if (type == RecordType::EndFrame && !shots_.empty() && shooting()) shoot(header);
     ring_.pop();  // after the sink: the record's bytes were still in use
     return true;
 }

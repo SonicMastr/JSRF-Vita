@@ -1,7 +1,9 @@
+#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "alpha.h"
+#include "shot.h"
 #include "doctest.h"
 
 using namespace jet2::gxm;
@@ -38,6 +40,21 @@ TEST_CASE("alpha: the formula of texture stages") {
     CHECK(opaque.known);
     CHECK(opaque.texture[0] == 0);
     CHECK_FALSE(alpha_formula("float4 main(V2P i) : SV_Target { r0.a = 1; if (!(a > r)) discard; }").known);
+}
+
+TEST_CASE("alpha: texels of alpha 0 are counted per format") {
+    const std::vector<uint8_t> bgra = {0, 0, 0, 0, 0, 0, 0, 100};
+    CHECK(zero_alpha_texels(gpu::FORMAT_BGRA8, bgra.data(), 2, 1, 8) == 1);
+    const uint8_t hole[] = {1, 0, 2, 0, 0x03, 0x00, 0x00, 0x00};
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC1, hole, 4, 4, 8) == 1);
+    std::vector<uint8_t> bc2(16, 0xFF);
+    bc2[0] = 0xF0;
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC2, bc2.data(), 4, 4, 16) == 1);
+    std::vector<uint8_t> bc3(16, 0);
+    bc3[0] = 100;
+    bc3[1] = 200;
+    bc3[2] = 6;
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC3, bc3.data(), 4, 4, 16) == 1);
 }
 
 TEST_CASE("alpha: the test passes only with the whole product away from zero") {
@@ -127,4 +144,20 @@ TEST_CASE("alpha: the smallest alpha of each texture format") {
     bc3[1] = 200;
     bc3[2] = 6;   // texel 0 uses index 6: 0 in six-value mode
     CHECK(min_alpha_bc3(bc3.data(), 4, 4, 16) == 0);
+}
+
+TEST_CASE("shot: the display's RGBA rows as a top-down BGRA BMP") {
+    const uint8_t pixels[] = {1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99};   // one row of two pixels and padding
+    const char* path = "shot_test.bmp";
+    REQUIRE(write_bmp(path, pixels, 2, 1, 12));
+    std::FILE* file = std::fopen(path, "rb");
+    REQUIRE(file != nullptr);
+    uint8_t bytes[70] = {};
+    const size_t size = std::fread(bytes, 1, sizeof bytes, file);
+    std::fclose(file);
+    std::remove(path);
+    REQUIRE(size == 62);
+    CHECK(bytes[0] == 'B');
+    CHECK(bytes[25] == 0xFF);   // height -1
+    CHECK(std::vector<uint8_t>(bytes + 54, bytes + 62) == std::vector<uint8_t>{3, 2, 1, 255, 6, 5, 4, 255});
 }

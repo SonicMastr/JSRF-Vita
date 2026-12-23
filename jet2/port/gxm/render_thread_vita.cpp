@@ -1,5 +1,7 @@
 #include "render_thread_vita.h"
 
+#include <vector>
+#include <cstdlib>
 #include <psp2/kernel/threadmgr.h>
 
 #include <cstdio>
@@ -95,6 +97,7 @@ void RenderThread::run() {
     config.log = args_.log;
     config.log_context = args_.log_context;
     config.presented = &razor_presented;
+    config.shot_folder = std::getenv("JET2_SHOT_DIR");
     // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
     SemaWake vertex_wake, fragment_wake;
     std::string wake_error;
@@ -115,6 +118,15 @@ void RenderThread::run() {
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
     if (initialized_) {
         Player player(setup_->ring, *sink);
+        // --shot-frames; JET2_GXM_DISCARD=check draws each a second time with the alpha test kept
+        std::vector<uint32_t> shots;
+        for (const char* at = std::getenv("JET2_SHOT_FRAMES"); at != nullptr && *at != 0;) {
+            char* end = nullptr;
+            shots.push_back(static_cast<uint32_t>(std::strtoul(at, &end, 10)));
+            at = end != at && *end == ',' ? end + 1 : nullptr;
+        }
+        const char* discard = std::getenv("JET2_GXM_DISCARD");
+        player.set_shots(std::move(shots), discard != nullptr && std::strcmp(discard, "check") == 0);
         render_loop(player, setup_->ring, *sink, &nap, nullptr);
     }
     if (times) times->stop();   // the sink's shutdown has waited for the GPU: every notification is written

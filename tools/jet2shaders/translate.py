@@ -374,6 +374,64 @@ def rule_relative_reads(source):
     return reads.sub(r'%s[\1 + %s]' % (array, address), source)
 
 
+INSTRUCTION = re.compile(r'\t\{\r?\n(.*?)\r?\n\t\}', re.S)
+OPERANDS = re.compile(r'float4 A = \(([^)]*)\), B = \(([^)]*)\), C = \(([^)]*)\);')
+
+
+def can_make_infinity(source):
+    """Whether a vertex program could put an infinity or NaN into a MUL, where the NV2A's 0 x anything = 0 differs from
+    the plain product. Attributes and constants are finite game data, and sums and products of a few of them stay far
+    below a float's range; RCC is clamped to 1.9e19. What is left: EXP, LOG and LIT (unbounded), RCP, and RSQ, whose
+    1e38 for 0 overflows when multiplied by more than 3.4. RSQ is allowed only as a normalise: the input is v.v of a
+    register v and the result is only multiplied by that same v, so a 1e38 meets a zero (or vanishingly small) vector
+    and the product stays finite. Every block of the translation is `A, B, C` operands, then M (the MAC) and L (the ILU)
+    and writes of them."""
+    at = source.find('V2P main')
+    if at < 0:
+        return True
+    main = source[at:]
+    if re.search(r'\b(?:Rcp|Expp|Logp|Lit)\(', main):
+        return True
+    blocks = [m.group(1) for m in INSTRUCTION.finditer(main)]
+
+    def register(operand):
+        return operand.lstrip('-').split('.')[0]
+
+    for index, block in enumerate(blocks):
+        if 'Rsq(' not in block:
+            continue
+        written = re.search(r'\b(r\d+)\.([xyzw]+) = L\.', block)
+        operands = OPERANDS.search(block)
+        if not written or not operands:
+            return True
+        result, source_register = written.group(1), register(operands.group(3))
+        dotted = None
+        for earlier in range(index - 1, -1, -1):
+            if re.search(r'\b%s\.[xyzw]+ = [ML]\.' % source_register, blocks[earlier]):
+                made = OPERANDS.search(blocks[earlier])
+                if (made and re.search(r'float4 M = dot\(A(?:\.xyz)?, B(?:\.xyz)?\)\.xxxx;', blocks[earlier])
+                        and made.group(1) == made.group(2) and not made.group(1).startswith('-')):
+                    dotted = register(made.group(1))
+                break
+        if dotted is None:
+            return True
+        written_dotted = False
+        for later in blocks[index + 1:]:
+            used = OPERANDS.search(later)
+            if used and any(register(o) == result for o in used.groups()):
+                a, b = register(used.group(1)), register(used.group(2))
+                normalise = 'float4 M = Mul(A, B);' in later and {a, b} == {result, dotted}
+                if written_dotted or not normalise:
+                    return True
+            if re.search(r'\b%s\.[xyzw]+ = [ML]\.' % result, later):
+                break
+            written_dotted = written_dotted or bool(re.search(r'\b%s\.[xyzw]+ = [ML]\.' % dotted, later))
+        # the result must not reach an output unmultiplied
+        if re.search(r'\bo[A-Z]\w*\.[xyzw]+ = L\.', block):
+            return True
+    return False
+
+
 def rule_zero_product(source):
     """The NV2A has 0 x anything = 0, infinity included, which a helper says with a test a component; the smaller of
     the two magnitudes is 0 exactly when either operand is, so one vector test says the same."""
@@ -383,8 +441,11 @@ def rule_zero_product(source):
         a, b = parameters[0][1], parameters[1][1]
         if not re.search(r'\b%s\.x\s*==\s*0\s*\|\|\s*%s\.x\s*==\s*0' % (a, b), source[match.end():closing]):
             continue
-        body = (' float4 smallest = min(abs(%s), abs(%s)); return (smallest == 0) ? float4(0,0,0,0) : %s * %s; '
-                % (a, b, a, b))
+        if can_make_infinity(source):
+            body = (' float4 smallest = min(abs(%s), abs(%s)); return (smallest == 0) ? float4(0,0,0,0) : %s * %s; '
+                    % (a, b, a, b))
+        else:
+            body = ' return %s * %s; ' % (a, b)
         return source[:match.end()] + body + source[closing:]
     return source
 

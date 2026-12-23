@@ -151,7 +151,8 @@ bool GxmDevice::make_stand_in_textures() {
     i.stand_in_sampler.maxAnisotropy = 1;
     const char* discard = std::getenv("JET2_GXM_DISCARD");
     i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
-    log(i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
+    log(discard != nullptr && std::strcmp(discard, "check") == 0 ? "gxm: alpha test check: shot frames are drawn twice"
+        : i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
                           : "gxm: alpha test removed from draws where it cannot fail");
     return i.white_2d && i.white_cube;
 }
@@ -262,7 +263,8 @@ void GxmDevice::note_use(gpu::Geometry* geometry) {
 
 namespace {
 
-uint8_t min_alpha_of(const gpu::TextureDesc& desc, const gpu::SubData* initial) {
+uint8_t min_alpha_of(gpu::Texture& texture, const gpu::SubData* initial) {
+    const gpu::TextureDesc& desc = texture.desc;
     uint8_t (*scan)(const uint8_t*, uint32_t, uint32_t, uint32_t) = nullptr;
     switch (desc.format) {
         case gpu::FORMAT_BGRA8: scan = &min_alpha_bgra8; break;
@@ -275,13 +277,18 @@ uint8_t min_alpha_of(const gpu::TextureDesc& desc, const gpu::SubData* initial) 
     const uint32_t levels = desc.generateMips ? 1 : desc.levels;   // made levels average the first
     uint8_t smallest = 255;
     for (uint32_t face = 0; face < faces; ++face) {
-        for (uint32_t level = 0; level < levels && smallest != 0; ++level) {
+        for (uint32_t level = 0; level < levels; ++level) {
             const gpu::SubData& sub = initial[face * levels + level];
             const uint32_t width = std::max(desc.width >> level, 1u), height = std::max(desc.height >> level, 1u);
             const uint32_t slices = desc.kind == gpu::KIND_3D ? std::max(desc.depth >> level, 1u) : 1;
-            for (uint32_t z = 0; z < slices; ++z)
-                smallest = std::min(smallest, scan(static_cast<const uint8_t*>(sub.data) + z * sub.slicePitch, width,
-                                                   height, sub.rowPitch));
+            for (uint32_t z = 0; z < slices; ++z) {
+                const uint8_t* data = static_cast<const uint8_t*>(sub.data) + z * sub.slicePitch;
+                const uint8_t level_min = scan(data, width, height, sub.rowPitch);
+                smallest = std::min(smallest, level_min);
+                const uint32_t zero = level_min == 0 ? zero_alpha_texels(desc.format, data, width, height, sub.rowPitch) : 0;
+                (level == 0 ? texture.zero_first : texture.zero_rest) += zero;
+                (level == 0 ? texture.texels_first : texture.texels_rest) += width * height;
+            }
         }
     }
     return smallest;
@@ -365,7 +372,7 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     Impl& i = *impl_;
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
-    if (!desc.target && initial) texture->min_alpha = min_alpha_of(desc, initial);
+    if (!desc.target && initial) texture->min_alpha = min_alpha_of(*texture, initial);
     std::string error;
     bool allocated = allocate_storage(*texture, error);
     if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);

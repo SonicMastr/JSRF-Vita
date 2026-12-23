@@ -29,6 +29,8 @@ struct Texture {
     jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
     void* render = nullptr;                    // the render thread's
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
+    // for the census: texels of alpha 0 and all texels, of the first level and of the others
+    uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.

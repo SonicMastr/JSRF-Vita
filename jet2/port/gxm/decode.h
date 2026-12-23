@@ -4,6 +4,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 #include <vector>
 
 #include "gpu.h"
@@ -77,11 +79,23 @@ public:
     virtual void present(uint32_t frame) = 0;
     virtual void set_vsync(bool on) = 0;
     virtual void shutdown() = 0;  // the last call: wait for the GPU and free everything
+    // Frame shots (--shot-frames): draw with every program's alpha test while set, and write what end_frame last drew
+    // into the display buffer to a file named for the frame.
+    virtual void keep_alpha_test(bool keep) { (void)keep; }
+    virtual void write_shot(uint32_t frame, const char* name) { (void)frame, (void)name; }
 };
 
 class Player {
 public:
     Player(Ring& ring, Sink& sink) : ring_(ring), sink_(sink) {}
+
+    // Frames (counted as frame()) to write shots of. With compare, each is drawn twice over, the second time with the
+    // alpha test kept, and written as "rules" and "keep": the same frame's records, so the pictures differ only by what
+    // the alpha rules changed.
+    void set_shots(std::vector<uint32_t> frames, bool compare) {
+        shots_ = std::move(frames);
+        compare_ = compare;
+    }
 
     // Plays one record; false when there is none.
     bool step();
@@ -92,6 +106,15 @@ public:
 
 private:
     void draw(const DrawRecord& record);
+    void play(const RecordHeader* header);
+    bool shooting() const;
+    static std::unique_ptr<uint64_t[]> copy_of(const RecordHeader* header);
+    void shoot(const RecordHeader* end_frame);
+
+    std::vector<uint32_t> shots_;
+    bool compare_ = false;
+    // of the frame being shot: its drawing records, and its releases, held until it has been drawn again
+    std::vector<std::unique_ptr<uint64_t[]>> replay_, releases_;
 
     Ring& ring_;
     Sink& sink_;

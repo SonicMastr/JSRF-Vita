@@ -213,6 +213,42 @@ class ZeroProductTest(unittest.TestCase):
         self.assertEqual(translate.rule_zero_product(source), source)
 
 
+def block(a, b, c, mac='', ilu='', writes=''):
+    lines = ['float4 A = (%s), B = (%s), C = (%s);' % (a, b, c)]
+    if mac:
+        lines.append('float4 M = %s;' % mac)
+    if ilu:
+        lines.append('float4 L = %s;' % ilu)
+    return '\t{\n' + ''.join('\t\t%s\n' % line for line in lines + [writes]) + '\t}\n'
+
+
+def program(*blocks):
+    return 'V2P main(VIn i) {\n' + ''.join(blocks) + '}\n'
+
+
+DOT = block('r11.xyzw', 'r11.xyzw', 'v0.xyzw', 'dot(A.xyz, B.xyz).xxxx', writes='r0.x = M.x;')
+ROOT = block('v0.xyzw', 'v0.xyzw', 'r0.xxxx', ilu='Rsq(C.x)', writes='r1.x = L.x;')
+SCALE = block('r11.xyzw', 'r1.xxxx', 'v0.xyzw', 'Mul(A, B)', writes='r2.xyz = M.xyz;')
+
+
+class CanMakeInfinityTest(unittest.TestCase):
+    def test_a_normalise_cannot(self):
+        self.assertFalse(translate.can_make_infinity(program(DOT, ROOT, SCALE)))
+
+    def test_a_square_root_used_otherwise_can(self):
+        other = SCALE.replace('r11.xyzw', 'r5.xyzw')
+        self.assertTrue(translate.can_make_infinity(program(DOT, ROOT, other)))
+        of_attribute = ROOT.replace('r0.xxxx', 'v3.xxxx')
+        self.assertTrue(translate.can_make_infinity(program(of_attribute, SCALE)))
+        summed = block('r11.xyzw', 'r1.xxxx', 'v0.xyzw', 'A + B', writes='r2.xyz = M.xyz;')
+        self.assertTrue(translate.can_make_infinity(program(DOT, ROOT, summed)))
+
+    def test_a_reciprocal_can_and_a_clamped_one_cannot(self):
+        rcp = block('v0.xyzw', 'v0.xyzw', 'r0.xxxx', ilu='Rcp(C.x)', writes='r1.x = L.x;')
+        self.assertTrue(translate.can_make_infinity(program(rcp)))
+        self.assertFalse(translate.can_make_infinity(program(rcp.replace('Rcp(C.x)', 'Rcc(C.x).xxxx'))))
+
+
 BLUR = (
     'float4 Tap(float2 at) {\n'
     '\tfloat2 spread = textureScale[1].zw;\n'

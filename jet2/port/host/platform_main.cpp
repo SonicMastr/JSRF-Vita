@@ -13,6 +13,9 @@
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)
+//   --shot-frames N,M    write these frames' finished pictures as BMP into --shot-dir (GXM renderer); with
+//                        --env JET2_GXM_DISCARD=check each is also drawn with every alpha test kept (-rules, -keep)
+//   --shot-dir <folder>  where (a host0: folder reaches the PC)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
 //   --sound-timing 1     the mixer's time a frame, to the log every 5 s (audio/sound_timing.h)
 //   --sound-effects engine|direct|auto  the effects processor (audio/effects_path.h); auto is the default
@@ -127,6 +130,8 @@ Options ReadOptions(int argc, char ** argv) {
 		else if (name == "--console") options.console = value != "0";
 		else if (name == "--razor-gpu") options.razorGpu = value;
 		else if (name == "--razor-frame") options.razorFrame = value;
+		else if (name == "--shot-frames") setenv("JET2_SHOT_FRAMES", value.c_str(), 1);   // gxm/render_thread_vita.cpp
+		else if (name == "--shot-dir") setenv("JET2_SHOT_DIR", value.c_str(), 1);
 		else if (name == "--sound-timing") setenv("JET2_SOUND_TIMING", value.c_str(), 1);  // audio/sound_glue.cpp
 		else if (name == "--sound-effects") setenv("JET2_SOUND_EFFECTS", value.c_str(), 1);
 		else printf("options: %s is not one of this port's\n", name.c_str());
