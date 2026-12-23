@@ -100,6 +100,11 @@ class PatchedDevice(unittest.TestCase):
         set_transform = function(device, 'void __stdcall D3DDevice_SetTransform(DWORD state, const XMatrix * matrix) {')
         self.assertIn('if (state == TS_PROJECTION) s_projectionWrites++;', set_transform)
 
+    def test_the_scissor_rounds_up_without_libm(self):
+        device = patched('device.cpp')
+        self.assertNotIn('ceilf(', function(device, 'static bool Prepare('))
+        self.assertEqual(device.count('(LONG)jet2::device::ceil_to_int('), 3)
+
 
 if __name__ == '__main__':
     unittest.main()

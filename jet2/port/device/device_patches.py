@@ -353,6 +353,8 @@ PER_DRAW = [
     after('device.cpp', '\tout[2] = perspective;\n',
           '\tmemcpy(jet2_made, out, sizeof jet2_made);\n\t}\n\tmemcpy(out, jet2_made, sizeof jet2_made);\n',
           'kept, and given to every draw'),
+    # C6: the scissor's two (a narrowed draw's three) ceilings, a libm call each (draw_math.h)
+    ('device.cpp', '(LONG)ceilf(', '(LONG)jet2::device::ceil_to_int(', 3, 'no rounding instruction on the Cortex-A9'),
 ]
 
 HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
