@@ -59,6 +59,7 @@ public:
         return true;
     }
     bool contains(uintptr_t address) const {
+        if (!size_) return false;   // nothing demoted, as in every run without an unnoticed change: no probe
         for (size_t at = slot(address); addresses_[at]; at = (at + 1) & (SLOTS - 1))
             if (addresses_[at] == address) return true;
         return false;
