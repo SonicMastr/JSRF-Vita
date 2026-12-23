@@ -161,3 +161,42 @@ TEST_CASE("shot: the display's RGBA rows as a top-down BGRA BMP") {
     CHECK(bytes[25] == 0xFF);   // height -1
     CHECK(std::vector<uint8_t>(bytes + 54, bytes + 62) == std::vector<uint8_t>{3, 2, 1, 255, 6, 5, 4, 255});
 }
+
+TEST_CASE("alpha: a blend that copies the source at alpha 1") {
+    gpu::State s{};
+    s.blendEnable = true;
+    s.blendOp = gpu::OP_ADD;
+    s.srcColour = s.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    s.dstColour = s.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    CHECK(blend_copies_at_alpha_one(s));
+    s.dstAlpha = gpu::BLEND_ONE;   // the alpha saturates to 1, the source's
+    CHECK(blend_copies_at_alpha_one(s));
+    s.dstColour = gpu::BLEND_ONE;  // additive: the destination stays in the sum
+    CHECK_FALSE(blend_copies_at_alpha_one(s));
+    s.dstColour = gpu::BLEND_ZERO;
+    s.srcColour = gpu::BLEND_ONE;
+    CHECK(blend_copies_at_alpha_one(s));
+    s.blendOp = gpu::OP_REV_SUBTRACT;
+    CHECK_FALSE(blend_copies_at_alpha_one(s));
+    s.blendOp = gpu::OP_ADD;
+    s.blendEnable = false;
+    CHECK_FALSE(blend_copies_at_alpha_one(s));
+}
+
+TEST_CASE("alpha: an output that is exactly 1") {
+    AlphaFormula f;
+    f.known = true;
+    f.texture[0] = 1;
+    f.vertex = 1;
+    AlphaBounds b;
+    b.texture[0] = 1;
+    b.vertex = 1;
+    CHECK(alpha_is_one(f, b));
+    b.texture[0] = 254.0f / 255.0f;
+    CHECK_FALSE(alpha_is_one(f, b));
+    b.texture[0] = 1;
+    b.vertex = -1;
+    CHECK_FALSE(alpha_is_one(f, b));
+    b.vertex = 1;
+    CHECK_FALSE(alpha_is_one(AlphaFormula(), b));
+}

@@ -486,3 +486,24 @@ TEST_CASE("Shutdown ends the scene and waits for the GPU") {
     rig.sink->shutdown();
     CHECK(fake_gxm::log() == Lines{"end_scene -", "finish"});
 }
+
+TEST_CASE("a draw whose blending the device turned off uses the unblended program") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.blendEnable = 1;
+    d.state.blendOp = gpu::OP_ADD;
+    d.state.srcColour = d.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    d.state.dstColour = d.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    const auto fragment = [&rig](const gpu::Draw& draw, bool off) {
+        fake_gxm::log().clear();
+        rig.submit(draw, false, off);
+        for (const std::string& line : fake_gxm::log())
+            if (line.find("fprog ") != std::string::npos) return line;
+        return std::string("none");
+    };
+    const std::string blended = fragment(d, false), opaque = fragment(d, true);
+    CHECK(blended.find(":m15") != std::string::npos);
+    CHECK(opaque != "none");
+    CHECK(opaque.find(":m") == std::string::npos);
+}

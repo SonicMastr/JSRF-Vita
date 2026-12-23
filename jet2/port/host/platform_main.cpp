@@ -39,6 +39,7 @@
 #include "log_queue.h"
 
 extern "C" void jet2_gxm_log_stats(void);   // gxm/gpu_gxm.cpp
+extern "C" void jet2_render_halt(void);      // gxm/render_thread_vita.cpp
 
 // Read before main (Sony: System_Internals_Guide.md, "Specifying the Stack Size of the User Main Thread", line 6133;
 // the example at line 2203). Jet2 runs the whole game on this thread. _newlib_heap_size_user is VitaSDK's: newlib's
@@ -159,6 +160,7 @@ void SetUp(const jet2::Config & folders) {
 // any of it can block on a lock that a thread in the middle of a frame holds; the run ends whether it returns or not.
 int FinishLogs(SceSize, void *) {
 	jet2_gxm_log_stats();
+	jet2_render_halt();
 	jet2_log_queue_flush();
 	jet2::log_flush();
 	return 0;
@@ -169,7 +171,7 @@ int EndAfter(SceSize, void * argument) {
 	HostLog("--run-for is over");
 	const SceUID flush = sceKernelCreateThread("jet2_run_end", FinishLogs, 0x40, 0x4000, 0, 0, nullptr);
 	if (flush >= 0 && sceKernelStartThread(flush, 0, nullptr) >= 0) {
-		SceUInt patience = 2000000;   // microseconds
+		SceUInt patience = 4000000;   // microseconds
 		int status = 0;
 		sceKernelWaitThreadEnd(flush, &status, &patience);
 	}
@@ -258,6 +260,7 @@ int main(int argc, char ** argv) {
 	Run(__start_jet2_ctors, __stop_jet2_ctors);
 	jet2::log_line("start-up: the game's main");
 	const int result = game_main();
+	jet2_render_halt();
 	jet2_log_queue_flush();
 	fflush(nullptr);
 	jet2::log_flush();

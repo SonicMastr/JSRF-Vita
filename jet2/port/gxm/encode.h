@@ -46,6 +46,7 @@ struct DrawInfo {
     // past the draw's constants.
     uint32_t vertex_buffer_bytes = 0, pixel_buffer_bytes = 0;
     bool without_blur = false;                  // DrawRecord::without_blur
+    bool blend_off = false;                     // DrawRecord::blend_off
     uint8_t alpha = 0;                          // DrawRecord::alpha
     gpu::Texture* textures[4] = {};             // instead of the draw's (white stand-ins)
     const gpu::Sampler* samplers[4] = {};       // for each texture that is set; valid during submit

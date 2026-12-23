@@ -51,6 +51,7 @@ void Player::draw(const DrawRecord& r) {
     d.blend_factor = r.blend_factor;
     d.stencil_ref = r.stencil_ref;
     d.without_blur = r.without_blur != 0;
+    d.blend_off = r.blend_off != 0;
     d.alpha = r.alpha;
     sink_.draw(d);
 }

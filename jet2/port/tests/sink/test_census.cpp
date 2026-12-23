@@ -40,8 +40,8 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
           "gxm census alpha test (draws/indices): no test 4/120, blended and kept: depth write 0, blend factors 0");
     lines.erase(lines.begin() + 1);
     CHECK(lines[0] ==
-          "gxm census of frame 7: 4 draws: opaque 1, opaque with discard 2, blended 1, blended with discard 0; pass type "
-          "changes 2; alpha test a>0 2, a>ref 0, other 0; alpha kill 0, clip 0; opaque discard writing depth 2");
+          "gxm census of frame 7: 4 draws: opaque 1, opaque with discard 2, blended 1, blended with discard 0; blending turned "
+          "off 0/0 indices; no culling 0/0 indices; pass type changes 2; alpha test a>0 2, a>ref 0, other 0; alpha kill 0, clip 0; opaque discard writing depth 2");
     CHECK(lines[1] == "gxm census program 0000000000000011: 2 draws (1 blended), 60 indices, discard bits 0");
     CHECK(lines[2] == "gxm census program 0000000000000022: 2 draws (0 blended), 60 indices, discard bits 1");
     lines.clear();

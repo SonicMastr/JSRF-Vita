@@ -21,6 +21,7 @@ struct AlphaFormula {
     bool known = false;
     bool keeps_equal = false;   // the test is a >= r rather than a > r
     uint8_t texture[4] = {}, vertex = 0, factor = 0;
+    uint8_t plain = 0;   // bit n: texture n is read at coordinate set n as it is, times textureScale[n] (region.h)
 };
 // Of a fixed-function pixel program's HLSL with an alpha test; unknown for anything else.
 AlphaFormula alpha_formula(std::string_view hlsl);
@@ -48,22 +49,30 @@ enum class AlphaDecision : uint8_t {
     kNoTest,           // the program does not discard
     kRemovedOpaque,    // the alpha cannot be 0: the program without the test
     kRemovedBlend,     // blended so that a fragment with alpha 0 changes nothing
+    kRemovedRegion,    // the alpha cannot be 0 where the draw's coordinates are (region.h)
     kKeptSwitch,       // JET2_GXM_DISCARD=keep
     kKeptOtherDiscard, // alpha kill, clip planes, or another comparison
     kKeptNoVariant,    // the bank has no program without the test
     kKeptFormula,      // the alpha is not a product the analysis understands
-    kKeptTexture,      // a texture has texels too close to 0
+    kKeptTexture,      // a texture has texels too close to 0, and the draw's coordinates are not bounded
+    kKeptRegion,       // the same where they are: the region holds such texels
     kKeptVertex,       // the vertex colour's alpha is 0 somewhere or unknown
     kKeptUnkept,       // the vertex colour is in the draw's own vertices, which are not examined
     kKeptFactor,       // the texture factor's alpha
     kCount
 };
-inline bool removes_test(AlphaDecision d) { return d == AlphaDecision::kRemovedOpaque || d == AlphaDecision::kRemovedBlend; }
+inline bool removes_test(AlphaDecision d) {
+    return d == AlphaDecision::kRemovedOpaque || d == AlphaDecision::kRemovedBlend || d == AlphaDecision::kRemovedRegion;
+}
 
 // Whether a fragment whose alpha is 0 leaves the target as it was, so that discarding it changes nothing: blending adds
 // src * SrcAlpha (0) to a destination kept whole, and neither depth nor stencil is written for it.
 enum class ZeroAlpha : uint8_t { kChangesNothing, kWritesDepthOrStencil, kBlendFactors };
 ZeroAlpha zero_alpha(const gpu::State& state, bool has_depth);
+
+// Whether a blend leaves exactly the source when its alpha is 1 (SRCALPHA/INVSRCALPHA and the like), so that such a
+// draw can be drawn without blending. Only then is it opaque to the hidden-surface removal.
+bool blend_copies_at_alpha_one(const gpu::State& state);
 
 // The inputs' smallest alpha, 0 to 1; negative: not known.
 struct AlphaBounds {
@@ -73,5 +82,7 @@ struct AlphaBounds {
 // Whether every fragment passes a > reference (or >=), reference 0 to 255, with 0.5/255 to spare for rounding. On
 // kKept*, the first input that stands in the way.
 AlphaDecision prove_alpha_test(const AlphaFormula& formula, const AlphaBounds& bounds, uint32_t reference);
+// Whether every fragment's alpha is exactly 1: every input the formula multiplies is known to be 1 everywhere.
+bool alpha_is_one(const AlphaFormula& formula, const AlphaBounds& bounds);
 
 }  // namespace jet2::gxm

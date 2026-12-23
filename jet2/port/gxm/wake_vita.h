@@ -1,4 +1,4 @@
-// The ring's and the GPU progress's WakeSignal (wake.h) over a kernel semaphore of at most one count.
+// The ring's and the GPU progress's WakeSignal (wake.h) over a kernel event flag of one bit.
 #pragma once
 
 #include <psp2/types.h>
@@ -21,7 +21,7 @@ public:
     void wait() override;
 
 private:
-    SceUID sema_ = -1;
+    SceUID flag_ = -1;
 };
 
 }  // namespace jet2::gxm

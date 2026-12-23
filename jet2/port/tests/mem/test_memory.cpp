@@ -185,6 +185,21 @@ TEST_CASE("a full arena takes overflow segments of the other kind, up to the cap
     CHECK(arena.stats().failures == 1);
 }
 
+TEST_CASE("an arena says before it maps another block, and only then") {
+    FakeMemory memory;
+    GpuArena arena(memory, spec(256u << 10, 512u << 10, 2));
+    std::string err;
+    REQUIRE(arena.init(err));
+    std::vector<uint32_t> mapped_at;   // blocks mapped when the arena said it would grow
+    arena.set_before_growth([&] { mapped_at.push_back(memory.mapped_total); });
+    Allocation primary, first, second;
+    REQUIRE(arena.allocate(256u << 10, primary, err));
+    CHECK(mapped_at.empty());
+    REQUIRE(arena.allocate(256u << 10, first, err));
+    REQUIRE(arena.allocate(256u << 10, second, err));
+    CHECK(mapped_at == std::vector<uint32_t>{1});
+}
+
 TEST_CASE("an arena whose memory is not there says so") {
     FakeMemory memory;
     memory.cdram_left = 0;
