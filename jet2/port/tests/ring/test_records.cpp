@@ -1,5 +1,6 @@
 // Every record type through Recorder -> Ring -> Player -> a Sink, compared field by field with what went in.
 #include <algorithm>
+#include <new>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -82,8 +83,8 @@ TEST_CASE("records: a draw is published as soon as it is recorded, with what was
     CHECK_FALSE(path.player.step());
     SampleDraw sample;
     path.recorder.submit(sample.draw);
-    CHECK(path.player.step());
-    CHECK(path.player.step());
+    // the clear, the fills of the draw's four blocks and the draw
+    for (int record = 0; record < 6; record++) CHECK(path.player.step());
     CHECK_FALSE(path.player.step());
     CHECK(path.sink.ops() == std::vector<std::string>{"clear_depth", "draw"});
 }
@@ -850,4 +851,307 @@ TEST_CASE("records: a shot frame compared between program sets is drawn again wi
                                           "end_frame", "shot reference", "use_reference_programs", "present"});
     CHECK(path.sink.calls[3].on);
     CHECK_FALSE(path.sink.calls[7].on);
+}
+
+// ---- the render thread fills the frame slots (records.h FillSlot, FillConstants) ----------------------------------
+
+namespace {
+
+// What each draw of the sequence below was asked to show.
+struct Expected {
+    std::vector<uint8_t> vertex_constants, pixel_constants, vertices;
+    std::vector<uint32_t> indices;
+};
+
+// Draws that take every way into the slot: blocks of constants that are new, reused, changed in a row and zero-filled;
+// 16-bit and 32-bit indices, both as line strips too; a stream too large for a record; a draw the slot cannot hold; and
+// the same constants in the next frame. Plays what it records and returns what each draw was to show.
+std::vector<Expected> play_sequence(Path& path) {
+    std::vector<Expected> expected;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    info.pixel_generation = 1;
+    info.vertex_buffer_bytes = 400;  // more than the game sends: zeros past it
+    const auto submit = [&](std::vector<uint32_t> indices) {
+        if (!path.recorder.submit(sample.draw, info)) return;  // dropped
+        Expected e;
+        e.vertex_constants = sample.constants_v;
+        e.vertex_constants.resize(400, 0);
+        e.pixel_constants = sample.constants_p;
+        if (sample.draw.vertices)
+            e.vertices = bytes_of(sample.draw.vertices, size_t{sample.draw.stride} * sample.draw.vertexCount);
+        e.indices = std::move(indices);
+        expected.push_back(std::move(e));
+        path.play();
+    };
+    const std::vector<uint32_t> quad = {0, 1, 2, 2, 1, 3};
+
+    submit(quad);  // everything new
+    submit(quad);  // both constant blocks reused
+    sample.constants_v[5 * 16 + 3] ^= 1;
+    info.vertex_generation = 2;
+    submit(quad);  // one row of the vertex constants
+    sample.constants_p[7] ^= 1;
+    info.pixel_generation = 2;
+    sample.draw.state.topology = gpu::TOPOLOGY_LINE_STRIP;
+    sample.indices = {0, 1, 2, 3, 1};
+    sample.draw.indices = sample.indices.data();
+    sample.draw.indexCount = 5;
+    submit({0, 1, 1, 2, 2, 3, 3, 1});  // a strip of 16-bit indices, and new pixel constants
+
+    // more vertices than 16 bits can name, without a stream of them: 32-bit indices
+    sample.draw.vertices = nullptr;
+    sample.draw.vertexCount = 0x10001;
+    sample.indices = {0, 0x10000, 7};
+    sample.draw.indexCount = 3;
+    submit({0, 0x10000, 0x10000, 7});  // a strip
+    sample.draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+    submit({0, 0x10000, 7});
+
+    // a stream of 64 KB: past what a record takes
+    std::vector<float> large(8 * 2000);
+    std::iota(large.begin(), large.end(), 0.25f);
+    sample.draw.vertices = large.data();
+    sample.draw.vertexCount = 2000;
+    sample.indices = {0, 1, 1999};
+    submit({0, 1, 1999});
+
+    // a stream larger than a slot: the draw is dropped, with new vertex constants that must not be taken as sent
+    std::vector<float> huge(4 * 0x10001);
+    sample.constants_v[9 * 16] ^= 1;
+    info.vertex_generation = 3;
+    sample.draw.vertices = huge.data();
+    sample.draw.stride = 16;
+    sample.draw.vertexCount = 0x10001;
+    submit({});
+
+    // the next draw brings those constants
+    sample.draw.vertices = sample.vertices.data();
+    sample.draw.stride = 32;
+    sample.draw.vertexCount = 4;
+    sample.indices = quad;
+    sample.draw.indices = sample.indices.data();
+    sample.draw.indexCount = 6;
+    submit(quad);
+    path.recorder.present();
+    path.play();
+    submit(quad);  // another slot: the same constants are filled into it
+    return expected;
+}
+
+void check_draws(const Path& path, const std::vector<Expected>& expected) {
+    REQUIRE(path.sink.draws.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); i++) {
+        CAPTURE(i);
+        const CapturedDraw& got = path.sink.draws[i];
+        CHECK(got.vertex_constants == expected[i].vertex_constants);
+        CHECK(got.pixel_constants == expected[i].pixel_constants);
+        CHECK(got.vertices == expected[i].vertices);
+        CHECK(got.indices == expected[i].indices);
+    }
+}
+
+// Where a draw's block lies in its path's slot memory, or -1 without one.
+long long offset_in(const Path& path, const void* at) {
+    return at ? static_cast<const uint8_t*>(at) - path.slot_memory.base() : -1;
+}
+
+}  // namespace
+
+TEST_CASE("records: the render thread's fills leave the slots byte for byte as the device thread's copies do") {
+    constexpr uint32_t kSlot = 1u << 18;
+    Path render(1u << 16, kSlot, jet2::gxm::SlotFill::kRender), device(1u << 16, kSlot, jet2::gxm::SlotFill::kDevice);
+    const std::vector<Expected> expected = play_sequence(render);
+    REQUIRE(play_sequence(device).size() == expected.size());
+    CHECK(expected.size() == 9);
+    CHECK(render.recorder.stats().dropped_draws == 1);
+    CHECK(device.recorder.stats().dropped_draws == 1);
+    check_draws(render, expected);
+    check_draws(device, expected);
+    for (size_t i = 0; i < expected.size(); i++) {
+        CAPTURE(i);
+        const CapturedDraw &a = render.sink.draws.at(i), &b = device.sink.draws.at(i);
+        CHECK(offset_in(render, a.vertex_constants_at) == offset_in(device, b.vertex_constants_at));
+        CHECK(offset_in(render, a.pixel_constants_at) == offset_in(device, b.pixel_constants_at));
+        CHECK(offset_in(render, a.vertices_at) == offset_in(device, b.vertices_at));
+        CHECK(offset_in(render, a.indices_at) == offset_in(device, b.indices_at));
+    }
+    const uint8_t *a = render.slot_memory.base(), *b = device.slot_memory.base();
+    CHECK(std::mismatch(a, a + 3 * kSlot, b).first - a == 3 * kSlot);  // the offset of the first byte that differs
+}
+
+TEST_CASE("records: after submit the consumer sees the fill records and the draw without another record") {
+    Path path;
+    SampleDraw sample;
+    CHECK_FALSE(path.player.step());
+    path.recorder.submit(sample.draw);
+    // the fills of vertex constants, pixel constants, vertices and indices, then the draw: five, and nothing after them
+    // that could have published them
+    for (int record = 0; record < 5; record++) CHECK(path.player.step());
+    CHECK_FALSE(path.player.step());
+    REQUIRE(path.sink.draws.size() == 1);
+    CHECK(path.sink.draws[0].vertex_constants == sample.constants_v);
+    CHECK(path.sink.draws[0].pixel_constants == sample.constants_p);
+}
+
+TEST_CASE("records: with the device thread filling, a draw is one record and its blocks are written at once") {
+    Path path(1u << 16, 1u << 20, jet2::gxm::SlotFill::kDevice);
+    SampleDraw sample;
+    path.recorder.submit(sample.draw);
+    // the slot's first block: 336 bytes of vertex constants, then 528 of pixel constants (nothing played yet)
+    CHECK(std::memcmp(path.slot_memory.base(), sample.constants_v.data(), 336) == 0);
+    CHECK(std::memcmp(path.slot_memory.base() + 336, sample.constants_p.data(), 528) == 0);
+    CHECK(path.player.step());
+    CHECK_FALSE(path.player.step());
+}
+
+TEST_CASE("records: what does not fit a record is copied at once") {
+    SUBCASE("a stream past 16 KB") {
+        Path path;
+        SampleDraw sample;
+        std::vector<float> large(8 * 600);  // 19200 bytes
+        std::iota(large.begin(), large.end(), 0.5f);
+        sample.draw.vertices = large.data();
+        sample.draw.vertexCount = 600;
+        path.recorder.submit(sample.draw);
+        // the stream is in the slot already, after 336 and 528 bytes of constants, which the render thread still owes
+        CHECK(std::memcmp(path.slot_memory.base() + 864, large.data(), 19200) == 0);
+        CHECK(path.slot_memory.base()[0] == 0xCD);
+        path.play();
+        CHECK(path.sink.draws.at(0).vertices == bytes_of(large.data(), 19200));
+        CHECK(path.sink.draws.at(0).vertex_constants == sample.constants_v);
+    }
+    SUBCASE("a constants block past what a small ring takes") {
+        Path path(1u << 12);  // records of at most 2 KB
+        SampleDraw sample;
+        sample.constants_v = pattern(3392, 13);
+        sample.draw.vertexConstants = sample.constants_v.data();
+        sample.draw.vertexConstantBytes = 3392;
+        path.recorder.submit(sample.draw);
+        CHECK(std::memcmp(path.slot_memory.base(), sample.constants_v.data(), 3392) == 0);
+        path.play();
+        sample.constants_v[100] ^= 1;
+        path.recorder.submit(sample.draw);
+        path.play();
+        CHECK(path.sink.draws.at(1).vertex_constants == sample.constants_v);
+    }
+}
+
+namespace {
+
+// A record written into the ring by hand, as the recorder writes it: `tail` follows it, rounded up to 4 bytes.
+template <class Record, class Fill>
+void record_by_hand(jet2::gxm::Ring& ring, jet2::gxm::RecordType type, const std::vector<uint8_t>& tail, Fill fill) {
+    const uint32_t bytes = static_cast<uint32_t>(sizeof(Record) + (tail.size() + 3) / 4 * 4);
+    Record* record = new (ring.reserve(bytes)) Record;
+    record->header = {static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
+    fill(*record);
+    std::memcpy(record + 1, tail.data(), tail.size());
+    ring.commit();
+}
+
+}  // namespace
+
+TEST_CASE("records: a fill writes its block and not a byte outside it") {
+    Path path;
+    uint8_t* const slot = path.slot_memory.base();
+    record_by_hand<jet2::gxm::FillSlotRecord>(path.ring, jet2::gxm::RecordType::FillSlot, {'a', 'b', 'c', 'd', 'e'},
+                                              [&](jet2::gxm::FillSlotRecord& r) {
+                                                  r.to.set(slot + 32);
+                                                  r.bytes = 5;
+                                                  r.zeros = 3;
+                                              });
+    jet2::gxm::ConstantsMirror mirror{64};
+    const auto block = pattern(20, 3);
+    std::vector<uint8_t> runs(jet2::gxm::ConstantsMirror::runs_room(20));
+    runs.resize(mirror.diff(block.data(), 20, runs.data()).bytes);
+    record_by_hand<jet2::gxm::FillConstantsRecord>(path.ring, jet2::gxm::RecordType::FillConstants, runs,
+                                                   [&](jet2::gxm::FillConstantsRecord& r) {
+                                                       r.to.set(slot + 64);
+                                                       r.bytes = 20;
+                                                       r.zeros = 12;
+                                                   });
+    path.play();
+
+    CHECK(slot[31] == 0xCD);
+    CHECK(std::memcmp(slot + 32, "abcde", 5) == 0);
+    CHECK(std::vector<uint8_t>(slot + 37, slot + 40) == std::vector<uint8_t>(3, 0));
+    CHECK(slot[40] == 0xCD);
+    CHECK(slot[63] == 0xCD);
+    CHECK(std::vector<uint8_t>(slot + 64, slot + 84) == block);
+    CHECK(std::vector<uint8_t>(slot + 84, slot + 96) == std::vector<uint8_t>(12, 0));
+    CHECK(slot[96] == 0xCD);
+}
+
+TEST_CASE("records: a shot frame's second drawing reads the blocks the first filled") {
+    Path path;
+    SampleDraw sample;
+    path.player.set_shots({1}, jet2::gxm::ShotCompare::kAlphaRules);
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    path.recorder.submit(sample.draw, info);  // frame 0, not shot
+    path.recorder.present();
+    path.play();
+    // frame 1: two blocks that each differ from the one before in a row, so that a delta applied a second time, to a
+    // mirror that has moved on, would fill a block that never was
+    const auto original = sample.constants_v;
+    sample.constants_v[16] ^= 1;
+    info.vertex_generation = 2;
+    path.recorder.submit(sample.draw, info);
+    const auto first = sample.constants_v;
+    sample.constants_v = original;
+    sample.constants_v[3 * 16] ^= 1;
+    sample.draw.vertexConstants = sample.constants_v.data();
+    info.vertex_generation = 3;
+    path.recorder.submit(sample.draw, info);
+    const auto second = sample.constants_v;
+    path.recorder.end_frame(&g_textures[1], 960, 544);
+    path.recorder.present();
+    path.play();
+    const auto& d = path.sink.draws;
+    REQUIRE(d.size() == 5);
+    CHECK(d[1].vertex_constants == first);
+    CHECK(d[2].vertex_constants == second);
+    CHECK(d[3].vertex_constants == first);
+    CHECK(d[4].vertex_constants == second);
+    CHECK(d[3].vertex_constants_at == d[1].vertex_constants_at);
+    CHECK(d[4].vertex_constants_at == d[2].vertex_constants_at);
+    // and the next frame's delta starts from the second draw's block
+    sample.constants_v[9 * 16] ^= 1;
+    info.vertex_generation = 4;
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    CHECK(d.at(5).vertex_constants == sample.constants_v);
+}
+
+TEST_CASE("records: what the render thread is left to fill is counted, the constants in rows") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    info.pixel_generation = 1;
+    path.recorder.submit(sample.draw, info);
+    jet2::gxm::RecorderStats stats = path.recorder.stats();
+    CHECK(stats.fill_slot_records == 3);  // pixel constants, vertices and indices
+    CHECK(stats.fill_slot_bytes == 528 + 128 + 12);
+    CHECK(stats.fill_constant_records == 1);
+    CHECK(stats.fill_constant_rows == 21);  // 336 bytes
+    sample.constants_v[16] ^= 1;
+    info.vertex_generation = 2;
+    path.recorder.submit(sample.draw, info);
+    stats = path.recorder.stats();
+    CHECK(stats.fill_slot_records == 5);
+    CHECK(stats.fill_constant_records == 2);
+    CHECK(stats.fill_constant_rows == 22);
+    CHECK(stats.slot_bytes == path.recorder.stats().vertex_constant_bytes + stats.pixel_constant_bytes +
+                                  stats.stream_bytes);
+    // with the device thread filling there are none
+    Path device(1u << 16, 1u << 20, jet2::gxm::SlotFill::kDevice);
+    SampleDraw again;
+    device.recorder.submit(again.draw);
+    CHECK(device.recorder.stats().fill_slot_records == 0);
+    CHECK(device.recorder.stats().fill_slot_bytes == 0);
+    CHECK(device.recorder.stats().fill_constant_records == 0);
+    CHECK(device.recorder.stats().fill_constant_rows == 0);
 }

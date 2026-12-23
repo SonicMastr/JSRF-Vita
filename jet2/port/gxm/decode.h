@@ -8,6 +8,7 @@
 #include <vector>
 #include <vector>
 
+#include "constants_mirror.h"
 #include "gpu.h"
 #include "records.h"
 #include "ring.h"
@@ -93,6 +94,8 @@ public:
     virtual void write_shot(uint32_t frame, const char* name) { (void)frame, (void)name; }
 };
 
+// Plays the fill records into the frame slot itself (the vertex constants from a mirror of the recorder's,
+// constants_mirror.h) and everything else into the sink.
 class Player {
 public:
     Player(Ring& ring, Sink& sink) : ring_(ring), sink_(sink) {}
@@ -114,6 +117,8 @@ public:
 
 private:
     void draw(const DrawRecord& record);
+    void fill(const FillSlotRecord& record);
+    void fill(const FillConstantsRecord& record);
     void play(const RecordHeader* header);
     bool shooting() const;
     static std::unique_ptr<uint64_t[]> copy_of(const RecordHeader* header);
@@ -123,6 +128,9 @@ private:
     ShotCompare compare_ = ShotCompare::kNone;
     // of the frame being shot: its drawing records, and its releases, held until it has been drawn again
     std::vector<std::unique_ptr<uint64_t[]>> replay_, releases_;
+    // The vertex constants as the recorder last sent them; a fill record changes it and is never played twice (a shot
+    // frame's second drawing replays only its drawing records, whose blocks are filled already)
+    ConstantsMirror vertex_mirror_{kFillSlotInlineBytes};
 
     Ring& ring_;
     Sink& sink_;
