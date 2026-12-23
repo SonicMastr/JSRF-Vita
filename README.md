@@ -104,6 +104,22 @@ A native build's translation reaches guest memory directly, from one base held i
 
 The translation reads every jump table's row from guest memory as the original does: each row the translator found (bounded by the checks before the jump, or read from the export's marks for the game's state dispatches, which have none) is a case, and a row the game wrote later goes through the dispatch table. Its manifest (`build\win-x64-debug\recomp\recomp_manifest.txt`) ends with a coverage report: every table jump with its rows and how they were bounded, every code address held in `.rdata` and `.data` with what lies there, every call table, every function pointer the code calls through, and every routine handed to `CreateThread`, `_atexit` or the kernel. The generation fails, and with it the build, when a table jump's case, a vtable's or call table's row, a function pointer's value or a registered routine has no translation; the manifest's `missing` lines name each (`docs/superpowers/notes/2026-10-18-recomp-table-coverage.md`).
 
+### The Jet2-based PS Vita port (WSL)
+
+The PS Vita port in progress is built from source (spec M28 §6): your own clone of [Jet2](https://github.com/2Jet2Set/Jet2), the game and its host layer, compiled for the Vita over this repository's platform layer and libgxm renderer (`jet2/port/`). Nothing of Jet2, of its decompilation or of the XDK is in this repository; the build reads your copies and writes only outside them.
+
+```bash
+JET2=/path/to/Jet2 bash scripts/jet2_port_build.sh        # --no-link compiles only
+```
+
+It needs a clone of Jet2 at commit `837fa76` with its `Jet2Decomp` submodule, the XDK 4361's headers (`XDK_INCLUDE`, default `xdk/include` beside the clone), [VitaSDK](https://vitasdk.org) under `$VITASDK`, clang 18 with LLVM 18's libLTO, and Python 3. The script's head lists every variable. The results are in `JET2_PORT_BUILD` (default `$HOME/.cache/jet2-port`): `eboot.bin` (not packaged), `link/jet2.elf`, `compile-failures.txt` and `undefined.txt` (empty when the link succeeds). The exit code is 2 when the link fails.
+
+The program reads its options, one `--name value` a line, from `ux0:data/jsrf/jet2.cfg`: `--data` (the folder with `default.xbe` and `Media`), `--userdata`, `--log`, `--renderer null|gxm`, `--bank` (the shader bank, built offline; default `ux0:data/jsrf/bank.jet2gxm`), `--run-for <seconds>` and `--env NAME=VALUE`. The full list is at the head of `jet2/port/host/platform_main.cpp`. It has run only on a development kit so far, from the title through the flyover at 30 to 42 frames a second; the target is 60.
+
+Its tests run in WSL, one script a suite: `bash jet2/port/tests/<suite>/run.sh` (audio, bank, device, device_cost, digest, game, mem, platform, profile, ring, sink).
+
+The build below is the earlier route, the translation of the XBE, which stays as the reference.
+
 ### The PS Vita build (WSL)
 
 The PS Vita build (spec M13 §3, M15) uses `xplat` on SDL3's Vita port and the GLES2 renderer on vitaGL. It builds the smoke app and, when `JSRF_RECOMP_DIR` names a translation of your XBE, the native game host. The bounded-storage production package completes the opening route on the devkit. Final device parity, desktop suites and branch review pass; the measured speed and remaining coverage are described below. Build from WSL (or Linux):

@@ -1,6 +1,8 @@
 # M28: the game from source (the Jet2 decompilation as the base)
 
-Date: 2026-12-22. Status: in progress (the game compiles; nothing links yet).
+Date: 2026-12-22. Status: in progress. Since the correction of section 6 the base is the Jet2 port itself: it runs
+the title on the devkit with the libgxm renderer, 30 to 42 frames a second (2026-12-23). Sections 2 to 4 describe the
+first route (Jet2Decomp under the repository's own platform libraries), which section 6 replaces where they differ.
 
 The user's direction of 2026-12-22: "Use this as a base/source for the new progress
 https://github.com/2Jet2Set/Jet2". This spec replaces the static translation of the XBE (M13) as the PS Vita's game
@@ -121,3 +123,59 @@ JET2DECOMP=/path/to/Jet2Decomp XDK_INCLUDE=/path/to/xdk/include bash scripts/jet
 in WSL, with VitaSDK and clang 18. It writes `build/jet2-vita/libjet2game.a` and lists the units that fail.
 `jet2/vita/prelude.h` is included ahead of every unit; `jet2/vita/patch_xdk.py` and `patch_source.py` hold every
 change made to the copies, each with its reason.
+
+## 6. The Jet2 port as the base (since 2026-12-22)
+
+The user corrected the direction on the day this spec was written: "Sorry, not jet2decomp. Just jet2 and how it
+handles everything + custom renderer", with "Why are we not targeting 60fps????" and "Make sure this is optimized for
+4 cores". These decisions replace D1 and D7 and the build of section 4. D2 to D6 and D8 to D10 hold as written.
+
+**M28-D11. The base is the Jet2 port, whole.** The Vita build compiles the user's clone of Jet2 (pinned at
+`837fa76`, with its Jet2Decomp submodule): the game as Jet2's own build prepares it (Jet2Decomp's source with Jet2's
+`src/` overlay, patched for a 32-bit target, `jet2/port/build/shadow.py` and `edits.py`), and Jet2's host layer
+(`host/`: the Direct3D device over `host/gpu.h`, the sound, the input, the files and the rest of its replacements
+for the Xbox libraries; `build/units.py` lists the host files that are left out, each with its reason). The repository's `xd3d8`, `rhi`,
+`xkrnl`, `xapi` and `xdsound` and the static recompiler are no longer on the Vita's route. They remain the hybrid
+host's, and the place to look first for how a costly subsystem was solved before.
+
+**M28-D12. Nothing of Jet2 is committed.** Jet2 has no licence file. The repository holds only: new files of ours
+(`jet2/port/`); the build (`jet2/port/build/`, started by `scripts/jet2_port_build.sh`), which compiles the clone
+into a folder outside both trees; and anchored edits. An edit is a short anchor of Jet2's text, its replacement, the
+number of times the anchor must occur and a reason, in a list beside the code it serves (`PATCH_LISTS` in
+`build/config.py`), applied to a copy in the build folder. An anchor that no longer occurs as often as stated stops
+the build. The clone is never modified, and no copy of a Jet2 file is written inside the repository, also not under
+an ignored folder.
+
+**M28-D13. Under Jet2's host lies a platform layer of ours** (`jet2/port/platform`): the Win32 and C runtime calls
+Jet2's host and the game make (threads, events, critical sections, waits, files, virtual memory, the clock), written
+over the Vita's kernel, with a PC build for tests. Every thread has a role, and one table gives each role its core
+and priority (`platform/src/placement.cpp`).
+
+**M28-D14. Four cores.** The build is tuned for four cores (the fourth needs CapUnlocker). With three it must start
+and run correctly through a checked fallback; its speed there is not a goal.
+
+**M28-D15. The renderer is a libgxm implementation of Jet2's `gpu::Device`** (`jet2/port/gxm`). The device layer's
+draws are recorded into a ring and played by a render thread. Shader programs come from a bank built offline with
+`psp2cgc` from the keys the game uses; nothing is compiled on the device. `--renderer null` is a device that draws
+nothing, for runs that measure the game alone. Every libgxm and kernel fact is taken from the SDK reference and
+cited where it is used.
+
+**M28-D16. The target is 60 frames a second in the title flyover**, the heaviest window: the game's thread, the
+device layer and the render thread each under 16 ms, and the GPU's frame under 16 ms. The performance work is
+specs and plans M29 (the audits and their fixes) and M30 (the device layer on its own thread).
+
+**M28-D17. What proves a change.** The picture is what Jet2 draws. A change that is meant to leave the picture alone
+is proven by the frame digest (spec M30, D10 and plan M30a): two builds run with `JET2_EVERY_TICK=1` and the same
+`JET2_DIGEST` window must log the same hash for the same tick. The title's content goes by the game's tick, not by
+time, so runs are compared by tick and never by second. Timing decisions come from Razor captures (CPU with symbols,
+and GPU), not from the log's own numbers.
+
+### Building (replaces section 4)
+
+```
+JET2=/path/to/Jet2 [XDK_INCLUDE=/path/to/xdk/include] bash scripts/jet2_port_build.sh
+```
+
+in WSL, with VitaSDK, clang 18 and LLVM 18's libLTO. Everything is written to `JET2_PORT_BUILD` (default
+`$HOME/.cache/jet2-port`): `eboot.bin`, `link/jet2.elf`, `compile-failures.txt`, `undefined.txt`. The script's head
+lists its variables.
