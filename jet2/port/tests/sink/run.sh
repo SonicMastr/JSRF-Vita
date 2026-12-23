@@ -50,8 +50,10 @@ g++ -pthread "${objects[@]}" -o "$out/sink_tests"
 if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "== Vita compile"
     # A frame past 16 KB is an error: the render thread's stack held less than the sink it once built there.
+    # -Wno-psabi, as the builds have it (cmake/vita_build.cmake): GCC notes at every std::sort of 64-bit values that
+    # their passing changed in GCC 7.1, and everything here is built by one compiler.
     printf '%s\n' "$gxm"/*.cpp | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 "${warnings[@]}" \
-        -Wframe-larger-than=16384 \
+        -Wframe-larger-than=16384 -Wno-psabi \
         -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     echo "Vita compile check: OK"
 
