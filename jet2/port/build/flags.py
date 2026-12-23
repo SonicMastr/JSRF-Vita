@@ -60,7 +60,9 @@ def host(paths):
             f'-I{config.PORT / "include"}',
             # the Vita's <windows.h> stands before Jet2's POSIX one
             *([f'-I{platform}'] if platform.is_dir() else []),
-            f'-I{paths.host_source / "posix"}', f'-I{paths.host_source}']
+            f'-I{paths.host_source / "posix"}',
+            # the edited copies (gpu.h, xd3d.h) stand before the clone's
+            f'-I{paths.host_patched}', f'-I{paths.host_source}']
 
 
 def platform(paths):

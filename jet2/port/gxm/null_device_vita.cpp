@@ -131,7 +131,7 @@ private:
 
 }  // namespace
 
-// Stands where host/device.cpp makes its Vulkan device (edits.HOST_EDITS). There is no libgxm renderer yet.
-Device * CreateGxm(SDL_Window *, UINT, UINT) { return new NullDevice; }
+// --renderer null (host/renderer.cpp).
+Device * CreateNull(SDL_Window *, UINT, UINT) { return new NullDevice; }
 
 }  // namespace gpu

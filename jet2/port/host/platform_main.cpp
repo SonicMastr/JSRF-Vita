@@ -9,7 +9,9 @@
 //   --env NAME=VALUE     a variable for Jet2's JSRF_ switches
 // and this program's own:
 //   --run-for <seconds>  end the process after so long
-//   --renderer null|gxm  only "null" (gxm/null_device.cpp) exists
+//   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
+//   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
+//   --console 1          keep echoing the log to the debug console after start-up (slow)
 #include <jet2_platform.h>
 
 #include <psp2/io/stat.h>
@@ -26,6 +28,7 @@
 #include <string>
 
 #include "host.h"
+#include "log_queue.h"
 
 // Read before main (Sony: System_Internals_Guide.md, "Specifying the Stack Size of the User Main Thread", line 6133;
 // the example at line 2203). Jet2 runs the whole game on this thread. _newlib_heap_size_user is VitaSDK's: newlib's
@@ -52,11 +55,19 @@ int game_main();   // the game's main (include/posix.h renames it)
 // Addresses in the log are this run's: the ELF (jet2.elf beside eboot.bin) is linked at 0x81000000.
 extern "C" char __executable_start[];
 
-// host/log.cpp's lines (edits.py): every one to the debug console, which psp2run shows (newlib's stdout goes nowhere),
-// and to platform.log while Jet2's own log is not open.
-void jet2_host_line(const char * line, bool logged) {
-	sceClibPrintf("jet2: %s\n", line);
-	if (logged) return;
+// host/log.cpp's lines (edits.py): to the debug console during start-up (psp2run shows it; newlib's stdout goes
+// nowhere), then only with --console 1; to Jet2's own log by the writer thread, and to platform.log while it is not open.
+static bool g_console;
+static bool g_startedUp;
+
+void jet2_host_line(const char * line, FILE * file) {
+	if (g_console || !g_startedUp) sceClibPrintf("jet2: %s\n", line);
+	// host/device.cpp says this once the renderer is up: start-up is over
+	if (!strcmp(line, "device ready")) g_startedUp = true;
+	if (file) {
+		jet2_log_queue(file, line);
+		return;
+	}
 	jet2::log_line("%s", line);
 	jet2::log_flush();
 }
@@ -65,6 +76,7 @@ void jet2_host_line(const char * line, bool logged) {
 void jet2_host_fatal(const char * format, va_list args) {
 	char reason[1000];
 	vsnprintf(reason, sizeof reason, format, args);
+	jet2_log_queue_flush();
 	sceClibPrintf("jet2: fatal: %s\n", reason);
 	jet2::log_line("fatal: %s", reason);
 	jet2::log_flush();
@@ -77,6 +89,8 @@ constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";
 struct Options {
 	jet2::Config folders;
 	std::string renderer = "null";
+	std::string bank;
+	bool console = false;
 	unsigned runFor = 0;   // seconds; 0: no limit
 };
 
@@ -101,6 +115,8 @@ Options ReadOptions(int argc, char ** argv) {
 		if (name == "--xbe") options.folders.data = value.substr(0, value.find_last_of("/\\"));
 		else if (name == "--renderer") options.renderer = value;
 		else if (name == "--run-for") options.runFor = static_cast<unsigned>(strtoul(value.c_str(), nullptr, 10));
+		else if (name == "--bank") options.bank = value;
+		else if (name == "--console") options.console = value != "0";
 		else printf("options: %s is not one of this port's\n", name.c_str());
 	}
 	return options;
@@ -125,6 +141,7 @@ void SetUp(const jet2::Config & folders) {
 int EndAfter(SceSize, void * argument) {
 	for (unsigned left = *static_cast<unsigned *>(argument); left; left--) sceKernelDelayThread(1000000);
 	HostLog("--run-for is over");
+	jet2_log_queue_flush();
 	fflush(nullptr);
 	jet2::log_flush();
 	sceKernelExitProcess(0);
@@ -175,17 +192,29 @@ int main(int argc, char ** argv) {
 	jet2::trace_main_stack(&top, sceUserMainThreadStackSize);
 	g_mainThread = sceKernelGetThreadId();
 	const Options options = ReadOptions(argc, argv);
+	g_console = options.console;
 	SetUp(options.folders);
+	// what the port's other files read (host/renderer.cpp, gxm/gpu_gxm_vita.cpp)
+	setenv("JET2_RENDERER", options.renderer.c_str(), 1);
+	if (!options.bank.empty()) setenv("JET2_BANK", options.bank.c_str(), 1);
+	const std::string userdata = options.folders.userdata.empty() ? options.folders.base + "/save" : options.folders.userdata;
+	setenv("JET2_MISS_FILE", (userdata + "/shader_misses.txt").c_str(), 0);
 	LogFolders(options.folders);
+	jet2::log_line("cpu3 (CapUnlocker): %s", jet2::cpu3_usable() ? "usable" : "not usable: its threads share CPU2");
 	// before any constructor of the host or the game: they may start threads
 	jet2::register_game_threads();
 	jet2::place_current_thread(jet2::Role::Game);
+	jet2::log_line("start-up: running the host's constructors");
 	Run(__start_jet2_host_ctors, __stop_jet2_host_ctors);
 	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
-	if (options.renderer != "null") HostLog("renderer %s does not exist yet: the null one is used", options.renderer.c_str());
+	if (options.renderer != "null" && options.renderer != "gxm")
+		HostLog("there is no renderer %s: the null one is used", options.renderer.c_str());
 	StartRunLimit(options.runFor);
+	jet2::log_line("start-up: running the game's constructors");
 	Run(__start_jet2_ctors, __stop_jet2_ctors);
+	jet2::log_line("start-up: the game's main");
 	const int result = game_main();
+	jet2_log_queue_flush();
 	fflush(nullptr);
 	jet2::log_flush();
 	sceKernelExitProcess(result);

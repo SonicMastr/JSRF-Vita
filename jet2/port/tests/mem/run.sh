@@ -56,7 +56,7 @@ fi
 # The Vita compile check: every source, the Vita files included, with the SDK headers. Link is not checked.
 if [ -x "$vita_cxx" ]; then
     for source in "$gxm"/*.cpp; do
-        "$vita_cxx" -std=gnu++17 -O2 -Wall -Wextra -Werror -mcpu=cortex-a9 -mfpu=neon -I "$gxm" "${jet2_includes[@]}" \
+        "$vita_cxx" -std=gnu++17 -O2 -Wall -Wextra -Werror -mcpu=cortex-a9 -mfpu=neon -I "$gxm" -I "$port_dir/platform/include" "${jet2_includes[@]}" \
             -c "$source" -o "$out/$(basename "$source" .cpp).vita.o"
     done
     echo "Vita compile check: OK"

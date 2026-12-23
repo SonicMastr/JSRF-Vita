@@ -33,6 +33,7 @@ public:
         args.context = &context_;
         args.setup = &setup;
         args.log = &log_line;
+        // the placement is ThreadPlacement's default, the placement table's render role: CPU1, priority 96
         std::string err;
         if (thread_.start(args, err)) return true;
         HostLog("%s", err.c_str());

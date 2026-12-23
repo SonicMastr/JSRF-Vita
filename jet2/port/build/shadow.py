@@ -129,7 +129,12 @@ def prepare_host(paths):
             raise SystemExit(f'shadow: {paths.host_patched} is not inside the output folder')
         shutil.rmtree(paths.host_patched)
     paths.host_patched.mkdir()
-    for name in sorted({edit[0] for edit in choice.HOST_EDITS}):
+    # A quoted include looks in the including file's folder first, so every host file that includes the edited gpu.h or
+    # xd3d.h is compiled from the copies' folder too; otherwise it would see the clone's gpu::Draw.
+    edited = {edit[0] for edit in choice.HOST_EDITS}
+    headers = re.compile(r'^#include "(?:gpu|xd3d)\.h"', re.M)
+    edited |= {p.name for p in paths.host_source.glob('*.cpp') if headers.search(p.read_text(encoding='latin-1'))}
+    for name in sorted(edited):
         shutil.copyfile(paths.host_source / name, paths.host_patched / name)
     for name, old, new, count, why in choice.HOST_EDITS:
         patch_source.replace(paths.host_patched / name, old, new, count, why)

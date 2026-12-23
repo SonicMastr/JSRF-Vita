@@ -23,7 +23,7 @@ mkdir -p "$out"
 warnings=(-Wall -Wextra -Werror)
 # -isystem: Jet2's headers are not ours to keep warning-free. host/posix gives them <windows.h>.
 includes=(-I"$gxm" -I"$here" -I"$repo/jet2/port/tests/bank" -I"$repo/jet2/port/tests/mem"
-          -I"$repo/external/doctest/doctest" -isystem "$JET2/host" -isystem "$JET2/host/posix")
+          -I"$repo/external/doctest/doctest" -isystem "$JET2/host" -isystem "$JET2/host/posix" -I"$repo/jet2/port/platform/include")
 
 sources=("$here"/*.cpp)
 for source in "$gxm"/*.cpp; do
@@ -55,7 +55,13 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     objects=("$out/main.vita.o")
     printf '%s\n' "$here/vita_link/main.cpp" | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 \
         "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
-    for source in "$gxm"/*.cpp; do objects+=("$out/$(basename "$source" .cpp).vita.o"); done
+    # display_vita and null_device_vita are the port's, not the sink's: they need the platform layer to link
+    for source in "$gxm"/*.cpp; do
+        case "$source" in
+            */display_vita.cpp | */null_device_vita.cpp) ;;
+            *) objects+=("$out/$(basename "$source" .cpp).vita.o") ;;
+        esac
+    done
     "$VITASDK/bin/arm-vita-eabi-g++" "${objects[@]}" -o "$out/vita_link.elf" -Wl,--fatal-warnings -lSceGxm_stub \
         -lSceDisplay_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub
     echo "Vita link check: OK"
