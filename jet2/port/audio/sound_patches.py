@@ -1,7 +1,8 @@
 """The port's edits of Jet2's host/sound.cpp (build/config.py PATCH_LISTS): the effects processor is the port's engine
 (audio/gp_engine.h) with a direct path around it while its effects are idle (audio/effects_path.h), the mixer thread
-calls the port's hooks (audio/sound_port.h), and its busiest float loops are vector ones (audio/mixer_math.h). Applied
-after the edits of build/edits.py, on the build's copy of the file."""
+calls the port's hooks (audio/sound_port.h), its busiest float loops are vector ones (audio/mixer_math.h), and a voice
+keeps its decoded ADPCM block and pitch step while they stay the same (audio/voice_cache.h). Applied after the edits of
+build/edits.py, on the build's copy of the file."""
 
 FILE = 'sound.cpp'
 
@@ -12,6 +13,7 @@ def host_edits():
          '#include "../audio/gp_engine.h"   // found through -Ijet2/port/include\n'
          '#include "../audio/sound_port.h"\n'
          '#include "../audio/mixer_math.h"\n'
+         '#include "../audio/voice_cache.h"\n'
          'using Dsp56300 = jet2audio::GpEngine;   // the same public surface as host/dsp56300.h\n', 1,
          "the port's effects engine"),
         (FILE, '\tbool muted = getenv("JSRF_MUTE") && atoi(getenv("JSRF_MUTE"));\n',
@@ -64,6 +66,25 @@ def host_edits():
          'the bins to 24 bits in vectors, without a call of lrintf a sample'),
         (FILE, '\t\tfor (float w : wanted) lowest = std::min(lowest, w);\n',
          '\t\tlowest = jet2audio::Lowest64(wanted);\n', 1, "the limiter's look-ahead in vectors"),
+        # what a voice keeps between mix blocks of 32 samples (audio/voice_cache.h): Jet2 decoded its ADPCM block again
+        # and called pow for its pitch in every one, 1,500 times a second a voice
+        (FILE, '\tlong long block = -1;\n\tSHORT decoded[64][2];\n',
+         '\tlong long block = -1;\n\tSHORT decoded[64][2];\n'
+         '\tjet2audio::DecodedFrom decodedFrom;   // [jet2/port/audio] the bytes that block was decoded from\n'
+         '\tjet2audio::PitchStep pitchStep;       // [jet2/port/audio] the step of the last pitch register\n', 1,
+         'what a voice keeps between mix blocks'),
+        (FILE, '\tconst BYTE * source = b.data + (size_t)block * 36 * b.channels;\n'
+         '\tint channels = b.channels > 2 ? 2 : b.channels;\n',
+         '\tconst BYTE * source = b.data + (size_t)block * 36 * b.channels;\n'
+         '\tint channels = b.channels > 2 ? 2 : b.channels;\n'
+         '\tb.decodedFrom.remember(source, b.channels);\n', 1, "the decoded block's source bytes"),
+        (FILE, '\tb.block = -1;  // the data may have been written since\n'
+         '\tdouble step = pow(2.0, b.pitchRegister / 4096.0);\n',
+         '\t// the data may have been written since: [jet2/port/audio] the decoded block is kept while its bytes are '
+         'the same\n'
+         '\tif (!b.decodedFrom.still(b.data, b.bytes, b.block, b.channels)) b.block = -1;\n'
+         '\tdouble step = b.pitchStep.of(b.pitchRegister);\n', 1,
+         'no decode of the same bytes and no pow of the same register'),
     ]
 
 
