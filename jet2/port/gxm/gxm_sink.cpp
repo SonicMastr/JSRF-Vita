@@ -452,6 +452,20 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
         std::memcpy(&reference, draw.pixel_constants + kAlphaReference, sizeof reference);
     seen.alpha_reference = static_cast<uint32_t>(reference);
     seen.indices = indices;
+    for (int unit = 0; unit < 4; ++unit) {
+        const gpu::Texture* texture = draw.textures[unit];
+        if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;
+        seen.texture = texture;
+        seen.width = texture->desc.width;
+        seen.height = texture->desc.height;
+        seen.levels = texture->desc.levels;
+        seen.format = texture->desc.format;
+        seen.zero_first = texture->zero_first;
+        seen.texels_first = texture->texels_first;
+        seen.zero_rest = texture->zero_rest;
+        seen.texels_rest = texture->texels_rest;
+        break;
+    }
     seen.decision = static_cast<AlphaDecision>(draw.alpha);
     seen.zero_alpha = zero_alpha(*draw.state, draw.depth != nullptr);
     census_.add(seen);

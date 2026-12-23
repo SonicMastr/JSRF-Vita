@@ -313,6 +313,41 @@ ZeroAlpha zero_alpha(const gpu::State& s, bool has_depth) {
     return s.blendEnable && adds && colour_kept && alpha_kept ? ZeroAlpha::kChangesNothing : ZeroAlpha::kBlendFactors;
 }
 
+uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
+                           uint32_t row_pitch) {
+    uint32_t zero = 0;
+    if (format == gpu::FORMAT_BGRA8) {
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x) zero += data[static_cast<size_t>(y) * row_pitch + 4 * x + 3] == 0;
+        return zero;
+    }
+    const uint32_t block_bytes = format == gpu::FORMAT_BC1 ? 8 : 16;
+    for (uint32_t y = 0; y < height; y += 4) {
+        const uint8_t* row = data + static_cast<size_t>(y / 4) * row_pitch;
+        for (uint32_t x = 0; x < width; x += 4) {
+            const uint8_t* b = row + static_cast<size_t>(x / 4) * block_bytes;
+            for (uint32_t i = 0; i < 16; ++i) {
+                if (x + i % 4 >= width || y + i / 4 >= height) continue;
+                if (format == gpu::FORMAT_BC1) {
+                    if ((b[0] | b[1] << 8) <= (b[2] | b[3] << 8)) zero += (b[4 + i / 4] >> (2 * (i % 4)) & 3) == 3;
+                } else if (format == gpu::FORMAT_BC2) {
+                    zero += (b[i / 2] >> (4 * (i % 2)) & 15) == 0;
+                } else {
+                    uint64_t indices = 0;
+                    std::memcpy(&indices, b + 2, 6);
+                    const int n = static_cast<int>(indices >> (3 * i)) & 7, a0 = b[0], a1 = b[1];
+                    const bool is_zero = n == 0 ? a0 == 0
+                                         : n == 1 ? a1 == 0
+                                         : a0 > a1 ? false
+                                                   : n == 6 || (n < 6 && a0 == 0 && a1 == 0);
+                    zero += is_zero;
+                }
+            }
+        }
+    }
+    return zero;
+}
+
 AlphaDecision prove_alpha_test(const AlphaFormula& formula, const AlphaBounds& bounds, uint32_t reference) {
     if (!formula.known) return AlphaDecision::kKeptFormula;
     float lowest = 1;

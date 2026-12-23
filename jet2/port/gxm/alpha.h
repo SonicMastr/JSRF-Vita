@@ -40,6 +40,9 @@ uint8_t min_alpha_bc1(const uint8_t* blocks, uint32_t width, uint32_t height, ui
 uint8_t min_alpha_bc2(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch);
 uint8_t min_alpha_bc3(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch);
 
+// How many of a level's texels have alpha 0, for the census.
+uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch);
+
 // What was decided for a draw, for the census.
 enum class AlphaDecision : uint8_t {
     kNoTest,           // the program does not discard

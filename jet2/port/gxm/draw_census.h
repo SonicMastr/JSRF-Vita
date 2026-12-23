@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "alpha.h"
 
@@ -32,6 +33,10 @@ struct CensusDraw {
     uint32_t indices = 0;
     AlphaDecision decision = AlphaDecision::kNoTest;
     ZeroAlpha zero_alpha = ZeroAlpha::kBlendFactors;
+    // the texture that keeps the test (kKeptTexture): its identity and what the upload counted
+    const void* texture = nullptr;
+    uint32_t width = 0, height = 0, levels = 0, format = 0;
+    uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
 };
 
 class DrawCensus {
@@ -47,6 +52,12 @@ private:
         bool noblur = false;
     };
     std::unordered_map<uint64_t, Program> programs_;
+    struct Cutout {
+        CensusDraw facts;
+        uint32_t draws = 0, indices = 0;
+    };
+    std::unordered_map<const void*, Cutout> cutouts_;
+    std::unordered_set<const void*> logged_;   // textures already described
     uint32_t draws_ = 0, passes_[4] = {}, switches_ = 0;
     int last_pass_ = -1;
     uint32_t decisions_[static_cast<int>(AlphaDecision::kCount)] = {};

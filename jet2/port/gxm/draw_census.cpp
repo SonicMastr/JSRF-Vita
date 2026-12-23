@@ -39,6 +39,12 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (draw.discard.bits & kAlphaKill) ++kills_;
     if (draw.discard.bits & kClipPlane) ++clips_;
     if (discards && !draw.blended && draw.depth_write) ++discard_depth_;
+    if (draw.decision == AlphaDecision::kKeptTexture && draw.texture != nullptr) {
+        Cutout& cutout = cutouts_[draw.texture];
+        cutout.facts = draw;
+        ++cutout.draws;
+        cutout.indices += draw.indices;
+    }
     Program& program = programs_[draw.program];
     ++program.draws;
     program.indices += draw.indices;
@@ -58,7 +64,21 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                       greater_, other_test_, kills_, clips_, discard_depth_);
         log(context, line);
         // "name draws/indices" of what was decided for the draws
-        static const char* const names[] = {"no test", "removed opaque", "removed blend", "kept by switch",
+        // each texture that keeps a test, once, the busiest first
+        std::vector<std::pair<const void*, Cutout>> cutouts(cutouts_.begin(), cutouts_.end());
+        std::sort(cutouts.begin(), cutouts.end(), [](const auto& a, const auto& b) { return a.second.indices > b.second.indices; });
+        for (const auto& [texture, cutout] : cutouts) {
+            if (!logged_.insert(texture).second) continue;
+            const CensusDraw& t = cutout.facts;
+            std::snprintf(line, sizeof line,
+                          "gxm census texture %p: format %u %ux%u levels %u; alpha 0 texels level 0 %u/%u (%.2f%%), "
+                          "other levels %u/%u; %u draws %u indices",
+                          texture, t.format, t.width, t.height, t.levels, t.zero_first, t.texels_first,
+                          t.texels_first != 0 ? 100.0 * t.zero_first / t.texels_first : 0.0, t.zero_rest, t.texels_rest,
+                          cutout.draws, cutout.indices);
+            log(context, line);
+        }
+        static const char* const names[] = {"no test", "removed proven", "removed blend", "kept by switch",
                                             "kept other discard", "kept no variant", "kept formula",
                                             "kept texture alpha", "kept vertex alpha", "kept unkept vertex alpha",
                                             "kept factor"};
@@ -86,7 +106,9 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
             log(context, line);
         }
     }
-    *this = DrawCensus();
+    DrawCensus next;
+    next.logged_ = std::move(logged_);
+    *this = std::move(next);
 }
 
 }  // namespace jet2::gxm

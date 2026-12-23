@@ -42,6 +42,21 @@ TEST_CASE("alpha: the formula of texture stages") {
     CHECK_FALSE(alpha_formula("float4 main(V2P i) : SV_Target { r0.a = 1; if (!(a > r)) discard; }").known);
 }
 
+TEST_CASE("alpha: texels of alpha 0 are counted per format") {
+    const std::vector<uint8_t> bgra = {0, 0, 0, 0, 0, 0, 0, 100};
+    CHECK(zero_alpha_texels(gpu::FORMAT_BGRA8, bgra.data(), 2, 1, 8) == 1);
+    const uint8_t hole[] = {1, 0, 2, 0, 0x03, 0x00, 0x00, 0x00};
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC1, hole, 4, 4, 8) == 1);
+    std::vector<uint8_t> bc2(16, 0xFF);
+    bc2[0] = 0xF0;
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC2, bc2.data(), 4, 4, 16) == 1);
+    std::vector<uint8_t> bc3(16, 0);
+    bc3[0] = 100;
+    bc3[1] = 200;
+    bc3[2] = 6;
+    CHECK(zero_alpha_texels(gpu::FORMAT_BC3, bc3.data(), 4, 4, 16) == 1);
+}
+
 TEST_CASE("alpha: the test passes only with the whole product away from zero") {
     AlphaFormula f;
     f.known = true;
