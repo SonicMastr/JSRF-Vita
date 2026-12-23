@@ -56,6 +56,8 @@ the game's results do not change.
 | S3 | All 127 NV2A vertex programs and 137 of the 268 fixed-function ones run in per-instance mode. | `psp2shaderperf` prints the mode. Guide 236-237: per-instance is "one data instance per thread; used for programs with dynamic flow control", parallel is "up to four data instances per thread; the more efficient mode". Two constructs cause it in the NV2A programs (the reciprocal's ternary and our own address clamp) and three more in the fixed-function ones. Written as locals and a select, all 395 compile to parallel mode, none dearer in the NV2A set. | Translator rules; the bank build fails when a vertex program reports per-instance. | yes |
 | S4 | Every 2D texture read is a dependent read. | The generator multiplies each coordinate by `textureScale[n].xy` in the pixel program; `psp2shaderperf` prints "0 non-dependent" for every main title program. Guide 307: only a read straight from a TEXCOORD is issued by the PDS and prefetched. The scale is (1, 1) for every texture but a sampled target or a video. | A variant without the multiply, chosen when every sampled stage's scale is (1, 1) and its blur step 0. | x times 1 is exact; the read then comes from the iterator, so one frame compare decides |
 
+| S5 | A vertex program writes four float4 texture coordinates, a fog coordinate and two colours for every vertex, whatever the pixel program it is drawn with reads. | Found 2026-12-23 with the census's program pairs. In the title's flyover one pair shades 72% of the vertices (254 draws, 122,480 vertices of a frame): its pixel program reads `t0.xy`, `t1.xy` and the colours. Guide 1063-1075: the outputs' semantics decide the parameter buffer's packing, "a primary optimization lever"; a TEXCOORD takes 2, 3 or 4 coefficients, "so unused coefficients waste PB space". Measured on the device with that one vertex program writing two float2 in place of four float4 and the fog (`gxm-m30d`, a bank with the one program replaced): vertex job 5.91 to 5.17 ms, fragment job 17.47 to 17.01 ms in the flyover; 35 to 26 cycles a vertex in `psp2shaderperf`. | Vertex programs compiled a second time for what a pixel program reads, and chosen by the pair at a draw (plan M29f). | yes: an output nobody reads, and the components of one nobody reads, cannot reach a pixel; the frame compare draws each shot frame with the whole programs as well |
+
 S4's size is not known: the earlier renderer saw no gain from direct reads while it was bound by the CPU. It is
 built last, behind the frame compare, and kept only if the scene line moves.
 
@@ -115,6 +117,7 @@ In order of what it could give.
 | `docs/superpowers/plans/2026-12-22-m29a-gpu-backend-waste.md` | B1 to B5, and the census of finding 3.1 |
 | `docs/superpowers/plans/2026-12-22-m29b-shader-bank-rules.md` | S1 to S4, and the frame compare of two banks |
 | `docs/superpowers/plans/2026-12-22-m29c-game-thread-waste.md` | C1 to C3, and the counter of finding 3.2 |
+| `docs/superpowers/plans/2026-12-23-m29f-vertex-outputs.md` | S5 |
 
 What these do not do: they remove certain waste, a few milliseconds of GPU time each. They do not by themselves
 bring 45 ms of fragment work under 16. The two things that decide that are finding 3.1 (the alpha test on the
