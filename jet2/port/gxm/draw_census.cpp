@@ -43,6 +43,9 @@ void DrawCensus::add(const CensusDraw& draw) {
     const int pass = static_cast<int>(pass_type(draw.blended, discards));
     ++passes_[pass];
     if (last_pass_ >= 0 && pass != last_pass_) ++switches_;
+    // Graphics Internals Guide line 303: a pass type that goes from Discard to Opaque or Translucent is a "Flush All",
+    // a stall until the flushed pixels are shaded. Bit 0 of a pass type is "discards" (pass_type.h).
+    if (last_pass_ >= 0 && (last_pass_ & 1) != 0 && (pass & 1) == 0) ++from_discard_;
     last_pass_ = pass;
     if (draw.discard.bits & kAlphaTest) {
         if (!draw.discard.greater) ++other_test_;
@@ -138,9 +141,9 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
         char line[512];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
-                      "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u; alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
+                      "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u (%u from a discard); alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
                       "opaque discard writing depth %u; fragment program off %u",
-                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, greater_zero_,
+                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, from_discard_, greater_zero_,
                       greater_, other_test_, kills_, clips_, discard_depth_, fragment_off_);
         log(context, line);
         // "name draws/indices" of what was decided for the draws

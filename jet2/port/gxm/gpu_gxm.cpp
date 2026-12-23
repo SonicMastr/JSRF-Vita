@@ -102,6 +102,7 @@ struct GxmDevice::Impl {
     gpu::Texture* white_2d = nullptr;
     // JET2_GXM_DISCARD=keep: every program keeps the game's alpha test, for comparing on the device
     bool keep_alpha_test = false;
+    BlendedTest blended_test = BlendedTest::kRules;   // JET2_GXM_DISCARD=keep-blended or drop-blended (alpha.h)
     gpu::Texture* white_cube = nullptr;
     gpu::Sampler stand_in_sampler{};
 
@@ -166,9 +167,14 @@ bool GxmDevice::make_stand_in_textures() {
     i.stand_in_sampler.maxAnisotropy = 1;
     const char* discard = std::getenv("JET2_GXM_DISCARD");
     i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
+    i.blended_test = blended_test_named(discard);
     log(discard != nullptr && std::strcmp(discard, "check") == 0 ? "gxm: alpha test check: shot frames are drawn twice"
         : i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
-                          : "gxm: alpha test removed from draws where it cannot fail");
+        : i.blended_test == BlendedTest::kKeep
+            ? "gxm: alpha test kept in every blended draw (JET2_GXM_DISCARD=keep-blended)"
+        : i.blended_test == BlendedTest::kDrop
+            ? "gxm: alpha test dropped from every blended draw: NOT the game's picture (JET2_GXM_DISCARD=drop-blended)"
+            : "gxm: alpha test removed from draws where it cannot fail");
     return i.white_2d && i.white_cube;
 }
 
@@ -411,10 +417,11 @@ bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFor
     return bounded;
 }
 
-AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool keep) {
+AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool keep, BlendedTest blended_test) {
     const gpu::Shader& pixel = *draw.pixelShader;
     if (pixel.discard.bits == 0) return AlphaDecision::kNoTest;
     if (keep) return AlphaDecision::kKeptSwitch;
+    if (draw.state.blendEnable && blended_test == BlendedTest::kKeep) return AlphaDecision::kKeptSwitch;
     if (pixel.discard.bits != kAlphaTest) return AlphaDecision::kKeptOtherDiscard;
     const AlphaFormula& formula = pixel.formula;
     const float reference = draw.pixelConstants != nullptr && draw.pixelConstantBytes >= kAlphaReference + 4
@@ -422,6 +429,9 @@ AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool kee
                                       static_cast<const uint8_t*>(draw.pixelConstants) + kAlphaReference)
                                 : 255.0f;
     if (pixel.ref.notest < 0) return AlphaDecision::kKeptNoVariant;
+    // the measurement that is not the game's picture (alpha.h): the test goes even where it decides a depth write
+    if (draw.state.blendEnable && blended_test == BlendedTest::kDrop && pixel.discard.greater && reference == 0)
+        return AlphaDecision::kRemovedBlend;
     // a blended draw of a > 0 that writes no depth: what the test drops would have changed nothing
     if (pixel.discard.greater && reference == 0 &&
         zero_alpha(draw.state, draw.depth != nullptr) == ZeroAlpha::kChangesNothing)
@@ -608,7 +618,7 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     info.without_scale =
         info.without_blur && scale_is_one(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
     if (pixel.samplers) fill_sampled_units(pixel, info);
-    const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test);
+    const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test, i.blended_test);
     info.alpha = static_cast<uint8_t>(decision);
     info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test);
 

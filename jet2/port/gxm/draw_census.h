@@ -93,6 +93,7 @@ private:
     std::unordered_map<const void*, Cutout> cutouts_;
     std::unordered_set<const void*> logged_;   // textures already described
     uint32_t draws_ = 0, passes_[4] = {}, switches_ = 0;
+    uint32_t from_discard_ = 0;   // of the switches: from a pass type that discards to one that does not
     int last_pass_ = -1;
     uint32_t decisions_[static_cast<int>(AlphaDecision::kCount)] = {};
     uint32_t decision_indices_[static_cast<int>(AlphaDecision::kCount)] = {};

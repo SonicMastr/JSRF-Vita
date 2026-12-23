@@ -65,6 +65,19 @@ inline bool removes_test(AlphaDecision d) {
     return d == AlphaDecision::kRemovedOpaque || d == AlphaDecision::kRemovedBlend || d == AlphaDecision::kRemovedRegion;
 }
 
+// JET2_GXM_DISCARD=keep-blended and drop-blended: two measurements of what the alpha test's discard costs in a blended
+// draw (Graphics Internals Guide line 303: a pass type that goes from Discard to Translucent or Opaque is a "Flush
+// All"). kKeep: every blended draw keeps the game's test, so a run of blended draws has one pass type; the picture is
+// the game's. kDrop: no blended draw of a > 0 keeps it, also where it writes depth; the picture is NOT the game's
+// where a fragment of alpha 0 hides something drawn later, so this is never a default.
+enum class BlendedTest : uint8_t { kRules, kKeep, kDrop };
+inline BlendedTest blended_test_named(const char* name) {
+    if (name == nullptr) return BlendedTest::kRules;
+    const std::string_view given(name);
+    if (given == "keep-blended") return BlendedTest::kKeep;
+    return given == "drop-blended" ? BlendedTest::kDrop : BlendedTest::kRules;
+}
+
 // Whether a fragment whose alpha is 0 leaves the target as it was, so that discarding it changes nothing: blending adds
 // src * SrcAlpha (0) to a destination kept whole, and neither depth nor stencil is written for it.
 enum class ZeroAlpha : uint8_t { kChangesNothing, kWritesDepthOrStencil, kBlendFactors };

@@ -101,6 +101,14 @@ TEST_CASE("alpha: the blends that ignore a fragment of alpha 0") {
     CHECK(zero_alpha(s, true) == ZeroAlpha::kBlendFactors);
 }
 
+TEST_CASE("alpha: the measurement switch for a blended draw's test has two names") {
+    CHECK(blended_test_named("keep-blended") == BlendedTest::kKeep);
+    CHECK(blended_test_named("drop-blended") == BlendedTest::kDrop);
+    CHECK(blended_test_named("keep") == BlendedTest::kRules);    // every program's test: another switch
+    CHECK(blended_test_named("check") == BlendedTest::kRules);
+    CHECK(blended_test_named(nullptr) == BlendedTest::kRules);
+}
+
 TEST_CASE("alpha: where the diffuse alpha of a vertex program comes from") {
     const std::string lit = "float4 v3 = i.a3;\nfloat4 md = materialDiffuse;\no.d0 = saturate(float4(diffuse, md.a));\n";
     CHECK(vertex_alpha(lit).kind == VertexAlpha::kConstant);
