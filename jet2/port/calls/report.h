@@ -10,7 +10,7 @@
 namespace jet2::calls {
 
 // The line for the `frames` frames since `before` was taken: averages a frame, the full-ring waits of those frames, the
-// three waiting entries called most often in them and check mode's differences since start().
+// waiting entries called in them (the most often first, eight at most) and check mode's differences since start().
 std::string report_line(Mode mode, const Counters& now, const Counters& before, uint32_t frames,
                         const char* const* waiting_names);
 

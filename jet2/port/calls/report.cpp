@@ -22,7 +22,10 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
                         const char* const* waiting_names) {
     const auto a_frame = [frames](uint64_t count) { return static_cast<double>(count) / frames; };
 
-    // the waiting entries called in these frames, the most often first (ties by index)
+    // the waiting entries called in these frames, the most often first (ties by index). Each one that a frame still
+    // calls makes the game thread wait for the device thread there, so the line names them all: up to kNamed, which
+    // keeps it one line.
+    constexpr size_t kNamed = 8;
     std::vector<uint32_t> called;
     uint64_t calls = 0;
     for (uint32_t i = 0; i < now.waits.size(); i++) {
@@ -33,14 +36,14 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
     const auto times = [&](uint32_t i) { return now.waits[i] - before.waits[i]; };
     std::stable_sort(called.begin(), called.end(), [&](uint32_t a, uint32_t b) { return times(a) > times(b); });
     std::string names;
-    for (size_t k = 0; k < called.size() && k < 3; k++) {
+    for (size_t k = 0; k < called.size() && k < kNamed; k++) {
         char entry[80];
         snprintf(entry, sizeof entry, "%s%s %.1f", k ? ", " : "", waiting_names[called[k]], a_frame(times(called[k])));
         names += entry;
     }
     if (names.empty()) names = "none";
 
-    char line[512];
+    char line[768];   // eight names of up to 40 characters and their counts, and some 300 of the rest
     snprintf(line, sizeof line,
              "calls: %s; a frame: %.1f records, %.1f KB, %.1f state words in %.1f runs, %.1f contexts; %.1f waits "
              "%.1f ms (%s); %.1f announcements waited %.1f ms; ring full %llu; device thread %.1f ms busy; check %llu "

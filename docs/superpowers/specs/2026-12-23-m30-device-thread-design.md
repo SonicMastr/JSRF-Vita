@@ -241,7 +241,7 @@ equal priorities are not time-sliced, and a waiter that had to wait for the rend
 ### D12. What the log says
 
 Every two seconds, with the other frame lines: records and KB a frame, state words a frame, waiting calls a frame with
-the three most frequent entries by name, the game thread's wait in them (ms a frame), the announcements that had to
+the entries called by name (the most frequent first, eight at most), the game thread's wait in them (ms a frame), the announcements that had to
 wait and their time (a frame), the device thread's busy time (ms a frame), and the ring-full waits. These numbers
 decide Phase 2's conversions.
 

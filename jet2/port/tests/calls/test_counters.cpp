@@ -14,6 +14,7 @@
 #include "game_side.h"
 #include "records.h"
 #include "test_engine.h"
+#include "report.h"
 #include "waiting_names.h"
 
 using jet2::calls::Mode;
@@ -110,7 +111,7 @@ TEST_CASE("counters: a full ring is counted") {
     CHECK(jet2::calls::counters().ring_full_waits >= 1);   // kept after the thread is gone
 }
 
-TEST_CASE("counters: a line every two seconds, per frame, with the three most frequent waiting entries") {
+TEST_CASE("counters: a line every two seconds, per frame, with the waiting entries called, the most frequent first") {
     Engine engine(Mode::Inline, true);
 
     // frame one
@@ -134,8 +135,8 @@ TEST_CASE("counters: a line every two seconds, per frame, with the three most fr
     CHECK(counter_lines(engine) ==
           std::vector<std::string>{
               "calls: inline; a frame: 0.0 records, 0.0 KB, 1.5 state words in 1.0 runs, 0.5 contexts; 3.5 waits 0.0 ms "
-              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5); 0.0 announcements waited "
-              "0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed"});
+              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5, HostSetVSync 0.5); 0.0 "
+              "announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed"});
 
     // the next interval counts only itself: one frame and no waits
     D3DDevice_DrawVertices(4, 0, 3);
@@ -145,6 +146,19 @@ TEST_CASE("counters: a line every two seconds, per frame, with the three most fr
     CHECK(counter_lines(engine)[1] ==
           "calls: inline; a frame: 0.0 records, 0.0 KB, 0.0 state words in 0.0 runs, 0.0 contexts; 0.0 waits 0.0 ms "
           "(none); 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed");
+}
+
+TEST_CASE("counters: the line names eight waiting entries at most, so that it stays one line") {
+    using namespace jet2::calls;
+    static const char* const names[9] = {"A", "B", "C", "D", "E", "F", "G", "H", "I"};
+    Counters before, now;
+    before.waits.assign(9, 0);
+    now.waits.assign(9, 0);
+    // the first is called nine times in the frame, the last once: the ninth name is the one left out
+    for (uint32_t i = 0; i < 9; i++) now.waits[i] = 9 - i;
+    const std::string line = report_line(Mode::Thread, now, before, 1, names);
+    CHECK(line.find("45.0 waits") != std::string::npos);   // all are counted
+    CHECK(line.find("(A 9.0, B 8.0, C 7.0, D 6.0, E 5.0, F 4.0, G 3.0, H 2.0)") != std::string::npos);
 }
 
 TEST_CASE("counters: the line of thread mode carries the records, and check mode's what it found changed") {
