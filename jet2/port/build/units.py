@@ -47,11 +47,18 @@ def platform_units():
     return sorted(p for p in src.rglob('*.cpp') if p.relative_to(src).parts[0] != 'pc')
 
 
+# Port files that are not compiled: each is a stand-in for another.
+PORT_LEFT_OUT = {
+    'calls/platform_std.cpp': "the PC tests' platform (std::thread); calls/platform_vita.cpp is the port's",
+}
+
+
 def port_units():
     """This port's own host-side files: the offline stubs, the renderer, the entry point, the device layer's change tracking,
-    the sound engine, the per-class timers and the frame digest."""
-    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio', 'profile', 'digest')
-                  for p in (config.PORT / folder).glob('*.cpp'))
+    the sound engine, the per-class timers, the frame digest and the call split (spec M30)."""
+    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio', 'profile', 'digest', 'calls')
+                  for p in (config.PORT / folder).glob('*.cpp')
+                  if p.relative_to(config.PORT).as_posix() not in PORT_LEFT_OUT)
 
 
 def host_root(paths, path):

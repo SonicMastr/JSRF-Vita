@@ -1,19 +1,22 @@
 """Compiles the game's units (in three steps, for x86's float-to-integer results) and the host's.
 
-An object is kept while its flags, its unit and every file the unit includes by a quoted name are unchanged."""
+An object is kept while its flags, its unit and every file the unit includes by a quoted name are unchanged (and, for
+the host's and the port's units, what calls_step.key_bytes adds)."""
 import hashlib
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
+import calls_step
 import config
 import flags
 import units
 
 
-def key_of(build, command, source, shared):
+def key_of(build, command, source, shared, extra=b''):
     digest = hashlib.sha256(json.dumps(command).encode())
     digest.update(shared)
+    digest.update(extra)
     for path in sorted(build.closure(source.resolve(), set())):
         digest.update(str(path).encode())
         digest.update(path.read_bytes())
@@ -95,7 +98,11 @@ def compile_all(build, paths, kind):
         obj = out / artifact_of(source)
         log = logs / (name_of(source)[:-2] + '.err')
         stamp = obj.with_suffix('.key')
-        key = key_of(build, [*base, *(last_step() if kind == 'game' else [])], source, shared)
+        # Jet2's device layer is compiled with the generated renames; its key and our units' hold calls/'s headers
+        forced = [] if kind == 'game' else calls_step.forced_header(paths, source)
+        extra = b'' if kind == 'game' else calls_step.key_bytes(paths, source)
+        command = [*base, *forced]
+        key = key_of(build, [*command, *(last_step() if kind == 'game' else [])], source, shared, extra)
         log.unlink(missing_ok=True)
         if obj.exists() and stamp.exists() and stamp.read_text() == key:
             return source, obj
@@ -103,7 +110,7 @@ def compile_all(build, paths, kind):
         if kind == 'game':
             ok = compile_game_unit(paths, source, obj, log, base)
         else:
-            ok = run(['clang++', *base, '-c', str(source), '-o', str(obj)], log)
+            ok = run(['clang++', *command, '-c', str(source), '-o', str(obj)], log)
         if not ok:
             return source, None
         stamp.write_text(key)

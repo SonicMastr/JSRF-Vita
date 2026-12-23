@@ -70,7 +70,8 @@ def host(paths):
             *([f'-I{platform}'] if platform.is_dir() else []),
             f'-I{paths.host_source / "posix"}',
             # the edited copies (gpu.h, xd3d.h) stand before the clone's
-            f'-I{paths.host_patched}', f'-I{paths.host_source}']
+            f'-I{paths.host_patched}', f'-I{paths.host_source}',
+            f'-I{paths.out / "calls"}']   # waiting_names.h, generated (calls_step.prepare)
 
 
 def platform(paths):

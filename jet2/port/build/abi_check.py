@@ -16,6 +16,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import calls_step
 import compiler
 import config
 import flags
@@ -110,7 +111,7 @@ def main():
     for sources, unit_flags in ((units.host_units(paths), flags.host(paths)),
                                 (units.platform_units(), flags.platform(paths)),
                                 (units.port_units(), flags.host(paths))):
-        jobs += [(['clang++', *unit_flags], source) for source in sources]
+        jobs += [(['clang++', *unit_flags, *calls_step.forced_header(paths, source)], source) for source in sources]
 
     defined, declared = collections.defaultdict(set), collections.defaultdict(set)
     with tempfile.TemporaryDirectory(prefix='jet2-abi-') as folder, ThreadPoolExecutor(paths.jobs) as pool:
