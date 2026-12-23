@@ -57,6 +57,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -66,13 +67,15 @@ namespace jet2::gxm {
 enum class ShaderStage : uint8_t { kVertex = 0, kPixel = 1 };
 enum class ShaderVariant : uint8_t {
     kFull = 0, kNoBlur = 1, kFallback = 2, kNoTest = 3, kNoBlurNoTest = 4, kNoBlurNoScale = 5,
-    kNoBlurNoTestNoScale = 6
+    kNoBlurNoTestNoScale = 6,
+    kOutputs = 7,   // a vertex program that writes only an outputs word (format 2)
 };
 
 constexpr unsigned kMaximumAttributes = 16;
 constexpr uint32_t kVertexVectorBytes = 16;
 constexpr uint32_t kProgramAlignment = 16;
 constexpr uint8_t kProgramDiscards = 1, kProgramWritesDepth = 2;
+constexpr uint16_t kAllOutputs = 0x07FF;   // the outputs word of a program that reads or writes everything
 
 // The fallbacks' numbers (build_bank.py FALLBACKS). A vertex fallback's is the sum of its parts.
 constexpr uint64_t kFallbackHasColour = 1;        // reads ATTR3
@@ -105,7 +108,8 @@ struct BankProgram {
     uint32_t gxp_size;
     uint16_t buffer_bytes;
     uint8_t samplers, cubes, flags;
-    uint16_t stride;
+    uint16_t stride;    // of a vertex, from the attribute mask
+    uint16_t outputs;   // the outputs word; kAllOutputs for every entry of a format 1 bank
     uint8_t attribute_count;
     const uint8_t* attributes;   // attribute_count records
 
@@ -123,8 +127,9 @@ public:
 
     uint32_t size() const { return count_; }
     BankProgram at(uint32_t index) const;
-    // The index of the entry with that key, or -1.
-    int32_t find(uint64_t hash, ShaderStage stage, ShaderVariant variant, uint16_t mask) const;
+    // The index of the entry with that key, or -1. A format 1 bank holds kAllOutputs entries only.
+    int32_t find(uint64_t hash, ShaderStage stage, ShaderVariant variant, uint16_t mask,
+                 uint16_t outputs = kAllOutputs) const;
 
 private:
     bool fail(const char* why);
@@ -132,6 +137,7 @@ private:
     const uint8_t* image_ = nullptr;
     const uint8_t* table_ = nullptr;
     uint32_t count_ = 0;
+    uint32_t format_ = 0;
     const char* error_ = "no bank is open";
 };
 
@@ -152,8 +158,9 @@ private:
     std::string path_;
 };
 
-// Counts the lookups and records the sources that were not in the bank, for build_bank.py --misses. A record is
-// "miss <stage> <mask> <hash> <length>\n", the source, "\n". Every key is recorded once, up to kMaximumRecords keys and
+// Counts the lookups and records what was not in the bank, for build_bank.py --misses: the sources of missed programs as
+// "miss <stage> <mask> <hash> <length>\n", the source, "\n", and the vertex programs a draw wanted for an outputs word
+// as "want <mask> <hash> <outputs>\n". Every key is recorded once, up to kMaximumRecords keys of both kinds and
 // `maximum_bytes` of output; after a failed write nothing more is written. Thread-safe: the game compiles shaders on
 // several threads (gpu.h).
 class LookupLog {
@@ -165,22 +172,32 @@ public:
 
     void hit() { hits_.fetch_add(1, std::memory_order_relaxed); }
     void miss(ShaderStage stage, uint16_t mask, uint64_t hash, std::string_view source);
+    // A draw had a pixel program that reads `outputs` and no vertex program written for that word.
+    void want(uint16_t mask, uint64_t hash, uint16_t outputs);
 
     uint32_t hits() const { return hits_.load(std::memory_order_relaxed); }
     uint32_t misses() const { return misses_.load(std::memory_order_relaxed); }
+    uint32_t wants() const { return wants_.load(std::memory_order_relaxed); }
     uint32_t recorded() const;
     uint32_t dropped() const;   // keys that did not fit, or came after a failed write
 
 private:
+    // A record's key: a missed source's stage, or (wanted) the vertex program's outputs word.
     struct Seen {
         uint64_t hash;
-        uint16_t mask;
+        uint16_t mask, outputs;
         ShaderStage stage;
+        bool wanted;
     };
+
+    // Both with the lock held. first_seen() is false for a key already recorded or one past kMaximumRecords; write()
+    // appends the parts of one record, one write each.
+    bool first_seen(const Seen& key);
+    void write(std::initializer_list<std::string_view> parts);
 
     MissWriter* writer_;
     const size_t maximum_bytes_;
-    std::atomic<uint32_t> hits_{0}, misses_{0};
+    std::atomic<uint32_t> hits_{0}, misses_{0}, wants_{0};
     mutable std::mutex mutex_;
     Seen seen_[kMaximumRecords];
     uint32_t seen_count_ = 0, recorded_ = 0, dropped_ = 0;

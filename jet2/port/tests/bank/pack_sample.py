@@ -30,7 +30,9 @@ def main():
                      [n for n in range(16) if mask >> n & 1])
                for identifier, stage, mask, _, _ in build_bank.FALLBACKS]
     entries.append(entry('fedcba9876543210', 'vertex', 'full', 0x020B, 0x10, [0, 3, 9]))
-    entries.append(entry('0000000000005000', 'pixel', 'noblur', 0, 0x21, (), [('s', 'CUBE', 2), ('t', '2D', 0)]))
+    entries.append(entry('fedcba9876543210', 'vertex', 'outputs', 0x020B, 0x11, [0, 3, 9], outputs=0x605))
+    entries.append(entry('0000000000005000', 'pixel', 'noblur', 0, 0x21, (), [('s', 'CUBE', 2), ('t', '2D', 0)],
+                         outputs=0x605))
     Path(sys.argv[1]).write_bytes(build_bank.pack(entries))
 
 
