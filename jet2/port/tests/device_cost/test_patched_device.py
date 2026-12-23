@@ -133,6 +133,14 @@ class PatchedDevice(unittest.TestCase):
         self.assertTrue(kept < read < made)
         self.assertIn('static int jet2_distance = -1;', distance)
 
+    def test_a_setting_of_the_pause_screen_waits_for_the_device_thread_first(self):
+        # g_options is what the device thread draws with, and it may still be playing the frame before (spec M30-D21)
+        window = patched('window.cpp')
+        change = function(window, 'extern "C" void HostGraphicsChange(int item, int direction) {')
+        self.assertLess(change.index('jet2_calls_wait_played();'), change.index('ReadOptions();'))
+        self.assertEqual(window.count('jet2_calls_wait_played();'), 1)
+        self.assertLess(window.index('extern "C" void jet2_calls_wait_played(void);'), window.index(change))
+
 
 if __name__ == '__main__':
     unittest.main()

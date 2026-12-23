@@ -376,6 +376,14 @@ PER_DRAW = [
     ('window.cpp', '\treturn g_options.objectDistance / 500.0f;\n',
      '\tjet2_distance = g_options.objectDistance;\n\treturn jet2_factor = g_options.objectDistance / 500.0f;\n', 1,
      'made again when the distance differs'),
+    # A setting of the pause screen writes g_options, which the device thread draws with, and with a frame in flight it
+    # may still be playing the frame before (spec M30-D21). So the change waits until it has played everything, as the
+    # display settings do in device.cpp (calls/calls_patches.py, whose check takes device.cpp only).
+    ('window.cpp', 'extern "C" void HostGraphicsChange(int item, int direction) {\n\tReadOptions();\n',
+     'extern "C" void jet2_calls_wait_played(void);   // [jet2/port] calls/device_side.h\n'
+     'extern "C" void HostGraphicsChange(int item, int direction) {\n'
+     '\tjet2_calls_wait_played();   // [jet2/port] the options change with the device thread idle (spec M30-D21)\n'
+     '\tReadOptions();\n', 1, 'a setting changes with the device thread idle'),
 ]
 
 # Testing: a run whose frames another run can be compared with (docs/superpowers/specs/2026-12-23-m30-device-thread-
