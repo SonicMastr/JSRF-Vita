@@ -184,6 +184,70 @@ class PatchedDevice(unittest.TestCase):
         self.assertTrue(kept < read < made)
         self.assertIn('static int jet2_distance = -1;', distance)
 
+    def test_a_kept_draw_wholly_outside_the_picture_is_left_out_or_marked(self):
+        device = patched('device.cpp')
+        kept = function(device, 'static bool DrawKept(')
+        self.assertIn('jet2::device::kept_draw();\n\tconst jet2::device::CullAction cull = CullKept(place, e);\n'
+                      '\tif (cull == jet2::device::CullAction::kLeaveOut) return true;\n'
+                      '\tjet2::device::view_cull.marking = cull == jet2::device::CullAction::kDrawMarked;\n'
+                      '\tDrawPlaced(place, e.attributes, ', kept)
+        self.assertIn('e.indexCount);\n\tjet2::device::view_cull.marking = false;', kept)
+        self.assertIn('d.provenOutside = jet2::device::view_cull.marking;', function(device, 'static void DrawPlaced('))
+        # the box is made from the vertices the geometry is made of
+        watch = function(device, 'static void Watch(')
+        self.assertIn('jet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);', watch)
+        entry = device[device.index('struct GeometryEntry {'):]
+        self.assertIn('jet2::device::GeometryBounds bounds;', entry[:entry.index('\n};\n')])
+
+    def test_the_cull_judges_a_draw_with_what_prepare_gives_the_gpu(self):
+        # view_cull.h's proof is about Prepare's way back to clip space: a change there is a change in CullKept
+        device = patched('device.cpp')
+        prepare = function(device, 'static bool Prepare(')
+        cull = function(device, 'static jet2::device::CullAction CullKept(')
+        for line in ('float wide = (b.colour->wide && place != PLACE_STRETCH) ? s_wideScale : 1.0f;',
+                     'if (b.colour != BackTarget() && s_sceneTargets.count(s_renderTarget->Data) &&',
+                     '(s_viewport.X != 0 || s_viewport.Y != 0 || s_viewport.Width < b.colour->width || '
+                     's_viewport.Height < b.colour->height))',
+                     'wide = 1.0f;',
+                     'float shift = 0;',
+                     'if (wide < 1.0f && place == PLACE_MIDDLE) shift = s_placeMove * 2.0f / b.colour->width * wide;',
+                     'if (!(s_constantMode & 0x10)) {',
+                     'float scale[4] = { s_viewport.Width * 0.5f, s_viewport.Height * -0.5f, s_viewport.MaxZ - '
+                     's_viewport.MinZ, 0 };',
+                     'float offset[4] = { s_viewport.X + s_viewport.Width * 0.5f, s_viewport.Y + s_viewport.Height * '
+                     '0.5f, s_viewport.MinZ, 0 };'):
+            self.assertIn(line, prepare)
+            self.assertIn(line, cull)
+        for given, judged in (('head.screen[0] = 2.0f / b.colour->width;', 'draw.map.screen[0] = 2.0f / b.colour->width;'),
+                              ('head.screen[1] = 2.0f / b.colour->height;',
+                               'draw.map.screen[1] = 2.0f / b.colour->height;'),
+                              ('head.screen[2] = wide;', 'draw.map.screen[2] = wide;'),
+                              ('head.screen[3] = shift;', 'draw.map.screen[3] = shift;'),
+                              ('head.depthRange[2] = 1.0f / b.colour->hostWidth;',
+                               'draw.map.half_pixel[0] = 1.0f / b.colour->hostWidth;'),
+                              ('head.depthRange[3] = 1.0f / b.colour->hostHeight;',
+                               'draw.map.half_pixel[1] = 1.0f / b.colour->hostHeight;')):
+            self.assertIn(given, prepare)
+            self.assertIn(judged, cull)
+        # the only thing a draw does beside its fragments: a copy of its own target, and the draws that have one are
+        # not left out
+        self.assertEqual(prepare.count('r.copyTo = '), 1)
+        self.assertIn('if (target == b.colour) {', prepare)
+        self.assertIn('it->second == b.colour) draw.feedback = true;', cull)
+        # a program's draw is never the HUD's first (both need a transformed draw), so nothing of that is skipped
+        self.assertIn('bool transformed = !object && (s_vertexHandle & 0xE) == 4;', prepare)
+        for flag in ('s_hdrOverlay = ', 's_scaleOverlay = '):
+            self.assertIn('transformed && b.colour == BackTarget()', prepare[prepare.index(flag):].split('\n')[0])
+        # what DrawPlaced marks after a draw, a draw left out marks too
+        placed = function(device, 'static void DrawPlaced(')
+        self.assertIn('if (s_hdr && !s_hdrSceneDrawn && (!s_menu || s_stage) && d.depth && d.colour == '
+                      'BackTarget()->texture)\n\t\t\ts_hdrSceneDrawn = true;', placed)
+        self.assertIn('if (!s_scaleScene && !s_menu && d.depth && d.colour == BackTarget()->texture) '
+                      's_scaleScene = true;', placed)
+        self.assertIn('if (action == CullAction::kLeaveOut && b.depth && b.colour->texture == BackTarget()->texture) {\n'
+                      '\t\tif (s_hdr && !s_hdrSceneDrawn && (!s_menu || s_stage)) s_hdrSceneDrawn = true;\n'
+                      '\t\tif (!s_scaleScene && !s_menu) s_scaleScene = true;', cull)
+
     def test_a_setting_of_the_pause_screen_waits_for_the_device_thread_first(self):
         # g_options is what the device thread draws with, and it may still be playing the frame before (spec M30-D21)
         window = patched('window.cpp')
