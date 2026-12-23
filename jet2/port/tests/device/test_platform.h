@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "alpha.h"
 #include "bank_image.h"
 #include "decode.h"
 #include "fake_memory.h"
@@ -42,6 +43,7 @@ struct Call {
     std::vector<uint32_t> indices;
     uint32_t stride = 0, index_count = 0, frame = 0;
     bool without_blur = false;
+    uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
     // of creations
     gpu::TextureDesc desc;
     std::vector<uint8_t> data;
@@ -168,6 +170,7 @@ public:
         call.stride = d.stride;
         call.index_count = d.index_count;
         call.without_blur = d.without_blur;
+        call.alpha = d.alpha;
         add(std::move(call));
     }
     void end_frame(gpu::Texture* back, uint32_t, uint32_t, uint32_t frame) override {
@@ -255,6 +258,32 @@ inline bank_image::Program program(const char* source, uint8_t stage, uint8_t va
     return p;
 }
 
+// A vertex program that hands ATTR9 through as texture coordinate set 0, and a pixel program whose alpha is unit 0's
+// texture at that set, tested against a reference (the forms region.h and alpha.h read off the translator's HLSL).
+constexpr const char* kCoordinateSource =
+    "V2P main(VIn i) {\n\tfloat4 v9 = i.a9;\n\t{\n\t\tfloat4 t = v9;\n\t\tt.w = 1;\n\t\to.t0 = t;\n\t}\n}\n";
+constexpr const char* kCutoutSource =
+    "float4 main(V2P i) : SV_Target {\n"
+    "\tfloat4 t0 = float4(1, 1, 1, 1);\n"
+    "\tt0 = Fetch0((i.t0).xy * textureScale[0].xy);\n"
+    "\tfloat4 current = v0, temporary = 0;\n"
+    "\t{\n\t\tfloat4 alpha = t0;\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
+    "\tfloat4 result = current;\n"
+    "\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n\t\tif (!(a > r)) discard;\n\t}\n"
+    "\treturn result;\n}\n";
+inline bank_image::Program coordinate_program() {
+    bank_image::Program p = program(kCoordinateSource, 0, 0, 400, 0, 0);
+    p.mask = 1 | 1u << 9;
+    p.attributes = {0, 9};
+    return p;
+}
+// `variant` 0: with the alpha test; 3 (ShaderVariant::kNoTest): without.
+inline bank_image::Program cutout_program(uint8_t variant, uint8_t flags) {
+    bank_image::Program p = program(kCutoutSource, 1, variant, 528, 1, 0);
+    p.flags = flags;
+    return p;
+}
+
 inline std::string write_bank(const char* path) {
     bank_image::Image image({
         program(kVertexSource, 0, 0, 400, 0, 0),
@@ -262,6 +291,9 @@ inline std::string write_bank(const char* path) {
         program(kPixelSource, 1, 1, 528, 1, 0),   // and without the blur taps
         program(kCubeSource, 1, 0, 0, 2, 2),      // samples unit 1 as a cube, reads no uniform
         program(kPlainSource, 1, 0, 0, 0, 0),
+        coordinate_program(),
+        cutout_program(0, jet2::gxm::kProgramDiscards),
+        cutout_program(3, 0),
     });
     std::FILE* file = std::fopen(path, "wb");
     std::fwrite(image.data(), 1, image.size(), file);

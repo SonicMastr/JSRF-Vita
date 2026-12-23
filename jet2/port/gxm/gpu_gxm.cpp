@@ -369,8 +369,10 @@ bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFor
             !texture->alpha_grid || sampler == nullptr || attribute < 0 || (mask >> attribute & 1) == 0 ||
             draw.pixelConstants == nullptr || draw.pixelConstantBytes < kTextureScale + 16u * (unit + 1))
             continue;
-        // anisotropic samples reach past the box; so do the blur's taps, unless the program drawn has none
-        if (sampler->anisotropic && sampler->maxAnisotropy > 1) continue;
+        // the blur's taps reach past the box, unless the program drawn has none. An anisotropic sampler needs no rule of
+        // its own: the sink draws it as bilinear (state.cpp sampler_words, "anisotropic filtering is linear
+        // filtering"), and a grid exists only for a texture of one level (CreateTexture), so no sample of it reaches
+        // past the box.
         const float* scale = reinterpret_cast<const float*>(static_cast<const uint8_t*>(draw.pixelConstants) +
                                                             kTextureScale + 16 * unit);
         if (!info.without_blur && scale[2] != 0) continue;

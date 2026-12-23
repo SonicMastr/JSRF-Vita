@@ -74,6 +74,44 @@ struct Scene {
     gpu::Draw draw;
 };
 
+// A cut-out draw of kept geometry: the texture has a texel of alpha 0, but none where the draw's coordinates are.
+struct CutoutScene : Scene {
+    explicit CutoutScene(Harness& harness) : Scene(harness) {
+        draw.vertexShader = harness.device->CreateShader(gpu::STAGE_VERTEX, kCoordinateSource, 1 | 1u << 9);
+        draw.pixelShader = harness.device->CreateShader(gpu::STAGE_PIXEL, kCutoutSource, 0);
+        // position, then the coordinate set; the coordinates' box is texels 0.4 to 1.2 of 4
+        const std::vector<float> corners = {0, 0, 0, 1, 0.1f, 0.1f, 0, 1, 1, 0, 0, 1, 0.3f, 0.1f, 0, 1,
+                                            0, 1, 0, 1, 0.1f, 0.3f, 0, 1};
+        geometry = harness.device->CreateGeometry(corners.data(), 32, 3, indices.data(), 3);
+        draw.geometry = geometry;
+        draw.vertices = nullptr;
+        draw.indices = nullptr;
+        draw.stride = 32;
+        texture = make_holed(3, 3);
+        draw.textures[0] = texture;
+        gpu::Sampler& sampler = draw.samplers[0];
+        sampler.minLinear = sampler.magLinear = 1;
+        sampler.anisotropic = 1;
+        sampler.maxAnisotropy = 16;
+        sampler.address[0] = sampler.address[1] = gpu::ADDRESS_CLAMP;
+        const float scale[4] = {1, 1, 0, 0};   // textureScale[0]: no scaling, no blur step
+        std::memcpy(constants_p.data() + 336, scale, sizeof scale);
+        const float reference = 0;             // alphaReference.x
+        std::memcpy(constants_p.data() + 320, &reference, sizeof reference);
+    }
+    // 4x4, opaque but for the texel (x, y).
+    gpu::Texture* make_holed(uint32_t x, uint32_t y) {
+        gpu::TextureDesc desc;
+        desc.width = 4;
+        desc.height = 4;
+        std::vector<uint8_t> texels(64, 255);
+        texels[(y * 4 + x) * 4 + 3] = 0;
+        const gpu::SubData data{texels.data(), 16, 64};
+        return harness.device->CreateTexture(desc, &data);
+    }
+    gpu::Geometry* geometry = nullptr;
+};
+
 std::string file_text(const std::string& path) {
     std::ifstream file(path);
     std::stringstream text;
@@ -482,4 +520,14 @@ TEST_CASE("device: many frames of draws with the render thread running") {
         if (draws[n].vertex_constants[0] != (n % 60) / 3) wrong++;
     CHECK(wrong == 0);
     CHECK(h.device->stats().dropped_draws == 0);
+}
+
+TEST_CASE("device: an anisotropic cut-out whose coordinates miss the holes loses its alpha test") {
+    Harness h;
+    CutoutScene s(h);
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
 }
