@@ -88,10 +88,18 @@ class ErrorKindTest(unittest.TestCase):
 class FakeTools(gxmbank.Tools):
     compiler_path = Path('fake')
 
-    def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0')):
+    def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0'), per_instance=()):
         self.fail = fail
         self.varyings = varyings
+        self.per_instance = per_instance   # name prefixes psp2shaderperf reports in per-instance mode
         self.compiled = []
+        self.measured = []
+
+    def shaderperf(self, gxp_path, timeout):
+        name = Path(gxp_path).stem
+        self.measured.append(name)
+        mode = 'per-instance' if name.startswith(tuple(self.per_instance)) else 'parallel'
+        return 'Total estimated cost: 10 cycles, %s mode\nRegister count: 4 PAs, 4 temps, 8 SAs\n' % mode
 
     def compiler_identity(self):
         return {'version': 'fake', 'sha256': '00' * 32}
@@ -204,6 +212,51 @@ class ReferenceBuildTest(unittest.TestCase):
                 mock.patch.object(sys, 'argv', arguments):
             self.assertEqual(build_bank.main(), 0)
         self.assertTrue(built.call_args.kwargs['reference'])
+
+
+class ParallelModeTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+        self.vertex = build_bank.bank_name(VERTEX.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def build(self, tools, **options):
+        return build_bank.build(self.root / 'hlsl', self.root / 'bank', tools, jobs=1, log=lambda text: None,
+                                **options)
+
+    def failed(self, manifest):
+        return [(e['name'], e['error_kind']) for e in manifest['entries'] if not e['ok']]
+
+    def test_every_vertex_program_is_measured_and_no_other(self):
+        tools = FakeTools()
+        self.build(tools, fallbacks=False)
+        self.assertEqual(tools.measured, [self.vertex])
+
+    def test_a_vertex_program_in_per_instance_mode_fails_the_build(self):
+        manifest = self.build(FakeTools(per_instance=(self.vertex,)), fallbacks=False)
+        self.assertEqual(self.failed(manifest), [(self.vertex, 'perf: per-instance mode')])
+
+    def test_the_fallback_vertex_programs_are_checked_too(self):
+        manifest = self.build(FakeTools(per_instance=('0000000000000003-fallback',)))
+        self.assertEqual(self.failed(manifest), [('0000000000000003-fallback', 'perf: per-instance mode')])
+
+    def test_a_reference_build_is_not_checked(self):
+        tools = FakeTools(per_instance=(self.vertex,))
+        manifest = self.build(tools, fallbacks=False, reference=True)
+        self.assertEqual(self.failed(manifest), [])
+        self.assertEqual(tools.measured, [])
+
+    def test_an_unchanged_program_is_checked_again_without_being_measured_again(self):
+        self.build(FakeTools(), fallbacks=False)
+        again = FakeTools()
+        self.assertEqual(self.failed(self.build(again, fallbacks=False)), [])
+        self.assertEqual(again.measured, [])
 
 
 class MissFileTest(unittest.TestCase):

@@ -170,16 +170,20 @@ class RelativeReadTest(unittest.TestCase):
         cg = translate.rule_relative_reads(
             CHECKED + 'at = (int)floor(f(x) + 0.5);\nr = Pick(3 + at) + Pick(10 + at);\n')
         # 3 + at >= 0 and 10 + at <= 41; written as comparisons so that a NaN takes the low end
-        self.assertIn('float address = floor(f(x) + 0.5); '
-                      'at = (int)(address >= -3.0 ? (address <= 31.0 ? address : 31.0) : -3.0);', cg)
+        self.assertIn('float address = floor(f(x) + 0.5); float top = min(address, 31.0); '
+                      'float pick = address >= -3.0 ? top : -3.0; at = (int)pick;', cg)
         self.assertIn('r = table[3 + at] + table[10 + at];', cg)
         self.assertIn(CHECKED, cg)
 
     def test_each_write_of_the_address_is_clamped(self):
         cg = translate.rule_relative_reads(
             CHECKED + 'at = 0;\nat = (int)floor(x);\nr = Pick(0 + at);\nat = (int)floor(y);\ns = Pick(0 + at);\n')
-        self.assertEqual(cg.count('at = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);'), 2)
+        self.assertEqual(cg.count('float pick = address >= 0.0 ? top : 0.0; at = (int)pick;'), 2)
         self.assertEqual(cg.count('{ float address = floor('), 2)
+
+    def test_the_reference_keeps_the_nested_selects(self):
+        cg = translate.rule_relative_reads(CHECKED + 'at = (int)floor(x);\nr = Pick(0 + at);\n', branchless=False)
+        self.assertIn('at = (int)(address >= 0.0 ? (address <= 41.0 ? address : 41.0) : 0.0);', cg)
 
     def test_a_read_of_another_shape_keeps_every_check(self):
         source = CHECKED + 'at = (int)floor(x);\nr = Pick(3 + at) + Pick(b * 2);\n'
@@ -415,6 +419,45 @@ class RepeatedSaturateTest(unittest.TestCase):
                   + stage('v0 * v0', 'v0') + PASSED + '\treturn current;\n}\n')
         self.assertEqual(translate.translate(source).cg.count('current = saturate('), 1)
         self.assertEqual(translate.translate(source, reference=True).cg.count('current = saturate('), 2)
+
+
+RECIPROCAL = ('float Inverse(float v) {\n'
+              '\tfloat q = v == 0 ? 100.0 : 1.0 / v;\n'
+              '\treturn q > 0 ? clamp(q, 0.5, 100.0) : clamp(q, -100.0, -0.5);\n'
+              '}\n')
+
+
+class ParallelVertexTest(unittest.TestCase):
+    def test_the_clamped_reciprocal_selects_between_locals(self):
+        self.assertEqual(squeeze(translate.rule_parallel_vertex(RECIPROCAL)),
+                         'float Inverse(float v) { float inverse = 1.0 / v; float q = v == 0 ? 100.0 : inverse; '
+                         'float above = clamp(q, 0.5, 100.0); float below = clamp(q, -100.0, -0.5); '
+                         'return q > 0 ? above : below; }')
+
+    def test_the_attenuation_selects_a_quotient_computed_first(self):
+        cg = translate.rule_parallel_vertex(
+            '\t\tfloat atten = dist > lamps[2].reach.w ? 0 : 1.0 / max(dot(k, float3(1, dist, dist * dist)), 1e-6);\n')
+        self.assertEqual(cg, '\t\tfloat falloff = 1.0 / max(dot(k, float3(1, dist, dist * dist)), 1e-6);\n'
+                             '\t\tfloat atten = dist > lamps[2].reach.w ? 0 : falloff;\n')
+
+    def test_the_specular_term_is_summed_first_and_selected(self):
+        cg = translate.rule_parallel_vertex('\t\tif (nl > 0) specular += atten * tint * pow(x, 4);\n')
+        self.assertEqual(cg, '\t\tfloat3 litSpecular = specular + (atten * tint * pow(x, 4));\n'
+                             '\t\tspecular = nl > 0 ? litSpecular : specular;\n')
+
+    def test_the_edge_shift_is_assigned_under_ifs(self):
+        cg = translate.rule_parallel_vertex(
+            '\tfloat2 ndc = float2(v0.x * 2 - 1 + (v0.x <= 0 ? 0 : depthRange.z), '
+            '1 - v0.y * 2 - (v0.y <= 0 ? 0 : depthRange.w));\n')
+        self.assertEqual(cg, '\tfloat shiftX = depthRange.z, shiftY = depthRange.w;\n'
+                             '\tif (v0.x <= 0) shiftX = 0;\n'
+                             '\tif (v0.y <= 0) shiftY = 0;\n'
+                             '\tfloat2 ndc = float2(v0.x * 2 - 1 + shiftX, 1 - v0.y * 2 - shiftY);\n')
+
+    def test_a_reference_translation_keeps_the_ternaries(self):
+        source = RECIPROCAL + 'float4 main(float4 p : ATTR0) : SV_Position { return p * Inverse(p.w); }\n'
+        self.assertIn('return q > 0 ? clamp', translate.translate(source, reference=True).cg)
+        self.assertIn('return q > 0 ? above : below;', translate.translate(source).cg)
 
 
 if __name__ == '__main__':

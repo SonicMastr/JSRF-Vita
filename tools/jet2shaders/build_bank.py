@@ -308,6 +308,16 @@ def measure(entry, out, tools, timeout):
     return gxmbank.parse_shaderperf(report)
 
 
+def require_parallel(entry):
+    """Fails a vertex entry that psp2shaderperf does not report in parallel mode. A program with dynamic flow control
+    runs per instance, one vertex a thread, where parallel mode runs up to four (Graphics Internals Guide, lines
+    236-237); every vertex program of the bank is written to stay parallel (translate.py, fallback/vertex.cg)."""
+    mode = entry['perf'].get('mode', 'unreported')   # a psp2shaderperf timeout reports none
+    if mode != 'parallel':
+        entry.update(ok=False, error_kind='perf: %s mode' % mode,
+                     messages='psp2shaderperf reports this vertex program in %s mode' % mode)
+
+
 def previous_entries(out):
     path = out / 'manifest.json'
     if not path.is_file():
@@ -361,10 +371,16 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
         entries = list(pool.map(one, wanted.items()))
         if fallbacks:
             entries += list(pool.map(fallback, FALLBACKS))
-        if perf:
-            todo = [e for e in entries if e['ok'] and 'perf' not in e]
-            for entry, found in zip(todo, pool.map(lambda e: measure(e, out, tools, 120), todo)):
-                entry['perf'] = found
+        # Every vertex program is measured, for require_parallel; the rest only with perf. A reference build is the
+        # programs as they were, some of them per instance, so it is not checked.
+        todo = [e for e in entries
+                if e['ok'] and 'perf' not in e and (perf or (e['stage'] == 'vertex' and not reference))]
+        for entry, found in zip(todo, pool.map(lambda e: measure(e, out, tools, 120), todo)):
+            entry['perf'] = found
+    if not reference:
+        for entry in entries:
+            if entry['ok'] and entry['stage'] == 'vertex':
+                require_parallel(entry)
     manifest = {'schema': SCHEMA, 'compiler': compiler, 'entries': entries}
     gxmbank.write_text(out / 'manifest.json', json.dumps(manifest, indent=1, sort_keys=True) + '\n')
     packed = pack([dict(e, gxp=(out / (e['name'] + '.gxp')).read_bytes()) for e in entries if e['ok']])
