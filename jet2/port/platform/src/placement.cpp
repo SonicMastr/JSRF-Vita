@@ -4,6 +4,7 @@
 #include <jet2_platform.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "os.h"
 
@@ -26,6 +27,8 @@ constexpr size_t kKiB = 1024;
 constexpr Placement kRoles[] = {
     /* Game         */ {"game", kCpu0, 96, 512 * kKiB, true},
     /* Render       */ {"render", kCpu1, 96, 256 * kKiB, true},
+    // as large a stack as the game thread's, on which Jet2's device layer ran before it had a thread of its own
+    /* Device       */ {"device", kCpu1, 96, 512 * kKiB, true},
     /* DisplayQueue */ {"display queue", kCpu2, 64, 64 * kKiB, true},
     /* Mixer        */ {"mixer", kCpu3, 72, 128 * kKiB, true},
     // above the mixer: they share a core, there is no time slicing, and the mixer can be busy without a pause (its
@@ -45,10 +48,39 @@ constexpr Placement kRoles[] = {
 };
 static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
 
+// The cores when the Direct3D device thread is on (spec M30-D11), which takes core 1: the renderer moves to core 2 and
+// core 2's other threads to core 3. Names, priorities and stacks are kRoles'. Only with the fourth core.
+constexpr unsigned kCpu23 = kCpu2 | kCpu3;
+constexpr unsigned kDeviceThreadCores[] = {
+    /* Game         */ kCpu0,
+    /* Render       */ kCpu2,
+    /* Device       */ kCpu1,
+    /* DisplayQueue */ kCpu2,
+    /* Mixer        */ kCpu3,
+    /* VBlank       */ kCpu3,
+    /* AdxVsync0    */ kCpu3,
+    /* AdxVsync1    */ kCpu3,
+    /* AdxSafe      */ kCpu3,
+    /* AdxIdle      */ kCpu3,
+    /* Watchdog     */ kCpu3,
+    /* FileStream   */ kCpu3,
+    /* IoWorker     */ kCpu3,
+    /* Worker       */ kCpu23,
+    /* Graffiti     */ kOffGameCpu,
+    /* LogWriter    */ kOffGameCpu,
+    /* Unknown      */ kOffGameCpu,
+};
+static_assert(sizeof kDeviceThreadCores / sizeof kDeviceThreadCores[0] == (size_t)Role::Count);
+
+std::atomic<bool> s_device_thread{false};   // set once, before the threads it moves
+
 }  // namespace
+
+void set_device_thread(bool on) { s_device_thread.store(on, std::memory_order_relaxed); }
 
 Placement placement_for(Role role, bool cpu3) {
     Placement placement = kRoles[(size_t)role];
+    if (cpu3 && s_device_thread.load(std::memory_order_relaxed)) placement.cpu_mask = kDeviceThreadCores[(size_t)role];
     // Without CapUnlocker the fourth core's threads share core 2, keeping their priorities, so mixer and vblank still
     // preempt audio decoding and file work there.
     if (!cpu3 && placement.cpu_mask == kCpu3) placement.cpu_mask = kCpu2;

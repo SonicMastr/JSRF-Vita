@@ -6,6 +6,7 @@
 
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -18,25 +19,29 @@ struct Line {
 	std::string text;
 };
 
+// Nothing is freed while g_queue_mutex is held: a free on the game thread can wait for the Direct3D device thread
+// (device/hooks.cpp jet2_memory_releasing), which logs through here. So the two vectors keep their room for
+// kMostQueued lines and only change places.
 std::mutex g_queue_mutex;   // guards g_lines and g_dropped
 std::mutex g_write_mutex;   // held while writing, so that two flushes keep the order; taken before g_queue_mutex
 std::vector<Line> g_lines;
+std::vector<Line> g_writing;   // the one being written, under g_write_mutex
 unsigned g_dropped;
 
 void write_all() {
 	std::lock_guard<std::mutex> writing(g_write_mutex);
-	std::vector<Line> lines;
 	unsigned dropped;
 	{
 		std::lock_guard<std::mutex> queue(g_queue_mutex);
-		lines.swap(g_lines);
+		g_writing.swap(g_lines);
 		dropped = g_dropped;
 		g_dropped = 0;
 	}
-	if (lines.empty()) return;
-	for (const Line & line : lines) fprintf(line.file, "%s\n", line.text.c_str());
-	if (dropped) fprintf(lines.back().file, "(%u lines dropped: the log could not keep up)\n", dropped);
-	fflush(lines.back().file);
+	if (g_writing.empty()) return;
+	for (const Line & line : g_writing) fprintf(line.file, "%s\n", line.text.c_str());
+	if (dropped) fprintf(g_writing.back().file, "(%u lines dropped: the log could not keep up)\n", dropped);
+	fflush(g_writing.back().file);
+	g_writing.clear();
 }
 
 int writer(SceSize, void *) {
@@ -46,7 +51,16 @@ int writer(SceSize, void *) {
 	}
 }
 
+// Before the first line is queued: room for every line there may be, so that neither vector grows while queueing.
+void reserve_lines() {
+	std::lock_guard<std::mutex> writing(g_write_mutex);
+	std::lock_guard<std::mutex> queue(g_queue_mutex);
+	g_lines.reserve(kMostQueued);
+	g_writing.reserve(kMostQueued);
+}
+
 void start_writer() {
+	reserve_lines();
 	const jet2::Placement placement = jet2::placement_for(jet2::Role::LogWriter, jet2::cpu3_usable());
 	const SceUID thread = sceKernelCreateThread("jet2 log lines", writer, placement.priority, 0x10000, 0,
 	                                            static_cast<int>(placement.cpu_mask), nullptr);
@@ -63,12 +77,13 @@ void jet2_log_queue(FILE * file, const char * line) {
 	std::call_once(started, start_writer);
 	char stamp[24];
 	snprintf(stamp, sizeof stamp, "[%8.3f] ", sceKernelGetProcessTimeWide() / 1e6);
+	Line queued{ file, std::string(stamp) + line };   // made, and after a drop freed, outside the lock
 	std::lock_guard<std::mutex> queue(g_queue_mutex);
 	if (g_lines.size() >= kMostQueued) {
 		g_dropped++;
 		return;
 	}
-	g_lines.push_back({ file, std::string(stamp) + line });
+	g_lines.push_back(std::move(queued));
 }
 
 void jet2_log_queue_flush(void) { write_all(); }

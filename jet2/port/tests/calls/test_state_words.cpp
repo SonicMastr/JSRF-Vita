@@ -1,0 +1,160 @@
+// The state words (spec M30-D4): only the words of the game's two arrays that differ from what the device's hold are
+// sent, as runs of consecutive words; the shadow follows them.
+#include <stdint.h>
+#include <string.h>
+
+#include <random>
+#include <vector>
+
+#include "doctest.h"
+#include "records.h"
+#include "state_words.h"
+
+using namespace jet2::calls;
+
+namespace {
+
+// One emitted run, with its values copied.
+struct Run {
+    uint32_t first;
+    std::vector<uint32_t> values;
+};
+
+// The game's two arrays, as flat words.
+struct Arrays {
+    uint32_t render[kRenderStateWords] = {};
+    uint32_t texture[kTextureStateWords] = {};
+};
+
+std::vector<Run> flush(StateShadow& shadow, const Arrays& game) {
+    std::vector<Run> runs;
+    shadow.flush(game.render, game.texture, [&](uint32_t first, const uint32_t* values, uint32_t count) {
+        runs.push_back({first, std::vector<uint32_t>(values, values + count)});
+    });
+    return runs;
+}
+
+// A word of the one index space: 0..145 the render states, then 146 + stage * 32 + state.
+uint32_t& word_at(Arrays& arrays, uint32_t index) {
+    return index < kRenderStateWords ? arrays.render[index] : arrays.texture[index - kRenderStateWords];
+}
+
+}  // namespace
+
+TEST_CASE("state words: the index space is 146 render words and then 128 texture words") {
+    CHECK(kRenderStateWords == 146);
+    CHECK(kTextureStateWords == 4 * 32);
+    CHECK(kStateWords == kRenderStateWords + kTextureStateWords);
+}
+
+TEST_CASE("state words: equal arrays emit nothing") {
+    StateShadow shadow;
+    Arrays game;
+    CHECK(flush(shadow, game).empty());
+}
+
+TEST_CASE("state words: one differing render word is one run of one, and only once") {
+    for (uint32_t index : {0u, 57u, 145u}) {
+        CAPTURE(index);
+        StateShadow shadow;
+        Arrays game;
+        game.render[index] = 0x1234 + index;
+        const std::vector<Run> runs = flush(shadow, game);
+        REQUIRE(runs.size() == 1);
+        CHECK(runs[0].first == index);
+        CHECK(runs[0].values == std::vector<uint32_t>{0x1234 + index});
+        CHECK(flush(shadow, game).empty());
+    }
+}
+
+TEST_CASE("state words: a texture word of stage 3, state 31 is word 273") {
+    StateShadow shadow;
+    Arrays game;
+    game.texture[3 * 32 + 31] = 7;
+    const std::vector<Run> runs = flush(shadow, game);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 273);
+    CHECK(runs[0].values == std::vector<uint32_t>{7});
+}
+
+TEST_CASE("state words: neighbours make one run, a gap makes two") {
+    StateShadow shadow;
+    Arrays game;
+    game.render[10] = 1;
+    game.render[11] = 2;
+    game.render[12] = 3;
+    std::vector<Run> runs = flush(shadow, game);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 10);
+    CHECK(runs[0].values == std::vector<uint32_t>{1, 2, 3});
+
+    game.render[10] = 4;
+    game.render[12] = 6;
+    runs = flush(shadow, game);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first == 10);
+    CHECK(runs[0].values == std::vector<uint32_t>{4});
+    CHECK(runs[1].first == 12);
+    CHECK(runs[1].values == std::vector<uint32_t>{6});
+}
+
+TEST_CASE("state words: a run may cross a block of 16 words but not from the render states into the texture states") {
+    StateShadow shadow;
+    Arrays game;
+    for (uint32_t i = 14; i < 19; i++) game.render[i] = i;
+    std::vector<Run> runs = flush(shadow, game);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 14);
+    CHECK(runs[0].values.size() == 5);
+
+    game.render[145] = 1;
+    game.texture[0] = 2;   // word 146
+    runs = flush(shadow, game);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first == 145);
+    CHECK(runs[0].values == std::vector<uint32_t>{1});
+    CHECK(runs[1].first == 146);
+    CHECK(runs[1].values == std::vector<uint32_t>{2});
+}
+
+TEST_CASE("state words: a word changed and changed back between two flushes emits nothing") {
+    StateShadow shadow;
+    Arrays game;
+    game.render[30] = 5;
+    CHECK(flush(shadow, game).size() == 1);
+    game.render[30] = 9;
+    game.render[30] = 5;
+    CHECK(flush(shadow, game).empty());
+}
+
+TEST_CASE("state words: after assume a flush of the same arrays emits nothing") {
+    StateShadow shadow;
+    Arrays game;
+    for (uint32_t i = 0; i < kStateWords; i++) word_at(game, i) = i * 3 + 1;
+    shadow.assume(game.render, game.texture);
+    CHECK(flush(shadow, game).empty());
+}
+
+TEST_CASE("state words: every run applied to a copy of the old arrays gives the new ones") {
+    std::minstd_rand random(1);
+    StateShadow shadow;
+    Arrays game, device;
+    for (int round = 0; round < 50; round++) {
+        for (int change = 0; change < 6; change++) {
+            const uint32_t at = random() % kStateWords;
+            const uint32_t length = 1 + random() % 4;
+            for (uint32_t i = at; i < at + length && i < kStateWords; i++) word_at(game, i) = random() % 3;
+        }
+        for (const Run& run : flush(shadow, game))
+            apply_state_words(run.first, run.values.data(), static_cast<uint32_t>(run.values.size()), device.render,
+                              device.texture);
+        CHECK(memcmp(device.render, game.render, sizeof game.render) == 0);
+        CHECK(memcmp(device.texture, game.texture, sizeof game.texture) == 0);
+    }
+}
+
+TEST_CASE("records: every record has a header and a size that is a multiple of 4") {
+    CHECK(static_cast<int>(RecordType::kRecordTypes) == 25);
+    CHECK(sizeof(EndScene) == 4);   // nothing but the header
+    CHECK(sizeof(StateWords) == 8);
+}

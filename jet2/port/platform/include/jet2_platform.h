@@ -52,6 +52,7 @@ void heartbeat();
 enum class Role {
     Game,
     Render,        // render submission
+    Device,        // the Direct3D device layer's thread (spec M30), only when it is on
     DisplayQueue,  // libgxm's display queue thread; the renderer applies these values to it
     Mixer,
     VBlank,
@@ -79,6 +80,9 @@ struct Placement {
 
 // cpu3: the fourth core is usable (CapUnlocker installed).
 Placement placement_for(Role role, bool cpu3);
+// The Direct3D device thread is on (spec M30-D11): with the fourth core, placement_for answers with the cores that give
+// it core 1 and the renderer core 2. Before the threads it moves are started.
+void set_device_thread(bool on);
 // The Vita priority of a thread of this placement at a Win32 priority: higher Win32 priority, lower number, within the
 // same ready queue (64-127 individual, 128-191 common).
 int vita_priority(const Placement& placement, int windows_priority);

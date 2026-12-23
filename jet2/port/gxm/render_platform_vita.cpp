@@ -3,6 +3,8 @@
 #include <memory>
 #include <string>
 
+#include <jet2_platform.h>
+
 #include "context_vita.h"
 #include "errors.h"
 #include "razor_vita.h"
@@ -39,7 +41,9 @@ public:
         args.context = &context_;
         args.setup = &setup;
         args.log = &log_line;
-        // the placement is ThreadPlacement's default, the placement table's render role: CPU1, priority 96
+        // the placement table's render role: CPU1, or CPU2 when the Direct3D device thread has CPU1 (spec M30-D11)
+        const jet2::Placement placement = jet2::placement_for(jet2::Role::Render, jet2::cpu3_usable());
+        args.placement = {placement.priority, static_cast<int>(placement.cpu_mask)};
         std::string err;
         if (thread_.start(args, err)) return true;
         HostLog("%s", err.c_str());

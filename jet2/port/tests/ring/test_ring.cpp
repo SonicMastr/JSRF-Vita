@@ -146,6 +146,17 @@ TEST_CASE("ring: drain returns only when every record has been popped") {
     CHECK(f.ring.stats().drains == 1);
 }
 
+TEST_CASE("ring: drained() tells the producer that every record has been popped") {
+    Fixture f(256);
+    CHECK(f.ring.drained());
+    write_record(f.ring, 0, 16);
+    CHECK_FALSE(f.ring.drained());
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK_FALSE(f.ring.drained());   // looking at it is not popping it
+    f.ring.pop();
+    CHECK(f.ring.drained());
+}
+
 TEST_CASE("ring: a sleeping consumer is woken once per batch of records, and by wake()") {
     Fixture f(4096, 8);
     std::atomic<uint32_t> popped{0};

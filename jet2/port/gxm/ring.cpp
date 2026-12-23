@@ -101,6 +101,11 @@ void Ring::end_frame() {
         wait_for_tail(previous, stats_.frame_waits, stats_.frame_wait_ns);
 }
 
+bool Ring::drained() const {
+    // acquire: what the consumer did before its last pop() happens before what the producer does after this
+    return tail_.load(std::memory_order_acquire) == head_local_;
+}
+
 void Ring::drain() {
     stats_.drains++;
     uint64_t waits = 0;

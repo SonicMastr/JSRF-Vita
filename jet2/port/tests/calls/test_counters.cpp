@@ -1,0 +1,191 @@
+// What went through the engine, and the line it logs every two seconds (spec M30-D12); the four waiting entries of C++
+// linkage (spec M30-D1), which the engine counts as any other.
+#include <stdint.h>
+#include <stdio.h>
+
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "device_side.h"
+#include "doctest.h"
+#include "entry_points.h"
+#include "game_side.h"
+#include "records.h"
+#include "test_engine.h"
+#include "waiting_names.h"
+
+using jet2::calls::Mode;
+using test::Engine;
+using test::eventually;
+using test::pointer;
+
+namespace {
+
+void wait_here(uint32_t index) { jet2_calls_enter_waiting(index); }
+
+// The lines with the counts, without the one about the mode.
+std::vector<std::string> counter_lines(const Engine& engine) {
+    std::vector<std::string> lines;
+    for (const std::string& line : engine.platform.lines())
+        if (line.find("a frame:") != std::string::npos) lines.push_back(line);
+    return lines;
+}
+
+// Releases the held draws after a while, so that a waiting side has something to wait for.
+struct ReleaseLater {
+    explicit ReleaseLater(int milliseconds)
+        : thread([milliseconds] {
+              std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+              fake::hold_draws(false);
+          }) {}
+    ~ReleaseLater() { thread.join(); }
+    std::thread thread;
+};
+
+}  // namespace
+
+TEST_CASE("counters: records, bytes, state words and runs, contexts, waiting calls by name") {
+    using namespace jet2::calls;
+    Engine engine(Mode::Thread);
+    D3D__RenderState[0] = D3D__RenderState[1] = D3D__RenderState[2] = D3D__RenderState[3] = 7;
+    D3D__RenderState[50] = 7;
+    D3D__TextureState[1][2] = 7;
+    D3DDevice_DrawVertices(4, 0, 3);   // three records of state words and the draw
+    fake::set_draw_action(3, pointer(0x10), pointer(0x20));
+    D3DDevice_DrawVertices(4, 0, 3);   // the context and the draw
+    D3DDevice_SetTexture(0, nullptr);
+    D3DDevice_SetTexture(1, nullptr);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    wait_here(JET2_WAITING_D3DResource_Release);
+    const Counters& counted = counters();
+    CHECK(counted.records == 8);
+    CHECK(counted.record_bytes == (sizeof(StateWords) + 16) + 2 * (sizeof(StateWords) + 4) + 2 * sizeof(DrawVertices) +
+                                      sizeof(Context) + 2 * sizeof(SetTexture));
+    CHECK(counted.state_words == 6);
+    CHECK(counted.state_word_runs == 3);
+    CHECK(counted.contexts == 1);
+    REQUIRE(counted.waits.size() == JET2_WAITING_COUNT);
+    CHECK(counted.waits[JET2_WAITING_D3DDevice_Swap] == 2);
+    CHECK(counted.waits[JET2_WAITING_D3DResource_Release] == 1);
+    CHECK(counted.waits[JET2_WAITING_HostSetVSync] == 0);
+}
+
+TEST_CASE("counters: how long the waiting entries waited, and that an announcement did") {
+    Engine engine(Mode::Thread);
+    fake::hold_draws(true);
+    D3DDevice_DrawVertices(4, 0, 3);
+    {
+        ReleaseLater release(40);
+        wait_here(JET2_WAITING_D3DDevice_Swap);
+    }
+    CHECK(jet2::calls::counters().waiting_us >= 30000);
+    CHECK(jet2::calls::counters().announcements_waited == 0);
+    jet2_calls_before_announcement();   // nothing to wait for
+    CHECK(jet2::calls::counters().announcements_waited == 0);
+    fake::hold_draws(true);
+    D3DDevice_DrawVertices(4, 0, 3);
+    {
+        ReleaseLater release(20);
+        jet2_calls_before_announcement();
+    }
+    CHECK(jet2::calls::counters().announcements_waited == 1);
+    // the device thread was busy while it waited at the gate
+    CHECK(eventually([] { return jet2::calls::counters().device_busy_us >= 30000; }));
+}
+
+TEST_CASE("counters: a full ring is counted") {
+    Engine engine(Mode::Thread);
+    fake::hold_draws(true);
+    D3DDevice_DrawVertices(4, 0, 3);
+    {
+        ReleaseLater release(40);
+        for (int i = 0; i < 1000; i++) D3DDevice_SetTexture(0, pointer(i));   // more than the 4 KB ring holds
+    }
+    CHECK(jet2::calls::counters().ring_full_waits >= 1);
+    jet2::calls::stop();
+    CHECK(jet2::calls::counters().ring_full_waits >= 1);   // kept after the thread is gone
+}
+
+TEST_CASE("counters: a line every two seconds, per frame, with the three most frequent waiting entries") {
+    Engine engine(Mode::Inline, true);
+
+    // frame one
+    D3D__RenderState[1] = D3D__RenderState[2] = 1;
+    D3D__RenderState[40] = 1;
+    fake::set_draw_action(3, pointer(0x10), pointer(0x20));
+    D3DDevice_DrawVertices(4, 0, 3);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    engine.platform.fake_time_us = 1999000;
+    jet2::calls::frame_end();
+    CHECK(counter_lines(engine).empty());   // not yet two seconds
+
+    // frame two
+    D3DDevice_DrawVertices(4, 0, 3);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    for (int i = 0; i < 3; i++) wait_here(JET2_WAITING_D3DResource_Release);
+    wait_here(JET2_WAITING_D3DDevice_CreateTexture);
+    HostSetVSync(true);
+    engine.platform.fake_time_us = 2000000;
+    jet2::calls::frame_end();
+    CHECK(counter_lines(engine) ==
+          std::vector<std::string>{
+              "calls: inline; a frame: 0.0 records, 0.0 KB, 1.5 state words in 1.0 runs, 0.5 contexts; 3.5 waits 0.0 ms "
+              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5); ring full 0; device thread "
+              "0.0 ms busy; check 0 changed"});
+
+    // the next interval counts only itself: one frame and no waits
+    D3DDevice_DrawVertices(4, 0, 3);
+    engine.platform.fake_time_us = 4100000;
+    jet2::calls::frame_end();
+    REQUIRE(counter_lines(engine).size() == 2);
+    CHECK(counter_lines(engine)[1] ==
+          "calls: inline; a frame: 0.0 records, 0.0 KB, 0.0 state words in 0.0 runs, 0.0 contexts; 0.0 waits 0.0 ms "
+          "(none); ring full 0; device thread 0.0 ms busy; check 0 changed");
+}
+
+TEST_CASE("counters: the line of thread mode carries the records, and check mode's what it found changed") {
+    using namespace jet2::calls;
+    SUBCASE("thread") {
+        Engine engine(Mode::Thread, true);
+        for (int i = 0; i < 100; i++) D3DDevice_SetTexture(0, pointer(i));
+        engine.platform.fake_time_us = 3000000;
+        frame_end();
+        char expected[80];
+        snprintf(expected, sizeof expected, "calls: thread; a frame: 100.0 records, %.1f KB, ",
+                 100.0 * sizeof(SetTexture) / 1024);
+        REQUIRE(counter_lines(engine).size() == 1);
+        CHECK(counter_lines(engine)[0].find(expected) == 0);
+    }
+    SUBCASE("check") {
+        static uint8_t memory[16];
+        Engine engine(Mode::Check, true);
+        fake::set_draw_reads(memory, sizeof memory, 1);
+        D3DDevice_DrawVertices(4, 0, 3);
+        memory[0]++;
+        wait_here(JET2_WAITING_D3DDevice_Swap);
+        engine.platform.fake_time_us = 3000000;
+        frame_end();
+        REQUIRE(counter_lines(engine).size() == 1);
+        CHECK(counter_lines(engine)[0].find("check 1 changed") != std::string::npos);
+    }
+}
+
+TEST_CASE("counters: the four typed waiting entries reach the device layer and are counted") {
+    Engine engine(Mode::Thread);
+    D3DDevice_SetTexture(0, nullptr);
+    HostSetVSync(true);
+    CHECK(fake::device_calls().size() == 2);   // waited: the recorded call was played first
+    CHECK(HostMaxSamples() == 4);
+    HostHdrChanged();
+    HostHdrPeakChanged();
+    CHECK(fake::device_texts() == std::vector<std::string>{"D3DDevice_SetTexture 0x0 0x0", "HostSetVSync 0x1",
+                                                           "HostMaxSamples", "HostHdrChanged", "HostHdrPeakChanged"});
+    const jet2::calls::Counters& counted = jet2::calls::counters();
+    CHECK(counted.waits[JET2_WAITING_HostSetVSync] == 1);
+    CHECK(counted.waits[JET2_WAITING_HostMaxSamples] == 1);
+    CHECK(counted.waits[JET2_WAITING_HostHdrChanged] == 1);
+    CHECK(counted.waits[JET2_WAITING_HostHdrPeakChanged] == 1);
+}

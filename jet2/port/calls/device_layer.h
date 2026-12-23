@@ -1,0 +1,53 @@
+// Jet2's device layer as our code calls it: its entry points, renamed by the header the build forces into its three
+// files (rename.h, spec M30-D2), and its own copies of the two state arrays and of D3D__IndexData (spec M30-D4).
+//
+// The prototypes are Jet2's (host/device.cpp) with plain types: DWORD, UINT, INT, LONG and BOOL are 32 bits and
+// __stdcall is nothing on ARM, so they are the same calls.
+#pragma once
+
+#include <stdint.h>
+
+extern "C" {
+
+// the recorded entries (and GetTransform, which the game thread answers itself)
+void jet2dev_D3DDevice_DrawVertices(uint32_t type, uint32_t first, uint32_t count);
+void jet2dev_D3DDevice_DrawVerticesUP(uint32_t type, uint32_t count, const void* data, uint32_t stride);
+void jet2dev_D3DDevice_DrawIndexedVertices(uint32_t type, uint32_t count, const void* indices);
+void jet2dev_D3DDevice_Begin(uint32_t type);
+void jet2dev_D3DDevice_SetVertexData2f(int32_t index, float a, float b);
+void jet2dev_D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d);
+void jet2dev_D3DDevice_End(void);
+void jet2dev_D3DDevice_SetTransform(uint32_t state, const void* matrix);
+void jet2dev_D3DDevice_GetTransform(uint32_t state, void* matrix);
+void jet2dev_D3DDevice_SetTexture(uint32_t stage, void* texture);
+void jet2dev_D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride);
+void jet2dev_D3DDevice_SetIndices(void* indices, uint32_t base);
+void jet2dev_D3DDevice_SetVertexShader(uint32_t handle);
+void jet2dev_D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t count);
+void jet2dev_D3DDevice_SetShaderConstantMode(uint32_t mode);
+int32_t jet2dev_D3DDevice_SetLight(uint32_t index, const void* light);
+int32_t jet2dev_D3DDevice_LightEnable(uint32_t index, int32_t enable);
+void jet2dev_D3DDevice_SetMaterial(const void* material);
+void jet2dev_D3DDevice_SetViewport(const void* viewport);
+void jet2dev_D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, uint32_t colour, float z,
+                             uint32_t stencil);
+void jet2dev_HostBackdrop(int on);
+void jet2dev_HostEndScene(void);
+
+// the device layer's arrays, defined in device_state.cpp (its files are compiled with the renames)
+extern uint32_t jet2dev_RenderState[146];
+extern uint32_t jet2dev_TextureState[4][32];
+extern uint32_t* jet2dev_IndexData;
+
+void jet2dev_set_pixel_shader(const void* definition);             // inserted into device.cpp (calls_patches.py)
+void jet2_SetTransform_game(uint32_t state, const void* matrix);   // the game's half of SetTransform (calls_patches.py)
+int jet2dev_HostCurrentDrawAction(void** vtable);                  // replay.cpp: the last action played
+void* jet2dev_HostDrawActionObject(void);
+
+}  // extern "C"
+
+// Jet2's four entries of C++ linkage, which entry_points_cxx.cpp makes after waiting.
+void jet2dev_HostSetVSync(bool on);
+int jet2dev_HostMaxSamples();
+void jet2dev_HostHdrChanged();
+void jet2dev_HostHdrPeakChanged();

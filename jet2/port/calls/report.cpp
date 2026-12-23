@@ -1,0 +1,57 @@
+#include "report.h"
+
+#include <stdio.h>
+
+#include <algorithm>
+#include <vector>
+
+namespace jet2::calls {
+namespace {
+
+const char* name_of(Mode mode) {
+    switch (mode) {
+    case Mode::Thread: return "thread";
+    case Mode::Check: return "check";
+    default: return "inline";
+    }
+}
+
+}  // namespace
+
+std::string report_line(Mode mode, const Counters& now, const Counters& before, uint32_t frames,
+                        const char* const* waiting_names) {
+    const auto a_frame = [frames](uint64_t count) { return static_cast<double>(count) / frames; };
+
+    // the waiting entries called in these frames, the most often first (ties by index)
+    std::vector<uint32_t> called;
+    uint64_t calls = 0;
+    for (uint32_t i = 0; i < now.waits.size(); i++) {
+        if (now.waits[i] == before.waits[i]) continue;
+        called.push_back(i);
+        calls += now.waits[i] - before.waits[i];
+    }
+    const auto times = [&](uint32_t i) { return now.waits[i] - before.waits[i]; };
+    std::stable_sort(called.begin(), called.end(), [&](uint32_t a, uint32_t b) { return times(a) > times(b); });
+    std::string names;
+    for (size_t k = 0; k < called.size() && k < 3; k++) {
+        char entry[80];
+        snprintf(entry, sizeof entry, "%s%s %.1f", k ? ", " : "", waiting_names[called[k]], a_frame(times(called[k])));
+        names += entry;
+    }
+    if (names.empty()) names = "none";
+
+    char line[512];
+    snprintf(line, sizeof line,
+             "calls: %s; a frame: %.1f records, %.1f KB, %.1f state words in %.1f runs, %.1f contexts; %.1f waits "
+             "%.1f ms (%s); ring full %llu; device thread %.1f ms busy; check %llu changed",
+             name_of(mode), a_frame(now.records - before.records),
+             a_frame(now.record_bytes - before.record_bytes) / 1024.0, a_frame(now.state_words - before.state_words),
+             a_frame(now.state_word_runs - before.state_word_runs), a_frame(now.contexts - before.contexts),
+             a_frame(calls), a_frame(now.waiting_us - before.waiting_us) / 1000.0, names.c_str(),
+             static_cast<unsigned long long>(now.ring_full_waits - before.ring_full_waits),
+             a_frame(static_cast<uint32_t>(now.device_busy_us - before.device_busy_us)) / 1000.0,
+             static_cast<unsigned long long>(now.check_differences));
+    return line;
+}
+
+}  // namespace jet2::calls
