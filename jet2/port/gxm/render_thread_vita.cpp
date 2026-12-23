@@ -93,7 +93,7 @@ void RenderThread::run() {
     // Destroyed in reverse: the sink frees its arenas after its shutdown waited for the GPU, then the cache releases
     // the patched programs.
     GxmPatcher patcher(args_.context->patcher());
-    const auto programs = std::make_unique<ProgramCache>(setup_->bank, patcher);
+    const auto programs = std::make_unique<ProgramCache>(setup_->bank, patcher, setup_->reference_bank);
 
     SinkConfig config;
     config.context = args_.context->context();
@@ -124,7 +124,8 @@ void RenderThread::run() {
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
     if (initialized_) {
         Player player(setup_->ring, *sink);
-        // --shot-frames; JET2_GXM_DISCARD=check draws each a second time with the alpha test kept
+        // --shot-frames; a reference bank (JET2_REFERENCE_BANK) draws each a second time with its programs, and without
+        // one JET2_GXM_DISCARD=check draws it a second time with the alpha test kept
         std::vector<uint32_t> shots;
         for (const char* at = std::getenv("JET2_SHOT_FRAMES"); at != nullptr && *at != 0;) {
             char* end = nullptr;
@@ -132,7 +133,10 @@ void RenderThread::run() {
             at = end != at && *end == ',' ? end + 1 : nullptr;
         }
         const char* discard = std::getenv("JET2_GXM_DISCARD");
-        player.set_shots(std::move(shots), discard != nullptr && std::strcmp(discard, "check") == 0);
+        const bool check = discard != nullptr && std::strcmp(discard, "check") == 0;
+        player.set_shots(std::move(shots), setup_->reference_bank != nullptr ? ShotCompare::kReferencePrograms
+                                           : check ? ShotCompare::kAlphaRules
+                                                   : ShotCompare::kNone);
         g_ring.store(&setup_->ring);
         render_loop(player, setup_->ring, *sink, &nap, nullptr, &g_halt);
         g_ring.store(nullptr);

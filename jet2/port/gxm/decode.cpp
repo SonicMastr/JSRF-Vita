@@ -143,15 +143,19 @@ void Player::play(const RecordHeader* header) {
     }
 }
 
-// The frame has been drawn and blitted to the display buffer: write it, and draw it again with the alpha test.
+// The frame has been drawn and blitted to the display buffer: write it, and draw it again the other way (ShotCompare).
 void Player::shoot(const RecordHeader* end_frame) {
-    sink_.write_shot(frame_, compare_ ? "rules" : "shot");
-    if (compare_) {
-        sink_.keep_alpha_test(true);
+    const bool compare = compare_ != ShotCompare::kNone;
+    const bool programs = compare_ == ShotCompare::kReferencePrograms;
+    sink_.write_shot(frame_, !compare ? "shot" : programs ? "new" : "rules");
+    if (compare) {
+        if (programs) sink_.use_reference_programs(true);
+        else sink_.keep_alpha_test(true);
         for (const auto& record : replay_) play(reinterpret_cast<const RecordHeader*>(record.get()));
         play(end_frame);
-        sink_.write_shot(frame_, "keep");
-        sink_.keep_alpha_test(false);
+        sink_.write_shot(frame_, programs ? "reference" : "keep");
+        if (programs) sink_.use_reference_programs(false);
+        else sink_.keep_alpha_test(false);
     }
     for (const auto& record : releases_) play(reinterpret_cast<const RecordHeader*>(record.get()));
     replay_.clear();
@@ -164,8 +168,8 @@ bool Player::step() {
     const RecordType type = static_cast<RecordType>(header->type);
     bool held = false;
     if (!shots_.empty() && shooting()) {
-        if (compare_ && (type == RecordType::Draw || type == RecordType::ClearColour ||
-                         type == RecordType::ClearDepth || type == RecordType::Copy)) {
+        if (compare_ != ShotCompare::kNone && (type == RecordType::Draw || type == RecordType::ClearColour ||
+                                               type == RecordType::ClearDepth || type == RecordType::Copy)) {
             replay_.push_back(copy_of(header));
         } else if (type == RecordType::ReleaseTexture || type == RecordType::ReleaseShader ||
                    type == RecordType::ReleaseGeometry) {

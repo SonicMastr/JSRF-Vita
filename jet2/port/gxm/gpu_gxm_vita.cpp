@@ -42,6 +42,9 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
     options.bank_path = bank ? bank : jet2::gxm::kBankPath;
     const char* misses = std::getenv("JET2_MISS_FILE");
     options.miss_path = misses ? misses : jet2::gxm::kMissPath;
+    // The frame compare: a second bank whose programs the shot frames are drawn again with (GxmOptions).
+    const char* reference = std::getenv("JET2_REFERENCE_BANK");
+    if (reference) options.reference_bank_path = reference;
     options.log = jet2::gxm::log_line;
     return jet2::gxm::make_gxm_device(std::move(platform), options, width, height).release();
 }

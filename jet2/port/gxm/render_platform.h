@@ -30,6 +30,7 @@ struct RenderThreadSetup {
     const Bank& bank;                 // the open shader bank, for the program cache (programs.h)
     jet2gxm::MemoryDevice& memory;    // for the render thread's own blocks
     uint32_t width, height;           // of the window's picture (CreateVulkan's arguments)
+    const Bank* reference_bank;       // the frame compare's second programs (JET2_REFERENCE_BANK), or null
 };
 
 class RenderPlatform {

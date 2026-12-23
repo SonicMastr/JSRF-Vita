@@ -381,8 +381,9 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     }
 
     if (draw.vertex_shader == nullptr || draw.pixel_shader == nullptr) return skip(Skip::kNoShader);
-    const ShaderRef* vertex = &draw.vertex_shader->ref;
-    const ShaderRef* pixel = &draw.pixel_shader->ref;
+    // The frame compare's second drawing takes the reference bank's programs.
+    const ShaderRef* vertex = reference_programs_ ? &draw.vertex_shader->reference : &draw.vertex_shader->ref;
+    const ShaderRef* pixel = reference_programs_ ? &draw.pixel_shader->reference : &draw.pixel_shader->ref;
     if (vertex->full < 0 || pixel->full < 0) return skip(Skip::kNoShader);
     const uint32_t primitive = primitive_of(draw.state->topology);
     if (primitive == kNoPrimitive) {

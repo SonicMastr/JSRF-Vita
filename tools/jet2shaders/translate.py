@@ -9,6 +9,9 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 
 Rule list, in the order translate() applies them:
 
+  rule_alpha_compare           (not in the reference) the alpha test as a float compare (cost)
+  rule_drop_repeated_saturate  (not in the reference) a texture stage that only saturates again removed (cost)
+  rule_parallel_vertex         (not in the reference) vertex programs without dynamic flow control (guide 236-237)
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
@@ -339,11 +342,12 @@ def rule_bounded_constant_read(source):
     return source[:match.end()] + body + source[closing:]
 
 
-def rule_relative_reads(source):
+def rule_relative_reads(source, branchless=True):
     """Every table[address + k] read through the checked function compares its own index and selects. Instead, clamp the
     address once where it is written, to the range that keeps every address + k inside the table, and read the table
     directly. A read that was in range reads the same register; one that was out of range reads the nearest register
-    instead of zero. A source with a read or a write of another shape keeps its checks."""
+    instead of zero. A source with a read or a write of another shape keeps its checks. branchless=False writes the
+    clamp as it was before M29b (translate's reference)."""
     found = checked_read(source)
     if not found:
         return source
@@ -366,9 +370,15 @@ def rule_relative_reads(source):
         opening = floored.match(source, found_write.end())
         closing = matching(source, opening.end() - 1, '(', ')')
         value = source[opening.end():closing]
-        # Comparisons, not clamp(): they are false for a NaN, which so takes the low end.
-        statement = ('{ float address = floor(%s); %s = (int)(address >= %.1f ? (address <= %.1f ? address : %.1f) '
-                     ': %.1f); }' % (value, address, low, high, high, low))
+        # Comparisons, not clamp(): they are false for a NaN, which so takes the low end. Two locals, because psp2cgc
+        # builds the nested selects as a branch, and a program with one runs per instance.
+        if branchless:
+            statement = ('{ float address = floor(%s); float top = min(address, %.1f); '
+                         'float pick = address >= %.1f ? top : %.1f; %s = (int)pick; }'
+                         % (value, high, low, low, address))
+        else:
+            statement = ('{ float address = floor(%s); %s = (int)(address >= %.1f ? (address <= %.1f ? address : %.1f) '
+                         ': %.1f); }' % (value, address, low, high, high, low))
         end = source.index(';', closing) + 1
         source = source[:found_write.start()] + statement + source[end:]
     return reads.sub(r'%s[\1 + %s]' % (array, address), source)
@@ -496,6 +506,114 @@ def rule_drop_alpha_test(source):
     return ALPHA_TEST.sub('', source)
 
 
+# The alpha test with any of the generator's compare functions (Jet2 host/shaders.cpp, tests[]: "false", "a < r",
+# "a == r", "a <= r", "a > r", "a != r", "a >= r", "true"). "false" and "true" compare nothing and stay as written.
+ALPHA_COMPARE = re.compile(
+    r'\t\{\r?\n\t\tint a = \(int\)round\(saturate\(result\.a\) \* 255\), r = \(int\)alphaReference\.x;\r?\n'
+    r'\t\tif \(!\((a (?:<=?|==|!=|>=?) r)\)\) discard;\r?\n\t\}\r?\n')
+# For each compare function, when the fragment is discarded: !(a OP r) with a = floor(y) (rule_alpha_compare).
+ALPHA_DISCARD = {
+    'a > r': 'y < r + 1',
+    'a >= r': 'y < r',
+    'a < r': '!(y < r)',
+    'a <= r': '!(y < r + 1)',
+    'a == r': '!(y >= r && y < r + 1)',
+    'a != r': 'y >= r && y < r + 1',
+}
+
+
+def rule_alpha_compare(source):
+    """The generator rounds alpha to an integer and compares integers, which psp2cgc builds as a chain of conversions
+    (the title's main pixel program: 41 cycles as written, 28 with this rule, where the rounding's multiply-add feeds
+    one compare). The integers are not needed. Cg's round(x) is floor(x + 0.5) (seen in the disassembly: one
+    multiply-add, one floor), so with y = saturate(result.a) * 255 + 0.5 the integer a is floor(y). alphaReference.x is
+    a whole number from 0 to 255 (Jet2 host/device.cpp:3205 writes (float)(rs[RS_ALPHAREF] & 255)), and for a whole r:
+    floor(y) > r is y >= r + 1, floor(y) >= r is y >= r, and floor(y) == r is r <= y < r + 1. The proof is for numbers:
+    only a NaN alpha, which no finite combiner input makes, could differ."""
+    def compare(match):
+        return ('\t{\n\t\tfloat y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;\n'
+                '\t\tif (%s) discard;\n\t}\n' % ALPHA_DISCARD[match.group(1)])
+    return ALPHA_COMPARE.sub(compare, source)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Texture stages that change nothing
+
+# One stage of the texture-stage path (Jet2 host/shaders.cpp TextureStages): its saturated result goes to current or to
+# temporary.
+STAGE_BLOCK = re.compile(
+    r'\t\{\r?\n\t\tfloat4 colour = [^\n]*;\r?\n\t\tfloat4 alpha = [^\n]*;\r?\n'
+    r'\t\t(current|temporary) = saturate\(float4\(colour\.rgb, alpha\.a\)\);\r?\n\t\}\r?\n')
+# The stage that only passes current through.
+PASSED_THROUGH = re.compile(
+    r'\t\{\r?\n\t\tfloat4 colour = current;\r?\n\t\tfloat4 alpha = current;\r?\n'
+    r'\t\tcurrent = saturate\(float4\(colour\.rgb, alpha\.a\)\);\r?\n\t\}\r?\n')
+
+
+def rule_drop_repeated_saturate(source):
+    """A stage that passes current through saturates it and does nothing else, and saturating a saturated value gives
+    the same value: once an earlier stage has written current, such a stage is removed (176 of the 504 compiled
+    texture-stage programs have one, 4 to 6 cycles each). The first saturation of a chain stays: current starts as the
+    diffuse colour, which nothing has saturated."""
+    saturated = False
+
+    def stage(match):
+        nonlocal saturated
+        if saturated and PASSED_THROUGH.fullmatch(match.group(0)):
+            return ''
+        saturated = saturated or match.group(1) == 'current'
+        return match.group(0)
+
+    return STAGE_BLOCK.sub(stage, source)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Vertex programs without dynamic flow control. A program with it runs per instance, one vertex a thread, where the
+# parallel mode runs up to four (Graphics Internals Guide, lines 236-237). psp2cgc builds some ternaries and ifs of the
+# generator's vertex programs as branches: each is rewritten so that both sides are computed into locals and one is
+# selected, or assigned under a predicate. Only the chosen side is written, so a NaN or an infinity on the other side
+# cannot reach the result; lerp, step or a 0/1 factor would let it. build_bank.py fails a build that still has a
+# per-instance vertex program, so a construct these patterns miss is noticed there.
+
+# A reciprocal with its zero case and then a sign-keeping clamp in two ternaries (the generator's RCC), by its shape.
+SIGNED_CLAMP = re.compile(
+    r'float (?P<name>\w+) = (?P<x>\w+) == 0 \? (?P<zero>[^:;]+) : 1\.0 / (?P=x);\s*'
+    r'return (?P=name) > 0 \? (?P<above>clamp\([^;]*?\)) : (?P<below>clamp\([^;]*?\));')
+# A light's attenuation: none beyond its range, else one over a polynomial of the distance.
+ATTENUATION = re.compile(r'^(?P<indent>[ \t]*)float atten = (?P<beyond>dist > [\w\[\]\.]+) \? 0 : '
+                         r'(?P<falloff>1\.0 / max\([^;]*\));', re.M)
+# A light's specular term, added where the surface faces it.
+SPECULAR = re.compile(r'^(?P<indent>[ \t]*)if \(nl > 0\) specular \+= (?P<term>[^;]*);', re.M)
+# A transformed vertex's half-pixel shift, which a vertex on the target's left or top edge does not take.
+EDGE_SHIFT = re.compile(
+    r'^(?P<indent>[ \t]*)float2 ndc = float2\((?P<x>[^,;]*?) \+ \(v0\.x <= 0 \? 0 : depthRange\.z\), '
+    r'(?P<y>[^,;]*?) - \(v0\.y <= 0 \? 0 : depthRange\.w\)\);', re.M)
+
+
+def select_signed_clamp(match):
+    return ('float inverse = 1.0 / %(x)s;\n'
+            '\tfloat %(name)s = %(x)s == 0 ? %(zero)s : inverse;\n'
+            '\tfloat above = %(above)s;\n'
+            '\tfloat below = %(below)s;\n'
+            '\treturn %(name)s > 0 ? above : below;' % match.groupdict())
+
+
+def rule_parallel_vertex(source):
+    source = SIGNED_CLAMP.sub(select_signed_clamp, source)
+    source = ATTENUATION.sub(
+        r'\g<indent>float falloff = \g<falloff>;\n\g<indent>float atten = \g<beyond> ? 0 : falloff;', source)
+    source = SPECULAR.sub(
+        r'\g<indent>float3 litSpecular = specular + (\g<term>);\n'
+        r'\g<indent>specular = nl > 0 ? litSpecular : specular;', source)
+    # An if around one assignment compiles to predication, where the ternary inside the constructor compiles to a branch
+    # (cc3f9ebc1d5ffdb5, the title's 2D program: 37 cycles per instance as written, 31 parallel).
+    return EDGE_SHIFT.sub(
+        r'\g<indent>float shiftX = depthRange.z, shiftY = depthRange.w;\n'
+        r'\g<indent>if (v0.x <= 0) shiftX = 0;\n'
+        r'\g<indent>if (v0.y <= 0) shiftY = 0;\n'
+        r'\g<indent>float2 ndc = float2(\g<x> + shiftX, \g<y> - shiftY);', source)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
@@ -503,13 +621,19 @@ LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True, alpha_test=True):
+def translate(source, blur=True, alpha_test=True, reference=False):
     """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
-    one without the alpha test."""
+    one without the alpha test. reference=True leaves out the cost rules of M29b: the programs as they were before them,
+    the second set of the device's frame compare (build_bank.py --reference)."""
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)
-    cg = rule_relative_reads(source if alpha_test else rule_drop_alpha_test(source))
+    cg = source if alpha_test else rule_drop_alpha_test(source)
+    if not reference:
+        cg = rule_alpha_compare(cg)
+        cg = rule_drop_repeated_saturate(cg)
+        cg = rule_parallel_vertex(cg)
+    cg = rule_relative_reads(cg, branchless=not reference)
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
     if not blur:

@@ -235,13 +235,13 @@ def compile_program(tools, folder, name, profile, level, timeout):
         level -= 1
 
 
-def build_one(source_path, variant, out, tools, level, timeout, previous):
+def build_one(source_path, variant, out, tools, level, timeout, previous, reference=False):
     data = source_path.read_bytes()
     entry = {'name': entry_name(bank_name(data), variant), 'hash': bank_name(data), 'variant': variant,
              'source': source_path.name, 'source_bytes': len(data), 'ok': False}
     try:
         result = translate.translate(data.decode('utf-8'), blur=variant in ('full', 'notest'),
-                                     alpha_test=not variant.endswith('notest'))
+                                     alpha_test=not variant.endswith('notest'), reference=reference)
     except translate.TranslateError as error:
         entry.update(error_kind='translate: %s' % error, messages=str(error))
         return entry
@@ -308,6 +308,16 @@ def measure(entry, out, tools, timeout):
     return gxmbank.parse_shaderperf(report)
 
 
+def require_parallel(entry):
+    """Fails a vertex entry that psp2shaderperf does not report in parallel mode. A program with dynamic flow control
+    runs per instance, one vertex a thread, where parallel mode runs up to four (Graphics Internals Guide, lines
+    236-237); every vertex program of the bank is written to stay parallel (translate.py, fallback/vertex.cg)."""
+    mode = entry['perf'].get('mode', 'unreported')   # a psp2shaderperf timeout reports none
+    if mode != 'parallel':
+        entry.update(ok=False, error_kind='perf: %s mode' % mode,
+                     messages='psp2shaderperf reports this vertex program in %s mode' % mode)
+
+
 def previous_entries(out):
     path = out / 'manifest.json'
     if not path.is_file():
@@ -327,9 +337,11 @@ def missed_sources(misses, folder):
     return [paths[name] for name in sorted(paths)]
 
 
-def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False, log=print, misses=(), fallbacks=True):
+def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False, log=print, misses=(), fallbacks=True,
+          reference=False):
     """Compiles every *.hlsl of the folder, the sources recorded in the miss files and the fallbacks into out, writes
-    out/manifest.json and packs out/BANK_FILE. Returns the manifest."""
+    out/manifest.json and packs out/BANK_FILE. Returns the manifest. reference=True builds the second bank of the
+    device's frame compare: the same programs without the cost rules (translate.translate)."""
     hlsl, out = Path(hlsl), Path(out)
     gxmbank.require_outside_repository(hlsl, 'source folder')
     gxmbank.require_outside_repository(out, 'bank folder')
@@ -349,7 +361,7 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
 
     def one(item):
         name, (path, variant) = item
-        return build_one(path, variant, out, tools, level, timeout, before.get(name))
+        return build_one(path, variant, out, tools, level, timeout, before.get(name), reference)
 
     def fallback(item):
         name = entry_name('%016x' % item[0], 'fallback')
@@ -359,10 +371,16 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
         entries = list(pool.map(one, wanted.items()))
         if fallbacks:
             entries += list(pool.map(fallback, FALLBACKS))
-        if perf:
-            todo = [e for e in entries if e['ok'] and 'perf' not in e]
-            for entry, found in zip(todo, pool.map(lambda e: measure(e, out, tools, 120), todo)):
-                entry['perf'] = found
+        # Every vertex program is measured, for require_parallel; the rest only with perf. A reference build is the
+        # programs as they were, some of them per instance, so it is not checked.
+        todo = [e for e in entries
+                if e['ok'] and 'perf' not in e and (perf or (e['stage'] == 'vertex' and not reference))]
+        for entry, found in zip(todo, pool.map(lambda e: measure(e, out, tools, 120), todo)):
+            entry['perf'] = found
+    if not reference:
+        for entry in entries:
+            if entry['ok'] and entry['stage'] == 'vertex':
+                require_parallel(entry)
     manifest = {'schema': SCHEMA, 'compiler': compiler, 'entries': entries}
     gxmbank.write_text(out / 'manifest.json', json.dumps(manifest, indent=1, sort_keys=True) + '\n')
     packed = pack([dict(e, gxp=(out / (e['name'] + '.gxp')).read_bytes()) for e in entries if e['ok']])
@@ -401,6 +419,8 @@ def main():
     parser.add_argument('--jobs', type=int, default=MAXIMUM_JOBS, help='processes at once (at most %d)' % MAXIMUM_JOBS)
     parser.add_argument('--level', type=int, default=3, choices=[0, 1, 2, 3])
     parser.add_argument('--perf', action='store_true', help='run psp2shaderperf over the compiled programs')
+    parser.add_argument('--reference', action='store_true',
+                        help='translate without the M29b cost rules: the bank the device compares the new one against')
     parser.add_argument('--misses', action='append', default=[], type=Path,
                         help="a miss file from a device run; its sources are compiled too")
     options = parser.parse_args()
@@ -408,7 +428,7 @@ def main():
         if not options.psp2cgc:
             raise gxmbank.BankError('no psp2cgc given (--psp2cgc or JSRF_PSP2CGC)')
         manifest = build(options.hlsl, options.out, sdk_tools(options.psp2cgc), jobs=options.jobs,
-                         level=options.level, perf=options.perf, misses=options.misses)
+                         level=options.level, perf=options.perf, misses=options.misses, reference=options.reference)
     except gxmbank.BankError as error:
         sys.stderr.write('build_bank: %s\n' % error)
         return 2

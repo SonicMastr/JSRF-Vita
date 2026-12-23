@@ -17,6 +17,25 @@ struct alignas(16) BankChunk {
     uint8_t bytes[16];
 };
 
+// Reads a bank file into `image` and opens `bank` over it. Empty when it did; otherwise the line for the log.
+std::string open_bank(const std::string& path, std::vector<BankChunk>& image, Bank& bank) {
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) return "gxm: no shader bank at " + path;
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    std::fseek(file, 0, SEEK_SET);
+    bool read = false;
+    if (size > 0) {
+        // In ordinary memory: the CPU reads it (the patcher registers programs from it), the GPU never does.
+        image.resize((static_cast<size_t>(size) + sizeof(BankChunk) - 1) / sizeof(BankChunk));
+        read = std::fread(image.data(), 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
+    }
+    std::fclose(file);
+    if (!read || !bank.open(image.data(), static_cast<size_t>(size)))
+        return "gxm: shader bank " + path + ": " + (read ? bank.error() : "cannot be read");
+    return std::string();
+}
+
 // What counts misses when there is no miss file.
 class NoMissWriter : public MissWriter {
 public:
@@ -66,8 +85,9 @@ struct GxmDevice::Impl {
     jet2gxm::GeometryStore geometry;
     jet2gxm::TargetPool targets;
 
-    std::vector<BankChunk> bank_image;
-    Bank bank;
+    std::vector<BankChunk> bank_image, reference_image;
+    Bank bank, reference_bank;
+    bool comparing = false;  // reference_bank is open: shot frames are drawn with both
     std::unique_ptr<MissWriter> miss_writer;
     std::unique_ptr<LookupLog> lookups;
 
@@ -110,23 +130,9 @@ void GxmDevice::log(const std::string& line) const {
 
 bool GxmDevice::load_bank() {
     Impl& i = *impl_;
-    std::FILE* file = std::fopen(i.options.bank_path.c_str(), "rb");
-    if (!file) {
-        log("gxm: no shader bank at " + i.options.bank_path);
-        return false;
-    }
-    std::fseek(file, 0, SEEK_END);
-    const long size = std::ftell(file);
-    std::fseek(file, 0, SEEK_SET);
-    bool read = false;
-    if (size > 0) {
-        // In ordinary memory: the CPU reads it (the patcher registers programs from it), the GPU never does.
-        i.bank_image.resize((static_cast<size_t>(size) + sizeof(BankChunk) - 1) / sizeof(BankChunk));
-        read = std::fread(i.bank_image.data(), 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
-    }
-    std::fclose(file);
-    if (!read || !i.bank.open(i.bank_image.data(), static_cast<size_t>(size))) {
-        log("gxm: shader bank " + i.options.bank_path + ": " + (read ? i.bank.error() : "cannot be read"));
+    const std::string failed = open_bank(i.options.bank_path, i.bank_image, i.bank);
+    if (!failed.empty()) {
+        log(failed);
         return false;
     }
     if (i.options.miss_path.empty()) i.miss_writer = std::make_unique<NoMissWriter>();
@@ -134,6 +140,14 @@ bool GxmDevice::load_bank() {
     i.lookups = std::make_unique<LookupLog>(i.miss_writer.get());
     log("gxm: shader bank " + i.options.bank_path + ": " + std::to_string(i.bank.size()) + " programs; misses go to " +
         (i.options.miss_path.empty() ? std::string("nowhere") : i.options.miss_path));
+    if (i.options.reference_bank_path.empty()) return true;
+    const std::string reference_failed = open_bank(i.options.reference_bank_path, i.reference_image, i.reference_bank);
+    if (!reference_failed.empty()) {
+        log(reference_failed);
+        return false;
+    }
+    i.comparing = true;
+    log("gxm: frame compare: shot frames are drawn twice, again with the programs of " + i.options.reference_bank_path);
     return true;
 }
 
@@ -187,7 +201,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
-                                  i.platform->memory(), width, height};
+                                  i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr};
     if (!i.platform->start(setup)) return false;
     i.started = true;
     for (jet2gxm::GpuArena* arena : {&i.texture_arena, &i.geometry_arena, &i.target_arena})
@@ -480,6 +494,17 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
     Impl& i = *impl_;
     auto shader = std::make_unique<gpu::Shader>();
     shader->ref = resolve_shader(i.bank, *i.lookups, stage, source, attributes);
+    shader->reference = shader->ref;
+    if (i.comparing) {
+        bool covered;
+        shader->reference = resolve_reference(i.bank, i.reference_bank, shader->ref, &covered);
+        if (!covered) {
+            char line[96];
+            std::snprintf(line, sizeof line, "gxm: frame compare: the reference bank lacks shader %016llx",
+                          static_cast<unsigned long long>(shader->ref.hash));
+            log(line);
+        }
+    }
     if (stage == gpu::STAGE_PIXEL) {
         shader->discard = discard_facts(source);
         shader->formula = alpha_formula(source);
@@ -488,13 +513,18 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         for (int set = 0; set < 4; ++set)
             shader->coordinates[set] = static_cast<int8_t>(coordinate_attribute(source, set));
     }
-    // Both variants of a pixel program draw with what the device sets up for either.
-    for (const int32_t entry : {shader->ref.full, shader->ref.noblur, shader->ref.notest, shader->ref.noblur_notest}) {
-        if (entry < 0) continue;
-        const BankProgram program = i.bank.at(static_cast<uint32_t>(entry));
-        shader->buffer_bytes = std::max(shader->buffer_bytes, program.buffer_bytes);
-        shader->samplers |= program.samplers;
-        shader->cubes |= program.cubes;
+    // Every program a draw with this shader may take, the frame compare's included, draws with what the device sets up
+    // for any of them.
+    for (const ShaderRef* ref : {&shader->ref, &shader->reference}) {
+        for (const int32_t entry : {ref->full, ref->noblur, ref->notest, ref->noblur_notest}) {
+            if (entry < 0) continue;
+            const uint32_t number = static_cast<uint32_t>(entry);
+            const BankProgram program =
+                number < i.bank.size() ? i.bank.at(number) : i.reference_bank.at(number - i.bank.size());
+            shader->buffer_bytes = std::max(shader->buffer_bytes, program.buffer_bytes);
+            shader->samplers |= program.samplers;
+            shader->cubes |= program.cubes;
+        }
     }
     i.recorder->create_shader(shader.get(), stage, attributes);
     i.shaders.push_back(std::move(shader));

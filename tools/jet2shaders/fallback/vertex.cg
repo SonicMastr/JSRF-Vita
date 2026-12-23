@@ -27,7 +27,11 @@ struct Varyings {
 #if TRANSFORMED
 // x and y are in pixels of the target and w is 1 / the clip w, as Direct3D's XYZRHW; depth is reversed (near is 1).
 float4 clip_position(float4 vertex) {
-    float w = vertex.w != 0 ? abs(1.0 / vertex.w) : 1.0;
+    // The quotient first, then the select: with the division inside the ternary psp2cgc branches, and a program with a
+    // branch runs per instance, which build_bank.py refuses. abs() stays with the division: moving only the division
+    // out still branches.
+    float inverse = abs(1.0 / vertex.w);
+    float w = vertex.w != 0 ? inverse : 1.0;
     float across = vertex.x * target.x - 1.0 + range.z;
     float down = 1.0 - vertex.y * target.y - range.w;
     float z = 1.0 - saturate(vertex.z) + depth.w;

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -87,10 +88,18 @@ class ErrorKindTest(unittest.TestCase):
 class FakeTools(gxmbank.Tools):
     compiler_path = Path('fake')
 
-    def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0')):
+    def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0'), per_instance=()):
         self.fail = fail
         self.varyings = varyings
+        self.per_instance = per_instance   # name prefixes psp2shaderperf reports in per-instance mode
         self.compiled = []
+        self.measured = []
+
+    def shaderperf(self, gxp_path, timeout):
+        name = Path(gxp_path).stem
+        self.measured.append(name)
+        mode = 'per-instance' if name.startswith(tuple(self.per_instance)) else 'parallel'
+        return 'Total estimated cost: 10 cycles, %s mode\nRegister count: 4 PAs, 4 temps, 8 SAs\n' % mode
 
     def compiler_identity(self):
         return {'version': 'fake', 'sha256': '00' * 32}
@@ -164,6 +173,90 @@ class BuildTest(unittest.TestCase):
     def test_a_folder_inside_a_repository_is_refused(self):
         with self.assertRaises(gxmbank.BankError):
             build_bank.build(self.root / 'hlsl', Path(HERE) / 'bank', FakeTools(), jobs=1, fallbacks=False, log=lambda text: None)
+
+
+class ReferenceBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def modes(self, **options):
+        """The `reference` translate() was given, a program at a time."""
+        seen = []
+        real = build_bank.translate.translate
+
+        def spy(source, **asked):
+            seen.append(asked.get('reference'))
+            return real(source, **asked)
+
+        with mock.patch.object(build_bank.translate, 'translate', spy):
+            build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(), jobs=1, fallbacks=False,
+                             log=lambda text: None, **options)
+        return seen
+
+    def test_a_reference_build_translates_every_program_in_reference_mode(self):
+        self.assertEqual(self.modes(reference=True), [True, True, True])
+
+    def test_a_build_is_not_a_reference_unless_asked(self):
+        self.assertEqual(self.modes(), [False, False, False])
+
+    def test_the_command_line_asks_for_a_reference_build(self):
+        arguments = ['build_bank.py', '--hlsl', 'h', '--out', 'o', '--psp2cgc', 'c', '--reference']
+        with mock.patch.object(build_bank, 'build', return_value={'entries': []}) as built, \
+                mock.patch.object(sys, 'argv', arguments):
+            self.assertEqual(build_bank.main(), 0)
+        self.assertTrue(built.call_args.kwargs['reference'])
+
+
+class ParallelModeTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+        self.vertex = build_bank.bank_name(VERTEX.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def build(self, tools, **options):
+        return build_bank.build(self.root / 'hlsl', self.root / 'bank', tools, jobs=1, log=lambda text: None,
+                                **options)
+
+    def failed(self, manifest):
+        return [(e['name'], e['error_kind']) for e in manifest['entries'] if not e['ok']]
+
+    def test_every_vertex_program_is_measured_and_no_other(self):
+        tools = FakeTools()
+        self.build(tools, fallbacks=False)
+        self.assertEqual(tools.measured, [self.vertex])
+
+    def test_a_vertex_program_in_per_instance_mode_fails_the_build(self):
+        manifest = self.build(FakeTools(per_instance=(self.vertex,)), fallbacks=False)
+        self.assertEqual(self.failed(manifest), [(self.vertex, 'perf: per-instance mode')])
+
+    def test_the_fallback_vertex_programs_are_checked_too(self):
+        manifest = self.build(FakeTools(per_instance=('0000000000000003-fallback',)))
+        self.assertEqual(self.failed(manifest), [('0000000000000003-fallback', 'perf: per-instance mode')])
+
+    def test_a_reference_build_is_not_checked(self):
+        tools = FakeTools(per_instance=(self.vertex,))
+        manifest = self.build(tools, fallbacks=False, reference=True)
+        self.assertEqual(self.failed(manifest), [])
+        self.assertEqual(tools.measured, [])
+
+    def test_an_unchanged_program_is_checked_again_without_being_measured_again(self):
+        self.build(FakeTools(), fallbacks=False)
+        again = FakeTools()
+        self.assertEqual(self.failed(self.build(again, fallbacks=False)), [])
+        self.assertEqual(again.measured, [])
 
 
 class MissFileTest(unittest.TestCase):
@@ -281,6 +374,30 @@ class RealCompilerTest(unittest.TestCase):
             self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
             self.assertEqual(len(manifest['entries']), 3 + len(build_bank.FALLBACKS))
             self.assertTrue((root / 'bank' / build_bank.BANK_FILE).is_file())
+
+    def test_the_float_alpha_test_compiles_for_every_compare_function_and_costs_less(self):
+        program = ('struct V2P { float4 place : SV_Position; float4 tint : COLOR0; };\n'
+                   'cbuffer C : register(b1) { float4 alphaReference; };\n'
+                   'float4 main(V2P i) : SV_Target {\n'
+                   '\tfloat4 result = i.tint;\n'
+                   '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+                   '\t\tif (!(%s)) discard;\n\t}\n'
+                   '\treturn result;\n}\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'hlsl').mkdir()
+            for number, compare in enumerate(('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')):
+                (root / 'hlsl' / ('%d.hlsl' % number)).write_bytes((program % compare).encode())
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            cycles = {}
+            for reference in (False, True):
+                manifest = build_bank.build(root / 'hlsl', root / str(reference), tools, jobs=4, perf=True,
+                                            fallbacks=False, log=lambda text: None, reference=reference)
+                self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
+                cycles[reference] = {e['source']: e['perf']['cycles'] for e in manifest['entries']
+                                     if e['variant'] == 'full'}
+            for name in ('0.hlsl', '1.hlsl'):   # greater and greater-or-equal, the forms the title uses
+                self.assertLess(cycles[False][name], cycles[True][name], name)
 
 
 if __name__ == '__main__':

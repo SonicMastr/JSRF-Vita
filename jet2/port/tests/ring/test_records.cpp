@@ -803,7 +803,7 @@ TEST_CASE("records: two threads, hundreds of thousands of draws in order and who
 TEST_CASE("records: a shot frame is drawn a second time with the alpha test, its releases held until after") {
     Path path;
     SampleDraw sample;
-    path.player.set_shots({0}, true);
+    path.player.set_shots({0}, jet2::gxm::ShotCompare::kAlphaRules);
     path.recorder.submit(sample.draw);
     path.recorder.release_texture(&g_textures[7]);
     path.recorder.end_frame(&g_textures[1], 960, 544);
@@ -814,4 +814,21 @@ TEST_CASE("records: a shot frame is drawn a second time with the alpha test, its
         ops.push_back(call.op == "write_shot" ? "shot " + std::string(call.data.begin(), call.data.end()) : call.op);
     CHECK(ops == std::vector<std::string>{"draw", "end_frame", "shot rules", "keep_alpha_test", "draw", "end_frame",
                                           "shot keep", "keep_alpha_test", "release_texture", "present"});
+}
+
+TEST_CASE("records: a shot frame compared between program sets is drawn again with the reference programs") {
+    Path path;
+    SampleDraw sample;
+    path.player.set_shots({0}, jet2::gxm::ShotCompare::kReferencePrograms);
+    path.recorder.submit(sample.draw);
+    path.recorder.end_frame(&g_textures[1], 960, 544);
+    path.recorder.present();
+    path.play();
+    std::vector<std::string> ops;
+    for (const Call& call : path.sink.calls)
+        ops.push_back(call.op == "write_shot" ? "shot " + std::string(call.data.begin(), call.data.end()) : call.op);
+    CHECK(ops == std::vector<std::string>{"draw", "end_frame", "shot new", "use_reference_programs", "draw",
+                                          "end_frame", "shot reference", "use_reference_programs", "present"});
+    CHECK(path.sink.calls[3].on);
+    CHECK_FALSE(path.sink.calls[7].on);
 }

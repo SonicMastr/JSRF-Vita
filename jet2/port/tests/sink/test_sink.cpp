@@ -352,6 +352,18 @@ TEST_CASE("a draw the device found free of blur takes the program without the ta
     CHECK(fake_gxm::lines("fprog") == Lines{"fprog f102"});
 }
 
+TEST_CASE("the frame compare's second drawing takes the reference bank's programs") {
+    bank_image::Program changed = sink_test::game_pixel();
+    changed.tag = 111;
+    Rig rig({sink_test::game_vertex(), changed, sink_test::game_pixel_noblur()});
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    fake_gxm::clear_log();
+    rig.sink->use_reference_programs(true);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f111"});
+}
+
 TEST_CASE("a kept line strip is drawn as the lines of its indices") {
     Rig rig;
     MainTargets main(rig);
