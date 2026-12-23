@@ -305,6 +305,21 @@ HOST_EDITS = [
      'constexpr unsigned PLACES = 1u << 20;\n'
      '#endif\n'
      '//', 1, "the table of the game heap's blocks for overrun checks is 4 MB of BSS"),
+    # --- Present ---
+    ('device.cpp',
+     '\tTarget * front = ColourTarget(s_frontSurface);\n'
+     '\tif (front->hostWidth == back->hostWidth && front->hostHeight == back->hostHeight) '
+     'g_gpu->Copy(front->texture, back->texture);\n'
+     '\telse ScaledCopy(front->texture, front->hostWidth, front->hostHeight, back->texture, back->hostWidth, '
+     'back->hostHeight);\n',
+     '#ifndef __vita__   // Present: the front surface is reachable only through D3DDevice_GetBackBuffer(-1), whose\n'
+     '                   // callers (MGameGL.cpp) release it and read its size, never its pixels\n'
+     '\tTarget * front = ColourTarget(s_frontSurface);\n'
+     '\tif (front->hostWidth == back->hostWidth && front->hostHeight == back->hostHeight) '
+     'g_gpu->Copy(front->texture, back->texture);\n'
+     '\telse ScaledCopy(front->texture, front->hostWidth, front->hostHeight, back->texture, back->hostWidth, '
+     'back->hostHeight);\n'
+     '#endif\n', 1, 'the front buffer gets no copy: nothing reads its pixels'),
 ]
 
 BUILD_HOST_EDITS = list(HOST_EDITS)   # this file's own, for a list's check of its anchors against the others
