@@ -63,6 +63,7 @@ bool s_game_part_waits = false, s_game_part_saw = false;
 bool s_tick_rate_pending = false;
 std::vector<fake::SwapCall> s_swaps;
 uint32_t s_phase_ends = 0;
+fake::DrawMarks s_draw_marks{0, 0};
 
 const void* s_read_memory = nullptr;   // what the next draws read
 size_t s_read_bytes = 0;
@@ -220,6 +221,7 @@ void reset() {
     s_tick_rate_pending = false;
     s_swaps.clear();
     s_phase_ends = 0;
+    s_draw_marks = {0, 0};
     s_stream_buffer = nullptr;
     s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
@@ -247,6 +249,7 @@ bool game_part_saw_the_device_part() { return s_game_part_saw; }
 void set_tick_rate_pending(bool pending) { s_tick_rate_pending = pending; }
 const std::vector<SwapCall>& swaps() { return s_swaps; }
 uint32_t phase_present_ends() { return s_phase_ends; }
+DrawMarks first_draw_marks() { return s_draw_marks; }
 
 void set_skip_draw_answer(int answer) { s_skip_draw_answer = answer; }
 void keep_drawn_vertices(bool keep) { s_keep_vertices = keep; }
@@ -519,6 +522,10 @@ float jet2_bar(const char* name) {
 // The game's ticks and the phase mark at the present's end (C++ linkage, as Jet2's and device/hooks.cpp's).
 unsigned long HostTicks() { return s_ticks; }
 void jet2_phase_present_end(void) { s_phase_ends++; }
+void jet2_phase_first_draw(void) {
+    s_draw_marks.all++;
+    if (std::this_thread::get_id() == s_game_thread) s_draw_marks.on_game_thread++;
+}
 
 // Jet2's four typed entries, C++ linkage.
 void jet2dev_HostSetVSync(bool on) { note("HostSetVSync", {uint32_t(on)}); }

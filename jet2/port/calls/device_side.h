@@ -1,4 +1,5 @@
-// What the patched host/device.cpp (calls_patches.py) and device/hooks.cpp call. Defined in engine.cpp.
+// What the patched host/device.cpp (calls_patches.py), device/hooks.cpp and host/renderer.cpp call. Defined in
+// engine.cpp.
 #pragma once
 
 #include <stddef.h>

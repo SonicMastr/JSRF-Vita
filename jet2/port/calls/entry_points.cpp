@@ -154,6 +154,7 @@ __attribute__((noinline)) void D3DDevice_DrawVertices(uint32_t type, uint32_t fi
     void* caller = __builtin_return_address(0);
     if (!on_game_thread("D3DDevice_DrawVertices")) return jet2dev_D3DDevice_DrawVertices(type, first, count);
     sync_point();
+    jet2_phase_first_draw();
     if (draws_dynamic_buffer(count)) return draw_dynamic_vertices(type, first, count, caller);
     if (recorded(DrawVertices{{}, type, first, count, caller})) return;
     const PlayedDraw draw(caller);
@@ -166,6 +167,7 @@ __attribute__((noinline)) void D3DDevice_DrawVerticesUP(uint32_t type, uint32_t 
     if (!on_game_thread("D3DDevice_DrawVerticesUP"))
         return jet2dev_D3DDevice_DrawVerticesUP(type, count, data, stride);
     sync_point();
+    jet2_phase_first_draw();
     // the vertices are the caller's: a record holds a copy (spec M30-D8)
     if (recorded(DrawVerticesUP{{}, type, count, stride, caller}, data, uint64_t(count) * stride)) return;
     const PlayedDraw draw(caller);
@@ -177,6 +179,7 @@ __attribute__((noinline)) void D3DDevice_DrawIndexedVertices(uint32_t type, uint
     if (!on_game_thread("D3DDevice_DrawIndexedVertices"))
         return jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices);
     sync_point();
+    jet2_phase_first_draw();
     if (draws_dynamic_buffer(count)) return draw_dynamic_indexed(type, count, indices, caller);
     if (recorded(DrawIndexedVertices{{}, type, count, indices, caller})) return;
     const PlayedDraw draw(caller);
@@ -187,6 +190,7 @@ __attribute__((noinline)) void D3DDevice_End(void) {
     void* caller = __builtin_return_address(0);
     if (!on_game_thread("D3DDevice_End")) return jet2dev_D3DDevice_End();
     sync_point();
+    jet2_phase_first_draw();
     if (recorded(End{{}, caller})) return;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_End();

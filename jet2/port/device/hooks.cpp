@@ -22,8 +22,6 @@ constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";   // the file the port
 Options options;
 Verifier verifier;   // constant-initialised: a release may come before any constructor runs
 
-void log_line(const char * line) { HostLog("%s", line); }
-
 // The configuration file, then the environment over it. platform_main.cpp reads the same file and prints that these
 // two are not its own.
 void load_options() {
@@ -60,6 +58,8 @@ void log_clock_cost() {
 
 }  // namespace
 
+void log_line(const char * line) { HostLog("%s", line); }
+
 Tracker tracker(&log_line);
 bool timing = false;
 bool sampled = false;
@@ -67,8 +67,6 @@ uint64_t heavy_us = 0;
 bool frame_dumps = false;
 HandleGenerations handles;
 const void * draw_caller = nullptr;
-bool frame_phases = false;
-Phases phases;
 uint32_t draw_number = 0;
 
 // Already in microseconds: no division, as it is read twice a draw while timing.
@@ -107,20 +105,6 @@ void frame_end() {
 }
 
 }  // namespace jet2::device
-
-// Around host/device.cpp's Present (build/edits.py). The switch is read at the first one.
-void jet2_phase_present_begin(void) {
-    static const bool wanted = getenv("JET2_FRAME_PHASES") && atoi(getenv("JET2_FRAME_PHASES"));
-    jet2::device::frame_phases = wanted;
-    if (wanted) jet2::device::phases.present_begin(jet2::device::now_us());
-}
-
-void jet2_phase_present_end(void) {
-    jet2_actor_times_presented();
-    char line[200];
-    if (jet2::device::frame_phases && jet2::device::phases.present_end(jet2::device::now_us(), line, sizeof line))
-        HostLog("%s", line);
-}
 
 // Both announcements come before the memory changes. The device thread may still have to read it for calls it has not
 // played, so they wait for it first (spec M30-D8).

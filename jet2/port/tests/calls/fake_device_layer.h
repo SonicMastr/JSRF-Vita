@@ -97,6 +97,11 @@ struct SwapCall {
 };
 const std::vector<SwapCall>& swaps();
 uint32_t phase_present_ends();   // the calls of jet2_phase_present_end()
+// The calls of jet2_phase_first_draw(), and how many of them were made on the thread that called reset().
+struct DrawMarks {
+    uint32_t all, on_game_thread;
+};
+DrawMarks first_draw_marks();
 
 uint64_t hash_of(const void* data, size_t bytes);             // FNV-1a 64
 std::string bytes_text(const void* data, size_t bytes);       // " bytes=<hash>"

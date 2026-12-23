@@ -335,6 +335,24 @@ Run run_in(Mode mode) {
 
 }  // namespace
 
+// ---- the frame phases -----------------------------------------------------------------------------------------------
+
+TEST_CASE("flight: the game thread marks a frame's first draw as it records it") {
+    // device/phase_marks.cpp keeps the first mark after a present: here every draw call makes one
+    static const uint16_t indices[] = {0, 1, 2};   // the replay reads them, as the game's index buffers
+    static const float data[9] = {};
+    for (Mode mode : {Mode::Inline, Mode::Check, Mode::Thread}) {
+        CAPTURE(static_cast<int>(mode));
+        Engine engine(mode);
+        D3DDevice_DrawVertices(4, 0, 3);
+        D3DDevice_DrawVerticesUP(4, 3, data, 12);
+        D3DDevice_DrawIndexedVertices(4, 3, indices);
+        D3DDevice_End();
+        CHECK(fake::first_draw_marks().all == 4);
+        CHECK(fake::first_draw_marks().on_game_thread == 4);
+    }
+}
+
 TEST_CASE("flight: frames drawn with one in flight are those of inline, flags and ticks included") {
     const Run inline_run = run_in(Mode::Inline);
     const Run thread_run = run_in(Mode::Thread);
