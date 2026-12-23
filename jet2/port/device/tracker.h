@@ -1,6 +1,6 @@
 // Decides, for the patched host/textures.cpp and host/device.cpp, what has to be hashed again: a resource whose
-// generation changed (a call announced a write), or whose verification turn has come. One caught changed without an
-// announcement is logged and demoted: a texture is then hashed at every use, as Jet2 does without write-watch, and a
+// generation changed (a call announced a write), whose sampled words changed, or whose verification turn has come. One
+// caught changed without an announcement is logged and demoted: a texture is then hashed at every use, as Jet2 does without write-watch, and a
 // vertex buffer is never kept again. All calls but those on generations come from the game thread.
 #pragma once
 
@@ -28,8 +28,10 @@ public:
     // The end of a frame: the schedule's clock.
     void next_frame() { schedule.next_frame(); }
 
-    // Textures. seen is the generation of the texture's memory when it was last hashed.
-    int texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, bool has_texture);
+    // Textures, once a frame for each and again after a write. seen is the generation of the texture's memory and
+    // sample_seen its sampled words (sample_bytes) as they were at the last call; sample is those words now.
+    int texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, uint64_t sample,
+                      uint64_t & sample_seen, bool has_texture);
     // differs: the hash is not the one the host texture was made from.
     void texture_hashed(int why, uintptr_t data, bool differs, unsigned width, unsigned height, unsigned format);
 

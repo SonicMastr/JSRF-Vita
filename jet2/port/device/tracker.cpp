@@ -31,18 +31,20 @@ void Tracker::forget_demotions_of_an_earlier_mission() {
     demoted_textures_.clear();
 }
 
-int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, bool has_texture) {
+int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, uint64_t sample,
+                           uint64_t & sample_seen, bool has_texture) {
     forget_demotions_of_an_earlier_mission();
     const uint32_t now = generations.of(data);
     int why = TEXTURE_UNCHANGED;
     if (!has_texture || now != seen || demoted_textures_.contains(data)) {
         why = TEXTURE_WRITTEN;
         schedule.start(verify);
-    } else if (schedule.due(verify)) {
+    } else if (sample != sample_seen || schedule.due(verify)) {   // written without notice, or its turn
         why = TEXTURE_VERIFY;
         counters.verify_bytes += bytes;
     }
     seen = now;
+    sample_seen = sample;
     if (why != TEXTURE_UNCHANGED) counters.texture_bytes += bytes;
     return why;
 }

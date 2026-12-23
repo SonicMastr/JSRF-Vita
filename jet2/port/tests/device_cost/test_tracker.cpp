@@ -22,20 +22,21 @@ TEST_CASE("a texture is hashed when new, after a write, and at its verification 
     Tracker tracker(keep_line);
     tracker.schedule.set_interval(4);
     uint32_t seen = 0;
+    uint64_t sample_seen = 0;
     Verify verify;
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, false) == TEXTURE_WRITTEN);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, false) == TEXTURE_WRITTEN);
     tracker.texture_hashed(TEXTURE_WRITTEN, TEXTURE, false, 8, 8, 6);
     int verified = 0;
     for (int frame = 0; frame < 16; frame++) {
         tracker.next_frame();
-        const int why = tracker.texture_check(TEXTURE, 100, seen, verify, true);
+        const int why = tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true);
         CHECK(why != TEXTURE_WRITTEN);
         verified += why == TEXTURE_VERIFY;
     }
     CHECK(verified == 4);
     tracker.generations.written(TEXTURE);
     tracker.next_frame();
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, true) == TEXTURE_WRITTEN);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_WRITTEN);
     CHECK(tracker.counters.texture_bytes == 100 + 4 * 100 + 100);
     CHECK(tracker.counters.verify_bytes == 4 * 100);
 }
@@ -45,9 +46,10 @@ TEST_CASE("a texture found changed at a verification is logged once and hashed e
     Tracker tracker(keep_line);
     tracker.schedule.set_interval(1);
     uint32_t seen = 0;
+    uint64_t sample_seen = 0;
     Verify verify;
-    tracker.texture_check(TEXTURE, 100, seen, verify, false);
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, true) == TEXTURE_VERIFY);
+    tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, false);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_VERIFY);
     tracker.texture_hashed(TEXTURE_VERIFY, TEXTURE, false, 8, 8, 6);
     CHECK(s_log.empty());
     tracker.texture_hashed(TEXTURE_VERIFY, TEXTURE, true, 256, 128, 6);
@@ -55,22 +57,35 @@ TEST_CASE("a texture found changed at a verification is logged once and hashed e
     CHECK(s_log[0].find("unnoticed") != std::string::npos);
     CHECK(s_log[0].find("256x128") != std::string::npos);
     CHECK(tracker.counters.unnoticed_textures == 1);
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, true) == TEXTURE_WRITTEN);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_WRITTEN);
     tracker.texture_hashed(TEXTURE_WRITTEN, TEXTURE, true, 256, 128, 6);
     CHECK(s_log.size() == 1);
+}
+
+TEST_CASE("a texture whose sampled words changed is hashed at that use, not at its turn") {
+    Tracker tracker(keep_line);
+    tracker.schedule.set_interval(1000);
+    uint32_t seen = 0;
+    uint64_t sample_seen = 0;
+    Verify verify;
+    tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, false);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_UNCHANGED);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 8, sample_seen, true) == TEXTURE_VERIFY);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 8, sample_seen, true) == TEXTURE_UNCHANGED);
 }
 
 TEST_CASE("a mission load makes every texture and demotion start over") {
     Tracker tracker(keep_line);
     tracker.schedule.set_interval(0);
     uint32_t seen = 0;
+    uint64_t sample_seen = 0;
     Verify verify;
-    tracker.texture_check(TEXTURE, 100, seen, verify, false);
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, true) == TEXTURE_UNCHANGED);
+    tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, false);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_UNCHANGED);
     tracker.geometry_changed(false, VERTICES, 32, 30, 10, nullptr);
     CHECK(tracker.geometry_demoted(VERTICES));
     tracker.generations.everything_written();
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, true) == TEXTURE_WRITTEN);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_WRITTEN);
     CHECK_FALSE(tracker.geometry_demoted(VERTICES));
 }
 
