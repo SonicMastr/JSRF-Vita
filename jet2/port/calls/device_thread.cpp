@@ -71,6 +71,16 @@ uint32_t DeviceThread::write(RecordType type, const void* record, uint32_t recor
     return static_cast<uint32_t>(bytes);
 }
 
+uint8_t* DeviceThread::reserve(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes) {
+    const uint64_t bytes = record_size(record_bytes, tail_bytes);
+    if (bytes > ring_->max_record_bytes()) return nullptr;
+    uint8_t* at = static_cast<uint8_t*>(ring_->reserve(static_cast<uint32_t>(bytes)));
+    memcpy(at, record, record_bytes);
+    const RecordHeader header{static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
+    memcpy(at, &header, sizeof header);
+    return at + record_bytes;
+}
+
 bool DeviceThread::wait_until_played() {
     if (ring_->drained()) return false;
     ring_->wake();

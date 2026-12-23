@@ -323,3 +323,20 @@ TEST_CASE("inline: an entry called before start is made at once and logged when 
     CHECK(engine.platform.lines() ==
           std::vector<std::string>{"calls: D3DDevice_SetTexture called off the game thread"});
 }
+
+TEST_CASE("inline: a rewritten buffer's locks and draws are Jet2's functions, and nothing is kept of them") {
+    Engine engine;
+    test::LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    test::make_dynamic(buffer);
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&buffer, 8, 0, &data, 0);
+    D3DDevice_DrawVertices(4, 0, 3);
+    CHECK(data == memory.bytes() + 8);
+    const std::vector<std::string> texts = fake::device_texts();
+    REQUIRE(texts.size() == 6);
+    CHECK(texts[5] == "D3DDevice_DrawVertices" + scalar(4) + scalar(0) + scalar(3));
+    CHECK(jet2::calls::counters().dynamic_locks == 0);
+    CHECK(jet2::calls::counters().copied_draws == 0);
+    CHECK(jet2::calls::counters().waits[JET2_WAITING_D3DVertexBuffer_Lock] == 0);
+}

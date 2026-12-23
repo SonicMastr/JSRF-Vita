@@ -23,6 +23,7 @@ struct Call {
     void* caller;        // jet2_calls_draw_caller(nullptr) at the call
     int sequence;        // among all calls, the game's side included
     bool on_game_thread;   // on the thread that called reset()
+    std::vector<uint8_t> vertices;   // what a draw read, when keep_drawn_vertices() asks
 };
 
 // Empty logs, both sides' state arrays zeroed, no draw action. The calling thread is the game thread.
@@ -34,6 +35,15 @@ void set_draw_reads(const void* memory, size_t bytes, int times);
 
 // While held, D3DDevice_DrawVertices does not return: a device thread that is busy.
 void hold_draws(bool held);
+
+// Every later draw also keeps the vertices it reads, in draw order, from its UP data or from stream 0 as the fake was
+// last told (Jet2's Fetch reads the same bytes): what a draw by reference and its copy must share.
+void keep_drawn_vertices(bool keep);
+// What jet2dev_single_stream answers (true without a call), and the handle it was last asked about.
+void set_single_stream(bool single);
+uint32_t single_stream_asked();
+// Every later D3DVertexBuffer_Lock answers this many bytes past Jet2's pointer.
+void set_lock_answer_shift(int shift);
 
 // The jet2dev_ calls (on the device thread in thread mode) and the game's side (on the game thread).
 const std::vector<Call>& device_calls();

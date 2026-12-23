@@ -24,6 +24,10 @@ public:
     // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
     // would be larger than the ring takes.
     uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
+    // Game thread. As write(), for a tail the caller fills in place before commit(): answers where the tail starts, or
+    // null, with nothing written, when the record would be larger than the ring takes (spec M30-D13).
+    uint8_t* reserve(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
+    void commit() { ring_->commit(); }
     // Game thread. Returns once every record written has been played; after that the device thread sleeps or looks
     // at the empty ring until the next one. True when it had to wait.
     bool wait_until_played();

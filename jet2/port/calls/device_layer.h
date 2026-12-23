@@ -39,6 +39,11 @@ extern uint32_t jet2dev_RenderState[146];
 extern uint32_t jet2dev_TextureState[4][32];
 extern uint32_t* jet2dev_IndexData;
 
+// Jet2's indexed draw of vertices handed to it, which the game never calls (its real name waits): what a dynamic
+// buffer's indexed draw is replayed as (spec M30-D13).
+void jet2dev_D3DDevice_DrawIndexedVerticesUP(uint32_t type, uint32_t count, const void* indices, const void* data,
+                                             uint32_t stride);
+
 // The split entries (spec M30 section 11), whose real names our code defines (entry_points_resources.cpp).
 void jet2dev_D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b);
 uint32_t jet2dev_D3DResource_Release(void* resource);

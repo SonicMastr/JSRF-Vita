@@ -43,6 +43,21 @@ const void* s_read_memory = nullptr;   // what the next draws read
 size_t s_read_bytes = 0;
 int s_read_times = 0;
 
+bool s_keep_vertices = false;
+bool s_single_stream = true;
+uint32_t s_single_stream_asked = 0;
+int s_lock_answer_shift = 0;
+const void* s_stream_buffer = nullptr;   // the fake device layer's stream 0 and base vertex
+uint32_t s_stream_stride = 0;
+uint32_t s_base_vertex = 0;
+
+// The memory an XResource's Data, its second word, names.
+uint8_t* memory_of(const void* resource) {
+    uint32_t data;
+    memcpy(&data, static_cast<const uint8_t*>(resource) + 4, sizeof data);
+    return reinterpret_cast<uint8_t*>(uintptr_t(data));
+}
+
 int s_action = -1;   // the game's, set by the test on the game thread
 void* s_vtable = nullptr;
 void* s_object = nullptr;
@@ -80,6 +95,17 @@ void note(const char* name, std::initializer_list<uint64_t> scalars, const void*
 
 uint64_t value_of(const void* pointer) { return reinterpret_cast<uintptr_t>(pointer); }
 
+// Keeps the vertices of the draw just noted, in draw order: vertex(i) for each of its count.
+template <class Vertex>
+void keep_vertices(uint32_t count, uint32_t stride, Vertex vertex) {
+    if (!s_keep_vertices) return;
+    std::vector<uint8_t>& kept = s_device_calls.back().vertices;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t* at = vertex(i);
+        kept.insert(kept.end(), at, at + stride);
+    }
+}
+
 uint64_t bits_of(float value) {
     uint32_t bits;
     memcpy(&bits, &value, sizeof bits);
@@ -99,6 +125,12 @@ void reset() {
     set_draw_reads(nullptr, 0, 0);
     s_action = -1;
     s_vtable = s_object = nullptr;
+    s_keep_vertices = false;
+    s_single_stream = true;
+    s_single_stream_asked = 0;
+    s_lock_answer_shift = 0;
+    s_stream_buffer = nullptr;
+    s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
     memset(D3D__TextureState, 0, sizeof D3D__TextureState);
     D3D__IndexData = nullptr;
@@ -114,6 +146,11 @@ void hold_draws(bool held) {
     }
     s_gate_opened.notify_all();
 }
+
+void keep_drawn_vertices(bool keep) { s_keep_vertices = keep; }
+void set_single_stream(bool single) { s_single_stream = single; }
+uint32_t single_stream_asked() { return s_single_stream_asked; }
+void set_lock_answer_shift(int shift) { s_lock_answer_shift = shift; }
 
 void set_draw_reads(const void* memory, size_t bytes, int times) {
     s_read_memory = memory;
@@ -170,12 +207,37 @@ void jet2dev_D3DDevice_DrawVertices(uint32_t type, uint32_t first, uint32_t coun
     wait_at_the_gate();
     for (int i = 0; i < s_read_times; i++) jet2_calls_read(s_read_memory, s_read_bytes);
     note("D3DDevice_DrawVertices", {type, first, count});
+    if (s_stream_buffer)
+        keep_vertices(count, s_stream_stride,
+                      [&](uint32_t i) { return memory_of(s_stream_buffer) + size_t(first + i) * s_stream_stride; });
 }
 void jet2dev_D3DDevice_DrawVerticesUP(uint32_t type, uint32_t count, const void* data, uint32_t stride) {
     note("D3DDevice_DrawVerticesUP", {type, count, stride}, data, size_t(count) * stride);
+    keep_vertices(count, stride,
+                  [&](uint32_t i) { return static_cast<const uint8_t*>(data) + size_t(i) * stride; });
 }
 void jet2dev_D3DDevice_DrawIndexedVertices(uint32_t type, uint32_t count, const void* indices) {
     note("D3DDevice_DrawIndexedVertices", {type, count, value_of(indices)}, indices, size_t(count) * 2);
+    if (s_stream_buffer)
+        keep_vertices(count, s_stream_stride, [&](uint32_t i) {
+            const uint32_t index = static_cast<const uint16_t*>(indices)[i];
+            return memory_of(s_stream_buffer) + size_t(s_base_vertex + index) * s_stream_stride;
+        });
+}
+void jet2dev_D3DDevice_DrawIndexedVerticesUP(uint32_t type, uint32_t count, const void* indices, const void* data,
+                                             uint32_t stride) {
+    note("D3DDevice_DrawIndexedVerticesUP", {type, count, stride}, indices, size_t(count) * 2);
+    keep_vertices(count, stride, [&](uint32_t i) {
+        return static_cast<const uint8_t*>(data) + size_t(static_cast<const uint16_t*>(indices)[i]) * stride;
+    });
+}
+void jet2dev_D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t, uint8_t** data, uint32_t) {
+    note("D3DVertexBuffer_Lock", {value_of(buffer), offset});
+    *data = memory_of(buffer) + offset + s_lock_answer_shift;
+}
+int jet2dev_single_stream(uint32_t handle) {
+    s_single_stream_asked = handle;
+    return s_single_stream;
 }
 void jet2dev_D3DDevice_Begin(uint32_t type) { note("D3DDevice_Begin", {type}); }
 void jet2dev_D3DDevice_SetVertexData2f(int32_t index, float a, float b) {
@@ -193,6 +255,10 @@ void jet2dev_D3DDevice_SetTexture(uint32_t stage, void* texture) {
     note("D3DDevice_SetTexture", {stage, value_of(texture)});
 }
 void jet2dev_D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
+    if (stream == 0) {
+        s_stream_buffer = buffer;
+        s_stream_stride = stride;
+    }
     note("D3DDevice_SetStreamSource", {stream, value_of(buffer), stride});
 }
 void jet2dev_D3DDevice_SetIndices(void* indices, uint32_t base) {
@@ -200,6 +266,7 @@ void jet2dev_D3DDevice_SetIndices(void* indices, uint32_t base) {
     uint32_t data = 0;
     if (indices) memcpy(&data, static_cast<uint8_t*>(indices) + 4, sizeof data);
     jet2dev_IndexData = reinterpret_cast<uint32_t*>(uintptr_t(data));
+    s_base_vertex = base;
     note("D3DDevice_SetIndices", {value_of(indices), base});
 }
 void jet2dev_D3DDevice_SetVertexShader(uint32_t handle) { note("D3DDevice_SetVertexShader", {handle}); }

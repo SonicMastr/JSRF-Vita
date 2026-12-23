@@ -24,6 +24,10 @@
 using jet2::calls::Mode;
 using test::Engine;
 using test::eventually;
+using test::kDynamicStride;
+using test::LowMemory;
+using test::make_dynamic;
+using test::returns_while_held;
 using test::Matrix;
 using test::pointer;
 using test::Resource;
@@ -79,7 +83,8 @@ void script_call(std::mt19937& random) {
         fill(random, &memory.matrix, sizeof memory.matrix);
         break;
     case 8: D3DDevice_SetTexture(random() % 4, pointer(0x1000 + a * 64)); break;
-    case 9: D3DDevice_SetStreamSource(random() % 4, pointer(0x2000 + a * 64), 4 * b); break;
+    // the engine reads a bound buffer's header (spec M30-D13), so these are resources
+    case 9: D3DDevice_SetStreamSource(random() % 4, random() % 5 ? &memory.buffers[a % 4] : nullptr, 4 * b); break;
     case 10: D3DDevice_SetIndices(random() % 5 ? &memory.buffers[a % 4] : nullptr, b); break;
     case 11: D3DDevice_SetVertexShader(random()); break;
     case 12: {
@@ -277,4 +282,177 @@ TEST_CASE("thread: stop returns with the ring played, and twice in a row is harm
     CHECK(fake::device_calls().size() == 500);
     jet2::calls::stop();
     CHECK(jet2::calls::mode() == Mode::Inline);
+}
+
+// ---- dynamic vertex buffers (spec M30-D13) --------------------------------------------------------------------------
+
+namespace {
+
+const fake::Call& last_call() { return fake::device_calls().back(); }
+
+uint64_t lock_waits() { return jet2::calls::counters().waits[JET2_WAITING_D3DVertexBuffer_Lock]; }
+
+std::vector<uint8_t> bytes_at(const uint8_t* from, size_t count) { return std::vector<uint8_t>(from, from + count); }
+
+}  // namespace
+
+TEST_CASE("thread: a vertex buffer's first lock waits and answers its data plus the offset") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    D3DDevice_SetTexture(0, pointer(0x40));
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&buffer, 16, 0, &data, 0);
+    CHECK(data == memory.bytes() + 16);
+    CHECK(lock_waits() == 1);
+    CHECK(jet2::calls::counters().dynamic_locks == 0);
+    REQUIRE(fake::device_calls().size() == 2);   // the texture was played before the lock
+    CHECK(last_call().text == "D3DVertexBuffer_Lock " + fake::hex_text(&buffer) + " 0x10");
+    CHECK(last_call().on_game_thread);
+}
+
+TEST_CASE("thread: a buffer written again after a draw waits once more, then no more, and the replay locks it") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    CHECK(lock_waits() == 2);
+    CHECK(jet2::calls::counters().dynamic_locks == 0);
+
+    uint8_t* data = nullptr;
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);   // the device thread is held here
+        D3DVertexBuffer_Lock(&buffer, 24, 0, &data, 0);
+    }));
+    CHECK(data == memory.bytes() + 24);
+    CHECK(lock_waits() == 2);
+    CHECK(jet2::calls::counters().dynamic_locks == 1);
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(last_call().text == "D3DVertexBuffer_Lock " + fake::hex_text(&buffer) + " 0x18");
+    CHECK_FALSE(last_call().on_game_thread);
+}
+
+TEST_CASE("thread: a draw from a dynamic buffer carries its vertices as they were at the call") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    memory.number();
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    D3DDevice_SetVertexShader(0x77);
+    const std::vector<uint8_t> original = bytes_at(memory.bytes() + kDynamicStride, 3 * kDynamicStride);
+    fake::keep_drawn_vertices(true);
+    fake::hold_draws(true);
+    D3DDevice_DrawVertices(4, 0, 0);   // the device thread plays nothing after this until it is released
+    D3DDevice_DrawVertices(4, 1, 3);
+    memset(memory.bytes(), 0, LowMemory::kBytes);
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(last_call().text ==
+          "D3DDevice_DrawVerticesUP 0x4 0x3 0xc" + fake::bytes_text(original.data(), original.size()));
+    CHECK(last_call().vertices == original);
+    CHECK_FALSE(last_call().on_game_thread);
+    CHECK(fake::single_stream_asked() == 0x77);
+    CHECK(jet2::calls::counters().copied_draws == 1);
+    CHECK(jet2::calls::counters().copied_bytes == 3 * kDynamicStride);
+}
+
+TEST_CASE("thread: an indexed draw from a dynamic buffer carries the vertices of its range and counts from them") {
+    LowMemory memory;
+    memory.number();
+    Resource buffer{1, memory.address(), 0};
+    Resource index_buffer{1, memory.address() + 2048, 0};
+    static const uint16_t indices[] = {2, 4, 3, 5, 2};
+    const auto draw = [&] {
+        D3DDevice_SetIndices(&index_buffer, 3);
+        D3DDevice_DrawIndexedVertices(4, 5, indices);
+    };
+    // what Jet2's draw by reference reads: the vertex 3 + each index
+    std::vector<uint8_t> expected;
+    for (uint16_t index : indices) {
+        const std::vector<uint8_t> vertex = bytes_at(memory.bytes() + (3 + index) * kDynamicStride, kDynamicStride);
+        expected.insert(expected.end(), vertex.begin(), vertex.end());
+    }
+    {
+        Engine by_reference;
+        D3DDevice_SetStreamSource(0, &buffer, kDynamicStride);
+        fake::keep_drawn_vertices(true);
+        draw();
+        CHECK(last_call().vertices == expected);
+    }
+
+    Engine engine(Mode::Thread);
+    make_dynamic(buffer);
+    fake::keep_drawn_vertices(true);
+    draw();
+    jet2::calls::stop();
+    const uint16_t rebased[] = {0, 2, 1, 3, 0};
+    CHECK(last_call().text ==
+          "D3DDevice_DrawIndexedVerticesUP 0x4 0x5 0xc" + fake::bytes_text(rebased, sizeof rebased));
+    CHECK(last_call().vertices == expected);
+    CHECK(jet2::calls::counters().copied_draws == 1);
+    CHECK(jet2::calls::counters().copied_bytes == sizeof indices + 4 * kDynamicStride);
+}
+
+TEST_CASE("thread: a dynamic draw that reads more than stream 0 waits and is made by reference") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    SUBCASE("a layout of two streams") { fake::set_single_stream(false); }
+    SUBCASE("no stride") { D3DDevice_SetStreamSource(0, &buffer, 0); }
+    D3DDevice_SetTexture(0, pointer(0x40));   // played before the draw is made
+    D3DDevice_DrawVertices(4, 0, 3);
+    REQUIRE(fake::device_calls().size() >= 2);
+    CHECK(fake::device_calls()[fake::device_calls().size() - 2].text == "D3DDevice_SetTexture 0x0 0x40");
+    CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
+    CHECK(last_call().on_game_thread);
+    const uint16_t indices[] = {0, 1, 2};
+    D3DDevice_DrawIndexedVertices(4, 3, indices);
+    CHECK(last_call().text.find("D3DDevice_DrawIndexedVertices ") == 0);
+    CHECK(last_call().on_game_thread);
+    CHECK(jet2::calls::counters().copied_draws == 0);
+}
+
+TEST_CASE("thread: a copy too large for the ring waits and the draw is made by reference") {
+    Engine engine(Mode::Thread);   // a 4 KB ring: a record of at most 2048 bytes
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    make_dynamic(buffer);
+    D3DDevice_DrawVertices(4, 0, 200);   // 2400 bytes of vertices
+    CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0xc8");
+    CHECK(last_call().on_game_thread);
+    CHECK(last_call().caller != nullptr);
+    const uint16_t indices[] = {0, 200, 1};   // vertices 0 to 200: 2412 bytes
+    D3DDevice_DrawIndexedVertices(4, 3, indices);
+    CHECK(last_call().text.find("D3DDevice_DrawIndexedVertices ") == 0);
+    CHECK(last_call().on_game_thread);
+    CHECK(jet2::calls::counters().copied_draws == 0);
+}
+
+TEST_CASE("thread: a draw from a buffer that is not dynamic is recorded by reference") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    D3DDevice_SetStreamSource(0, &buffer, kDynamicStride);
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2::calls::stop();
+    CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
+    CHECK_FALSE(last_call().on_game_thread);
+    CHECK(jet2::calls::counters().copied_draws == 0);
+}
+
+TEST_CASE("thread: a buffer a stream above 0 named keeps waiting at every lock") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    D3DDevice_SetStreamSource(1, &buffer, kDynamicStride);
+    make_dynamic(buffer);   // and it does not become dynamic
+    uint8_t* data = nullptr;
+    D3DVertexBuffer_Lock(&buffer, 0, 0, &data, 0);
+    CHECK(lock_waits() == 3);
+    CHECK(jet2::calls::counters().dynamic_locks == 0);
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2::calls::stop();
+    CHECK(last_call().text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
 }
