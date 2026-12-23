@@ -147,6 +147,46 @@ TEST_CASE("mirror: a size that is not a multiple of 16") {
     CHECK(pair.send(block) == Runs{{0, 25}});  // row 0 is cut off by the 12 bytes held
 }
 
+// A compare ends in a move from a NEON register to a core one, which is what it costs on the Cortex-A9: rows that both
+// blocks hold are compared four at a time, and one by one only where the four differ.
+TEST_CASE("mirror: four rows a compare, and the rows of a group that differs one by one") {
+    ConstantsMirror mirror(64);
+    Bytes block = pattern(16 * 16, 11), written(ConstantsMirror::runs_room(16 * 16));
+    const auto compares = [&] {
+        return mirror.diff(block.data(), static_cast<uint32_t>(block.size()), written.data()).compares;
+    };
+    CHECK(compares() == 0);      // nothing held: every row travels unseen
+    CHECK(compares() == 4);      // 16 rows held and the same: four groups
+    block[9 * 16 + 3] ^= 4;
+    CHECK(compares() == 4 + 4);  // the third group differs: its four rows
+    block[0] ^= 1;
+    block[15 * 16 + 15] ^= 1;
+    CHECK(compares() == 4 + 8);
+    block.resize(18 * 16 + 5);   // 16 rows held: four groups, and three rows that travel unseen
+    CHECK(compares() == 4);
+    CHECK(compares() == 4 + 3);  // 19 rows held, the last one short: four groups, two whole rows and the short one
+    block.resize(3 * 16);
+    CHECK(compares() == 3);      // fewer than four rows: one by one
+}
+
+TEST_CASE("mirror: every pair of rows changed, at every length around the groups of four") {
+    for (uint32_t bytes = 1; bytes <= 9 * 16 + 1; bytes += bytes % 16 == 1 ? 14 : 1) {  // 1, 15, 16, 17, 31, 32, 33, ...
+        CAPTURE(bytes);
+        const uint32_t rows = (bytes + 15) / 16;
+        for (uint32_t first = 0; first < rows; first++)
+            for (uint32_t second = first; second < rows; second++) {
+                CAPTURE(first);
+                CAPTURE(second);
+                Pair pair;
+                Bytes block = pattern(bytes, 12);
+                pair.send(block);
+                block[first * 16] ^= 0x10;
+                if (second != first) block[std::min(second * 16 + 15, bytes - 1)] ^= 0x01;
+                pair.send(block);  // checks the runs against rows_to_send, and both mirrors against the block
+            }
+    }
+}
+
 TEST_CASE("mirror: an empty block") {
     Pair pair;
     pair.send(pattern(336, 8));

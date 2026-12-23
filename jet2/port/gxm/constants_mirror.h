@@ -7,6 +7,10 @@
 // A row is 16 bytes of the block counted from its start, the header included; the last one may be shorter. A row that
 // does not lie wholly inside the block held differs, whatever its bytes. What is written is a run after a run of rows
 // that differ: a RowRun and then the rows' bytes, the block's last row cut at its end.
+//
+// Most rows do not differ, and every compare ends in a move from a NEON register to a core one, which is what a compare
+// costs on the Cortex-A9. So four rows that both blocks hold are compared at once, and one by one only when the four
+// differ.
 #pragma once
 
 #include <algorithm>
@@ -37,6 +41,7 @@ inline bool row_differs(const uint8_t* a, const uint8_t* b, uint32_t length) {
 class ConstantsMirror {
 public:
     static constexpr uint32_t kRowBytes = 16;
+    static constexpr uint32_t kGroupRows = 4, kGroupBytes = kGroupRows * kRowBytes;  // rows compared at once
 
     // The most bytes diff() writes for a block of `bytes`: every row, and one run's header (more runs write less, as
     // each gap between two leaves out at least one row of 16 for a header of 4).
@@ -45,8 +50,9 @@ public:
     }
 
     struct Diff {
-        uint32_t bytes;  // written to `out`
-        uint32_t rows;   // and the rows among them
+        uint32_t bytes;     // written to `out`
+        uint32_t rows;      // and the rows among them
+        uint32_t compares;  // compares made: of a group of rows, or of one row
     };
 
     // Blocks of up to `reserve` bytes are held without allocating.
@@ -70,7 +76,7 @@ inline ConstantsMirror::Diff ConstantsMirror::diff(const void* block, uint32_t b
     const uint32_t before = size();
     held_.resize(bytes);
     uint8_t* to = out;
-    uint32_t rows_sent = 0, first = 0, count = 0;  // the run of differing rows being gathered
+    uint32_t rows_sent = 0, compares = 0, first = 0, count = 0;  // the run of differing rows being gathered
 
     // Writes the run gathered, and takes its bytes into the block held.
     const auto write_run = [&] {
@@ -85,20 +91,39 @@ inline ConstantsMirror::Diff ConstantsMirror::diff(const void* block, uint32_t b
         count = 0;
     };
 
-    for (uint32_t row = 0; row * kRowBytes < bytes; row++) {
+    // One row: into the run being gathered when it differs, and the end of that run when it does not.
+    const auto take_row = [&](uint32_t row) {
         const uint32_t at = row * kRowBytes;
         const uint32_t length = std::min(kRowBytes, bytes - at);
-        const bool differs =
-            at + length > before || constants_mirror_detail::row_differs(from + at, held_.data() + at, length);
+        const bool held = at + length <= before;
+        compares += held;
+        const bool differs = !held || constants_mirror_detail::row_differs(from + at, held_.data() + at, length);
         if (differs) {
             if (count == 0) first = row;
             count++;
         } else if (count != 0) {
             write_run();
         }
+    };
+
+    const uint32_t rows = (bytes + kRowBytes - 1) / kRowBytes;
+    const uint32_t in_both = std::min(bytes, before);  // a group is of whole rows that both blocks hold
+    for (uint32_t row = 0; row < rows;) {
+        const uint32_t at = row * kRowBytes;
+        if (at + kGroupBytes > in_both) {
+            take_row(row++);
+            continue;
+        }
+        compares++;
+        if (jet2::device::words_differ(from + at, held_.data() + at, kGroupBytes)) {
+            for (uint32_t k = 0; k < kGroupRows; k++) take_row(row + k);
+        } else if (count != 0) {
+            write_run();
+        }
+        row += kGroupRows;
     }
     if (count != 0) write_run();
-    return Diff{static_cast<uint32_t>(to - out), rows_sent};
+    return Diff{static_cast<uint32_t>(to - out), rows_sent, compares};
 }
 
 inline void ConstantsMirror::apply(const uint8_t* runs, uint32_t run_bytes, uint32_t bytes) {
