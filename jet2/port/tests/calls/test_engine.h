@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 
 #include <atomic>
@@ -29,6 +30,18 @@ struct Engine {
     }
     ~Engine() { jet2::calls::stop(); }
     Platform platform;
+};
+
+// Sets a variable of the environment while it lives.
+class Environment {
+public:
+    Environment(const char* name, const char* value) : name_(name) { setenv(name, value, 1); }
+    ~Environment() { unsetenv(name_); }
+    Environment(const Environment&) = delete;
+    Environment& operator=(const Environment&) = delete;
+
+private:
+    const char* name_;
 };
 
 // An XResource: three 32-bit words, of which Data is the second (Jet2 host/xd3d.h).

@@ -38,14 +38,8 @@ Ring::Ring(void* memory, uint32_t capacity, WakeSignal& consumer_wake, WakeSigna
     assert(wake_every > 0 && publish_every > 0);
 }
 
-uint32_t Ring::max_record_bytes() const {
-    const uint32_t half = capacity_ / 2;
-    return half < 65532u ? half : 65532u;
-}
-
-void* Ring::reserve(uint32_t bytes) {
-    assert(bytes % 4 == 0 && bytes >= sizeof(RecordHeader) && bytes <= max_record_bytes());
-    assert(reserved_ == 0);
+// The whole of reserve(), for the records its short way in ring.h does not take.
+void* Ring::reserve_slow(uint32_t bytes) {
     const uint32_t offset = head_local_ & mask_;
     const uint32_t to_end = capacity_ - offset;
     const uint32_t padding = bytes > to_end ? to_end : 0;
@@ -63,19 +57,6 @@ void* Ring::reserve(uint32_t bytes) {
     }
     reserved_ = bytes;
     return memory_ + (head_local_ & mask_);
-}
-
-void Ring::commit() {
-    head_local_ += reserved_;
-    reserved_ = 0;
-    since_publish_++;
-    if (++since_wake_ >= wake_every_) wake();   // publishes too
-    else if (since_publish_ >= publish_every_) publish();
-}
-
-void Ring::publish() {
-    since_publish_ = 0;
-    head_.store(head_local_, std::memory_order_release);
 }
 
 void Ring::wake() {

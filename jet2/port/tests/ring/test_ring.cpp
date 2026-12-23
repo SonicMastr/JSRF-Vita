@@ -28,6 +28,9 @@ struct Fixture {
     CountingSignal consumer, producer;
     Ring ring;
 
+    // The byte `offset` bytes into the ring's memory.
+    const uint8_t* at(uint32_t offset) const { return reinterpret_cast<const uint8_t*>(memory.data()) + offset; }
+
     bool inside(const RecordHeader* record) const {
         const auto* at = reinterpret_cast<const uint8_t*>(record);
         const auto* begin = reinterpret_cast<const uint8_t*>(memory.data());
@@ -74,6 +77,115 @@ TEST_CASE("ring: a record is never split, wherever in the ring it starts") {
             }
         }
     }
+}
+
+// reserve() has a short way in ring.h for a record that needs no padding and fits the room last seen, and everything
+// else goes on in ring.cpp. These are its borders.
+TEST_CASE("ring: a record that ends exactly at the end of the memory has no padding before it") {
+    Fixture f(256);
+    for (uint32_t n = 0; n < 7; n++) {   // to offset 224
+        write_record(f.ring, n, 32);
+        REQUIRE(f.ring.front() != nullptr);
+        f.ring.pop();
+    }
+    write_record(f.ring, 7, 32);
+    const RecordHeader* last = f.ring.front();
+    REQUIRE(last != nullptr);
+    CHECK(reinterpret_cast<const uint8_t*>(last) == f.at(224));
+    CHECK(record_is(last, 7, 32));
+    f.ring.pop();
+    write_record(f.ring, 8, 32);   // the next one starts the ring again
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK(reinterpret_cast<const uint8_t*>(f.ring.front()) == f.at(0));
+}
+
+TEST_CASE("ring: a record that does not fit before the end starts the ring again, behind a padding record") {
+    Fixture f(256);
+    // The room as the producer last saw it has to be large, so that only the end of the memory stands in the way: the
+    // fifth record makes it look at the consumer's position when the producer is at offset 192.
+    const uint32_t sizes[5] = {96, 96, 96, 96, 32};
+    for (uint32_t n = 0; n < 5; n++) {
+        write_record(f.ring, n, sizes[n]);
+        REQUIRE(f.ring.front() != nullptr);
+        f.ring.pop();
+    }
+    write_record(f.ring, 5, 64);   // at offset 224, with 32 bytes to the end and 224 free
+    RecordHeader padding;
+    std::memcpy(&padding, f.at(224), sizeof padding);
+    CHECK(padding.type == jet2::gxm::kPaddingType);
+    CHECK(padding.size == 32);
+    const RecordHeader* record = f.ring.front();   // passes the padding
+    REQUIRE(record != nullptr);
+    CHECK(reinterpret_cast<const uint8_t*>(record) == f.at(0));
+    CHECK(record_is(record, 5, 64));
+}
+
+TEST_CASE("ring: a record that fits before the end but not in the free room waits, and overwrites nothing") {
+    Fixture f(64);
+    for (uint32_t n = 0; n < 4; n++) write_record(f.ring, n, 16);   // full, and the producer at offset 0 again
+    std::thread producer([&] { write_record(f.ring, 4, 16); });
+    CHECK(eventually([&] { return f.producer.waits.load() == 1; }));
+    for (uint32_t n = 0; n < 4; n++) {
+        REQUIRE(f.ring.front() != nullptr);
+        CHECK(record_is(f.ring.front(), n, 16));
+        f.ring.pop();
+    }
+    producer.join();
+    CHECK(f.ring.stats().full_waits == 1);
+    f.ring.wake();
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK(record_is(f.ring.front(), 4, 16));
+}
+
+TEST_CASE("ring: a record that takes exactly the room left is written without a wait") {
+    Fixture f(64);
+    for (uint32_t n = 0; n < 4; n++) write_record(f.ring, n, 16);   // the fourth fills the ring to the last byte
+    CHECK(f.ring.stats().full_waits == 0);
+    CHECK(f.producer.waits.load() == 0);
+}
+
+TEST_CASE("ring: the producer looks at the consumer's position again when the room it last saw is too small") {
+    Fixture f(128);
+    for (uint32_t n = 0; n < 3; n++) write_record(f.ring, n, 32);
+    for (uint32_t n = 0; n < 3; n++) {
+        REQUIRE(f.ring.front() != nullptr);
+        f.ring.pop();
+    }
+    write_record(f.ring, 3, 32);   // the room as last seen: 32 bytes, exactly enough
+    write_record(f.ring, 4, 32);   // the room as last seen: none; there are 96 bytes
+    CHECK(f.ring.stats().full_waits == 0);
+    CHECK(f.producer.waits.load() == 0);
+    for (uint32_t n = 3; n < 5; n++) {
+        REQUIRE(f.ring.front() != nullptr);
+        CHECK(record_is(f.ring.front(), n, 32));
+        f.ring.pop();
+    }
+}
+
+TEST_CASE("ring: the padding before a record counts for the room it needs") {
+    Fixture f(64);
+    write_record(f.ring, 0, 16);
+    REQUIRE(f.ring.front() != nullptr);
+    f.ring.pop();                     // the consumer is at 16
+    write_record(f.ring, 1, 16);
+    write_record(f.ring, 2, 16);      // the producer is at 48: 16 bytes to the end, 32 bytes free
+    std::atomic<bool> written{false};
+    std::thread producer([&] {
+        write_record(f.ring, 3, 24);  // 24 fit the free 32, with the padding's 16 they do not
+        written = true;
+    });
+    REQUIRE(eventually([&] { return f.producer.waits.load() == 1; }));
+    CHECK_FALSE(written.load());
+    for (uint32_t n = 1; n < 3; n++) {
+        REQUIRE(f.ring.front() != nullptr);
+        CHECK(record_is(f.ring.front(), n, 16));
+        f.ring.pop();
+    }
+    producer.join();
+    CHECK(f.ring.stats().full_waits == 1);
+    f.ring.wake();
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK(record_is(f.ring.front(), 3, 24));
 }
 
 TEST_CASE("ring: the largest record is half the ring and at most what a header can say") {

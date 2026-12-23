@@ -29,6 +29,7 @@
 #pragma once
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 
 #include "wake.h"
@@ -64,15 +65,43 @@ public:
     Ring& operator=(const Ring&) = delete;
 
     // Half the capacity, so that a record and the padding before it always fit; a header can say 65532 at most.
-    uint32_t max_record_bytes() const;
+    uint32_t max_record_bytes() const {
+        const uint32_t half = capacity_ / 2;
+        return half < 65532u ? half : 65532u;
+    }
 
     // ---- the producer's thread ----
 
+    // reserve(), commit() and publish() are defined here, so that where a record is written their common case is a few
+    // loads and stores and not three calls: the call engine writes thousands of records a frame (CPU capture
+    // m30i-cpu2). What a record seldom needs is in ring.cpp. always_inline: clang 18 (the port's compiler, -O2) left
+    // reserve() out of line without it, with its asserts counted.
+
     // Room for a record of `bytes` (a multiple of 4, at most max_record_bytes()), 4-byte aligned; waits until the
     // consumer has freed it. The caller writes the whole record, header included, then commit()s it.
-    void* reserve(uint32_t bytes);
-    void commit();     // the consumer sees the record when its group is published (above)
-    void publish();    // the consumer sees every committed record now; does not wake it
+    __attribute__((always_inline)) void* reserve(uint32_t bytes) {
+        assert(bytes % 4 == 0 && bytes >= sizeof(RecordHeader) && bytes <= max_record_bytes());
+        assert(reserved_ == 0);
+        const uint32_t offset = head_local_ & mask_;
+        // The common case: the record fits before the end of the memory, so no padding record goes first, and the room
+        // last seen takes it.
+        if (bytes > capacity_ - offset || capacity_ - (head_local_ - tail_seen_) < bytes) return reserve_slow(bytes);
+        reserved_ = bytes;
+        return memory_ + offset;
+    }
+    // The consumer sees the record when its group is published (above).
+    __attribute__((always_inline)) void commit() {
+        head_local_ += reserved_;
+        reserved_ = 0;
+        since_publish_++;
+        if (++since_wake_ >= wake_every_) wake();   // publishes too
+        else if (since_publish_ >= publish_every_) publish();
+    }
+    // The consumer sees every committed record now; does not wake it.
+    void publish() {
+        since_publish_ = 0;
+        head_.store(head_local_, std::memory_order_release);
+    }
     void wake();       // publishes, and wakes the consumer if it sleeps
     void end_frame();  // after the frame's last record: wake, then wait until the consumer finished the frame before
     void drain();      // waits until the consumer has popped every record
@@ -87,6 +116,8 @@ public:
     void sleep(const std::atomic<bool>* stop = nullptr);   // until there is a record or `stop` is set
 
 private:
+    // reserve() for a record that needs a padding record before it, a new look at the consumer's position, or a wait.
+    __attribute__((noinline, cold)) void* reserve_slow(uint32_t bytes);
     void wait_for_tail(uint32_t target, uint64_t& waits, uint64_t& wait_ns);
     void advance(uint32_t bytes);             // the consumer is done with `bytes` at read_: a record, or padding
     bool producer_waits_for_read() const;     // a hint for advance()

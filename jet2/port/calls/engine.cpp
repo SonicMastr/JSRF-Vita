@@ -27,6 +27,10 @@ namespace jet2::calls {
 
 StackBounds game_stack = {0, 0};
 
+namespace detail {
+EngineState engine;
+}  // namespace detail
+
 namespace {
 
 constexpr uint64_t kReportUs = 2000000;   // the counts' line, every two seconds (spec M30-D12)
@@ -41,9 +45,13 @@ struct DrawAction {
     }
 };
 
+// The mode and the counters are in detail::engine, where the inline record write reads them (recording.h).
+Mode& s_mode = detail::engine.mode;
+Counters& s_counters = detail::engine.counters;
+
 Platform* s_platform = nullptr;
-Mode s_mode = Mode::Inline;
 bool s_flight = false;             // Swap leaves the frame in flight (spec M30-D20)
+bool s_call_types = false;         // JET2_CALL_TYPES=1: the calls line is followed by the records by type
 StateShadow s_shadow;
 DrawAction s_sent_action;
 uint32_t s_sent_ticks = 0;         // the game's ticks as last sent to the device thread (spec M30-D19)
@@ -53,7 +61,6 @@ uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (sp
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
-Counters s_counters;
 Counters s_reported;   // the counts at the last line
 uint32_t s_interval_frames = 0;
 uint64_t s_interval_start_us = 0;
@@ -122,6 +129,7 @@ uint32_t ring_size(uint32_t bytes) {
 // or without a thread, the engine runs as inline.
 void set_mode(const Options& options, Platform& platform) {
     s_mode = options.mode;   // before the thread starts: it may read it
+    detail::engine.ring = nullptr;
     if (s_mode != Mode::Thread) return;
     const uint32_t ring_bytes = ring_size(options.ring_bytes);
     if (!platform.fourth_core()) {
@@ -131,6 +139,7 @@ void set_mode(const Options& options, Platform& platform) {
         s_mode = Mode::Inline;
         platform.log("calls: mode inline (thread asked: no device thread)");
     } else {
+        detail::engine.ring = s_device.ring();
         char line[64];
         snprintf(line, sizeof line, "calls: mode thread, ring %u KB", static_cast<unsigned>(ring_bytes / 1024));
         platform.log(line);
@@ -167,12 +176,6 @@ void check_reads(uint32_t (ReadCheck::*check)(Platform&) = &ReadCheck::check) {
     s_using_reads = false;
 }
 
-// A record written into the ring, for the calls line.
-void count_record(uint32_t bytes) {
-    s_counters.records++;
-    s_counters.record_bytes += bytes;
-}
-
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
 // and the game thread's transforms become identity, as InitState makes the device layer's.
 void take_initial_state() {
@@ -186,6 +189,10 @@ void take_initial_state() {
 }
 
 }  // namespace
+
+namespace detail {
+void wait_for_a_record_too_large() { s_device.wait_until_played(); }
+}  // namespace detail
 
 void start(const Options& options, Platform* platform) {
     s_platform = platform;
@@ -208,12 +215,15 @@ void start(const Options& options, Platform* platform) {
     s_off_thread_logged.clear();
     game_stack = platform->current_stack();
     if (const char* name = s_called_before_start.exchange(nullptr)) log_off_game_thread(name);
+    const char* types = getenv("JET2_CALL_TYPES");   // read once, here, as JET2_FRAME_IN_FLIGHT is
+    s_call_types = types && strcmp(types, "1") == 0;
     set_mode(options, *platform);
     s_flight = s_mode == Mode::Thread && flight_wanted(*platform);
 }
 
 void stop() {
     s_device.stop();
+    detail::engine.ring = nullptr;   // gone with the thread
     game_stack = {0, 0};
     s_platform = nullptr;
     s_mode = Mode::Inline;
@@ -235,6 +245,7 @@ void frame_end() {
     if (now_us - s_interval_start_us < kReportUs) return;
     refresh_counters();
     s_platform->log(report_line(s_mode, s_counters, s_reported, s_interval_frames, kJet2WaitingNames).c_str());
+    if (s_call_types) s_platform->log(records_by_type_line(s_counters, s_reported, s_interval_frames).c_str());
     s_reported = s_counters;
     s_interval_frames = 0;
     s_interval_start_us = now_us;
@@ -277,24 +288,16 @@ void enter_waiting_unchecked(uint32_t index) {
 }
 
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes) {
-    if (s_mode != Mode::Thread) return false;   // the caller makes the call
-    if (const uint32_t bytes = s_device.write(type, record, record_bytes, tail, tail_bytes)) {
-        count_record(bytes);
-        return true;
-    }
-    // Too large for the ring (a large UP draw): the caller makes the call itself, once everything before it has been
-    // played. A draw's sync point has already been made.
-    s_device.wait_until_played();
-    return false;
+    return detail::write(type, record, record_bytes, tail, tail_bytes);
 }
 
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes) {
     if (s_mode != Mode::Thread) return nullptr;   // the caller makes the call
     if (uint8_t* tail = s_device.reserve(type, record, record_bytes, tail_bytes)) {
-        count_record(static_cast<uint32_t>(record_size(record_bytes, tail_bytes)));
+        detail::count_record(type, static_cast<uint32_t>(record_size(record_bytes, tail_bytes)));
         return tail;
     }
-    s_device.wait_until_played();   // too large for the ring, as in write_record()
+    detail::wait_for_a_record_too_large();   // as in write_record()
     return nullptr;
 }
 

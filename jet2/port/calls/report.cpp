@@ -66,4 +66,23 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
     return line;
 }
 
+std::string records_by_type_line(const Counters& now, const Counters& before, uint32_t frames) {
+    // a count may have wrapped: its difference is still right
+    const auto written = [&](uint32_t type) { return now.records_by_type[type] - before.records_by_type[type]; };
+    std::vector<uint32_t> types;
+    for (uint32_t type = 0; type < kRecordTypeCount; type++)
+        if (written(type) != 0) types.push_back(type);
+    std::stable_sort(types.begin(), types.end(), [&](uint32_t a, uint32_t b) { return written(a) > written(b); });
+
+    std::string line = "calls: records a frame by type:";
+    for (size_t k = 0; k < types.size(); k++) {
+        char entry[64];
+        snprintf(entry, sizeof entry, "%s %s %.1f", k ? "," : "", kRecordNames[types[k]],
+                 static_cast<double>(written(types[k])) / frames);
+        line += entry;
+    }
+    if (types.empty()) line += " none";
+    return line;
+}
+
 }  // namespace jet2::calls

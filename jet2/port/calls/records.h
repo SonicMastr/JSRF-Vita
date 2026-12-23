@@ -50,6 +50,8 @@ enum class RecordType : uint16_t {
     kRecordTypes   // one past the last
 };
 
+constexpr uint32_t kRecordTypeCount = static_cast<uint32_t>(RecordType::kRecordTypes);
+
 using gxm::RecordHeader;
 
 // Each record says its own type. The engine writes the header when it writes the record into the ring.
@@ -270,6 +272,17 @@ struct Ticks {
     RecordHeader header;
     uint32_t ticks;
 };
+
+// The records' struct names by type, for the line of records by type (report.h). 0 is the ring's padding, which is never
+// counted.
+constexpr const char* kRecordNames[] = {
+    "padding", "StateWords", "Context", "DrawVertices", "DrawIndexedVertices", "DrawVerticesUP", "Begin",
+    "VertexData2f", "VertexData4f", "End", "SetTransform", "SetTexture", "SetStreamSource", "SetIndices",
+    "SetVertexShader", "SetVertexShaderConstant", "SetShaderConstantMode", "SetLight", "LightEnable", "SetMaterial",
+    "SetViewport", "Clear", "Backdrop", "EndScene", "PixelShader", "LockVertexBuffer", "DrawIndexedVerticesUP",
+    "BindTargets", "PresentFrame", "FrameFlags", "Ticks",
+};
+static_assert(sizeof kRecordNames / sizeof kRecordNames[0] == kRecordTypeCount, "a name for every record type");
 
 // The bytes the indices of a DrawIndexedVerticesUP take in its tail.
 constexpr uint64_t padded_index_bytes(uint32_t count) {

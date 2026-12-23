@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "record_write.h"
 #include "replay.h"
 #include "spin.h"
 
@@ -15,24 +16,6 @@ constexpr uint32_t kWakeEvery = 4;
 constexpr uint64_t kSpinUs = 50;
 // The ring's memory starts on a cache line.
 constexpr size_t kMemoryAlignment = 64;
-
-// The records after which the device thread is to see everything written at once, not when its group is published: the
-// ones that can draw, and a frame's end (spec M30-D17). A record type that can draw and is added to records.h belongs
-// here too.
-bool published_at_once(RecordType type) {
-    switch (type) {
-    case RecordType::kDrawVertices:
-    case RecordType::kDrawIndexedVertices:
-    case RecordType::kDrawVerticesUP:
-    case RecordType::kDrawIndexedVerticesUP:
-    case RecordType::kEnd:
-    case RecordType::kClear:
-    case RecordType::kEndScene:
-        return true;
-    default:
-        return false;
-    }
-}
 
 // Looks at `done` for about kSpinUs (spin.h). True when `done` held in time.
 template <class Done>
@@ -80,28 +63,13 @@ void DeviceThread::reset_counts() {
 
 uint32_t DeviceThread::write(RecordType type, const void* record, uint32_t record_bytes, const void* tail,
                              uint64_t tail_bytes) {
-    const uint64_t bytes = (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
-    if (bytes > ring_->max_record_bytes()) return 0;
-    uint8_t* at = static_cast<uint8_t*>(ring_->reserve(static_cast<uint32_t>(bytes)));
-    memcpy(at, record, record_bytes);
-    const RecordHeader header{static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
-    memcpy(at, &header, sizeof header);
-    if (tail_bytes != 0) memcpy(at + record_bytes, tail, static_cast<size_t>(tail_bytes));
-    ring_->commit();
-    // The frame's end: a sleeping device thread is woken for it, since the game part of Present may pace the game for a
-    // long time before anything else is written (spec M30-D20). Other records wake it every kWakeEvery.
-    if (type == RecordType::kPresentFrame) ring_->wake();
-    else if (published_at_once(type)) ring_->publish();   // does not wake a sleeping device thread
-    return static_cast<uint32_t>(bytes);
+    return put_record(*ring_, type, record, record_bytes, tail, tail_bytes);
 }
 
 uint8_t* DeviceThread::reserve(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes) {
     const uint64_t bytes = record_size(record_bytes, tail_bytes);
     if (bytes > ring_->max_record_bytes()) return nullptr;
-    uint8_t* at = static_cast<uint8_t*>(ring_->reserve(static_cast<uint32_t>(bytes)));
-    memcpy(at, record, record_bytes);
-    const RecordHeader header{static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
-    memcpy(at, &header, sizeof header);
+    uint8_t* at = start_record(*ring_, type, record, record_bytes, static_cast<uint32_t>(bytes));
     reserved_type_ = type;
     return at + record_bytes;
 }

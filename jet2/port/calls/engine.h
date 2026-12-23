@@ -5,7 +5,10 @@
 
 #include <stdint.h>
 
+#include <array>
 #include <vector>
+
+#include "records.h"
 
 namespace jet2::calls {
 
@@ -28,6 +31,7 @@ Mode mode();
 // waits and the device thread's busy time.
 struct Counters {
     uint64_t records = 0, record_bytes = 0;   // written into the ring
+    std::array<uint32_t, kRecordTypeCount> records_by_type{};   // by RecordType; wraps, so only differences are used
     uint64_t state_words = 0, state_word_runs = 0, contexts = 0;
     std::vector<uint64_t> waits;              // calls of each waiting entry, by its index
     uint64_t waiting_us = 0;                  // waited in them for the device thread
