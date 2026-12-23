@@ -292,6 +292,22 @@ HOST_EDITS = [
      '#else\n'
      '\twhile (s_waiting) SwitchToThread();\n'
      '#endif\n', 1, 'the mixer yields to the threads that want its lock'),
+    ('crt.cpp',
+     'static void Lock(volatile long * lock) { while (__sync_lock_test_and_set(lock, 1)) {} }\n'
+     'static void Unlock(volatile long * lock) { __sync_lock_release(lock); }\n',
+     '#ifdef __vita__\n'
+     '// a waiter that only spins keeps its core from a holder of lower priority for ever: this one sleeps between\n'
+     '// tries (jet2/port/platform/src/word_lock.h)\n'
+     'extern "C" void jet2_word_lock(volatile long * lock);\n'
+     'extern "C" void jet2_word_unlock(volatile long * lock);\n'
+     'static void Lock(volatile long * lock) { jet2_word_lock(lock); }\n'
+     'static void Unlock(volatile long * lock) { jet2_word_unlock(lock); }\n'
+     '#else\n'
+     'static void Lock(volatile long * lock) { while (__sync_lock_test_and_set(lock, 1)) {} }\n'
+     'static void Unlock(volatile long * lock) { __sync_lock_release(lock); }\n'
+     '#endif\n', 1,
+     "the lock of the game heap's table of blocks, taken by every malloc and free: the run of 2026-12-23 stopped "
+     'with the log writer holding it and the device and render threads, both higher, spinning on its two cores'),
     # --- settings and memory ---
     ('window.cpp', '\tFILE * file = fopen(IniPath(), "r");\n',
      '#ifdef __vita__\n'
