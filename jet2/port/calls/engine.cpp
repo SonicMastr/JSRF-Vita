@@ -257,8 +257,9 @@ void count_copied_draw(uint64_t bytes) {
 void count_answer_differing() { s_counters.answers_differing++; }
 
 void wait_before_reference_draw() {
+    s_counters.reference_draws++;
     check_reads();
-    if (s_mode == Mode::Thread) s_device.wait_until_played();
+    wait_for_device(s_counters.waiting_us);   // with the waiting entries' time: it is a wait of the same kind
 }
 
 UnnotedReads::UnnotedReads() { s_reads_unnoted = true; }

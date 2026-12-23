@@ -414,6 +414,7 @@ TEST_CASE("thread: a dynamic draw that reads more than stream 0 waits and is mad
     CHECK(last_call().text.find("D3DDevice_DrawIndexedVertices ") == 0);
     CHECK(last_call().on_game_thread);
     CHECK(jet2::calls::counters().copied_draws == 0);
+    CHECK(jet2::calls::counters().reference_draws == 2);   // counted: each of them made the game thread wait
 }
 
 TEST_CASE("thread: a copy too large for the ring waits and the draw is made by reference") {

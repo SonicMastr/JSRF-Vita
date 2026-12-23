@@ -47,7 +47,7 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
     snprintf(line, sizeof line,
              "calls: %s; a frame: %.1f records, %.1f KB, %.1f state words in %.1f runs, %.1f contexts; %.1f waits "
              "%.1f ms (%s); %.1f announcements waited %.1f ms; ring full %llu; device thread %.1f ms busy; check %llu "
-             "changed; %.1f dynamic locks, %.1f draws copied %.1f KB; %llu answers differing",
+             "changed; %.1f dynamic locks, %.1f draws copied %.1f KB, %.1f made by reference; %llu answers differing",
              name_of(mode), a_frame(now.records - before.records),
              a_frame(now.record_bytes - before.record_bytes) / 1024.0, a_frame(now.state_words - before.state_words),
              a_frame(now.state_word_runs - before.state_word_runs), a_frame(now.contexts - before.contexts),
@@ -59,6 +59,7 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
              static_cast<unsigned long long>(now.check_differences),
              a_frame(now.dynamic_locks - before.dynamic_locks), a_frame(now.copied_draws - before.copied_draws),
              a_frame(now.copied_bytes - before.copied_bytes) / 1024.0,
+             a_frame(now.reference_draws - before.reference_draws),
              static_cast<unsigned long long>(now.answers_differing));
     return line;
 }

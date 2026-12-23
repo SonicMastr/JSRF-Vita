@@ -38,6 +38,7 @@ struct Counters {
     uint64_t check_differences = 0;           // check mode: ranges a draw read that changed before the next waiting point
     uint64_t dynamic_locks = 0;               // locks of dynamic buffers, answered without a wait (spec M30-D13)
     uint64_t copied_draws = 0, copied_bytes = 0;   // draws made with a copy of their vertices, and the bytes copied
+    uint64_t reference_draws = 0;             // draws from a dynamic buffer that could not carry them: each one waits
     uint64_t answers_differing = 0;           // check mode: split entries whose answer was not Jet2's (spec M30-D16)
 };
 const Counters& counters();
