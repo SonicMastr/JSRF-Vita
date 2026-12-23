@@ -182,6 +182,10 @@ is called.
 - The game's own announcements, `jet2_memory_written` (index data, wrapped buffers, the swizzle at `Unlock`) and
   `jet2_memory_releasing` (a free that can unmap), wait in the same way when called on the game thread while records
   are unplayed.
+- Every free of the game's heap reaches `jet2_memory_releasing` (`host/crt.cpp`), many a frame, most of them of small
+  blocks. Only a free of 64 KiB or more (`Verifier::UNMAPPABLE`, the size from which a block can be unmapped) waits.
+  A smaller block stays mapped: a record that still names it reads the bytes it had, unless the game writes there
+  again before the replay, which is the gap of the next paragraph.
 - `UP` vertices and `Begin`/`End` values are copied into their records.
 
 What is not covered is a write with no announcement at all between a draw's call and its replay. The survey found no
@@ -230,11 +234,16 @@ With the fourth core:
 
 Without it: the table of today (render on core 1, the rest on core 2), and `inline` mode.
 
+The device thread's stack is 2 MiB, the main thread's size (`sceUserMainThreadStackSize`), on which Jet2's device
+layer ran before. The renderer's two GPU-time waiters stay on core 2 and run at priority 95, one above the renderer:
+equal priorities are not time-sliced, and a waiter that had to wait for the renderer would stamp the GPU's time late.
+
 ### D12. What the log says
 
 Every two seconds, with the other frame lines: records and KB a frame, state words a frame, waiting calls a frame with
-the three most frequent entries by name, the game thread's wait in them (ms a frame), the device thread's busy time
-(ms a frame), and the ring-full waits. These numbers decide Phase 2's conversions.
+the three most frequent entries by name, the game thread's wait in them (ms a frame), the announcements that had to
+wait and their time (a frame), the device thread's busy time (ms a frame), and the ring-full waits. These numbers
+decide Phase 2's conversions.
 
 ## 3. Why the replay draws the same picture
 
@@ -243,7 +252,7 @@ The survey's hazards for a replay later in the same frame, and where each is set
 | # | Hazard | Settled by |
 |---|---|---|
 | 1 | Renderer and device state touched from the game thread | D1: every such entry is waiting; D7 |
-| 2 | A resource destroyed while a record still names it | `D3DResource_Release`, shader deletes, frees: waiting |
+| 2 | A resource destroyed while a record still names it | `D3DResource_Release` and the shader deletes: waiting; a free that can unmap: D8 |
 | 3 | The state arrays change between call and replay | D4 |
 | 4 | Arguments that do not outlive the call | D3: copied |
 | 5 | Vertex and index memory rewritten after its draw | D8; D10 looks for what it misses |

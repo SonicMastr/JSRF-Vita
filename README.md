@@ -114,9 +114,9 @@ JET2=/path/to/Jet2 bash scripts/jet2_port_build.sh        # --no-link compiles o
 
 It needs a clone of Jet2 at commit `837fa76` with its `Jet2Decomp` submodule, the XDK 4361's headers (`XDK_INCLUDE`, default `xdk/include` beside the clone), [VitaSDK](https://vitasdk.org) under `$VITASDK`, clang 18 with LLVM 18's libLTO, and Python 3. The script's head lists every variable. The results are in `JET2_PORT_BUILD` (default `$HOME/.cache/jet2-port`): `eboot.bin` (not packaged), `link/jet2.elf`, `compile-failures.txt` and `undefined.txt` (empty when the link succeeds). The exit code is 2 when the link fails.
 
-The program reads its options, one `--name value` a line, from `ux0:data/jsrf/jet2.cfg`: `--data` (the folder with `default.xbe` and `Media`), `--userdata`, `--log`, `--renderer null|gxm`, `--bank` (the shader bank, built offline; default `ux0:data/jsrf/bank.jet2gxm`), `--run-for <seconds>` and `--env NAME=VALUE`. The full list is at the head of `jet2/port/host/platform_main.cpp`. It has run only on a development kit so far, from the title through the flyover at 30 to 42 frames a second; the target is 60.
+The program reads its options, one `--name value` a line, from `ux0:data/jsrf/jet2.cfg`: `--data` (the folder with `default.xbe` and `Media`), `--userdata`, `--log`, `--renderer null|gxm`, `--bank` (the shader bank, built offline; default `ux0:data/jsrf/bank.jet2gxm`), `--device-thread inline|thread|check` (where the Direct3D device layer runs: on the game thread, the default; on a thread of its own, which needs the fourth core; or on the game thread while checking that a thread would have drawn the same), `--run-for <seconds>` and `--env NAME=VALUE`. The full list is at the head of `jet2/port/host/platform_main.cpp`. It has run only on a development kit so far, from the title through the flyover at 30 to 42 frames a second; the target is 60.
 
-Its tests run in WSL, one script a suite: `bash jet2/port/tests/<suite>/run.sh` (audio, bank, device, device_cost, digest, game, mem, platform, profile, ring, sink).
+Its tests run in WSL, one script a suite: `bash jet2/port/tests/<suite>/run.sh` (audio, bank, calls, device, device_cost, digest, game, mem, platform, profile, ring, sink).
 
 The build below is the earlier route, the translation of the XBE, which stays as the reference.
 
