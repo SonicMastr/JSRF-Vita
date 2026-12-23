@@ -1,4 +1,5 @@
-// The byte ring on its own: order, wrap-around, back-pressure, the one-frame-ahead rule, drain, the batched wake.
+// The byte ring on its own: order, wrap-around, back-pressure, the one-frame-ahead rule, drain, the batched wake and
+// the groups in which records and pops are published (spec M30-D17).
 #include <cstdlib>
 #include <memory>
 #include <random>
@@ -18,10 +19,11 @@ using ring_test::write_record;
 
 namespace {
 
-// A ring over its own memory and signals.
+// A ring over its own memory and signals. publish_every 1: every record is published as it is committed, so that a test
+// that steps both sides by hand sees each at once; the tests of the groups name another.
 struct Fixture {
-    explicit Fixture(uint32_t capacity, uint32_t wake_every = 16)
-        : memory(capacity / 4), ring(memory.data(), capacity, consumer, producer, wake_every) {}
+    explicit Fixture(uint32_t capacity, uint32_t wake_every = 16, uint32_t publish_every = 1)
+        : memory(capacity / 4), ring(memory.data(), capacity, consumer, producer, wake_every, publish_every) {}
     std::vector<uint32_t> memory;
     CountingSignal consumer, producer;
     Ring ring;
@@ -196,7 +198,7 @@ TEST_CASE("ring: a consumer told to stop leaves its sleep with no record") {
 }
 
 TEST_CASE("ring: two threads, millions of records of every size, with frames and drains") {
-    Fixture f(4096);
+    Fixture f(4096, 16, Ring::kDefaultPublishEvery);
     const char* asked = std::getenv("RING_STRESS_RECORDS");
     const uint32_t records = asked ? static_cast<uint32_t>(std::strtoul(asked, nullptr, 10)) : 4000000u;
     // Both sides draw the same sizes from the same generator.
@@ -220,4 +222,146 @@ TEST_CASE("ring: two threads, millions of records of every size, with frames and
     f.ring.drain();
     consumer.join();
     CHECK(wrong == 0);
+}
+
+TEST_CASE("ring: a committed record is published with its group of publish_every") {
+    Fixture f(1024, 16, 4);
+    for (uint32_t group = 0; group < 2; group++) {
+        for (uint32_t n = 0; n < 3; n++) {
+            write_record(f.ring, group * 4 + n, 16);
+            CHECK(f.ring.front() == nullptr);
+        }
+        write_record(f.ring, group * 4 + 3, 16);
+        for (uint32_t n = 0; n < 4; n++) {
+            REQUIRE(f.ring.front() != nullptr);
+            CHECK(record_is(f.ring.front(), group * 4 + n, 16));
+            f.ring.pop();
+        }
+        CHECK(f.ring.front() == nullptr);
+    }
+    CHECK(f.consumer.posts.load() == 0);
+}
+
+TEST_CASE("ring: publish() and wake() make a committed record visible at once") {
+    Fixture f(1024, 16, 8);
+    write_record(f.ring, 0, 16);
+    CHECK(f.ring.front() == nullptr);
+    f.ring.publish();
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK(record_is(f.ring.front(), 0, 16));
+    f.ring.pop();
+    CHECK(f.consumer.posts.load() == 0);   // publish() wakes nobody
+    write_record(f.ring, 1, 16);
+    CHECK(f.ring.front() == nullptr);
+    f.ring.wake();
+    REQUIRE(f.ring.front() != nullptr);
+    CHECK(record_is(f.ring.front(), 1, 16));
+}
+
+TEST_CASE("ring: publish() starts the next group") {
+    Fixture f(1024, 16, 4);
+    write_record(f.ring, 0, 16);
+    f.ring.publish();
+    REQUIRE(f.ring.front() != nullptr);
+    f.ring.pop();
+    for (uint32_t n = 1; n < 4; n++) write_record(f.ring, n, 16);
+    CHECK(f.ring.front() == nullptr);   // three records since the publish()
+    write_record(f.ring, 4, 16);
+    CHECK(f.ring.front() != nullptr);
+}
+
+TEST_CASE("ring: a record not yet published does not look played, and drain() waits until it is popped") {
+    Fixture f(1024, 16, 8);
+    write_record(f.ring, 0, 16);
+    CHECK_FALSE(f.ring.drained());
+    std::atomic<bool> popped{false};
+    std::thread consumer([&] {
+        while (f.ring.front() == nullptr) f.ring.sleep();
+        settle();   // long enough for a drain() that did not wait for the pop to return
+        popped = true;
+        f.ring.pop();   // and no further look: the pop alone must tell the producer
+    });
+    f.ring.drain();
+    CHECK(popped.load());
+    CHECK(f.ring.drained());
+    consumer.join();
+}
+
+TEST_CASE("ring: a consumer that has popped all it saw has published it, however few that were") {
+    Fixture f(64);   // four records of 16 bytes fill it
+    for (uint32_t n = 0; n < 4; n++) write_record(f.ring, n, 16);
+    for (uint32_t n = 0; n < 4; n++) {
+        REQUIRE(f.ring.front() != nullptr);
+        f.ring.pop();
+    }
+    CHECK(f.ring.front() == nullptr);
+    CHECK(f.ring.drained());
+    for (uint32_t n = 4; n < 8; n++) write_record(f.ring, n, 16);   // the room is the producer's, without a wait
+    CHECK(f.ring.stats().full_waits == 0);
+}
+
+TEST_CASE("ring: pops are published in groups of kPublishPops") {
+    Fixture f(256);   // 64 records of 4 bytes fill it
+    for (uint32_t n = 0; n < 64; n++) write_record(f.ring, n, 4);
+    REQUIRE(f.ring.front() != nullptr);   // the consumer has seen all 64
+    for (uint32_t n = 0; n < Ring::kPublishPops; n++) f.ring.pop();
+    for (uint32_t n = 0; n < Ring::kPublishPops; n++) write_record(f.ring, 64 + n, 4);
+    CHECK(f.ring.stats().full_waits == 0);
+}
+
+TEST_CASE("ring: a producer that asks before a group of pops is full finds no room yet, and is woken by the next pop") {
+    Fixture f(256);
+    for (uint32_t n = 0; n < 64; n++) write_record(f.ring, n, 4);
+    REQUIRE(f.ring.front() != nullptr);
+    for (uint32_t n = 0; n < Ring::kPublishPops - 1; n++) f.ring.pop();
+    std::thread producer([&] { write_record(f.ring, 64, 4); });
+    CHECK(eventually([&] { return f.producer.waits.load() == 1; }));   // fifteen pops are not yet the producer's
+    f.ring.pop();   // the sixteenth
+    producer.join();
+    CHECK(f.ring.stats().full_waits == 1);
+}
+
+// Without this a frame's end would wait for up to a group of records into the next frame.
+TEST_CASE("ring: a sleeping producer is woken by the pop that reaches what it waits for, before the group is full") {
+    Fixture f(256);
+    for (uint32_t n = 0; n < 64; n++) write_record(f.ring, n, 4);
+    REQUIRE(f.ring.front() != nullptr);
+    std::thread producer([&] { write_record(f.ring, 64, 4); });
+    REQUIRE(eventually([&] { return f.producer.waits.load() == 1; }));
+    f.ring.pop();   // the first pop: exactly the room asked for
+    CHECK(eventually([&] { return f.producer.posts.load() == 1; }));
+    // Should it not have been posted: a full group of pops lets the producer go, and the test fails instead of hanging.
+    for (uint32_t n = 1; n < Ring::kPublishPops; n++) f.ring.pop();
+    producer.join();
+}
+
+TEST_CASE("ring: two threads on a ring smaller than a group of pops, publishing at every rate") {
+    for (const uint32_t publish_every : {1u, 3u, 8u, 64u}) {
+        CAPTURE(publish_every);
+        Fixture f(64, 5, publish_every);   // 16 records of 4 bytes fill it, and the largest is 32
+        constexpr uint32_t kRecords = 20000;
+        const auto size_of = [](std::minstd_rand& random) { return 4u * (1u + random() % 8u); };
+        uint32_t wrong = 0;
+        std::thread consumer([&] {
+            std::minstd_rand random(7);
+            for (uint32_t n = 0; n < kRecords; n++) {
+                while (f.ring.front() == nullptr) f.ring.sleep();
+                const uint32_t bytes = size_of(random);
+                if (!record_is(f.ring.front(), n, bytes)) wrong++;
+                f.ring.pop();
+            }
+        });
+        std::minstd_rand random(7), events(8);
+        for (uint32_t n = 0; n < kRecords; n++) {
+            write_record(f.ring, n, size_of(random));
+            const uint32_t event = events() % 64;
+            if (event == 0) f.ring.publish();
+            else if (event == 1) f.ring.wake();
+            else if (event == 2) f.ring.end_frame();
+            else if (event == 3) f.ring.drain();
+        }
+        f.ring.drain();
+        consumer.join();
+        CHECK(wrong == 0);
+    }
 }

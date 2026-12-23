@@ -75,6 +75,19 @@ struct SampleDraw {
 
 }  // namespace
 
+// The render thread is to see a draw at once; other records wait for their group (spec M30-D17).
+TEST_CASE("records: a draw is published as soon as it is recorded, with what was recorded before it") {
+    Path path;
+    path.recorder.clear_depth(&g_textures[0], true, false, 1.0f, 0);
+    CHECK_FALSE(path.player.step());
+    SampleDraw sample;
+    path.recorder.submit(sample.draw);
+    CHECK(path.player.step());
+    CHECK(path.player.step());
+    CHECK_FALSE(path.player.step());
+    CHECK(path.sink.ops() == std::vector<std::string>{"clear_depth", "draw"});
+}
+
 TEST_CASE("records: a draw carries every field, its data copied out of the caller's memory") {
     Path path;
     SampleDraw sample;
@@ -472,6 +485,10 @@ TEST_CASE("records: an overflowing frame waits for the frame that holds the next
     SampleDraw sample;
     path.recorder.submit(sample.draw);  // frame 0: slot 0
     path.recorder.present();
+    // Frame 0 is completed below from this thread, which in the game is the consumer's work: this thread must first
+    // have the consumer's reads of slot 0, or they and the producer's next write of it are unordered (a race that
+    // ThreadSanitizer reported).
+    path.ring.drain();
     std::atomic<uint32_t> done{0};
     std::thread producer([&] {
         for (uint32_t i = 0; i < 9; i++) {  // frame 1: slots 1 and 2, then slot 0, which frame 0 holds
