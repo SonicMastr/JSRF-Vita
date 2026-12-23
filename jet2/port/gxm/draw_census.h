@@ -35,6 +35,7 @@ struct CensusDraw {
     bool blend_off = false;         // blended by the game, drawn without
     bool cull_none = false;         // both faces go to the tiler
     bool fragment_off = false;      // drawn without its fragment program (state.h set_fragment_off)
+    bool vertex_trimmed = false;    // its vertex program writes only what the pixel program reads (programs.h)
     uint32_t alpha_reference = 0;   // meaningful with an alpha test
     uint32_t indices = 0;
     uint32_t vertices = 0;          // the vertices its vertex program shades
@@ -125,6 +126,7 @@ private:
     uint32_t cull_none_ = 0, cull_none_indices_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
     uint32_t fragment_off_ = 0;    // drawn without a fragment program
+    uint32_t trimmed_ = 0, trimmed_vertices_ = 0;   // drawn with a trimmed vertex program
 };
 
 }  // namespace jet2::gxm

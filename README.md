@@ -116,6 +116,23 @@ It needs a clone of Jet2 at commit `837fa76` with its `Jet2Decomp` submodule, th
 
 The program reads its options, one `--name value` a line, from `ux0:data/jsrf/jet2.cfg`: `--data` (the folder with `default.xbe` and `Media`), `--userdata`, `--log`, `--renderer null|gxm`, `--bank` (the shader bank, built offline; default `ux0:data/jsrf/bank.jet2gxm`), `--device-thread inline|thread|check` (where the Direct3D device layer runs: on a thread of its own, the default, which needs the fourth core and runs as `inline` without it; on the game thread; or on the game thread while checking that a thread would have drawn the same; on its own thread one frame is in flight, the device layer finishing it while the game makes the next, which `--env JET2_FRAME_IN_FLIGHT=0` turns off, as does setting `JSRF_SHOT`, `JSRF_CAPTURE`, `JSRF_BURST` or `JSRF_REPORT`, and `--env JET2_CALL_RING_KB=<64 to 1024>` sizes the ring between the two threads, 512 by default), `--run-for <seconds>` and `--env NAME=VALUE`. The full list is at the head of `jet2/port/host/platform_main.cpp`. It has run only on a development kit so far, from the title through the flyover at 30 to 42 frames a second; the target is 60.
 
+The shader bank is built ahead of time from the HLSL that Jet2's device layer generates, into folders outside the repository. `generate.py` writes that HLSL (WSL: it builds a small generator against your clone); `build_bank.py` compiles it with Sony's `psp2cgc` (Windows):
+
+```bash
+python3 tools/jet2shaders/generate.py --jet2 <your Jet2 clone> --out <work folder>    # writes <work folder>/hlsl
+```
+
+```powershell
+python tools\jet2shaders\build_bank.py --hlsl <work folder>\hlsl --out <bank folder> --psp2cgc <path to psp2cgc.exe> --misses <shader_misses.txt> --wanted <wanted list>
+```
+
+`--misses` and `--wanted` may be left out or given more than once. A run on the device appends to its miss file (`shader_misses.txt` in the `--userdata` folder) two kinds of records:
+
+- the source of a program the bank lacks, which is drawn with a stand-in until the bank has it;
+- a want line, `want <attribute mask, 4 hex> <source hash, 16 hex> <outputs, 3 hex>`, which asks for one vertex program compiled to write only what a pixel program paired with it reads.
+
+Give the miss file back with `--misses`, or keep its want lines in a list and pass that with `--wanted`, and build again until a run records nothing new. A pair whose vertex program the bank lacks is drawn with the whole vertex program, so an incomplete list costs speed and never changes the picture. A wanted program the builder cannot narrow is listed as failed and stays wanted. The bank file is format 2 (`jet2/port/gxm/bank.h`); the port still reads format 1 banks, whose vertex programs all write everything.
+
 Its tests run in WSL, one script a suite: `bash jet2/port/tests/<suite>/run.sh` (audio, bank, calls, device, device_cost, digest, game, mem, platform, profile, ring, sink).
 
 The build below is the earlier route, the translation of the XBE, which stays as the reference.

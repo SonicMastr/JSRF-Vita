@@ -96,7 +96,8 @@ void RenderThread::run() {
     // Destroyed in reverse: the sink frees its arenas after its shutdown waited for the GPU, then the cache releases
     // the patched programs.
     GxmPatcher patcher(args_.context->patcher());
-    const auto programs = std::make_unique<ProgramCache>(setup_->bank, patcher, setup_->reference_bank);
+    const auto programs =
+        std::make_unique<ProgramCache>(setup_->bank, patcher, setup_->reference_bank, setup_->lookups);
 
     SinkConfig config;
     config.context = args_.context->context();

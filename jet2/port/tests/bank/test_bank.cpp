@@ -42,10 +42,10 @@ std::vector<Program> three_programs() {
             pixel_program(0x5000u, 1, 0x5, 0x21)};
 }
 
-// Opens the image after `damage` has changed it.
+// Opens the image, of `format`, after `damage` has changed it.
 template <typename Damage>
-bool opens_after(Damage damage) {
-    Image image(three_programs());
+bool opens_after(Damage damage, uint32_t format = 2) {
+    Image image(three_programs(), true, format);
     damage(image.data());
     Bank bank;
     bool opened = bank.open(image.data(), image.size());
@@ -127,6 +127,92 @@ TEST_CASE("a bank answers by hash, stage, variant and mask") {
     CHECK(bank.find(~uint64_t{0}, ShaderStage::kPixel, ShaderVariant::kFull, 0) < 0);
 }
 
+// The vertex program of three_programs written for the outputs word `outputs`.
+Program trimmed_program(uint16_t outputs, uint8_t tag) {
+    Program program = vertex_program(0xAAAA000000000001u, 0x020B, {0, 3, 9});
+    program.variant = 7;
+    program.outputs = outputs;
+    program.tag = tag;
+    return program;
+}
+
+TEST_CASE("a format 2 bank gives every entry its outputs word and the stride of its mask") {
+    std::vector<Program> programs = three_programs();
+    programs.push_back(trimmed_program(0x605, 0x11));
+    programs.push_back(trimmed_program(0x005, 0x12));
+    programs[1].outputs = 0x605;   // the pixel program: what it reads
+    Image image(programs);
+    Bank bank;
+    REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
+    auto vertex = [&bank](ShaderVariant variant, uint16_t outputs) {
+        return bank.find(0xAAAA000000000001u, ShaderStage::kVertex, variant, 0x020B, outputs);
+    };
+
+    int32_t trimmed = vertex(ShaderVariant::kOutputs, 0x605);
+    REQUIRE(trimmed >= 0);
+    BankProgram program = bank.at(static_cast<uint32_t>(trimmed));
+    CHECK(program.gxp[0x20] == 0x11);
+    CHECK(program.outputs == 0x605);
+    CHECK(program.stride == 64);
+    CHECK(program.variant == ShaderVariant::kOutputs);
+    REQUIRE(vertex(ShaderVariant::kOutputs, 0x005) >= 0);
+    CHECK(bank.at(static_cast<uint32_t>(vertex(ShaderVariant::kOutputs, 0x005))).gxp[0x20] == 0x12);
+    CHECK(vertex(ShaderVariant::kOutputs, 0x601) < 0);
+    CHECK(vertex(ShaderVariant::kOutputs, kAllOutputs) < 0);
+
+    int32_t whole = bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B);
+    REQUIRE(whole >= 0);
+    CHECK(bank.at(static_cast<uint32_t>(whole)).outputs == kAllOutputs);
+    CHECK(bank.at(static_cast<uint32_t>(whole)).gxp[0x20] == 0x10);
+    // A pixel entry's word is what its program reads, not a part of its key: the entry is found without it, which is
+    // how the device looks a source up.
+    int32_t pixel = bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0);
+    REQUIRE(pixel >= 0);
+    CHECK(bank.at(static_cast<uint32_t>(pixel)).outputs == 0x605);
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0, 0x605) == pixel);
+    CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kFull, 0, 0x601) < 0);
+}
+
+TEST_CASE("two entries that are not variant 7 cannot differ by their word alone") {
+    std::vector<Program> programs = three_programs();
+    Program other = programs[1];
+    other.outputs = 0x605;
+    programs.push_back(other);
+    Image image(programs);
+    Bank bank;
+    CHECK_FALSE(bank.open(image.data(), image.size()));
+}
+
+TEST_CASE("a bank of format 1 opens, and every entry reads everything") {
+    Image image(three_programs(), true, 1);
+    Bank bank;
+    REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
+    CHECK(bank.size() == 13);
+    for (uint32_t i = 0; i < bank.size(); ++i) {
+        CHECK(bank.at(i).outputs == kAllOutputs);
+        CHECK(bank.at(i).stride == vertex_stride(bank.at(i).attribute_mask));
+    }
+    CHECK(bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B) >= 0);
+    CHECK(bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B, 0x605) < 0);
+}
+
+TEST_CASE("a format 2 bank with its words out of order or doubled is refused") {
+    std::vector<Program> programs = three_programs();
+    programs.push_back(trimmed_program(0x005, 0x12));
+    programs.push_back(trimmed_program(0x605, 0x11));
+    for (uint16_t word : {uint16_t{0x005}, uint16_t{0x701}}) {   // doubled, then past the next
+        Image image(programs);
+        Bank bank;
+        REQUIRE(bank.open(image.data(), image.size()));
+        int32_t first = bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kOutputs, 0x020B, 0x005);
+        int32_t second = bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kOutputs, 0x020B, 0x605);
+        REQUIRE(first >= 0);
+        REQUIRE(second == first + 1);
+        std::memcpy(image.data() + Image::entry(static_cast<uint32_t>(word == 0x005 ? second : first)) + 30, &word, 2);
+        CHECK_FALSE(bank.open(image.data(), image.size()));
+    }
+}
+
 TEST_CASE("a bank holds the variants without the texture scale, and no variant past them") {
     std::vector<Program> programs = three_programs();
     programs.push_back(pixel_program(0x5000u, 5, 0x5, 0x22));
@@ -137,15 +223,19 @@ TEST_CASE("a bank holds the variants without the texture scale, and no variant p
     CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlurNoScale, 0) >= 0);
     CHECK(bank.find(0x5000u, ShaderStage::kPixel, ShaderVariant::kNoBlurNoTestNoScale, 0) >= 0);
     programs.push_back(pixel_program(0x5000u, 7, 0x5, 0x24));
-    Image too_far(programs);
+    Image format_1(programs, true, 1);   // variant 7 is format 2's
     Bank refused;
+    CHECK_FALSE(refused.open(format_1.data(), format_1.size()));
+    programs.back().variant = 8;
+    Image too_far(programs);
     CHECK_FALSE(refused.open(too_far.data(), too_far.size()));
 }
 
 TEST_CASE("a damaged bank is refused as a whole") {
     CHECK(opens_after([](uint8_t*) {}));
     CHECK_FALSE(opens_after([](uint8_t* image) { image[0] = 'X'; }));
-    CHECK_FALSE(opens_after([](uint8_t* image) { image[8] = 2; }));                        // another format
+    CHECK(opens_after([](uint8_t*) {}, 1));
+    CHECK_FALSE(opens_after([](uint8_t* image) { image[8] = 3; }));                        // another format
     CHECK_FALSE(opens_after([](uint8_t* image) { image[12] += 1; }));                      // another size
     CHECK_FALSE(opens_after([](uint8_t* image) { image[19] = 0x10; }));                    // too many entries
     CHECK_FALSE(opens_after([](uint8_t* image) { image[27] = 0x10; }));                    // reflection outside
@@ -154,7 +244,8 @@ TEST_CASE("a damaged bank is refused as a whole") {
     CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(0) + 15] = 0x10; }));  // program outside
     CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(0) + 16] = 0x20; }));  // smaller than a header
     CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(1)] = 0; }));          // order
-    CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(0) + 30] += 16; }));   // stride
+    CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(0) + 30] += 16; }, 1));   // stride
+    CHECK_FALSE(opens_after([](uint8_t* image) { image[Image::entry(0) + 31] |= 0x08; }));  // no such outputs
     CHECK_FALSE(opens_after([](uint8_t* image) {                                           // not a GXP
         uint32_t offset;
         std::memcpy(&offset, image + Image::entry(0) + 12, 4);
@@ -244,6 +335,49 @@ TEST_CASE("a log without a writer still counts") {
     CHECK(log.dropped() == 1);
 }
 
+TEST_CASE("the log writes a wanted vertex program once") {
+    Collected collected;
+    LookupLog log(&collected);
+    log.want(0x0601, 0xB76BA700EAC1443Eu, 0x605);
+    log.want(0x0601, 0xB76BA700EAC1443Eu, 0x605);
+    log.want(0x0601, 0xB76BA700EAC1443Eu, 0x601);
+    log.want(0x0001, 0xB76BA700EAC1443Eu, 0x605);
+    CHECK(log.wants() == 4);
+    CHECK(log.recorded() == 3);
+    CHECK(log.misses() == 0);
+    // What build_bank.py parse_wanted reads; test_build_bank.py has the same first line.
+    CHECK(collected.bytes ==
+          "want 0601 b76ba700eac1443e 605\n"
+          "want 0601 b76ba700eac1443e 601\n"
+          "want 0001 b76ba700eac1443e 605\n");
+}
+
+TEST_CASE("wanted programs and misses share the records and the bytes of the miss file") {
+    Collected collected;
+    LookupLog by_count(&collected);
+    for (uint32_t i = 0; i + 1 < LookupLog::kMaximumRecords; ++i) by_count.miss(ShaderStage::kVertex, 0x601, i, "s");
+    by_count.want(0x601, 1, 0x605);   // the same hash and mask as a miss is a key of its own
+    by_count.want(0x601, 2, 0x605);
+    CHECK(by_count.recorded() == LookupLog::kMaximumRecords);
+    CHECK(by_count.dropped() == 1);
+
+    Collected small;
+    LookupLog by_size(&small, 40);
+    by_size.want(0x601, 1, 0x605);
+    by_size.want(0x601, 2, 0x605);
+    CHECK(by_size.recorded() == 1);
+    CHECK(by_size.dropped() == 1);
+
+    Collected failing;
+    failing.appends_left = 0;
+    LookupLog broken(&failing);
+    broken.want(0x601, 1, 0x605);
+    failing.appends_left = 100;
+    broken.miss(ShaderStage::kPixel, 0, 2, "b");
+    CHECK(failing.bytes.empty());
+    CHECK(broken.dropped() == 2);
+}
+
 TEST_CASE("the file writer appends") {
     const char* folder = std::getenv("JET2_TEST_FOLDER");
     REQUIRE(folder != nullptr);
@@ -263,7 +397,7 @@ TEST_CASE("the loader reads what tools/jet2shaders/build_bank.py packs") {
     Loaded loaded(path);
     Bank bank;
     REQUIRE_MESSAGE(bank.open(loaded.data, loaded.size), std::string(bank.error()));
-    CHECK(bank.size() == 12);
+    CHECK(bank.size() == 13);
     int32_t vertex = bank.find(0xFEDCBA9876543210u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B);
     REQUIRE(vertex >= 0);
     BankProgram program = bank.at(static_cast<uint32_t>(vertex));
@@ -279,6 +413,11 @@ TEST_CASE("the loader reads what tools/jet2shaders/build_bank.py packs") {
     REQUIRE(pixel >= 0);
     CHECK(bank.at(static_cast<uint32_t>(pixel)).samplers == 0x5);
     CHECK(bank.at(static_cast<uint32_t>(pixel)).cubes == 0x4);
+    CHECK(bank.at(static_cast<uint32_t>(pixel)).outputs == 0x605);
+    int32_t trimmed = bank.find(0xFEDCBA9876543210u, ShaderStage::kVertex, ShaderVariant::kOutputs, 0x020B, 0x605);
+    REQUIRE(trimmed >= 0);
+    CHECK(bank.at(static_cast<uint32_t>(trimmed)).gxp[12] == 0x11);
+    CHECK(bank.at(static_cast<uint32_t>(trimmed)).stride == 64);
 }
 
 // Opt-in, with a bank built from the real sources (outside the repository): every source of the folder must be found.

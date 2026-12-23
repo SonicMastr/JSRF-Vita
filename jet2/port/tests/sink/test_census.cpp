@@ -56,7 +56,8 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     lines.erase(lines.begin() + 1);
     CHECK(lines[0] ==
           "gxm census of frame 7: 4 draws: opaque 1, opaque with discard 2, blended 1, blended with discard 0; blending turned "
-          "off 0/0 indices; no culling 0/0 indices; pass type changes 2 (1 from a discard); alpha test a>0 2, a>ref 0, other 0; alpha kill 0, clip 0; opaque discard writing depth 2; fragment program off 1");
+          "off 0/0 indices; no culling 0/0 indices; pass type changes 2 (1 from a discard); alpha test a>0 2, a>ref 0, other 0; alpha kill 0, clip 0; opaque discard writing depth 2; fragment program off 1; vertex outputs "
+          "trimmed 0 draws, 0 vertices");
     CHECK(lines[1] == "gxm census program 0000000000000011: 2 draws (1 blended), 60 indices, discard bits 0");
     CHECK(lines[2] == "gxm census program 0000000000000022: 2 draws (0 blended), 60 indices, discard bits 1");
     lines.clear();
@@ -119,6 +120,28 @@ TEST_CASE("census: what keeps the test in blended draws, and a long frame's orde
     CHECK(*order == first);
     REQUIRE(order + 1 != lines.end());
     CHECK(*(order + 1) == "gxm census order, continued: b4 B2 b4 B2 b4 B2 b4 B2 b4 B2 b2");
+}
+
+TEST_CASE("census: the draws whose vertex program was trimmed, and their vertices") {
+    DrawCensus census;
+    CensusDraw whole;
+    whole.vertices = 100;
+    CensusDraw trimmed = whole;
+    trimmed.vertex_trimmed = true;
+    trimmed.vertices = 40;
+    census.add(whole);
+    census.add(trimmed);
+    census.add(trimmed);
+    std::vector<std::string> lines;
+    const auto keep = [](void* context, const char* line) {
+        static_cast<std::vector<std::string>*>(context)->push_back(line);
+    };
+    census.report(keep, &lines, 7);
+    CHECK(lines.at(0).find("; vertex outputs trimmed 2 draws, 80 vertices") != std::string::npos);
+    lines.clear();
+    census.add(whole);   // the next frame counts from nothing
+    census.report(keep, &lines, 8);
+    CHECK(lines.at(0).find("; vertex outputs trimmed 0 draws, 0 vertices") != std::string::npos);
 }
 
 TEST_CASE("census: the pairs of programs that shade the most vertices, the busiest first") {

@@ -178,10 +178,25 @@ inline bank_image::Program game_pixel_cut_notest() {
     return program;
 }
 
+// The game's programs. With `trimmed_vertex`, the pixel programs read the outputs word 0x605 and the bank holds the
+// vertex program written for it (tag 104).
+inline std::vector<bank_image::Program> game_programs(bool trimmed_vertex) {
+    std::vector<bank_image::Program> programs{game_vertex(), game_pixel(), game_pixel_noblur(), game_pixel_noscale()};
+    if (trimmed_vertex) {
+        for (size_t i = 1; i < programs.size(); ++i) programs[i].outputs = 0x605;
+        bank_image::Program trimmed = game_vertex();
+        trimmed.variant = 7;
+        trimmed.outputs = 0x605;
+        trimmed.tag = 104;
+        programs.push_back(trimmed);
+    }
+    return programs;
+}
+
 struct Rig {
     // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK).
-    explicit Rig(std::vector<bank_image::Program> reference_programs = {})
-        : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur(), game_pixel_noscale()})), storage(memory),
+    explicit Rig(std::vector<bank_image::Program> reference_programs = {}, bool trimmed_vertex = false)
+        : image(prepare(game_programs(trimmed_vertex))), storage(memory),
           ring_memory(16384),
           ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
           recorder(ring, slots.slots, staging, progress) {
@@ -190,7 +205,7 @@ struct Rig {
             reference_image = std::make_unique<bank_image::Image>(std::move(reference_programs));
             REQUIRE(reference_bank.open(reference_image->data(), reference_image->size()));
         }
-        cache = std::make_unique<ProgramCache>(bank, patcher, reference_image ? &reference_bank : nullptr);
+        cache = std::make_unique<ProgramCache>(bank, patcher, reference_image ? &reference_bank : nullptr, &log);
         SinkConfig config;
         config.context = fake_gxm::context();
         config.render_targets = &render_targets;

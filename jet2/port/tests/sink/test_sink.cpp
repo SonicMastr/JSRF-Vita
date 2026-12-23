@@ -386,6 +386,41 @@ TEST_CASE("the frame compare says how many draws of the second drawing had anoth
     CHECK(same.sink_lines.back() == "gxm: frame compare: 0 of 1 draws had another program in the reference bank");
 }
 
+TEST_CASE("a draw takes the vertex program written for what its pixel program reads") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    CHECK(fake_gxm::lines("vprog") == Lines{"vprog v104/32/u16"});
+}
+
+// The second drawing of a compared frame shows the whole programs against the trimmed ones, with any reference bank,
+// the main one itself included.
+TEST_CASE("the frame compare's second drawing takes the whole vertex programs") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    fake_gxm::clear_log();
+    rig.sink->use_reference_programs(true);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    CHECK(fake_gxm::lines("vprog") == Lines{"vprog v100/32/u16"});
+    rig.sink->use_reference_programs(false);
+    CHECK(rig.sink_lines.back() == "gxm: frame compare: 1 of 1 draws had another program in the reference bank");
+    CHECK(rig.log.wants() == 0);
+}
+
+TEST_CASE("the census counts the draws whose vertex program was trimmed, and their vertices") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+    rig.end_frame(main.colour, 640, 480);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    rig.end_frame(main.colour, 640, 480);
+    std::string census;
+    for (const std::string& line : rig.sink_lines)
+        if (line.rfind("gxm census of frame", 0) == 0) census = line;
+    CHECK(census.find("; vertex outputs trimmed 1 draws, 3 vertices") != std::string::npos);
+}
+
 TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {
     Rig rig;
     MainTargets main(rig);

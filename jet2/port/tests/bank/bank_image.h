@@ -19,6 +19,7 @@ struct Program {
     uint8_t samplers = 0, cubes = 0, flags = 0;
     std::vector<uint8_t> attributes;   // the n of each ATTRn the program kept; offsets and registers are derived
     uint8_t tag = 0;                   // a byte of its GXP, to tell programs apart
+    uint16_t outputs = jet2::gxm::kAllOutputs;   // format 2's outputs word; format 1 has the stride in its place
 };
 
 inline void put(std::vector<uint8_t>& out, uint64_t value, int bytes) {
@@ -55,14 +56,16 @@ inline std::vector<Program> fallbacks() {
     return programs;
 }
 
-// A bank file in memory, 16-byte aligned like the block the device reads it into.
+// A bank file in memory, 16-byte aligned like the block the device reads it into. Format 2 is what build_bank.py writes;
+// format 1 is the banks without outputs words, which the device still reads.
 class Image {
 public:
-    explicit Image(std::vector<Program> programs, bool with_fallbacks = true) {
+    explicit Image(std::vector<Program> programs, bool with_fallbacks = true, uint32_t format = 2) {
         if (with_fallbacks)
             for (const Program& fallback : fallbacks()) programs.push_back(fallback);
         std::sort(programs.begin(), programs.end(), [](const Program& a, const Program& b) {
-            return std::tie(a.hash, a.stage, a.variant, a.mask) < std::tie(b.hash, b.stage, b.variant, b.mask);
+            return std::tie(a.hash, a.stage, a.variant, a.mask, a.outputs) <
+                   std::tie(b.hash, b.stage, b.variant, b.mask, b.outputs);
         });
 
         const uint32_t count = static_cast<uint32_t>(programs.size());
@@ -85,7 +88,7 @@ public:
 
         std::vector<uint8_t> file;
         for (char c : {'J', 'E', 'T', '2', 'G', 'X', 'M', 'B'}) file.push_back(static_cast<uint8_t>(c));
-        put(file, 1, 4);
+        put(file, format, 4);
         put(file, size, 4);
         put(file, count, 4);
         put(file, 64, 4);
@@ -106,7 +109,7 @@ public:
             put(file, program.cubes, 1);
             put(file, program.attributes.size(), 1);
             put(file, program.flags, 1);
-            put(file, jet2::gxm::vertex_stride(program.mask), 2);
+            put(file, format == 1 ? jet2::gxm::vertex_stride(program.mask) : program.outputs, 2);
         }
         file.insert(file.end(), reflection.begin(), reflection.end());
         file.resize(programs_offset, 0);

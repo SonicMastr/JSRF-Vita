@@ -186,7 +186,7 @@ private:
     void finish_scene(const Notification* own_fragment);   // sceGxmEndScene, timed
     void report_times();
     // while a census frame is drawn
-    void count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indices, bool fragment_off);
+    void count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indices, bool fragment_off, bool vertex_trimmed);
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
