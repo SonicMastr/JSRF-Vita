@@ -17,6 +17,7 @@
 #include "read_check.h"
 #include "recording.h"
 #include "replay.h"
+#include "report.h"
 #include "sizes.h"
 #include "state_words.h"
 #include "waiting_names.h"
@@ -26,6 +27,8 @@ namespace jet2::calls {
 StackBounds game_stack = {0, 0};
 
 namespace {
+
+constexpr uint64_t kReportUs = 2000000;   // the counts' line, every two seconds (spec M30-D12)
 
 // The draw's action as last sent to the device layer (spec M30-D6).
 struct DrawAction {
@@ -45,6 +48,9 @@ DeviceThread s_device;
 ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 Counters s_counters;
+Counters s_reported;   // the counts at the last line
+uint32_t s_interval_frames = 0;
+uint64_t s_interval_start_us = 0;
 
 // the calls off the game thread, each name logged once
 std::atomic<const char*> s_called_before_start{nullptr};
@@ -97,9 +103,18 @@ void set_mode(const Options& options, Platform& platform) {
 }
 
 // Returns once the device thread has played every record. After it, until the next record, the game thread may call
-// the device layer itself (spec M30-D7).
-void wait_for_device() {
-    if (s_mode == Mode::Thread) s_device.wait_until_played();
+// the device layer itself (spec M30-D7). True when it had to wait, with the time added to waited_us.
+bool wait_for_device(uint64_t& waited_us) {
+    if (s_mode != Mode::Thread || s_device.played()) return false;
+    const uint64_t start_us = s_platform->now_us();
+    s_device.wait_until_played();
+    waited_us += s_platform->now_us() - start_us;
+    return true;
+}
+
+void refresh_counters() {
+    s_counters.ring_full_waits = s_device.full_waits();
+    s_counters.device_busy_us = s_device.busy_us();
 }
 
 // check mode: at a waiting point, before anything else, the ranges the draws read are looked at again.
@@ -130,6 +145,11 @@ void start(const Options& options, Platform* platform) {
     s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
     s_counters = Counters{};
+    s_counters.waits.assign(JET2_WAITING_COUNT, 0);
+    s_reported = s_counters;
+    s_device.reset_counts();
+    s_interval_frames = 0;
+    s_interval_start_us = platform->now_us();
     s_off_thread_logged.clear();
     game_stack = platform->current_stack();
     if (const char* name = s_called_before_start.exchange(nullptr)) log_off_game_thread(name);
@@ -145,7 +165,22 @@ void stop() {
 
 Mode mode() { return s_mode; }
 
-const Counters& counters() { return s_counters; }
+const Counters& counters() {
+    refresh_counters();
+    return s_counters;
+}
+
+void frame_end() {
+    if (!is_game_thread()) return;   // before start(), after stop(), or another thread
+    s_interval_frames++;
+    const uint64_t now_us = s_platform->now_us();
+    if (now_us - s_interval_start_us < kReportUs) return;
+    refresh_counters();
+    s_platform->log(report_line(s_mode, s_counters, s_reported, s_interval_frames, kJet2WaitingNames).c_str());
+    s_reported = s_counters;
+    s_interval_frames = 0;
+    s_interval_start_us = now_us;
+}
 
 void log_off_game_thread(const char* name) {
     if (!s_platform) {   // before start(), when there is no log yet: start() logs the first such name
@@ -169,7 +204,11 @@ void sync_point() {
 
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes) {
     if (s_mode != Mode::Thread) return false;   // the caller makes the call
-    if (s_device.write(type, record, record_bytes, tail, tail_bytes)) return true;
+    if (const uint32_t bytes = s_device.write(type, record, record_bytes, tail, tail_bytes)) {
+        s_counters.records++;
+        s_counters.record_bytes += bytes;
+        return true;
+    }
     // Too large for the ring (a large UP draw): the caller makes the call itself, once everything before it has been
     // played. A draw's sync point has already been made.
     s_device.wait_until_played();
@@ -218,14 +257,16 @@ void jet2_calls_before_announcement(void) {
     // M30-D8).
     if (!is_game_thread()) return;
     check_reads();
-    wait_for_device();
+    uint64_t not_counted = 0;   // the waiting entries' time is theirs alone
+    if (wait_for_device(not_counted)) s_counters.announcements_waited++;
 }
 
 void jet2_calls_enter_waiting(uint32_t index) {
     if (!on_game_thread(kJet2WaitingNames[index])) return;
+    s_counters.waits[index]++;
     check_reads();
     sync_point();
-    wait_for_device();
+    wait_for_device(s_counters.waiting_us);
 }
 
 }  // extern "C"

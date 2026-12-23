@@ -51,23 +51,29 @@ void DeviceThread::stop() {
     stop_.store(true, std::memory_order_seq_cst);
     ring_->wake_consumer();
     platform_->join_thread();
+    full_waits_at_stop_ = ring_->stats().full_waits;
     ring_.reset();
     memory_.reset();
     consumer_wake_.reset();
     producer_wake_.reset();
 }
 
-bool DeviceThread::write(RecordType type, const void* record, uint32_t record_bytes, const void* tail,
-                         uint64_t tail_bytes) {
+void DeviceThread::reset_counts() {
+    full_waits_at_stop_ = 0;
+    busy_us_.store(0, std::memory_order_relaxed);
+}
+
+uint32_t DeviceThread::write(RecordType type, const void* record, uint32_t record_bytes, const void* tail,
+                             uint64_t tail_bytes) {
     const uint64_t bytes = (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
-    if (bytes > ring_->max_record_bytes()) return false;
+    if (bytes > ring_->max_record_bytes()) return 0;
     uint8_t* at = static_cast<uint8_t*>(ring_->reserve(static_cast<uint32_t>(bytes)));
     memcpy(at, record, record_bytes);
     const RecordHeader header{static_cast<uint16_t>(type), static_cast<uint16_t>(bytes)};
     memcpy(at, &header, sizeof header);
     if (tail_bytes != 0) memcpy(at + record_bytes, tail, static_cast<size_t>(tail_bytes));
     ring_->commit();
-    return true;
+    return static_cast<uint32_t>(bytes);
 }
 
 bool DeviceThread::wait_until_played() {
@@ -82,15 +88,22 @@ void DeviceThread::entry(void* self) { static_cast<DeviceThread*>(self)->run(); 
 void DeviceThread::run() {
     // Jet2's vertex math must round the same here as on the game thread.
     platform_->set_float_control(float_control_);
+    uint64_t woke_us = platform_->now_us();
+    const auto count_busy_time = [&] {
+        busy_us_.fetch_add(static_cast<uint32_t>(platform_->now_us() - woke_us), std::memory_order_relaxed);
+    };
     for (;;) {
         const gxm::RecordHeader* record = nullptr;
         if (spin_for(*platform_, [&] { return (record = ring_->front()) != nullptr; })) {
             play(*record);
             ring_->pop();
         } else if (stop_.load(std::memory_order_seq_cst)) {
+            count_busy_time();
             return;   // stop() waited for the records first
         } else {
+            count_busy_time();
             ring_->sleep(&stop_);
+            woke_us = platform_->now_us();
         }
     }
 }

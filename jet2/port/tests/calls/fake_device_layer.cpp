@@ -244,3 +244,12 @@ void jet2_SetTransform_game(uint32_t state, const void* matrix) {
 }
 
 }  // extern "C"
+
+// Jet2's four typed entries, C++ linkage.
+void jet2dev_HostSetVSync(bool on) { note("HostSetVSync", {uint32_t(on)}); }
+int jet2dev_HostMaxSamples() {
+    note("HostMaxSamples", {});
+    return 4;
+}
+void jet2dev_HostHdrChanged() { note("HostHdrChanged", {}); }
+void jet2dev_HostHdrPeakChanged() { note("HostHdrPeakChanged", {}); }

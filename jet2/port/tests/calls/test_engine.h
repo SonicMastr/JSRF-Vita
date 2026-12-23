@@ -13,9 +13,11 @@
 
 namespace test {
 
-// The engine started for one test and stopped after it.
+// The engine started for one test and stopped after it. The clock is chosen before the start: the device thread reads it.
 struct Engine {
-    explicit Engine(jet2::calls::Mode mode = jet2::calls::Mode::Inline, uint32_t ring_bytes = 4096) {
+    explicit Engine(jet2::calls::Mode mode = jet2::calls::Mode::Inline, bool fake_clock = false) {
+        constexpr uint32_t ring_bytes = 4096;
+        platform.fake_clock = fake_clock;
         fake::reset();
         jet2::calls::start(jet2::calls::Options{mode, ring_bytes}, &platform);
     }

@@ -21,14 +21,20 @@ public:
     // Lets the thread play what is left, ends it and frees the ring. Nothing when it is not running.
     void stop();
 
-    // Game thread. Writes a record: its fixed part, then the tail. False, and nothing written, when the record would
-    // be larger than the ring takes.
-    bool write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
+    // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
+    // would be larger than the ring takes.
+    uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
     // Game thread. Returns once every record written has been played; after that the device thread sleeps or looks
     // at the empty ring until the next one. True when it had to wait.
     bool wait_until_played();
-    // Game thread, while running.
-    const gxm::RingStats& ring_stats() const { return ring_->stats(); }
+    // Game thread, while running: whether everything written has been played.
+    bool played() const { return ring_->drained(); }
+
+    // The game thread's full-ring waits and the device thread's busy microseconds (which wrap) since start() or
+    // reset_counts(); they stay after stop().
+    uint64_t full_waits() const { return ring_ ? ring_->stats().full_waits : full_waits_at_stop_; }
+    uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
+    void reset_counts();
 
 private:
     static void entry(void* self);
@@ -43,6 +49,9 @@ private:
     std::unique_ptr<gxm::Ring> ring_;   // null when not running
     std::atomic<bool> stop_{false};
     uint32_t float_control_ = 0;
+    uint64_t full_waits_at_stop_ = 0;
+    // written by the device thread, on a cache line of its own
+    alignas(64) std::atomic<uint32_t> busy_us_{0};
 };
 
 }  // namespace jet2::calls

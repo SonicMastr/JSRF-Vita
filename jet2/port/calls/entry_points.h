@@ -1,5 +1,6 @@
-// The names the game calls that our code defines (entry_points.cpp): the recorded entries and D3DDevice_GetTransform,
-// with Jet2's prototypes in plain types. The waiting entries are the build's trampolines.
+// The names the game calls that our code defines (entry_points.cpp and entry_points_cxx.cpp): the recorded entries,
+// D3DDevice_GetTransform and the four typed waiting entries, with Jet2's prototypes in plain types. The other waiting
+// entries are the build's trampolines.
 #pragma once
 
 #include <stdint.h>
@@ -30,3 +31,9 @@ void HostBackdrop(int on);
 void HostEndScene(void);
 
 }  // extern "C"
+
+// The four waiting entries of C++ linkage (entry_points_cxx.cpp), with Jet2's prototypes.
+void HostSetVSync(bool on);
+int HostMaxSamples();
+void HostHdrChanged();
+void HostHdrPeakChanged();

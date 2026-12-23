@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include <vector>
+
 namespace jet2::calls {
 
 enum class Mode { Inline, Thread, Check };
@@ -22,11 +24,22 @@ void start(const Options& options, Platform* platform);
 void stop();
 Mode mode();
 
-// What went through the engine since start(). The game thread's.
+// What went through the engine since start() (spec M30-D12). The game thread counts; counters() adds the ring's full
+// waits and the device thread's busy time.
 struct Counters {
+    uint64_t records = 0, record_bytes = 0;   // written into the ring
     uint64_t state_words = 0, state_word_runs = 0, contexts = 0;
-    uint64_t check_differences = 0;   // check mode: ranges a draw read that changed before the next waiting point
+    std::vector<uint64_t> waits;              // calls of each waiting entry, by its index
+    uint64_t waiting_us = 0;                  // waited in them for the device thread
+    uint64_t announcements_waited = 0;        // announcements that had to wait
+    uint64_t ring_full_waits = 0;
+    uint32_t device_busy_us = 0;              // from the device thread's wake to its sleep; wraps
+    uint64_t check_differences = 0;           // check mode: ranges a draw read that changed before the next waiting point
 };
 const Counters& counters();
+
+// Once a frame on the game thread: every two seconds, one line of the counts of the frames since the last line,
+// through the platform's log.
+void frame_end();
 
 }  // namespace jet2::calls

@@ -45,3 +45,9 @@ int jet2dev_HostCurrentDrawAction(void** vtable);                  // replay.cpp
 void* jet2dev_HostDrawActionObject(void);
 
 }  // extern "C"
+
+// Jet2's four entries of C++ linkage, which entry_points_cxx.cpp makes after waiting.
+void jet2dev_HostSetVSync(bool on);
+int jet2dev_HostMaxSamples();
+void jet2dev_HostHdrChanged();
+void jet2dev_HostHdrPeakChanged();

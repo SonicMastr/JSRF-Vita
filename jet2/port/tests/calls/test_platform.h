@@ -17,6 +17,14 @@ public:
     uint32_t game_float_control = 0;                 // what float_control() answers
     std::atomic<uint32_t> device_float_control{0};   // what set_float_control() was last given
     std::atomic<int> float_control_sets{0};
+    // With a fake clock, now_us() is fake_time_us, which every reading moves on by one (a look that times out must see
+    // time pass). The engine's readings are otherwise a PC's.
+    bool fake_clock = false;
+    std::atomic<uint64_t> fake_time_us{0};
+
+    uint64_t now_us() override {
+        return fake_clock ? fake_time_us.fetch_add(1) + 1 : jet2::calls::StdPlatform::now_us();
+    }
 
     bool fourth_core() override { return has_fourth_core; }
     uint32_t float_control() override { return game_float_control; }
