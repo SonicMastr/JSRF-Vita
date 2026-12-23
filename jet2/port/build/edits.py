@@ -180,6 +180,7 @@ HOST_EDITS = [
      '#ifdef __vita__\n'
      '\t// the thread starts in Trampoline: it is given the place of the routine it wraps\n'
      '\tjet2::set_next_thread_role(jet2::role_of_routine(reinterpret_cast<const void *>(routine)));\n'
+     '\tjet2::set_next_thread_name(jet2::name_of_routine(reinterpret_cast<const void *>(routine)));\n'
      '#endif\n'
      '\tStart start = { routine, parameter, CreateEventA(nullptr, TRUE, FALSE, nullptr) };\n', 1, 'thread placement'),
     ('sound.cpp', '#include "host.h"\n',
@@ -191,26 +192,31 @@ HOST_EDITS = [
     ('device.cpp', '\t_beginthreadex(nullptr, 0, VBlankThread, nullptr, 0, nullptr);\n',
      '#ifdef __vita__\n'
      '\tjet2::set_next_thread_role(jet2::Role::VBlank);\n'
+     '\tjet2::set_next_thread_name("vblank (VBlankThread)");\n'
      '#endif\n'
      '\t_beginthreadex(nullptr, 0, VBlankThread, nullptr, 0, nullptr);\n', 1, 'the VBlank thread runs on the fourth core'),
     ('device.cpp', '\t_beginthreadex(nullptr, 0, Watchdog, nullptr, 0, nullptr);\n',
      '#ifdef __vita__\n'
      '\tjet2::set_next_thread_role(jet2::Role::Watchdog);\n'
+     '\tjet2::set_next_thread_name("watchdog (Watchdog)");\n'
      '#endif\n'
      '\t_beginthreadex(nullptr, 0, Watchdog, nullptr, 0, nullptr);\n', 1, "the watchdog runs where the platform's table puts it"),
     ('device.cpp', '\t\t\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, CompileThread, nullptr, 0, nullptr);\n',
      '#ifdef __vita__\n'
      '\t\t\tjet2::set_next_thread_role(jet2::Role::Worker);\n'
+     '\t\t\tjet2::set_next_thread_name("shader compiler (CompileThread)");\n'
      '#endif\n'
      '\t\t\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, CompileThread, nullptr, 0, nullptr);\n', 1, "off the game thread's core"),
     ('sound.cpp', '\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, MixerThread, nullptr, 0, nullptr);\n',
      '#ifdef __vita__\n'
      '\tjet2::set_next_thread_role(jet2::Role::Mixer);\n'
+     '\tjet2::set_next_thread_name("sound mixer (MixerThread)");\n'
      '#endif\n'
      '\tHANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, MixerThread, nullptr, 0, nullptr);\n', 1, 'the mixer runs on the fourth core'),
     ('sound.cpp', '\t\tCloseHandle((HANDLE)_beginthreadex(nullptr, 0, DeviceThread, nullptr, 0, nullptr));\n',
      '#ifdef __vita__\n'
      '\t\tjet2::set_next_thread_role(jet2::Role::Worker);\n'
+     '\t\tjet2::set_next_thread_name("sound device (DeviceThread)");\n'
      '#endif\n'
      '\t\tCloseHandle((HANDLE)_beginthreadex(nullptr, 0, DeviceThread, nullptr, 0, nullptr));\n', 1, "off the game thread's core"),
     # SDL's message box on the Vita takes over the display through libgxm (SDL_vitamessagebox.c), which the renderer owns;
@@ -221,12 +227,28 @@ HOST_EDITS = [
      '#else\n'
      '\tif (!HostBackground()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Jet2", text, g_window);\n'
      '#endif\n', 1, 'no SDL message box over libgxm'),
+    ('device.cpp', 'static void Present() {\n',
+     'static void Present() {\n'
+     '#ifdef __vita__\n'
+     '\tjet2_phase_present_begin();\n'
+     '#endif\n', 1, 'frame phases'),
     # the GXM renderer's line of counters; it limits itself to one a second and does nothing for the null renderer
     ('device.cpp', '\tg_gpu->Present();\n',
      '\tg_gpu->Present();\n'
      '#ifdef __vita__\n'
+     '\tjet2_phase_present_end();\n'
      '\tjet2_gxm_log_stats();\n'
      '#endif\n', 1, "the renderer's counters"),
+    ('log.cpp', '\t\tHANDLE thread = CreateThread(nullptr, 0, ReportThread, info, 0, nullptr);\n',
+     '#ifdef __vita__\n'
+     '\t\tjet2::set_next_thread_name("crash report (log.cpp ReportThread)");\n'
+     '#endif\n'
+     '\t\tHANDLE thread = CreateThread(nullptr, 0, ReportThread, info, 0, nullptr);\n', 1, 'a name in the log'),
+    ('log.cpp', '#include "host.h"\n',
+     '#include "host.h"\n'
+     '#ifdef __vita__\n'
+     '#include <jet2_platform.h>\n'
+     '#endif\n', 1, 'thread names'),
     # --- the renderer is chosen at run time (host/renderer.cpp) ---
     # --- the renderer ---
     ('device.cpp', '#include "gpu.h"\n',
@@ -234,6 +256,8 @@ HOST_EDITS = [
      '#include <unistd.h>\n'
      '#include <jet2_platform.h>\n'
      'extern "C" void jet2_gxm_log_stats(void);   // gxm/gpu_gxm.cpp\n'
+     'void jet2_phase_present_begin(void);         // jet2/port/device/hooks.cpp\n'
+     'void jet2_phase_present_end(void);\n'
      'gpu::Device * jet2_create_renderer(SDL_Window *, UINT, UINT);      // jet2/port/host/renderer.cpp\n'
      'extern "C" void jet2_wait_vblank(void);                           // jet2/port/gxm/display.h\n',
      1, "the port's renderer factory and vertical-blank wait"),

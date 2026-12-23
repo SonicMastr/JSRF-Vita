@@ -147,6 +147,15 @@ void thread_set_cpu_mask(uint32_t id, uint32_t mask) {
 
 int thread_cpu_mask(uint32_t id) { return sceKernelGetThreadCpuAffinityMask((SceUID)id); }
 
+bool thread_stack(uint32_t id, uintptr_t* base, size_t* bytes) {
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    if (sceKernelGetThreadInfo((SceUID)id, &info) < 0) return false;
+    *base = (uintptr_t)info.stack;
+    *bytes = info.stackSize;
+    return true;
+}
+
 bool cpu_usable(unsigned cpu) {
     if (cpu > 3) return false;
     // A dormant thread bound to the core: creation is refused for a core the process may not use

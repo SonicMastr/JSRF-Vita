@@ -21,21 +21,21 @@ namespace jet2 {
 namespace {
 
 template <class F>
-void add(F* routine, Role role) {
-    if (routine) register_thread_routine(reinterpret_cast<const void*>(routine), role);
+void add(F* routine, Role role, const char* name) {
+    if (routine) register_thread_routine(reinterpret_cast<const void*>(routine), role, name);
 }
 
 }  // namespace
 
 void register_game_threads() {
-    add(&adxm_safe_proc, Role::AdxSafe);
-    add(&AdxmVsyncProc, Role::AdxVsync0);
-    add(&AdxmVsyncProc2_MAYBE, Role::AdxVsync1);
-    add(&adxm_mwidle_proc, Role::AdxIdle);
-    add(&EventThreadProc, Role::Worker);
-    add(&AlertableEventThreadProc, Role::FileStream);
-    add(&ScanThread, Role::Graffiti);
-    add(&PictureThread, Role::Graffiti);
+    add(&adxm_safe_proc, Role::AdxSafe, "CRI ADX server (adxm_safe_proc)");
+    add(&AdxmVsyncProc, Role::AdxVsync0, "CRI ADX vsync 0 (AdxmVsyncProc)");
+    add(&AdxmVsyncProc2_MAYBE, Role::AdxVsync1, "CRI ADX vsync 1 (AdxmVsyncProc2)");
+    add(&adxm_mwidle_proc, Role::AdxIdle, "CRI ADX idle (adxm_mwidle_proc)");
+    add(&EventThreadProc, Role::Worker, "MUSASHI event thread (EventThreadProc)");
+    add(&AlertableEventThreadProc, Role::FileStream, "MUSASHI file loader (AlertableEventThreadProc)");
+    add(&ScanThread, Role::Graffiti, "graffiti tag scan (ScanThread)");
+    add(&PictureThread, Role::Graffiti, "graffiti pictures (PictureThread)");
 }
 
 }  // namespace jet2

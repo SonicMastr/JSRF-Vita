@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <vector>
 
@@ -25,6 +26,12 @@ std::map<const void*, Role>& routines() {  // under sync_lock
     return *map;
 }
 
+std::map<const void*, const char*>& routine_names() {  // under sync_lock
+    static auto* map = new std::map<const void*, const char*>;
+    return *map;
+}
+
+thread_local const char* t_next_name = nullptr;
 thread_local Role t_next_role = Role::Unknown;
 thread_local bool t_has_next_role = false;
 
@@ -61,6 +68,13 @@ void thread_main(void* argument) {
     finish(*start.thread, start.routine(start.parameter));
 }
 
+void log_stack(uint32_t os_id) {
+    uintptr_t base = 0;
+    size_t bytes = 0;
+    if (os::thread_stack(os_id, &base, &bytes))
+        log_line("thread %u stack at %p, %u bytes", (unsigned)os_id, (const void*)base, (unsigned)bytes);
+}
+
 Role role_for(const void* routine) {
     if (t_has_next_role) {
         t_has_next_role = false;
@@ -75,12 +89,15 @@ HANDLE create(Role role, SIZE_T stack, LPTHREAD_START_ROUTINE routine, void* par
     const Placement placement = placement_for(role, cpu3_usable());
     ThreadObject* thread = new ThreadObject;
     thread->role = role;
-    thread->name = placement.name;
+    const char* name = t_next_name ? t_next_name : name_of_routine(reinterpret_cast<const void*>(routine));
+    t_next_name = nullptr;
+    if (!name) name = role == Role::Unknown ? "unnamed" : placement.name;
+    thread->name = name;
     thread->os_priority = vita_priority(placement, THREAD_PRIORITY_NORMAL);
     thread->suspend_count = (flags & CREATE_SUSPENDED) ? 2 : 1;  // one of them is the creator's hold
     retain(thread);                                              // the running thread's reference
 
-    const os::ThreadSpec spec{placement.name, thread->os_priority, placement.cpu_mask,
+    const os::ThreadSpec spec{name, thread->os_priority, placement.cpu_mask,
                               std::max<size_t>(stack, placement.stack_bytes)};
     Start* start = new Start{thread, routine, parameter};
     uint32_t os_id = 0;
@@ -98,9 +115,10 @@ HANDLE create(Role role, SIZE_T stack, LPTHREAD_START_ROUTINE routine, void* par
         if (--thread->suspend_count == 0) os::signal_post(thread->park);
     }
     log_line("thread %u: %s, routine %p, cpu mask 0x%x (the system says 0x%x), priority %d, stack %u%s",
-             (unsigned)os_id, placement.name, (const void*)routine, placement.cpu_mask,
+             (unsigned)os_id, name, (const void*)routine, placement.cpu_mask,
              (unsigned)os::thread_cpu_mask(os_id), spec.priority,
              (unsigned)std::max<size_t>(stack, placement.stack_bytes), (flags & CREATE_SUSPENDED) ? ", suspended" : "");
+    log_stack(os_id);
     if (id) *id = os_id;
     return open_handle(thread);
 }
@@ -117,12 +135,14 @@ void apply_priority(ThreadObject& thread) {
 void place(ThreadObject& thread, Role role) {
     const Placement placement = placement_for(role, cpu3_usable());
     thread.role = role;
-    thread.name = placement.name;
+    const bool unnamed = !strcmp(thread.name, "unnamed") || !strcmp(thread.name, "adopted");
+    if (unnamed) thread.name = placement.name;
     thread.os_priority = vita_priority(placement, thread.win_priority);
     os::thread_set_cpu_mask(thread.os_id, placement.cpu_mask);
     os::thread_set_priority(thread.os_id, thread.os_priority);
-    log_line("thread %u is now %s, cpu mask 0x%x (the system says 0x%x), priority %d", (unsigned)thread.os_id,
-             placement.name, placement.cpu_mask, (unsigned)os::thread_cpu_mask(thread.os_id), thread.os_priority);
+    log_line("thread %u (%s) has the place of %s, cpu mask 0x%x (the system says 0x%x), priority %d",
+             (unsigned)thread.os_id, thread.name, placement.name, placement.cpu_mask, (unsigned)os::thread_cpu_mask(thread.os_id), thread.os_priority);
+    log_stack(thread.os_id);
 }
 
 }  // namespace
@@ -136,9 +156,25 @@ void for_each_thread(void (*visit)(const ThreadObject&, void*), void* context) {
     for (const ThreadObject* thread : live_threads()) visit(*thread, context);
 }
 
-void register_thread_routine(const void* routine, Role role) {
+void register_thread_routine(const void* routine, Role role, const char* name) {
     SyncGuard guard;
     routines()[routine] = role;
+    if (name) routine_names()[routine] = name;
+}
+
+const char* name_of_routine(const void* routine) {
+    SyncGuard guard;
+    const auto found = routine_names().find(routine);
+    return found == routine_names().end() ? nullptr : found->second;
+}
+
+void set_next_thread_name(const char* name) { t_next_name = name; }
+
+const char* name_of(HANDLE handle) {
+    Ref<ThreadObject> thread = handle_as<ThreadObject>(handle, Kind::Thread);
+    if (!thread) return "";
+    SyncGuard guard;
+    return thread->name;
 }
 
 void set_next_thread_role(Role role) {

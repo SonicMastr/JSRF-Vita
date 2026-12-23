@@ -1,3 +1,4 @@
+#include "errors.h"
 #include "targets_vita.h"
 
 #include <algorithm>
@@ -99,7 +100,7 @@ SceGxmRenderTarget* RenderTargetCache::get(uint32_t width, uint32_t height, uint
     SceGxmRenderTarget* target = nullptr;
     status = sceGxmCreateRenderTarget(&params, &target);
     if (status < 0) {
-        (void)sceKernelFreeMemBlock(uid);
+        jet2::gxm::note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(uid));
         err = name + ": " + code_text("sceGxmCreateRenderTarget", status);
         return nullptr;
     }
@@ -109,8 +110,8 @@ SceGxmRenderTarget* RenderTargetCache::get(uint32_t width, uint32_t height, uint
 
 void RenderTargetCache::destroy_all() {
     for (const Size& size : sizes_) {
-        (void)sceGxmDestroyRenderTarget(size.target);
-        (void)sceKernelFreeMemBlock(size.driver_memory);
+        jet2::gxm::note_result("sceGxmDestroyRenderTarget", sceGxmDestroyRenderTarget(size.target));
+        jet2::gxm::note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(size.driver_memory));
     }
     sizes_.clear();
 }

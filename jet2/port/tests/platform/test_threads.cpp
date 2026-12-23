@@ -1,4 +1,5 @@
 // CreateThread and what the game does with threads: exit codes, joins, suspension, priorities and placement.
+#include <string>
 #include <jet2_platform.h>
 
 #include <process.h>
@@ -286,6 +287,29 @@ TEST_CASE("the next thread's role can be named by its creator, once") {
     CHECK(jet2::role_of(second) == Role::Unknown);
     join(first);
     join(second);
+    CloseHandle(never);
+}
+
+TEST_CASE("every thread has a name: its creator's, its routine's, or its role's") {
+    jet2::register_game_threads();
+    HANDLE never = CreateEventA(nullptr, TRUE, TRUE, nullptr);
+    HANDLE idle = CreateThread(nullptr, 0, (LPTHREAD_START_ROUTINE)adxm_mwidle_proc, nullptr, CREATE_SUSPENDED, nullptr);
+    jet2::set_next_thread_name("save writer");
+    HANDLE named = CreateThread(nullptr, 0, wait_on, never, 0, nullptr);
+    jet2::set_next_thread_role(Role::VBlank);
+    HANDLE vblank = CreateThread(nullptr, 0, wait_on, never, 0, nullptr);
+    HANDLE plain = CreateThread(nullptr, 0, wait_on, never, 0, nullptr);
+    CHECK(std::string(jet2::name_of(idle)) == "CRI ADX idle (adxm_mwidle_proc)");
+    CHECK(std::string(jet2::name_of(named)) == "save writer");
+    CHECK(std::string(jet2::name_of(vblank)) == "vblank");
+    CHECK(std::string(jet2::name_of(plain)) == "unnamed");
+    CHECK(std::string(jet2::name_of_routine(reinterpret_cast<const void*>(&adxm_mwidle_proc))) ==
+          "CRI ADX idle (adxm_mwidle_proc)");
+    ResumeThread(idle);
+    join(idle);
+    join(named);
+    join(vblank);
+    join(plain);
     CloseHandle(never);
 }
 

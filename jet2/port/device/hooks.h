@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "phases.h"
 #include "fast_hash.h"
 #include "tracker.h"
 
@@ -63,12 +64,16 @@ using PrepareScope = TimeScope<&Counters::prepare_us>;   // includes the texture
 using FetchScope = TimeScope<&Counters::fetch_us>;
 using HashScope = TimeScope<&Counters::hash_us>;
 
+extern bool frame_phases;   // env JET2_FRAME_PHASES=1
+extern Phases phases;
+
 // One D3D draw call of the game: counted, timed, and its caller kept for the log.
 extern const void * draw_caller;
 
 class DrawScope {
 public:
     explicit DrawScope(const void * caller) {
+        if (frame_phases && phases.waiting_for_draw()) phases.first_draw(now_us());
         draw_caller = caller;
         tracker.counters.draws++;
     }

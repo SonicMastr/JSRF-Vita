@@ -51,6 +51,8 @@ void thread_set_priority(uint32_t id, int priority);
 void thread_set_cpu_mask(uint32_t id, uint32_t mask);
 // The cores the system says the thread may run on; negative when it does not say.
 int thread_cpu_mask(uint32_t id);
+// The thread's stack; false when the system does not say.
+bool thread_stack(uint32_t id, uintptr_t* base, size_t* bytes);
 // Can a thread be bound to this core? (Core 3 needs CapUnlocker.)
 bool cpu_usable(unsigned cpu);
 

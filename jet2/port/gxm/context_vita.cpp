@@ -1,3 +1,4 @@
+#include "errors.h"
 #include "context_vita.h"
 
 #include <psp2/display.h>
@@ -176,28 +177,28 @@ void VitaContext::display(DisplayBuffer (&out)[kDisplayBuffers]) {
 void VitaContext::destroy() {
     if (!initialized_) return;
     if (context_ != nullptr) sceGxmFinish(context_);
-    (void)sceGxmDisplayQueueFinish();
+    note_result("sceGxmDisplayQueueFinish", sceGxmDisplayQueueFinish());
     // Scan-out stops before the buffers it reads are freed.
-    (void)sceDisplaySetFrameBuf(nullptr, SCE_DISPLAY_SETBUF_NEXTFRAME);
-    (void)sceDisplayWaitSetFrameBuf();
+    note_result("sceDisplaySetFrameBuf", sceDisplaySetFrameBuf(nullptr, SCE_DISPLAY_SETBUF_NEXTFRAME));
+    note_result("sceDisplayWaitSetFrameBuf", sceDisplayWaitSetFrameBuf());
     for (SceGxmSyncObject*& sync : syncs_) {
-        if (sync != nullptr) (void)sceGxmSyncObjectDestroy(sync);
+        if (sync != nullptr) note_result("sceGxmSyncObjectDestroy", sceGxmSyncObjectDestroy(sync));
         sync = nullptr;
     }
-    if (patcher_ != nullptr) (void)sceGxmShaderPatcherDestroy(patcher_);
+    if (patcher_ != nullptr) note_result("sceGxmShaderPatcherDestroy", sceGxmShaderPatcherDestroy(patcher_));
     patcher_ = nullptr;
     render_targets_.destroy_all();
-    if (context_ != nullptr) (void)sceGxmDestroyContext(context_);
+    if (context_ != nullptr) note_result("sceGxmDestroyContext", sceGxmDestroyContext(context_));
     context_ = nullptr;
     std::free(context_host_);
     context_host_ = nullptr;
 
     for (Usse* usse : {&fragment_usse_ring_, &patcher_vertex_, &patcher_fragment_}) {
         if (usse->base != nullptr) {
-            if (usse == &patcher_vertex_) (void)sceGxmUnmapVertexUsseMemory(usse->base);
-            else (void)sceGxmUnmapFragmentUsseMemory(usse->base);
+            if (usse == &patcher_vertex_) note_result("sceGxmUnmapVertexUsseMemory", sceGxmUnmapVertexUsseMemory(usse->base));
+            else note_result("sceGxmUnmapFragmentUsseMemory", sceGxmUnmapFragmentUsseMemory(usse->base));
         }
-        if (usse->uid >= 0) (void)sceKernelFreeMemBlock(usse->uid);
+        if (usse->uid >= 0) note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(usse->uid));
         *usse = Usse{};
     }
     for (jet2gxm::MemoryBlock* block : blocks_) {
@@ -205,7 +206,7 @@ void VitaContext::destroy() {
         delete block;
     }
     blocks_.clear();
-    (void)sceGxmTerminate();
+    note_result("sceGxmTerminate", sceGxmTerminate());
     initialized_ = false;
 }
 

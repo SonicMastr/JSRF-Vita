@@ -2,6 +2,7 @@
 
 #include <psp2/display.h>
 
+#include "errors.h"
 #include "gxm_calls.h"
 #include "present.h"
 
@@ -16,11 +17,12 @@ void flip_display(const void* data) {
     frame.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
     frame.width = kDisplayWidth;
     frame.height = kDisplayHeight;
-    // With vsync the flip is at the next vertical blank and the old buffer stays in use until then, so wait for it:
-    // that paces the queue to 60 Hz. Without it, the flip is at once (Graphics guide 7.2).
-    (void)sceDisplaySetFrameBuf(&frame,
-                                entry.vsync ? SCE_DISPLAY_SETBUF_NEXTFRAME : SCE_DISPLAY_SETBUF_IMMEDIATE);
-    if (entry.vsync) (void)sceDisplayWaitSetFrameBuf();
+    // At the next vertical blank, whatever Jet2's vsync option says, and the callback blocks until the flip is done so
+    // that the old buffer is free when it returns (Graphics guide 7.2). The immediate timing is refused when the set
+    // changes geometry or format, as the first one after start-up does (SCE_DISPLAY_ERROR_INVALID_UPDATETIMING,
+    // Internals Guide; on the devkit every flip failed with it).
+    note_result("sceDisplaySetFrameBuf", sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME));
+    note_result("sceDisplayWaitSetFrameBuf", sceDisplayWaitSetFrameBuf());
 }
 
 }  // namespace jet2::gxm

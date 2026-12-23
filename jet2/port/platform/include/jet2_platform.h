@@ -85,14 +85,19 @@ int vita_priority(const Placement& placement, int windows_priority);
 // Probed once: may a thread use core 3?
 bool cpu3_usable();
 
-// Threads are recognised by their start routine; this adds one.
-void register_thread_routine(const void* routine, Role role);
+// Threads are recognised by their start routine; this adds one. `name` (static text; null: the role's) is what the log
+// calls its threads.
+void register_thread_routine(const void* routine, Role role, const char* name = nullptr);
+// The name the routine was registered with; null for none.
+const char* name_of_routine(const void* routine);
 // The role a routine is registered for (Role::Unknown: none), for a caller that starts it through a routine of its own.
 Role role_of_routine(const void* routine);
 // Registers the game's and Jet2's thread routines, found through weak references (src/game_threads.cpp).
 void register_game_threads();
 // The role of the next thread the calling thread creates (for routines that cannot be named).
 void set_next_thread_role(Role role);
+// Its name (static text).
+void set_next_thread_name(const char* name);
 // For a run that stops presenting: the calling code's stack is the main thread's (near_top: the address of a local of
 // main, bytes its size), and trace_report writes the last calls that thread made into the layer.
 void trace_main_stack(const void* near_top, size_t bytes);
@@ -103,5 +108,7 @@ void trace_call(const char* name, const void* caller);
 void place_current_thread(Role role);
 // The role of a thread by its handle (Role::Unknown for a handle that names none).
 Role role_of(HANDLE thread);
+// What the log calls the thread; "" for a handle that names none.
+const char* name_of(HANDLE thread);
 
 }  // namespace jet2
