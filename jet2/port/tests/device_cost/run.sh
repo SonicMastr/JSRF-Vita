@@ -15,11 +15,12 @@ JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
 out=/tmp/jet2-device-cost-tests
 mkdir -p "$out"
 
-# The portable sources; hooks.cpp is the glue to Jet2 and the Vita and is compiled only by the port build.
+# The portable sources; hooks.cpp (the glue to Jet2 and the Vita) and verify_thread.cpp (the worker's thread on the
+# platform layer) are compiled only by the port build.
 pure=()
 for source in "$device"/*.cpp; do
     case "$source" in
-        */hooks.cpp) ;;
+        */hooks.cpp | */verify_thread.cpp) ;;
         *) pure+=("$source") ;;
     esac
 done

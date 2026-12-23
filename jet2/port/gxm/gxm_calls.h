@@ -61,6 +61,7 @@ struct Notification {
 struct DisplayEntry {
     void* pixels;
     uint32_t vsync;
+    uint64_t queued_us;   // when it entered the queue (now_us), for the flip line
 };
 
 // ---- libgxm's values (checked against psp2/gxm.h by state_vita.cpp) ------------------------------------------------

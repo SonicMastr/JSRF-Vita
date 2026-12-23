@@ -10,6 +10,7 @@ namespace jet2::gxm {
 
 void flip_display(const void* data) {
     const DisplayEntry& entry = *static_cast<const DisplayEntry*>(data);
+    const uint64_t started_us = calls::now_us();
     SceDisplayFrameBuf frame{};
     frame.size = sizeof frame;
     frame.base = entry.pixels;
@@ -23,6 +24,11 @@ void flip_display(const void* data) {
     // Internals Guide; on the devkit every flip failed with it).
     note_result("sceDisplaySetFrameBuf", sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME));
     note_result("sceDisplayWaitSetFrameBuf", sceDisplayWaitSetFrameBuf());
+    const uint64_t done_us = calls::now_us();
+    FlipTimes& times = flip_times();
+    times.flips.fetch_add(1);
+    times.callback_us.fetch_add(static_cast<uint32_t>(done_us - started_us));
+    times.queued_us.fetch_add(static_cast<uint32_t>(done_us - entry.queued_us));
 }
 
 }  // namespace jet2::gxm

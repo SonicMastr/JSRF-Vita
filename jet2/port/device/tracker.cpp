@@ -33,6 +33,34 @@ void Tracker::forget_demotions_of_an_earlier_mission() {
     demoted_textures_.clear();
 }
 
+void Tracker::next_frame() {
+    schedule.next_frame();
+    if (!verifier) return;
+    Report report;
+    while (verifier->next_report(report)) {
+        if (generations.of(report.base) != report.generation) continue;   // written with notice since
+        suspects_.add(report.key);
+        counters.suspects++;
+    }
+    const VerifierCounts counts = verifier->take_counts();
+    counters.verified_off_thread += counts.bytes;
+    counters.released += counts.released;
+}
+
+void Tracker::queue(Resource kind, const Verify & verify, uintptr_t base, const Range & first, const Range & second) {
+    Job job;
+    job.kind = kind;
+    job.key = &verify;
+    job.base = base;
+    job.generation = generations.of(base);
+    job.ranges[0] = first;
+    job.ranges[1] = second;
+    if (verifier->submit(job))
+        queued_ = true;
+    else
+        counters.queue_full++;   // its turn comes again
+}
+
 int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, uint64_t sample,
                            uint64_t & sample_seen, bool has_texture) {
     forget_demotions_of_an_earlier_mission();
@@ -41,17 +69,29 @@ int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify
     if (!has_texture || now != seen || demoted_textures_.contains(data)) {
         why = TEXTURE_WRITTEN;
         schedule.start(verify);
-    } else if (sample != sample_seen || schedule.due(verify)) {   // written without notice, or its turn
+    } else if (suspects_.take(&verify) || sample != sample_seen) {   // written without notice
         why = TEXTURE_VERIFY;
         counters.verify_bytes += bytes;
+    } else if (schedule.due(verify)) {
+        why = TEXTURE_TURN;
     }
     seen = now;
     sample_seen = sample;
-    if (why != TEXTURE_UNCHANGED) counters.texture_bytes += bytes;
+    if (why == TEXTURE_WRITTEN || why == TEXTURE_VERIFY) counters.texture_bytes += bytes;
     return why;
 }
 
-bool Tracker::texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture) {
+bool Tracker::texture_needs_hash(int why, const void * data, size_t bytes, Verify & verify, uint64_t & fast,
+                                 bool has_texture) {
+    if (why == TEXTURE_TURN) {
+        if (verifier && fast && has_texture) {
+            queue(Resource::Texture, verify, reinterpret_cast<uintptr_t>(data), { data, bytes, fast }, {});
+            return false;
+        }
+        counters.texture_bytes += bytes;   // hashed here after all
+        counters.verify_bytes += bytes;
+        why = TEXTURE_VERIFY;
+    }
     if (why == TEXTURE_VERIFY && has_texture) {
         const uint64_t now = hash_bytes(data, bytes);
         const bool moved = now != fast;
@@ -64,7 +104,7 @@ bool Tracker::texture_needs_hash(int why, const void * data, size_t bytes, uint6
 
 void Tracker::texture_hashed(int why, uintptr_t data, bool differs, unsigned width, unsigned height,
                              unsigned format) {
-    if (why != TEXTURE_VERIFY || !differs) return;
+    if ((why != TEXTURE_VERIFY && why != TEXTURE_TURN) || !differs) return;
     counters.unnoticed_textures++;
     demoted_textures_.insert(data);
     log("device: unnoticed change: texture data=%08lx %ux%u format %02x; hashed at every use from now",
@@ -76,8 +116,14 @@ bool Tracker::geometry_demoted(uintptr_t vertex_base) {
     return demoted_geometry_.contains(vertex_base);
 }
 
-bool Tracker::geometry_due(Verify & verify) {
-    verifying_ = schedule.due(verify);
+bool Tracker::geometry_due(Verify & verify, const Range & vertices, const Range & indices, uintptr_t vertex_base) {
+    verifying_ = suspects_.take(&verify);
+    if (!verifying_ && schedule.due(verify)) {
+        if (verifier)
+            queue(Resource::Geometry, verify, vertex_base, vertices, indices);
+        else
+            verifying_ = true;
+    }
     return verifying_;
 }
 

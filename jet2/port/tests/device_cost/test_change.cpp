@@ -65,6 +65,19 @@ TEST_CASE("the hash does not depend on the alignment of the data and tells lengt
     CHECK(hash_bytes(zeros.data(), 32) != hash_bytes(zeros.data(), 48));
 }
 
+TEST_CASE("a hash made in pieces is the hash of the whole, at every length and piece size") {
+    std::vector<uint8_t> data(3 * 4096 + 100);
+    for (size_t i = 0; i < data.size(); i++) data[i] = uint8_t(i * 37 + (i >> 8));
+    for (size_t length : { size_t(0), size_t(3), size_t(16), size_t(17), size_t(63), size_t(4096), data.size() }) {
+        for (size_t piece : { size_t(16), size_t(64), size_t(4096) }) {
+            Hasher hasher;
+            size_t done = 0;
+            for (; length - done > piece; done += piece) hasher.blocks(data.data() + done, piece);
+            CHECK(hasher.finish(data.data() + done, length - done) == hash_bytes(data.data(), length));
+        }
+    }
+}
+
 TEST_CASE("the sample sees the first and last words and the words a third and two thirds in") {
     std::vector<uint32_t> words(300, 7);
     const size_t bytes = words.size() * 4;

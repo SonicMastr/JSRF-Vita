@@ -10,6 +10,8 @@
 //   in the game: CBufferBase::GetIndexData, CWrappedBuffer::WrapBuffers' index pointer,
 //   CTextureSurface::Unlock                                    jet2_memory_written
 //   a mission's files loaded (HostTextureMission)              device::mission_loaded()
+//   in the game: WideBlockFreed, which every free that can
+//   unmap memory calls first (verifier.h)                      jet2_memory_releasing
 //
 // Writes no call announces are left to the verification (verify.h).
 #pragma once
@@ -17,17 +19,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "phases.h"
+#include "compare.h"
 #include "fast_hash.h"
+#include "handle_memo.h"
+#include "phases.h"
+#include "placement.h"
 #include "tracker.h"
 
 // For the game's sources, which know nothing of the rest.
 extern "C" void jet2_memory_written(const void * memory);
+extern "C" void jet2_memory_releasing(const void * block, size_t bytes);
 
 namespace jet2::device {
 
 extern Tracker tracker;
-extern bool timing;   // --device-timing
+extern bool timing;        // --device-timing
+extern bool sampled;       // the draw being made is one that is timed (counters.h)
+extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times
+extern bool frame_dumps;   // JSRF_DUMP is set, so host/device.cpp's Dumping() must look
+extern HandleGenerations handles;   // the shader handle table's changes
 
 inline uint32_t generation(uintptr_t base) { return tracker.generations.of(base); }
 inline void written(uintptr_t base) { tracker.generations.written(base); }
@@ -44,42 +54,71 @@ void frame_end();
 // HashBytes of host/device.cpp: the hash, its time counted while timing.
 uint64_t timed_hash(const void * data, size_t bytes);
 
-// HostGetTexture's "is Jet2's hash to be made?", its time counted while timing.
-bool texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture);
+// HostGetTexture's "is the texture to be hashed now?" (tracker.h), its time counted while timing.
+bool texture_needs_hash(int why, const void * data, size_t bytes, Verify & verify, uint64_t & fast, bool has_texture);
 
-// Adds the time of the enclosing block to a counter while timing.
+// Adds the time of the enclosing block in a sampled draw, without its hashing and texture creation.
 template <uint64_t Counters::*Field>
-class TimeScope {
+class SampledScope {
 public:
-    TimeScope() : start_(timing ? now_us() : 0) {}
-    ~TimeScope() {
-        if (start_) tracker.counters.*Field += now_us() - start_;
+    SampledScope() : start_(sampled ? now_us() : 0), heavy_(heavy_us) {}
+    ~SampledScope() {
+        if (start_) tracker.counters.*Field += now_us() - start_ - (heavy_us - heavy_);
+    }
+
+private:
+    uint64_t start_, heavy_;
+};
+
+// Adds the time of the enclosing block to a counter every time, while timing: the rare costly events.
+template <uint64_t Counters::*Field>
+class HeavyScope {
+public:
+    HeavyScope() : start_(timing ? now_us() : 0) {}
+    ~HeavyScope() {
+        if (!start_) return;
+        const uint64_t took = now_us() - start_;
+        tracker.counters.*Field += took;
+        heavy_us += took;
     }
 
 private:
     uint64_t start_;
 };
 
-using PrepareScope = TimeScope<&Counters::prepare_us>;   // includes the textures it has hashed
-using FetchScope = TimeScope<&Counters::fetch_us>;
-using HashScope = TimeScope<&Counters::hash_us>;
+using PrepareScope = SampledScope<&Counters::prepare_us>;
+using FetchScope = SampledScope<&Counters::fetch_us>;
+using HashScope = HeavyScope<&Counters::hash_us>;
+using CreateScope = HeavyScope<&Counters::create_us>;
 
 extern bool frame_phases;   // env JET2_FRAME_PHASES=1
 extern Phases phases;
 
-// One D3D draw call of the game: counted, timed, and its caller kept for the log.
+// One D3D draw call of the game: counted, one in SAMPLE_EVERY timed, and its caller kept for the log.
 extern const void * draw_caller;
+extern uint32_t draw_number;
 
 class DrawScope {
 public:
-    explicit DrawScope(const void * caller) {
+    explicit DrawScope(const void * caller) : outer_(sampled) {
         if (frame_phases && phases.waiting_for_draw()) phases.first_draw(now_us());
         draw_caller = caller;
         tracker.counters.draws++;
+        if (timing && !(++draw_number & (SAMPLE_EVERY - 1))) {
+            sampled = true;
+            tracker.counters.sampled_draws++;
+            start_ = now_us();
+            heavy_ = heavy_us;
+        }
+    }
+    ~DrawScope() {
+        if (start_) tracker.counters.draw_us += now_us() - start_ - (heavy_us - heavy_);
+        sampled = outer_;
     }
 
 private:
-    TimeScope<&Counters::draw_us> time_;
+    bool outer_;
+    uint64_t start_ = 0, heavy_ = 0;
 };
 
 inline void kept_draw() { tracker.counters.kept++; }

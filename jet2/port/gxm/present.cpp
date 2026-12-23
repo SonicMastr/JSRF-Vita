@@ -2,6 +2,11 @@
 
 namespace jet2::gxm {
 
+FlipTimes& flip_times() {
+    static FlipTimes times;
+    return times;
+}
+
 PictureRect picture_rect(uint32_t width, uint32_t height) {
     const uint32_t shown_width = width < kDisplayWidth ? width : kDisplayWidth;
     const uint32_t shown_height = height < kDisplayHeight ? height : kDisplayHeight;
@@ -21,7 +26,7 @@ Presenter::Presenter(const DisplayBuffer (&buffers)[kDisplayBuffers]) {
 bool Presenter::show() {
     if (!drawn_) return false;
     drawn_ = false;
-    const DisplayEntry entry{buffers_[back_].pixels, vsync_ ? 1u : 0u};
+    const DisplayEntry entry{buffers_[back_].pixels, vsync_ ? 1u : 0u, calls::now_us()};
     if (calls::display_queue_add(buffers_[front_].sync, buffers_[back_].sync, &entry) < 0) return false;
     front_ = back_;
     back_ = (back_ + 1) % kDisplayBuffers;

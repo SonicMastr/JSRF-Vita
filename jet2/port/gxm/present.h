@@ -3,11 +3,21 @@
 // (present_vita.cpp), which libgxm runs on its own thread, pinned to CPU2 at initialisation.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include "gxm_calls.h"
 
 namespace jet2::gxm {
+
+// What the display callback adds up and the render thread's line takes (and zeroes).
+struct FlipTimes {
+    std::atomic<uint32_t> flips{0};
+    // 32 bits hold the microseconds of a second many times over, and 64-bit atomics want a library here
+    std::atomic<uint32_t> callback_us{0};   // in the callback
+    std::atomic<uint32_t> queued_us{0};     // from sceGxmDisplayQueueAddEntry to the callback's return
+};
+FlipTimes& flip_times();
 
 constexpr uint32_t kDisplayWidth = 960, kDisplayHeight = 544, kDisplayBuffers = 3;
 

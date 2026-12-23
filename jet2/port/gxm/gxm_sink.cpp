@@ -53,6 +53,7 @@ void FrameStats::add(const FrameStats& other) {
     draw_us += other.draw_us;
     scene_us += other.scene_us;
     wait_us += other.wait_us;
+    queue_us += other.queue_us;
     upload_us += other.upload_us;
     decode_us += other.decode_us;
     idle_us += other.idle_us;
@@ -69,7 +70,9 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
       textures_(config.log, config.log_context),
       spare_depth_(services.memory),
       quads_(config.context, services.bank, services.programs, memory_, state_, bindings_),
-      presenter_(config.display) {}
+      presenter_(config.display) {
+    times_ = services.times;
+}
 
 bool GxmSink::init(std::string& err) {
     if (!memory_.init(err) || spare_depth_.get(kDisplayWidth, kDisplayHeight, err) == nullptr) return false;
@@ -141,6 +144,16 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     check(calls::begin_scene(config_.context, target, nullptr,
                              colour != nullptr ? &colour->colour_surface : nullptr, surface));
     state_.scene_began(config_.context);
+    scene_info_ = SceneInfo{};
+    scene_info_.width = static_cast<uint16_t>(sized->width);
+    scene_info_.height = static_cast<uint16_t>(sized->height);
+    scene_info_.colour = colour != nullptr;
+    scene_info_.colour_format = colour != nullptr ? static_cast<uint8_t>(colour->format) : 0;
+    scene_info_.depth = depth != nullptr;
+    scene_info_.depth_load = start.load;
+    scene_info_.depth_store = start.store;
+    scene_info_.colour_clear = start.colour_quad;
+    scene_info_.depth_clear = start.depth_quad || start.stencil_quad;
     colour_ = colour;
     depth_ = depth;
     width_ = sized->width;
@@ -169,9 +182,19 @@ bool GxmSink::ensure_scene(TextureEntry* colour, TextureEntry* depth) {
 void GxmSink::end_scene() {
     if (!scenes_.open()) return;
     Timed timed(current_frame_.scene_us);
-    check(calls::end_scene(config_.context, nullptr, nullptr));
+    finish_scene(nullptr);
     scenes_.end();
     colour_ = depth_ = nullptr;
+}
+
+void GxmSink::finish_scene(const Notification* own_fragment) {
+    Notification vertex{}, fragment{};
+    if (times_ != nullptr && times_->prepare(vertex, fragment, own_fragment)) {
+        check(calls::end_scene(config_.context, &vertex, &fragment));
+        times_->submitted(scene_info_, scene_place_++);
+        return;
+    }
+    check(calls::end_scene(config_.context, nullptr, own_fragment));
 }
 
 void GxmSink::materialise(TextureEntry& target) {
@@ -287,12 +310,14 @@ bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
         if (geometry.broken.load(std::memory_order_relaxed)) return skip(Skip::kNoGeometry);
         const jet2gxm::KeptGeometry& kept = *geometry.kept;
         out.vertices = kept.vertices();
+        out.vertex_count = kept.plan.vertex_count;
         out.indices = kept.indices();
         out.index_count = kept.plan.index_count;
         out.stride = kept.plan.stride;
         out.index32 = !kept.plan.index16;
     } else {
         out.vertices = draw.vertices;
+        out.vertex_count = draw.vertex_count;
         out.indices = draw.indices;
         out.index_count = draw.index_count;
         out.stride = draw.stride;
@@ -400,6 +425,9 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
                       stream.index_count));
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
+    ++scene_info_.draws;
+    scene_info_.vertices += stream.vertex_count;
+    scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
     if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
     return true;
@@ -466,7 +494,14 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
 
     const uint32_t word = frame % kNotificationWords;
     const Notification done{config_.notification_words + word, frame + 1};
-    check(calls::end_scene(context, nullptr, &done));
+    scene_info_ = SceneInfo{};
+    scene_info_.width = kDisplayWidth;
+    scene_info_.height = kDisplayHeight;
+    scene_info_.display = true;
+    scene_info_.depth_clear = false;
+    scene_info_.draws = picture != nullptr ? 1 : 0;
+    finish_scene(&done);
+    scene_place_ = 0;
     ended_[word] = frame;
     check(calls::pad_heartbeat(display.surface, display.sync));   // lets Razor find the frame's end
     presenter_.mark_drawn();
@@ -502,7 +537,7 @@ void GxmSink::wait_for_frame(uint32_t frame) {
 
 void GxmSink::present(uint32_t frame) {
     {
-        Timed timed(current_frame_.wait_us);
+        Timed timed(current_frame_.queue_us);
         if (!presenter_.show()) ++stats_.errors;
     }
     // Two frames in flight: this thread's scratch rotates on this, and the device's slots wait on what is reported.
@@ -512,7 +547,28 @@ void GxmSink::present(uint32_t frame) {
 
     close_frame();
     memory_.begin_frame(frame_);
+    report_times();
     if (frame % kLogFrames == kLogFrames - 1) report(frame);
+}
+
+// Once a second: a line for each scene of the frame and one for the flips.
+void GxmSink::report_times() {
+    const uint64_t now = calls::now_us();
+    if (times_logged_us_ == 0) times_logged_us_ = now;
+    if (now - times_logged_us_ < 1000000) return;
+    FlipTimes& flips = flip_times();
+    const uint32_t count = flips.flips.exchange(0);
+    const uint32_t callback_us = flips.callback_us.exchange(0), queued_us = flips.queued_us.exchange(0);
+    if (count != 0 && config_.log != nullptr) {
+        char line[160];
+        std::snprintf(line, sizeof line,
+                      "gxm flips: %u in %.1f s, callback %.2f ms, queued to shown %.2f ms (means)", count,
+                      static_cast<double>(now - times_logged_us_) / 1e6, callback_us / 1e3 / count,
+                      queued_us / 1e3 / count);
+        config_.log(config_.log_context, line);
+    }
+    if (times_ != nullptr) times_->report(config_.log, config_.log_context);
+    times_logged_us_ = now;
 }
 
 void GxmSink::close_frame() {
@@ -551,9 +607,9 @@ void GxmSink::report(uint32_t frame) {
     char text[900];
     int at = std::snprintf(text, sizeof text,
                            "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur, %u copies, %u reads; cpu1 us: decode %u, state %u, draw %u, "
-                           "scene %u, wait %u, upload %u, idle %u, wall %u; errors %u, failed calls %u",
+                           "scene %u, gpu wait %u, queue wait %u, upload %u, idle %u, wall %u; errors %u, failed calls %u",
                            frame, mean(w.scenes), mean(w.draws), mean(w.indices), mean(w.blur_draws), mean(w.noblur_draws), mean(w.copies), mean(w.reads), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
-                           mean(w.scene_us), mean(w.wait_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
+                           mean(w.scene_us), mean(w.wait_us), mean(w.queue_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
                            stats_.errors, failed_calls());
     for (int i = 0; i < static_cast<int>(Skip::kCount) && at < static_cast<int>(sizeof text); ++i)
         if (stats_.skipped[i] != 0)

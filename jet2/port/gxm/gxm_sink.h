@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "scene_times.h"
 #include "decode.h"
 #include "frame_memory.h"
 #include "gpu_progress.h"
@@ -40,6 +41,7 @@ struct SinkServices {
     const Bank& bank;
     ProgramCache& programs;
     GpuProgress& progress;      // told of every finished frame
+    SceneTimes* times = nullptr;   // null: scenes are not timed
 };
 
 // Why a draw was not issued. Each is counted and logged; none is silent.
@@ -68,12 +70,13 @@ struct FrameStats {
     uint64_t state_us = 0;    // from a draw's records to its sceGxmDraw
     uint64_t draw_us = 0;     // sceGxmDraw
     uint64_t scene_us = 0;    // beginning and ending scenes, clears, copies, the picture
-    uint64_t wait_us = 0;     // waiting for the GPU or the display queue
+    uint64_t wait_us = 0;     // waiting for the GPU
+    uint64_t queue_us = 0;    // waiting for room in the display queue
     uint64_t upload_us = 0;   // converting and copying textures and geometry
     uint64_t decode_us = 0;   // the ring records and anything else
     uint64_t idle_us = 0;     // asleep, the ring empty
     uint64_t wall_us = 0;     // the whole frame
-    uint64_t total_us() const { return state_us + draw_us + scene_us + wait_us + upload_us; }
+    uint64_t total_us() const { return state_us + draw_us + scene_us + wait_us + queue_us + upload_us; }
     void add(const FrameStats& other);
 };
 
@@ -82,6 +85,8 @@ struct SinkStats {
     uint32_t errors = 0;            // libgxm calls that failed
     Gaps gaps;
 };
+
+class SceneTimes;
 
 class GxmSink : public Sink {
 public:
@@ -125,7 +130,7 @@ private:
     struct Stream {
         const uint8_t* vertices = nullptr;
         const void* indices = nullptr;
-        uint32_t index_count = 0, stride = 0;
+        uint32_t index_count = 0, stride = 0, vertex_count = 0;
         bool index32 = false;
     };
 
@@ -148,6 +153,8 @@ private:
 
     // Frames.
     void close_frame();
+    void finish_scene(const Notification* own_fragment);   // sceGxmEndScene, timed
+    void report_times();
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
@@ -155,6 +162,10 @@ private:
 
     SinkConfig config_;
     Staging& staging_;
+    SceneTimes* times_;
+    SceneInfo scene_info_;
+    uint32_t scene_place_ = 0;
+    uint64_t times_logged_us_ = 0;
     ResourceWorker& worker_;
     ProgramCache& programs_;
     GpuProgress& progress_;

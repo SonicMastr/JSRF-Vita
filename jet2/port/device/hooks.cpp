@@ -8,6 +8,7 @@
 
 #include "host.h"
 #include "options.h"
+#include "verify_thread.h"
 
 namespace jet2::device {
 
@@ -16,6 +17,7 @@ namespace {
 constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";   // the file the port's entry point reads
 
 Options options;
+Verifier verifier;   // constant-initialised: a release may come before any constructor runs
 
 void log_line(const char * line) { HostLog("%s", line); }
 
@@ -27,20 +29,38 @@ void load_options() {
         for (const auto & [name, value] : config.other) apply_option(options, name, value);
     if (const char * value = getenv("JET2_DEVICE_TIMING")) apply_option(options, "--device-timing", value);
     if (const char * value = getenv("JET2_VERIFY_KEPT")) apply_option(options, "--verify-kept", value);
+    if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
     timing = options.timing;
+    frame_dumps = getenv("JSRF_DUMP") != nullptr;
     tracker.schedule.set_interval(options.verify_interval);
     HostLog("device: timing %s, kept draws and textures verified %s (every %u frames)", options.timing ? "on" : "off",
             options.verify_all ? "at every use" : options.verify_interval ? "in turn" : "never",
             options.verify_interval);
+    if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier))
+        tracker.verifier = &verifier;
+    HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");
+}
+
+// What a clock read costs says whether it enters the kernel, and what the sampled times carry.
+void log_clock_cost() {
+    constexpr int READS = 1000;
+    const uint64_t start = now_us();
+    for (int i = 0; i < READS; i++) now_us();
+    HostLog("device: a clock read costs %.2f us", double(now_us() - start) / (READS + 1));
 }
 
 }  // namespace
 
 Tracker tracker(&log_line);
 bool timing = false;
+bool sampled = false;
+uint64_t heavy_us = 0;
+bool frame_dumps = false;
+HandleGenerations handles;
 const void * draw_caller = nullptr;
 bool frame_phases = false;
 Phases phases;
+uint32_t draw_number = 0;
 
 // Already in microseconds: no division, as it is read twice a draw while timing.
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
@@ -50,9 +70,11 @@ uint64_t timed_hash(const void * data, size_t bytes) {
     return hash_bytes(data, bytes);
 }
 
-bool texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture) {
+bool texture_needs_hash(int why, const void * data, size_t bytes, Verify & verify, uint64_t & fast,
+                        bool has_texture) {
+    if (why == TEXTURE_UNCHANGED && has_texture) return false;   // most textures: not worth two clock reads
     HashScope scope;
-    return tracker.texture_needs_hash(why, data, bytes, fast, has_texture);
+    return tracker.texture_needs_hash(why, data, bytes, verify, fast, has_texture);
 }
 
 void frame_end() {
@@ -60,9 +82,11 @@ void frame_end() {
     if (!loaded) {
         loaded = true;
         load_options();
+        if (timing) log_clock_cost();
     }
-    tracker.next_frame();
-    static char line[600];
+    tracker.next_frame();                                     // takes what the worker found
+    if (tracker.queued_since_last_ask()) wake_verify_thread();   // for this frame's jobs
+    static char line[900];
     if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
         HostLog("%s", line);
 }
@@ -83,3 +107,5 @@ void jet2_phase_present_end(void) {
 }
 
 void jet2_memory_written(const void * memory) { jet2::device::written(reinterpret_cast<uintptr_t>(memory)); }
+
+void jet2_memory_releasing(const void *, size_t bytes) { jet2::device::verifier.releasing(bytes); }

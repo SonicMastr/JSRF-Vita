@@ -1,4 +1,3 @@
-#include "errors.h"
 #include "render_thread_vita.h"
 
 #include <psp2/kernel/threadmgr.h>
@@ -8,9 +7,12 @@
 #include <memory>
 
 #include "decode.h"
+#include "errors.h"
 #include "gxm_sink.h"
 #include "programs_vita.h"
 #include "render_loop.h"
+#include "scene_times.h"
+#include "wake_vita.h"
 
 namespace jet2::gxm {
 namespace {
@@ -36,6 +38,30 @@ void log_stack(const RenderThreadArgs& args) {
                   static_cast<unsigned>(static_cast<const char*>(info.stack) + info.stackSize - &here));
     args.log(args.log_context, text);
 }
+
+constexpr uint32_t kFirstTimeWord = 16;   // of the notification region, past the sink's frame words
+
+struct Waiter {
+    SceneTimes* times;
+    SceneTimes::Stage stage;
+};
+
+int waiter_entry(SceSize, void* argument) {
+    const Waiter waiter = *static_cast<const Waiter*>(argument);   // the kernel's copy on this thread's stack
+    waiter.times->wait_stage(waiter.stage);
+    return 0;
+}
+
+void start_waiter(SceUID& thread, const char* name, SceneTimes& times, SceneTimes::Stage stage) {
+    thread = sceKernelCreateThread(name, &waiter_entry, 96, 16u << 10, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
+    Waiter waiter{&times, stage};
+    if (thread < 0 || !note_result("sceKernelStartThread", sceKernelStartThread(thread, sizeof waiter, &waiter)))
+        note_result("sceKernelCreateThread", thread);
+}
+
+static_assert(kFirstTimeWord >= GxmSink::kNotificationWords &&
+              kFirstTimeWord + SceneTimes::kWords <= 512,   // the region's words (Graphics guide 3.9)
+              "the region holds both");
 
 // Between looks at the ring while the GPU still has a presented frame (render_loop.h).
 void nap(void*) { note_result("sceKernelDelayThread", sceKernelDelayThread(200)); }
@@ -67,15 +93,35 @@ void RenderThread::run() {
     config.notification_words = args_.context->notification_words();
     config.log = args_.log;
     config.log_context = args_.log_context;
-    const auto sink = std::make_unique<GxmSink>(
-        config, SinkServices{setup_->memory, setup_->staging, setup_->worker, setup_->bank, *programs, setup_->progress});
+    // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
+    SemaWake vertex_wake, fragment_wake;
+    std::string wake_error;
+    std::unique_ptr<SceneTimes> times;
+    SceUID waiters[SceneTimes::kStages] = {-1, -1};
+    if (vertex_wake.create("gxm-time-vertex", wake_error) && fragment_wake.create("gxm-time-fragment", wake_error)) {
+        times = std::make_unique<SceneTimes>(config.notification_words + kFirstTimeWord, vertex_wake, fragment_wake);
+        start_waiter(waiters[SceneTimes::kVertex], "gxm-time-vertex", *times, SceneTimes::kVertex);
+        start_waiter(waiters[SceneTimes::kFragment], "gxm-time-fragment", *times, SceneTimes::kFragment);
+    } else if (args_.log != nullptr) {
+        args_.log(args_.log_context, wake_error.c_str());
+    }
+    const auto sink = std::make_unique<GxmSink>(config, SinkServices{setup_->memory, setup_->staging, setup_->worker,
+                                                                     setup_->bank, *programs, setup_->progress,
+                                                                     times.get()});
     log_stack(args_);
     initialized_ = sink->init(error_);
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
-    if (!initialized_) return;
-
-    Player player(setup_->ring, *sink);
-    render_loop(player, setup_->ring, *sink, &nap, nullptr);
+    if (initialized_) {
+        Player player(setup_->ring, *sink);
+        render_loop(player, setup_->ring, *sink, &nap, nullptr);
+    }
+    if (times) times->stop();   // the sink's shutdown has waited for the GPU: every notification is written
+    for (const SceUID waiter : waiters) {
+        if (waiter < 0) continue;
+        int status = 0;
+        note_result("sceKernelWaitThreadEnd", sceKernelWaitThreadEnd(waiter, &status, nullptr));
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(waiter));
+    }
 }
 
 bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
