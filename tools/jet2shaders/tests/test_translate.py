@@ -381,5 +381,41 @@ class AlphaCompareTest(unittest.TestCase):
                     self.assertEqual(eval(new, {'y': y, 'r': r}), old, (compare, r, y))
 
 
+def stage(colour, alpha, target='current'):
+    """One texture stage as the stage path writes it."""
+    return ('\t{\n\t\tfloat4 colour = %s;\n\t\tfloat4 alpha = %s;\n'
+            '\t\t%s = saturate(float4(colour.rgb, alpha.a));\n\t}\n' % (colour, alpha, target))
+
+
+STAGES_HEAD = '\tfloat4 current = v0, temporary = 0;\n'
+PASSED = stage('current', 'current')
+MODULATE = stage('t0 * current', 't0 * current')
+
+
+class RepeatedSaturateTest(unittest.TestCase):
+    def test_a_pass_through_after_a_saturating_stage_is_dropped(self):
+        source = STAGES_HEAD + MODULATE + PASSED + PASSED + '\tfloat4 result = current;\n'
+        self.assertEqual(translate.rule_drop_repeated_saturate(source),
+                         STAGES_HEAD + MODULATE + '\tfloat4 result = current;\n')
+
+    def test_the_first_saturation_of_a_chain_stays(self):
+        self.assertEqual(translate.rule_drop_repeated_saturate(STAGES_HEAD + PASSED + PASSED), STAGES_HEAD + PASSED)
+
+    def test_a_write_of_temporary_does_not_saturate_current(self):
+        source = STAGES_HEAD + stage('t0', 't0', 'temporary') + PASSED
+        self.assertEqual(translate.rule_drop_repeated_saturate(source), source)
+
+    def test_a_stage_that_computes_something_is_kept(self):
+        for block in (stage('current', 't0'), stage('temporary', 'current'), stage('current', 'current', 'temporary')):
+            source = STAGES_HEAD + MODULATE + block
+            self.assertEqual(translate.rule_drop_repeated_saturate(source), source)
+
+    def test_translate_drops_it_except_in_the_reference(self):
+        source = ('float4 main(float4 v0 : COLOR0) : SV_Target {\n' + STAGES_HEAD
+                  + stage('v0 * v0', 'v0') + PASSED + '\treturn current;\n}\n')
+        self.assertEqual(translate.translate(source).cg.count('current = saturate('), 1)
+        self.assertEqual(translate.translate(source, reference=True).cg.count('current = saturate('), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

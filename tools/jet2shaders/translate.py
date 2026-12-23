@@ -10,6 +10,7 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 Rule list, in the order translate() applies them:
 
   rule_alpha_compare           (not in the reference) the alpha test as a float compare (cost)
+  rule_drop_repeated_saturate  (not in the reference) a texture stage that only saturates again removed (cost)
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
@@ -528,6 +529,37 @@ def rule_alpha_compare(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Texture stages that change nothing
+
+# One stage of the texture-stage path (Jet2 host/shaders.cpp TextureStages): its saturated result goes to current or to
+# temporary.
+STAGE_BLOCK = re.compile(
+    r'\t\{\r?\n\t\tfloat4 colour = [^\n]*;\r?\n\t\tfloat4 alpha = [^\n]*;\r?\n'
+    r'\t\t(current|temporary) = saturate\(float4\(colour\.rgb, alpha\.a\)\);\r?\n\t\}\r?\n')
+# The stage that only passes current through.
+PASSED_THROUGH = re.compile(
+    r'\t\{\r?\n\t\tfloat4 colour = current;\r?\n\t\tfloat4 alpha = current;\r?\n'
+    r'\t\tcurrent = saturate\(float4\(colour\.rgb, alpha\.a\)\);\r?\n\t\}\r?\n')
+
+
+def rule_drop_repeated_saturate(source):
+    """A stage that passes current through saturates it and does nothing else, and saturating a saturated value gives
+    the same value: once an earlier stage has written current, such a stage is removed (176 of the 504 compiled
+    texture-stage programs have one, 4 to 6 cycles each). The first saturation of a chain stays: current starts as the
+    diffuse colour, which nothing has saturated."""
+    saturated = False
+
+    def stage(match):
+        nonlocal saturated
+        if saturated and PASSED_THROUGH.fullmatch(match.group(0)):
+            return ''
+        saturated = saturated or match.group(1) == 'current'
+        return match.group(0)
+
+    return STAGE_BLOCK.sub(stage, source)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
 LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)\w*|Buffer\s*<|StructuredBuffer|'
@@ -544,6 +576,7 @@ def translate(source, blur=True, alpha_test=True, reference=False):
     cg = source if alpha_test else rule_drop_alpha_test(source)
     if not reference:
         cg = rule_alpha_compare(cg)
+        cg = rule_drop_repeated_saturate(cg)
     cg = rule_relative_reads(cg)
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
