@@ -19,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../profile/game_hooks.h"
 #include "compare.h"
 #include "constants_memo.h"
 #include "fast_hash.h"
@@ -102,7 +103,8 @@ extern uint32_t draw_number;
 
 class DrawScope {
 public:
-    explicit DrawScope(const void * caller) : outer_(sampled) {
+    explicit DrawScope(const void * caller) : outer_(sampled), by_class_(jet2_actor_times) {
+        if (by_class_) jet2_actor_draw_begin();   // jet2/port/profile: every draw is timed, under the actor drawing
         if (frame_phases && phases.waiting_for_draw()) phases.first_draw(now_us());
         draw_caller = caller;
         tracker.counters.draws++;
@@ -116,10 +118,11 @@ public:
     ~DrawScope() {
         if (start_) tracker.counters.draw_us += now_us() - start_ - (heavy_us - heavy_);
         sampled = outer_;
+        if (by_class_) jet2_actor_draw_end();
     }
 
 private:
-    bool outer_;
+    bool outer_, by_class_;
     uint64_t start_ = 0, heavy_ = 0;
 };
 

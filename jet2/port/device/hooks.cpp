@@ -101,6 +101,7 @@ void jet2_phase_present_begin(void) {
 }
 
 void jet2_phase_present_end(void) {
+    jet2_actor_times_presented();
     char line[200];
     if (jet2::device::frame_phases && jet2::device::phases.present_end(jet2::device::now_us(), line, sizeof line))
         HostLog("%s", line);
