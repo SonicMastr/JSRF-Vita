@@ -14,7 +14,7 @@
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
 //   --device-thread inline|thread|check  where Jet2's Direct3D device layer runs (calls/engine.h): inline, the default,
 //                        on the game thread; thread needs the fourth core. --env JET2_DEVICE_THREAD=... stands before
-//                        this, and --env JET2_CALL_RING_KB=64..1024 sizes its ring (128)
+//                        this, and --env JET2_CALL_RING_KB=64..1024 sizes its ring (256)
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)

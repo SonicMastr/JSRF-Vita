@@ -22,7 +22,8 @@ public:
     void stop();
 
     // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
-    // would be larger than the ring takes.
+    // would be larger than the ring takes. The device thread sees it when its group is published (gxm/ring.h), or at
+    // once when it can draw.
     uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
     // Game thread. Returns once every record written has been played; after that the device thread sleeps or looks
     // at the empty ring until the next one. True when it had to wait.

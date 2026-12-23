@@ -20,11 +20,11 @@ Options read(const char* option, const char* environment, const char* ring_kb) {
 
 }  // namespace
 
-TEST_CASE("option: with nothing given the calls are inline and the ring has 128 KB") {
+TEST_CASE("option: with nothing given the calls are inline and the ring has 256 KB") {
     for (const char* none : {static_cast<const char*>(nullptr), ""}) {
         const Options options = read(none, none, none);
         CHECK(options.mode == Mode::Inline);
-        CHECK(options.ring_bytes == 128 * 1024);
+        CHECK(options.ring_bytes == 256 * 1024);
         CHECK(s_reports.empty());
     }
 }
@@ -59,7 +59,7 @@ TEST_CASE("option: the ring's KB are kept in 64 to 1024, and what is not a numbe
 
     for (const char* bad : {"big", "128KB", "-1", " 128"}) {
         CAPTURE(bad);
-        CHECK(read(nullptr, nullptr, bad).ring_bytes == 128 * 1024);
+        CHECK(read(nullptr, nullptr, bad).ring_bytes == 256 * 1024);
         CHECK(s_reports.size() == 1);
     }
 }
