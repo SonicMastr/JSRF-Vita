@@ -406,8 +406,39 @@ class PackTest(unittest.TestCase):
         self.assertIn(build_bank.bank_name(missed), [e['hash'] for e in manifest['entries']])
 
 
+# A translated pixel program written by hand: it reads two components of t0, three of t1 (the division by w makes it
+# four), the colour and the fog; the rest of its struct is declared and not read.
+NARROWABLE = (
+    'struct V2P {\n\tfloat4 pos : WPOS;\n\tfloat4 d0 : COLOR0;\n\tfloat4 d1 : COLOR1;\n'
+    '\tfloat4 t0 : TEXCOORD0;\n\tfloat4 t1 : TEXCOORD1;\n\tfloat4 t2 : TEXCOORD2;\n\tfloat4 t3 : TEXCOORD3;\n'
+    '\tfloat fog : TEXCOORD4;\n};\n'
+    'uniform sampler2D paint : TEXUNIT0;\nuniform sampler2D light : TEXUNIT1;\nuniform float4 tint : BUFFER[0];\n'
+    'float4 main(V2P i) : COLOR0 {\n'
+    '\treturn tex2D(paint, (i.t0).xy) * tex2D(light, (i.t1).xy / (i.t1).w) * i.d0 * tint + i.fog;\n}\n')
+
+
+def compiled_pixel_program(tools, folder, cg):
+    """The .gxp of one Cg pixel program, compiled in its own folder."""
+    folder.mkdir()
+    (folder / 'program.cg').write_text(cg, newline='\n')
+    compiled, _ = build_bank.compile_program(tools, folder, 'program', 'sce_fp_psp2', 3, 600)
+    assert compiled.ok, compiled.log
+    return compiled.gxp
+
+
 @unittest.skipUnless(os.environ.get('JSRF_PSP2CGC'), 'JSRF_PSP2CGC not set')
 class RealCompilerTest(unittest.TestCase):
+    def test_narrowing_the_declarations_changes_nothing_in_the_program(self):
+        narrowed, word = build_bank.translate.rule_pixel_inputs(NARROWABLE)
+        self.assertEqual(word, 0x30D)
+        self.assertIn('float2 t0 : TEXCOORD0;', narrowed)
+        with tempfile.TemporaryDirectory() as temporary:
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            programs = [compiled_pixel_program(tools, Path(temporary) / str(number), cg)
+                        for number, cg in enumerate((NARROWABLE, narrowed))]
+        # bytes 0x10 to 0x13 of the header are a hash of the source text, which the narrowing changes
+        self.assertEqual(programs[0][:0x10] + programs[0][0x14:], programs[1][:0x10] + programs[1][0x14:])
+
     def test_the_hand_written_pair_compiles_and_keeps_the_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

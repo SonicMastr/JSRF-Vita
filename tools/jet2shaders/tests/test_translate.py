@@ -475,5 +475,120 @@ class PlainReadTest(unittest.TestCase):
         self.assertEqual(translate.rule_plain_reads(source), source)
 
 
+def pixel_program(body):
+    """A pixel program in the shape of the generator's: the eight inputs, and `body` in main."""
+    return ('struct V2P {\n'
+            '\tfloat4 pos : SV_Position;\n'
+            '\tfloat4 d0 : COLOR0;\n\tfloat4 d1 : COLOR1;\n'
+            '\tfloat4 t0 : TEXCOORD0;\n\tfloat4 t1 : TEXCOORD1;\n\tfloat4 t2 : TEXCOORD2;\n\tfloat4 t3 : TEXCOORD3;\n'
+            '\tfloat fog : TEXCOORD4;\n};\n'
+            'float4 main(V2P i) : SV_Target {\n' + body + '}\n')
+
+
+def members_of(cg):
+    """The declarations of struct V2P in cg, one string each."""
+    body = cg.split('struct V2P {', 1)[1].split('}', 1)[0]
+    return [' '.join(line.split()) for line in body.split(';') if line.strip()]
+
+
+class PixelInputsTest(unittest.TestCase):
+    def word_of(self, body):
+        return translate.pixel_inputs(pixel_program(body))
+
+    def test_a_program_declares_only_what_it_reads_at_the_width_it_reads(self):
+        cg, word = translate.rule_pixel_inputs(pixel_program('\treturn f((i.t0).xy) + i.d0;\n'))
+        self.assertEqual(word, 0x201)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float4 d0 : COLOR0', 'float2 t0 : TEXCOORD0'])
+
+    def test_the_width_is_the_highest_component_any_use_reads(self):
+        for body, width in (('\treturn i.t1.xyz.xxxx;\n', 3), ('\treturn f(i.t1);\n', 4),
+                            ('\treturn i.t1.w;\n', 4), ('\treturn i.t1.y;\n', 2), ('\treturn i.t1.x;\n', 2),
+                            ('\treturn i.t1.rg.xyxy;\n', 2), ('\treturn i.t1.a;\n', 4)):
+            self.assertEqual(translate.texcoord_width(self.word_of(body), 1), width, body)
+
+    def test_the_projective_read_reads_four_components(self):
+        body = '\treturn Fetch0((i.t0).xy / (i.t0).w * textureScale[0].xy);\n'
+        self.assertEqual(self.word_of(body), 0x003)
+
+    def test_two_uses_of_one_input_take_the_wider(self):
+        self.assertEqual(self.word_of('\treturn i.t0.x + i.t0.xyz.x;\n'), 0x002)
+
+    def test_the_fog_and_the_colours_set_their_bits(self):
+        self.assertEqual(self.word_of('\treturn i.d1 * i.fog;\n'),
+                         translate.FOG_OUTPUT | translate.COLOR1_OUTPUT)
+        self.assertEqual(self.word_of('\treturn saturate(i.fog) + (i.fog);\n'), translate.FOG_OUTPUT)
+
+    def test_an_input_named_in_a_comment_is_not_read(self):
+        self.assertEqual(self.word_of('\t// i.t3 is not read\n\treturn /* i.t2 */ i.d0;\n'), translate.COLOR0_OUTPUT)
+
+    def test_the_position_is_always_declared(self):
+        cg, word = translate.rule_pixel_inputs(pixel_program('\treturn 1;\n'))
+        self.assertEqual((word, members_of(cg)), (0, ['float4 pos : SV_Position']))
+
+    def test_a_swizzle_after_a_call_leaves_the_input_whole(self):
+        # `f(i.t0).x` swizzles the call's result, not the input
+        for body in ('\treturn f(i.t0).x;\n', '\treturn (offset + i.t0).x;\n'):
+            self.assertEqual(self.word_of(body), 0x003, body)
+
+    def test_a_use_that_cannot_be_classed_reads_the_input_whole(self):
+        self.assertEqual(self.word_of('\treturn i.t0[index];\n'), 0x003)
+
+    def test_the_struct_passed_whole_reads_everything(self):
+        for body in ('\treturn Shade(i);\n', '\tV2P k = i;\n\treturn k.d0;\n', '\treturn i.unknown;\n'):
+            source = pixel_program(body)
+            cg, word = translate.rule_pixel_inputs(source)
+            self.assertEqual(word, translate.ALL_OUTPUTS, body)
+            self.assertEqual(members_of(cg), members_of(source), body)
+
+    def test_a_program_without_the_struct_of_the_generator_reads_everything(self):
+        source = 'float4 main(float4 tint : COLOR0, float2 at : TEXCOORD0) : SV_Target { return tint; }\n'
+        self.assertEqual(translate.pixel_inputs(source), translate.ALL_OUTPUTS)
+        self.assertEqual(translate.rule_pixel_inputs(source)[0], source)
+
+    def test_a_texture_coordinate_of_another_name_is_counted_by_its_semantic(self):
+        source = ('struct V2P { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n'
+                  'float4 main(V2P i) : SV_Target { return t.Sample(s, i.uv + k); }\n')
+        cg, word = translate.rule_pixel_inputs(source)
+        self.assertEqual(word, 0x001)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float2 uv : TEXCOORD0'])
+
+    def test_a_use_wider_than_the_declaration_is_refused(self):
+        source = ('struct V2P { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n'
+                  'float4 main(V2P i) : SV_Target { return i.uv.z; }\n')
+        with self.assertRaisesRegex(translate.TranslateError, 'uv'):
+            translate.rule_pixel_inputs(source)
+
+    def test_translate_returns_the_word_and_narrows_every_variant_and_the_reference(self):
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  'SamplerState ps : register(s0);\nTexture2D paint : register(t0);\n'
+                  + pixel_program('\tfloat4 result = paint.Sample(ps, (i.t0).xy * textureScale[0].xy);\n'
+                                  '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+                                  '\t\tif (!(a > r)) discard;\n\t}\n\treturn result;\n'))
+        for options in ({}, {'blur': False}, {'alpha_test': False}, {'scale': False}, {'reference': True}):
+            result = translate.translate(source, **options)
+            self.assertEqual(result.outputs, 0x001, options)
+            self.assertIn('float2 t0 : TEXCOORD0;', result.cg)
+            self.assertNotIn('d0', result.cg)
+
+    def test_a_vertex_program_writes_everything(self):
+        self.assertEqual(translate.translate(VERTEX).outputs, translate.ALL_OUTPUTS)
+
+
+class CloseOutputsTest(unittest.TestCase):
+    def test_the_widths_of_a_word(self):
+        word = translate.with_texcoord_width(translate.with_texcoord_width(0, 0, 2), 3, 4)
+        self.assertEqual(word, 0x0C1)
+        self.assertEqual([translate.texcoord_width(word, n) for n in range(4)], [2, 0, 0, 4])
+        self.assertEqual(translate.with_texcoord_width(word, 3, 0), 0x001)
+
+    def test_the_texture_coordinates_below_the_highest_read_are_written_at_two(self):
+        self.assertEqual(translate.close_outputs(0x201), 0x201)
+        self.assertEqual(translate.close_outputs(0x030), 0x035)
+
+    def test_the_fog_coordinate_is_texcoord4_so_all_four_are_written(self):
+        self.assertEqual(translate.close_outputs(0x101), 0x155)
+        self.assertEqual(translate.close_outputs(translate.ALL_OUTPUTS), translate.ALL_OUTPUTS)
+
+
 if __name__ == '__main__':
     unittest.main()

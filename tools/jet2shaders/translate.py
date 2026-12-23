@@ -21,6 +21,7 @@ Rule list, in the order translate() applies them:
   rule_texture_declarations    Texture2D/TextureCube/Texture3D -> sampler on TEXUNIT (guide 5.6)
   rule_sampler_states          SamplerState declarations removed
   rule_sample_calls            .Sample/.SampleLevel -> tex2D/texCUBE/tex2Dlod (guide 5.1)
+  rule_pixel_inputs            (pixel) only the inputs read are declared, at the width read (guide 1063-1075)
   rule_position_semantic       SV_Position -> POSITION (vertex output) or WPOS (fragment input) (guide 5.5)
   rule_target_semantic         SV_Target -> COLOR0 (guide 5.5)
   rule_vertex_index            uint id : SV_VertexID -> unsigned int id : INDEX (guide 5.5)
@@ -44,12 +45,14 @@ class TranslateError(Exception):
 
 
 class Translation:
-    def __init__(self, cg, stage, attribute_mask, samplers, layout):
+    def __init__(self, cg, stage, attribute_mask, samplers, layout, outputs):
         self.cg = cg
         self.stage = stage                        # 'vertex' or 'pixel'
         self.attribute_mask = attribute_mask      # bit n: an ATTRn input
         self.samplers = samplers                  # name -> (unit, '2D' | 'CUBE' | '3D')
         self.layout = layout                      # member -> byte offset in uniform buffer 0
+        self.outputs = outputs                    # the outputs word (below): what a pixel program reads, a vertex
+                                                  # program writes
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -636,6 +639,168 @@ def rule_plain_reads(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The outputs word: which vertex outputs a pair of programs needs, and how wide. The bank stores one in every entry and
+# the device compares them (jet2/port/gxm/bank.h). Bits 0-1, 2-3, 4-5 and 6-7 are TEXCOORD0 to 3: 0 not there, 1 two
+# components, 2 three, 3 four, because a TEXCOORD takes 2, 3 or 4 coefficients of the parameter buffer (guide
+# 1063-1075). Bit 8 is the fog coordinate (TEXCOORD4 in the generator's struct V2P), bit 9 COLOR0, bit 10 COLOR1.
+
+ALL_OUTPUTS = 0x07FF
+FOG_OUTPUT, COLOR0_OUTPUT, COLOR1_OUTPUT = 0x100, 0x200, 0x400
+TEXCOORDS = 4
+TEXCOORD_SEMANTICS = {'TEXCOORD%d' % n: n for n in range(TEXCOORDS)}
+OUTPUT_BITS = {'TEXCOORD4': FOG_OUTPUT, 'COLOR0': COLOR0_OUTPUT, 'COLOR1': COLOR1_OUTPUT}
+
+
+def texcoord_width(outputs, n):
+    """The components of TEXCOORDn in an outputs word: 0 (not there), 2, 3 or 4."""
+    field = outputs >> (2 * n) & 3
+    return field + 1 if field else 0
+
+
+def with_texcoord_width(outputs, n, width):
+    """The outputs word with TEXCOORDn at `width` components: 0, 2, 3 or 4."""
+    field = {0: 0, 2: 1, 3: 2, 4: 3}[width]
+    return outputs & ~(3 << 2 * n) | field << 2 * n
+
+
+def close_outputs(outputs):
+    """What the vertex program of a pixel program that reads `outputs` must write: every texture coordinate below the
+    highest one read at two components at least, and all four when the fog coordinate is read, which is TEXCOORD4. A
+    fragment program is created without a vertex program (programs_vita.cpp), so the TEXCOORDs a vertex program writes
+    must be one range from TEXCOORD0 (guide 848)."""
+    highest = max([n for n in range(TEXCOORDS) if texcoord_width(outputs, n)], default=-1)
+    if outputs & FOG_OUTPUT:
+        highest = TEXCOORDS - 1
+    for n in range(highest + 1):
+        if not texcoord_width(outputs, n):
+            outputs = with_texcoord_width(outputs, n, 2)
+    return outputs
+
+
+# A member of struct V2P as the generator writes it: `float4 t0 : TEXCOORD0`.
+V2P_MEMBER = re.compile(r'(?P<type>\w+)\s+(?P<name>\w+)\s*:\s*(?P<semantic>\w+)')
+MEMBER_ACCESS = re.compile(r'\s*\.\s*(\w+)')
+SWIZZLE = re.compile(r'\s*\.\s*([xyzwrgba]{1,4})(?!\w)')
+SWIZZLE_WIDTHS = dict(zip('xyzwrgba', (1, 2, 3, 4) * 2))   # the components a vector needs to have the letter
+CLOSING_PARENTHESIS = re.compile(r'\s*\)')
+
+
+def components(type_name):
+    """The components of a declared type: float4 has 4, float 1."""
+    return int(type_name[-1]) if type_name[-1].isdigit() else 1
+
+
+def v2p_struct(cg):
+    """(match of struct V2P, its members as (type, name, semantic)), or None when there is no such struct or it holds a
+    declaration of another shape."""
+    for match in STRUCT.finditer(cg):
+        if match.group(1) != 'V2P':
+            continue
+        declarations = [d.strip() for d in strip_comments(match.group(2)).split(';') if d.strip()]
+        members = [V2P_MEMBER.fullmatch(d) for d in declarations]
+        if all(members):
+            return match, [member.groups() for member in members]
+    return None
+
+
+def opens_a_group(text, at):
+    """Whether the text before `at` ends in a parenthesis that only groups, as in `(i.t0).xy`; after a name, ")" or "]"
+    it is a call's."""
+    before = text[:at].rstrip()
+    if not before.endswith('('):
+        return False
+    token = re.search(r'(\w+|\S)\s*$', before[:-1])
+    return token is None or token.group(1) == 'return' or not re.fullmatch(r'\w+|[\])]', token.group(1))
+
+
+def use_width(text, start, end, declared):
+    """The components that one use of a member reads; text[start:end] is `i.member`. A swizzle says it, written after
+    the member or after parentheses that hold only the member (`(i.t0).xy`); every other use reads the whole of it."""
+    swizzle = SWIZZLE.match(text, end)
+    if not swizzle and opens_a_group(text, start):
+        closing = CLOSING_PARENTHESIS.match(text, end)
+        swizzle = closing and SWIZZLE.match(text, closing.end())
+    if not swizzle:
+        return declared
+    return max(SWIZZLE_WIDTHS[letter] for letter in swizzle.group(1))
+
+
+def blank(text, span):
+    """text with the characters of span as spaces, so that every other character keeps its place."""
+    return text[:span[0]] + ' ' * (span[1] - span[0]) + text[span[1]:]
+
+
+def input_reads(cg):
+    """(the members of struct V2P, {name: components read}) of a pixel program, or None when it does not take its inputs
+    through `main(V2P i)`. The struct passed whole, or a member it does not have, reads every member whole."""
+    text = strip_comments(cg)
+    struct = v2p_struct(text)
+    main = re.search(r'\bmain\s*\(([^()]*)\)', text)
+    parameter = main and re.fullmatch(r'\s*V2P\s+(\w+)\s*', main.group(1))
+    if not struct or not parameter:
+        return None
+    match, members = struct
+    declared = {name: components(type_name) for type_name, name, _ in members}
+    # the uses are everywhere but in the struct itself and in main's parameter
+    body = blank(blank(text, match.span()), main.span(1))
+    reads = {}
+    for use in re.finditer(r'(?<![\w.])%s(?!\w)' % parameter.group(1), body):
+        member = MEMBER_ACCESS.match(body, use.end())
+        if not member or member.group(1) not in declared:
+            return members, declared
+        name = member.group(1)
+        width = use_width(body, use.start(), member.end(), declared[name])
+        reads[name] = max(reads.get(name, 0), width)
+    return members, reads
+
+
+def outputs_word(members, reads):
+    """The outputs word of the members read. A texture coordinate takes two components at least (guide 1075)."""
+    word = 0
+    for _, name, semantic in members:
+        width = reads.get(name, 0)
+        if not width:
+            continue
+        if semantic in TEXCOORD_SEMANTICS:
+            word = with_texcoord_width(word, TEXCOORD_SEMANTICS[semantic], max(width, 2))
+        else:
+            word |= OUTPUT_BITS.get(semantic, 0)
+    return word
+
+
+def pixel_inputs(cg):
+    """The outputs word a translated pixel program reads: too wide where a use cannot be classed, never too narrow."""
+    found = input_reads(cg)
+    return ALL_OUTPUTS if found is None else outputs_word(*found)
+
+
+def rule_pixel_inputs(cg):
+    """(cg with struct V2P declaring only the inputs the program reads, each texture coordinate at the width it reads;
+    the word). The position stays, and so does a program whose inputs cannot be read. The compiled code is the same:
+    only declarations nothing reads are gone (test_build_bank.RealCompilerTest)."""
+    found = input_reads(cg)
+    if found is None:
+        return cg, ALL_OUTPUTS
+    members, reads = found
+    match = v2p_struct(cg)[0]
+    body = match.group(2)
+    for type_name, name, semantic in members:
+        if semantic not in TEXCOORD_SEMANTICS and semantic not in OUTPUT_BITS:
+            continue          # the position, and what the word does not carry
+        width = reads.get(name, 0)
+        if width > components(type_name):
+            raise TranslateError('pixel input %s is read to %d components and declared %s' % (name, width, type_name))
+        declaration = r'\b%s\s+%s\s*:\s*%s\s*;' % (type_name, name, semantic)
+        if not width:
+            body = re.sub(r'[ \t]*%s[ \t]*(?:\r?\n)?' % declaration, '', body, count=1)
+        elif semantic in TEXCOORD_SEMANTICS and components(type_name) > 2:
+            narrowed = type_name[:-1] + str(max(width, 2))
+            body = re.sub(r'\b%s(?=\s+%s\s*:)' % (type_name, name), narrowed, body, count=1)
+    cg = cg[:match.start(2)] + body + cg[match.end(2):]
+    return cg, outputs_word(members, reads)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
 LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)\w*|Buffer\s*<|StructuredBuffer|'
@@ -666,6 +831,9 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True):
     cg, samplers = rule_texture_declarations(cg)
     cg = rule_sampler_states(cg)
     cg = rule_sample_calls(cg, samplers)
+    outputs = ALL_OUTPUTS
+    if stage == 'pixel':
+        cg, outputs = rule_pixel_inputs(cg)   # after the variant rules: a variant may read less
     cg = rule_position_semantic(cg, stage)
     cg = rule_target_semantic(cg)
     cg = rule_vertex_index(cg)
@@ -674,7 +842,7 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True):
     left = LEFT_OVER.search(strip_comments(cg))
     if left:
         raise TranslateError('HLSL left over after the rules: %r' % left.group(0))
-    return Translation(cg, stage, mask, samplers, layout)
+    return Translation(cg, stage, mask, samplers, layout, outputs)
 
 
 def main():
