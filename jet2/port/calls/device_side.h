@@ -4,7 +4,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Which parts of Jet2's Present a call runs (spec M30-D18): the device part draws the frame's end and shows it, the
+// game part paces the game, counts its tick and reads its menu and stage flags.
+enum { JET2_PRESENT_DEVICE = 1, JET2_PRESENT_GAME = 2, JET2_PRESENT_BOTH = 3 };
+
 extern "C" {
+
+// Before the game thread changes what the device thread draws with (spec M30-D21): returns once every record has been
+// played. At once when nothing is unplayed, or when the caller is not the game thread in thread mode.
+void jet2_calls_wait_played(void);
 
 // The end of InitState: the device's initial state is in the game's arrays (spec M30-D4).
 void jet2_calls_state_initialised(void);

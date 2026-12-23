@@ -64,6 +64,7 @@ void* s_colour = nullptr;   // the fake device layer's bound targets
 void* s_depth = nullptr;
 bool s_render_target_ignored = false;
 float s_jet2_bar = 0, s_game_bar = 0;
+int s_skip_draw_answer = 0;
 
 // Jet2's reference counting on an XResource's Common, its first word: AddRef adds one, Release takes one and destroys
 // at the last. Both answer the new count.
@@ -164,6 +165,7 @@ void reset() {
     s_colour = s_depth = nullptr;
     s_render_target_ignored = false;
     s_jet2_bar = s_game_bar = 0;
+    s_skip_draw_answer = 0;
     s_stream_buffer = nullptr;
     s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
@@ -182,6 +184,7 @@ void hold_draws(bool held) {
     s_gate_opened.notify_all();
 }
 
+void set_skip_draw_answer(int answer) { s_skip_draw_answer = answer; }
 void keep_drawn_vertices(bool keep) { s_keep_vertices = keep; }
 void set_single_stream(bool single) { s_single_stream = single; }
 uint32_t single_stream_asked() { return s_single_stream_asked; }
@@ -397,6 +400,12 @@ float jet2game_bar(const void* colour, int hud) {
     call.on_game_thread = std::this_thread::get_id() == s_game_thread;
     s_game_calls.push_back(std::move(call));
     return s_game_bar;
+}
+// Jet2's Swap and HostSkipDraw, as their waiting paths run them.
+void jet2dev_D3DDevice_Swap(uint32_t flags) { note("D3DDevice_Swap", {flags}); }
+int jet2dev_HostSkipDraw(void) {
+    note("HostSkipDraw", {});
+    return s_skip_draw_answer;
 }
 float jet2dev_HostWindowBar(void) { return jet2_bar("HostWindowBar"); }
 float jet2dev_HostHudBar(void) { return jet2_bar("HostHudBar"); }

@@ -62,7 +62,7 @@ class Table(unittest.TestCase):
 
     def test_counts_by_kind(self):
         counts = collections.Counter(kind for _, _, kind, _ in entries.ENTRIES)
-        self.assertEqual(dict(counts), {'direct': 74, 'recorded': 21, 'game': 1, 'split': 5, 'waiting': 28,
+        self.assertEqual(dict(counts), {'direct': 74, 'recorded': 21, 'game': 1, 'split': 7, 'waiting': 26,
                                         'waiting_cxx': 4, 'not_an_entry': 6})
 
     def test_a_c_entry_is_named_by_its_symbol_and_a_cxx_one_by_its_source_name(self):
@@ -77,8 +77,8 @@ class Table(unittest.TestCase):
     def test_the_calls_the_plan_names_are_in_their_classes(self):
         kinds = {symbol: kind for symbol, _, kind, _ in entries.ENTRIES}
         for symbol, kind in (('D3DDevice_DrawVertices', 'recorded'), ('HostEndScene', 'recorded'),
-                             ('D3DDevice_GetTransform', 'game'), ('D3DDevice_Swap', 'waiting'),
-                             ('HostSkipDraw', 'waiting'), ('XGSetSurfaceHeader', 'waiting'),
+                             ('D3DDevice_GetTransform', 'game'), ('D3DDevice_Swap', 'split'),
+                             ('HostSkipDraw', 'split'), ('XGSetSurfaceHeader', 'waiting'),
                              ('_Z18HostHdrPeakChangedv', 'waiting_cxx'), ('D3DDevice_SetPixelShader', 'direct'),
                              ('D3DDevice_SetRenderState_Simple', 'direct'), ('g_burstRequested', 'not_an_entry')):
             self.assertEqual(kinds[symbol], kind, symbol)
@@ -87,7 +87,8 @@ class Table(unittest.TestCase):
         by_symbol = {symbol: (kind, reason) for symbol, _, kind, reason in entries.ENTRIES}
         for symbol, decision in (('D3DVertexBuffer_Lock', 'M30-D13'), ('D3DResource_Release', 'M30-D14'),
                                  ('D3DDevice_SetRenderTarget', 'M30-D14'), ('HostWindowBar', 'M30-D15'),
-                                 ('HostHudBar', 'M30-D15')):
+                                 ('HostHudBar', 'M30-D15'), ('D3DDevice_Swap', 'M30-D20'),
+                                 ('HostSkipDraw', 'M30-D21')):
             kind, reason = by_symbol[symbol]
             self.assertEqual(kind, 'split', symbol)
             self.assertIn(decision, reason, symbol)
@@ -97,7 +98,8 @@ class Table(unittest.TestCase):
             self.assertIn('M30-D14', reason, symbol)
 
     def test_the_functions_the_edits_add(self):
-        for name in ('jet2dev_single_stream', 'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar'):
+        for name in ('jet2dev_single_stream', 'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar',
+                     'jet2dev_present', 'jet2dev_frame_flags', 'jet2game_frame_flags', 'jet2game_tick_rate_pending'):
             self.assertIn(name, entries.ADDED_BY_EDITS)
 
     def test_the_renamed_data_and_game_functions(self):
@@ -124,7 +126,7 @@ class Generated(unittest.TestCase):
 
     def test_the_forced_header_renames_the_entries_the_game_functions_and_the_data(self):
         defines = self.defines()
-        self.assertEqual(len(defines), 21 + 1 + 28 + 4 + 5 + 2 + 3)
+        self.assertEqual(len(defines), 21 + 1 + 26 + 4 + 7 + 2 + 3)
         self.assertEqual(len(dict(defines)), len(defines))
         renamed = dict(defines)
         data = dict(entries.RENAMED_DATA)
@@ -140,8 +142,8 @@ class Generated(unittest.TestCase):
     def test_every_waiting_c_entry_has_a_trampoline_with_its_index(self):
         text = (self.out / 'trampolines.S').read_text(encoding='utf-8')
         lines = re.findall(r'^\s+waiting (\w+), (\d+)$', text, re.M)
-        self.assertEqual(len(lines), 28)
-        self.assertEqual([int(index) for _, index in lines], list(range(28)))
+        self.assertEqual(len(lines), 26)
+        self.assertEqual([int(index) for _, index in lines], list(range(26)))
         self.assertEqual([name for name, _ in lines], [name for _, name, _, _ in of_kind('waiting')])
         # a split entry is a function of ours, not a trampoline
         for _, name, _, _ in of_kind('split'):
@@ -156,8 +158,8 @@ class Generated(unittest.TestCase):
                          [name for _, name, _, _ in of_kind('waiting_cxx')] +
                          [name for _, name, _, _ in of_kind('split')])
         self.assertEqual(len(names), 37)
-        self.assertEqual(sorted(names[-5:]), ['D3DDevice_SetRenderTarget', 'D3DResource_Release',
-                                              'D3DVertexBuffer_Lock', 'HostHudBar', 'HostWindowBar'])
+        self.assertEqual(sorted(names[-7:]), ['D3DDevice_SetRenderTarget', 'D3DDevice_Swap', 'D3DResource_Release',
+                                              'D3DVertexBuffer_Lock', 'HostHudBar', 'HostSkipDraw', 'HostWindowBar'])
         indexes = {m.group(1): int(m.group(2))
                    for m in re.finditer(r'^#define JET2_WAITING_(?!COUNT)(\w+) (\d+)$', text, re.M)}
         self.assertEqual(indexes, {name: n for n, name in enumerate(names)})

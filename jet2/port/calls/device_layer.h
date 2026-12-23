@@ -59,6 +59,16 @@ void jet2dev_bind_targets(void* colour, void* depth);              // the replay
 void jet2dev_bound_targets(void** colour, void** depth);
 float jet2game_bar(const void* colour, int hud);                   // the bars' answer for a colour target
 
+// Swap and HostSkipDraw, split entries (spec M30 section 12).
+void jet2dev_D3DDevice_Swap(uint32_t flags);
+int jet2dev_HostSkipDraw(void);
+
+// inserted into device.cpp after Present (calls_patches.py, spec M30-D18, D19, D21)
+void jet2dev_present(int parts);                  // the parts given (JET2_PRESENT_*, device_side.h)
+void jet2dev_frame_flags(int menu, int stage);    // the device's copies of the menu and stage flags
+void jet2game_frame_flags(int* menu, int* stage);   // the game thread's
+int jet2game_tick_rate_pending(void);             // HostSkipDraw is about to change the tick rate
+
 void jet2dev_set_pixel_shader(const void* definition);             // inserted into device.cpp (calls_patches.py)
 void jet2_SetTransform_game(uint32_t state, const void* matrix);   // the game's half of SetTransform (calls_patches.py)
 int jet2dev_HostCurrentDrawAction(void** vtable);                  // replay.cpp: the last action played

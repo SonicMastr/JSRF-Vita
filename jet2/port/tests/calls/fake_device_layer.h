@@ -39,6 +39,8 @@ void hold_draws(bool held);
 // Every later draw also keeps the vertices it reads, in draw order, from its UP data or from stream 0 as the fake was
 // last told (Jet2's Fetch reads the same bytes): what a draw by reference and its copy must share.
 void keep_drawn_vertices(bool keep);
+// What jet2dev_HostSkipDraw answers (0 without a call).
+void set_skip_draw_answer(int answer);
 // What jet2dev_single_stream answers (true without a call), and the handle it was last asked about.
 void set_single_stream(bool single);
 uint32_t single_stream_asked();

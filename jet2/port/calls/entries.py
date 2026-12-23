@@ -24,10 +24,11 @@ RENAMED_DATA = [('D3D__RenderState', 'jet2dev_RenderState'), ('D3D__TextureState
 RENAMED_GAME_FUNCTIONS = ['HostCurrentDrawAction', 'HostDrawActionObject']
 
 # Functions calls_patches.py inserts into device.cpp for the entry points to call: the game's half of SetTransform and
-# the replay's half of SetPixelShader (spec M30-D5), and what the split entries need (spec M30-D13 to D15). They are no
-# entry of the game's.
+# the replay's half of SetPixelShader (spec M30-D5), what the split entries need (spec M30-D13 to D15) and Present's
+# two parts and the values that cross between them (spec M30-D18, D19). They are no entry of the game's.
 ADDED_BY_EDITS = ['jet2_SetTransform_game', 'jet2dev_set_pixel_shader', 'jet2dev_single_stream',
-                  'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar']
+                  'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar', 'jet2dev_present',
+                  'jet2dev_frame_flags', 'jet2game_frame_flags', 'jet2game_tick_rate_pending']
 
 
 def _functions(kind, reason, *names):
@@ -71,11 +72,9 @@ _WAITING = (
     _functions('waiting', 'It reads or changes what the device layer has bound, so every earlier call is played first.',
                'D3DDevice_CopyRects', 'D3DDevice_GetTexture2') +
     _functions('waiting', 'It runs the renderer or answers from it, so the device thread must have played everything.',
-               'D3DDevice_Reset', 'D3DDevice_Swap', 'Direct3D_CreateDevice', 'HostGraphicsShowing', 'HostShrinkScene') +
+               'D3DDevice_Reset', 'Direct3D_CreateDevice', 'HostGraphicsShowing', 'HostShrinkScene') +
     _functions('waiting', 'The game calls it nowhere: a wait is exact for it and it needs no record.',
                'D3DDevice_DrawIndexedVerticesUP') +
-    _functions('waiting', 'It moves the tick count, rarely, and a wait costs nothing when the ring is empty.',
-               'HostSkipDraw') +
     _functions('waiting', 'It writes a header that an unplayed draw may name, at load time.',
                'XGSetIndexBufferHeader', 'XGSetSurfaceHeader', 'XGSetVertexBufferHeader'))
 
@@ -96,7 +95,11 @@ _SPLIT = (
     _functions('split', 'The game thread takes and drops the references; the device thread binds (spec M30-D14).',
                'D3DDevice_SetRenderTarget') +
     _functions('split', 'It asks whether the target the game thread bound last is wide (spec M30-D15).',
-               'HostHudBar', 'HostWindowBar'))
+               'HostHudBar', 'HostWindowBar') +
+    _functions('split', 'The device thread plays the device part of Present while the game goes on (spec M30-D20).',
+               'D3DDevice_Swap') +
+    _functions('split', 'The pacing and ticks are the game thread\'s; a new tick rate waits (spec M30-D21).',
+               'HostSkipDraw'))
 
 # ---- direct --------------------------------------------------------------------------------------------------------
 

@@ -281,6 +281,11 @@ using namespace jet2::calls;
 
 extern "C" {
 
+void jet2_calls_wait_played(void) {
+    if (!is_game_thread()) return;   // no other thread has records of its own to wait for
+    wait_for_device(s_counters.waiting_us);
+}
+
 // Jet2's ResetSizes has bound the device's own two targets, inside CreateDevice or Reset (spec M30-D14).
 void jet2_calls_targets_bound(void* colour, void* depth) {
     s_game_copies.colour = colour;
