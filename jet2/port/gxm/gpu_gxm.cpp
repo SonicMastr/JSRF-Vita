@@ -291,6 +291,7 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
     Impl& i = *impl_;
     auto shader = std::make_unique<gpu::Shader>();
     shader->ref = resolve_shader(i.bank, *i.lookups, stage, source, attributes);
+    if (stage == gpu::STAGE_PIXEL) shader->discard = discard_facts(source);
     // Both variants of a pixel program draw with what the device sets up for either.
     for (const int32_t entry : {shader->ref.full, shader->ref.noblur}) {
         if (entry < 0) continue;

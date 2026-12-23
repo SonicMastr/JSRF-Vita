@@ -5,6 +5,7 @@
 
 #include "context_vita.h"
 #include "errors.h"
+#include "razor_vita.h"
 #include "host.h"
 #include "render_platform.h"
 #include "render_thread_vita.h"
@@ -19,6 +20,7 @@ class VitaRenderPlatform final : public RenderPlatform {
 public:
     bool create(std::string& err) {
         set_error_log(&log_line, nullptr);
+        load_razor_capture();   // before sceGxmInitialize
         return context_.create(ContextSizes{}, &log_line, nullptr, err);
     }
 

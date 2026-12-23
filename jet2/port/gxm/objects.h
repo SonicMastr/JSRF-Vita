@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 
+#include "draw_census.h"
 #include "geometry.h"
 #include "gpu.h"
 #include "programs.h"
@@ -35,6 +36,7 @@ struct Shader {
     // many bytes of constants, zero past what the game sends.
     uint16_t buffer_bytes = 0;
     uint8_t samplers = 0, cubes = 0;  // texture units the program samples, and which of those as cube maps
+    jet2::gxm::DiscardFacts discard;  // why the pixel program can discard (draw_census.h)
     void* render = nullptr;           // the render thread's
 };
 

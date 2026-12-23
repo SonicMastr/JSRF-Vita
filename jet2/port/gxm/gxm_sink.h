@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "draw_census.h"
 #include "scene_times.h"
 #include "decode.h"
 #include "frame_memory.h"
@@ -31,6 +32,7 @@ struct SinkConfig {
     volatile uint32_t* notification_words = nullptr;
     LogFunction log = nullptr;
     void* log_context = nullptr;
+    void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
 };
 
 // The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.
@@ -155,6 +157,7 @@ private:
     void close_frame();
     void finish_scene(const Notification* own_fragment);   // sceGxmEndScene, timed
     void report_times();
+    void count_draw(const SinkDraw& draw, uint32_t indices);   // while a census frame is being drawn
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
@@ -165,6 +168,9 @@ private:
     SceneTimes* times_;
     SceneInfo scene_info_;
     uint32_t scene_place_ = 0;
+    DrawCensus census_;
+    bool census_frame_ = false;
+    uint64_t census_at_us_ = 0;
     uint64_t times_logged_us_ = 0;
     ResourceWorker& worker_;
     ProgramCache& programs_;

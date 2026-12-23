@@ -1,0 +1,70 @@
+#include "draw_census.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+namespace jet2::gxm {
+
+DiscardFacts discard_facts(std::string_view hlsl) {
+    DiscardFacts facts;
+    const size_t test = hlsl.find("if (!(a ");
+    if (test != std::string_view::npos) {
+        facts.bits |= kAlphaTest;
+        facts.greater = hlsl.compare(test + 8, 3, "> r") == 0;
+    }
+    if (hlsl.find(".a == 0) discard") != std::string_view::npos) facts.bits |= kAlphaKill;
+    if (hlsl.find("clip(") != std::string_view::npos) facts.bits |= kClipPlane;
+    return facts;
+}
+
+void DrawCensus::add(const CensusDraw& draw) {
+    ++draws_;
+    const bool discards = draw.discard.bits != 0;
+    const int pass = (draw.blended ? 2 : 0) + (discards ? 1 : 0);
+    ++passes_[pass];
+    if (last_pass_ >= 0 && pass != last_pass_) ++switches_;
+    last_pass_ = pass;
+    if (draw.discard.bits & kAlphaTest) {
+        if (!draw.discard.greater) ++other_test_;
+        else if (draw.alpha_reference == 0) ++greater_zero_;
+        else ++greater_;
+    }
+    if (draw.discard.bits & kAlphaKill) ++kills_;
+    if (draw.discard.bits & kClipPlane) ++clips_;
+    if (discards && !draw.blended && draw.depth_write) ++discard_depth_;
+    Program& program = programs_[draw.program];
+    ++program.draws;
+    program.indices += draw.indices;
+    program.blended += draw.blended;
+    program.discard = draw.discard.bits;
+    program.noblur = draw.noblur;
+}
+
+void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
+    if (log != nullptr && draws_ != 0) {
+        char line[400];
+        std::snprintf(line, sizeof line,
+                      "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
+                      "discard %u; pass type changes %u; alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
+                      "opaque discard writing depth %u",
+                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], switches_, greater_zero_,
+                      greater_, other_test_, kills_, clips_, discard_depth_);
+        log(context, line);
+        std::vector<std::pair<uint64_t, Program>> top(programs_.begin(), programs_.end());
+        std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
+            return a.second.draws != b.second.draws ? a.second.draws > b.second.draws : a.first < b.first;
+        });
+        for (size_t i = 0; i < top.size() && i < 10; ++i) {
+            const Program& p = top[i].second;
+            std::snprintf(line, sizeof line,
+                          "gxm census program %016llx%s: %u draws (%u blended), %u indices, discard bits %u",
+                          static_cast<unsigned long long>(top[i].first), p.noblur ? " noblur" : "", p.draws, p.blended,
+                          p.indices, p.discard);
+            log(context, line);
+        }
+    }
+    *this = DrawCensus();
+}
+
+}  // namespace jet2::gxm

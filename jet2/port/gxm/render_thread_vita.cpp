@@ -10,6 +10,7 @@
 #include "errors.h"
 #include "gxm_sink.h"
 #include "programs_vita.h"
+#include "razor_vita.h"
 #include "render_loop.h"
 #include "scene_times.h"
 #include "wake_vita.h"
@@ -93,6 +94,7 @@ void RenderThread::run() {
     config.notification_words = args_.context->notification_words();
     config.log = args_.log;
     config.log_context = args_.log_context;
+    config.presented = &razor_presented;
     // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
     SemaWake vertex_wake, fragment_wake;
     std::string wake_error;

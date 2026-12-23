@@ -12,6 +12,7 @@ from jet2_scripts import load_vita
 SDK_LIBRARIES = ['SDL3', 'SceGxm_stub', 'SceDisplay_stub', 'SceCtrl_stub', 'SceTouch_stub', 'SceAudio_stub',
                  'SceAudioIn_stub', 'SceKernelDmacMgr_stub', 'SceAppMgr_stub', 'SceCommonDialog_stub',
                  'SceSysmodule_stub', 'SceMotion_stub', 'SceHid_stub', 'SceIme_stub', 'ScePower_stub',
+                 'SceRazorCapture_stub_weak',
                  'SceProcessmgr_stub', 'SceAppUtil_stub', 'SceCamera_stub', 'SceNet_stub', 'SceNetCtl_stub', 'm']
 # Game objects call these by the C library's names, but the library's wchar_t is 32 bits and the game's 16: rename
 # them, so that they show up as undefined instead of silently linking to the wrong function.

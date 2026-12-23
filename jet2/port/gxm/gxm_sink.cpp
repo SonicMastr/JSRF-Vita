@@ -426,11 +426,30 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
     ++scene_info_.draws;
+    if (census_frame_) count_draw(draw, stream.index_count);
     scene_info_.vertices += stream.vertex_count;
     scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
     if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
     return true;
+}
+
+void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
+    const gpu::Shader& pixel = *draw.pixel_shader;
+    CensusDraw seen;
+    seen.program = pixel.ref.hash;
+    seen.discard = pixel.discard;
+    seen.noblur = draw.without_blur && pixel.ref.noblur >= 0;
+    seen.blended = draw.state->blendEnable != 0;
+    seen.depth_write = draw.depth != nullptr && draw.state->depthEnable != 0 && draw.state->depthWrite != 0;
+    // PixelConstants.alphaReference.x (Jet2 shaders.cpp), a float at byte 320
+    constexpr uint32_t kAlphaReference = 320;
+    float reference = 0;
+    if (draw.pixel_constants != nullptr && draw.pixel_constant_bytes >= kAlphaReference + sizeof reference)
+        std::memcpy(&reference, draw.pixel_constants + kAlphaReference, sizeof reference);
+    seen.alpha_reference = static_cast<uint32_t>(reference);
+    seen.indices = indices;
+    census_.add(seen);
 }
 
 void GxmSink::draw(const SinkDraw& draw) {
@@ -502,6 +521,11 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     scene_info_.draws = picture != nullptr ? 1 : 0;
     finish_scene(&done);
     scene_place_ = 0;
+    if (census_frame_) census_.report(config_.log, config_.log_context, frame);
+    // the next frame is counted every five seconds
+    const uint64_t now_us = calls::now_us();
+    census_frame_ = now_us - census_at_us_ >= 5000000;
+    if (census_frame_) census_at_us_ = now_us;
     ended_[word] = frame;
     check(calls::pad_heartbeat(display.surface, display.sync));   // lets Razor find the frame's end
     presenter_.mark_drawn();
@@ -545,6 +569,7 @@ void GxmSink::present(uint32_t frame) {
     if (frame >= 2) wait_for_frame(frame - 2);
     complete_finished_frames();
 
+    if (config_.presented != nullptr) config_.presented(frame);
     close_frame();
     memory_.begin_frame(frame_);
     report_times();

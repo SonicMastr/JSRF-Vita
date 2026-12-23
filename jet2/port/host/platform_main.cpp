@@ -11,6 +11,8 @@
 //   --run-for <seconds>  end the process after so long
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
+//   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
+//   --razor-frame <n>    which frame (default 1200)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
 #include <jet2_platform.h>
 
@@ -93,6 +95,7 @@ struct Options {
 	jet2::Config folders;
 	std::string renderer = "null";
 	std::string bank;
+	std::string razorGpu, razorFrame;   // --razor-gpu, --razor-frame
 	bool console = false;
 	unsigned runFor = 0;   // seconds; 0: no limit
 };
@@ -120,6 +123,8 @@ Options ReadOptions(int argc, char ** argv) {
 		else if (name == "--run-for") options.runFor = static_cast<unsigned>(strtoul(value.c_str(), nullptr, 10));
 		else if (name == "--bank") options.bank = value;
 		else if (name == "--console") options.console = value != "0";
+		else if (name == "--razor-gpu") options.razorGpu = value;
+		else if (name == "--razor-frame") options.razorFrame = value;
 		else printf("options: %s is not one of this port's\n", name.c_str());
 	}
 	return options;
@@ -224,6 +229,8 @@ int main(int argc, char ** argv) {
 	// what the port's other files read (host/renderer.cpp, gxm/gpu_gxm_vita.cpp)
 	setenv("JET2_RENDERER", options.renderer.c_str(), 1);
 	if (!options.bank.empty()) setenv("JET2_BANK", options.bank.c_str(), 1);
+	if (!options.razorGpu.empty()) setenv("JET2_RAZOR_GPU", options.razorGpu.c_str(), 1);
+	if (!options.razorFrame.empty()) setenv("JET2_RAZOR_FRAME", options.razorFrame.c_str(), 1);
 	const std::string userdata = options.folders.userdata.empty() ? options.folders.base + "/save" : options.folders.userdata;
 	setenv("JET2_MISS_FILE", (userdata + "/shader_misses.txt").c_str(), 0);
 	LogFolders(options.folders);

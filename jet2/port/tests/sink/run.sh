@@ -65,7 +65,7 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
         esac
     done
     "$VITASDK/bin/arm-vita-eabi-g++" "${objects[@]}" -o "$out/vita_link.elf" -Wl,--fatal-warnings -lSceGxm_stub \
-        -lSceDisplay_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub
+        -lSceDisplay_stub -lSceSysmem_stub -lSceKernelThreadMgr_stub -lSceProcessmgr_stub -lSceSysmodule_stub -lSceRazorCapture_stub_weak
     echo "Vita link check: OK"
 else
     echo "Vita compile check skipped: no VitaSDK at $VITASDK"
