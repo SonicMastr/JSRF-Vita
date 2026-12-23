@@ -46,6 +46,7 @@ def game(paths):
     return [*target(paths, GAME_TRIPLE), '-D_XBOX', *COMMON, GAME_ALIGN,
             '-fshort-wchar',                     # wchar_t is 16 bits to the game's structures
             '-fpack-struct=4',                   # Jet2's /Zp4, for every game unit
+            *config.EXTRA_GAME_FLAGS,
             '-fno-strict-return', '-ftrivial-auto-var-init=zero', '-fno-vectorize', '-fno-slp-vectorize',   # Jet2's
             # Jet2's too: what the 2002 compiler took (clang 18 makes some of these errors even under -w)
             '-Wno-incompatible-pointer-types', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
