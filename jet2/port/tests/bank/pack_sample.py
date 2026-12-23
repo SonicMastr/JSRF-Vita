@@ -15,9 +15,10 @@ def program(tag, size=0x52):
     return b'GXP\0' + bytes([1, 4, 0, 0]) + size.to_bytes(4, 'little') + bytes([tag]) + bytes(size - 13)
 
 
-def entry(name_hash, stage, variant, mask, tag, attributes=(), samplers=()):
+def entry(name_hash, stage, variant, mask, tag, attributes=(), samplers=(), outputs=build_bank.translate.ALL_OUTPUTS):
     return {'ok': True, 'name': name_hash, 'hash': name_hash, 'stage': stage, 'variant': variant,
-            'attribute_mask': mask, 'compiler_sha256': '11' * 32, 'buffer_bytes': 64, 'discard': False,
+            'attribute_mask': mask, 'outputs': outputs, 'compiler_sha256': '11' * 32, 'buffer_bytes': 64,
+            'discard': False,
             'depth_write': True, 'samplers': [list(item) for item in samplers],
             'attributes': [['input', 'ATTR%d' % number, 'float4', 4 * index]
                            for index, number in enumerate(attributes)],

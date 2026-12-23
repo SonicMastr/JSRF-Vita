@@ -3,22 +3,25 @@
 // the PC (jet2/port/tests/bank).
 //
 // The file is written by tools/jet2shaders/build_bank.py. It derives from the game and from Jet2 and is never committed.
-// All numbers are little-endian.
+// All numbers are little-endian. The builder writes format 2; format 1, the banks without outputs words, is read too,
+// so that one build of the port draws with a bank of either kind.
 //
 //   header, 64 bytes
 //     0  char[8]  "JET2GXMB"
-//     8  u32      format, 1
+//     8  u32      format, 1 or 2
 //    12  u32      the size of the whole file
 //    16  u32      number of entries
 //    20  u32      offset of the entry table
 //    24  u32      offset of the reflection area
 //    28  u32      size of the reflection area
 //    32  u8[32]   SHA-256 of the psp2cgc that compiled the programs (information only)
-//   entry table, 32 bytes an entry, sorted ascending by (hash, stage, variant, attribute mask), no key twice
+//   entry table, 32 bytes an entry, sorted ascending by (hash, stage, variant, attribute mask) in format 1 and by
+//   (hash, stage, variant, attribute mask, outputs word) in format 2, no key twice
 //     0  u64      FNV-1a 64 of the HLSL source bytes; for a fallback, its number below
 //     8  u8       stage: 0 vertex, 1 pixel (gpu::Stage)
 //     9  u8       variant: 0 full, 1 without the blur taps, 2 fallback, 3 and 4: 0 and 1 without the alpha test,
-//                  5 and 6: 1 and 4 without the texture scale
+//                  5 and 6: 1 and 4 without the texture scale, 7 (format 2) a vertex program that writes only the
+//                  outputs of its word
 //    10  u16      attribute mask: bit n is set when the source declares ATTRn
 //    12  u32      offset of the program (16-byte aligned)
 //    16  u32      size of the program
@@ -28,12 +31,24 @@
 //    27  u8       of those, the units sampled as a cube map
 //    28  u8       number of attributes
 //    29  u8       flags: 1 the program discards, 2 it writes depth
-//    30  u16      vertex stride for the mask: 16 bytes for every input the source declares
+//    30  u16      format 1: the vertex stride for the mask, 16 bytes for every input the source declares
+//                 format 2: the outputs word (below); the stride is computed from the mask
 //   reflection area: per vertex entry, its attributes in ascending order, 4 bytes each
 //     0  u8       n of ATTRn
 //     1  u8       the attribute's regIndex (SceGxmVertexAttribute)
 //     2  u16      its offset in the vertex: 16 bytes for every input of the mask below n
 //   programs: GXP images, each 16-byte aligned
+//
+// The outputs word (tools/jet2shaders/translate.py): bits 0-1, 2-3, 4-5 and 6-7 are TEXCOORD0 to 3, 0 not there, 1 two
+// components, 2 three, 3 four; bit 8 the fog coordinate, bit 9 COLOR0, bit 10 COLOR1; 0x07FF is everything. A pixel
+// entry holds what its program reads, closed: the texture coordinates below the highest read are there too, all four
+// when the fog coordinate (TEXCOORD4) is read, so that a vertex program's TEXCOORDs are one range from TEXCOORD0 (guide
+// 848: fragment programs are created without a vertex program). A variant 7 entry holds the closed word it writes; a
+// whole vertex program and a fallback hold 0x07FF. Only the builder derives a word; the reader compares words.
+//
+// The line "want <mask, 4 hex> <hash, 16 hex> <outputs, 3 hex>\n" asks for the variant 7 of the vertex program with that
+// mask and hash for that closed word. The device appends such lines to its miss file; build_bank.py --wanted and
+// --misses read them.
 //
 // An input the compiler removed has no attribute record, but it keeps its place in the vertex: the host's vertices
 // hold every input of the mask, so the stride and the offsets come from the mask, not from the program.
