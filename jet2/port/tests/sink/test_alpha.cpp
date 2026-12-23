@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -210,6 +212,128 @@ TEST_CASE("alpha: where the diffuse alpha of a vertex program comes from") {
                        "o.d0 = saturate(oD0);\n")
               .kind == VertexAlpha::kUnknown);
     CHECK(vertex_alpha("o.d0 = saturate(oD0);\n").kind == VertexAlpha::kOne);
+}
+
+namespace {
+
+// One instruction of a translated vertex program: the three operands, what M is, and the register write.
+std::string instruction(const char* a, const char* b, const char* m, const char* write) {
+    return std::string("\t{\n\t\tfloat4 A = (") + a + "), B = (" + b + "), C = (v0.xyzw);\n\t\tfloat4 M = " + m +
+           ";\n\t\t" + write + "\n\t}\n";
+}
+const char* const kProgramEnd = "\to.d0 = saturate(oD0);\n";
+constexpr uint16_t kC96y = 320 + 16 * 96 + 4, kC97w = 320 + 16 * 97 + 12;
+
+}  // namespace
+
+TEST_CASE("alpha: a diffuse alpha that is the product of two constants") {
+    // the character programs: r6.w is a constant's y, and the colour another constant times r6
+    const std::string fade = instruction("c[96].yyyy", "v0.xyzw", "A", "r6.w = M.w;");
+    const std::string colour = instruction("c[97].xyzw", "r6.xyzw", "Mul(A, B)", "oD0.xyzw = M.xyzw;");
+    VertexAlpha alpha = vertex_alpha(fade + colour + kProgramEnd);
+    CHECK(alpha.kind == VertexAlpha::kProduct);
+    CHECK(alpha.offset == kC97w);
+    CHECK(alpha.factor == kC96y);
+    // the operands the other way round, and two constants with no register between
+    alpha = vertex_alpha(fade + instruction("r6.xyzw", "c[97].xyzw", "Mul(A, B)", "oD0.w = M.w;") + kProgramEnd);
+    CHECK(alpha.kind == VertexAlpha::kProduct);
+    CHECK(alpha.offset == kC96y);
+    CHECK(alpha.factor == kC97w);
+    alpha = vertex_alpha(instruction("c[97].xyzw", "c[96].yyyy", "Mul(A, B)", "oD0.xyzw = M.xyzw;") + kProgramEnd);
+    CHECK(alpha.kind == VertexAlpha::kProduct);
+    CHECK(alpha.factor == kC96y);
+    // a write of the register's x, y and z leaves its w; a whole write from a constant replaces it
+    const std::string xyz = instruction("v0.xyzw", "c[4].xyzw", "Mul(A, B)", "r6.xyz = M.xyz;");
+    CHECK(vertex_alpha(fade + xyz + colour + kProgramEnd).factor == kC96y);
+    const std::string whole = instruction("c[5].xyzw", "v0.xyzw", "A", "r6.xyzw = M.xyzw;");
+    alpha = vertex_alpha(fade + whole + colour + kProgramEnd);
+    CHECK(alpha.kind == VertexAlpha::kProduct);
+    CHECK(alpha.factor == 320 + 16 * 5 + 12);
+    // a register that holds a constant, copied to the colour, is that constant
+    alpha = vertex_alpha(fade + instruction("r6.wwww", "v0.xyzw", "A", "oD0.w = M.w;") + kProgramEnd);
+    CHECK(alpha.kind == VertexAlpha::kConstant);
+    CHECK(alpha.offset == kC96y);
+
+    // not a product of constants: the register computed after the constant, never written, read at another lane,
+    // filled from an attribute; a multiply and add; a constant addressed through a0
+    const std::string computed = instruction("r6.wwww", "c[100].zzzz", "min(A, B)", "r6.w = M.w;");
+    CHECK(vertex_alpha(fade + computed + colour + kProgramEnd).kind == VertexAlpha::kUnknown);
+    CHECK(vertex_alpha(colour + kProgramEnd).kind == VertexAlpha::kUnknown);
+    CHECK(vertex_alpha(fade + instruction("c[97].xyzw", "r6.xyzx", "Mul(A, B)", "oD0.xyzw = M.xyzw;") + kProgramEnd)
+              .kind == VertexAlpha::kUnknown);
+    const std::string attribute = "\tfloat4 v3 = i.a3;\n" + instruction("v3.xyzw", "v0.xyzw", "A", "r6.w = M.w;");
+    CHECK(vertex_alpha(attribute + colour + kProgramEnd).kind == VertexAlpha::kUnknown);
+    CHECK(vertex_alpha(fade + instruction("c[97].xyzw", "r6.xyzw", "Mul(A, B) + C", "oD0.xyzw = M.xyzw;") +
+                       kProgramEnd)
+              .kind == VertexAlpha::kUnknown);
+    CHECK(vertex_alpha(instruction("c[a0 + 96].yyyy", "v0.xyzw", "A", "r6.w = M.w;") + colour + kProgramEnd).kind ==
+          VertexAlpha::kUnknown);
+}
+
+TEST_CASE("alpha: the diffuse alpha a draw's vertex constants give") {
+    std::vector<float> constants(848, 0.0f);   // 3392 bytes: the defaults and c[0] to c[191], which begins at 320
+    const auto set = [&](uint16_t offset, float value) { constants[offset / 4] = value; };
+    const uint32_t bytes = static_cast<uint32_t>(constants.size() * sizeof(float));
+    const VertexAlpha one{VertexAlpha::kOne};
+    const VertexAlpha constant{VertexAlpha::kConstant, 0, kC97w};
+    const VertexAlpha product{VertexAlpha::kProduct, 0, kC97w, kC96y};
+    CHECK(constant_vertex_alpha(one, nullptr, 0) == 1.0f);
+    set(kC97w, 0.5f);
+    set(kC96y, 0.25f);
+    CHECK(constant_vertex_alpha(constant, constants.data(), bytes) == 0.5f);
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == 0.125f);
+    // the program saturates the colour: more than 1 is 1, also when one of the two alone is more
+    set(kC96y, 4.0f);
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == 1.0f);
+    set(kC97w, 0.125f);
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == 0.5f);
+    set(kC97w, 3.0f);
+    CHECK(constant_vertex_alpha(constant, constants.data(), bytes) == 1.0f);
+    // nothing known: a zero or a negative factor stays what it is, and what cannot be read or is no number is -1
+    set(kC97w, 0.0f);
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == 0.0f);
+    set(kC97w, -0.5f);
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == -2.0f);
+    set(kC97w, std::numeric_limits<float>::infinity());
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == -1.0f);
+    set(kC97w, std::numeric_limits<float>::quiet_NaN());
+    CHECK(constant_vertex_alpha(product, constants.data(), bytes) == -1.0f);
+    CHECK(constant_vertex_alpha(constant, constants.data(), bytes) == -1.0f);
+    set(kC97w, 0.5f);
+    CHECK(constant_vertex_alpha(product, constants.data(), kC97w + 3) == -1.0f);   // the bytes end inside it
+    CHECK(constant_vertex_alpha(product, nullptr, bytes) == -1.0f);
+    CHECK(constant_vertex_alpha(VertexAlpha{}, constants.data(), bytes) == -1.0f);
+    CHECK(constant_vertex_alpha(VertexAlpha{VertexAlpha::kAttribute, 3, 0}, constants.data(), bytes) == -1.0f);
+}
+
+TEST_CASE("alpha: the texels of a block one by one") {
+    // BC3 with a0 > a1: eight values. Three bits a texel from byte 2: texel 5 has index 1, the others index 0
+    uint8_t bc3[16] = {200, 100};
+    bc3[3] = 0x80;   // bit 15
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 5) == 100);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 4) == 200);
+    // a0 <= a1: six values, index 6 is 0 and index 7 is 255
+    bc3[0] = 100;
+    bc3[1] = 200;
+    bc3[2] = 6 | 7 << 3 | 2 << 6;   // texel 0: index 6; texel 1: index 7; texel 2: index 2, of its three bits the low two
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 0) == 0);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 1) == 255);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 2) == (4 * 100 + 1 * 200) / 5);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC3, bc3, 5) == 200);
+    uint8_t smallest = 255;
+    for (uint32_t i = 0; i < 16; ++i) smallest = std::min(smallest, block_texel_alpha(gpu::FORMAT_BC3, bc3, i));
+    CHECK(smallest == min_alpha_bc3(bc3, 4, 4, 16));
+    // BC2: four bits a texel, the low nibble first
+    uint8_t bc2[16] = {0x3F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F};
+    CHECK(block_texel_alpha(gpu::FORMAT_BC2, bc2, 0) == 255);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC2, bc2, 1) == 3 * 17);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC2, bc2, 15) == 0);
+    // BC1: index 3 is transparent in a block of three colours (colour0 <= colour1) only
+    uint8_t bc1[8] = {0, 0, 1, 0, 0, 0, 0, 3 << 6};   // texel 15 has index 3
+    CHECK(block_texel_alpha(gpu::FORMAT_BC1, bc1, 15) == 0);
+    CHECK(block_texel_alpha(gpu::FORMAT_BC1, bc1, 14) == 255);
+    bc1[0] = 2;   // colour0 > colour1: four colours
+    CHECK(block_texel_alpha(gpu::FORMAT_BC1, bc1, 15) == 255);
 }
 
 TEST_CASE("alpha: the smallest alpha of each texture format") {

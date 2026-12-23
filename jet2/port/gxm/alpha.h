@@ -28,18 +28,26 @@ AlphaFormula alpha_formula(std::string_view hlsl);
 
 // Where the alpha of a vertex program's diffuse colour comes from.
 struct VertexAlpha {
-    enum Kind : uint8_t { kUnknown, kOne, kConstant, kAttribute };
+    enum Kind : uint8_t { kUnknown, kOne, kConstant, kAttribute, kProduct };
     Kind kind = kUnknown;
     uint8_t attribute = 0;   // n of ATTRn
     uint16_t offset = 0;     // bytes into the vertex constants
+    uint16_t factor = 0;     // kProduct: the bytes of the constant that the one at `offset` is multiplied by
 };
 VertexAlpha vertex_alpha(std::string_view hlsl);
+// The alpha that a vertex program of `from` gives every vertex with these vertex constants, at most 1 (the program
+// saturates its colour). -1 when the constants do not say: an attribute, an unknown source, a constant outside the
+// bytes or one that is no finite number.
+float constant_vertex_alpha(const VertexAlpha& from, const void* constants, uint32_t bytes);
 
 // The smallest alpha of a level's texels, 0 to 255, for the formats the game's textures are uploaded in.
 uint8_t min_alpha_bgra8(const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch);
 uint8_t min_alpha_bc1(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch);
 uint8_t min_alpha_bc2(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch);
 uint8_t min_alpha_bc3(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch);
+
+// The alpha of texel `i` (row by row, 0 to 15) of one block of a BC1, BC2 or BC3 level.
+uint8_t block_texel_alpha(gpu::Format format, const uint8_t* block, uint32_t i);
 
 // How many of a level's texels have alpha 0, for the census.
 uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch);

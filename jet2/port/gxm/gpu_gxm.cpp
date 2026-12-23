@@ -367,15 +367,13 @@ AlphaBounds alpha_bounds(const gpu::Draw& draw, const DrawInfo& info, const Alph
         bounds.factor = constant_alpha(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha);
     if (formula.vertex == 0) return bounds;
     const VertexAlpha& from = draw.vertexShader->vertex_alpha;
-    if (from.kind == VertexAlpha::kOne) {
-        bounds.vertex = 1;
-    } else if (from.kind == VertexAlpha::kConstant) {
-        bounds.vertex = constant_alpha(draw.vertexConstants, draw.vertexConstantBytes, from.offset);
-    } else if (from.kind == VertexAlpha::kAttribute) {
+    if (from.kind == VertexAlpha::kAttribute) {
         unkept = draw.geometry == nullptr;
         const uint16_t mask = draw.vertexShader->ref.mask;
         if (!unkept && (mask >> from.attribute & 1))
             bounds.vertex = draw.geometry->min_w[attribute_offset(mask, from.attribute) / kVertexVectorBytes];
+    } else {
+        bounds.vertex = constant_vertex_alpha(from, draw.vertexConstants, draw.vertexConstantBytes);
     }
     return bounds;
 }
