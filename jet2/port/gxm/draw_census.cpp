@@ -47,6 +47,7 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (draw.discard.bits & kAlphaKill) ++kills_;
     if (draw.discard.bits & kClipPlane) ++clips_;
     if (discards && !draw.blended && draw.depth_write) ++discard_depth_;
+    if (draw.fragment_off) ++fragment_off_;
     if ((draw.decision == AlphaDecision::kKeptTexture || draw.decision == AlphaDecision::kKeptRegion ||
          draw.decision == AlphaDecision::kRemovedRegion) && draw.texture != nullptr) {
         Cutout& cutout = cutouts_[draw.texture];
@@ -65,13 +66,13 @@ void DrawCensus::add(const CensusDraw& draw) {
 
 void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
     if (log != nullptr && draws_ != 0) {
-        char line[400];
+        char line[512];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
                       "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u; alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
-                      "opaque discard writing depth %u",
+                      "opaque discard writing depth %u; fragment program off %u",
                       frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, greater_zero_,
-                      greater_, other_test_, kills_, clips_, discard_depth_);
+                      greater_, other_test_, kills_, clips_, discard_depth_, fragment_off_);
         log(context, line);
         // "name draws/indices" of what was decided for the draws
         // each texture that keeps a test, once, the busiest first

@@ -81,6 +81,7 @@ constexpr uint32_t kTwoSidedDisabled = 0, kWClampEnabled = 0x00008000;
 constexpr uint32_t kFilterPoint = 0, kFilterLinear = 1;
 constexpr uint32_t kMipFilterDisabled = 0, kMipFilterEnabled = 0x00000200;
 constexpr uint32_t kAddressRepeat = 0, kAddressMirror = 1, kAddressClamp = 2;
+constexpr uint32_t kFragmentProgramEnabled = 0, kFragmentProgramDisabled = 0x00200000;   // SceGxmFragmentProgramMode
 }  // namespace value
 
 // ---- the calls ------------------------------------------------------------------------------------------------------
@@ -139,6 +140,11 @@ inline void set_region_clip(GxmContext* c, uint32_t mode, uint32_t x_min, uint32
     sceGxmSetRegionClip(c, SceGxmRegionClipMode(mode), x_min, y_min, x_max, y_max);
 }
 inline void set_two_sided(GxmContext* c, uint32_t mode) { sceGxmSetTwoSidedEnable(c, SceGxmTwoSidedMode(mode)); }
+// Front faces only: two-sided rendering stays off (DrawState::scene_began), and the back-face call applies only with it
+// (Graphics Internals Guide line 2826).
+inline void set_fragment_program_enable(GxmContext* c, uint32_t mode) {
+    sceGxmSetFrontFragmentProgramEnable(c, SceGxmFragmentProgramMode(mode));
+}
 inline void set_w_clamp(GxmContext* c, uint32_t mode) { sceGxmSetWClampEnable(c, SceGxmWClampMode(mode)); }
 
 // Scenes and synchronisation (3.6 to 3.8). vertexSyncObject is reserved and stays null.
@@ -229,6 +235,7 @@ void set_viewport(GxmContext* c, float x_offset, float x_scale, float y_offset, 
                   float z_scale);
 void set_region_clip(GxmContext* c, uint32_t mode, uint32_t x_min, uint32_t y_min, uint32_t x_max, uint32_t y_max);
 void set_two_sided(GxmContext* c, uint32_t mode);
+void set_fragment_program_enable(GxmContext* c, uint32_t mode);
 void set_w_clamp(GxmContext* c, uint32_t mode);
 
 int begin_scene(GxmContext* c, const RenderTarget* target, SyncObject* fragment_sync, const ColourSurface* colour,

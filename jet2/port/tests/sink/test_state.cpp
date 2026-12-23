@@ -293,3 +293,17 @@ TEST_CASE("bindings: a texture unit is set again when the texture or its sampler
     bindings.texture(fake_gxm::context(), 0, 6, words, facts, sampler, gaps);
     CHECK(fake_gxm::log().size() == 2);
 }
+
+TEST_CASE("the fragment program is turned off and on only when it changes, and stays over a scene") {
+    fake_gxm::reset();
+    DrawState draw_state;
+    CHECK(draw_state.set_fragment_off(fake_gxm::context(), true));
+    CHECK(fake_gxm::log() == std::vector<std::string>{"fragment_enable 0"});
+    draw_state.scene_began(fake_gxm::context());
+    fake_gxm::clear_log();
+    CHECK(draw_state.set_fragment_off(fake_gxm::context(), true));
+    CHECK(fake_gxm::log().empty());
+    draw_state.allow_fragment_off(false);
+    CHECK_FALSE(draw_state.set_fragment_off(fake_gxm::context(), true));
+    CHECK(fake_gxm::log() == std::vector<std::string>{"fragment_enable 1"});
+}

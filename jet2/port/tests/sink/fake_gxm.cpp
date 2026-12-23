@@ -153,6 +153,9 @@ void set_region_clip(GxmContext*, uint32_t mode, uint32_t x_min, uint32_t y_min,
         add("clip %08x %u,%u %u,%u", mode, x_min, y_min, x_max, y_max);
 }
 void set_two_sided(GxmContext*, uint32_t mode) { add("two_sided %u", mode); }
+void set_fragment_program_enable(GxmContext*, uint32_t mode) {
+    add("fragment_enable %d", mode == value::kFragmentProgramEnabled);
+}
 void set_w_clamp(GxmContext*, uint32_t mode) { add("w_clamp %d", mode == value::kWClampEnabled); }
 
 int begin_scene(GxmContext*, const RenderTarget* target, SyncObject* fragment_sync, const ColourSurface* colour,

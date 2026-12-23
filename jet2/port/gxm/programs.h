@@ -67,6 +67,10 @@ struct FragmentPatch {
 // factor is taken from the source alpha instead (renderer design 2.3).
 FragmentPatch fragment_patch(const gpu::State& state, gpu::Format target, bool* approximated);
 
+// Whether nothing of the draw's colour reaches the target: no channel is written, or the blend adds zero of the source
+// to one of the destination.
+bool colour_unused(const gpu::State& state);
+
 struct VertexSlot {
     uint16_t offset;
     uint8_t reg;   // SceGxmVertexAttribute::regIndex
@@ -152,6 +156,7 @@ struct DrawPrograms {
     uint16_t vertex_buffer_bytes = 0, pixel_buffer_bytes = 0;   // 0: nothing to set as uniform buffer 0
     uint8_t samplers = 0, cubes = 0;                            // of the fragment program
     bool vertex_fallback = false, pixel_fallback = false;
+    bool fragment_discards_or_writes_depth = false;   // of the fragment program that is bound (bank flags)
 };
 
 struct ProgramStats {

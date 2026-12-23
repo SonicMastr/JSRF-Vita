@@ -56,6 +56,12 @@ public:
     void set_viewport(GxmContext* context, const float viewport[4]);
     // Region clip for a scissor rectangle in a target of that size. False when nothing is left: skip the draw.
     bool set_scissor(GxmContext* context, const RECT& scissor, uint32_t width, uint32_t height, Gaps& gaps);
+    // Turns the fragment program off for the next draws, or on again. Off is for a draw whose colour goes nowhere and
+    // whose program neither discards nor writes depth, which would be lost with it (Graphics Internals Guide line 306).
+    // The context keeps the setting like the rest of the state (line 559), also over scenes. True when it is off.
+    bool set_fragment_off(GxmContext* context, bool off);
+    // False keeps every program running: the second drawing of the frame check (JET2_GXM_DISCARD=check).
+    void allow_fragment_off(bool allow) { fragment_off_allowed_ = allow; }
 
 private:
     // The bytes of the last state applied, so a repeated draw costs one compare.
@@ -69,6 +75,8 @@ private:
     uint32_t depth_func_ = kUnset, depth_write_ = kUnset;
     uint32_t stencil_ops_ = kUnset, stencil_masks_ = kUnset, stencil_ref_ = kUnset;
     uint32_t cull_ = kUnset, polygon_ = kUnset, bias_ = kUnset;
+    uint32_t fragment_mode_ = kUnset;
+    bool fragment_off_allowed_ = true;
     bool line_width_set_ = false;
     uint32_t viewport_[4] = {kUnset, kUnset, kUnset, kUnset};
     uint32_t clip_min_ = kUnset, clip_max_ = kUnset;

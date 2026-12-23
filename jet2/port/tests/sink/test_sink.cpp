@@ -69,7 +69,7 @@ TEST_CASE("the first draw of a frame: background depth clear, a colour clear qua
                 // the colour clear: the fallback programs on an oversized quad, depth and stencil untouched
                 "clip none", "depth_func 7", "depth_write 0", "stencil func=7 ops=0,0,0 masks=0,0", "stencil_ref 0",
                 "cull 0", "polygon 0", "depth_bias 0 0", "viewport 320 320 240 -240 0 1", "vprog v1/32/u16",
-                "fprog f9", "stream 0 sink", "vubo 0 sink", "fubo 0 sink",
+                "fprog f9", "fragment_enable 1", "stream 0 sink", "vubo 0 sink", "fubo 0 sink",
                 "tex 0 t1 filter=0/0/0 addr=2,2 bias=31 mips=1", "draw prim=0c000000 u16 sink n=4",
                 // the draw: only what differs from the clear
                 "depth_func 6", "depth_write 1", "cull 2", "vprog v100/32/u16", "fprog f101",
@@ -157,6 +157,7 @@ TEST_CASE("a clear of the open target is a quad inside the scene; a clear of ano
     CHECK(fake_gxm::lines("depth_func") == Lines{"depth_func 7"});
     CHECK(fake_gxm::lines("depth_write") == Lines{});   // already writing
     CHECK(fake_gxm::lines("fprog") == Lines{"fprog f9:m15"});   // colour is kept: blend ZERO/ONE
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});   // and the program does not run
     CHECK(fake_gxm::lines("draw").size() == 1);
 }
 
@@ -506,4 +507,63 @@ TEST_CASE("a draw whose blending the device turned off uses the unblended progra
     CHECK(blended.find(":m15") != std::string::npos);
     CHECK(opaque != "none");
     CHECK(opaque.find(":m") == std::string::npos);
+}
+
+TEST_CASE("a draw whose colour goes nowhere runs without its fragment program") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.writeMask = 0;
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable").empty());   // the context keeps it
+    d.state.writeMask = 15;
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 1"});
+}
+
+TEST_CASE("a blend that keeps the target as it is runs without its fragment program") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.blendEnable = 1;
+    d.state.blendOp = gpu::OP_ADD;
+    d.state.srcColour = d.state.srcAlpha = gpu::BLEND_ZERO;
+    d.state.dstColour = d.state.dstAlpha = gpu::BLEND_ONE;
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+    fake_gxm::clear_log();
+    d.state.srcColour = gpu::BLEND_ONE;
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 1"});
+}
+
+TEST_CASE("a program that can discard keeps running; without its alpha test it need not") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.pixelShader = &rig.cut_shader;
+    d.state.writeMask = 0;
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 1"});   // the discard shapes depth and stencil
+    fake_gxm::clear_log();
+    rig.alpha = static_cast<uint8_t>(AlphaDecision::kRemovedOpaque);
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fprog") == Lines{"fprog f106:m15"});
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+}
+
+TEST_CASE("the frame check's second drawing runs every fragment program") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.state.writeMask = 0;
+    rig.submit(d);
+    rig.sink->keep_alpha_test(true);
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 1"});
+    rig.sink->keep_alpha_test(false);
 }

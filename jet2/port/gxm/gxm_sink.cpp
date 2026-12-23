@@ -425,6 +425,9 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
     state_.set_viewport(context, draw.viewport);
     bindings_.programs(context, programs.vertex, programs.fragment);
+    // A program whose colour goes nowhere need not run, unless it discards or writes depth (state.h).
+    const bool fragment_off = state_.set_fragment_off(
+        context, colour_unused(*setup.state) && !programs.fragment_discards_or_writes_depth);
     if (stream.vertices != nullptr) bindings_.stream(context, stream.vertices);
     // The device's blocks are at least as large as the programs read, zero past the game's constants (objects.h).
     if (programs.vertex_buffer_bytes != 0) bindings_.vertex_uniforms(context, draw.vertex_constants);
@@ -437,7 +440,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
     ++scene_info_.draws;
-    if (census_frame_) count_draw(draw, stream.index_count);
+    if (census_frame_) count_draw(draw, stream.index_count, fragment_off);
     scene_info_.vertices += stream.vertex_count;
     scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
@@ -445,7 +448,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     return true;
 }
 
-void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
+void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_off) {
     const gpu::Shader& pixel = *draw.pixel_shader;
     CensusDraw seen;
     seen.program = pixel.ref.hash;
@@ -462,6 +465,7 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
         std::memcpy(&reference, draw.pixel_constants + kAlphaReference, sizeof reference);
     seen.alpha_reference = static_cast<uint32_t>(reference);
     seen.indices = indices;
+    seen.fragment_off = fragment_off;
     for (int unit = 0; unit < 4; ++unit) {
         const gpu::Texture* texture = draw.textures[unit];
         if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;

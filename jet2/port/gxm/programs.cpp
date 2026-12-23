@@ -94,6 +94,12 @@ ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std
     return ref;
 }
 
+bool colour_unused(const gpu::State& state) {
+    if ((state.writeMask & 15) == 0) return true;
+    return state.blendEnable != 0 && state.blendOp == gpu::OP_ADD && state.srcColour == gpu::BLEND_ZERO &&
+           state.dstColour == gpu::BLEND_ONE && state.srcAlpha == gpu::BLEND_ZERO && state.dstAlpha == gpu::BLEND_ONE;
+}
+
 bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
     if (pixel.noblur < 0 || pixel_constants == nullptr || bytes < kTextureScaleOffset + kTextureStages * 16)
         return false;
@@ -246,6 +252,8 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
         programs.cubes = fragment_info.cubes;
         programs.vertex_fallback = vertex.fallback;
         programs.pixel_fallback = pixel.fallback;
+        programs.fragment_discards_or_writes_depth =
+            (fragment_info.flags & (kProgramDiscards | kProgramWritesDepth)) != 0;
         // A full pair table costs two lookups a draw, nothing else: both programs are still cached.
         pairs_.insert(key.a, key.b, programs);
     }

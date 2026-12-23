@@ -231,4 +231,11 @@ void Bindings::texture(GxmContext* context, uint32_t unit, uint32_t identity, co
     calls::set_fragment_texture(context, unit, &copy);
 }
 
+bool DrawState::set_fragment_off(GxmContext* context, bool off) {
+    const bool disable = off && fragment_off_allowed_;
+    const uint32_t mode = disable ? value::kFragmentProgramDisabled : value::kFragmentProgramEnabled;
+    if (mode != fragment_mode_) calls::set_fragment_program_enable(context, fragment_mode_ = mode);
+    return disable;
+}
+
 }  // namespace jet2::gxm

@@ -117,7 +117,10 @@ public:
     void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override;
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
-    void keep_alpha_test(bool keep) override { keep_alpha_test_ = keep; }
+    void keep_alpha_test(bool keep) override {
+        keep_alpha_test_ = keep;
+        state_.allow_fragment_off(!keep);   // the check's second drawing runs every program
+    }
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
 
@@ -160,7 +163,7 @@ private:
     void close_frame();
     void finish_scene(const Notification* own_fragment);   // sceGxmEndScene, timed
     void report_times();
-    void count_draw(const SinkDraw& draw, uint32_t indices);   // while a census frame is being drawn
+    void count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_off);   // while a census frame is drawn
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);

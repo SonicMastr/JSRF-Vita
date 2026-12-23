@@ -109,6 +109,8 @@ bool Quads::draw(uint32_t width, uint32_t height, const Corner (&corners)[4], co
     const float viewport[4] = {0, 0, static_cast<float>(width), static_cast<float>(height)};
     state_.set_viewport(context_, viewport);
     bindings_.programs(context_, programs.vertex, programs.fragment);
+    // A depth or stencil clear has no colour to write and its program no discard, so it runs without the program.
+    state_.set_fragment_off(context_, colour_unused(state) && !programs.fragment_discards_or_writes_depth);
     bindings_.stream(context_, vertices);
     if (programs.vertex_buffer_bytes != 0) bindings_.vertex_uniforms(context_, vertex_block);
     if (programs.pixel_buffer_bytes != 0) bindings_.fragment_uniforms(context_, pixel_block);

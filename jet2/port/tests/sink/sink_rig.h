@@ -155,6 +155,22 @@ inline bank_image::Program game_pixel_noblur() {
     return program;
 }
 
+// A pixel program that discards, and its variant without the alpha test.
+inline bank_image::Program game_pixel_cut() {
+    bank_image::Program program = game_pixel();
+    program.hash = fnv1a64("ps_cut");
+    program.flags = kProgramDiscards;
+    program.tag = 105;
+    return program;
+}
+inline bank_image::Program game_pixel_cut_notest() {
+    bank_image::Program program = game_pixel_cut();
+    program.variant = 3;
+    program.flags = 0;
+    program.tag = 106;
+    return program;
+}
+
 struct Rig {
     Rig()
         : image(prepare({game_vertex(), game_pixel(), game_pixel_noblur()})), storage(memory), ring_memory(16384),
@@ -180,6 +196,8 @@ struct Rig {
 
     static std::unique_ptr<bank_image::Image> prepare(std::vector<bank_image::Program> programs) {
         fake_gxm::reset();
+        programs.push_back(game_pixel_cut());
+        programs.push_back(game_pixel_cut_notest());
         return std::make_unique<bank_image::Image>(std::move(programs));
     }
 
@@ -204,6 +222,7 @@ struct Rig {
     void create_game_shaders() {
         create_shader(vertex_shader, gpu::STAGE_VERTEX, "vs_game", 1 | 1u << 3);
         create_shader(pixel_shader, gpu::STAGE_PIXEL, "ps_game", 0);
+        create_shader(cut_shader, gpu::STAGE_PIXEL, "ps_cut", 0);   // its alpha test discards
         play();
     }
     void create_target(gpu::Texture& texture, uint32_t width, uint32_t height, gpu::Format format = gpu::FORMAT_BGRA8) {
@@ -271,6 +290,7 @@ struct Rig {
         info.pixel_buffer_bytes = d.pixelShader->buffer_bytes;
         info.without_blur = without_blur;
         info.blend_off = blend_off;
+        info.alpha = alpha;
         info.vertex_generation = info.pixel_generation = generation;
         CHECK(recorder.submit(d, info));
         play();
@@ -337,7 +357,8 @@ struct Rig {
     Recorder recorder;
     std::unique_ptr<Player> player;
 
-    gpu::Shader vertex_shader, pixel_shader;
+    gpu::Shader vertex_shader, pixel_shader, cut_shader;
+    uint8_t alpha = 0;   // jet2::gxm::AlphaDecision of the next submit
     uint32_t generation = 0;   // of the constants (encode.h DrawInfo); 0: unknown, so each draw brings new blocks
     float vertex_constants[16] = {1, 2, 3, 4};
     float pixel_constants[12] = {5, 6, 7, 8};

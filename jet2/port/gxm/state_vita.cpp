@@ -50,6 +50,8 @@ static_assert(kIndexU16 == SCE_GXM_INDEX_FORMAT_U16 && kIndexU32 == SCE_GXM_INDE
 static_assert(kRegionClipNone == SCE_GXM_REGION_CLIP_NONE && kRegionClipOutside == SCE_GXM_REGION_CLIP_OUTSIDE,
               "region clip");
 static_assert(kTwoSidedDisabled == SCE_GXM_TWO_SIDED_DISABLED, "two sided");
+static_assert(kFragmentProgramEnabled == SCE_GXM_FRAGMENT_PROGRAM_ENABLED, "fragment program mode");
+static_assert(kFragmentProgramDisabled == SCE_GXM_FRAGMENT_PROGRAM_DISABLED, "fragment program mode");
 static_assert(kWClampEnabled == SCE_GXM_WCLAMP_MODE_ENABLED, "w clamp");
 static_assert(kFilterPoint == SCE_GXM_TEXTURE_FILTER_POINT && kFilterLinear == SCE_GXM_TEXTURE_FILTER_LINEAR,
               "filters");

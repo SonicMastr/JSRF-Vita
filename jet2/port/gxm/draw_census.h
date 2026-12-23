@@ -31,6 +31,7 @@ struct CensusDraw {
     bool noblur = false, blended = false, depth_write = false;
     bool blend_off = false;         // blended by the game, drawn without
     bool cull_none = false;         // both faces go to the tiler
+    bool fragment_off = false;      // drawn without its fragment program (state.h set_fragment_off)
     uint32_t alpha_reference = 0;   // meaningful with an alpha test
     uint32_t indices = 0;
     AlphaDecision decision = AlphaDecision::kNoTest;
@@ -71,6 +72,7 @@ private:
     uint32_t blend_off_ = 0, blend_off_indices_ = 0;
     uint32_t cull_none_ = 0, cull_none_indices_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
+    uint32_t fragment_off_ = 0;    // drawn without a fragment program
 };
 
 }  // namespace jet2::gxm
