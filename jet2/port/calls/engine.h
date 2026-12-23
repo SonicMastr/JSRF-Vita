@@ -34,7 +34,7 @@ struct Counters {
     uint64_t announcements_waited = 0;        // announcements that had to wait
     uint64_t announcement_us = 0;             // and how long they did
     uint64_t ring_full_waits = 0;
-    uint32_t device_busy_us = 0;              // from the device thread's wake to its sleep; wraps
+    uint32_t device_busy_us = 0;              // the device thread's time with records to play; wraps
     uint64_t check_differences = 0;           // check mode: ranges a draw read that changed before the next waiting point
 };
 const Counters& counters();

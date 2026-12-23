@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "replay.h"
+#include "spin.h"
 
 namespace jet2::calls {
 namespace {
@@ -15,16 +16,10 @@ constexpr uint64_t kSpinUs = 50;
 // The ring's memory starts on a cache line.
 constexpr size_t kMemoryAlignment = 64;
 
-// Looks at `done` for about kSpinUs, reading the clock only every 64 looks: a look is cheap, the Vita's clock is not.
-// True when `done` held in time.
+// Looks at `done` for about kSpinUs (spin.h). True when `done` held in time.
 template <class Done>
 bool spin_for(Platform& platform, Done done) {
-    const uint64_t until = platform.now_us() + kSpinUs;
-    for (;;) {
-        for (int i = 0; i < 64; i++)
-            if (done()) return true;
-        if (platform.now_us() >= until) return false;
-    }
+    return jet2::calls::spin_for([&platform] { return platform.now_us(); }, kSpinUs, done);
 }
 
 }  // namespace
@@ -88,23 +83,22 @@ void DeviceThread::entry(void* self) { static_cast<DeviceThread*>(self)->run(); 
 void DeviceThread::run() {
     // Jet2's vertex math must round the same here as on the game thread.
     platform_->set_float_control(float_control_);
-    uint64_t woke_us = platform_->now_us();
-    const auto count_busy_time = [&] {
-        busy_us_.fetch_add(static_cast<uint32_t>(platform_->now_us() - woke_us), std::memory_order_relaxed);
-    };
+    // Busy is the time it had records to play: from a record's arrival to the first look that finds the ring empty.
+    // The clock is read only there, never between two records that were waiting.
+    uint64_t busy_from_us = platform_->now_us();
     for (;;) {
-        const gxm::RecordHeader* record = nullptr;
-        if (spin_for(*platform_, [&] { return (record = ring_->front()) != nullptr; })) {
-            play(*record);
-            ring_->pop();
-        } else if (stop_.load(std::memory_order_seq_cst)) {
-            count_busy_time();
-            return;   // stop() waited for the records first
-        } else {
-            count_busy_time();
-            ring_->sleep(&stop_);
-            woke_us = platform_->now_us();
+        const gxm::RecordHeader* record = ring_->front();
+        if (record == nullptr) {
+            busy_us_.fetch_add(static_cast<uint32_t>(platform_->now_us() - busy_from_us), std::memory_order_relaxed);
+            if (!spin_for(*platform_, [&] { return (record = ring_->front()) != nullptr; })) {
+                if (stop_.load(std::memory_order_seq_cst)) return;   // stop() waited for the records first
+                ring_->sleep(&stop_);
+            }
+            busy_from_us = platform_->now_us();
+            if (record == nullptr) continue;   // woken: look again
         }
+        play(*record);
+        ring_->pop();
     }
 }
 

@@ -242,7 +242,8 @@ equal priorities are not time-sliced, and a waiter that had to wait for the rend
 
 Every two seconds, with the other frame lines: records and KB a frame, state words a frame, waiting calls a frame with
 the entries called by name (the most frequent first, eight at most), the game thread's wait in them (ms a frame), the announcements that had to
-wait and their time (a frame), the device thread's busy time (ms a frame), and the ring-full waits. These numbers
+wait and their time (a frame), the device thread's busy time (ms a frame: the time it had records to play, without
+the looks at an empty ring), and the ring-full waits. These numbers
 decide Phase 2's conversions.
 
 ## 3. Why the replay draws the same picture
