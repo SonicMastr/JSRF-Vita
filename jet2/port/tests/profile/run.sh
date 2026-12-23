@@ -16,8 +16,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_timer_patches.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_input_patches.py"
 
 # actor_times_vita.cpp (the clock, the log and the game's entry points) is compiled only by the port build.
+# import_targets_vita.cpp (the list of imports and the log) likewise.
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$profile" -I "$doctest" "$tests_dir/test_actor_times.cpp" \
-    "$profile/actor_times.cpp" -o "$out/tests"
+    "$tests_dir/test_import_targets.cpp" "$profile/actor_times.cpp" "$profile/import_targets.cpp" -o "$out/tests"
 "$out/tests"
 
 # The Vita's pad read (input/vita_pad.h) against what SDL gave; pads.h is Jet2's, read only.

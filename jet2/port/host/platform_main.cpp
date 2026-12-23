@@ -46,6 +46,7 @@
 #include "../calls/engine.h"
 #include "../calls/option.h"
 #include "../calls/platform.h"
+#include "../profile/import_targets.h"
 #include "host.h"
 #include "log_queue.h"
 
@@ -272,6 +273,7 @@ int main(int argc, char ** argv) {
 	jet2::log_line("start-up: running the host's constructors");
 	Run(__start_jet2_host_ctors, __stop_jet2_host_ctors);
 	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
+	jet2_log_import_targets();   // with JET2_IMPORT_TARGETS=1, for reading a profile (profile/import_targets.h)
 	if (options.renderer != "null" && options.renderer != "gxm")
 		HostLog("there is no renderer %s: the null one is used", options.renderer.c_str());
 	jet2::calls::start(device, &jet2::calls::vita_platform());
