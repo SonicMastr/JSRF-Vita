@@ -36,8 +36,8 @@ TEXTURES = [
     after('textures.cpp', 'void HostTextureTouched(size_t data) {\n\tg_textureEpoch++;\n',
           '\tjet2::device::written(data);   // its generation: no walk of the cache\n\treturn;\n',
           'the walk of the whole cache is not needed: the generation changed'),
-    after('textures.cpp', 'unsigned used = 0;\n', '\tjet2::device::Verify verify;\n\tuint64_t sample = 0;\n',
-          'when it was last hashed, and four of its words'),
+    after('textures.cpp', 'unsigned used = 0;\n', '\tjet2::device::Verify verify;\n\tuint64_t sample = 0, fast = 0;\n',
+          'when it was last hashed, four of its words, and the faster hash of its last turn'),
     ('textures.cpp', 'if (entry.checked != s_frame) {',
      'if (entry.checked != s_frame || entry.written != jet2::device::generation(texture->Data)) {', 1,
      'a write within the frame is seen by the next draw'),
@@ -45,6 +45,9 @@ TEXTURES = [
      'int written = jet2::device::tracker.texture_check(texture->Data, bytes, entry.written, entry.verify, '
      'jet2::device::sample_bytes(data, bytes), entry.sample, entry.texture != nullptr);', 1,
      'hashed only after a write, when a sampled word changed or at its verification turn'),
+    ('textures.cpp', 'if (!entry.texture || written != 0) {',
+     'if (jet2::device::texture_needs_hash(written, data, bytes, entry.fast, entry.texture != nullptr)) {', 1,
+     "at a turn Jet2's hash is made only when the faster one moved"),
     ('textures.cpp', 'uint64_t hash = Hash(data, bytes, info.format);',
      'uint64_t hash;\n\t\t\t{\n\t\t\t\tjet2::device::HashScope hash_scope;\n\t\t\t\thash = Hash(data, bytes, '
      'info.format);\n\t\t\t}', 1, 'the time of texture hashing'),

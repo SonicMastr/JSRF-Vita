@@ -74,6 +74,26 @@ TEST_CASE("a texture whose sampled words changed is hashed at that use, not at i
     CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 8, sample_seen, true) == TEXTURE_UNCHANGED);
 }
 
+TEST_CASE("Jet2's hash is made after a write, and at a turn only when the faster hash moved") {
+    Tracker tracker(keep_line);
+    std::vector<uint8_t> memory(64, 3);
+    uint64_t fast = 123;
+    // new, and after a write: always
+    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, false));
+    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, true));
+    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), fast, true));
+    // the first turn after a write has nothing to compare with; later turns only when the memory moved
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    memory[40] ^= 1;
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    // a write in between forgets what the last turn saw
+    tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, true);
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    // no host texture yet (its creation failed): always
+    CHECK(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), fast, false));
+}
+
 TEST_CASE("a mission load makes every texture and demotion start over") {
     Tracker tracker(keep_line);
     tracker.schedule.set_interval(0);

@@ -3,6 +3,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "fast_hash.h"
+
 namespace jet2::device {
 
 namespace {
@@ -47,6 +49,17 @@ int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify
     sample_seen = sample;
     if (why != TEXTURE_UNCHANGED) counters.texture_bytes += bytes;
     return why;
+}
+
+bool Tracker::texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture) {
+    if (why == TEXTURE_VERIFY && has_texture) {
+        const uint64_t now = hash_bytes(data, bytes);
+        const bool moved = now != fast;
+        fast = now;
+        return moved;
+    }
+    if (why != TEXTURE_UNCHANGED) fast = 0;
+    return why != TEXTURE_UNCHANGED || !has_texture;
 }
 
 void Tracker::texture_hashed(int why, uintptr_t data, bool differs, unsigned width, unsigned height,

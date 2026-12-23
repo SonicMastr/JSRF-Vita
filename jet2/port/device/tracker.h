@@ -32,6 +32,10 @@ public:
     // sample_seen its sampled words (sample_bytes) as they were at the last call; sample is those words now.
     int texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, uint64_t sample,
                       uint64_t & sample_seen, bool has_texture);
+    // After texture_check: true when Jet2's own hash of the texture is to be made. At a verification turn the faster
+    // hash_bytes decides (Jet2's costs about twice as much, and names HD replacements, so it stays): fast is what it
+    // gave at the last turn, 0 after a write, when there is nothing to compare with.
+    bool texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture);
     // differs: the hash is not the one the host texture was made from.
     void texture_hashed(int why, uintptr_t data, bool differs, unsigned width, unsigned height, unsigned format);
 

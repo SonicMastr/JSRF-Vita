@@ -41,6 +41,9 @@ void frame_end();
 // HashBytes of host/device.cpp: the hash, its time counted while timing.
 uint64_t timed_hash(const void * data, size_t bytes);
 
+// HostGetTexture's "is Jet2's hash to be made?", its time counted while timing.
+bool texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture);
+
 // Adds the time of the enclosing block to a counter while timing.
 template <uint64_t Counters::*Field>
 class TimeScope {

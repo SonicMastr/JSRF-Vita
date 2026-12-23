@@ -48,6 +48,11 @@ uint64_t timed_hash(const void * data, size_t bytes) {
     return hash_bytes(data, bytes);
 }
 
+bool texture_needs_hash(int why, const void * data, size_t bytes, uint64_t & fast, bool has_texture) {
+    HashScope scope;
+    return tracker.texture_needs_hash(why, data, bytes, fast, has_texture);
+}
+
 void frame_end() {
     static bool loaded;
     if (!loaded) {
