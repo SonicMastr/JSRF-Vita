@@ -60,6 +60,7 @@ constexpr uint64_t kFallbackHasColour = 1;        // reads ATTR3
 constexpr uint64_t kFallbackHasTexcoord = 2;      // reads ATTR9
 constexpr uint64_t kFallbackUntransformed = 4;    // applies the world-view-projection matrix
 constexpr uint64_t kFallbackPixel = 8;
+constexpr uint64_t kFallbackQuadPixel = 9;   // the same without discard, for the renderer's clear and blit quads
 constexpr unsigned kVertexFallbacks = 8;
 constexpr uint16_t kFallbackPositionMask = 1u << 0, kFallbackColourMask = 1u << 3, kFallbackTexcoordMask = 1u << 9;
 

@@ -53,7 +53,8 @@ FALLBACK_FOLDER = Path(__file__).resolve().parent / 'fallback'
 FALLBACKS = tuple(
     (colour | texcoord << 1 | untransformed << 2, 'vertex', 0x1 | colour * 0x8 | texcoord * 0x200, 'vertex.cg',
      (('TRANSFORMED', 1 - untransformed), ('HAS_COLOUR', colour), ('HAS_TEXCOORD', texcoord)))
-    for untransformed in (0, 1) for texcoord in (0, 1) for colour in (0, 1)) + ((8, 'pixel', 0, 'pixel.cg', ()),)
+    for untransformed in (0, 1) for texcoord in (0, 1) for colour in (0, 1)) + (
+        (8, 'pixel', 0, 'pixel.cg', (('NO_DISCARD', 0),)), (9, 'pixel', 0, 'pixel.cg', (('NO_DISCARD', 1),)))
 # Uniform buffer 0 as the fallbacks declare it, which is where the host's constant blocks have those values.
 FALLBACK_LAYOUTS = {
     'vertex': {'target': 0, 'viewport': 16, 'range': 32, 'depth': 48, 'skipped': 64, 'world': 320,

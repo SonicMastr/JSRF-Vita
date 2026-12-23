@@ -42,7 +42,7 @@ Quads::Quads(GxmContext* context, const Bank& bank, ProgramCache& programs, Sink
       bindings_(bindings),
       colour_vertex_(fallback(bank, ShaderStage::kVertex, kFallbackHasColour)),
       textured_vertex_(fallback(bank, ShaderStage::kVertex, kFallbackHasTexcoord)),
-      pixel_(fallback(bank, ShaderStage::kPixel, kFallbackPixel)) {}
+      pixel_(fallback(bank, ShaderStage::kPixel, kFallbackQuadPixel)) {}
 
 bool Quads::clear(uint32_t width, uint32_t height, const QuadRect& rect, const ClearValues& values,
                   bool depth_attached, Gaps& gaps) {

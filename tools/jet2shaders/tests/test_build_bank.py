@@ -243,12 +243,15 @@ class PackTest(unittest.TestCase):
     def test_the_fallbacks_are_the_programs_of_our_own_sources(self):
         manifest = self.build()
         fallbacks = [e for e in manifest['entries'] if e['variant'] == 'fallback']
-        self.assertEqual([e['hash'] for e in fallbacks], ['%016x' % n for n in range(9)])
+        self.assertEqual([e['hash'] for e in fallbacks], ['%016x' % n for n in range(10)])
         cg = (self.root / 'bank' / 'work' / '0000000000000007-fallback' / 'program.cg').read_text()
         self.assertIn('#define HAS_COLOUR 1', cg)
         self.assertIn('#define HAS_TEXCOORD 1', cg)
         self.assertIn('#define TRANSFORMED 0', cg)
-        self.assertEqual([e['attribute_mask'] for e in fallbacks], [1, 9, 0x201, 0x209] * 2 + [0])
+        for number, without in ((8, 0), (9, 1)):   # the quads' pixel program has its discard compiled out
+            pixel = (self.root / 'bank' / 'work' / ('%016x-fallback' % number) / 'program.cg').read_text()
+            self.assertIn('#define NO_DISCARD %d' % without, pixel)
+        self.assertEqual([e['attribute_mask'] for e in fallbacks], [1, 9, 0x201, 0x209] * 2 + [0, 0])
 
     def test_a_vertex_program_with_a_gap_in_its_texture_coordinates_is_refused(self):
         # The device gives the patcher no vertex program, so it could not remap around the gap (guide 4.5).

@@ -98,7 +98,7 @@ TEST_CASE("a bank answers by hash, stage, variant and mask") {
     Image image(three_programs());
     Bank bank;
     REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
-    CHECK(bank.size() == 12);
+    CHECK(bank.size() == 13);
 
     int32_t found = bank.find(0xAAAA000000000001u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B);
     REQUIRE(found >= 0);
@@ -248,7 +248,7 @@ TEST_CASE("the loader reads what tools/jet2shaders/build_bank.py packs") {
     Loaded loaded(path);
     Bank bank;
     REQUIRE_MESSAGE(bank.open(loaded.data, loaded.size), std::string(bank.error()));
-    CHECK(bank.size() == 11);
+    CHECK(bank.size() == 12);
     int32_t vertex = bank.find(0xFEDCBA9876543210u, ShaderStage::kVertex, ShaderVariant::kFull, 0x020B);
     REQUIRE(vertex >= 0);
     BankProgram program = bank.at(static_cast<uint32_t>(vertex));
