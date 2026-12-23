@@ -40,6 +40,8 @@ struct Texture {
 // gpu.h has no release of shaders, so these live as long as the device.
 struct Shader {
     jet2::gxm::ShaderRef ref;
+    // The same shader with the reference bank's programs (programs.h resolve_reference); ref when there is none.
+    jet2::gxm::ShaderRef reference;
     // Uniform buffer 0 of the bank's program (the larger of its variants): the device gives every draw at least this
     // many bytes of constants, zero past what the game sends.
     uint16_t buffer_bytes = 0;

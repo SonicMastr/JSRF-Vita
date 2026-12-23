@@ -52,6 +52,11 @@ struct SinkDraw {
     uint8_t alpha;   // jet2::gxm::AlphaDecision (alpha.h)
 };
 
+// What each --shot-frames frame is drawn twice for, or kNone: once. kAlphaRules: the second drawing keeps the alpha
+// test (JET2_GXM_DISCARD=check). kReferencePrograms: the second drawing takes the reference bank's programs
+// (JET2_REFERENCE_BANK).
+enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms };
+
 // A release reaches the sink in record order, but the GPU may still be reading what earlier draws used: memory is
 // unmapped or freed only after the notifications of the frames that used it (SDK reference, Graphics Internals Guide
 // 3.10).
@@ -80,9 +85,10 @@ public:
     virtual void present(uint32_t frame) = 0;
     virtual void set_vsync(bool on) = 0;
     virtual void shutdown() = 0;  // the last call: wait for the GPU and free everything
-    // Frame shots (--shot-frames): draw with every program's alpha test while set, and write what end_frame last drew
-    // into the display buffer to a file named for the frame.
+    // Frame shots (--shot-frames): draw with every program's alpha test, or with the reference bank's programs, while
+    // set, and write what end_frame last drew into the display buffer to a file named for the frame.
     virtual void keep_alpha_test(bool keep) { (void)keep; }
+    virtual void use_reference_programs(bool use) { (void)use; }
     virtual void write_shot(uint32_t frame, const char* name) { (void)frame, (void)name; }
 };
 
@@ -90,10 +96,10 @@ class Player {
 public:
     Player(Ring& ring, Sink& sink) : ring_(ring), sink_(sink) {}
 
-    // Frames (counted as frame()) to write shots of. With compare, each is drawn twice over, the second time with the
-    // alpha test kept, and written as "rules" and "keep": the same frame's records, so the pictures differ only by what
-    // the alpha rules changed.
-    void set_shots(std::vector<uint32_t> frames, bool compare) {
+    // Frames (counted as frame()) to write shots of. With a comparison, each is drawn twice over from the same records
+    // and written as two pictures, which then differ only by what the second drawing changed: "rules" and "keep" for
+    // the alpha rules, "new" and "reference" for the program sets. Alone it is "shot".
+    void set_shots(std::vector<uint32_t> frames, ShotCompare compare) {
         shots_ = std::move(frames);
         compare_ = compare;
     }
@@ -113,7 +119,7 @@ private:
     void shoot(const RecordHeader* end_frame);
 
     std::vector<uint32_t> shots_;
-    bool compare_ = false;
+    ShotCompare compare_ = ShotCompare::kNone;
     // of the frame being shot: its drawing records, and its releases, held until it has been drawn again
     std::vector<std::unique_ptr<uint64_t[]>> replay_, releases_;
 

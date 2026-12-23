@@ -232,6 +232,7 @@ public:
         if (keep_draws) add("draw");
     }
     void keep_alpha_test(bool keep) override { add("keep_alpha_test").on = keep; }
+    void use_reference_programs(bool use) override { add("use_reference_programs").on = use; }
     void write_shot(uint32_t frame, const char* name) override {
         Call& call = add("write_shot");
         call.frame = frame;

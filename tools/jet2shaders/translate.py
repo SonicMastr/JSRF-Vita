@@ -503,9 +503,10 @@ LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True, alpha_test=True):
+def translate(source, blur=True, alpha_test=True, reference=False):
     """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
-    one without the alpha test."""
+    one without the alpha test. reference=True leaves out the cost rules of M29b: the programs as they were before them,
+    the second set of the device's frame compare (build_bank.py --reference)."""
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)

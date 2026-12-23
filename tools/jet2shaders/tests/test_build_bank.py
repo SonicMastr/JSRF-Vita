@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -164,6 +165,45 @@ class BuildTest(unittest.TestCase):
     def test_a_folder_inside_a_repository_is_refused(self):
         with self.assertRaises(gxmbank.BankError):
             build_bank.build(self.root / 'hlsl', Path(HERE) / 'bank', FakeTools(), jobs=1, fallbacks=False, log=lambda text: None)
+
+
+class ReferenceBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def modes(self, **options):
+        """The `reference` translate() was given, a program at a time."""
+        seen = []
+        real = build_bank.translate.translate
+
+        def spy(source, **asked):
+            seen.append(asked.get('reference'))
+            return real(source, **asked)
+
+        with mock.patch.object(build_bank.translate, 'translate', spy):
+            build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(), jobs=1, fallbacks=False,
+                             log=lambda text: None, **options)
+        return seen
+
+    def test_a_reference_build_translates_every_program_in_reference_mode(self):
+        self.assertEqual(self.modes(reference=True), [True, True, True])
+
+    def test_a_build_is_not_a_reference_unless_asked(self):
+        self.assertEqual(self.modes(), [False, False, False])
+
+    def test_the_command_line_asks_for_a_reference_build(self):
+        arguments = ['build_bank.py', '--hlsl', 'h', '--out', 'o', '--psp2cgc', 'c', '--reference']
+        with mock.patch.object(build_bank, 'build', return_value={'entries': []}) as built, \
+                mock.patch.object(sys, 'argv', arguments):
+            self.assertEqual(build_bank.main(), 0)
+        self.assertTrue(built.call_args.kwargs['reference'])
 
 
 class MissFileTest(unittest.TestCase):

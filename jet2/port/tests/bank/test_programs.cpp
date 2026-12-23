@@ -366,6 +366,56 @@ TEST_CASE("destroying the cache releases every program and then every id") {
     CHECK(f.backend.ids.empty());
 }
 
+// A second bank as JET2_REFERENCE_BANK holds it: the full pixel program differs, the one without blur is the same
+// bytes, and the two without the alpha test are missing.
+std::vector<Program> reference_programs() {
+    std::vector<Program> programs = game_programs();
+    programs.resize(3);   // the vertex program, the full pixel program and the one without blur
+    programs[1].tag = 0x30;
+    return programs;
+}
+
+TEST_CASE("a reference shader takes the other bank's programs, and the main ones where they are the same bytes") {
+    Fixture f;
+    Image image{reference_programs()};
+    Bank reference;
+    REQUIRE_MESSAGE(reference.open(image.data(), image.size()), std::string(reference.error()));
+    bool covered = false;
+    const ShaderRef vertex = resolve_reference(f.bank, reference, f.vertex, &covered);
+    CHECK(covered);
+    CHECK(vertex.full == f.vertex.full);   // the same bytes: registered once
+    const ShaderRef pixel = resolve_reference(f.bank, reference, f.pixel, &covered);
+    CHECK_FALSE(covered);                  // no programs without the alpha test
+    CHECK(pixel.full >= static_cast<int32_t>(f.bank.size()));
+    CHECK(pixel.noblur == f.pixel.noblur);
+    CHECK(pixel.notest == f.pixel.notest);
+    CHECK(pixel.noblur_notest == f.pixel.noblur_notest);
+    const ShaderRef unknown = resolve_shader(f.bank, f.log, gpu::STAGE_PIXEL, "unknown pixel", 0);
+    CHECK(resolve_reference(f.bank, reference, unknown, &covered).full == unknown.full);   // fallbacks stay
+    CHECK(covered);
+}
+
+TEST_CASE("the cache draws a reference shader with the reference bank's program, registering each once") {
+    Fixture f;
+    Image image{reference_programs()};
+    Bank reference;
+    REQUIRE(reference.open(image.data(), image.size()));
+    f.cache = std::make_unique<ProgramCache>(f.bank, f.backend, &reference);
+    const DrawPrograms own = f.draw();
+    bool covered;
+    const ShaderRef vertex = resolve_reference(f.bank, reference, f.vertex, &covered);
+    const ShaderRef pixel = resolve_reference(f.bank, reference, f.pixel, &covered);
+    f.setup.vertex = &vertex;
+    f.setup.pixel = &pixel;
+    const DrawPrograms other = f.draw();
+    CHECK(other.vertex == own.vertex);
+    CHECK(other.fragment != own.fragment);
+    CHECK(f.backend.fragment_tags == std::vector<uint8_t>{0x20, 0x30});
+    CHECK(f.backend.registered_tags == std::vector<uint8_t>{0x10, 0x20, 0x30});
+    f.cache.reset();
+    CHECK(f.backend.ids.empty());
+}
+
 TEST_CASE("the table refuses to fill up and finds what it holds") {
     auto table = std::make_unique<FlatTable<int, 8>>();
     for (int i = 0; i < 6; ++i) CHECK(table->insert(static_cast<uint64_t>(i), 0, i));
