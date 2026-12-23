@@ -8,6 +8,8 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "alpha.h"
+
 namespace jet2::gxm {
 
 // Why a pixel program can discard, read off its HLSL (Jet2's shaders.cpp writes each as one fixed statement).
@@ -28,6 +30,8 @@ struct CensusDraw {
     bool noblur = false, blended = false, depth_write = false;
     uint32_t alpha_reference = 0;   // meaningful with an alpha test
     uint32_t indices = 0;
+    AlphaDecision decision = AlphaDecision::kNoTest;
+    ZeroAlpha zero_alpha = ZeroAlpha::kBlendFactors;
 };
 
 class DrawCensus {
@@ -45,6 +49,9 @@ private:
     std::unordered_map<uint64_t, Program> programs_;
     uint32_t draws_ = 0, passes_[4] = {}, switches_ = 0;
     int last_pass_ = -1;
+    uint32_t decisions_[static_cast<int>(AlphaDecision::kCount)] = {};
+    uint32_t decision_indices_[static_cast<int>(AlphaDecision::kCount)] = {};
+    uint32_t blended_depth_ = 0, blended_factors_ = 0;   // blended draws kept by rule 1 that rule 2 did not cover
     // of the draws with an alpha test: keeping a > 0, a > r, another comparison; then alpha kill and clip planes
     uint32_t greater_zero_ = 0, greater_ = 0, other_test_ = 0, kills_ = 0, clips_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP

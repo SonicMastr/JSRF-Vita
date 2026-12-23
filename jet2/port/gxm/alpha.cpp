@@ -1,0 +1,331 @@
+#include "alpha.h"
+
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace jet2::gxm {
+namespace {
+
+std::string_view trimmed(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+bool starts(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
+
+// The next line of `rest`, trimmed.
+std::string_view next_line(std::string_view& rest) {
+    const size_t end = rest.find('\n');
+    const std::string_view line = rest.substr(0, end);
+    rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+    return trimmed(line);
+}
+
+// `name = value;` -> value, else empty.
+std::string_view assigned(std::string_view line, std::string_view name) {
+    if (!starts(line, name) || line.empty() || line.back() != ';') return {};
+    std::string_view rest = trimmed(line.substr(name.size(), line.size() - name.size() - 1));
+    if (!starts(rest, "=")) return {};
+    return trimmed(rest.substr(1));
+}
+
+AlphaFormula multiplied(const AlphaFormula& a, const AlphaFormula& b) {
+    AlphaFormula out = a;
+    out.known = a.known && b.known;
+    for (int i = 0; i < 4; ++i) out.texture[i] = static_cast<uint8_t>(a.texture[i] + b.texture[i]);
+    out.vertex = static_cast<uint8_t>(a.vertex + b.vertex);
+    out.factor = static_cast<uint8_t>(a.factor + b.factor);
+    return out;
+}
+
+struct Registers {
+    AlphaFormula t[4], current, temporary;
+};
+
+AlphaFormula one() {
+    AlphaFormula f;
+    f.known = true;
+    return f;
+}
+
+// One factor of a stage's alpha; a replicated `(x).aaaa` has x's alpha, a complement proves nothing.
+AlphaFormula factor_of(std::string_view word, const Registers& r) {
+    for (const std::string_view suffix : {std::string_view(".aaaa"), std::string_view(".a")}) {
+        if (word.size() > suffix.size() && word.substr(word.size() - suffix.size()) == suffix && word.front() == '(' &&
+            word[word.size() - suffix.size() - 1] == ')')
+            word = word.substr(1, word.size() - suffix.size() - 2);
+    }
+    if (word.size() == 2 && word[0] == 't' && word[1] >= '0' && word[1] <= '3') return r.t[word[1] - '0'];
+    if (word == "current") return r.current;
+    if (word == "temporary") return r.temporary;
+    if (word == "2" || word == "4") return one();   // MODULATE2X, MODULATE4X: only raises it
+    AlphaFormula f = one();
+    if (word == "v0") f.vertex = 1;
+    else if (word == "textureFactor") f.factor = 1;
+    else f.known = false;
+    return f;
+}
+
+AlphaFormula product_of(std::string_view expression, const Registers& r) {
+    AlphaFormula out = one();
+    while (!expression.empty()) {
+        const size_t times = expression.find(" * ");
+        out = multiplied(out, factor_of(trimmed(expression.substr(0, times)), r));
+        if (times == std::string_view::npos) break;
+        expression.remove_prefix(times + 3);
+    }
+    return out;
+}
+
+}  // namespace
+
+AlphaFormula alpha_formula(std::string_view hlsl) {
+    AlphaFormula unknown;
+    const size_t test = hlsl.find("if (!(a ");
+    if (test == std::string_view::npos) return unknown;
+    const std::string_view comparison = hlsl.substr(test + 8, 4);
+    const bool equal = starts(comparison, ">= r");
+    if (!equal && !starts(comparison, "> r")) return unknown;
+
+    bool opaque[4] = {};   // Fetch() of a texture without alpha returns alpha 1 (Jet2 shaders.cpp PIXEL_OPAQUE)
+    for (int i = 0; i < 4; ++i) {
+        const std::string opaque_fetch = "return float4(FetchRaw" + std::to_string(i) + "(uv).rgb, 1);";
+        opaque[i] = hlsl.find(opaque_fetch) != std::string_view::npos;
+    }
+
+    const size_t main = hlsl.find(" main(V2P i)");
+    if (main == std::string_view::npos) return unknown;
+    std::string_view rest = hlsl.substr(main);
+    Registers r;
+    bool started = false;
+    AlphaFormula stage;
+    while (!rest.empty()) {
+        const std::string_view line = next_line(rest);
+        for (int i = 0; i < 4; ++i) {
+            const char name[] = {'t', static_cast<char>('0' + i), 0};
+            if (line == std::string("float4 ") + name + " = float4(1, 1, 1, 1);") r.t[i] = one();
+            const std::string_view value = assigned(line, name);
+            if (value.empty()) continue;
+            r.t[i] = one();
+            if (starts(value, "Fetch") || starts(value, "texture")) r.t[i].texture[i] = opaque[i] ? 0 : 1;
+            else r.t[i].known = false;
+        }
+        if (line == "float4 current = v0, temporary = 0;") {
+            started = true;
+            r.current = one();
+            r.current.vertex = 1;
+        } else if (const std::string_view value = assigned(line, "float4 alpha"); !value.empty()) {
+            stage = product_of(value, r);
+        } else if (line == "current = saturate(float4(colour.rgb, alpha.a));") {
+            r.current = stage;
+        } else if (line == "temporary = saturate(float4(colour.rgb, alpha.a));") {
+            r.temporary = stage;
+        } else if (line == "float4 result = current;") {
+            if (!started) return unknown;
+            AlphaFormula result = r.current;
+            result.keeps_equal = equal;
+            return result;
+        } else if (starts(line, "current") || starts(line, "temporary")) {
+            return unknown;
+        }
+    }
+    return unknown;
+}
+
+namespace {
+
+// Byte offsets in Jet2's vertex constants (shaders.cpp's cbuffer VSC): the 16 defaults start at 64; a vertex program's
+// c[192] follows them; the fixed function's matrices do, and its material diffuse after those.
+constexpr uint32_t kDefaults = 64, kProgramConstants = 320, kMaterialDiffuse = 832;
+constexpr uint32_t kAlphaOfFloat4 = 12;
+
+VertexAlpha constant_at(uint32_t offset) { return {VertexAlpha::kConstant, 0, static_cast<uint16_t>(offset)}; }
+
+// The source of the w component of register `name` as the program's inputs: `vN` is ATTRn or defaults[n].
+VertexAlpha input_alpha(std::string_view hlsl, std::string_view name) {
+    if (starts(name, "v")) {
+        const std::string declaration = "float4 " + std::string(name) + " = ";
+        const size_t at = hlsl.find(declaration);
+        if (at == std::string_view::npos) return {};
+        const std::string_view value = hlsl.substr(at + declaration.size(), 16);
+        const unsigned n = static_cast<unsigned>(std::strtoul(std::string(name.substr(1)).c_str(), nullptr, 10));
+        if (starts(value, "i.a")) return {VertexAlpha::kAttribute, static_cast<uint8_t>(n), 0};
+        if (starts(value, "defaults[")) return constant_at(kDefaults + 16 * n + kAlphaOfFloat4);
+        return {};
+    }
+    if (starts(name, "c[")) {
+        const std::string index(name.substr(2));
+        if (index.empty() || !std::isdigit(static_cast<unsigned char>(index[0]))) return {};
+        const unsigned n = static_cast<unsigned>(std::strtoul(index.c_str(), nullptr, 10));
+        if (n >= 192 || index.find(']') != index.size() - 1) return {};
+        return constant_at(kProgramConstants + 16 * n + kAlphaOfFloat4);
+    }
+    return {};
+}
+
+int component(char c) { return c == 'x' ? 0 : c == 'y' ? 1 : c == 'z' ? 2 : c == 'w' ? 3 : -1; }
+
+// The operand `(X.swz)` of `float4 A = (..), B = (..), C = (..);` named by `letter`.
+std::string_view operand(std::string_view declaration, char letter) {
+    const char head[] = {letter, ' ', '=', ' ', '(', 0};
+    const size_t at = declaration.find(head);
+    if (at == std::string_view::npos) return {};
+    const size_t from = at + 5, close = declaration.find(')', from);
+    if (close == std::string_view::npos) return {};
+    return declaration.substr(from, close - from);
+}
+
+// A vertex program (NV2A translation): the last statement that writes oD0.w, `oD0.<mask> = M|L.<swizzle>;`, where the
+// block has `float4 M = A;` or `float4 L = C;` and A/C is an input or a constant.
+VertexAlpha program_alpha(std::string_view hlsl) {
+    std::string_view rest = hlsl;
+    std::string_view declaration, m, l;
+    VertexAlpha found{VertexAlpha::kOne};
+    while (!rest.empty()) {
+        const std::string_view line = next_line(rest);
+        if (starts(line, "float4 A = ")) declaration = line, m = l = {};
+        if (starts(line, "float4 M = ")) m = assigned(line, "float4 M");
+        if (starts(line, "float4 L = ")) l = assigned(line, "float4 L");
+        if (!starts(line, "oD0.")) continue;
+        const size_t equals = line.find(" = ");
+        if (equals == std::string_view::npos) return {};
+        const std::string_view mask = line.substr(4, equals - 4);
+        const size_t position = mask.find('w');
+        if (position == std::string_view::npos) continue;
+        found = {};
+        const std::string_view source = line.substr(equals + 3);   // `L.xyzw;`
+        if (source.size() < 4 || source[1] != '.' || source.back() != ';') continue;
+        const std::string_view swizzle = source.substr(2, source.size() - 3);
+        if (position >= swizzle.size()) continue;
+        const std::string_view value = source[0] == 'M' ? m : source[0] == 'L' ? l : std::string_view();
+        if (value != "A" && value != "C") continue;
+        const std::string_view read = operand(declaration, value[0]);   // `c[96].xxxx`
+        const size_t dot = read.rfind('.');
+        if (dot == std::string_view::npos || read.size() != dot + 5) continue;
+        const int lane = component(swizzle[position]);
+        if (lane < 0) continue;
+        const int from = component(read[dot + 1 + lane]);
+        if (from < 0) continue;
+        VertexAlpha alpha = input_alpha(hlsl, read.substr(0, dot));
+        if (alpha.kind == VertexAlpha::kConstant) alpha.offset = static_cast<uint16_t>(alpha.offset - 4 * (3 - from));
+        else if (from != 3) alpha = {};   // an attribute's smallest value is kept for w only
+        found = alpha;
+    }
+    return found;
+}
+
+}  // namespace
+
+VertexAlpha vertex_alpha(std::string_view hlsl) {
+    if (hlsl.find("o.d0 = saturate(float4(diffuse, md.a));") != std::string_view::npos) {
+        if (hlsl.find("float4 md = materialDiffuse;") != std::string_view::npos)
+            return constant_at(kMaterialDiffuse + kAlphaOfFloat4);
+        if (hlsl.find("float4 md = v3;") != std::string_view::npos) return input_alpha(hlsl, "v3");
+        return {};
+    }
+    if (hlsl.find("o.d0 = v3;") != std::string_view::npos) return input_alpha(hlsl, "v3");
+    if (hlsl.find("o.d0 = saturate(oD0);") != std::string_view::npos) return program_alpha(hlsl);
+    return {};
+}
+
+uint8_t min_alpha_bgra8(const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch) {
+    uint8_t smallest = 255;
+    for (uint32_t y = 0; y < height && smallest != 0; ++y) {
+        const uint8_t* row = data + static_cast<size_t>(y) * row_pitch;
+        for (uint32_t x = 0; x < width; ++x)
+            if (row[4 * x + 3] < smallest) smallest = row[4 * x + 3];
+    }
+    return smallest;
+}
+
+namespace {
+
+// Calls `block(bytes)` for every 4x4 block of a level until it has found 0.
+template <typename Block>
+uint8_t smallest_of_blocks(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch,
+                           uint32_t block_bytes, Block block) {
+    uint8_t smallest = 255;
+    for (uint32_t y = 0; y < (height + 3) / 4 && smallest != 0; ++y) {
+        const uint8_t* row = blocks + static_cast<size_t>(y) * row_pitch;
+        for (uint32_t x = 0; x < (width + 3) / 4 && smallest != 0; ++x) {
+            const uint8_t alpha = block(row + static_cast<size_t>(x) * block_bytes);
+            if (alpha < smallest) smallest = alpha;
+        }
+    }
+    return smallest;
+}
+
+}  // namespace
+
+// Three-colour mode (colour0 <= colour1) has index 3 = transparent black.
+uint8_t min_alpha_bc1(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
+    return smallest_of_blocks(blocks, width, height, row_pitch, 8, [](const uint8_t* b) -> uint8_t {
+        if ((b[0] | b[1] << 8) > (b[2] | b[3] << 8)) return 255;
+        uint32_t indices;
+        std::memcpy(&indices, b + 4, 4);
+        return (indices & indices >> 1 & 0x55555555u) != 0 ? 0 : 255;
+    });
+}
+
+// Four bits of alpha a texel.
+uint8_t min_alpha_bc2(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
+    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) {
+        uint8_t smallest = 15;
+        for (int i = 0; i < 8; ++i) {
+            if ((b[i] & 15) < smallest) smallest = b[i] & 15;
+            if ((b[i] >> 4) < smallest) smallest = static_cast<uint8_t>(b[i] >> 4);
+        }
+        return static_cast<uint8_t>(smallest * 17);
+    });
+}
+
+// Two endpoints and a 3-bit index a texel: eight values when a0 > a1, else six with 0 and 255.
+uint8_t min_alpha_bc3(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
+    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) {
+        const int a0 = b[0], a1 = b[1];
+        uint64_t indices = 0;
+        std::memcpy(&indices, b + 2, 6);
+        int smallest = 255;
+        for (int i = 0; i < 16; ++i) {
+            const int n = static_cast<int>(indices >> (3 * i)) & 7;
+            int value;
+            if (n == 0) value = a0;
+            else if (n == 1) value = a1;
+            else if (a0 > a1) value = ((8 - n) * a0 + (n - 1) * a1) / 7;
+            else value = n == 6 ? 0 : n == 7 ? 255 : ((6 - n) * a0 + (n - 1) * a1) / 5;
+            if (value < smallest) smallest = value;
+        }
+        return static_cast<uint8_t>(smallest);
+    });
+}
+
+ZeroAlpha zero_alpha(const gpu::State& s, bool has_depth) {
+    if (has_depth && ((s.depthEnable && s.depthWrite) || (s.stencilEnable && s.stencilWrite != 0)))
+        return ZeroAlpha::kWritesDepthOrStencil;
+    const bool colour_kept = s.srcColour == gpu::BLEND_SRC_ALPHA &&
+                             (s.dstColour == gpu::BLEND_INV_SRC_ALPHA || s.dstColour == gpu::BLEND_ONE);
+    const bool alpha_kept = s.dstAlpha == gpu::BLEND_ONE || s.dstAlpha == gpu::BLEND_INV_SRC_ALPHA ||
+                            s.dstAlpha == gpu::BLEND_INV_SRC_COLOR;
+    const bool adds = s.blendOp == gpu::OP_ADD || s.blendOp == gpu::OP_REV_SUBTRACT;
+    return s.blendEnable && adds && colour_kept && alpha_kept ? ZeroAlpha::kChangesNothing : ZeroAlpha::kBlendFactors;
+}
+
+AlphaDecision prove_alpha_test(const AlphaFormula& formula, const AlphaBounds& bounds, uint32_t reference) {
+    if (!formula.known) return AlphaDecision::kKeptFormula;
+    float lowest = 1;
+    const auto take = [&](float smallest, unsigned times) {
+        for (unsigned i = 0; i < times; ++i) lowest *= smallest > 1 ? 1 : smallest;
+        return times == 0 || (smallest >= 0 && lowest * 255 >= static_cast<float>(reference + 1) - 0.001f);
+    };
+    for (int i = 0; i < 4; ++i)
+        if (!take(bounds.texture[i], formula.texture[i])) return AlphaDecision::kKeptTexture;
+    if (!take(bounds.vertex, formula.vertex)) return AlphaDecision::kKeptVertex;
+    if (!take(bounds.factor, formula.factor)) return AlphaDecision::kKeptFactor;
+    if (lowest * 255 < static_cast<float>(reference + 1) - 0.001f) return AlphaDecision::kKeptTexture;
+    return AlphaDecision::kRemovedOpaque;
+}
+
+}  // namespace jet2::gxm

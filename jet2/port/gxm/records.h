@@ -119,7 +119,8 @@ struct DrawRecord {
     uint16_t stride;       // part of the vertex program (SceGxmVertexStream)
     uint16_t vertex_constant_bytes;
     uint16_t pixel_constant_bytes;
-    uint16_t unused2;
+    uint8_t alpha;  // jet2::gxm::AlphaDecision (alpha.h), made by the device
+    uint8_t unused2;
     float viewport[4];  // x, y, width, height; depth 0 to 1
     RECT scissor;
     gpu::State state;  // topology TOPOLOGY_LINES where the recorder expanded a line strip

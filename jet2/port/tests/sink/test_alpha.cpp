@@ -1,0 +1,130 @@
+#include <string>
+#include <vector>
+
+#include "alpha.h"
+#include "doctest.h"
+
+using namespace jet2::gxm;
+
+namespace {
+// The shape Jet2's TextureStages writes: two textures modulated into the diffuse, then the test.
+std::string pixel(const std::string& first, const std::string& second, const char* test = "a > r",
+                  const std::string& prefix = "") {
+    return prefix + "float4 main(V2P i) : SV_Target {\n\tfloat4 t0 = float4(1, 1, 1, 1);\n\tt0 = Fetch0((i.t0).xy);\n"
+           "\tfloat4 t1 = float4(1, 1, 1, 1);\n\tfloat4 current = v0, temporary = 0;\n\t{\n\t\tfloat4 colour = t0 * v0;\n"
+           "\t\tfloat4 alpha = " + first + ";\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n\t{\n"
+           "\t\tfloat4 alpha = " + second + ";\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
+           "\tfloat4 result = current;\n\t{\n\t\tif (!(" + test + ")) discard;\n\t}\n\treturn result;\n}\n";
+}
+}  // namespace
+
+TEST_CASE("alpha: the formula of texture stages") {
+    const AlphaFormula f = alpha_formula(pixel("t0 * v0", "current * textureFactor * 2"));
+    REQUIRE(f.known);
+    CHECK(f.texture[0] == 1);
+    CHECK(f.vertex == 1);
+    CHECK(f.factor == 1);
+    CHECK_FALSE(f.keeps_equal);
+    CHECK(alpha_formula(pixel("t0", "current", "a >= r")).keeps_equal);
+    CHECK_FALSE(alpha_formula(pixel("t0 + v0", "current")).known);
+    CHECK_FALSE(alpha_formula(pixel("lerp(v0, t1, v0.a)", "current")).known);
+    CHECK_FALSE(alpha_formula(pixel("(1 - t0) * v0", "current")).known);
+    CHECK_FALSE(alpha_formula(pixel("t0", "current", "a < r")).known);
+    // a sum that is overwritten does not matter
+    CHECK(alpha_formula(pixel("t0 + v0", "t0")).known);
+    // a texture without alpha gives 1
+    const AlphaFormula opaque = alpha_formula(pixel(
+        "t0 * v0", "current", "a > r", "float4 Fetch0(float2 uv) { return float4(FetchRaw0(uv).rgb, 1); }\n"));
+    CHECK(opaque.known);
+    CHECK(opaque.texture[0] == 0);
+    CHECK_FALSE(alpha_formula("float4 main(V2P i) : SV_Target { r0.a = 1; if (!(a > r)) discard; }").known);
+}
+
+TEST_CASE("alpha: the test passes only with the whole product away from zero") {
+    AlphaFormula f;
+    f.known = true;
+    f.texture[0] = 1;
+    f.vertex = 1;
+    AlphaBounds b;
+    b.texture[0] = 1;
+    b.vertex = 1;
+    CHECK(prove_alpha_test(f, b, 0) == AlphaDecision::kRemovedOpaque);
+    b.texture[0] = 0;
+    CHECK(prove_alpha_test(f, b, 0) == AlphaDecision::kKeptTexture);
+    b.texture[0] = 1.0f / 255;
+    b.vertex = 1.0f / 255;   // both above zero, the product rounds to zero
+    CHECK(prove_alpha_test(f, b, 0) == AlphaDecision::kKeptVertex);
+    b.vertex = -1;
+    CHECK(prove_alpha_test(f, b, 0) == AlphaDecision::kKeptVertex);
+    b.texture[0] = b.vertex = 1;
+    CHECK(prove_alpha_test(f, b, 254) == AlphaDecision::kRemovedOpaque);
+    CHECK(prove_alpha_test(f, b, 255) != AlphaDecision::kRemovedOpaque);
+    CHECK(prove_alpha_test(AlphaFormula(), b, 0) == AlphaDecision::kKeptFormula);
+}
+
+TEST_CASE("alpha: the blends that ignore a fragment of alpha 0") {
+    gpu::State s{};
+    s.blendEnable = 1;
+    s.srcColour = gpu::BLEND_SRC_ALPHA;
+    s.dstColour = gpu::BLEND_INV_SRC_ALPHA;
+    s.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    s.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    s.depthEnable = 1;
+    CHECK(zero_alpha(s, true) == ZeroAlpha::kChangesNothing);
+    s.dstColour = gpu::BLEND_ONE;
+    CHECK(zero_alpha(s, true) == ZeroAlpha::kChangesNothing);
+    s.depthWrite = 1;
+    CHECK(zero_alpha(s, true) == ZeroAlpha::kWritesDepthOrStencil);
+    CHECK(zero_alpha(s, false) == ZeroAlpha::kChangesNothing);
+    s.depthWrite = 0;
+    s.dstAlpha = gpu::BLEND_ZERO;   // would write alpha 0
+    CHECK(zero_alpha(s, true) == ZeroAlpha::kBlendFactors);
+    s.dstAlpha = gpu::BLEND_ONE;
+    s.srcColour = gpu::BLEND_ONE;
+    CHECK(zero_alpha(s, true) == ZeroAlpha::kBlendFactors);
+}
+
+TEST_CASE("alpha: where the diffuse alpha of a vertex program comes from") {
+    const std::string lit = "float4 v3 = i.a3;\nfloat4 md = materialDiffuse;\no.d0 = saturate(float4(diffuse, md.a));\n";
+    CHECK(vertex_alpha(lit).kind == VertexAlpha::kConstant);
+    CHECK(vertex_alpha(lit).offset == 844);
+    CHECK(vertex_alpha("float4 v3 = i.a3;\n\to.d0 = v3;\n").kind == VertexAlpha::kAttribute);
+    CHECK(vertex_alpha("float4 v3 = defaults[3];\n\to.d0 = v3;\n").offset == 64 + 48 + 12);
+    const std::string program =
+        "float4 A = (r2.xyzw), B = (v0.xyzw), C = (c[97].xyzw);\nfloat4 M = A;\nfloat4 L = C;\noD0.xyzw = L.xyzw;\n"
+        "o.d0 = saturate(oD0);\n";
+    CHECK(vertex_alpha(program).kind == VertexAlpha::kConstant);
+    CHECK(vertex_alpha(program).offset == 320 + 16 * 97 + 12);
+    CHECK(vertex_alpha("float4 A = (c[5].xxxx), B = (v0.xyzw), C = (c[97].xyzw);\nfloat4 M = A;\noD0.w = M.w;\n"
+                       "o.d0 = saturate(oD0);\n")
+              .offset == 320 + 16 * 5);
+    // computed, and nothing written
+    CHECK(vertex_alpha("float4 A = (r2.xyzw), B = (v0.xyzw), C = (c[97].xyzw);\nfloat4 M = min(A, B);\noD0.w = M.w;\n"
+                       "o.d0 = saturate(oD0);\n")
+              .kind == VertexAlpha::kUnknown);
+    CHECK(vertex_alpha("o.d0 = saturate(oD0);\n").kind == VertexAlpha::kOne);
+}
+
+TEST_CASE("alpha: the smallest alpha of each texture format") {
+    const std::vector<uint8_t> bgra = {0, 0, 0, 200, 0, 0, 0, 100, 9, 9, 9, 0, 0, 0, 0, 30, 0, 0, 0, 50, 0, 0, 0, 0};
+    CHECK(min_alpha_bgra8(bgra.data(), 2, 2, 12) == 30);   // the third column is padding
+    // BC1: four-colour blocks are opaque; three-colour ones only where index 3 is used
+    const uint8_t four[] = {2, 0, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF};
+    const uint8_t three[] = {1, 0, 2, 0, 0x00, 0x55, 0xAA, 0x00};
+    const uint8_t hole[] = {1, 0, 2, 0, 0x00, 0x00, 0x03, 0x00};
+    CHECK(min_alpha_bc1(four, 4, 4, 8) == 255);
+    CHECK(min_alpha_bc1(three, 4, 4, 8) == 255);
+    CHECK(min_alpha_bc1(hole, 4, 4, 8) == 0);
+    std::vector<uint8_t> bc2(16, 0xFF);
+    CHECK(min_alpha_bc2(bc2.data(), 4, 4, 16) == 255);
+    bc2[3] = 0x7F;
+    CHECK(min_alpha_bc2(bc2.data(), 4, 4, 16) == 7 * 17);
+    std::vector<uint8_t> bc3(16, 0);
+    bc3[0] = 200;
+    bc3[1] = 100;
+    CHECK(min_alpha_bc3(bc3.data(), 4, 4, 16) == 200);   // every index 0
+    bc3[0] = 100;
+    bc3[1] = 200;
+    bc3[2] = 6;   // texel 0 uses index 6: 0 in six-value mode
+    CHECK(min_alpha_bc3(bc3.data(), 4, 4, 16) == 0);
+}

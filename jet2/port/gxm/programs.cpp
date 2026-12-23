@@ -71,7 +71,11 @@ ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std
     ref.full = bank.find(ref.hash, ref.stage, ShaderVariant::kFull, ref.mask);
     if (ref.full >= 0) {
         log.hit();
-        if (!vertex) ref.noblur = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlur, ref.mask);
+        if (!vertex) {
+            ref.noblur = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlur, ref.mask);
+            ref.notest = bank.find(ref.hash, ref.stage, ShaderVariant::kNoTest, ref.mask);
+            ref.noblur_notest = bank.find(ref.hash, ref.stage, ShaderVariant::kNoBlurNoTest, ref.mask);
+        }
         return ref;
     }
 
@@ -206,7 +210,10 @@ void* ProgramCache::fragment_program(int32_t entry, const FragmentPatch& patch, 
 bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     const ShaderRef& vertex = *setup.vertex;
     const ShaderRef& pixel = *setup.pixel;
-    const int32_t fragment_entry = setup.without_blur && pixel.noblur >= 0 ? pixel.noblur : pixel.full;
+    const bool noblur = setup.without_blur && pixel.noblur >= 0;
+    int32_t fragment_entry = noblur ? pixel.noblur : pixel.full;
+    const int32_t untested = noblur ? pixel.noblur_notest : pixel.notest;
+    if (setup.without_test && untested >= 0) fragment_entry = untested;
     bool approximated;
     const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
 

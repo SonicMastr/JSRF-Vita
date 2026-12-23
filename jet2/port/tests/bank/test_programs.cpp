@@ -88,7 +88,13 @@ std::vector<Program> game_programs() {
     Program plain = full;
     plain.variant = 1;
     plain.tag = 0x21;
-    return {vertex, full, plain};
+    Program untested = full;
+    untested.variant = 3;
+    untested.tag = 0x22;
+    Program untested_plain = full;
+    untested_plain.variant = 4;
+    untested_plain.tag = 0x23;
+    return {vertex, full, plain, untested, untested_plain};
 }
 
 gpu::State opaque_state() {
@@ -266,6 +272,16 @@ TEST_CASE("the first draw registers and patches; the attributes keep their place
     CHECK(patch.slots[1].offset == 32);   // ATTR3, after ATTR0 and the unused ATTR1
     CHECK(patch.slots[1].reg == 4);
     CHECK(patch.slots[2].offset == 48);
+}
+
+TEST_CASE("a draw whose alpha test cannot fail takes the program without it") {
+    Fixture f;
+    f.setup.without_test = true;
+    const DrawPrograms untested = f.draw();
+    f.setup.without_blur = true;
+    const DrawPrograms plain = f.draw();
+    CHECK(untested.fragment != plain.fragment);
+    CHECK(f.backend.fragment_tags == std::vector<uint8_t>{0x22, 0x23});
 }
 
 TEST_CASE("a combination drawn before comes from the cache and allocates nothing") {

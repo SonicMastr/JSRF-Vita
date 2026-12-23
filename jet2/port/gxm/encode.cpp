@@ -176,6 +176,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     r->stencil_ref = d.stencilRef;
     r->index32 = index32;
     r->without_blur = info.without_blur;
+    r->alpha = info.alpha;
     r->colour.set(d.colour);
     r->depth.set(d.depth);
     r->vertex_shader.set(d.vertexShader);

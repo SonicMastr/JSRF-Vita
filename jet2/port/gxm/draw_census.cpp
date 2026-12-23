@@ -20,7 +20,13 @@ DiscardFacts discard_facts(std::string_view hlsl) {
 
 void DrawCensus::add(const CensusDraw& draw) {
     ++draws_;
-    const bool discards = draw.discard.bits != 0;
+    const bool discards = draw.discard.bits != 0 && !removes_test(draw.decision);
+    ++decisions_[static_cast<int>(draw.decision)];
+    decision_indices_[static_cast<int>(draw.decision)] += draw.indices;
+    if (discards && draw.blended) {
+        if (draw.zero_alpha == ZeroAlpha::kWritesDepthOrStencil) ++blended_depth_;
+        if (draw.zero_alpha == ZeroAlpha::kBlendFactors) ++blended_factors_;
+    }
     const int pass = (draw.blended ? 2 : 0) + (discards ? 1 : 0);
     ++passes_[pass];
     if (last_pass_ >= 0 && pass != last_pass_) ++switches_;
@@ -50,6 +56,22 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                       "opaque discard writing depth %u",
                       frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], switches_, greater_zero_,
                       greater_, other_test_, kills_, clips_, discard_depth_);
+        log(context, line);
+        // "name draws/indices" of what was decided for the draws
+        static const char* const names[] = {"no test", "removed opaque", "removed blend", "kept by switch",
+                                            "kept other discard", "kept no variant", "kept formula",
+                                            "kept texture alpha", "kept vertex alpha", "kept unkept vertex alpha",
+                                            "kept factor"};
+        static_assert(sizeof names / sizeof *names == static_cast<size_t>(AlphaDecision::kCount), "");
+        int used = std::snprintf(line, sizeof line, "gxm census alpha test (draws/indices):");
+        for (int i = 0; i < static_cast<int>(AlphaDecision::kCount); ++i) {
+            if (decisions_[i] == 0 || used >= static_cast<int>(sizeof line)) continue;
+            used += std::snprintf(line + used, sizeof line - used, " %s %u/%u,", names[i], decisions_[i],
+                                  decision_indices_[i]);
+        }
+        if (used < static_cast<int>(sizeof line))
+            std::snprintf(line + used, sizeof line - used, " blended and kept: depth write %u, blend factors %u",
+                          blended_depth_, blended_factors_);
         log(context, line);
         std::vector<std::pair<uint64_t, Program>> top(programs_.begin(), programs_.end());
         std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
