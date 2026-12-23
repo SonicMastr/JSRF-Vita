@@ -7,6 +7,7 @@
 // free follows the same idea.
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -185,6 +186,9 @@ public:
     GpuArena& operator=(const GpuArena&) = delete;
 
     bool init(std::string& err);   // maps the primary block
+    // Called before allocate maps a further block: mapping is a libgxm call, so the owner waits here until the
+    // render thread, which makes all the others, is idle.
+    void set_before_growth(std::function<void()> call) { before_growth_ = std::move(call); }
     bool allocate(uint32_t bytes, Allocation& out, std::string& err);
     void release_now(const Allocation& allocation);             // the GPU has never seen it
     void release(const Allocation& allocation, uint32_t serial);
@@ -203,6 +207,7 @@ private:
     };
     bool add_segment(uint32_t bytes, MemoryKind kind, std::string& err);
     bool take(uint32_t segment, uint32_t bytes, Allocation& out);
+    std::function<void()> before_growth_;
 
     MemoryDevice& memory_;
     ArenaSpec spec_;

@@ -219,6 +219,7 @@ bool GpuArena::allocate(uint32_t bytes, Allocation& out, std::string& err) {
 
     if (!segments_.empty() && stats_.overflow_segments < spec_.max_overflow_segments) {
         const uint32_t size = round_to_granule(std::max(spec_.segment_bytes, rounded), spec_.overflow_kind);
+        if (before_growth_) before_growth_();
         if (add_segment(size, spec_.overflow_kind, err)) {
             ++stats_.overflow_segments;
             if (take(uint32_t(segments_.size() - 1), rounded, out)) return true;

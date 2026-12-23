@@ -5,6 +5,8 @@
 // blocking on the notification: a blocked thread would leave new records waiting for the whole frame.
 #pragma once
 
+#include <atomic>
+
 #include "decode.h"
 #include "gxm_sink.h"
 #include "ring.h"
@@ -20,6 +22,8 @@ enum class Turn {
 Turn render_turn(Player& player, GxmSink& sink);
 
 // Turns until the shutdown record. nap(context) sleeps about 200 microseconds.
-void render_loop(Player& player, Ring& ring, GxmSink& sink, void (*nap)(void* context), void* nap_context);
+// `halt` (may be null) ends the loop between two turns, without the shutdown record; wake the ring after setting it.
+void render_loop(Player& player, Ring& ring, GxmSink& sink, void (*nap)(void* context), void* nap_context,
+                 const std::atomic<bool>* halt = nullptr);
 
 }  // namespace jet2::gxm

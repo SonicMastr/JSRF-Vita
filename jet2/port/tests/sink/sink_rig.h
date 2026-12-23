@@ -265,11 +265,12 @@ struct Rig {
         return d;
     }
     // With what the device adds to a draw (gpu_gxm.cpp Submit).
-    void submit(const gpu::Draw& d, bool without_blur = false) {
+    void submit(const gpu::Draw& d, bool without_blur = false, bool blend_off = false) {
         DrawInfo info(d);
         info.vertex_buffer_bytes = d.vertexShader->buffer_bytes;
         info.pixel_buffer_bytes = d.pixelShader->buffer_bytes;
         info.without_blur = without_blur;
+        info.blend_off = blend_off;
         info.vertex_generation = info.pixel_generation = generation;
         CHECK(recorder.submit(d, info));
         play();

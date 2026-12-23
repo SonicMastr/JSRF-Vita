@@ -191,7 +191,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     r->stride = static_cast<uint16_t>(d.stride);
     r->vertex_constant_bytes = static_cast<uint16_t>(vertex_size);
     r->pixel_constant_bytes = static_cast<uint16_t>(pixel_size);
-    r->unused2 = 0;
+    r->blend_off = info.blend_off;
     std::memcpy(r->viewport, d.viewport, sizeof r->viewport);
     r->scissor = d.scissor;
     r->state = d.state;

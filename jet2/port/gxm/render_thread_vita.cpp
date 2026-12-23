@@ -1,12 +1,14 @@
 #include "render_thread_vita.h"
 
-#include <vector>
-#include <cstdlib>
+#include <psp2/gxm.h>
 #include <psp2/kernel/threadmgr.h>
 
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 #include "decode.h"
 #include "errors.h"
@@ -65,6 +67,10 @@ void start_waiter(SceUID& thread, const char* name, SceneTimes& times, SceneTime
 static_assert(kFirstTimeWord >= GxmSink::kNotificationWords &&
               kFirstTimeWord + SceneTimes::kWords <= 512,   // the region's words (Graphics guide 3.9)
               "the region holds both");
+
+// jet2_render_halt's: the ring of the running render thread (null: none), the request and the answer.
+std::atomic<Ring*> g_ring{nullptr};
+std::atomic<bool> g_halt{false}, g_halted{false};
 
 // Between looks at the ring while the GPU still has a presented frame (render_loop.h).
 void nap(void*) { note_result("sceKernelDelayThread", sceKernelDelayThread(200)); }
@@ -127,7 +133,14 @@ void RenderThread::run() {
         }
         const char* discard = std::getenv("JET2_GXM_DISCARD");
         player.set_shots(std::move(shots), discard != nullptr && std::strcmp(discard, "check") == 0);
-        render_loop(player, setup_->ring, *sink, &nap, nullptr);
+        g_ring.store(&setup_->ring);
+        render_loop(player, setup_->ring, *sink, &nap, nullptr, &g_halt);
+        g_ring.store(nullptr);
+    }
+    const bool halted = g_halt.load();
+    if (halted) {
+        sink->shutdown();   // the scene ended and the GPU idle
+        note_result("sceGxmDisplayQueueFinish", sceGxmDisplayQueueFinish());
     }
     if (times) times->stop();   // the sink's shutdown has waited for the GPU: every notification is written
     for (const SceUID waiter : waiters) {
@@ -135,6 +148,12 @@ void RenderThread::run() {
         int status = 0;
         note_result("sceKernelWaitThreadEnd", sceKernelWaitThreadEnd(waiter, &status, nullptr));
         note_result("sceKernelDeleteThread", sceKernelDeleteThread(waiter));
+    }
+    if (halted) {
+        // The process is about to end: nothing here may call libgxm again, and nothing is freed under the GPU.
+        if (args_.log != nullptr) args_.log(args_.log_context, "gxm: render thread stopped for the process to end");
+        g_halted.store(true);
+        for (;;) sceKernelDelayThread(1000000);
     }
 }
 
@@ -186,3 +205,14 @@ void RenderThread::join() {
 }
 
 }  // namespace jet2::gxm
+
+// Stops the render thread between two records, so that no thread is inside libgxm when the process ends (a run on the
+// devkit crashed there, with the render thread in sceGxmEndScene). Returns when it has, or after 1.5 s.
+extern "C" void jet2_render_halt(void) {
+    using namespace jet2::gxm;
+    Ring* const ring = g_ring.load();
+    if (ring == nullptr) return;
+    g_halt.store(true);
+    ring->wake_consumer();
+    for (int i = 0; i < 150 && !g_halted.load(); ++i) sceKernelDelayThread(10000);
+}

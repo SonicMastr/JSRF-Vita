@@ -1,6 +1,5 @@
 #include "wake_vita.h"
 
-#include <psp2/kernel/error.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include <cstdio>
@@ -8,26 +7,32 @@
 #include "errors.h"
 
 namespace jet2::gxm {
+namespace {
+
+constexpr unsigned int kPosted = 1;
+
+}  // namespace
 
 SemaWake::~SemaWake() {
-    if (sema_ >= 0) note_result("sceKernelDeleteSema", sceKernelDeleteSema(sema_));
+    if (flag_ >= 0) note_result("sceKernelDeleteEventFlag", sceKernelDeleteEventFlag(flag_));
 }
 
 bool SemaWake::create(const char* name, std::string& err) {
-    sema_ = sceKernelCreateSema(name, 0, 0, 1, nullptr);
-    if (sema_ >= 0) return true;
+    flag_ = sceKernelCreateEventFlag(name, SCE_EVENT_WAITMULTIPLE, 0, nullptr);
+    if (flag_ >= 0) return true;
     char text[96];
-    std::snprintf(text, sizeof text, "sceKernelCreateSema: 0x%08X", static_cast<unsigned>(sema_));
+    std::snprintf(text, sizeof text, "sceKernelCreateEventFlag: 0x%08X", static_cast<unsigned>(flag_));
     err = text;
     return false;
 }
 
-// At the maximum count already, the signal fails with SCE_KERNEL_ERROR_SEMA_OVF and the waiter wakes anyway (wake.h).
-void SemaWake::post() {
-    const int result = sceKernelSignalSema(sema_, 1);
-    if (result != static_cast<int>(SCE_KERNEL_ERROR_SEMA_OVF)) note_result("sceKernelSignalSema", result);
-}
+// Setting a bit that is set already is no error. A semaphore of one count failed there with SCE_KERNEL_ERROR_SEMA_OVF,
+// and the system printed a "Syscall Critical Usage Error" for each such call (6,010 in a run on the devkit).
+void SemaWake::post() { note_result("sceKernelSetEventFlag", sceKernelSetEventFlag(flag_, kPosted)); }
 
-void SemaWake::wait() { note_result("sceKernelWaitSema", sceKernelWaitSema(sema_, 1, nullptr)); }
+void SemaWake::wait() {
+    note_result("sceKernelWaitEventFlag",
+                sceKernelWaitEventFlag(flag_, kPosted, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, nullptr, nullptr));
+}
 
 }  // namespace jet2::gxm

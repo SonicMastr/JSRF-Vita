@@ -406,6 +406,14 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.vertex = vertex;
     setup.pixel = pixel;
     setup.state = draw.state;
+    // Alpha is 1 everywhere and the blend copies the source then (alpha.h): the draw is opaque. The check's second
+    // drawing of a shot keeps the game's state.
+    gpu::State opaque;
+    if (draw.blend_off && !keep_alpha_test_) {
+        opaque = *draw.state;
+        opaque.blendEnable = false;
+        setup.state = &opaque;
+    }
     setup.target = colour != nullptr ? colour->format : gpu::FORMAT_BGRA8;
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.index32 = stream.index32;
@@ -414,7 +422,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
 
-    state_.apply(context, *draw.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
+    state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
     state_.set_viewport(context, draw.viewport);
     bindings_.programs(context, programs.vertex, programs.fragment);
     if (stream.vertices != nullptr) bindings_.stream(context, stream.vertices);
@@ -443,7 +451,9 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
     seen.program = pixel.ref.hash;
     seen.discard = pixel.discard;
     seen.noblur = draw.without_blur && pixel.ref.noblur >= 0;
-    seen.blended = draw.state->blendEnable != 0;
+    seen.blend_off = draw.blend_off;
+    seen.cull_none = draw.state->cull != gpu::CULL_FRONT && draw.state->cull != gpu::CULL_BACK;
+    seen.blended = draw.state->blendEnable != 0 && !draw.blend_off;
     seen.depth_write = draw.depth != nullptr && draw.state->depthEnable != 0 && draw.state->depthWrite != 0;
     // PixelConstants.alphaReference.x (Jet2 shaders.cpp), a float at byte 320
     constexpr uint32_t kAlphaReference = 320;
@@ -456,6 +466,11 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
         const gpu::Texture* texture = draw.textures[unit];
         if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;
         seen.texture = texture;
+        seen.unit = static_cast<uint32_t>(unit);
+        if (draw.samplers[unit] != nullptr) {
+            seen.address_u = draw.samplers[unit]->address[0];
+            seen.address_v = draw.samplers[unit]->address[1];
+        }
         seen.width = texture->desc.width;
         seen.height = texture->desc.height;
         seen.levels = texture->desc.levels;

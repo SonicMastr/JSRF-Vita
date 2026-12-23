@@ -11,10 +11,12 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 
 #include "alpha.h"
 #include "draw_census.h"
 #include "geometry.h"
+#include "region.h"
 #include "gpu.h"
 #include "programs.h"
 #include "targets.h"
@@ -31,6 +33,8 @@ struct Texture {
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
     // for the census: texels of alpha 0 and all texels, of the first level and of the others
     uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
+    // of a single-level 2D texture with texels of alpha 0 (region.h); null for any other
+    std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.
@@ -43,6 +47,7 @@ struct Shader {
     jet2::gxm::DiscardFacts discard;  // why the pixel program can discard (draw_census.h)
     jet2::gxm::AlphaFormula formula;       // of a pixel program's alpha (alpha.h)
     jet2::gxm::VertexAlpha vertex_alpha;   // of a vertex program's diffuse colour
+    int8_t coordinates[4] = {-1, -1, -1, -1};   // and the attribute each coordinate set is (region.h)
     void* render = nullptr;           // the render thread's
 };
 
@@ -52,6 +57,7 @@ struct Geometry {
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     void* render = nullptr;                 // the render thread's
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
+    jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
 };
 
 }  // namespace gpu

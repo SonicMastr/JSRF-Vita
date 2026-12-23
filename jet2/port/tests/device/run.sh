@@ -28,7 +28,7 @@ includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/b
     -isystem "$out/host_patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
-    frame_slots bank programs resources stats alpha draw_census gpu_gxm; do
+    frame_slots bank programs resources stats alpha draw_census region gpu_gxm; do
     sources+=("$gxm/$name.cpp")
 done
 tests=("$here/doctest_main.cpp" "$here/test_device.cpp")

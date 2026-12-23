@@ -132,8 +132,9 @@ void Ring::advance(uint32_t bytes) {
         producer_wake_.post();
 }
 
-void Ring::sleep() {
+void Ring::sleep(const std::atomic<bool>* stop) {
     while (read_ == head_.load(std::memory_order_acquire)) {
+        if (stop != nullptr && stop->load(std::memory_order_seq_cst)) break;
         consumer_asleep_.store(true, std::memory_order_seq_cst);
         if (read_ != head_.load(std::memory_order_seq_cst)) break;
         consumer_wake_.wait();

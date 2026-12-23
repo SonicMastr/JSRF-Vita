@@ -29,6 +29,8 @@ struct CensusDraw {
     uint64_t program = 0;   // the source's hash
     DiscardFacts discard;
     bool noblur = false, blended = false, depth_write = false;
+    bool blend_off = false;         // blended by the game, drawn without
+    bool cull_none = false;         // both faces go to the tiler
     uint32_t alpha_reference = 0;   // meaningful with an alpha test
     uint32_t indices = 0;
     AlphaDecision decision = AlphaDecision::kNoTest;
@@ -36,6 +38,7 @@ struct CensusDraw {
     // the texture that keeps the test (kKeptTexture): its identity and what the upload counted
     const void* texture = nullptr;
     uint32_t width = 0, height = 0, levels = 0, format = 0;
+    uint32_t unit = 0, address_u = 0, address_v = 0;   // its stage and gpu::ADDRESS_* there
     uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
 };
 
@@ -54,7 +57,7 @@ private:
     std::unordered_map<uint64_t, Program> programs_;
     struct Cutout {
         CensusDraw facts;
-        uint32_t draws = 0, indices = 0;
+        uint32_t draws = 0, indices = 0, region = 0;
     };
     std::unordered_map<const void*, Cutout> cutouts_;
     std::unordered_set<const void*> logged_;   // textures already described
@@ -65,6 +68,8 @@ private:
     uint32_t blended_depth_ = 0, blended_factors_ = 0;   // blended draws kept by rule 1 that rule 2 did not cover
     // of the draws with an alpha test: keeping a > 0, a > r, another comparison; then alpha kill and clip planes
     uint32_t greater_zero_ = 0, greater_ = 0, other_test_ = 0, kills_ = 0, clips_ = 0;
+    uint32_t blend_off_ = 0, blend_off_indices_ = 0;
+    uint32_t cull_none_ = 0, cull_none_indices_ = 0;
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
 };
 

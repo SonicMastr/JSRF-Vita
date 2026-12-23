@@ -1,13 +1,9 @@
-// What a thread of the ring sleeps on: a counting semaphore behind a two-call interface.
+// What a thread of the ring sleeps on: a flag or a count behind a two-call interface.
 //
-// On the PC and in the tests it is CvWakeSignal. On the Vita it can be a kernel semaphore (SDK reference, System
-// Internals Guide: kernel prototypes and SCE_KERNEL_ERROR_SEMA_OVF):
-//     create: sceKernelCreateSema(name, 0 /*attr*/, 0 /*initCount*/, 1 /*maxCount*/, nullptr)
-//     post:   sceKernelSignalSema(id, 1)
-//     wait:   sceKernelWaitSema(id, 1, nullptr /*no timeout*/)
-// A post that finds the count at maxCount fails with SCE_KERNEL_ERROR_SEMA_OVF: ignore it, the waiter will wake anyway.
-// The ring allows that: every wait is in a loop that looks at the positions again, so a post too many or too few in
-// the count is harmless.
+// On the PC and in the tests it is CvWakeSignal, a count. On the Vita it is a kernel event flag of one bit
+// (wake_vita.h): posting it twice is no error, and one wait takes both. A semaphore of one count cannot be used:
+// signalling it at its maximum is SCE_KERNEL_ERROR_SEMA_OVF, which the system reports on the console every time.
+// The ring allows a wake too many or a post taken twice: every wait is in a loop that looks at the positions again.
 #pragma once
 
 #include <condition_variable>
@@ -18,8 +14,8 @@ namespace jet2::gxm {
 class WakeSignal {
 public:
     virtual ~WakeSignal() = default;
-    virtual void post() = 0;  // adds one to the count; any thread
-    virtual void wait() = 0;  // takes one from the count, sleeping while it is zero
+    virtual void post() = 0;  // any thread
+    virtual void wait() = 0;  // sleeps until posted, and takes the post
 };
 
 class CvWakeSignal : public WakeSignal {

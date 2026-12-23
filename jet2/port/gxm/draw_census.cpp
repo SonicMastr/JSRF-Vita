@@ -27,6 +27,14 @@ void DrawCensus::add(const CensusDraw& draw) {
         if (draw.zero_alpha == ZeroAlpha::kWritesDepthOrStencil) ++blended_depth_;
         if (draw.zero_alpha == ZeroAlpha::kBlendFactors) ++blended_factors_;
     }
+    if (draw.cull_none) {
+        ++cull_none_;
+        cull_none_indices_ += draw.indices;
+    }
+    if (draw.blend_off) {
+        ++blend_off_;
+        blend_off_indices_ += draw.indices;
+    }
     const int pass = (draw.blended ? 2 : 0) + (discards ? 1 : 0);
     ++passes_[pass];
     if (last_pass_ >= 0 && pass != last_pass_) ++switches_;
@@ -39,10 +47,12 @@ void DrawCensus::add(const CensusDraw& draw) {
     if (draw.discard.bits & kAlphaKill) ++kills_;
     if (draw.discard.bits & kClipPlane) ++clips_;
     if (discards && !draw.blended && draw.depth_write) ++discard_depth_;
-    if (draw.decision == AlphaDecision::kKeptTexture && draw.texture != nullptr) {
+    if ((draw.decision == AlphaDecision::kKeptTexture || draw.decision == AlphaDecision::kKeptRegion ||
+         draw.decision == AlphaDecision::kRemovedRegion) && draw.texture != nullptr) {
         Cutout& cutout = cutouts_[draw.texture];
         cutout.facts = draw;
         ++cutout.draws;
+        cutout.region += draw.decision == AlphaDecision::kRemovedRegion;
         cutout.indices += draw.indices;
     }
     Program& program = programs_[draw.program];
@@ -58,9 +68,9 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
         char line[400];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
-                      "discard %u; pass type changes %u; alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
+                      "discard %u; blending turned off %u/%u indices; no culling %u/%u indices; pass type changes %u; alpha test a>0 %u, a>ref %u, other %u; alpha kill %u, clip %u; "
                       "opaque discard writing depth %u",
-                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], switches_, greater_zero_,
+                      frame, draws_, passes_[0], passes_[1], passes_[2], passes_[3], blend_off_, blend_off_indices_, cull_none_, cull_none_indices_, switches_, greater_zero_,
                       greater_, other_test_, kills_, clips_, discard_depth_);
         log(context, line);
         // "name draws/indices" of what was decided for the draws
@@ -72,15 +82,15 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
             const CensusDraw& t = cutout.facts;
             std::snprintf(line, sizeof line,
                           "gxm census texture %p: format %u %ux%u levels %u; alpha 0 texels level 0 %u/%u (%.2f%%), "
-                          "other levels %u/%u; %u draws %u indices",
+                          "other levels %u/%u; unit %u wrap %u/%u; %u draws %u indices, %u proven by region",
                           texture, t.format, t.width, t.height, t.levels, t.zero_first, t.texels_first,
                           t.texels_first != 0 ? 100.0 * t.zero_first / t.texels_first : 0.0, t.zero_rest, t.texels_rest,
-                          cutout.draws, cutout.indices);
+                          t.unit, t.address_u, t.address_v, cutout.draws, cutout.indices, cutout.region);
             log(context, line);
         }
-        static const char* const names[] = {"no test", "removed proven", "removed blend", "kept by switch",
+        static const char* const names[] = {"no test", "removed proven", "removed blend", "removed region", "kept by switch",
                                             "kept other discard", "kept no variant", "kept formula",
-                                            "kept texture alpha", "kept vertex alpha", "kept unkept vertex alpha",
+                                            "kept texture alpha", "kept region", "kept vertex alpha", "kept unkept vertex alpha",
                                             "kept factor"};
         static_assert(sizeof names / sizeof *names == static_cast<size_t>(AlphaDecision::kCount), "");
         int used = std::snprintf(line, sizeof line, "gxm census alpha test (draws/indices):");

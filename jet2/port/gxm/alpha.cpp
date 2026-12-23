@@ -102,6 +102,7 @@ AlphaFormula alpha_formula(std::string_view hlsl) {
     Registers r;
     bool started = false;
     AlphaFormula stage;
+    uint8_t plain = 0;
     while (!rest.empty()) {
         const std::string_view line = next_line(rest);
         for (int i = 0; i < 4; ++i) {
@@ -112,6 +113,11 @@ AlphaFormula alpha_formula(std::string_view hlsl) {
             r.t[i] = one();
             if (starts(value, "Fetch") || starts(value, "texture")) r.t[i].texture[i] = opaque[i] ? 0 : 1;
             else r.t[i].known = false;
+            const std::string n = std::to_string(i), set = "(i.t" + n + ")";
+            const std::string scaled = " * textureScale[" + n + "].xy);";
+            if (value == "Fetch" + n + "(" + set + ".xy" + scaled.substr(0, scaled.size() - 1) ||
+                value == "Fetch" + n + "(" + set + ".xy / " + set + ".w" + scaled.substr(0, scaled.size() - 1))
+                plain |= static_cast<uint8_t>(1 << i);
         }
         if (line == "float4 current = v0, temporary = 0;") {
             started = true;
@@ -127,6 +133,7 @@ AlphaFormula alpha_formula(std::string_view hlsl) {
             if (!started) return unknown;
             AlphaFormula result = r.current;
             result.keeps_equal = equal;
+            result.plain = plain;
             return result;
         } else if (starts(line, "current") || starts(line, "temporary")) {
             return unknown;
@@ -313,6 +320,16 @@ ZeroAlpha zero_alpha(const gpu::State& s, bool has_depth) {
     return s.blendEnable && adds && colour_kept && alpha_kept ? ZeroAlpha::kChangesNothing : ZeroAlpha::kBlendFactors;
 }
 
+bool blend_copies_at_alpha_one(const gpu::State& s) {
+    const bool src = (s.srcColour == gpu::BLEND_SRC_ALPHA || s.srcColour == gpu::BLEND_ONE) &&
+                     (s.srcAlpha == gpu::BLEND_SRC_ALPHA || s.srcAlpha == gpu::BLEND_ONE);
+    const bool dst_colour = s.dstColour == gpu::BLEND_INV_SRC_ALPHA || s.dstColour == gpu::BLEND_ZERO;
+    // an alpha channel that adds the destination's saturates to 1, which is what the source has
+    const bool dst_alpha = s.dstAlpha == gpu::BLEND_INV_SRC_ALPHA || s.dstAlpha == gpu::BLEND_ZERO ||
+                           s.dstAlpha == gpu::BLEND_ONE;
+    return s.blendEnable && s.blendOp == gpu::OP_ADD && src && dst_colour && dst_alpha;
+}
+
 uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
                            uint32_t row_pitch) {
     uint32_t zero = 0;
@@ -361,6 +378,12 @@ AlphaDecision prove_alpha_test(const AlphaFormula& formula, const AlphaBounds& b
     if (!take(bounds.factor, formula.factor)) return AlphaDecision::kKeptFactor;
     if (lowest * 255 < static_cast<float>(reference + 1) - 0.001f) return AlphaDecision::kKeptTexture;
     return AlphaDecision::kRemovedOpaque;
+}
+
+bool alpha_is_one(const AlphaFormula& formula, const AlphaBounds& bounds) {
+    for (int i = 0; i < 4; ++i)
+        if (formula.texture[i] != 0 && !(bounds.texture[i] >= 1)) return false;
+    return formula.known && (formula.vertex == 0 || bounds.vertex >= 1) && (formula.factor == 0 || bounds.factor >= 1);
 }
 
 }  // namespace jet2::gxm

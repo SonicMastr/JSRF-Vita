@@ -120,7 +120,8 @@ struct DrawRecord {
     uint16_t vertex_constant_bytes;
     uint16_t pixel_constant_bytes;
     uint8_t alpha;  // jet2::gxm::AlphaDecision (alpha.h), made by the device
-    uint8_t unused2;
+    // Blending copies the source for this draw (alpha 1 everywhere, alpha.h): draw it opaque.
+    uint8_t blend_off;
     float viewport[4];  // x, y, width, height; depth 0 to 1
     RECT scissor;
     gpu::State state;  // topology TOPOLOGY_LINES where the recorder expanded a line strip

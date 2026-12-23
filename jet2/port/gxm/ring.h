@@ -55,13 +55,14 @@ public:
     void wake();       // wakes the consumer now if it sleeps
     void end_frame();  // after the frame's last record: wake, then wait until the consumer finished the frame before
     void drain();      // waits until the consumer has popped every record
+    void wake_consumer() { consumer_wake_.post(); }   // any thread: after setting the flag sleep() looks at
     const RingStats& stats() const { return stats_; }
 
     // ---- the consumer's thread ----
 
     const RecordHeader* front();  // the oldest record not popped, or null
     void pop();                   // done with front()'s record: its bytes may be written again
-    void sleep();                 // until there is a record
+    void sleep(const std::atomic<bool>* stop = nullptr);   // until there is a record or `stop` is set
 
 private:
     void wait_for_tail(uint32_t target, uint64_t& waits, uint64_t& wait_ns);

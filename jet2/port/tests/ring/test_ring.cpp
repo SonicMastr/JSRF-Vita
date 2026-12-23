@@ -173,6 +173,17 @@ TEST_CASE("ring: a sleeping consumer is woken once per batch of records, and by 
     CHECK(popped.load() == 9);
 }
 
+TEST_CASE("ring: a consumer told to stop leaves its sleep with no record") {
+    Fixture f(4096, 8);
+    std::atomic<bool> stop{false};
+    std::thread consumer([&] { f.ring.sleep(&stop); });
+    REQUIRE(eventually([&] { return f.consumer.waits.load() == 1; }));
+    stop = true;
+    f.ring.wake_consumer();
+    consumer.join();
+    CHECK(f.ring.front() == nullptr);
+}
+
 TEST_CASE("ring: two threads, millions of records of every size, with frames and drains") {
     Fixture f(4096);
     const char* asked = std::getenv("RING_STRESS_RECORDS");
