@@ -232,6 +232,69 @@ PLACEMENT = [
      '\tif (place == PLACE_UNKNOWN) return false;', 1, "a title draw's kept geometry is drawn"),
 ]
 
+ADDRESS_HEADER = (Path(__file__).resolve().parent / 'address_check.h').as_posix()
+
+CHECK_ADDRESS_REGISTER = (
+    '// The address register check (jet2/port/device/address_check.h): every vertex fetched for a draw whose program\n'
+    '// reads a constant through a0 is run on the CPU, with the constants as the GPU gets them (c58 and c59 as Prepare\n'
+    '// writes them).\n'
+    '// Never inlined: inlined into Submit, its loop and locals made Submit too big to stay inlined in the draw calls,\n'
+    '// which every draw paid for with the check off.\n'
+    '__attribute__((noinline))\n'
+    'static void CheckAddressRegister(uint16_t attributes, UINT vertexCount) {\n'
+    '\tVertexShaderObject * object = CurrentProgramObject();\n'
+    '\tif (!object || object->program.empty()) return;\n'
+    '\tconst UINT instructions = (UINT)object->program.size() / 4;\n'
+    '\tif (!jet2::device::reads_through_address((const uint32_t *)object->program.data(), instructions)) return;\n'
+    '\tstatic float c[192][4];\n'
+    '\tmemcpy(c, s_constants, sizeof c);\n'
+    '\tif (!(s_constantMode & 0x10)) {\n'
+    '\t\tfloat scale[4] = { s_viewport.Width * 0.5f, s_viewport.Height * -0.5f, s_viewport.MaxZ - s_viewport.MinZ, 0 };\n'
+    '\t\tfloat offset[4] = { s_viewport.X + s_viewport.Width * 0.5f, s_viewport.Y + s_viewport.Height * 0.5f, '
+    's_viewport.MinZ, 0 };\n'
+    '\t\tmemcpy(c[58], scale, 16);\n'
+    '\t\tmemcpy(c[59], offset, 16);\n'
+    '\t}\n'
+    '\tUINT floats = 0;\n'
+    '\tint at[16];\n'
+    '\tfor (int i = 0; i < 16; i++) {\n'
+    '\t\tat[i] = attributes & (1 << i) ? (int)floats : -1;\n'
+    '\t\tif (at[i] >= 0) floats += 4;\n'
+    '\t}\n'
+    '\tjet2::device::address_check.begin_draw();\n'
+    '\tfor (UINT n = 0; n < vertexCount; n++) {\n'
+    '\t\tconst float * vertex = s_fetched.data() + (size_t)n * floats;\n'
+    '\t\tfloat v[16][4], pos[4];\n'
+    '\t\tfor (int i = 0; i < 16; i++) memcpy(v[i], at[i] >= 0 ? vertex + at[i] : s_vertexData[i], 16);\n'
+    '\t\tRunVertexProgram(object->program.data(), instructions, v, c, pos);\n'
+    '\t}\n'
+    '\tjet2::device::address_check.end_draw(vertexCount);\n'
+    '}\n\n')
+
+# The address register check (address_check.h). With it off a draw tests the flag and does nothing else new: the check
+# stays out of line and Submit stays inlined in the draw calls.
+ADDRESS_CHECK = [
+    after('shaders.cpp', '#include "xd3d.h"\n', f'#include "{ADDRESS_HEADER}"   // jet2/port/device\n',
+          'the address register check'),
+    ('shaders.cpp', 'if (Field(in[3], 1, 1)) index += a0;',
+     'if (Field(in[3], 1, 1)) {\n\t\t\t\tindex += a0;\n'
+     '\t\t\t\tif (jet2::device::address_check.on) jet2::device::address_check.read(a0, index);\n\t\t\t}',
+     1, 'each read through a0 is told to the check, when it is on'),
+    before('device.cpp', '// Draws the vertices in s_fetched through the indices in s_expanded.\n',
+           CHECK_ADDRESS_REGISTER, 'the check of one draw'),
+    ('device.cpp', 'static void Submit(gpu::Topology topology, uint16_t attributes, UINT vertexCount) {\n',
+     '__attribute__((always_inline))\n'
+     'static void Submit(gpu::Topology topology, uint16_t attributes, UINT vertexCount) {\n', 1,
+     'inlined in the draw calls as before the check: with it, clang no longer does so by itself'),
+    ('device.cpp', 'if (s_expanded.empty() || !vertexCount) return;\n\tPlace place = Dumping()',
+     'if (s_expanded.empty() || !vertexCount) return;\n'
+     '\tif (jet2::device::address_check.on) CheckAddressRegister(attributes, vertexCount);\n'
+     '\tPlace place = Dumping()', 1, 'every draw that brings its vertices'),
+    ('device.cpp', 's_watching = nullptr;\n\tif (Dumping()) return false;',
+     's_watching = nullptr;\n\tif (Dumping() || jet2::device::address_check.on) return false;', 1,
+     'while checking no geometry is kept or drawn, so every draw brings its vertices'),
+]
+
 # Edits of text the GXM renderer's list brings in, so this list must be applied after it (config.PATCH_LISTS' order).
 AFTER_GXM = [
     ('device.cpp', 'memcmp(&now, &inputs, sizeof now)', 'jet2::device::words_differ(&now, &inputs, sizeof now)', 1,
@@ -255,7 +318,7 @@ AFTER_GXM = [
           'the end of it'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + AFTER_GXM
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + AFTER_GXM
 
 
 def host_edits():

@@ -4,6 +4,8 @@
 //                                log every unnoticed change (all), or never (off) (JET2_VERIFY_KEPT)
 //   --verify-thread 1|0          the turns are verified on a worker (default) or on the game thread
 //                                (JET2_VERIFY_THREAD); "all" always verifies on the game thread
+//   --check-address 1|0          with the null renderer, count the draws that read constants below c96 through a0
+//                                (JET2_CHECK_ADDRESS; address_check.h)
 #pragma once
 
 #include <string>
@@ -15,6 +17,7 @@ struct Options {
     bool verify_all = false;
     unsigned verify_interval = 32;
     bool verify_thread = true;
+    bool check_address = false;
 };
 
 // False when the name is not one of these options or the value is not one of its values (options is then unchanged).

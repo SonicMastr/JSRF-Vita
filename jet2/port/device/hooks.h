@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "../profile/game_hooks.h"
+#include "address_check.h"
 #include "compare.h"
 #include "constants_memo.h"
 #include "fast_hash.h"
