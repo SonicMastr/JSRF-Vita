@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "../calls/recording.h"
 #include "../profile/game_hooks.h"
 #include "address_check.h"
 #include "compare.h"
@@ -120,8 +121,11 @@ extern uint32_t draw_number;
 
 class DrawScope {
 public:
-    explicit DrawScope(const void * caller) : outer_(sampled), by_class_(jet2_actor_times) {
-        if (by_class_) jet2_actor_draw_begin();   // jet2/port/profile: every draw is timed, under the actor drawing
+    // by_class_: the timers by actor class (jet2/port/profile) time every draw under the actor drawing. They are the
+    // game thread's; the device thread plays the same draws back through this scope and leaves them alone.
+    explicit DrawScope(const void * caller)
+        : outer_(sampled), by_class_(jet2_actor_times && jet2::calls::is_game_thread()) {
+        if (by_class_) jet2_actor_draw_begin();
         jet2_phase_first_draw();
         draw_caller = caller;
         tracker.counters.draws++;

@@ -21,6 +21,7 @@ namespace {
 uint64_t s_now_us;
 std::vector<std::string> s_lines;
 int s_presented;
+int s_draw_begins, s_draw_ends;
 
 }  // namespace
 
@@ -33,6 +34,18 @@ uint64_t now_us() { return s_now_us; }
 void log_line(const char * line) { s_lines.push_back(line); }
 }
 void jet2_actor_times_presented(void) { s_presented++; }
+// What a DrawScope of hooks.h reads that hooks.cpp and the actors' timers define in the port.
+namespace jet2::device {
+Tracker tracker(&log_line);
+bool timing = false;
+bool sampled = false;
+uint64_t heavy_us = 0;
+const void * draw_caller = nullptr;
+uint32_t draw_number = 0;
+}
+int jet2_actor_times = 0;
+void jet2_actor_draw_begin(void) { s_draw_begins++; }
+void jet2_actor_draw_end(void) { s_draw_ends++; }
 
 namespace {
 
@@ -72,5 +85,27 @@ TEST_CASE("phase marks: only the game thread's change anything") {
     CHECK(s_lines == std::vector<std::string>{
         "frame phases: 2 frames, a frame: update 510.0 ms, draw 15.0 ms, present 3.0 ms"});
     CHECK(s_presented == 3);   // the game thread's presents
+    jet2::calls::game_stack = {0, 0};
+}
+
+TEST_CASE("a draw call is an actor's time only on the game thread") {
+    // With JET2_ACTOR_TIMES the timers by class (profile/) time every draw call under the actor that draws. They are
+    // the game thread's: the device thread plays the same draws back through the same scope, and would add its time
+    // to whatever the game thread is in, in numbers that thread is writing.
+    int anchor = 0;
+    const uintptr_t stack_here = reinterpret_cast<uintptr_t>(&anchor);
+    jet2::calls::game_stack = {stack_here - 256 * 1024, 512 * 1024};
+    jet2_actor_times = 1;
+    s_draw_begins = s_draw_ends = 0;
+    { jet2::device::DrawScope draw(nullptr); }
+    CHECK(s_draw_begins == 1);
+    CHECK(s_draw_ends == 1);
+    std::thread([] { jet2::device::DrawScope draw(nullptr); }).join();
+    CHECK(s_draw_begins == 1);
+    CHECK(s_draw_ends == 1);
+    jet2_actor_times = 0;
+    { jet2::device::DrawScope draw(nullptr); }   // the timers off: no call at all
+    CHECK(s_draw_begins == 1);
+    CHECK(jet2::device::tracker.counters.draws == 3);   // every one is still a draw of the device layer
     jet2::calls::game_stack = {0, 0};
 }
