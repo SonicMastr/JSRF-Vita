@@ -46,6 +46,35 @@ TEST_CASE("the portable compare and the one in use agree on every block") {
     }
 }
 
+TEST_CASE("the compare of aligned words answers as the portable one, at every count") {
+    alignas(16) uint32_t a[160], b[160];
+    for (size_t i = 0; i < 160; i++) a[i] = b[i] = uint32_t(i) * 2654435761u + 17;
+    for (size_t words = 0; words <= 150; words++) {
+        CHECK_FALSE(aligned_words_differ(a, b, words));
+        for (size_t at = 0; at < words; at++) {
+            b[at] ^= 1u << (at % 32);
+            CHECK(aligned_words_differ(a, b, words));
+            b[at] ^= 1u << (at % 32);
+        }
+        b[words] ^= 0x100;   // past the end
+        CHECK_FALSE(aligned_words_differ(a, b, words));
+        b[words] ^= 0x100;
+    }
+}
+
+TEST_CASE("the compare of aligned words takes blocks that are not aligned as well") {
+    alignas(16) uint32_t a[64], b[64];
+    for (size_t i = 0; i < 64; i++) a[i] = b[i] = uint32_t(i) * 40503u;
+    for (size_t first_a = 0; first_a < 4; first_a++)
+        for (size_t first_b = 0; first_b < 4; first_b++) {
+            for (size_t i = 0; i < 40; i++) b[first_b + i] = a[first_a + i];
+            CHECK_FALSE(aligned_words_differ(a + first_a, b + first_b, 40));
+            b[first_b + 39] ^= 0x80000000u;
+            CHECK(aligned_words_differ(a + first_a, b + first_b, 40));
+            for (size_t i = 0; i < 64; i++) b[i] = a[i];
+        }
+}
+
 TEST_CASE("the self-check of the compare passes") {
     CHECK(compare_self_check());
 }

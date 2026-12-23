@@ -22,11 +22,10 @@ public:
     // no branch inside it, and only an array that differs is walked block by block (spec M30-D17).
     template <typename Emit>
     void flush(const uint32_t* render, const uint32_t* texture, Emit&& emit) {
-        const bool render_differs = device::words_differ(render, words_, kRenderStateWords * sizeof(uint32_t));
-        const bool texture_differs =
-            device::words_differ(texture, words_ + kRenderStateWords, kTextureStateWords * sizeof(uint32_t));
-        if (render_differs) flush_array(render, 0, kRenderStateWords, emit);
-        if (texture_differs) flush_array(texture, kRenderStateWords, kTextureStateWords, emit);
+        const bool render_differs = device::aligned_words_differ(render, render_, kRenderStateWords);
+        const bool texture_differs = device::aligned_words_differ(texture, texture_, kTextureStateWords);
+        if (render_differs) flush_array(render, render_, 0, kRenderStateWords, emit);
+        if (texture_differs) flush_array(texture, texture_, kRenderStateWords, kTextureStateWords, emit);
     }
     // The shadow is these words now; nothing is emitted.
     void assume(const uint32_t* render, const uint32_t* texture);
@@ -34,11 +33,10 @@ public:
 private:
     static constexpr uint32_t kBlockWords = 16;
 
-    // One array, `count` words from word `first` of the index space. The arrays are mostly equal, so 16 words are
-    // compared at a time (NEON on the Vita), and single words are looked at only where a block differs.
+    // One array and its shadow, `count` words from word `first` of the index space. The arrays are mostly equal, so
+    // 16 words are compared at a time (NEON on the Vita), and single words are looked at only where a block differs.
     template <typename Emit>
-    void flush_array(const uint32_t* now, uint32_t first, uint32_t count, Emit&& emit) {
-        uint32_t* shadow = words_ + first;
+    void flush_array(const uint32_t* now, uint32_t* shadow, uint32_t first, uint32_t count, Emit&& emit) {
         uint32_t at = 0;
         while (at < count) {
             const uint32_t block = count - at < kBlockWords ? count - at : kBlockWords;
@@ -55,7 +53,10 @@ private:
         }
     }
 
-    alignas(32) uint32_t words_[kStateWords] = {};   // a cache line of the Vita's is 32 bytes
+    // Each shadow starts on a cache line of the Vita's (32 bytes), and so on a multiple of 16 bytes as the game's
+    // arrays do (host/globals.cpp): the whole-array compare is the aligned one (device/compare.h).
+    alignas(32) uint32_t render_[kRenderStateWords] = {};
+    alignas(32) uint32_t texture_[kTextureStateWords] = {};
 };
 
 // Stores a run of words into the device's arrays.
