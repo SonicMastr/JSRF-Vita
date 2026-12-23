@@ -1,13 +1,16 @@
 #include "wake_vita.h"
 
+#include <psp2/kernel/error.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include <cstdio>
 
+#include "errors.h"
+
 namespace jet2::gxm {
 
 SemaWake::~SemaWake() {
-    if (sema_ >= 0) (void)sceKernelDeleteSema(sema_);
+    if (sema_ >= 0) note_result("sceKernelDeleteSema", sceKernelDeleteSema(sema_));
 }
 
 bool SemaWake::create(const char* name, std::string& err) {
@@ -20,8 +23,11 @@ bool SemaWake::create(const char* name, std::string& err) {
 }
 
 // At the maximum count already, the signal fails with SCE_KERNEL_ERROR_SEMA_OVF and the waiter wakes anyway (wake.h).
-void SemaWake::post() { (void)sceKernelSignalSema(sema_, 1); }
+void SemaWake::post() {
+    const int result = sceKernelSignalSema(sema_, 1);
+    if (result != static_cast<int>(SCE_KERNEL_ERROR_SEMA_OVF)) note_result("sceKernelSignalSema", result);
+}
 
-void SemaWake::wait() { (void)sceKernelWaitSema(sema_, 1, nullptr); }
+void SemaWake::wait() { note_result("sceKernelWaitSema", sceKernelWaitSema(sema_, 1, nullptr)); }
 
 }  // namespace jet2::gxm

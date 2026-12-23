@@ -4,6 +4,7 @@
 #include <string>
 
 #include "context_vita.h"
+#include "errors.h"
 #include "host.h"
 #include "render_platform.h"
 #include "render_thread_vita.h"
@@ -16,7 +17,10 @@ void log_line(void*, const char* line) { HostLog("%s", line); }
 
 class VitaRenderPlatform final : public RenderPlatform {
 public:
-    bool create(std::string& err) { return context_.create(ContextSizes{}, &log_line, nullptr, err); }
+    bool create(std::string& err) {
+        set_error_log(&log_line, nullptr);
+        return context_.create(ContextSizes{}, &log_line, nullptr, err);
+    }
 
     jet2gxm::MemoryDevice& memory() override { return context_.memory(); }
 

@@ -12,6 +12,8 @@
 #include "targets.h"
 #include "texture_formats.h"
 
+#include "errors.h"
+
 #ifdef __vita__
 #include <psp2/gxm.h>
 #include <psp2/kernel/processmgr.h>
@@ -169,16 +171,16 @@ inline bool texture_init_target(TextureWords* out, const jet2gxm::ColourLayout& 
     return jet2gxm::init_target_texture(*out, layout, memory, err);
 }
 inline void texture_set_filters(TextureWords* t, uint32_t min, uint32_t mag, uint32_t mip) {
-    (void)sceGxmTextureSetMinFilter(t, SceGxmTextureFilter(min));
-    (void)sceGxmTextureSetMagFilter(t, SceGxmTextureFilter(mag));
-    (void)sceGxmTextureSetMipFilter(t, SceGxmTextureMipFilter(mip));
+    note_result("sceGxmTextureSetMinFilter", sceGxmTextureSetMinFilter(t, SceGxmTextureFilter(min)));
+    note_result("sceGxmTextureSetMagFilter", sceGxmTextureSetMagFilter(t, SceGxmTextureFilter(mag)));
+    note_result("sceGxmTextureSetMipFilter", sceGxmTextureSetMipFilter(t, SceGxmTextureMipFilter(mip)));
 }
 inline void texture_set_address(TextureWords* t, uint32_t u, uint32_t v) {
-    (void)sceGxmTextureSetUAddrMode(t, SceGxmTextureAddrMode(u));
-    (void)sceGxmTextureSetVAddrMode(t, SceGxmTextureAddrMode(v));
+    note_result("sceGxmTextureSetUAddrMode", sceGxmTextureSetUAddrMode(t, SceGxmTextureAddrMode(u)));
+    note_result("sceGxmTextureSetVAddrMode", sceGxmTextureSetVAddrMode(t, SceGxmTextureAddrMode(v)));
 }
-inline void texture_set_lod_bias(TextureWords* t, uint32_t bias) { (void)sceGxmTextureSetLodBias(t, bias); }
-inline void texture_set_mip_count(TextureWords* t, uint32_t count) { (void)sceGxmTextureSetMipmapCount(t, count); }
+inline void texture_set_lod_bias(TextureWords* t, uint32_t bias) { note_result("sceGxmTextureSetLodBias", sceGxmTextureSetLodBias(t, bias)); }
+inline void texture_set_mip_count(TextureWords* t, uint32_t count) { note_result("sceGxmTextureSetMipmapCount", sceGxmTextureSetMipmapCount(t, count)); }
 
 inline bool colour_surface_init(ColourSurface* out, const jet2gxm::ColourLayout& layout, uint8_t* memory) {
     std::string err;

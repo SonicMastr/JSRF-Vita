@@ -1,3 +1,4 @@
+#include "errors.h"
 #include "memory_vita.h"
 
 #include <psp2/gxm.h>
@@ -39,7 +40,7 @@ bool VitaMemory::map_block(const char* name, MemoryKind kind, MemoryAccess acces
     void* base = nullptr;
     int status = sceKernelGetMemBlockBase(uid, &base);
     if (status < 0) {
-        (void)sceKernelFreeMemBlock(uid);
+        jet2::gxm::note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(uid));
         err = code_text("sceKernelGetMemBlockBase", status);
         return false;
     }
@@ -50,7 +51,7 @@ bool VitaMemory::map_block(const char* name, MemoryKind kind, MemoryAccess acces
                                         : SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE;
     status = sceGxmMapMemory(base, bytes, SceGxmMemoryAttribFlags(attributes));
     if (status < 0) {
-        (void)sceKernelFreeMemBlock(uid);
+        jet2::gxm::note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(uid));
         err = code_text("sceGxmMapMemory", status);
         return false;
     }
@@ -63,8 +64,8 @@ bool VitaMemory::map_block(const char* name, MemoryKind kind, MemoryAccess acces
 
 void VitaMemory::unmap_block(MemoryBlock& block) {
     // The caller has made sure the GPU is done with it (sceGxmFinish at shutdown; guide 3.2).
-    if (block.base) (void)sceGxmUnmapMemory(block.base);
-    if (block.id >= 0) (void)sceKernelFreeMemBlock(block.id);
+    if (block.base) jet2::gxm::note_result("sceGxmUnmapMemory", sceGxmUnmapMemory(block.base));
+    if (block.id >= 0) jet2::gxm::note_result("sceKernelFreeMemBlock", sceKernelFreeMemBlock(block.id));
     block = MemoryBlock{};
 }
 

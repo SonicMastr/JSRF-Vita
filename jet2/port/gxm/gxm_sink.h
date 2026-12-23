@@ -63,6 +63,8 @@ const char* skip_name(Skip skip);
 // measurable part of what it measures.
 struct FrameStats {
     uint32_t draws = 0, scenes = 0;
+    uint32_t blur_draws = 0, noblur_draws = 0;   // of pixel programs that have both variants
+    uint32_t indices = 0, copies = 0, reads = 0;
     uint64_t state_us = 0;    // from a draw's records to its sceGxmDraw
     uint64_t draw_us = 0;     // sceGxmDraw
     uint64_t scene_us = 0;    // beginning and ending scenes, clears, copies, the picture

@@ -18,6 +18,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -29,6 +30,8 @@
 
 #include "host.h"
 #include "log_queue.h"
+
+extern "C" void jet2_gxm_log_stats(void);   // gxm/gpu_gxm.cpp
 
 // Read before main (Sony: System_Internals_Guide.md, "Specifying the Stack Size of the User Main Thread", line 6133;
 // the example at line 2203). Jet2 runs the whole game on this thread. _newlib_heap_size_user is VitaSDK's: newlib's
@@ -138,14 +141,38 @@ void SetUp(const jet2::Config & folders) {
 		HostLog("cannot enter %s: files with relative paths will not be found there", folders.base.c_str());
 }
 
+// The orderly part of ending a run: the last counters and the queued log. It runs on a thread of its own because
+// any of it can block on a lock that a thread in the middle of a frame holds; the run ends whether it returns or not.
+int FinishLogs(SceSize, void *) {
+	jet2_gxm_log_stats();
+	jet2_log_queue_flush();
+	jet2::log_flush();
+	return 0;
+}
+
 int EndAfter(SceSize, void * argument) {
 	for (unsigned left = *static_cast<unsigned *>(argument); left; left--) sceKernelDelayThread(1000000);
 	HostLog("--run-for is over");
-	jet2_log_queue_flush();
-	fflush(nullptr);
-	jet2::log_flush();
+	const SceUID flush = sceKernelCreateThread("jet2_run_end", FinishLogs, 0x40, 0x4000, 0, 0, nullptr);
+	if (flush >= 0 && sceKernelStartThread(flush, 0, nullptr) >= 0) {
+		SceUInt patience = 2000000;   // microseconds
+		int status = 0;
+		sceKernelWaitThreadEnd(flush, &status, &patience);
+	}
+	sceClibPrintf("jet2: --run-for: ending the process\n");
 	sceKernelExitProcess(0);
 	return 0;
+}
+
+// The clocks a homebrew may ask for; a new process starts at lower ones (333 MHz ARM, 111 MHz GPU).
+void SetClocks() {
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	jet2::log_line("clocks: ARM %d MHz, bus %d MHz, GPU %d MHz, GPU crossbar %d MHz", scePowerGetArmClockFrequency(),
+	               scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(),
+	               scePowerGetGpuXbarClockFrequency());
 }
 
 void StartRunLimit(unsigned seconds) {
@@ -200,6 +227,7 @@ int main(int argc, char ** argv) {
 	const std::string userdata = options.folders.userdata.empty() ? options.folders.base + "/save" : options.folders.userdata;
 	setenv("JET2_MISS_FILE", (userdata + "/shader_misses.txt").c_str(), 0);
 	LogFolders(options.folders);
+	SetClocks();
 	jet2::log_line("cpu3 (CapUnlocker): %s", jet2::cpu3_usable() ? "usable" : "not usable: its threads share CPU2");
 	// before any constructor of the host or the game: they may start threads
 	jet2::register_game_threads();

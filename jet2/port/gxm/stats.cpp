@@ -27,8 +27,8 @@ std::string stats_line(const Stats& d, uint64_t elapsed_ns) {
     const double seconds = static_cast<double>(elapsed_ns) / 1e9;
     char line[320];
     std::snprintf(line, sizeof line,
-                  "gxm: %u frames in %.1f s; per frame %.1f draws, %.1f KB to slots, waits: GPU %.2f ms, render thread "
-                  "%.2f ms; slot overflows %u, dropped draws %u, failed creations %u, shaders %u found %u missing",
+                  "gxm: %u frames in %.1f s; per frame %.1f draws, %.1f KB to slots, game thread waited: for a frame slot %.2f ms, for "
+                  "the render thread %.2f ms; slot overflows %u, dropped draws %u, failed creations %u, shaders %u found %u missing",
                   static_cast<unsigned>(d.frames), seconds, static_cast<double>(d.draws) / frames,
                   static_cast<double>(d.slot_bytes) / frames / 1024.0, static_cast<double>(d.gpu_wait_ns) / frames / 1e6,
                   static_cast<double>(d.render_wait_ns) / frames / 1e6, static_cast<unsigned>(d.slot_overflows),

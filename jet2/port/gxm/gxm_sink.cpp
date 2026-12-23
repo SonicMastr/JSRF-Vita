@@ -44,6 +44,11 @@ const char* skip_name(Skip skip) {
 void FrameStats::add(const FrameStats& other) {
     draws += other.draws;
     scenes += other.scenes;
+    blur_draws += other.blur_draws;
+    noblur_draws += other.noblur_draws;
+    indices += other.indices;
+    copies += other.copies;
+    reads += other.reads;
     state_us += other.state_us;
     draw_us += other.draw_us;
     scene_us += other.scene_us;
@@ -237,6 +242,7 @@ void GxmSink::copy(gpu::Texture* to, gpu::Texture* from) {
         ++stats_.errors;
         return;
     }
+    ++current_frame_.copies;
     materialise(*source);
     wait_converted(*source);
     const uint32_t width = smaller(into->width, source->width), height = smaller(into->height, source->height);
@@ -259,6 +265,7 @@ void GxmSink::copy(gpu::Texture* to, gpu::Texture* from) {
 bool GxmSink::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) {
     TextureEntry* entry = TextureRecords::of(texture);
     if (entry == nullptr || entry->kind != TextureEntry::Kind::Colour) return false;
+    ++current_frame_.reads;
     materialise(*entry);
     end_scene();
     {
@@ -393,6 +400,8 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
                       stream.index_count));
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
+    current_frame_.indices += stream.index_count;
+    if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
     return true;
 }
 
@@ -539,13 +548,13 @@ void GxmSink::report(uint32_t frame) {
     if (config_.log == nullptr) return;
     // Means of the frames since the last line.
     const auto mean = [](uint64_t sum) { return static_cast<unsigned>(sum / kLogFrames); };
-    char text[640];
+    char text[900];
     int at = std::snprintf(text, sizeof text,
-                           "gxm: frame %u: per frame: %u scenes, %u draws; cpu1 us: decode %u, state %u, draw %u, "
-                           "scene %u, wait %u, upload %u, idle %u, wall %u; errors %u",
-                           frame, mean(w.scenes), mean(w.draws), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
+                           "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur, %u copies, %u reads; cpu1 us: decode %u, state %u, draw %u, "
+                           "scene %u, wait %u, upload %u, idle %u, wall %u; errors %u, failed calls %u",
+                           frame, mean(w.scenes), mean(w.draws), mean(w.indices), mean(w.blur_draws), mean(w.noblur_draws), mean(w.copies), mean(w.reads), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
                            mean(w.scene_us), mean(w.wait_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),
-                           stats_.errors);
+                           stats_.errors, failed_calls());
     for (int i = 0; i < static_cast<int>(Skip::kCount) && at < static_cast<int>(sizeof text); ++i)
         if (stats_.skipped[i] != 0)
             at += std::snprintf(text + at, sizeof text - at, ", skipped %s %u", skip_name(static_cast<Skip>(i)),

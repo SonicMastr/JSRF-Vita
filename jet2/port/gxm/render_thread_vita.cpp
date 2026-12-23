@@ -1,3 +1,4 @@
+#include "errors.h"
 #include "render_thread_vita.h"
 
 #include <psp2/kernel/threadmgr.h>
@@ -37,7 +38,7 @@ void log_stack(const RenderThreadArgs& args) {
 }
 
 // Between looks at the ring while the GPU still has a presented frame (render_loop.h).
-void nap(void*) { (void)sceKernelDelayThread(200); }
+void nap(void*) { note_result("sceKernelDelayThread", sceKernelDelayThread(200)); }
 
 }  // namespace
 
@@ -70,7 +71,7 @@ void RenderThread::run() {
         config, SinkServices{setup_->memory, setup_->staging, setup_->worker, setup_->bank, *programs, setup_->progress});
     log_stack(args_);
     initialized_ = sink->init(error_);
-    (void)sceKernelSignalSema(ready_, 1);
+    note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
     if (!initialized_) return;
 
     Player player(setup_->ring, *sink);
@@ -99,12 +100,12 @@ bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
     const int started = sceKernelStartThread(thread_, sizeof self, &self);
     if (started < 0) {
         err = kernel_error("sceKernelStartThread", started);
-        (void)sceKernelDeleteThread(thread_);
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(thread_));
         thread_ = -1;
         join();
         return false;
     }
-    (void)sceKernelWaitSema(ready_, 1, nullptr);
+    note_result("sceKernelWaitSema", sceKernelWaitSema(ready_, 1, nullptr));
     if (initialized_) return true;
     err = error_;
     join();
@@ -114,12 +115,12 @@ bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
 void RenderThread::join() {
     if (thread_ >= 0) {
         int status = 0;
-        (void)sceKernelWaitThreadEnd(thread_, &status, nullptr);
-        (void)sceKernelDeleteThread(thread_);
+        note_result("sceKernelWaitThreadEnd", sceKernelWaitThreadEnd(thread_, &status, nullptr));
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(thread_));
         thread_ = -1;
     }
     if (ready_ >= 0) {
-        (void)sceKernelDeleteSema(ready_);
+        note_result("sceKernelDeleteSema", sceKernelDeleteSema(ready_));
         ready_ = -1;
     }
 }
