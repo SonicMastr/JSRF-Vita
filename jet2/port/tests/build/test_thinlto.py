@@ -42,13 +42,12 @@ class ThinLto(unittest.TestCase):
         modules, objects = [], []
         for name, source in UNITS.items():
             (out / f'{name}.c').write_text(source)
-            subprocess.run(['clang', *FLAGS, '-fno-vectorize', '-fno-slp-vectorize', '-flto=thin', '-c', out / f'{name}.c', '-o', out / f'{name}.bc'],
-                           check=True)
+            subprocess.run(['clang', *FLAGS, '-fno-vectorize', '-fno-slp-vectorize', '-flto=thin', '-c',
+                            out / f'{name}.c', '-o', out / f'{name}.bc'], check=True)
             modules.append(str(out / f'{name}.bc'))
             objects.append(str(out / f'{name}.o'))
         job = {'modules': modules, 'objects': objects, 'overridden': ['twice'], 'jobs': 2,
-               'cache': str(out / 'cache'), 'natives': str(out / 'natives.json')}
-        (out / 'cache').mkdir()
+               'natives': str(out / 'natives.json')}
         (out / 'job.json').write_text(json.dumps(job))
         subprocess.run([sys.executable, str(BUILD / 'thinlto.py'), str(out / 'job.json')], check=True)
         cls.natives = json.loads((out / 'natives.json').read_text())

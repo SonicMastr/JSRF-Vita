@@ -14,6 +14,8 @@ Two rules keep the link's meaning:
 ThinLTO's back end does not see the units' -fno-vectorize and -fno-slp-vectorize and vectorizes by default. NEON's
 floats flush denormals to zero and replace NaNs, which the game's do not, so it is told not to (BACK_END_OPTIONS).
 
+libLTO's cache is not used: its key leaves out BACK_END_OPTIONS, so it served objects made before they were set.
+
 libLTO runs in a process of its own (this file with a job as its argument), so a crash of it fails the build."""
 import ctypes
 import json
@@ -52,7 +54,6 @@ def load_library():
         'thinlto_codegen_add_must_preserve_symbol': (None, [pointer, name, ctypes.c_int]),
         'thinlto_codegen_set_cpu': (None, [pointer, name]),
         'thinlto_codegen_set_pic_model': (ctypes.c_bool, [pointer, ctypes.c_int]),
-        'thinlto_codegen_set_cache_dir': (None, [pointer, name]),
         'thinlto_codegen_process': (None, [pointer]),
         'thinlto_module_get_num_objects': (ctypes.c_uint, [pointer]),
         'thinlto_module_get_object': (ObjectBuffer, [pointer, ctypes.c_uint]),
@@ -100,7 +101,6 @@ def run_job(job):
             lto.thinlto_codegen_add_must_preserve_symbol(generator, name, len(name))
     lto.thinlto_codegen_set_cpu(generator, CPU)
     lto.thinlto_codegen_set_pic_model(generator, PIC_MODEL_STATIC)
-    lto.thinlto_codegen_set_cache_dir(generator, job['cache'].encode())
     lto.thinlto_codegen_process(generator)
     # the objects come in the order the modules went in
     targets = [target for module, target in zip(job['modules'], job['objects']) if [module, target] not in natives]
@@ -133,8 +133,7 @@ def native(paths, bitcode, host_objects, flags):
     targets = [out / (module.stem + '.o') for module in bitcode]
     job = {'modules': [str(m) for m in bitcode], 'objects': [str(t) for t in targets],
            'overridden': sorted(strong_definitions(paths.tool('nm'), host_objects)), 'jobs': paths.jobs,
-           'cache': str(paths.out / 'lto-cache'), 'natives': str(paths.out / 'lto-natives.json')}
-    (paths.out / 'lto-cache').mkdir(exist_ok=True)
+           'natives': str(paths.out / 'lto-natives.json')}
     job_file = paths.out / 'lto-job.json'
     job_file.write_text(json.dumps(job))
     result = subprocess.run([sys.executable, __file__, str(job_file)])
