@@ -108,6 +108,20 @@ TEST_CASE("check: a range is noted once a draw, and once for each draw that read
     CHECK(differences() == 3);
 }
 
+TEST_CASE("check: what the engine's own log line frees is not a change of the game's") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    // on the Vita a logger that frees memory announces it (jet2_memory_releasing), in the middle of the check
+    engine.platform.on_log = [] { jet2_calls_before_announcement(); };
+    draw();
+    s_vertices[3] = 9;
+    wait_here();
+    CHECK(differences() == 1);   // counted once
+    CHECK(check_lines(engine).size() == 1);
+    engine.platform.on_log = nullptr;
+}
+
 TEST_CASE("check: the other modes keep nothing") {
     for (Mode mode : {Mode::Inline, Mode::Thread}) {
         CAPTURE(static_cast<int>(mode));

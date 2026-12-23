@@ -29,4 +29,6 @@ struct Platform {
     virtual void log(const char* line) = 0;
 };
 
+Platform& vita_platform();   // platform_vita.cpp, the Vita's
+
 }  // namespace jet2::calls

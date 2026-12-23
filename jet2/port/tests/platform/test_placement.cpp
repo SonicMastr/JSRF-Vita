@@ -1,6 +1,6 @@
 // The thread placement tables, checked against the rules they were built from: the Vita scheduler's (priorities 64
 // to 191, lower is higher; 64-127 pinned to one core; no time slicing) and the port's (game and render a core each,
-// mixer and vblank on the fourth core, a fallback without it).
+// mixer and vblank on the fourth core, a fallback without it; with the Direct3D device thread, spec M30-D11, one more).
 #include <jet2_platform.h>
 
 #include <windows.h>
@@ -53,7 +53,8 @@ TEST_CASE("game and render submission each have a core at 96 that nothing else c
         CHECK(game.priority == 96);
         CHECK(render.priority == 96);
         for (Role role : all_roles()) {
-            if (role == Role::Game || role == Role::Render) continue;
+            // No thread has the device role unless the device thread is on: see the tests below.
+            if (role == Role::Game || role == Role::Render || role == Role::Device) continue;
             const Placement p = jet2::placement_for(role, cpu3);
             CAPTURE(p.name);
             // Anything that may run on core 0 or 1 is in the common queue, below the individual queues.
@@ -128,4 +129,113 @@ TEST_CASE("the game's Win32 priorities keep ADX's order") {
     // Never out of its queue's band.
     CHECK(at(Role::Unknown, 15) >= 128);
     CHECK(at(Role::LogWriter, -15) <= 191);
+}
+
+namespace {
+
+// The table without the device thread, one row a role: the core mask and priority with and without the fourth core.
+struct Row {
+    Role role;
+    unsigned with_cpu3, without_cpu3;
+    int priority;
+};
+constexpr Row kToday[] = {
+    {Role::Game, kCpu0, kCpu0, 96},          {Role::Render, kCpu1, kCpu1, 96},
+    {Role::Device, kCpu1, kCpu1, 96},        {Role::DisplayQueue, kCpu2, kCpu2, 64},
+    {Role::Mixer, kCpu3, kCpu2, 72},         {Role::VBlank, kCpu3, kCpu2, 70},
+    {Role::AdxVsync0, kCpu2, kCpu2, 81},     {Role::AdxVsync1, kCpu2, kCpu2, 82},
+    {Role::AdxSafe, kCpu2, kCpu2, 103},      {Role::AdxIdle, kCpu2, kCpu2, 85},
+    {Role::Watchdog, kCpu2, kCpu2, 90},      {Role::FileStream, kCpu2, kCpu2, 112},
+    {Role::IoWorker, kCpu2, kCpu2, 112},     {Role::Worker, kCpu2, kCpu2, 140},
+    {Role::Graffiti, kOffGame, kOffGame, 180}, {Role::LogWriter, kOffGame, kOffGame, 185},
+    {Role::Unknown, kOffGame, kOffGame, 160},
+};
+static_assert(sizeof kToday / sizeof kToday[0] == (size_t)Role::Count, "a row for every role");
+
+void check_is_today(bool cpu3) {
+    for (const Row& row : kToday) {
+        const Placement p = jet2::placement_for(row.role, cpu3);
+        CAPTURE(p.name);
+        CHECK(p.cpu_mask == (cpu3 ? row.with_cpu3 : row.without_cpu3));
+        CHECK(p.priority == row.priority);
+    }
+}
+
+// The device thread is on for one test.
+struct DeviceThreadOn {
+    DeviceThreadOn() { jet2::set_device_thread(true); }
+    ~DeviceThreadOn() { jet2::set_device_thread(false); }
+};
+
+}  // namespace
+
+TEST_CASE("without the device thread, or without the fourth core, the placements are as they were") {
+    check_is_today(true);
+    check_is_today(false);
+    {
+        const DeviceThreadOn on;
+        check_is_today(false);
+    }
+    check_is_today(true);   // and switched off again
+}
+
+TEST_CASE("the device thread: game, device and render each have a core at 96") {
+    const DeviceThreadOn on;
+    const Placement game = jet2::placement_for(Role::Game, true);
+    const Placement device = jet2::placement_for(Role::Device, true);
+    const Placement render = jet2::placement_for(Role::Render, true);
+    CHECK(game.cpu_mask == kCpu0);
+    CHECK(device.cpu_mask == kCpu1);
+    CHECK(render.cpu_mask == kCpu2);
+    CHECK(game.priority == 96);
+    CHECK(device.priority == 96);
+    CHECK(render.priority == 96);
+    CHECK(device.stack_bytes == game.stack_bytes);   // Jet2's device layer ran on the game thread's stack
+    CHECK(device.fixed_priority);
+
+    for (Role role : all_roles()) {
+        const Placement p = jet2::placement_for(role, true);
+        CAPTURE(p.name);
+        CHECK(p.priority >= 64);
+        CHECK(p.priority <= 191);
+        if (p.priority < 128) CHECK(one_bits(p.cpu_mask) == 1);
+        if (role != Role::Game) CHECK((p.cpu_mask & kCpu0) == 0);
+        // on the game's and the device thread's cores nothing of an individual queue but theirs
+        if (role != Role::Game && role != Role::Device && (p.cpu_mask & (kCpu0 | kCpu1))) CHECK(p.priority >= 128);
+        // core 2 is the renderer's and the display queue's, which preempts it
+        if (p.priority < 128 && p.cpu_mask == kCpu2) CHECK((role == Role::Render || role == Role::DisplayQueue));
+    }
+
+    // the rest of core 2's threads move to the fourth core, keeping their priorities
+    for (const Row& row : kToday) {
+        const Placement p = jet2::placement_for(row.role, true);
+        CAPTURE(p.name);
+        CHECK(p.priority == row.priority);
+        switch (row.role) {
+        case Role::Mixer:
+        case Role::VBlank:
+        case Role::AdxVsync0:
+        case Role::AdxVsync1:
+        case Role::AdxSafe:
+        case Role::AdxIdle:
+        case Role::Watchdog:
+        case Role::FileStream:
+        case Role::IoWorker:
+            CHECK(p.cpu_mask == kCpu3);
+            break;
+        case Role::Worker:
+            CHECK(p.cpu_mask == (kCpu2 | kCpu3));
+            break;
+        case Role::Graffiti:
+        case Role::LogWriter:
+        case Role::Unknown:
+            CHECK(p.cpu_mask == kOffGame);
+            break;
+        case Role::DisplayQueue:
+            CHECK(p.cpu_mask == kCpu2);
+            break;
+        default:
+            break;
+        }
+    }
 }

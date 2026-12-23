@@ -117,9 +117,16 @@ void refresh_counters() {
     s_counters.device_busy_us = s_device.busy_us();
 }
 
+// The engine's own work on the ranges allocates and frees, and on the Vita every free of the game's heap is announced
+// (jet2_memory_releasing): that is no change of the game's, and it would come in the middle of the work.
+bool s_using_reads = false;
+
 // check mode: at a waiting point, before anything else, the ranges the draws read are looked at again.
 void check_reads() {
-    if (s_mode == Mode::Check) s_counters.check_differences += s_reads.check(*s_platform);
+    if (s_mode != Mode::Check || s_using_reads) return;
+    s_using_reads = true;
+    s_counters.check_differences += s_reads.check(*s_platform);
+    s_using_reads = false;
 }
 
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
@@ -249,7 +256,9 @@ void* jet2_calls_draw_caller(void* fallback) {
 void jet2_calls_read(const void* memory, size_t bytes) {
     // every draw of the thread mode calls this too: the mode is the first thing looked at
     if (s_mode != Mode::Check || !is_game_thread()) return;
+    s_using_reads = true;   // a check in the middle of a note would forget what is being added
     s_reads.note(memory, bytes, played_draws(), played_caller());
+    s_using_reads = false;
 }
 
 void jet2_calls_before_announcement(void) {

@@ -7,6 +7,8 @@
 #include <jet2_platform.h>
 #include <psp2/kernel/processmgr.h>
 
+#include "../calls/device_side.h"
+#include "../calls/engine.h"
 #include "host.h"
 #include "options.h"
 #include "verify_thread.h"
@@ -101,6 +103,7 @@ void frame_end() {
         HostLog("%s", line);
     static char check[200];
     if (address_check.on && address_check.line(now_us(), check, sizeof check)) HostLog("%s", check);
+    jet2::calls::frame_end();   // what the call ring carried (calls/engine.h)
 }
 
 }  // namespace jet2::device
@@ -119,6 +122,14 @@ void jet2_phase_present_end(void) {
         HostLog("%s", line);
 }
 
-void jet2_memory_written(const void * memory) { jet2::device::written(reinterpret_cast<uintptr_t>(memory)); }
+// Both announcements come before the memory changes. The device thread may still have to read it for calls it has not
+// played, so they wait for it first (spec M30-D8).
+void jet2_memory_written(const void * memory) {
+    jet2_calls_before_announcement();
+    jet2::device::written(reinterpret_cast<uintptr_t>(memory));
+}
 
-void jet2_memory_releasing(const void *, size_t bytes) { jet2::device::verifier.releasing(bytes); }
+void jet2_memory_releasing(const void *, size_t bytes) {
+    jet2_calls_before_announcement();
+    jet2::device::verifier.releasing(bytes);
+}

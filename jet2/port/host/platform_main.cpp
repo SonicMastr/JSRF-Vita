@@ -11,6 +11,9 @@
 // and this program's own:
 //   --run-for <seconds>  end the process after so long
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
+//   --device-thread inline|thread|check  where Jet2's Direct3D device layer runs (calls/engine.h): inline, the default,
+//                        on the game thread; thread needs the fourth core. --env JET2_DEVICE_THREAD=... stands before
+//                        this, and --env JET2_CALL_RING_KB=64..1024 sizes its ring (128)
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)
@@ -38,6 +41,9 @@
 
 #include <string>
 
+#include "../calls/engine.h"
+#include "../calls/option.h"
+#include "../calls/platform.h"
 #include "host.h"
 #include "log_queue.h"
 
@@ -104,6 +110,7 @@ struct Options {
 	jet2::Config folders;
 	std::string renderer = "null";
 	std::string bank;
+	std::string deviceThread;           // --device-thread
 	std::string razorGpu, razorFrame;   // --razor-gpu, --razor-frame
 	bool console = false;
 	unsigned runFor = 0;   // seconds; 0: no limit
@@ -131,6 +138,7 @@ Options ReadOptions(int argc, char ** argv) {
 		else if (name == "--renderer") options.renderer = value;
 		else if (name == "--run-for") options.runFor = static_cast<unsigned>(strtoul(value.c_str(), nullptr, 10));
 		else if (name == "--bank") options.bank = value;
+		else if (name == "--device-thread") options.deviceThread = value;
 		else if (name == "--console") options.console = value != "0";
 		else if (name == "--razor-gpu") options.razorGpu = value;
 		else if (name == "--razor-frame") options.razorFrame = value;
@@ -253,16 +261,24 @@ int main(int argc, char ** argv) {
 	// before any constructor of the host or the game: they may start threads
 	jet2::register_game_threads();
 	jet2::place_current_thread(jet2::Role::Game);
+	// The Direct3D device thread (spec M30): its cores are set before the threads they move are made, and the engine
+	// starts below, once the host can log, before the game's first Direct3D call.
+	const jet2::calls::Options device = jet2::calls::read_options(
+	    options.deviceThread.c_str(), getenv("JET2_DEVICE_THREAD"), getenv("JET2_CALL_RING_KB"),
+	    [](const char * line) { jet2::log_line("%s", line); });
+	jet2::set_device_thread(device.mode == jet2::calls::Mode::Thread && jet2::cpu3_usable());
 	jet2::log_line("start-up: running the host's constructors");
 	Run(__start_jet2_host_ctors, __stop_jet2_host_ctors);
 	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
 	if (options.renderer != "null" && options.renderer != "gxm")
 		HostLog("there is no renderer %s: the null one is used", options.renderer.c_str());
+	jet2::calls::start(device, &jet2::calls::vita_platform());
 	StartRunLimit(options.runFor);
 	jet2::log_line("start-up: running the game's constructors");
 	Run(__start_jet2_ctors, __stop_jet2_ctors);
 	jet2::log_line("start-up: the game's main");
 	const int result = game_main();
+	jet2::calls::stop();   // plays what is left and ends the device thread
 	jet2_render_halt();
 	jet2_log_queue_flush();
 	fflush(nullptr);

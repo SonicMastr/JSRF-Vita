@@ -3,6 +3,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@ public:
     // time pass). The engine's readings are otherwise a PC's.
     bool fake_clock = false;
     std::atomic<uint64_t> fake_time_us{0};
+    std::function<void()> on_log;   // run after a line is kept: what a logger does besides
 
     uint64_t now_us() override {
         return fake_clock ? fake_time_us.fetch_add(1) + 1 : jet2::calls::StdPlatform::now_us();
@@ -33,8 +35,11 @@ public:
         float_control_sets++;
     }
     void log(const char* line) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        lines_.emplace_back(line);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            lines_.emplace_back(line);
+        }
+        if (on_log) on_log();
     }
     std::vector<std::string> lines() const {
         std::lock_guard<std::mutex> lock(mutex_);
