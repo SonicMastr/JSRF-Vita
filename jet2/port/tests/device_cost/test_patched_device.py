@@ -71,6 +71,20 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('__attribute__((noinline))\nstatic void CheckAddressRegister(', device)
         self.assertIn('__attribute__((always_inline))\nstatic void Submit(', device)
 
+    def test_a_draw_steps_over_the_debug_paths_nothing_switched_on(self):
+        device = patched('device.cpp')
+        # the test that says no is inline; the rest of Dumping stays a call
+        self.assertIn('static inline __attribute__((always_inline)) bool Dumping() {\n'
+                      '\treturn (s_report || jet2::device::frame_dumps) && DumpingThisFrame();', device)
+        self.assertIn('static bool DumpingThisFrame() {\n\tstatic long frame = ', device)
+        placed = function(device, 'static void DrawPlaced(')
+        fast = placed.index('if (!jet2_switches && !Dumping()) g_gpu->Submit(d);\n\t\telse {\n')
+        skip = placed.index('// DEBUG: JSRF_SKIP=a-b')
+        submit = placed.index('(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n\t\t}\n')
+        self.assertLess(fast, skip)
+        self.assertLess(skip, submit)
+        self.assertEqual(placed.count('g_gpu->Submit(d);'), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -163,9 +163,13 @@ DRAW_PATH = [
      'the pixel key of nearly every draw is the last one'),
     before('device.cpp', 'for (int i = 0; i < PIXEL_KEY_USED; i += 2) h = Mix(',
            'return (size_t)jet2::device::hash_bytes(k.words, sizeof k.words);\n\t\t', 'a 32-bit hash of the key'),
-    after('device.cpp', 'static bool Dumping() {\n',
-          '\tif (!s_report && !jet2::device::frame_dumps) return false;   // neither JSRF_DUMP nor a report\n',
-          'asked several times a draw'),
+    # asked for at every draw, three times for a kept one: the test that says no is inline, the rest stays a call
+    ('device.cpp', 'static bool Dumping() {\n',
+     'static bool DumpingThisFrame();\n'
+     'static inline __attribute__((always_inline)) bool Dumping() {\n'
+     '\treturn (s_report || jet2::device::frame_dumps) && DumpingThisFrame();   // neither JSRF_DUMP nor a report: no\n'
+     '}\n'
+     'static bool DumpingThisFrame() {\n', 1, 'asked several times a draw'),
     # widescreen placement: the vertex program is run over a small draw's vertices only while they can still change
     # the answer (placement.h)
     before('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
@@ -318,7 +322,22 @@ AFTER_GXM = [
           'the end of it'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + AFTER_GXM
+# What a draw paid for and did not need (CPU capture g1, docs/superpowers/notes/2026-12-23-m29-cpu-capture-g1.md,
+# findings C2 to C7): work made again from inputs that did not change, and debug paths nothing has switched on.
+PER_DRAW = [
+    # C3: JSRF_SKIP, JSRF_ONLY and the dump's draw index are stepped over when none of them is on. A plain int, not
+    # a guarded static: it is read at every draw. It is read at the first draw, as the two switches were, so a
+    # switch given with --env is still seen.
+    before('device.cpp', "\t\t// DEBUG: JSRF_SKIP=a-b leaves out the frame's draws a to b-1 (of those drawn here)\n",
+           '\t\tstatic int jet2_switches = -1;   // [jet2/port] 1 when JSRF_SKIP or JSRF_ONLY is set\n'
+           '\t\tif (jet2_switches < 0) jet2_switches = getenv("JSRF_SKIP") || getenv("JSRF_ONLY");\n'
+           '\t\tif (!jet2_switches && !Dumping()) g_gpu->Submit(d);\n'
+           '\t\telse {\n', 'no switch is on in play'),
+    ('device.cpp', '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n',
+     '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n\t\t}\n', 1, 'the end of it'),
+]
+
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
 
 
 def host_edits():
