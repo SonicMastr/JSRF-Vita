@@ -58,7 +58,10 @@ int waiter_entry(SceSize, void* argument) {
 }
 
 void start_waiter(SceUID& thread, const char* name, SceneTimes& times, SceneTimes::Stage stage) {
-    thread = sceKernelCreateThread(name, &waiter_entry, 96, 16u << 10, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
+    // Priority 95, one above the render thread's 96: with the Direct3D device thread on (spec M30-D11) the renderer
+    // shares core 2 with these two, there is no time slicing between equal priorities, and a waiter that had to wait
+    // for the renderer to sleep would stamp the GPU's time late. A waiter runs for microseconds a scene.
+    thread = sceKernelCreateThread(name, &waiter_entry, 95, 16u << 10, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
     Waiter waiter{&times, stage};
     if (thread < 0 || !note_result("sceKernelStartThread", sceKernelStartThread(thread, sizeof waiter, &waiter)))
         note_result("sceKernelCreateThread", thread);
