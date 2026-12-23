@@ -22,7 +22,7 @@ import link  # noqa: E402  (its symbols() is the port's reading of nm)
 # textures.cpp of its own).
 DEVICE_OBJECTS = ('device.cpp.o', 'textures.cpp.o', 'shaders.cpp.o')
 
-RENAMED_KINDS = ('recorded', 'game', 'waiting', 'waiting_cxx')
+RENAMED_KINDS = ('recorded', 'game', 'waiting', 'waiting_cxx', 'split')
 
 # Shared C++ runtime code (the standard library's templates, clang's own helper) that a device-layer object may happen to
 # hold and another object use. The compiler chooses which, so these names are no entry whether or not the table lists

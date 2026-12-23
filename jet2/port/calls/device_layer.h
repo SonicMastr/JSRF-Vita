@@ -39,6 +39,21 @@ extern uint32_t jet2dev_RenderState[146];
 extern uint32_t jet2dev_TextureState[4][32];
 extern uint32_t* jet2dev_IndexData;
 
+// The split entries (spec M30 section 11), whose real names our code defines (entry_points_resources.cpp).
+void jet2dev_D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b);
+uint32_t jet2dev_D3DResource_Release(void* resource);
+void jet2dev_D3DDevice_SetRenderTarget(void* colour, void* depth);
+float jet2dev_HostWindowBar(void);
+float jet2dev_HostHudBar(void);
+// Jet2's AddRef is a direct entry (spec M30-D14), so it keeps its name.
+uint32_t D3DResource_AddRef(void* resource);
+
+// inserted into device.cpp (calls_patches.py) for the split entries (spec M30-D13 to D15)
+int jet2dev_single_stream(uint32_t handle);                        // whether the handle's layout reads stream 0 alone
+void jet2dev_bind_targets(void* colour, void* depth);              // the replay's half of SetRenderTarget
+void jet2dev_bound_targets(void** colour, void** depth);
+float jet2game_bar(const void* colour, int hud);                   // the bars' answer for a colour target
+
 void jet2dev_set_pixel_shader(const void* definition);             // inserted into device.cpp (calls_patches.py)
 void jet2_SetTransform_game(uint32_t state, const void* matrix);   // the game's half of SetTransform (calls_patches.py)
 int jet2dev_HostCurrentDrawAction(void** vtable);                  // replay.cpp: the last action played

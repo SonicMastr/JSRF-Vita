@@ -10,10 +10,12 @@ why. The kinds:
   game          answered on the game thread from a copy the entry points keep
   waiting       waits for the device thread, then runs Jet2's function: a generated trampoline (generate.py)
   waiting_cxx   the same for a C++ name, written out with its types (entry_points_cxx.cpp)
+  split         a hand-written function of ours (entry_points_resources.cpp) that answers on the game thread and waits
+                only where its decision says (spec M30 section 11)
   not_an_entry  data, or shared C++ runtime code a device-layer object happens to hold
-The order of the waiting entries gives their indexes in the log's counts (waiting_names.h)."""
+The order of the waiting entries, then the split ones, gives their indexes in the log's counts (waiting_names.h)."""
 
-KINDS = ('direct', 'recorded', 'game', 'waiting', 'waiting_cxx', 'not_an_entry')
+KINDS = ('direct', 'recorded', 'game', 'waiting', 'waiting_cxx', 'split', 'not_an_entry')
 
 # What the forced header also renames: the arrays the device layer reads become its own copies (spec M30-D4), and the
 # two questions it asks the game in the middle of a draw are answered from the last recorded context (spec M30-D6).
@@ -22,8 +24,10 @@ RENAMED_DATA = [('D3D__RenderState', 'jet2dev_RenderState'), ('D3D__TextureState
 RENAMED_GAME_FUNCTIONS = ['HostCurrentDrawAction', 'HostDrawActionObject']
 
 # Functions calls_patches.py inserts into device.cpp for the entry points to call: the game's half of SetTransform and
-# the replay's half of SetPixelShader. They are no entry of the game's (spec M30-D5).
-ADDED_BY_EDITS = ['jet2_SetTransform_game', 'jet2dev_set_pixel_shader']
+# the replay's half of SetPixelShader (spec M30-D5), and what the split entries need (spec M30-D13 to D15). They are no
+# entry of the game's.
+ADDED_BY_EDITS = ['jet2_SetTransform_game', 'jet2dev_set_pixel_shader', 'jet2dev_single_stream',
+                  'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar']
 
 
 def _functions(kind, reason, *names):
@@ -60,17 +64,14 @@ _WAITING = (
                'D3DDevice_CreateTexture', 'D3DDevice_CreateVertexBuffer', 'D3DDevice_CreateVertexShader',
                'D3DDevice_CreateVolumeTexture') +
     _functions('waiting', 'It changes or frees a resource that an unplayed draw may name.',
-               'D3DDevice_DeletePixelShader', 'D3DDevice_DeleteVertexShader', 'D3DResource_AddRef',
-               'D3DResource_Register', 'D3DResource_Release', 'D3D_AllocContiguousMemory', 'D3D_FreeContiguousMemory') +
+               'D3DDevice_DeletePixelShader', 'D3DDevice_DeleteVertexShader', 'D3DResource_Register',
+               'D3D_AllocContiguousMemory', 'D3D_FreeContiguousMemory') +
     _functions('waiting', 'It gives the game memory to write that an unplayed draw may still read.',
-               'D3DSurface_LockRect', 'D3DTexture_GetSurfaceLevel', 'D3DTexture_LockRect', 'D3DVertexBuffer_Lock',
-               'D3DVolumeTexture_LockBox') +
+               'D3DSurface_LockRect', 'D3DTexture_GetSurfaceLevel', 'D3DTexture_LockRect', 'D3DVolumeTexture_LockBox') +
     _functions('waiting', 'It reads or changes what the device layer has bound, so every earlier call is played first.',
-               'D3DDevice_CopyRects', 'D3DDevice_GetBackBuffer', 'D3DDevice_GetDepthStencilSurface',
-               'D3DDevice_GetTexture2', 'D3DDevice_SetRenderTarget') +
+               'D3DDevice_CopyRects', 'D3DDevice_GetTexture2') +
     _functions('waiting', 'It runs the renderer or answers from it, so the device thread must have played everything.',
-               'D3DDevice_Reset', 'D3DDevice_Swap', 'Direct3D_CreateDevice', 'HostGraphicsShowing', 'HostHudBar',
-               'HostShrinkScene', 'HostWindowBar') +
+               'D3DDevice_Reset', 'D3DDevice_Swap', 'Direct3D_CreateDevice', 'HostGraphicsShowing', 'HostShrinkScene') +
     _functions('waiting', 'The game calls it nowhere: a wait is exact for it and it needs no record.',
                'D3DDevice_DrawIndexedVerticesUP') +
     _functions('waiting', 'It moves the tick count, rarely, and a wait costs nothing when the ring is empty.',
@@ -84,6 +85,18 @@ _WAITING_CXX = (
              ('_Z14HostHdrChangedv', 'HostHdrChanged')) +
     _mangled('waiting_cxx', 'It writes a 64-bit time that the device layer reads while drawing.',
              ('_Z18HostHdrPeakChangedv', 'HostHdrPeakChanged')))
+
+# ---- split ---------------------------------------------------------------------------------------------------------
+
+_SPLIT = (
+    _functions('split', 'A buffer the game writes again is dynamic: its lock answers without a wait (spec M30-D13).',
+               'D3DVertexBuffer_Lock') +
+    _functions('split', 'With another reference left it only counts; the last one waits (spec M30-D14).',
+               'D3DResource_Release') +
+    _functions('split', 'The game thread takes and drops the references; the device thread binds (spec M30-D14).',
+               'D3DDevice_SetRenderTarget') +
+    _functions('split', 'It asks whether the target the game thread bound last is wide (spec M30-D15).',
+               'HostHudBar', 'HostWindowBar'))
 
 # ---- direct --------------------------------------------------------------------------------------------------------
 
@@ -103,6 +116,10 @@ _DIRECT = (
                'D3DDevice_SetPixelShader', 'D3DDevice_SetPixelShaderConstant') +
     _functions('direct', 'It is arithmetic on a resource\'s header, which it only reads.',
                'D3DResource_GetType', 'D3DSurface_GetDesc', 'D3DTexture_GetLevelDesc') +
+    _functions('direct', 'It counts a reference, which only the game thread changes (spec M30-D14).',
+               'D3DResource_AddRef') +
+    _functions('direct', 'It counts a reference to a surface that only CreateDevice and Reset set (spec M30-D14).',
+               'D3DDevice_GetBackBuffer', 'D3DDevice_GetDepthStencilSurface') +
     _functions('direct', 'It answers a constant or does nothing: no state the device thread uses.',
                'D3DDevice_AddRef', 'D3DDevice_Release', 'D3DDevice_GetGammaRamp', 'D3DDevice_SetGammaRamp',
                'D3DDevice_GetTile', 'D3DDevice_SetTile', 'Direct3DCreate8', 'Direct3D_CheckDepthStencilMatch',
@@ -138,4 +155,4 @@ _NOT_ENTRIES = (
              (_WIDE + '7reserveEj', 'std::wstring::reserve'),
              (_WIDE + '9_M_mutateEjjPKwj', 'std::wstring::_M_mutate')))
 
-ENTRIES = _RECORDED + _GAME + _WAITING + _WAITING_CXX + _DIRECT + _NOT_ENTRIES
+ENTRIES = _RECORDED + _GAME + _WAITING + _WAITING_CXX + _SPLIT + _DIRECT + _NOT_ENTRIES

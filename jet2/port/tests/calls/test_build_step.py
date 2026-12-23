@@ -139,6 +139,10 @@ class Steps(Case):
         listing = subprocess.run([self.paths.tool('nm'), '-g', '--defined-only', str(obj)], capture_output=True,
                                  text=True, check=True).stdout
         self.assertIn(' T D3DDevice_Swap\n', listing)
+        # the split entries are functions of jet2/port/calls: a trampoline of the same name would not link
+        for _, name, kind, _ in calls_step.check_entries.entries.ENTRIES:
+            if kind == 'split':
+                self.assertNotIn(f' T {name}\n', listing)
 
     @unittest.skipUnless(HAVE_SDK, 'no VitaSDK')
     def test_the_host_and_port_units_find_the_names_table(self):

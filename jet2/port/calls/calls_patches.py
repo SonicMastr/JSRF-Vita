@@ -1,5 +1,5 @@
-"""The edits of Jet2's host/device.cpp that split it between the game thread and the device thread (spec M30-D4 to D6,
-docs/superpowers/specs/2026-12-23-m30-device-thread-design.md). The forced header rename.h gives the device layer its
+"""The edits of Jet2's host/device.cpp that split it between the game thread and the device thread (spec M30-D4 to D6 and
+D13 to D15, docs/superpowers/specs/2026-12-23-m30-device-thread-design.md). The forced header rename.h gives the device layer its
 own names; these edits make the parts the game thread runs write the game's state and tell the call engine
 (calls/device_side.h) about the rest.
 
@@ -24,6 +24,62 @@ GAME_ARRAYS = (
     'extern "C" DWORD D3D__RenderState[RS_MAX];\nextern "C" DWORD D3D__TextureState[4][32];\n')
 DEVICE_ARRAYS = ('#pragma pop_macro("D3D__TextureState")\n#pragma pop_macro("D3D__RenderState")\n'
                  '// [jet2/port/calls] the state arrays are the device\'s again\n')
+
+# The functions the split entries call (spec M30-D13 to D15), inserted after the code of Jet2's they copy.
+
+# After CurrentLayout: D13 copies a dynamic draw's vertices only when its layout reads stream 0 alone. The handle is the
+# game thread's, so nothing of the device layer's bindings or its FVF layout is touched.
+SINGLE_STREAM = """\
+// [jet2/port/calls] Whether a vertex shader handle's layout reads stream 0 and no other (spec M30-D13): a draw from a
+// dynamic buffer is then recorded with a copy of its vertices. The game thread calls it with its own copy of the handle;
+// it only reads (the handle table under its lock, or the FVF bits).
+extern "C" int jet2dev_single_stream(DWORD handle) {
+\tif (handle & 1) {
+\t\tconst VertexShaderObject * object = (const VertexShaderObject *)HandleObject(handle - 1);
+\t\treturn object && object->layout.streams == 1;
+\t}
+\tVertexLayout layout;
+\tLayoutFromFvf(handle, layout);
+\treturn layout.streams == 1;
+}
+"""
+
+# After D3DDevice_SetRenderTarget, inside its extern "C" block: the replay's half of it, and what the game thread's half
+# reads back (spec M30-D14, D16).
+BIND_TARGETS = """\
+// [jet2/port/calls] The device thread's half of SetRenderTarget (spec M30-D14): the game thread has taken and dropped
+// the references; this stores the two targets and sets the viewport as Jet2's function ends.
+void jet2dev_bind_targets(XPixelContainer * colour, XPixelContainer * depth) {
+\ts_renderTarget = colour;
+\ts_depthStencil = depth;
+\tXTextureInfo info = XDecodeTexture(s_renderTarget);
+\ts_viewport = { 0, 0, info.width, info.height, 0, 1 };
+}
+
+// [jet2/port/calls] The bound targets, which the game thread's copy is set from and checked against (spec M30-D14,
+// D16). Called on the game thread, while the device thread has nothing to play.
+void jet2dev_bound_targets(XPixelContainer ** colour, XPixelContainer ** depth) {
+\t*colour = s_renderTarget;
+\t*depth = s_depthStencil;
+}
+"""
+
+# After HostWindowBar: D15 answers both bars from the target the game thread bound last. "Wide" is what ColourTarget
+# stores in a new target; no target is made, and s_colourTargets is not looked at (the device thread changes it).
+BAR_QUESTION = """\
+// [jet2/port/calls] HostHudBar's (hud 1) and HostWindowBar's (hud 0) answer for the colour target the game thread
+// bound last (spec M30-D15). The game thread calls it, with no wait: s_menu is written by Present on the game thread and
+// the scene targets change only in creates and releases, which run on the game thread with the call ring empty.
+extern "C" float jet2game_bar(const XPixelContainer * colour, int hud) {
+\tif ((hud && s_menu) || s_wideScale >= 1.0f) return 0;
+\tconst XTextureInfo info = XDecodeTexture(colour);
+\tUINT width, height;
+\tbool wide;
+\tHostSizeOf(info.width, info.height, width, height, wide, s_sceneTargets.count(colour->Data) != 0);
+\tif (!wide) return 0;
+\treturn HudOut();
+}
+"""
 
 
 def before(anchor, text, why, count=1):
@@ -96,6 +152,17 @@ HOST_EDITS = [
            '\t\tlow = std::min<UINT>(low, indices[i]);\n',
            '\tif (!up) jet2_calls_read(indices, (size_t)count * sizeof(WORD));   '
            '// [jet2/port/calls] check mode (spec M30-D10)\n', 'the indices a draw reads'),
+
+    # the split entries (spec M30-D13 to D15)
+    after('\treturn s_fvfLayout;\n}\n', '\n' + SINGLE_STREAM, 'the game thread asks what a layout reads'),
+    after('\ts_viewport = { 0, 0, info.width, info.height, 0, 1 };\n}\n', '\n' + BIND_TARGETS,
+          'the replay\'s half of SetRenderTarget, and the bound targets'),
+    after('\tD3DResource_AddRef((XResource *)s_depthStencil);\n',
+          '\tjet2_calls_targets_bound(s_renderTarget, s_depthStencil);   // [jet2/port/calls] the game thread\'s copy '
+          '(spec M30-D14)\n', 'ResetSizes binds the targets'),
+    after('extern "C" float HostWindowBar(void) {\n'
+          '\tif (s_wideScale >= 1.0f || !CurrentTargets().colour->wide) return 0;\n\treturn HudOut();\n}\n',
+          BAR_QUESTION, 'the bars, answered from a target given'),
 ]
 
 
