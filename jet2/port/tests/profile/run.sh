@@ -21,6 +21,22 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$profile" -I "$doctest" "$tests_dir
     "$tests_dir/test_import_targets.cpp" "$profile/actor_times.cpp" "$profile/import_targets.cpp" -o "$out/tests"
 "$out/tests"
 
+# The route player's portable parts (input/route_*): the file, the steering, the step machine.
+input="$tests_dir/../../input"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$input" -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
+    "$tests_dir/test_route.cpp" "$input/route_file.cpp" "$input/route_steer.cpp" "$input/route_run.cpp" -o "$out/route"
+"$out/route"
+
+# The route player's glue with made-up game functions, without and with a route; host.h is Jet2's, read only.
+jet2_host="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}/host"
+if [ -d "$jet2_host" ]; then
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$input" -idirafter "$jet2_host" -I "$doctest" "$tests_dir/test_route_glue.cpp" \
+        "$input/route_glue.cpp" "$input/route_file.cpp" "$input/route_steer.cpp" "$input/route_run.cpp" -o "$out/route_glue"
+    env -u JET2_ROUTE "$out/route_glue" --test-case="without a route*"
+    printf 'mission 2 94\npause 2\npress a 3\n' > "$out/route_glue.txt"
+    JET2_ROUTE="$out/route_glue.txt" "$out/route_glue" --test-case="with a route*"
+fi
+
 # The Vita's pad read (input/vita_pad.h) against what SDL gave; pads.h is Jet2's, read only.
 jet2_host="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}/host"
 if [ -d "$jet2_host" ]; then

@@ -1,0 +1,38 @@
+# Professor K's scene, the character select, the garage and the door to Rokkaku-dai Heights (chapter 2).
+# Run with --env JSRF_START=2,96,<character> and --env JET2_ROUTE=<this file> (grammar: jet2/port/input/route_file.h).
+# Every change of mission comes from the game's own exits. The garage's door is open from a cold start: its exit 2 is
+# taken by crossing the plane in the door corridor, with no flag to set (mssn0200.bin's commands).
+
+# Professor K's scene (mission 96) ends by itself in about 88 seconds, then the character select (94, written 294 by
+# the game) waits for a button. A picks the character it shows.
+mission 2 96
+mission 2 94 limit 12000
+pause 120
+tap a until mission 2 0 limit 3600
+playing limit 3600
+pause 60
+
+# The garage: off the deck (east, down its ramp), north up the central floor, west along the top, south down the west
+# side and into the door corridor. The waypoints are x z of the stage; a jump at an edge is the pilot's own recovery.
+goto 150 225 20 limit 900
+goto 174 250 12 limit 900
+goto 150 330 25 limit 900
+goto 108 525 30 limit 900
+goto 100 556 20 limit 900
+goto -228 556 30 limit 900
+goto -384 465 30 limit 900
+goto -390 150 40 limit 900
+goto -390 -100 30 limit 900
+goto -335 -155 20 limit 900
+goto -299 -200 8 limit 900
+goto -299 -285 12 limit 900
+goto -325 -298 15 limit 900
+goto -402 -348 25 limit 900
+goto -522 -420 10 limit 900
+
+# Rokkaku-dai Heights (mission 40): its first visit starts with the game's own scene. Stand there a while, then give the
+# pad back.
+mission 2 40 limit 1800
+playing limit 3600
+pause 600
+end

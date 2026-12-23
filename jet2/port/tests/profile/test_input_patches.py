@@ -1,13 +1,21 @@
 """The Vita's input read (jet2/port/input/input_patches.py) and the timers' host edits
 (jet2/port/profile/timer_patches.py), applied to Jet2's host files as the build applies them: every anchor once, in
-PATCH_LISTS' order. Jet2's clone is only read (JET2, or the path below); without it the test is skipped."""
+PATCH_LISTS' order; and the route player's edits of the game's files. Jet2's clone is only read (JET2, or the path
+below); without it the test is skipped."""
 import os
 import runpy
 import unittest
 from pathlib import Path
 
 PORT = Path(__file__).resolve().parents[2]
-JET2_HOST = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2')) / 'host'
+JET2 = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2'))
+JET2_HOST = JET2 / 'host'
+
+
+def game_source(name):
+    """The file the shadow tree takes for this path: the overlay's, else the decompilation's."""
+    overlay = JET2 / 'src' / name
+    return overlay if overlay.exists() else JET2 / 'Jet2Decomp' / 'src' / name
 
 
 def host_edits():
@@ -59,6 +67,21 @@ class HostEdits(unittest.TestCase):
         keys = text.split('JET2_BEGIN("input: keys and mouse");\n', 1)[1].split('JET2_END();', 1)[0]
         self.assertIn('Keyboard(pad);\n\t\tMouse(pad);', keys)
         self.assertIn('JET2_BEGIN("event pump (frame)");', texts['sdlwindow.cpp'])
+
+    def test_the_route_player_gets_the_pad_after_it_is_read_and_before_it_is_logged(self):
+        text = self.patched()['input.cpp']
+        self.assertIn('extern "C" void RoutePad(int port, void * pad);', text)
+        call = text.index('RoutePad((int)port, &pad);')
+        self.assertLess(text.index('pad = LocalPad(port));'), call)
+        self.assertLess(call, text.index('InputLogPad((int)port'))
+
+    def test_the_route_player_reads_the_game_through_the_games_own_files(self):
+        edits = runpy.run_path(str(PORT / 'input' / 'input_patches.py'))['GAME_EDITS']
+        self.assertEqual(len(edits), 2)
+        for name, old, new, count, why in edits:
+            text = game_source(name).read_text(encoding='latin-1')
+            self.assertEqual(text.count(old), count, f'{name}: {why}')
+            self.assertTrue(new.startswith(old), name)   # only added to, nothing of the game's replaced
 
 
 if __name__ == '__main__':
