@@ -13,6 +13,10 @@ JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
 VITASDK="${VITASDK:-/usr/local/vitasdk}"
 out="$repo/build/jet2-device-tests"
 mkdir -p "$out"
+# The patched copies of Jet2's files are Jet2's text, which stays outside the repository (AGENTS.md, "The Jet2-based
+# PS Vita port"): one folder a worktree, so that two worktrees' runs do not meet.
+patched="${JET2_DEVICE_TEST_PATCHED:-$HOME/.cache/jet2-port-tests/$(printf '%s' "$repo" | md5sum | cut -c1-8)/host_patched}"
+mkdir -p "$patched"
 
 if [ ! -f "$JET2/host/gpu.h" ]; then
     echo "SKIP device tests: no Jet2 clone at $JET2 (set JET2 to run them)"
@@ -20,12 +24,12 @@ if [ ! -f "$JET2/host/gpu.h" ]; then
 fi
 
 echo "== patches"
-PYTHONDONTWRITEBYTECODE=1 python3 "$gxm/check_patches.py" --jet2 "$JET2" --out "$out/host_patched"
+PYTHONDONTWRITEBYTECODE=1 python3 "$gxm/check_patches.py" --jet2 "$JET2" --out "$patched"
 
 warnings=(-Wall -Wextra -Werror)
 # -isystem: Jet2's headers are not ours to keep warning-free. The patched copy first; host/posix gives <windows.h>.
 includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/bank" -I"$repo/jet2/port/tests/mem"
-    -isystem "$out/host_patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
+    -isystem "$patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
     frame_slots bank programs resources stats alpha draw_census region gpu_gxm; do
