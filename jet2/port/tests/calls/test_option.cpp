@@ -20,10 +20,10 @@ Options read(const char* option, const char* environment, const char* ring_kb) {
 
 }  // namespace
 
-TEST_CASE("option: with nothing given the calls are inline and the ring has 256 KB") {
+TEST_CASE("option: with nothing given the device layer has its thread and the ring has 256 KB") {
     for (const char* none : {static_cast<const char*>(nullptr), ""}) {
         const Options options = read(none, none, none);
-        CHECK(options.mode == Mode::Inline);
+        CHECK(options.mode == Mode::Thread);
         CHECK(options.ring_bytes == 256 * 1024);
         CHECK(s_reports.empty());
     }
@@ -39,10 +39,10 @@ TEST_CASE("option: the modes by name, JET2_DEVICE_THREAD before --device-thread"
     CHECK(s_reports.empty());
 }
 
-TEST_CASE("option: a name that is no mode is reported and the calls are inline") {
-    CHECK(read("threaded", nullptr, nullptr).mode == Mode::Inline);
-    CHECK(s_reports == std::vector<std::string>{"calls: no device thread mode threaded: inline, thread or check"});
-    CHECK(read("thread", "Thread", nullptr).mode == Mode::Inline);
+TEST_CASE("option: a name that is no mode is reported and the mode is the default") {
+    CHECK(read("inlined", nullptr, nullptr).mode == Mode::Thread);
+    CHECK(s_reports == std::vector<std::string>{"calls: no device thread mode inlined: inline, thread or check"});
+    CHECK(read("inline", "Inline", nullptr).mode == Mode::Thread);   // the environment's name stands first, and is none
     CHECK(s_reports.size() == 1);
 }
 

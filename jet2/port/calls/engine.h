@@ -12,7 +12,7 @@ namespace jet2::calls {
 enum class Mode { Inline, Thread, Check };
 
 struct Options {
-    Mode mode = Mode::Inline;
+    Mode mode = Mode::Thread;   // the product's mode; without the fourth core it runs as inline (engine.cpp)
     uint32_t ring_bytes = 256 * 1024;
 };
 
