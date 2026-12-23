@@ -49,8 +49,9 @@ def platform_units():
 
 def port_units():
     """This port's own host-side files: the offline stubs, the renderer, the entry point, the device layer's change tracking,
-    the sound engine and the per-class timers."""
-    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio', 'profile') for p in (config.PORT / folder).glob('*.cpp'))
+    the sound engine, the per-class timers and the frame digest."""
+    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio', 'profile', 'digest')
+                  for p in (config.PORT / folder).glob('*.cpp'))
 
 
 def host_root(paths, path):

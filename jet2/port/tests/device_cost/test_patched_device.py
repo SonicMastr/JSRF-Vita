@@ -116,6 +116,13 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];', device)
         self.assertEqual(device.count('MakePixelKey('), 1)
 
+    def test_every_tick_is_asked_before_the_skip_rule(self):
+        body = function(patched('device.cpp'), 'extern "C" int HostSkipDraw(void) {')
+        asked = body.index('if (jet2::device::every_tick()) return 0;')
+        # after the tick is counted and the tick rate applied, so only the decision to skip changes
+        self.assertTrue(body.index('ApplyTickRate();') < asked <
+                        body.index('if (!s_device || s_fast || net::Session()) return 0;'))
+
     def test_the_draw_distance_factor_is_kept_with_its_distance(self):
         window = patched('window.cpp')
         distance = function(window, 'extern "C" float HostDrawDistance(void) {')

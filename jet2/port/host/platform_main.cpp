@@ -6,7 +6,8 @@
 //   --userdata <folder>  the saves (and the cache below them); host0: puts them on the PC
 //   --cache <folder>     the game's Z: cache
 //   --log <file>         this run's log; the platform's platform.log lies beside it
-//   --env NAME=VALUE     a variable for Jet2's JSRF_ switches
+//   --env NAME=VALUE     a variable for Jet2's JSRF_ switches; JET2_DIGEST=<first>-<last> logs a hash of each
+//                        frame of those ticks of the game's logic (digest/digest_device.h)
 // and this program's own:
 //   --run-for <seconds>  end the process after so long
 //   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
