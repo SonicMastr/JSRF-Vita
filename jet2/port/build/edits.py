@@ -78,15 +78,17 @@ PORT_EDITS = [
 
 def patch_lists():
     """The changes that other parts of the port keep in their own modules (config.PATCH_LISTS): each module gives
-    host_edits(), entries like HOST_EDITS', and may give GAME_EDITS, entries like PORT_EDITS'. They are applied after
-    this file's, in the lists' order; every entry's text must be found exactly as often as it says
-    (patch_source.replace), so a change of Jet2's or of an earlier list that moves an anchor stops the build."""
-    host, game = [], []
+    host_edits(), entries like HOST_EDITS', and may give GAME_EDITS, entries like PORT_EDITS', and GAME_REWRITES,
+    (rewrite, {file: count}, why). They are applied after this file's, in the lists' order; every entry's text must be
+    found exactly as often as it says (patch_source.replace), and every rewrite must give its file's count, so a change
+    of Jet2's or of an earlier list that moves an anchor stops the build."""
+    host, game, rewrites = [], [], []
     for path in config.PATCH_LISTS:
         module = runpy.run_path(str(path))
         host += module['host_edits']()
         game += module.get('GAME_EDITS', [])
-    return host, game
+        rewrites += module.get('GAME_REWRITES', [])
+    return host, game, rewrites
 
 
 HOST_EDITS = [
@@ -306,6 +308,6 @@ HOST_EDITS = [
 ]
 
 BUILD_HOST_EDITS = list(HOST_EDITS)   # this file's own, for a list's check of its anchors against the others
-_host, _game = patch_lists()
+_host, _game, GAME_REWRITES = patch_lists()
 HOST_EDITS += _host
 PORT_EDITS += _game

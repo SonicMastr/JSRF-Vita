@@ -1,5 +1,6 @@
 """Changes of the game's C++ for speed, and the one that cross-unit inlining needs (config.PATCH_LISTS). The NEON
 routines the edits call are jet2/vita/engine/GameLoops.cpp's, from the earlier Vita build (claude/wt-jet2 6dd4a6d9)."""
+import re
 
 
 def host_edits():
@@ -48,3 +49,47 @@ GAME_EDITS = [
      '\t}\n}', 1,
      'the bounds of a point array in one NEON loop (the same selection per comparison as fmin and fmax)'),
 ]
+
+
+# A texture change in the draw code asks for the same texture index three times over:
+#     if (g_texIndexPerStage[N] != X) { g_texIndexPerStage[N] = X; g_pMGameGLInterface->setTextureByIndex(N, X); }
+# where X is getTexIndex or GetPartTexture: a search of the texture table that only reads. The sites are all of this
+# one shape (claude/wt-jet2 a5dda66c); the counts below stop the build if the decompilation changes.
+TEXTURE_CHANGE = re.compile(
+    r'if \(g_texIndexPerStage\[(?P<stage>\d)\] != (?P<index>[^\n]+?)\) \{\n'
+    r'(?P<indent>[ \t]*)g_texIndexPerStage\[(?P=stage)\] = (?P=index);\n'
+    r'[ \t]*g_pMGameGLInterface->setTextureByIndex\((?P=stage), (?P=index)\);\n'
+    r'(?P<outdent>[ \t]*)\}(?![ \t\n]*else)')
+TEXTURE_CHANGE_SITES = {
+    'JSRF/Effect/CLensFlare.cpp': 6, 'JSRF/Effect/CMotionTrail.cpp': 1, 'JSRF/Effect/CParticleSystem.cpp': 3,
+    'JSRF/Effect/RibbonTrail.cpp': 1, 'JSRF/Event/PlayerCameraModes.cpp': 3, 'JSRF/Graffiti/ColourPicker.cpp': 1,
+    'JSRF/Graffiti/GraffitiMenuEditor.cpp': 6, 'JSRF/Graffiti/GraffitiMenuPictures.cpp': 3,
+    'JSRF/Graffiti/SprayRing.cpp': 1, 'JSRF/Hud/CPlayerMarker.cpp': 3, 'JSRF/Menu/Opening.cpp': 1,
+    'JSRF/Menu/VersusTagDraw.cpp': 1, 'JSRF/Mission/CGizaProgress_MAYBE.cpp': 4, 'JSRF/Mission/CMission.cpp': 1,
+    'JSRF/Mission/CWeightedProgress_MAYBE.cpp': 16, 'JSRF/Mission/Progress.cpp': 15,
+    'JSRF/Mission/ProgressMeshDraw.cpp': 12,
+}
+
+
+def ask_for_texture_once(text):
+    """(the text with every texture change computing its index once, the number rewritten)."""
+    count = 0
+
+    def once(match):
+        nonlocal count
+        index = match.group('index')
+        if not re.search(r'getTexIndex|GetPartTexture|PartTexture', index):
+            return match.group(0)   # a plain variable: nothing to save
+        stage, indent, outdent = match.group('stage', 'indent', 'outdent')
+        count += 1
+        return (f'{{\n{indent}const int jet2_texture = {index};   /* asked once (game_patches) */\n'
+                f'{indent}if (g_texIndexPerStage[{stage}] != jet2_texture) {{\n'
+                f'{indent}\tg_texIndexPerStage[{stage}] = jet2_texture;\n'
+                f'{indent}\tg_pMGameGLInterface->setTextureByIndex({stage}, jet2_texture);\n'
+                f'{indent}}}\n{outdent}}}')
+
+    return TEXTURE_CHANGE.sub(once, text), count
+
+
+# (rewrite(text) -> (text, count), {file: the count it must give}, why)
+GAME_REWRITES = [(ask_for_texture_once, TEXTURE_CHANGE_SITES, 'a changed texture asks for its index once')]
