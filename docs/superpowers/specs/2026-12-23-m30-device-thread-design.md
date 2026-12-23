@@ -455,3 +455,76 @@ the call ring existed) and `StateShadow::flush` 1.26 ms.
 
 The call ring's default becomes 256 KB: a frame's records (138 KB, more with D13's copies) then fit, and the game
 thread is not stopped by a full ring before `Swap`.
+
+## 12. Phase 2, second part: the frame in flight (2026-12-23)
+
+After section 11 the game thread waits for the device thread once a frame, in `Swap`, and then runs Jet2's
+`Present` itself. This part removes that wait: the device thread plays frame N, `Present` included, while the game
+thread updates and records frame N+1. A frame is then max(update + recording, replay) on the processor: with
+`gxm-m30c`'s numbers about 15 ms where it is 21, and the GPU's fragment time (17.4 ms with the bank of M29a's
+task 5) is the next limit, near 57 frames a second in the flyover.
+
+### D18. Present has a device part and a game part
+
+`Present` gets a parameter that says which parts run (both by default), and its statements are bracketed by
+anchored edits; no statement moves and none is rewritten.
+
+- **Device part**, played from a record, `PresentFrame`: the scene's end, the screenshot family, `g_gpu->EndFrame`,
+  the render-scale picture, the slow-draw test, `g_gpu->Present`, the GXM line, `s_hdrShowing`, the frame count
+  `s_swapCount`, `HostTextureFrame`, `HostWatchFrame`, `jet2::device::frame_end`, `GeometryFrame`, and the timing
+  lines at the end of the function (the hitch line, the window title, the slow-frame line and the line every two
+  seconds) with their statics. `work` in that line is then the device thread's frame.
+- **Game part**, run by the game thread right after it wrote the record: the watchdog's time, the pacing
+  (`s_next`, `WaitUntil`), the game's own frame count, the fast mode's vblank callback, the mission skip, the menu
+  and stage flags, the tick count, the test, input-log, Discord, sync and flight-recorder lines, the event pump and
+  `ApplyDisplaySettings`. The frame-phase marks and the calls line (`jet2::calls::frame_end`) are the game
+  thread's too.
+- In `inline` and `check` mode, off the game thread, and in a frame that is not in flight (D21), `Present` runs
+  whole, as today.
+
+### D19. Three values cross with the frame
+
+| Value | The game thread's | The device thread's | How it crosses |
+|---|---|---|---|
+| menu and stage flags (`s_menu`, `s_stage`) | its own copy, written by the game part; read by `TestFrame`'s start of play, `HostHudAway` and D15's bar | `s_menu`, `s_stage`, read while drawing | a record, `FrameFlags`, written after the game part and so played after frame N's `PresentFrame` and before frame N+1's first draw |
+| frames shown | its own count, for `HostFrameNumber` and the vblank callback's data | `s_swapCount`, for the reports, the dumps and the draw-skip test | each part counts its own |
+| ticks of the logic (`s_ticks`) | `s_ticks` | a copy, for the frame digest | a record, `Ticks`, written at a draw's sync point when the count differs from the one last sent |
+
+Whole `Present` (inline, or a frame not in flight) writes both copies of each.
+
+### D20. One frame in flight
+
+`Swap` in thread mode: the sync point, the `PresentFrame` record, the game part, the `FrameFlags` record, then the
+ring's `end_frame()`: it wakes the device thread and returns when the frame before this one has been played to its
+end. So the game thread is never more than one frame ahead, and the ring never holds more than two frames (its
+default becomes 512 KB). `HostSkipDraw` is the game thread's own (pacing and ticks) and becomes direct.
+
+### D21. What still waits, and frames that are not in flight
+
+- Every waiting entry and every memory announcement (D8) waits until all records are played, the frame before
+  included. On the title none is called in a steady frame after section 11.
+- Pending display settings: the game part waits until all records are played before `ApplyDisplaySettings` changes
+  targets. A pending change of the tick rate: `HostSkipDraw` waits the same way before it applies it.
+- Jet2's test switches that read the game's clock inside the device part (`JSRF_SHOT`, `JSRF_CAPTURE`,
+  `JSRF_BURST`, `JSRF_REPORT`): when one is set, no frame is in flight (`Swap` waits and runs `Present` whole), and
+  the log says so once. `JET2_FRAME_IN_FLIGHT=0` does the same, for measurements.
+- A report or a burst asked for by a key is of the frame the device thread is on.
+
+### D22. The check mode looks one frame further
+
+A draw's bytes are now read up to a frame later. Check mode keeps the list of a frame's reads (D10) until the
+`Swap` after the next one, where thread mode has finished that frame, and hashes them again there; a waiting entry
+or an announcement still checks and empties everything. `check 0 changed` then covers the game's update as well.
+
+### D23. Evidence
+
+PC tests as in section 5, with a fake `Present` that records which part ran on which thread and what each read of
+the three values of D19. On the device: the calls line (waits a frame 0 outside loads, `frame wait` in ms, ring
+full 0), the phases, `check 0 changed`, pictures, and the digest once two runs of one build agree (the control of
+section 4 failed on the title: what the flyover draws depends on how many ticks the load took; the cause is being
+looked for with `JSRF_HASHLOG`).
+
+Risks: a static that both parts touch and this section does not name (the reviewer checks every static `Present`'s
+call tree reads against the survey's table B.7); and latency: with three stages each a frame ahead (game, device,
+renderer) a button press reaches the screen later than today. `queued to shown` and a new `recorded to shown`
+figure show it; if it is felt, the renderer's own frame in flight is the one to give up.
