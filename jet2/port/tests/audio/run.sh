@@ -22,7 +22,9 @@ warnings=(-Wall -Wextra -Werror)
 includes=(-I"$audio" -I"$here" -I"$repo/external/doctest/doctest")
 engine=("$audio/gp_decode.cpp" "$audio/gp_alu.cpp" "$audio/gp_ops.cpp" "$audio/gp_engine.cpp" "$audio/gp_dma.cpp"
     "$audio/gp_kernels.cpp" "$audio/gp_kernels_mix.cpp" "$audio/gp_kernels_delay.cpp" "$audio/gp_kernels_filters.cpp")
-tests=("$here/test_main.cpp" "$here/test_snippets.cpp")
+tests=("$here/test_main.cpp" "$here/test_snippets.cpp" "$here/test_timing.cpp"
+    "$here/test_mixer_math.cpp")
+glue=("$audio/sound_timing.cpp")  # the parts of the port's sound glue that are plain C++
 
 reference=()
 if [ -f "$JET2/host/dsp56300.cpp" ]; then
@@ -37,7 +39,8 @@ else
 fi
 
 echo "== 64-bit, optimised"
-g++ -std=c++17 -O2 "${warnings[@]}" "${includes[@]}" "${tests[@]}" "${engine[@]}" "${reference[@]}" -o "$out/audio_tests"
+g++ -std=c++17 -O2 "${warnings[@]}" "${includes[@]}" "${tests[@]}" "${engine[@]}" "${glue[@]}" "${reference[@]}" \
+    -o "$out/audio_tests"
 "$out/audio_tests"
 
 # A 32-bit build as well: the Vita's long and pointers are 32 bits.
@@ -48,7 +51,9 @@ if echo 'int main(){}' | g++ -m32 -x c++ - -o "$out/m32check" 2>/dev/null; then
         g++ -m32 -std=c++17 -O2 -w -I"$JET2/host" -c "$JET2/host/dsp56300.cpp" -o "$out/dsp56300.m32.o"
         reference32=("$out/dsp56300.m32.o")
     fi
-    g++ -m32 -std=c++17 -O2 "${warnings[@]}" "${includes[@]}" "${tests[@]}" "${engine[@]}" "${reference32[@]}" \
+    # -msse2: the mixer's vector types, and float arithmetic as on the Vita rather than x87's
+    g++ -m32 -msse2 -mfpmath=sse -std=c++17 -O2 "${warnings[@]}" "${includes[@]}" "${tests[@]}" "${engine[@]}" "${glue[@]}" \
+        "${reference32[@]}" \
         -o "$out/audio_tests_m32"
     "$out/audio_tests_m32"
 fi
@@ -62,7 +67,7 @@ fi
 
 if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "== Vita compile"
-    for source in "${engine[@]}"; do
+    for source in "${engine[@]}" "${glue[@]}" "$here/vita_check.cpp"; do
         "$VITASDK/bin/arm-vita-eabi-g++" -std=gnu++17 -O2 -mcpu=cortex-a9 -mfpu=neon "${warnings[@]}" -I"$audio" \
             -c "$source" -o "$out/$(basename "$source" .cpp).vita.o"
         echo "compiled $(basename "$source")"
