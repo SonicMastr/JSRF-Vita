@@ -34,10 +34,15 @@ public:
     bool wait_until_played();
     // Game thread, while running: whether everything written has been played.
     bool played() const { return ring_->drained(); }
+    // Game thread, after the last record of a frame: wakes the device thread and returns once the frame before this one
+    // has been played to its end (gxm/ring.h, spec M30-D20).
+    void end_frame() { ring_->end_frame(); }
 
-    // The game thread's full-ring waits and the device thread's busy microseconds (which wrap) since start() or
-    // reset_counts(); they stay after stop().
+    // The game thread's waits, for a full ring and in end_frame(), and the device thread's busy microseconds (which
+    // wrap) since start() or reset_counts(); they stay after stop().
     uint64_t full_waits() const { return ring_ ? ring_->stats().full_waits : full_waits_at_stop_; }
+    uint64_t frame_waits() const { return ring_ ? ring_->stats().frame_waits : frame_waits_at_stop_; }
+    uint64_t frame_wait_us() const { return ring_ ? ring_->stats().frame_wait_ns / 1000 : frame_wait_us_at_stop_; }
     uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
     void reset_counts();
 
@@ -54,7 +59,7 @@ private:
     std::unique_ptr<gxm::Ring> ring_;   // null when not running
     std::atomic<bool> stop_{false};
     uint32_t float_control_ = 0;
-    uint64_t full_waits_at_stop_ = 0;
+    uint64_t full_waits_at_stop_ = 0, frame_waits_at_stop_ = 0, frame_wait_us_at_stop_ = 0;
     RecordType reserved_type_ = RecordType::kRecordTypes;   // of the record reserve() last made room for; game thread
     // written by the device thread, on a cache line of its own
     alignas(64) std::atomic<uint32_t> busy_us_{0};

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <initializer_list>
 #include <mutex>
@@ -33,11 +34,36 @@ std::thread::id s_game_thread;
 std::mutex s_gate_mutex;
 std::condition_variable s_gate_opened;
 bool s_draws_held = false;
+bool s_present_held = false;   // Present's device part
 
-void wait_at_the_gate() {
+void wait_at_the_gate(const bool& held) {
     std::unique_lock<std::mutex> lock(s_gate_mutex);
-    s_gate_opened.wait(lock, [] { return !s_draws_held; });
+    s_gate_opened.wait(lock, [&held] { return !held; });
 }
+
+void set_gate(bool& gate, bool held) {
+    {
+        std::lock_guard<std::mutex> lock(s_gate_mutex);
+        gate = held;
+    }
+    s_gate_opened.notify_all();
+}
+
+// The frame (spec M30 section 12). The game's values and copies are the game thread's; the device's copies belong to
+// the thread that runs the device layer.
+bool s_menu_value = false, s_stage_value = false;
+bool s_game_menu = false, s_game_stage = false;
+bool s_device_menu = false, s_device_stage = false;
+unsigned long s_ticks = 0;
+std::atomic<uint32_t> s_device_parts_ended{0};
+std::atomic<uint32_t> s_frame_flags_played{0};
+bool s_settings_pending = false;
+uint32_t s_parts_at_settings = 0;
+bool s_game_part_waits = false, s_game_part_saw = false;
+bool s_tick_rate_pending = false;
+std::vector<fake::SwapCall> s_swaps;
+uint32_t s_phase_ends = 0;
+fake::DrawMarks s_draw_marks{0, 0};
 
 const void* s_read_memory = nullptr;   // what the next draws read
 size_t s_read_bytes = 0;
@@ -64,6 +90,7 @@ void* s_colour = nullptr;   // the fake device layer's bound targets
 void* s_depth = nullptr;
 bool s_render_target_ignored = false;
 float s_jet2_bar = 0, s_game_bar = 0;
+int s_skip_draw_answer = 0;
 
 // Jet2's reference counting on an XResource's Common, its first word: AddRef adds one, Release takes one and destroys
 // at the last. Both answer the new count.
@@ -115,12 +142,30 @@ void note(const char* name, std::initializer_list<uint64_t> scalars, const void*
     void* vtable = nullptr;
     const int action = jet2dev_HostCurrentDrawAction(&vtable);
     call.caller = jet2_calls_draw_caller(nullptr);
+    call.menu = s_device_menu;
+    call.stage = s_device_stage;
+    call.ticks = jet2_calls_ticks();
     call.seen = " | state=" + hex_text(fake::hash_of(call.words.data(), sizeof call.words)) +
                 " action=" + std::to_string(action) + " vtable=" + fake::hex_text(vtable) +
-                " object=" + fake::hex_text(jet2dev_HostDrawActionObject()) + " caller=" + fake::hex_text(call.caller);
+                " object=" + fake::hex_text(jet2dev_HostDrawActionObject()) + " caller=" + fake::hex_text(call.caller) +
+                " menu=" + std::to_string(call.menu) + " stage=" + std::to_string(call.stage) +
+                " ticks=" + std::to_string(call.ticks);
     call.sequence = s_sequence++;
     call.on_game_thread = std::this_thread::get_id() == s_game_thread;
     s_device_calls.push_back(std::move(call));
+}
+
+// One call on the game's side.
+void note_game(const std::string& text) {
+    fake::Call call;
+    call.text = text;
+    call.words = {};
+    call.caller = nullptr;
+    call.sequence = s_sequence++;
+    call.on_game_thread = std::this_thread::get_id() == s_game_thread;
+    call.menu = call.stage = false;
+    call.ticks = 0;
+    s_game_calls.push_back(std::move(call));
 }
 
 uint64_t value_of(const void* pointer) { return reinterpret_cast<uintptr_t>(pointer); }
@@ -164,6 +209,19 @@ void reset() {
     s_colour = s_depth = nullptr;
     s_render_target_ignored = false;
     s_jet2_bar = s_game_bar = 0;
+    s_skip_draw_answer = 0;
+    hold_present(false);
+    s_menu_value = s_stage_value = s_game_menu = s_game_stage = s_device_menu = s_device_stage = false;
+    s_ticks = 0;
+    s_device_parts_ended = 0;
+    s_frame_flags_played = 0;
+    s_settings_pending = false;
+    s_parts_at_settings = 0;
+    s_game_part_waits = s_game_part_saw = false;
+    s_tick_rate_pending = false;
+    s_swaps.clear();
+    s_phase_ends = 0;
+    s_draw_marks = {0, 0};
     s_stream_buffer = nullptr;
     s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
@@ -174,14 +232,26 @@ void reset() {
     jet2dev_IndexData = nullptr;
 }
 
-void hold_draws(bool held) {
-    {
-        std::lock_guard<std::mutex> lock(s_gate_mutex);
-        s_draws_held = held;
-    }
-    s_gate_opened.notify_all();
-}
+void hold_draws(bool held) { set_gate(s_draws_held, held); }
+void hold_present(bool held) { set_gate(s_present_held, held); }
 
+void set_game_flags(bool menu, bool stage) {
+    s_menu_value = menu;
+    s_stage_value = stage;
+}
+void set_ticks(unsigned long ticks) { s_ticks = ticks; }
+uint32_t device_parts_ended() { return s_device_parts_ended; }
+uint32_t frame_flags_played() { return s_frame_flags_played; }
+void set_settings_pending(bool pending) { s_settings_pending = pending; }
+uint32_t device_parts_ended_at_settings() { return s_parts_at_settings; }
+void set_game_part_waits_for_device(bool wait) { s_game_part_waits = wait; }
+bool game_part_saw_the_device_part() { return s_game_part_saw; }
+void set_tick_rate_pending(bool pending) { s_tick_rate_pending = pending; }
+const std::vector<SwapCall>& swaps() { return s_swaps; }
+uint32_t phase_present_ends() { return s_phase_ends; }
+DrawMarks first_draw_marks() { return s_draw_marks; }
+
+void set_skip_draw_answer(int answer) { s_skip_draw_answer = answer; }
 void keep_drawn_vertices(bool keep) { s_keep_vertices = keep; }
 void set_single_stream(bool single) { s_single_stream = single; }
 uint32_t single_stream_asked() { return s_single_stream_asked; }
@@ -250,7 +320,7 @@ void* HostDrawActionObject(void) { return s_object; }
 // ---- the device layer -------------------------------------------------------------------------------------------
 
 void jet2dev_D3DDevice_DrawVertices(uint32_t type, uint32_t first, uint32_t count) {
-    wait_at_the_gate();
+    wait_at_the_gate(s_draws_held);
     for (int i = 0; i < s_read_times; i++) jet2_calls_read(s_read_memory, s_read_bytes);
     note("D3DDevice_DrawVertices", {type, first, count});
     if (s_stream_buffer)
@@ -348,13 +418,46 @@ void jet2dev_set_pixel_shader(const void* definition) {
 
 // The game's half of SetTransform: called on the game thread, so it reads nothing of the device's.
 void jet2_SetTransform_game(uint32_t state, const void* matrix) {
-    fake::Call call;
-    call.text = "SetTransform_game " + ::hex_text(state) + " " + fake::hex_text(matrix);
-    call.words = {};
-    call.caller = nullptr;
-    call.sequence = s_sequence++;
-    s_game_calls.push_back(std::move(call));
+    note_game("SetTransform_game " + ::hex_text(state) + " " + fake::hex_text(matrix));
 }
+
+// Jet2's Present, in its two parts (spec M30-D18). The device part draws with the flags of the frame before: the game
+// part computes this frame's after it, or, when it runs alone, FrameFlags carries them over.
+void jet2dev_present(int parts) {
+    if (parts & JET2_PRESENT_DEVICE) {
+        wait_at_the_gate(s_present_held);
+        note("present_device", {});
+    }
+    if (parts & JET2_PRESENT_GAME) {
+        note_game("present_game");
+        s_game_menu = s_menu_value;
+        s_game_stage = s_stage_value;
+        if (parts & JET2_PRESENT_DEVICE) {
+            s_device_menu = s_game_menu;
+            s_device_stage = s_game_stage;
+        }
+        if (s_settings_pending) {
+            jet2_calls_wait_played();
+            s_parts_at_settings = s_device_parts_ended;
+        }
+        if (s_game_part_waits) {
+            for (int i = 0; i < 2000 && s_device_parts_ended == 0; i++)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            s_game_part_saw = s_device_parts_ended != 0;
+        }
+    }
+    if (parts & JET2_PRESENT_DEVICE) s_device_parts_ended++;
+}
+void jet2dev_frame_flags(int menu, int stage) {
+    s_device_menu = menu != 0;
+    s_device_stage = stage != 0;
+    s_frame_flags_played++;
+}
+void jet2game_frame_flags(int* menu, int* stage) {
+    *menu = s_game_menu;
+    *stage = s_game_stage;
+}
+int jet2game_tick_rate_pending(void) { return s_tick_rate_pending; }
 
 uint32_t D3DResource_AddRef(void* resource) { return add_reference(resource); }   // Jet2's own, under its name
 uint32_t jet2dev_D3DResource_Release(void* resource) {
@@ -389,14 +492,18 @@ void jet2dev_bound_targets(void** colour, void** depth) {
 }
 // The game thread calls it, so it is logged on the game's side.
 float jet2game_bar(const void* colour, int hud) {
-    fake::Call call;
-    call.text = "game_bar " + fake::hex_text(colour) + " " + ::hex_text(uint64_t(hud));
-    call.words = {};
-    call.caller = nullptr;
-    call.sequence = s_sequence++;
-    call.on_game_thread = std::this_thread::get_id() == s_game_thread;
-    s_game_calls.push_back(std::move(call));
+    note_game("game_bar " + fake::hex_text(colour) + " " + ::hex_text(uint64_t(hud)));
     return s_game_bar;
+}
+// Jet2's Swap: the whole of Present, unless the flags are 2.
+void jet2dev_D3DDevice_Swap(uint32_t flags) {
+    s_swaps.push_back(fake::SwapCall{flags, std::this_thread::get_id() == s_game_thread});
+    if (flags != 2) jet2dev_present(JET2_PRESENT_BOTH);
+}
+// Jet2's HostSkipDraw runs on the game thread while the device thread may be playing: the game's side.
+int jet2dev_HostSkipDraw(void) {
+    note_game("HostSkipDraw");
+    return s_skip_draw_answer;
 }
 float jet2dev_HostWindowBar(void) { return jet2_bar("HostWindowBar"); }
 float jet2dev_HostHudBar(void) { return jet2_bar("HostHudBar"); }
@@ -411,6 +518,14 @@ float jet2_bar(const char* name) {
 }
 
 }  // namespace
+
+// The game's ticks and the phase mark at the present's end (C++ linkage, as Jet2's and device/hooks.cpp's).
+unsigned long HostTicks() { return s_ticks; }
+void jet2_phase_present_end(void) { s_phase_ends++; }
+void jet2_phase_first_draw(void) {
+    s_draw_marks.all++;
+    if (std::this_thread::get_id() == s_game_thread) s_draw_marks.on_game_thread++;
+}
 
 // Jet2's four typed entries, C++ linkage.
 void jet2dev_HostSetVSync(bool on) { note("HostSetVSync", {uint32_t(on)}); }

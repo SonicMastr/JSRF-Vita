@@ -37,6 +37,9 @@
 extern "C" void jet2_memory_written(const void * memory);
 extern "C" void jet2_memory_releasing(const void * block, size_t bytes);
 
+// A draw call of the game thread's, for the frame phases (phase_marks.cpp): the first after a present ends the update.
+void jet2_phase_first_draw(void);
+
 namespace jet2::device {
 
 extern Tracker tracker;
@@ -54,6 +57,9 @@ inline uint32_t frame() { return tracker.schedule.frame(); }
 
 // Microseconds of the monotonic clock.
 uint64_t now_us();
+
+// A line into the port's log.
+void log_line(const char * line);
 
 // The end of a frame (Present): the options are read at the first one, and the "device:" line is logged once a second.
 void frame_end();
@@ -105,7 +111,7 @@ using FetchScope = SampledScope<&Counters::fetch_us>;
 using HashScope = HeavyScope<&Counters::hash_us>;
 using CreateScope = HeavyScope<&Counters::create_us>;
 
-extern bool frame_phases;   // env JET2_FRAME_PHASES=1
+extern bool frame_phases;   // env JET2_FRAME_PHASES=1; these two are phase_marks.cpp's
 extern Phases phases;
 
 // One D3D draw call of the game: counted, one in SAMPLE_EVERY timed, and its caller kept for the log.
@@ -116,7 +122,7 @@ class DrawScope {
 public:
     explicit DrawScope(const void * caller) : outer_(sampled), by_class_(jet2_actor_times) {
         if (by_class_) jet2_actor_draw_begin();   // jet2/port/profile: every draw is timed, under the actor drawing
-        if (frame_phases && phases.waiting_for_draw()) phases.first_draw(now_us());
+        jet2_phase_first_draw();
         draw_caller = caller;
         tracker.counters.draws++;
         if (timing && !(++draw_number & (SAMPLE_EVERY - 1))) {

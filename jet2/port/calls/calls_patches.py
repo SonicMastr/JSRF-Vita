@@ -1,7 +1,7 @@
-"""The edits of Jet2's host/device.cpp that split it between the game thread and the device thread (spec M30-D4 to D6 and
-D13 to D15, docs/superpowers/specs/2026-12-23-m30-device-thread-design.md). The forced header rename.h gives the device layer its
-own names; these edits make the parts the game thread runs write the game's state and tell the call engine
-(calls/device_side.h) about the rest.
+"""The edits of Jet2's host/device.cpp that split it between the game thread and the device thread (spec M30-D4 to D6,
+D13 to D15 and D18 to D21, docs/superpowers/specs/2026-12-23-m30-device-thread-design.md). The forced header rename.h
+gives the device layer its own names; these edits make the parts the game thread runs write the game's state and tell
+the call engine (calls/device_side.h) about the rest, and give Present a device part and a game part.
 
 They are anchored on short, unique pieces of Jet2's text at JET2_COMMIT, or of text the lists before this one bring in
 (config.PATCH_LISTS: this list is the last); check_patches.py verifies each against a clone.
@@ -68,16 +68,55 @@ void jet2dev_bound_targets(XPixelContainer ** colour, XPixelContainer ** depth) 
 # stores in a new target; no target is made, and s_colourTargets is not looked at (the device thread changes it).
 BAR_QUESTION = """\
 // [jet2/port/calls] HostHudBar's (hud 1) and HostWindowBar's (hud 0) answer for the colour target the game thread
-// bound last (spec M30-D15). The game thread calls it, with no wait: s_menu is written by Present on the game thread and
-// the scene targets change only in creates and releases, which run on the game thread with the call ring empty.
+// bound last (spec M30-D15). The game thread calls it, with no wait: jet2game_menu is the game thread's copy of the
+// menu flag, which Present's game part writes (spec M30-D19), and the scene targets change only in creates and
+// releases, which run on the game thread with the call ring empty.
 extern "C" float jet2game_bar(const XPixelContainer * colour, int hud) {
-\tif ((hud && s_menu) || s_wideScale >= 1.0f) return 0;
+\tif ((hud && jet2game_menu) || s_wideScale >= 1.0f) return 0;
 \tconst XTextureInfo info = XDecodeTexture(colour);
 \tUINT width, height;
 \tbool wide;
 \tHostSizeOf(info.width, info.height, width, height, wide, s_sceneTargets.count(colour->Data) != 0);
 \tif (!wide) return 0;
 \treturn HudOut();
+}
+"""
+
+
+# The frame's end in two parts (spec M30-D18): Present's statements are bracketed by conditions on which part runs. No
+# statement moves and none is rewritten.
+DEVICE_PART = '\tif (jet2_parts & JET2_PRESENT_DEVICE) {   // [jet2/port/calls] the device part (spec M30-D18)\n'
+GAME_PART = '\tif (jet2_parts & JET2_PRESENT_GAME) {   // [jet2/port/calls] the game part (spec M30-D18)\n'
+CLOSE_PART = '\t}   // [jet2/port/calls]\n'
+
+
+def game_only(statement):
+    """A statement of Present run only by the game part, on its own line as it was."""
+    return statement.replace('\t', '\tif (jet2_parts & JET2_PRESENT_GAME) ', 1)
+
+
+# The two flags of HostPlaying and HostStageUp (spec M30-D19): the game part computes them once into its own copies.
+FRAME_FLAGS = (
+    '\t// [jet2/port/calls] computed once; the device\'s copies follow here when this call draws too (a whole Present),\n'
+    '\t// and with the FrameFlags record when it does not (spec M30-D19)\n'
+    '\tjet2game_menu = !HostPlaying();\n'
+    '\tjet2game_stage = HostStageUp();\n'
+    '\tif (jet2_parts & JET2_PRESENT_DEVICE) { s_menu = jet2game_menu; s_stage = jet2game_stage; }\n')
+
+# What the call engine calls of Present and reads of the game's side (calls/device_layer.h), after Present's end.
+PRESENT_PARTS = """\
+// [jet2/port/calls] The two parts of Present and what crosses between them (spec M30-D18, D19, D21), for the call
+// engine (calls/device_layer.h).
+extern "C" {
+// Runs the parts given (JET2_PRESENT_DEVICE, _GAME or _BOTH): the device thread's replay of PresentFrame runs the
+// device part, and Swap runs the game part on the game thread.
+void jet2dev_present(int parts) { Present(parts); }
+// The replay of FrameFlags (device thread): the flags that the next frame's draws read.
+void jet2dev_frame_flags(int menu, int stage) { s_menu = menu != 0; s_stage = stage != 0; }
+// What the game part computed, for Swap to record (game thread).
+void jet2game_frame_flags(int * menu, int * stage) { *menu = jet2game_menu; *stage = jet2game_stage; }
+// Whether HostSkipDraw is about to change the tick rate, so that it waits for the device thread first (game thread).
+int jet2game_tick_rate_pending(void) { return s_newTickRate != 0; }
 }
 """
 
@@ -163,6 +202,62 @@ HOST_EDITS = [
     after('extern "C" float HostWindowBar(void) {\n'
           '\tif (s_wideScale >= 1.0f || !CurrentTargets().colour->wide) return 0;\n\treturn HudOut();\n}\n',
           BAR_QUESTION, 'the bars, answered from a target given'),
+
+    # Present in two parts (spec M30-D18): a parameter says which of them run
+    replace('static void Present() {\n',
+            '// [jet2/port/calls] The frame\'s end in two parts (spec M30-D18): jet2_parts says which run, both unless\n'
+            '// Swap splits them between the game thread and the device thread.\n'
+            'static void Present(int jet2_parts = JET2_PRESENT_BOTH) {\n', 'Present takes the parts to run'),
+    replace('\ts_lastPresent = GetTickCount();\n\tdouble & next = s_next;\n',
+            game_only('\ts_lastPresent = GetTickCount();\n') + '\tdouble & next = s_next;\n',
+            'the watchdog\'s time is the game part\'s (spec M30-D18)'),
+    replace('\tif (next < now - 0.1) next = now;\n', game_only('\tif (next < now - 0.1) next = now;\n'),
+            'the pacing is the game part\'s'),
+    before('\tNextScene();\n\tTarget * back = BackTarget();\n', DEVICE_PART, 'the scene\'s end is the device\'s'),
+    replace('\tif (!s_fast || s_fastTimes > 1) WaitUntil(next);\n\tg_gpu->Present();\n',
+            CLOSE_PART + game_only('\tif (!s_fast || s_fastTimes > 1) WaitUntil(next);\n') + DEVICE_PART +
+            '\tg_gpu->Present();\n', 'the wait is the game part\'s, the renderer\'s present the device\'s'),
+    replace('\ts_hdrShowing = -1;\n\t// a frame a tick', '\ts_hdrShowing = -1;\n' + CLOSE_PART + '\t// a frame a tick',
+            'the end of the renderer\'s present'),
+    replace('\tnext += 1.0 / (REFRESH * g_options.logic / 60)',
+            game_only('\tnext += 1.0 / (REFRESH * g_options.logic / 60)'), 'the next frame\'s time is the game part\'s'),
+    replace('\ts_swapCount = s_swapCount + 1;\n',
+            '\tif (jet2_parts & JET2_PRESENT_DEVICE) s_swapCount = s_swapCount + 1;\n'
+            '\tif (jet2_parts & JET2_PRESENT_GAME) jet2game_swapCount = jet2game_swapCount + 1;   '
+            '// [jet2/port/calls] (spec M30-D19)\n', 'each part counts its own frames'),
+    replace('\tif (s_fast) {\n\t\t// a blank a frame', '\tif ((jet2_parts & JET2_PRESENT_GAME) && s_fast) {\n'
+            '\t\t// a blank a frame', 'the fast mode\'s vblank is the game part\'s'),
+    replace('XVBlankData data = { s_vblankCount, s_swapCount, 0 };',
+            'XVBlankData data = { s_vblankCount, jet2game_swapCount, 0 };', 'the game is told its own count', 2),
+    replace('\tHostTextureFrame();\n\tHostWatchFrame();\n', DEVICE_PART + '\tHostTextureFrame();\n\tHostWatchFrame();\n',
+            'the textures\' and the geometry\'s frame are the device\'s'),
+    replace('\tHostSkipToMission();\n\ts_menu = !HostPlaying();\n\ts_stage = HostStageUp();\n',
+            CLOSE_PART + GAME_PART + '\tHostSkipToMission();\n' + FRAME_FLAGS,
+            'the mission, the flags and the ticks are the game part\'s'),
+    replace('\tApplyDisplaySettings();\n\t// a frame that took longer than two refreshes',
+            '\tApplyDisplaySettings();\n' + CLOSE_PART + DEVICE_PART + '\t// a frame that took longer than two refreshes',
+            'the timing lines are the device\'s'),
+    replace('}\n\n// Two things every renderer does the same way',
+            CLOSE_PART + '}\n\n' + PRESENT_PARTS + '\n// Two things every renderer does the same way',
+            'the end of Present, and what the engine calls of it'),
+
+    # the values the two parts share have a copy on each side (spec M30-D19)
+    before('static bool s_menu;',
+           'static bool jet2game_menu, jet2game_stage;   // [jet2/port/calls] the game thread\'s copies of the flags '
+           '(spec M30-D19)\n', 'the game thread\'s flags'),
+    after('static volatile DWORD s_vblankCount, s_swapCount;\n',
+          'static volatile DWORD jet2game_swapCount;   // [jet2/port/calls] the frames shown, as the game counts them '
+          '(spec M30-D19)\n', 'the game thread\'s count of frames'),
+    replace('extern "C" unsigned long HostFrameNumber(void) { return (unsigned long)s_swapCount; }',
+            'extern "C" unsigned long HostFrameNumber(void) { return (unsigned long)jet2game_swapCount; }',
+            'the game asks for its own count'),
+    replace('\tif (s_playStart < 0 && !s_menu) {\n', '\tif (s_playStart < 0 && !jet2game_menu) {\n',
+            'the start of play is the game thread\'s'),
+    replace('float HostHudAway(void) { return !s_menu && ', 'float HostHudAway(void) { return !jet2game_menu && ',
+            'the HUD\'s answer to the game is the game thread\'s'),
+    after('\tif (!s_display.pending || !g_gpu) return;\n',
+          '\tjet2_calls_wait_played();   // [jet2/port/calls] the targets change only once the device thread has played '
+          'everything (spec M30-D21)\n', 'the targets are changed with the device thread idle'),
 ]
 
 

@@ -50,6 +50,23 @@ bool recorded(const Record& record, const void* tail = nullptr, uint64_t tail_by
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
 void commit_record();
 
+// ---- the frame (spec M30 section 12) --------------------------------------------------------------------------------
+
+// Whether Swap records the device's part of Present and waits only for the frame before (spec M30-D20, D21): thread
+// mode, unless switched off. Decided by start().
+bool frames_in_flight();
+// After a frame's last record, in flight: wakes the device thread and returns once the frame before this one has been
+// played to its end.
+void end_device_frame();
+// Waits until every record is played, counted as a wait of the waiting entry `index`.
+void wait_counted_as(uint32_t index);
+// jet2_calls_enter_waiting() without check mode's look at its reads: for an entry that thread mode makes without a wait
+// (HostSkipDraw, spec M30-D21; Swap, D22).
+void enter_waiting_unchecked(uint32_t index);
+// check mode, at the end of a frame's Swap, where thread mode's waits until the frame before has been played: the
+// reads of that frame are looked at (spec M30-D22).
+void end_frame_of_reads();
+
 // ---- what the split entries and the dynamic draws need (spec M30-D13 to D15) ----------------------------------------
 
 // What the game thread keeps of its own calls, from start(). Read only outside inline mode.

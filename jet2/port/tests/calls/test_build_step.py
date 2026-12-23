@@ -138,7 +138,7 @@ class Steps(Case):
         self.assertEqual(obj, self.paths.out / 'calls' / 'trampolines.o')
         listing = subprocess.run([self.paths.tool('nm'), '-g', '--defined-only', str(obj)], capture_output=True,
                                  text=True, check=True).stdout
-        self.assertIn(' T D3DDevice_Swap\n', listing)
+        self.assertIn(' T D3DDevice_Reset\n', listing)
         # the split entries are functions of jet2/port/calls: a trampoline of the same name would not link
         for _, name, kind, _ in calls_step.check_entries.entries.ENTRIES:
             if kind == 'split':

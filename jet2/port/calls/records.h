@@ -44,6 +44,9 @@ enum class RecordType : uint16_t {
     kLockVertexBuffer,
     kDrawIndexedVerticesUP,
     kBindTargets,
+    kPresentFrame,
+    kFrameFlags,
+    kTicks,
     kRecordTypes   // one past the last
 };
 
@@ -247,6 +250,27 @@ struct DrawIndexedVerticesUP {
     void* caller;
 };
 
+// The device's part of Jet2's Present (spec M30-D18): Swap writes it, runs the game part itself and goes on.
+struct PresentFrame {
+    static constexpr RecordType kType = RecordType::kPresentFrame;
+    RecordHeader header;
+};
+
+// The menu and stage flags that the frame's game part computed, for the next frame's draws (spec M30-D19).
+struct FrameFlags {
+    static constexpr RecordType kType = RecordType::kFrameFlags;
+    RecordHeader header;
+    uint8_t menu, stage;
+    uint16_t unused;
+};
+
+// The ticks of the game's logic, when they changed, for the frame digest (spec M30-D19).
+struct Ticks {
+    static constexpr RecordType kType = RecordType::kTicks;
+    RecordHeader header;
+    uint32_t ticks;
+};
+
 // The bytes the indices of a DrawIndexedVerticesUP take in its tail.
 constexpr uint64_t padded_index_bytes(uint32_t count) {
     return (uint64_t(count) * sizeof(uint16_t) + 3) & ~uint64_t(3);
@@ -257,7 +281,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 28, "27 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 31, "30 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -267,7 +291,8 @@ static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, Dra
                                           VertexData2f, VertexData4f, End, SetTransform, SetTexture, SetStreamSource,
                                           SetIndices, SetVertexShader, SetVertexShaderConstant, SetShaderConstantMode,
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
-                                          PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP>(),
+                                          PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP,
+                                          PresentFrame, FrameFlags, Ticks>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

@@ -135,9 +135,9 @@ TEST_CASE("counters: a line every two seconds, per frame, with the waiting entri
     CHECK(counter_lines(engine) ==
           std::vector<std::string>{
               "calls: inline; a frame: 0.0 records, 0.0 KB, 1.5 state words in 1.0 runs, 0.5 contexts; 3.5 waits 0.0 ms "
-              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5, HostSetVSync 0.5); 0.0 "
-              "announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed; 0.0 dynamic "
-              "locks, 0.0 draws copied 0.0 KB, 0.0 made by reference; 0 answers differing"});
+              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5, HostSetVSync 0.5); frame "
+              "wait 0.00 ms; 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed; "
+              "0.0 dynamic locks, 0.0 draws copied 0.0 KB, 0.0 made by reference; 0 answers differing"});
 
     // the next interval counts only itself: one frame and no waits
     D3DDevice_DrawVertices(4, 0, 3);
@@ -146,8 +146,19 @@ TEST_CASE("counters: a line every two seconds, per frame, with the waiting entri
     REQUIRE(counter_lines(engine).size() == 2);
     CHECK(counter_lines(engine)[1] ==
           "calls: inline; a frame: 0.0 records, 0.0 KB, 0.0 state words in 0.0 runs, 0.0 contexts; 0.0 waits 0.0 ms "
-          "(none); 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed; 0.0 "
-          "dynamic locks, 0.0 draws copied 0.0 KB, 0.0 made by reference; 0 answers differing");
+          "(none); frame wait 0.00 ms; 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check "
+          "0 changed; 0.0 dynamic locks, 0.0 draws copied 0.0 KB, 0.0 made by reference; 0 answers differing");
+}
+
+TEST_CASE("counters: the line's frame wait is a frame's mean time waiting for the frame before") {
+    using namespace jet2::calls;
+    static const char* const names[1] = {"A"};
+    Counters before, now;
+    before.waits.assign(1, 0);
+    now.waits.assign(1, 0);
+    before.frame_wait_us = 1000;
+    now.frame_wait_us = 1000 + 2 * 1250;
+    CHECK(report_line(Mode::Thread, now, before, 2, names).find("(none); frame wait 1.25 ms; ") != std::string::npos);
 }
 
 TEST_CASE("counters: the line names eight waiting entries at most, so that it stays one line") {

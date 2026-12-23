@@ -122,6 +122,107 @@ TEST_CASE("check: what the engine's own log line frees is not a change of the ga
     engine.platform.on_log = nullptr;
 }
 
+// ---- across a frame's end (spec M30-D22) ----------------------------------------------------------------------------
+// Thread mode plays a frame as late as during the next one, so what it read is looked at again at the Swap after its
+// own, not at its own.
+
+TEST_CASE("check: a frame's reads are looked at again at the Swap after its own") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    draw();
+    D3DDevice_Swap(0);
+    CHECK(differences() == 0);
+    s_vertices[3] = 9;   // thread mode could still be playing that frame
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);
+    REQUIRE(fake::device_calls().size() >= 1);
+    CHECK(check_lines(engine) == std::vector<std::string>{changed_line(32, s_vertices)});
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);   // looked at once
+}
+
+TEST_CASE("check: a change before the frame's own Swap counts at the next one") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    draw();
+    s_vertices[3] = 9;
+    D3DDevice_Swap(0);
+    CHECK(differences() == 0);
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);
+}
+
+TEST_CASE("check: a change after the next Swap is not one") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    draw();
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);
+    s_vertices[3] = 9;
+    D3DDevice_Swap(0);
+    wait_here();
+    CHECK(differences() == 0);
+}
+
+TEST_CASE("check: each frame's reads are kept apart") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 16, 1);
+    draw();
+    D3DDevice_Swap(0);
+    fake::set_draw_reads(s_vertices + 32, 16, 1);
+    draw();
+    s_vertices[0] = 2;    // what the first frame read
+    s_vertices[32] = 2;   // and the second
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);
+    D3DDevice_Swap(0);
+    CHECK(differences() == 2);
+}
+
+TEST_CASE("check: a waiting entry in the next frame looks at once, and the next Swap does not again") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    draw();
+    D3DDevice_Swap(0);
+    s_vertices[3] = 9;
+    wait_here();
+    CHECK(differences() == 1);
+    D3DDevice_Swap(0);
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);
+}
+
+TEST_CASE("check: unchanged memory read across frames counts nothing") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, sizeof s_vertices, 1);
+    for (int frame = 0; frame < 3; frame++) {
+        draw();
+        D3DDevice_Swap(0);
+    }
+    wait_here();
+    CHECK(differences() == 0);
+    CHECK(check_lines(engine).empty());
+}
+
+TEST_CASE("check: a Swap that presents nothing ends no frame") {
+    Engine engine(Mode::Check);
+    memset(s_vertices, 1, sizeof s_vertices);
+    fake::set_draw_reads(s_vertices, 32, 1);
+    draw();
+    D3DDevice_Swap(2);
+    s_vertices[3] = 9;
+    D3DDevice_Swap(0);
+    CHECK(differences() == 0);
+    D3DDevice_Swap(0);
+    CHECK(differences() == 1);
+}
+
 TEST_CASE("check: the other modes keep nothing") {
     for (Mode mode : {Mode::Inline, Mode::Thread}) {
         CAPTURE(static_cast<int>(mode));

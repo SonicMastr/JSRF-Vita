@@ -36,6 +36,9 @@ uint32_t D3DResource_Release(void* resource);
 void D3DDevice_SetRenderTarget(void* colour, void* depth);
 float HostWindowBar(void);
 float HostHudBar(void);
+// The frame's split entries (spec M30 section 12; entry_points_frame.cpp).
+void D3DDevice_Swap(uint32_t flags);
+int HostSkipDraw(void);
 
 }  // extern "C"
 

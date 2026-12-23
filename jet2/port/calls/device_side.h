@@ -1,10 +1,23 @@
-// What the patched host/device.cpp (calls_patches.py) and device/hooks.cpp call. Defined in engine.cpp.
+// What the patched host/device.cpp (calls_patches.py), device/hooks.cpp and host/renderer.cpp call. Defined in
+// engine.cpp.
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
+// Which parts of Jet2's Present a call runs (spec M30-D18): the device part draws the frame's end and shows it, the
+// game part paces the game, counts its tick and reads its menu and stage flags.
+enum { JET2_PRESENT_DEVICE = 1, JET2_PRESENT_GAME = 2, JET2_PRESENT_BOTH = 3 };
+
 extern "C" {
+
+// Before the game thread changes what the device thread draws with (spec M30-D21): returns once every record has been
+// played. At once when nothing is unplayed, or when the caller is not the game thread in thread mode.
+void jet2_calls_wait_played(void);
+
+// The ticks of the game's logic (spec M30-D19): in thread mode, away from the game thread, the ticks that the frame
+// being drawn had when the game recorded it; else HostTicks(). The frame digest reads them.
+unsigned long jet2_calls_ticks(void);
 
 // The end of InitState: the device's initial state is in the game's arrays (spec M30-D4).
 void jet2_calls_state_initialised(void);

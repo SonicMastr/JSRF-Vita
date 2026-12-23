@@ -49,6 +49,59 @@ SIGNATURES = [
     'void __stdcall D3DDevice_SetRenderTarget(XPixelContainer * colour, XPixelContainer * depth) {',
     'extern "C" float HostHudBar(void) {',
     'extern "C" float HostWindowBar(void) {',
+    # the frame's split entries (spec M30 section 12)
+    'void __stdcall D3DDevice_Swap(DWORD flags) {',
+    'extern "C" int HostSkipDraw(void) {',
+]
+
+# The statements of Present (plan M30d's table; spec M30-D18), one short piece each in Jet2's order, with the parts a
+# call of Present must include to run it ('' is both; the watchdog's time is the game part's by the spec).
+PRESENT_STATEMENTS = [
+    ('jet2_phase_present_begin();', ''),
+    ('s_lastPresent = GetTickCount();', 'GAME'),
+    ('double now = Seconds();', ''),
+    ('if (next < now - 0.1) next = now;', 'GAME'),
+    ('NextScene();', 'DEVICE'),
+    ('Screenshot(', 'DEVICE'),
+    ('g_gpu->EndFrame(', 'DEVICE'),
+    ('ShowAtRenderScale();', 'DEVICE'),
+    ('getenv("JSRF_TEST_SLOWDRAW")', 'DEVICE'),
+    ('WaitUntil(next);', 'GAME'),
+    ('g_gpu->Present();', 'DEVICE'),
+    ('jet2_phase_present_end();', 'DEVICE'),
+    ('jet2_gxm_log_stats();', 'DEVICE'),
+    ('s_hdrShowing = -1;', 'DEVICE'),
+    ('next += 1.0 / (REFRESH', 'GAME'),
+    ('s_swapCount = s_swapCount + 1;', 'DEVICE'),
+    ('s_vblankCount = s_vblankCount + 1;', 'GAME'),
+    ('callback(&data);', 'GAME'),
+    ('HostTextureFrame();', 'DEVICE'),
+    ('HostWatchFrame();', 'DEVICE'),
+    ('jet2::device::frame_end();', 'DEVICE'),
+    ('GeometryFrame();', 'DEVICE'),
+    ('HostSkipToMission();', 'GAME'),
+    ('!HostPlaying();', 'GAME'),
+    ('HostStageUp();', 'GAME'),
+    ('if (!s_ticked) {', 'GAME'),
+    ('TestFrame();', 'GAME'),
+    ('InputLogFrame();', 'GAME'),
+    ('HostLogWhere();', 'GAME'),
+    ('HostDiscordFrame();', 'GAME'),
+    ('HostSyncFrame();', 'GAME'),
+    ('HostFrameRecord();', 'GAME'),
+    ('HostPumpMessages();', 'GAME'),
+    ('ApplyDisplaySettings();', 'GAME'),
+    ('static double lastFrame, lastPresent;', 'DEVICE'),
+    ('HostLog("hitch', 'DEVICE'),
+    ('WindowTitle(', 'DEVICE'),
+    ('HostLog("slow frame', 'DEVICE'),
+    ('HostKeepCrashFilter();', 'DEVICE'),
+]
+
+# The two statements the edits add to Present (spec M30-D19): the game's count and the device's copies of the flags.
+ADDED_TO_PRESENT = [
+    ('jet2game_swapCount = jet2game_swapCount + 1;', 'GAME'),
+    ('s_menu = jet2game_menu; s_stage = jet2game_stage;', 'GAME DEVICE'),
 ]
 
 
@@ -75,6 +128,35 @@ def function(text, signature):
     """One function's text, from its signature to the brace that closes it at the start of a line."""
     start = text.index(signature)
     return text[start:text.index('\n}\n', start) + 3]
+
+
+def unedited_device():
+    """host/device.cpp after every patch list before calls_patches.py, read into memory only."""
+    check = load_check()
+    lists = (('build', check.device_check.build_host_edits()), ('gxm', check.device_check.load_gxm_patches()),
+             ('device', check.device_check.device_patches.HOST_EDITS))
+    files, errors = {'device.cpp': check.device_check.read(JET2 / 'host', 'device.cpp')}, []
+    for label, edits in lists:
+        check.device_check.apply(files, [e for e in edits if e[0] == 'device.cpp'], label, errors)
+    if errors:
+        raise AssertionError('\n'.join(errors))
+    return files['device.cpp']
+
+
+def gated_lines(body):
+    """(line, parts) for every line of Present's body: the parts that a call of Present must include to run it, from the
+    braces around it that open on a test of jet2_parts and from a test of its own."""
+    open_blocks, found = [], []
+    for line in body.split('\n'):
+        code = line.split('//')[0]
+        own = frozenset(re.findall(r'jet2_parts & JET2_PRESENT_(\w+)', code))
+        found.append((line, own.union(*open_blocks)))
+        for character in code:
+            if character == '{':
+                open_blocks.append(own)
+            elif character == '}':
+                open_blocks.pop()
+    return found
 
 
 def regions(text):
@@ -247,7 +329,7 @@ class PatchedCalls(unittest.TestCase):
 
     def test_the_bars_question_is_answered_from_a_given_target(self):
         answer = self.body('extern "C" float jet2game_bar(const XPixelContainer * colour, int hud) {')
-        self.assertIn('if ((hud && s_menu) || s_wideScale >= 1.0f) return 0;', answer)
+        self.assertIn('if ((hud && jet2game_menu) || s_wideScale >= 1.0f) return 0;', answer)
         self.assertIn('XDecodeTexture(colour)', answer)
         self.assertIn('HostSizeOf(info.width, info.height, width, height, wide, s_sceneTargets.count(colour->Data) '
                       '!= 0);', answer)
@@ -257,6 +339,65 @@ class PatchedCalls(unittest.TestCase):
 
     def test_the_entry_points_header_is_included_once(self):
         self.assertEqual(self.text.count(f'#include "{calls_patches.DEVICE_SIDE}"'), 1)
+
+    # ---- Present in two parts (spec M30-D18 to D21) -----------------------------------------------------------------
+
+    PRESENT = 'static void Present(int jet2_parts = JET2_PRESENT_BOTH) {'
+
+    def test_present_takes_the_parts_to_run_and_runs_both_by_default(self):
+        self.assertEqual(self.text.count(self.PRESENT), 1)
+        self.assertEqual(self.text.count('static void Present('), 1)
+        self.assertIn('if (flags != 2) Present();', self.body('void __stdcall D3DDevice_Swap(DWORD flags) {'))
+
+    def test_every_statement_of_present_is_there_once_and_in_the_same_order(self):
+        for name, body in (('before', function(unedited_device(), 'static void Present() {')),
+                           ('after', function(self.text, self.PRESENT))):
+            positions = []
+            for statement, _ in PRESENT_STATEMENTS:
+                self.assertEqual(body.count(statement), 1, f'{name}: {statement}')
+                positions.append(body.index(statement))
+            self.assertEqual(positions, sorted(positions), name)
+
+    def test_present_is_bracketed_into_its_two_parts(self):
+        lines = gated_lines(function(self.text, self.PRESENT))
+        for statement, parts in PRESENT_STATEMENTS + ADDED_TO_PRESENT:
+            found = [gate for line, gate in lines if statement in line]
+            self.assertEqual(found, [frozenset(parts.split())], statement)
+
+    def test_the_game_sides_readers_name_the_games_copies(self):
+        self.assertEqual(self.text.count('static bool jet2game_menu, jet2game_stage;'), 1)
+        self.assertEqual(self.text.count('static volatile DWORD jet2game_swapCount;'), 1)
+        self.assertIn('if (s_playStart < 0 && !jet2game_menu) {', function(self.text, 'static void TestFrame() {'))
+        self.assertIn('extern "C" float HostHudAway(void) { return !jet2game_menu && HostHudHidden() ', self.text)
+        self.assertIn('extern "C" unsigned long HostFrameNumber(void) { return (unsigned long)jet2game_swapCount; }',
+                      self.text)
+        self.assertEqual(self.text.count('XVBlankData data = { s_vblankCount, jet2game_swapCount, 0 };'), 2)
+        self.assertNotIn('s_vblankCount, s_swapCount, 0', self.text)
+
+    def test_the_device_sides_readers_keep_their_names(self):
+        for signature, name in (('static void ReportFrameEnd(', 's_swapCount'), ('static void ReportFrameEnd(', 's_menu'),
+                                ('static bool DumpingThisFrame() {', 's_swapCount'),
+                                ('static Place PlaceQuick(', 's_menu'), ('static bool StateMayStretch(', 's_menu')):
+            body = function(self.text, signature)
+            self.assertIn(name, body, signature)
+            self.assertNotIn('jet2game_', body, signature)
+
+    def test_the_game_part_waits_before_the_display_settings_change(self):
+        # s_display is declared after Present, so the wait stands at the start of the function that changes the targets
+        apply_settings = self.body('static void ApplyDisplaySettings() {')
+        self.assertIn('\tif (!s_display.pending || !g_gpu) return;\n\tjet2_calls_wait_played();', apply_settings)
+        self.assertEqual(self.text.count('jet2_calls_wait_played();'), 1)
+
+    def test_the_functions_after_present_answer_for_both_sides(self):
+        after = self.text[self.text.index(self.PRESENT):self.text.index('namespace gpu {')]
+        self.assertIn('extern "C" {\n', after)
+        for line in ('void jet2dev_present(int parts) { Present(parts); }',
+                     'void jet2dev_frame_flags(int menu, int stage) { s_menu = menu != 0; s_stage = stage != 0; }',
+                     'void jet2game_frame_flags(int * menu, int * stage) { *menu = jet2game_menu; '
+                     '*stage = jet2game_stage; }',
+                     'int jet2game_tick_rate_pending(void) { return s_newTickRate != 0; }'):
+            self.assertEqual(self.text.count(line), 1, line)
+            self.assertIn(line, after, line)
 
 
 if __name__ == '__main__':

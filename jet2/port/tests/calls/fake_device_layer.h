@@ -24,6 +24,8 @@ struct Call {
     int sequence;        // among all calls, the game's side included
     bool on_game_thread;   // on the thread that called reset()
     std::vector<uint8_t> vertices;   // what a draw read, when keep_drawn_vertices() asks
+    bool menu, stage;                // the device's copies of the flags at the call (spec M30-D19)
+    unsigned long ticks;             // jet2_calls_ticks() at the call
 };
 
 // Empty logs, both sides' state arrays zeroed, no draw action. The calling thread is the game thread.
@@ -39,6 +41,8 @@ void hold_draws(bool held);
 // Every later draw also keeps the vertices it reads, in draw order, from its UP data or from stream 0 as the fake was
 // last told (Jet2's Fetch reads the same bytes): what a draw by reference and its copy must share.
 void keep_drawn_vertices(bool keep);
+// What jet2dev_HostSkipDraw answers (0 without a call).
+void set_skip_draw_answer(int answer);
 // What jet2dev_single_stream answers (true without a call), and the handle it was last asked about.
 void set_single_stream(bool single);
 uint32_t single_stream_asked();
@@ -63,6 +67,41 @@ std::vector<std::string> device_lines();   // text and seen: what two runs are c
 
 // What the game answers to HostCurrentDrawAction and HostDrawActionObject.
 void set_draw_action(int action, void* vtable, void* object);
+
+// ---- the frame (spec M30 section 12) --------------------------------------------------------------------------------
+//
+// jet2dev_present() stands for Jet2's Present. Its device part notes "present_device" in device_calls(); its game part
+// notes "present_game" in game_calls(), copies the game's flags and, when it runs with the device part, the device's too.
+// jet2dev_D3DDevice_Swap() runs both, unless its flags are 2.
+
+// The game's menu and stage flags, which Present's game part copies, and its ticks (HostTicks).
+void set_game_flags(bool menu, bool stage);
+void set_ticks(unsigned long ticks);
+// While held, Present's device part does not begin.
+void hold_present(bool held);
+// The device parts that have ended, and the FrameFlags records that have been played.
+uint32_t device_parts_ended();
+uint32_t frame_flags_played();
+// The game part calls jet2_calls_wait_played(), as ApplyDisplaySettings does with settings pending, and keeps how many
+// device parts had ended then.
+void set_settings_pending(bool pending);
+uint32_t device_parts_ended_at_settings();
+// The game part waits up to two seconds for a device part to end: whether it saw one.
+void set_game_part_waits_for_device(bool wait);
+bool game_part_saw_the_device_part();
+void set_tick_rate_pending(bool pending);
+// The calls of jet2dev_D3DDevice_Swap, Jet2's whole function.
+struct SwapCall {
+    uint32_t flags;
+    bool on_game_thread;
+};
+const std::vector<SwapCall>& swaps();
+uint32_t phase_present_ends();   // the calls of jet2_phase_present_end()
+// The calls of jet2_phase_first_draw(), and how many of them were made on the thread that called reset().
+struct DrawMarks {
+    uint32_t all, on_game_thread;
+};
+DrawMarks first_draw_marks();
 
 uint64_t hash_of(const void* data, size_t bytes);             // FNV-1a 64
 std::string bytes_text(const void* data, size_t bytes);       // " bytes=<hash>"

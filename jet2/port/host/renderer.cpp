@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../calls/device_side.h"
 #include "../digest/digest_device.h"
 #include "gpu.h"
 #include "host.h"
@@ -14,8 +15,6 @@ namespace gpu {
 Device * CreateNull(SDL_Window *, UINT, UINT);        // gxm/null_device_vita.cpp
 Device * CreateGxmDevice(SDL_Window *, UINT, UINT);   // gxm/gpu_gxm_vita.cpp
 }
-
-unsigned long HostTicks();   // host/device.cpp: the ticks of the game's logic so far
 
 // JET2_DIGEST=<first>-<last>: the renderer behind the device that logs a hash of each frame of those ticks.
 static gpu::Device * with_digest(gpu::Device * device) {
@@ -28,7 +27,8 @@ static gpu::Device * with_digest(gpu::Device * device) {
 	const char * detail = getenv("JET2_DIGEST_DETAIL");
 	unsigned detail_draws = detail ? (unsigned)strtoul(detail, nullptr, 10) : 0;
 	HostLog("digest: ticks %lu to %lu%s", window.first, window.last, detail_draws ? ", one frame in detail" : "");
-	return jet2::digest::wrap(device, window, [] { return HostTicks(); },
+	// the ticks of the frame being drawn: the game thread may be at the next one's (spec M30-D19)
+	return jet2::digest::wrap(device, window, [] { return jet2_calls_ticks(); },
 	                          [](const std::string & line) { HostLog("%s", line.c_str()); }, detail_draws);
 }
 

@@ -177,7 +177,7 @@ TEST_CASE("state words: every run applied to a copy of the old arrays gives the 
 }
 
 TEST_CASE("records: every record has a header and a size that is a multiple of 4") {
-    CHECK(static_cast<int>(RecordType::kRecordTypes) == 28);
+    CHECK(static_cast<int>(RecordType::kRecordTypes) == 31);
     CHECK(sizeof(EndScene) == 4);   // nothing but the header
     CHECK(sizeof(StateWords) == 8);
 }
