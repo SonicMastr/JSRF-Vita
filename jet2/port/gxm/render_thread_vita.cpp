@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 #include "decode.h"
 #include "gxm_sink.h"
@@ -13,12 +14,26 @@
 namespace jet2::gxm {
 namespace {
 
-constexpr SceSize kStackBytes = 128u << 10;
+// The sink and the program cache are on the heap: their tables are about 230 KB, and as locals they ran past the
+// bottom of a 128 KB stack at the first push (first device run of --renderer gxm).
+constexpr SceSize kStackBytes = 256u << 10;
 
 std::string kernel_error(const char* what, int status) {
     char text[96];
     std::snprintf(text, sizeof text, "gxm: %s: 0x%08X", what, static_cast<unsigned>(status));
     return text;
+}
+
+void log_stack(const RenderThreadArgs& args) {
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    if (args.log == nullptr || sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) < 0) return;
+    const char here = 0;
+    char text[96];
+    std::snprintf(text, sizeof text, "gxm: render thread stack %p, %u bytes, %u used", info.stack,
+                  static_cast<unsigned>(info.stackSize),
+                  static_cast<unsigned>(static_cast<const char*>(info.stack) + info.stackSize - &here));
+    args.log(args.log_context, text);
 }
 
 // Between looks at the ring while the GPU still has a presented frame (render_loop.h).
@@ -42,7 +57,7 @@ void RenderThread::run() {
     // Destroyed in reverse: the sink frees its arenas after its shutdown waited for the GPU, then the cache releases
     // the patched programs.
     GxmPatcher patcher(args_.context->patcher());
-    ProgramCache programs(setup_->bank, patcher);
+    const auto programs = std::make_unique<ProgramCache>(setup_->bank, patcher);
 
     SinkConfig config;
     config.context = args_.context->context();
@@ -51,14 +66,15 @@ void RenderThread::run() {
     config.notification_words = args_.context->notification_words();
     config.log = args_.log;
     config.log_context = args_.log_context;
-    GxmSink sink(config, SinkServices{setup_->memory, setup_->staging, setup_->worker, setup_->bank, programs,
-                                      setup_->progress});
-    initialized_ = sink.init(error_);
+    const auto sink = std::make_unique<GxmSink>(
+        config, SinkServices{setup_->memory, setup_->staging, setup_->worker, setup_->bank, *programs, setup_->progress});
+    log_stack(args_);
+    initialized_ = sink->init(error_);
     (void)sceKernelSignalSema(ready_, 1);
     if (!initialized_) return;
 
-    Player player(setup_->ring, sink);
-    render_loop(player, setup_->ring, sink, &nap, nullptr);
+    Player player(setup_->ring, *sink);
+    render_loop(player, setup_->ring, *sink, &nap, nullptr);
 }
 
 bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {

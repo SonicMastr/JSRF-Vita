@@ -1,5 +1,7 @@
 // gpu::CreateGxmDevice: the GXM device on the Vita, with the render thread's platform and the port's paths. The host
 // chooses it with --renderer gxm (the choosing function stands with the null device's).
+#include <psp2/kernel/threadmgr.h>
+
 #include <cstdlib>
 #include <utility>
 
@@ -25,6 +27,14 @@ void log_line(const char* line) { HostLog("%s", line); }
 namespace gpu {
 
 Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
+    SceKernelThreadInfo thread{};
+    thread.size = sizeof thread;
+    if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &thread) >= 0) {
+        const char here = 0;
+        HostLog("gxm: made on a thread with %u of its %u stack bytes left",
+                static_cast<unsigned>(&here - static_cast<const char*>(thread.stack)),
+                static_cast<unsigned>(thread.stackSize));
+    }
     std::unique_ptr<jet2::gxm::RenderPlatform> platform = jet2::gxm::create_vita_render_platform(window, width, height);
     if (!platform) return nullptr;
     jet2::gxm::GxmOptions options;
