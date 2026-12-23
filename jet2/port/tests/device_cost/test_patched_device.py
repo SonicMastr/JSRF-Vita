@@ -71,6 +71,61 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('__attribute__((noinline))\nstatic void CheckAddressRegister(', device)
         self.assertIn('__attribute__((always_inline))\nstatic void Submit(', device)
 
+    def test_a_draw_steps_over_the_debug_paths_nothing_switched_on(self):
+        device = patched('device.cpp')
+        # the test that says no is inline; the rest of Dumping stays a call
+        self.assertIn('static inline __attribute__((always_inline)) bool Dumping() {\n'
+                      '\treturn (s_report || jet2::device::frame_dumps) && DumpingThisFrame();', device)
+        self.assertIn('static bool DumpingThisFrame() {\n\tstatic long frame = ', device)
+        placed = function(device, 'static void DrawPlaced(')
+        fast = placed.index('if (!jet2_switches && !Dumping()) g_gpu->Submit(d);\n\t\telse {\n')
+        skip = placed.index('// DEBUG: JSRF_SKIP=a-b')
+        submit = placed.index('(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n\t\t}\n')
+        self.assertLess(fast, skip)
+        self.assertLess(skip, submit)
+        self.assertEqual(placed.count('g_gpu->Submit(d);'), 2)
+
+    def test_the_reversed_depth_is_made_again_only_after_a_write_of_the_projection(self):
+        device = patched('device.cpp')
+        self.assertIn('static uint32_t s_projectionWrites = 1;', device)
+        reverse = function(device, 'static void ReverseDepth(float out[4]) {')
+        made = reverse.index('if (jet2_madeFor != s_projectionWrites) {')
+        matrix = reverse.index('const XMatrix & p = s_transforms[TS_PROJECTION];')
+        kept = reverse.index('memcpy(jet2_made, out, sizeof jet2_made);\n\t}\n')
+        given = reverse.index('memcpy(out, jet2_made, sizeof jet2_made);')
+        bias = reverse.index('out[3] = ')
+        self.assertTrue(made < matrix < kept < given < bias)
+        # both writers of the projection count
+        self.assertEqual(device.count('s_projectionWrites++;'), 2)
+        set_transform = function(device, 'void __stdcall D3DDevice_SetTransform(DWORD state, const XMatrix * matrix) {')
+        self.assertIn('if (state == TS_PROJECTION) s_projectionWrites++;', set_transform)
+
+    def test_the_scissor_rounds_up_without_libm(self):
+        device = patched('device.cpp')
+        self.assertNotIn('ceilf(', function(device, 'static bool Prepare('))
+        self.assertEqual(device.count('(LONG)jet2::device::ceil_to_int('), 3)
+
+    def test_the_pixel_key_clears_the_words_it_uses(self):
+        shaders = patched('shaders.cpp')
+        make = function(shaders, 'void MakePixelKey(uint32_t * key, bool combiners, const int * dimensions) {')
+        self.assertIn('static_assert(PIXEL_KEY_HDR < 48', make)
+        self.assertIn('memset(key, 0, 48 * sizeof *key);', make)
+        self.assertNotIn('PIXEL_KEY_SIZE * sizeof *key', make)
+        device = patched('device.cpp')
+        self.assertIn('static_assert(PIXEL_KEY_USED == 48', device)
+        self.assertIn('\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];', device)
+        self.assertEqual(device.count('MakePixelKey('), 1)
+
+    def test_the_draw_distance_factor_is_kept_with_its_distance(self):
+        window = patched('window.cpp')
+        distance = function(window, 'extern "C" float HostDrawDistance(void) {')
+        kept = distance.index('if (g_options.objectDistance == jet2_distance) return jet2_factor;')
+        read = distance.index('ReadOptions();')
+        made = distance.index('jet2_distance = g_options.objectDistance;\n'
+                              '\treturn jet2_factor = g_options.objectDistance / 500.0f;')
+        self.assertTrue(kept < read < made)
+        self.assertIn('static int jet2_distance = -1;', distance)
+
 
 if __name__ == '__main__':
     unittest.main()

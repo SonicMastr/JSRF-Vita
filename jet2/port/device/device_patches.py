@@ -163,9 +163,13 @@ DRAW_PATH = [
      'the pixel key of nearly every draw is the last one'),
     before('device.cpp', 'for (int i = 0; i < PIXEL_KEY_USED; i += 2) h = Mix(',
            'return (size_t)jet2::device::hash_bytes(k.words, sizeof k.words);\n\t\t', 'a 32-bit hash of the key'),
-    after('device.cpp', 'static bool Dumping() {\n',
-          '\tif (!s_report && !jet2::device::frame_dumps) return false;   // neither JSRF_DUMP nor a report\n',
-          'asked several times a draw'),
+    # asked for at every draw, three times for a kept one: the test that says no is inline, the rest stays a call
+    ('device.cpp', 'static bool Dumping() {\n',
+     'static bool DumpingThisFrame();\n'
+     'static inline __attribute__((always_inline)) bool Dumping() {\n'
+     '\treturn (s_report || jet2::device::frame_dumps) && DumpingThisFrame();   // neither JSRF_DUMP nor a report: no\n'
+     '}\n'
+     'static bool DumpingThisFrame() {\n', 1, 'asked several times a draw'),
     # widescreen placement: the vertex program is run over a small draw's vertices only while they can still change
     # the answer (placement.h)
     before('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
@@ -318,7 +322,63 @@ AFTER_GXM = [
           'the end of it'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + AFTER_GXM
+# What a draw paid for and did not need (CPU capture g1, docs/superpowers/notes/2026-12-23-m29-cpu-capture-g1.md,
+# findings C2 to C7): work made again from inputs that did not change, and debug paths nothing has switched on.
+PER_DRAW = [
+    # C3: JSRF_SKIP, JSRF_ONLY and the dump's draw index are stepped over when none of them is on. A plain int, not
+    # a guarded static: it is read at every draw. It is read at the first draw, as the two switches were, so a
+    # switch given with --env is still seen.
+    before('device.cpp', "\t\t// DEBUG: JSRF_SKIP=a-b leaves out the frame's draws a to b-1 (of those drawn here)\n",
+           '\t\tstatic int jet2_switches = -1;   // [jet2/port] 1 when JSRF_SKIP or JSRF_ONLY is set\n'
+           '\t\tif (jet2_switches < 0) jet2_switches = getenv("JSRF_SKIP") || getenv("JSRF_ONLY");\n'
+           '\t\tif (!jet2_switches && !Dumping()) g_gpu->Submit(d);\n'
+           '\t\telse {\n', 'no switch is on in play'),
+    ('device.cpp', '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n',
+     '(only < 0 || drawIndex == only || drawIndex < 3))\n\t\tg_gpu->Submit(d);\n\t\t}\n', 1, 'the end of it'),
+    # C4: the reversed depth's first three numbers come from the projection alone; both of its writers count
+    after('device.cpp', 'static XMatrix s_transforms[TS_MAX];\n',
+          'static uint32_t s_projectionWrites = 1;   // [jet2/port] the writes of s_transforms[TS_PROJECTION] '
+          '(ReverseDepth)\n', "the count of the projection's writes"),
+    after('device.cpp', 'memset(&s_transforms[i], 0, sizeof(XMatrix));\n', '\t\ts_projectionWrites++;\n',
+          'the initialiser writes every transform'),
+    before('device.cpp',
+           '\t// the game culls against the 4:3 view it asked for: widen its two side planes to what the window shows\n',
+           '\tif (state == TS_PROJECTION) s_projectionWrites++;   // [jet2/port] ReverseDepth makes its numbers again\n',
+           'the setter'),
+    before('device.cpp', '\tconst XMatrix & p = s_transforms[TS_PROJECTION];\n\tbool perspective = ',
+           '\t// [jet2/port] asked for every draw: made again only after a write of the projection (the count above)\n'
+           '\tstatic uint32_t jet2_madeFor;\n\tstatic float jet2_made[3];\n'
+           '\tif (jet2_madeFor != s_projectionWrites) {\n\tjet2_madeFor = s_projectionWrites;\n',
+           'the memo of the three numbers'),
+    after('device.cpp', '\tout[2] = perspective;\n',
+          '\tmemcpy(jet2_made, out, sizeof jet2_made);\n\t}\n\tmemcpy(out, jet2_made, sizeof jet2_made);\n',
+          'kept, and given to every draw'),
+    # C6: the scissor's two (a narrowed draw's three) ceilings, a libm call each (draw_math.h)
+    ('device.cpp', '(LONG)ceilf(', '(LONG)jet2::device::ceil_to_int(', 3, 'no rounding instruction on the Cortex-A9'),
+    # C5: a key's words 48 to 127 are never written; they are zero once, in Prepare's static buffer, and only the
+    # words in use are cleared for a draw
+    ('shaders.cpp', '\tmemset(key, 0, PIXEL_KEY_SIZE * sizeof *key);\n',
+     '\tstatic_assert(PIXEL_KEY_HDR < 48, "[jet2/port] a key uses its first 48 words (device.cpp, PIXEL_KEY_USED)");\n'
+     '\tmemset(key, 0, 48 * sizeof *key);   // [jet2/port] the words in use; the rest stay zero (device.cpp, Prepare)\n',
+     1, 'the words in use'),
+    ('device.cpp', '\tuint32_t pixelKey[PIXEL_KEY_SIZE];\n',
+     '\tstatic_assert(PIXEL_KEY_USED == 48, "[jet2/port] the words MakePixelKey clears (shaders.cpp)");\n'
+     '\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];   // [jet2/port] zero past the words MakePixelKey clears and writes\n',
+     1, 'zero once'),
+    # C2: asked for every effect element and stage object. The factor is a function of the distance alone, so it is
+    # kept with the distance it was made from; -1 is no distance, so the first call reads the options as before.
+    ('window.cpp', 'extern "C" float HostDrawDistance(void) {\n\tReadOptions();\n',
+     'extern "C" float HostDrawDistance(void) {\n'
+     '\tstatic int jet2_distance = -1;   // [jet2/port] the distance jet2_factor was made from\n'
+     '\tstatic float jet2_factor;\n'
+     '\tif (g_options.objectDistance == jet2_distance) return jet2_factor;\n'
+     '\tReadOptions();\n', 1, 'the kept factor'),
+    ('window.cpp', '\treturn g_options.objectDistance / 500.0f;\n',
+     '\tjet2_distance = g_options.objectDistance;\n\treturn jet2_factor = g_options.objectDistance / 500.0f;\n', 1,
+     'made again when the distance differs'),
+]
+
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
 
 
 def host_edits():

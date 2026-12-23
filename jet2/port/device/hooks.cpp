@@ -89,6 +89,9 @@ void frame_end() {
     if (!loaded) {
         loaded = true;
         load_options();
+        // the NEON compare is reached by no PC test: checked here against the portable one, once (compare.h)
+        HostLog(compare_self_check() ? "device: compare self-check passed"
+                                     : "device: CRITICAL: the compare in use disagrees with the portable one");
         if (timing) log_clock_cost();
     }
     tracker.next_frame();                                     // takes what the worker found

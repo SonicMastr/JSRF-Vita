@@ -23,6 +23,7 @@
 #include "address_check.h"
 #include "compare.h"
 #include "constants_memo.h"
+#include "draw_math.h"
 #include "fast_hash.h"
 #include "handle_memo.h"
 #include "phases.h"
