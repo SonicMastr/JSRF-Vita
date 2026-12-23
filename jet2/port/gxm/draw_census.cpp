@@ -139,7 +139,7 @@ void DrawCensus::report_top(void (*log)(void* context, const char* line), void* 
     }
     const CensusDraw& first = pairs.front().first;
     if (!first.has_grid) {
-        log(context, "gxm census   no alpha grid (not one level of BGRA8 or BC)");
+        log(context, "gxm census   no alpha grid (not a 2D texture of BGRA8 or BC with its levels given)");
         return;
     }
     for (uint32_t row = 0; row < AlphaGrid::kCells; ++row) {

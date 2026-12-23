@@ -109,6 +109,17 @@ struct CutoutScene : Scene {
         const gpu::SubData data{texels.data(), 16, 64};
         return harness.device->CreateTexture(desc, &data);
     }
+    // 64x64 with three levels, opaque but for the texel (x, y) of the third, which is 16x16.
+    gpu::Texture* make_holed_third_level(uint32_t x, uint32_t y) {
+        gpu::TextureDesc desc;
+        desc.width = 64;
+        desc.height = 64;
+        desc.levels = 3;
+        std::vector<uint8_t> first(64 * 64 * 4, 255), second(32 * 32 * 4, 255), third(16 * 16 * 4, 255);
+        third[(y * 16 + x) * 4 + 3] = 0;
+        const gpu::SubData data[3] = {{first.data(), 256, 16384}, {second.data(), 128, 4096}, {third.data(), 64, 1024}};
+        return harness.device->CreateTexture(desc, data);
+    }
     gpu::Geometry* geometry = nullptr;
 };
 
@@ -562,6 +573,22 @@ TEST_CASE("device: a remembered region answer does not outlive the texture it wa
     CutoutScene s(h);
     h.device->Submit(s.draw);
     s.draw.textures[0] = s.make_holed(0, 0);   // a hole inside the coordinates' box
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
+    CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
+}
+
+TEST_CASE("device: a cut-out of a texture with further levels is judged by the texels of every level") {
+    Harness h;
+    CutoutScene s(h);
+    // the coordinates are 0.1 to 0.3: cells 1 to 5 of 16 with the margin. Texel 12 of the 16 of the third level is read
+    // from cells 10 to 14 only, texel 3 from cells 1 to 5
+    s.draw.textures[0] = s.make_holed_third_level(12, 12);
+    h.device->Submit(s.draw);
+    s.draw.textures[0] = s.make_holed_third_level(3, 3);
     h.device->Submit(s.draw);
     h.drain();
     const auto draws = h.render.named("draw");

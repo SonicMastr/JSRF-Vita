@@ -394,8 +394,8 @@ bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFor
             continue;
         // the blur's taps reach past the box, unless the program drawn has none. An anisotropic sampler needs no rule of
         // its own: the sink draws it as bilinear (state.cpp sampler_words, "anisotropic filtering is linear
-        // filtering"), and a grid exists only for a texture of one level (CreateTexture), so no sample of it reaches
-        // past the box.
+        // filtering"), so a sample reads the two texels a side around its coordinate, at whichever level; the grid
+        // holds every level's texels with a texel of that level as the margin (region.h fold_alpha_level).
         const float* scale = reinterpret_cast<const float*>(static_cast<const uint8_t*>(draw.pixelConstants) +
                                                             kTextureScale + 16 * unit);
         if (!info.without_blur && scale[2] != 0) continue;
@@ -465,11 +465,18 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
     if (!desc.target && initial) texture->min_alpha = min_alpha_of(*texture, initial);
-    if (!desc.target && initial && texture->min_alpha == 0 && desc.kind == gpu::KIND_2D && desc.levels == 1 &&
+    // A grid for a texture whose every level is given: the levels the GPU makes itself (generateMips) are not known
+    // here, and neither is the level a sample reads, so the grid holds all of them (region.h fold_alpha_level).
+    if (!desc.target && initial && texture->min_alpha == 0 && desc.kind == gpu::KIND_2D && desc.levels >= 1 &&
         !desc.generateMips) {
         auto grid = std::make_unique<AlphaGrid>();
-        if (build_alpha_grid(*grid, desc.format, static_cast<const uint8_t*>(initial->data), desc.width, desc.height,
-                             initial->rowPitch)) {
+        bool built = build_alpha_grid(*grid, desc.format, static_cast<const uint8_t*>(initial->data), desc.width,
+                                      desc.height, initial->rowPitch);
+        for (uint32_t level = 1; built && level < desc.levels; ++level)
+            built = fold_alpha_level(*grid, desc.format, static_cast<const uint8_t*>(initial[level].data),
+                                     std::max(desc.width >> level, 1u), std::max(desc.height >> level, 1u),
+                                     initial[level].rowPitch);
+        if (built) {
             grid->serial = ++i.grid_serials;
             texture->alpha_grid = std::move(grid);
         }

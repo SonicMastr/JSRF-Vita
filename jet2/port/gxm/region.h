@@ -11,7 +11,9 @@
 
 namespace jet2::gxm {
 
-// The smallest alpha of a single-level texture's texels in each of 16x16 equal cells.
+// The smallest alpha a sample of a texture can return, by where the sample is: in each of 16x16 equal cells of the
+// texture, the smallest alpha of the first level's texels there (build_alpha_grid), lowered by the texels of the
+// further levels that a sample in the cell can read (fold_alpha_level).
 struct AlphaGrid {
     static constexpr uint32_t kCells = 16;
     uint8_t smallest[kCells][kCells];   // [row][column]; a cell without a texel holds 255
@@ -21,6 +23,16 @@ struct AlphaGrid {
 };
 // For BGRA8 and the BC formats; false for any other.
 bool build_alpha_grid(AlphaGrid& grid, gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
+                      uint32_t row_pitch);
+
+// Lowers `grid` by one further level of its texture (`width` x `height` texels, the level's own size): each cell to the
+// smallest alpha of the level's texels that a sample in the cell can read. Which level a sample reads is the GPU's
+// choice, so a grid that has every level's texels holds for all of them. A texel is read from the coordinates whose
+// two bilinear texels at that level, or the one before or after them, are it: the margin of region_min_alpha, at the
+// level's size; past an edge those are the cells of the other side, for a texture that repeats. A level in blocks is
+// read texel by texel, since a block of a small level covers many cells, and without the padding of a level smaller
+// than a block. False for a format build_alpha_grid does not read.
+bool fold_alpha_level(AlphaGrid& grid, gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
                       uint32_t row_pitch);
 
 // The box of a set of coordinates. `known` is false where a coordinate is not a finite number.

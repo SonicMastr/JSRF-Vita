@@ -47,6 +47,99 @@ TEST_CASE("region: only a box whose samples can reach the hole sees it") {
     CHECK(at(unknown) == 0);
 }
 
+namespace {
+// The grid of a 64x64 texture whose first level is opaque.
+AlphaGrid opaque_grid() {
+    const std::vector<uint8_t> first(64 * 64 * 4, 255);
+    AlphaGrid grid;
+    REQUIRE(build_alpha_grid(grid, gpu::FORMAT_BGRA8, first.data(), 64, 64, 256));
+    return grid;
+}
+// A BGRA8 level of `size` x `size` texels, opaque but for `alpha` at (x, y).
+std::vector<uint8_t> level_with(uint32_t size, uint32_t x, uint32_t y, uint8_t alpha) {
+    std::vector<uint8_t> level(size * size * 4, 255);
+    level[(y * size + x) * 4 + 3] = alpha;
+    return level;
+}
+// Whether exactly the cells of `rows` x `columns` (bits) hold `low`, and every other cell 255.
+bool lowered(const AlphaGrid& grid, uint32_t rows, uint32_t columns, uint8_t low) {
+    for (uint32_t row = 0; row < 16; ++row)
+        for (uint32_t column = 0; column < 16; ++column)
+            if (grid.smallest[row][column] != ((rows >> row & 1) && (columns >> column & 1) ? low : 255)) return false;
+    return true;
+}
+}  // namespace
+
+TEST_CASE("region: a further level's texel lowers the cells its samples can come from") {
+    // level 2 of 64x64 is 16x16, a texel a cell. With the margin of region_min_alpha, texel 10 is read from
+    // u in [(10 - 1.5) / 16, (10 + 2.5) / 16): cells 8 to 12; and row 2 from cells 0 to 4
+    AlphaGrid grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(16, 10, 2, 0).data(), 16, 16, 64));
+    CHECK(lowered(grid, 0x001F, 0x1F00, 0));
+    // the box of a draw is asked of the first level's cells, as before
+    CHECK(region_min_alpha(grid, 64, 64, texels(8, 30, 28, 60), false, false) == 255);
+    CHECK(region_min_alpha(grid, 64, 64, texels(8, 2, 24, 30), false, false) == 255);    // left of cell 8
+    CHECK(region_min_alpha(grid, 64, 64, texels(8, 2, 34, 30), false, false) == 0);
+    CHECK(region_min_alpha(grid, 64, 64, texels(36, 26, 44, 60), false, false) == 255);  // below row 4
+
+    // a sample at the edge of a repeated texture reads the other side's texel: (0, 15) lowers both sides
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(16, 0, 15, 0).data(), 16, 16, 64));
+    CHECK(lowered(grid, 0xE003, 0xC007, 0));
+
+    // a texel that is not 0 lowers to its value, and nothing is raised
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(16, 10, 2, 100).data(), 16, 16, 64));
+    CHECK(lowered(grid, 0x001F, 0x1F00, 100));
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(32, 21, 5, 200).data(), 32, 32, 128));
+    CHECK(grid.smallest[2][10] == 100);
+    grid.smallest[2][10] = 0;
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(16, 10, 2, 100).data(), 16, 16, 64));
+    CHECK(grid.smallest[2][10] == 0);
+
+    // the small levels are read from everywhere
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(2, 1, 0, 0).data(), 2, 2, 8));
+    CHECK(lowered(grid, 0xFFFF, 0xFFFF, 0));
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(1, 0, 0, 7).data(), 1, 1, 4));
+    CHECK(lowered(grid, 0xFFFF, 0xFFFF, 7));
+    CHECK_FALSE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(1, 0, 0, 7).data(), 0, 1, 4));
+    CHECK_FALSE(fold_alpha_level(grid, gpu::FORMAT_DEPTH, level_with(1, 0, 0, 7).data(), 1, 1, 4));
+}
+
+TEST_CASE("region: a further level in blocks is read texel by texel, without the padding of a small one") {
+    // BC2, 16x16: four bits of alpha a texel, two rows of blocks of 64 bytes. Texel (10, 2) is in block (2, 0),
+    // its nibble the low one of byte 2 * 2 + 10 % 4 / 2 = 5
+    std::vector<uint8_t> level(4 * 4 * 16, 0xFF);
+    level[2 * 16 + 5] = 0xF0;
+    AlphaGrid grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BC2, level.data(), 16, 16, 64));
+    CHECK(lowered(grid, 0x001F, 0x1F00, 0));   // as the BGRA8 level with the same hole, not the whole block's cells
+
+    // BC2, 2x2 in one block: the twelve texels outside the level are padding, here of alpha 0
+    std::vector<uint8_t> small(16, 0);
+    small[0] = 0xFF;   // row 0: texels 0 and 1
+    small[2] = 0xFF;   // row 1
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BC2, small.data(), 2, 2, 16));
+    CHECK(lowered(grid, 0, 0, 0));
+    small[2] = 0x0F;   // texel (1, 1) is 0
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BC2, small.data(), 2, 2, 16));
+    CHECK(lowered(grid, 0xFFFF, 0xFFFF, 0));
+
+    // BC1, 16x16: a block of three colours (colour0 <= colour1) whose texel (2, 1) has index 3, at block (2, 0)
+    std::vector<uint8_t> one_bit(4 * 4 * 8, 0);
+    for (size_t block = 0; block < 16; ++block) one_bit[block * 8] = 1;   // colour0 1 > colour1 0: four colours, opaque
+    uint8_t* holed = one_bit.data() + 2 * 8;
+    holed[0] = 0;
+    holed[2] = 1;                 // colour0 0 <= colour1 1
+    holed[4 + 1] = 3 << (2 * 2);  // row 1, texel 2
+    grid = opaque_grid();
+    REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BC1, one_bit.data(), 16, 16, 32));
+    CHECK(lowered(grid, 0x800F, 0x1F00, 0));   // texel (10, 1): its rows begin at (1 - 1.5) / 16, which is row 15
+}
+
 TEST_CASE("region: a box across the edge of a repeated texture reads both sides") {
     std::vector<uint8_t> data(64 * 64 * 4, 255);
     data[3] = 0;   // texel (0, 0)
