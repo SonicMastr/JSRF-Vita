@@ -21,7 +21,7 @@ mkdir -p "$out"
 warnings=(-Wall -Wextra -Werror)
 includes=(-I"$audio" -I"$here" -I"$repo/external/doctest/doctest")
 engine=("$audio/gp_decode.cpp" "$audio/gp_alu.cpp" "$audio/gp_ops.cpp" "$audio/gp_engine.cpp" "$audio/gp_dma.cpp"
-    "$audio/gp_kernels.cpp")
+    "$audio/gp_kernels.cpp" "$audio/gp_kernels_mix.cpp" "$audio/gp_kernels_delay.cpp" "$audio/gp_kernels_filters.cpp")
 tests=("$here/test_main.cpp" "$here/test_snippets.cpp")
 
 reference=()
@@ -31,7 +31,7 @@ if [ -f "$JET2/host/dsp56300.cpp" ]; then
     includes+=(-isystem "$JET2/host" -isystem "$out")
     reference=("$out/dsp56300.o")
     g++ -std=c++17 -O2 -w -I"$JET2/host" -c "$JET2/host/dsp56300.cpp" -o "$out/dsp56300.o"
-    tests+=("$here/test_step.cpp" "$here/test_image.cpp")
+    tests+=("$here/test_step.cpp" "$here/test_image.cpp" "$here/test_kernels.cpp")
 else
     echo "SKIP differential tests: no Jet2 clone at $JET2 (set JET2 to run them)"
 fi

@@ -23,6 +23,13 @@ using namespace audio_test;
 
 namespace {
 
+void Report(const Dsp56300 &, int) {}
+void Report(jet2audio::GpEngine & engine, int frames) {
+	printf("%30s%llu instructions/frame in native loops, %llu DMA words/frame\n", "",
+		(unsigned long long)(engine.kernelSkipped / frames), (unsigned long long)(engine.dmaWords / frames));
+	engine.kernelSkipped = engine.dmaWords = 0;
+}
+
 // Runs `frames` frames on a processor: inputs are prepared before the clock starts.
 template <class Processor>
 void Time(const char * name, Processor & gp, uint32_t * x, const std::vector<uint32_t> & inputs, int frames) {
@@ -41,6 +48,7 @@ void Time(const char * name, Processor & gp, uint32_t * x, const std::vector<uin
 	double instructions = (double)(gp.executed - before) / frames;
 	printf("%-28s %8.0f ns/frame  %6.0f instructions/frame  %5.1f%% of a core at 1500 frames/s\n", name, ns, instructions,
 		ns * 1500 / 1e7);
+	Report(gp, frames);
 }
 
 }  // namespace
