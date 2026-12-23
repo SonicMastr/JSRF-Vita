@@ -235,6 +235,16 @@ PLACEMENT = [
     ('device.cpp', 'memcpy(c[58], scale, 16);\n\t\t\tmemcpy(c[59], offset, 16);',
      'viewportRows.write(s_constants + 58, scale, offset);', 1, 'the two rows, saved first'),
     ('device.cpp', 'v, c, pos);', 'v, s_constants, pos);', 1, "the program reads the game's table"),
+    # The run itself: the program cut down to its position and decoded once (position_program.h), built where the
+    # game's words are stored, instead of RunVertexProgram decoding and running the whole program for every vertex.
+    after('device.cpp', 'struct VertexShaderObject {\n\tVertexLayout layout;\n\tstd::vector<DWORD> program;\n',
+          '\tjet2::device::PositionProgram position;   // [jet2/port] of program: what PlaceOf runs for a vertex\n',
+          "a shader's position program"),
+    after('device.cpp', 'shader->constantCount = ProgramConstantCount(shader->program.data(), length);',
+          '\n\t\tshader->position.build((const uint32_t *)shader->program.data(), length);',
+          'built once, with the shader'),
+    ('device.cpp', 'RunVertexProgram(object->program.data(), (UINT)object->program.size() / 4, v, s_constants, pos);',
+     'object->position.run(v, s_constants, pos);', 1, 'the position program, not the whole one'),
     ('device.cpp', 'static Place PlaceOf(uint16_t attributes, UINT count) {\n',
      STATE_MAY_STRETCH + 'static Place PlaceOf(uint16_t attributes, UINT count, bool firstVertexOnly = false) {\n', 1,
      'one rule for what the state allows, and one vertex can be asked about'),

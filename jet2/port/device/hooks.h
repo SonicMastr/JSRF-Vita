@@ -31,6 +31,7 @@
 #include "handle_memo.h"
 #include "phases.h"
 #include "placement.h"
+#include "position_program.h"
 #include "recent.h"
 #include "temporary_rows.h"
 #include "tracker.h"

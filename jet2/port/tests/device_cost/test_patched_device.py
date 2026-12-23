@@ -40,6 +40,18 @@ class PatchedDevice(unittest.TestCase):
         self.assertLess(place_of.index('\n\tjet2::device::TemporaryRows viewportRows;'),
                         place_of.index('if (programmed) {'))
 
+    def test_placement_runs_the_position_program_built_with_the_shader(self):
+        device = patched('device.cpp')
+        place_of = function(device, 'static Place PlaceOf(')
+        self.assertIn('object->position.run(v, s_constants, pos);', place_of)
+        self.assertNotIn('RunVertexProgram(', place_of)
+        # built once, right after the game's words are stored, from those words
+        create = function(device, 'D3DDevice_CreateVertexShader(const DWORD * declaration')
+        self.assertIn('shader->position.build((const uint32_t *)shader->program.data(), length);', create)
+        self.assertLess(create.index('shader->program.assign(function + 1, function + 1 + 4 * length);'),
+                        create.index('shader->position.build('))
+        self.assertIn('\tstd::vector<DWORD> program;\n\tjet2::device::PositionProgram position;', device)
+
     def test_a_title_draw_that_cannot_stretch_is_placed_by_its_first_vertex(self):
         device = patched('device.cpp')
         place_of = function(device, 'static Place PlaceOf(')
