@@ -32,10 +32,10 @@ includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/b
     -isystem "$patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
-    frame_slots bank programs resources stats alpha draw_census region gpu_gxm; do
+    frame_slots bank programs resources stats alpha draw_census region copy_bench gpu_gxm; do
     sources+=("$gxm/$name.cpp")
 done
-tests=("$here/doctest_main.cpp" "$here/test_device.cpp")
+tests=("$here/doctest_main.cpp" "$here/test_device.cpp" "$here/test_copy_bench.cpp")
 
 echo "== optimised"
 g++ -std=c++17 -O2 "${warnings[@]}" -pthread "${includes[@]}" "-DJET2_TEST_FOLDER=\"$out\"" "${tests[@]}" \

@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include "copy_bench.h"
+
 namespace jet2::gxm {
 
 namespace {
@@ -202,6 +204,11 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
         log("gxm: " + error);
         return false;
     }
+    // JET2_COPY_BENCH=1: what a copy into the slots costs beside one into cached memory (copy_bench.h). Here, while
+    // nothing is in the slots yet.
+    const char* bench = std::getenv("JET2_COPY_BENCH");
+    if (bench != nullptr && bench[0] == '1')
+        log(CopyBench::line(CopyBench::run(i.slot_block.base, slot_block_bytes)));
     // Where each pool's first block is, in the boot log.
     for (const jet2gxm::ArenaSpec& spec :
          {jet2gxm::texture_arena_spec(), jet2gxm::geometry_arena_spec(), jet2gxm::target_arena_spec()})
