@@ -7,7 +7,8 @@ REPO = Path(__file__).resolve().parents[3]
 PORT = REPO / 'jet2' / 'port'
 VITA = REPO / 'jet2' / 'vita'   # the earlier Vita build's pieces this one reuses (patch_xdk.py, engine/, ...)
 # Modules of further host file changes, applied in this order after edits.HOST_EDITS (edits.patch_list_edits).
-PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py']
+PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py',
+               PORT / 'audio' / 'sound_patches.py']
 
 
 def environment_path(name, default=None):

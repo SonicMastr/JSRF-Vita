@@ -14,6 +14,8 @@
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
+//   --sound-timing 1     the mixer's time a frame, to the log every 5 s (audio/sound_timing.h)
+//   --sound-effects engine|direct|auto  the effects processor (audio/effects_path.h); auto is the default
 #include <jet2_platform.h>
 
 #include <psp2/io/stat.h>
@@ -125,6 +127,8 @@ Options ReadOptions(int argc, char ** argv) {
 		else if (name == "--console") options.console = value != "0";
 		else if (name == "--razor-gpu") options.razorGpu = value;
 		else if (name == "--razor-frame") options.razorFrame = value;
+		else if (name == "--sound-timing") setenv("JET2_SOUND_TIMING", value.c_str(), 1);  // audio/sound_glue.cpp
+		else if (name == "--sound-effects") setenv("JET2_SOUND_EFFECTS", value.c_str(), 1);
 		else printf("options: %s is not one of this port's\n", name.c_str());
 	}
 	return options;

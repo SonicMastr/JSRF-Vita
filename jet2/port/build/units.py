@@ -18,6 +18,7 @@ LEFT_OUT = {
     'skins.cpp': 'character skins from mods/ and from other online players; stubs/skins.cpp has none',
     'music.cpp': 'the custom soundtrack, encoded by the PC launcher; stubs/music.cpp has no songs',
     'cover.cpp': 'line coverage for tests by breakpoints (Windows only)',
+    'dsp56300.cpp': "the effects processor's interpreter: jet2/port/audio's engine replaces it (audio/sound_patches.py)",
     'watch.cpp': "texture memory watched by Windows' MEM_WRITE_WATCH (9 MB of tables); stubs/watch.cpp watches nothing",
     'profile.cpp': "Windows' profiler (Jet2's WINDOWS_ONLY)",
     'posix/kernel.cpp': 'the Win32 layer over POSIX signals (SuspendThread), st_mtim and thread CPU clocks, none of '
@@ -47,8 +48,9 @@ def platform_units():
 
 
 def port_units():
-    """This port's own host-side files: the offline stubs, the renderer, the entry point and the device layer's change tracking."""
-    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device') for p in (config.PORT / folder).glob('*.cpp'))
+    """This port's own host-side files: the offline stubs, the renderer, the entry point, the device layer's change tracking and
+    the sound engine."""
+    return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio') for p in (config.PORT / folder).glob('*.cpp'))
 
 
 def host_root(paths, path):
