@@ -320,6 +320,9 @@ HOST_EDITS = [
      '\telse ScaledCopy(front->texture, front->hostWidth, front->hostHeight, back->texture, back->hostWidth, '
      'back->hostHeight);\n'
      '#endif\n', 1, 'the front buffer gets no copy: nothing reads its pixels'),
+    # --- the frame statistics ---
+    ('device.cpp', 'indices; %zu MB kept",', 'indices; %u MB kept",', 1, "the Vita's printf knows no %zu"),
+    ('device.cpp', 'GeometryKept() >> 20);', '(unsigned)(GeometryKept() >> 20));', 1, 'the argument of that %u'),
 ]
 
 BUILD_HOST_EDITS = list(HOST_EDITS)   # this file's own, for a list's check of its anchors against the others
