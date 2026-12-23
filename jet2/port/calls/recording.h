@@ -82,8 +82,8 @@ __attribute__((always_inline)) inline bool write(RecordType type, const void* re
 // everything before it.
 bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
 
-// write_record() for a record whose type and size are known where it is made: done in place, and the only call on the
-// way of a record is the memcpy of its tail.
+// write_record() for a record whose type and size are known where it is made: done in place. The calls left on its way
+// are the memcpy of a tail and, for every few records, the ring's wake().
 template <class Record>
 __attribute__((always_inline)) inline bool recorded(const Record& record, const void* tail = nullptr,
                                                     uint64_t tail_bytes = 0) {

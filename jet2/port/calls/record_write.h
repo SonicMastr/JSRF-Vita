@@ -2,7 +2,8 @@
 // for both ways in: recorded() and write_record() (recording.h) and DeviceThread (device_thread.h).
 //
 // always_inline: where a record's type and size are constants, as in recorded(), this is a copy of a known size and a
-// few loads and stores, without a call (CPU capture m30i-cpu2: the calls on this way were most of a record's cost).
+// few loads and stores, and the ring's wake() is the one call, due every few records (CPU capture m30i-cpu2: the calls
+// on this way were most of a record's cost).
 #pragma once
 
 #include <stdint.h>
