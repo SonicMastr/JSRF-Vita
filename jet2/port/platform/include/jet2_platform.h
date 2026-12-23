@@ -41,6 +41,10 @@ void log_close();
 // memory fault cannot be caught on the Vita: it leaves a core dump.)
 void install_fatal_handlers();
 
+// On the Vita the C library's memcpy, memmove and memset are the program's own for small sizes
+// (src/vita/libc_copy_vita.cpp). Checks them against a byte loop and logs the result; call once, after log_open.
+void log_copy_self_check();
+
 // Watches for heartbeat() (once a frame, at presentation): after limit_ms without one, logs the threads and calls the
 // action, which by default traps so that the system writes a core dump.
 void start_stall_watch(unsigned limit_ms);

@@ -274,6 +274,7 @@ int main(int argc, char ** argv) {
 	Run(__start_jet2_host_ctors, __stop_jet2_host_ctors);
 	HostLog("jet2 port: base %s, renderer %s", options.folders.base.c_str(), options.renderer.c_str());
 	jet2_log_import_targets();   // with JET2_IMPORT_TARGETS=1, for reading a profile (profile/import_targets.h)
+	jet2::log_copy_self_check();   // the program's own small memcpy and memset: no PC test runs the Vita's code
 	if (options.renderer != "null" && options.renderer != "gxm")
 		HostLog("there is no renderer %s: the null one is used", options.renderer.c_str());
 	jet2::calls::start(device, &jet2::calls::vita_platform());
