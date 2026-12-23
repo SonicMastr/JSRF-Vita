@@ -93,6 +93,23 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(writes, ['GxmSet(s_constants[first], from, bytes);',
                                   'viewportRows.write(s_constants + 58, scale, offset);'])
 
+    def test_a_kept_draw_reads_one_sampled_place_of_each_buffer_at_a_use(self):
+        device = patched('device.cpp')
+        kept = function(device, 'static bool DrawKept(')
+        self.assertIn('const bool sampleSame = e.samples.same_at_next_place(vertices, vertexBytes, indices, '
+                      'indexBytes);', kept)
+        self.assertIn('|| !sampleSame || jet2::device::tracker.geometry_due(', kept)
+        # hashed and found as it was kept: all the places are read again
+        self.assertIn('e.vertexWritten = vertexWritten;\n\t\te.samples.take(vertices, vertexBytes, indices, '
+                      'indexBytes);', kept)
+        self.assertNotIn('Sample(', kept)
+        # and when the draw is kept
+        watch = function(device, 'static void Watch(')
+        self.assertIn('e.samples.take(vertices, vertexBytes, indices, indexBytes);', watch)
+        self.assertNotIn('e.sample =', device)
+        entry = device[device.index('struct GeometryEntry {'):]
+        self.assertIn('jet2::device::GeometrySample samples;', entry[:entry.index('\n};\n')])
+
     def test_a_draw_steps_over_the_debug_paths_nothing_switched_on(self):
         device = patched('device.cpp')
         # the test that says no is inline; the rest of Dumping stays a call

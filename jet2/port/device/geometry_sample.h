@@ -1,0 +1,59 @@
+// The words of a kept draw's vertices and indices that are read at every use, so that a buffer rewritten whole with
+// no call's notice is seen at once, long before its turn to be hashed (verify.h).
+//
+// Four places in each buffer: the first and last words and those a third and two thirds in. A use reads one place
+// of each buffer, the next use the next place: nothing else on the device thread touches a kept draw's buffers, so
+// each word read is a cache miss, and reading all eight at every use cost 0.57 ms a frame for 400 kept draws (CPU
+// capture m30j-cpu, DrawKept by line: jet2.out/opt/device-results-2026-12-22.md). A write that changes every sampled
+// word is still seen at the next use; one that changes a single sampled word, within four uses.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+namespace jet2::device {
+
+class GeometrySample {
+public:
+    static constexpr unsigned kPlaces = 4;
+
+    // The offset of word `which` in a buffer of `bytes`: 0, a third in, two thirds in (both a multiple of four) and
+    // the last four bytes. A buffer under four bytes is read whole, from its start, at every place.
+    static size_t place(size_t bytes, unsigned which) {
+        if (bytes < 4) return 0;
+        const size_t last = bytes - 4;
+        if (which == 0) return 0;
+        if (which >= kPlaces - 1) return last;
+        const size_t at = (bytes * which / 3) & ~size_t(3);
+        return at < last ? at : last;
+    }
+
+    // Reads every place of both buffers: the buffers as they are now are what the draw was kept from.
+    // indices is null for a draw without.
+    void take(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes) {
+        for (unsigned which = 0; which < kPlaces; which++) {
+            vertex_[which] = word(vertices, vertex_bytes, which);
+            index_[which] = indices ? word(indices, index_bytes, which) : 0;
+        }
+    }
+
+    // Reads the next place of each buffer. False when a word there is not what take() read.
+    bool same_at_next_place(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes) {
+        const unsigned which = next_++ % kPlaces;
+        if (word(vertices, vertex_bytes, which) != vertex_[which]) return false;
+        return !indices || word(indices, index_bytes, which) == index_[which];
+    }
+
+private:
+    static uint32_t word(const void * data, size_t bytes, unsigned which) {
+        uint32_t value = 0;
+        memcpy(&value, static_cast<const uint8_t *>(data) + place(bytes, which), bytes < 4 ? bytes : 4);
+        return value;
+    }
+
+    uint32_t vertex_[kPlaces] = {}, index_[kPlaces] = {};
+    uint8_t next_ = 0;   // the place the next use reads (modulo kPlaces)
+};
+
+}  // namespace jet2::device
