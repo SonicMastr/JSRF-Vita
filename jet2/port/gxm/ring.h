@@ -55,6 +55,7 @@ public:
     void wake();       // wakes the consumer now if it sleeps
     void end_frame();  // after the frame's last record: wake, then wait until the consumer finished the frame before
     void drain();      // waits until the consumer has popped every record
+    bool drained() const;   // true when it has, so drain() would not wait (spec M30-D7)
     void wake_consumer() { consumer_wake_.post(); }   // any thread: after setting the flag sleep() looks at
     const RingStats& stats() const { return stats_; }
 

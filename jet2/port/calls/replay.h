@@ -1,10 +1,15 @@
-// The device layer's side (spec M30-D3, D6): what has been played of the draw's action, and the caller of the draw
-// being made.
+// The device layer's side (spec M30-D3, D6): playing a record, what has been played of the draw's action, and the
+// caller of the draw being made.
 #pragma once
 
 #include <stdint.h>
 
+#include "records.h"
+
 namespace jet2::calls {
+
+// Makes the call one record of the ring holds (the device thread).
+void play(const RecordHeader& record);
 
 // The draw's action as the device layer is to see it (jet2dev_HostCurrentDrawAction).
 void play_context(int32_t action, void* vtable, void* object);

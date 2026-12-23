@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <memory>
+
+#include "../gxm/wake.h"
+
 namespace jet2::calls {
 
 struct StackBounds {
@@ -14,7 +18,14 @@ struct StackBounds {
 
 struct Platform {
     virtual ~Platform() = default;
-    virtual StackBounds current_stack() = 0;   // of the calling thread
+    virtual std::unique_ptr<gxm::WakeSignal> make_wake_signal(const char* name) = 0;   // null when it cannot
+    virtual bool start_thread(void (*entry)(void*), void* argument) = 0;               // the device thread
+    virtual void join_thread() = 0;
+    virtual StackBounds current_stack() = 0;            // of the calling thread
+    virtual bool fourth_core() = 0;                     // thread mode needs it (spec M30-D9)
+    virtual uint32_t float_control() = 0;               // the calling thread's FPSCR; 0 on a PC
+    virtual void set_float_control(uint32_t value) = 0;
+    virtual uint64_t now_us() = 0;
     virtual void log(const char* line) = 0;
 };
 

@@ -22,10 +22,14 @@ struct Call {
     DeviceWords words;   // the device's state words at the call
     void* caller;        // jet2_calls_draw_caller(nullptr) at the call
     int sequence;        // among all calls, the game's side included
+    bool on_game_thread;   // on the thread that called reset()
 };
 
-// Empty logs, both sides' state arrays zeroed, no draw action.
+// Empty logs, both sides' state arrays zeroed, no draw action. The calling thread is the game thread.
 void reset();
+
+// While held, D3DDevice_DrawVertices does not return: a device thread that is busy.
+void hold_draws(bool held);
 
 // The jet2dev_ calls (on the device thread in thread mode) and the game's side (on the game thread).
 const std::vector<Call>& device_calls();

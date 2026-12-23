@@ -1,6 +1,9 @@
 #include "replay.h"
 
+#include <assert.h>
+
 #include "device_layer.h"
+#include "state_words.h"
 
 namespace jet2::calls {
 namespace {
@@ -11,7 +14,141 @@ void* s_vtable = nullptr;
 void* s_object = nullptr;
 void* s_caller = nullptr;
 
+// A record read as its type, and the bytes that follow it in the ring.
+template <class Record>
+const Record& as(const RecordHeader& header) {
+    return reinterpret_cast<const Record&>(header);
+}
+template <class Record>
+const void* tail_of(const Record& record) {
+    return reinterpret_cast<const uint8_t*>(&record) + sizeof record;
+}
+// The same, or null when the record carries none (the game passed a null pointer).
+template <class Record>
+const void* tail_or_null(const Record& record, uint32_t bytes) {
+    return bytes != 0 ? tail_of(record) : nullptr;
+}
+
 }  // namespace
+
+void play(const RecordHeader& header) {
+    switch (static_cast<RecordType>(header.type)) {
+    case RecordType::kStateWords: {
+        const StateWords& r = as<StateWords>(header);
+        apply_state_words(r.first, static_cast<const uint32_t*>(tail_of(r)), r.count, jet2dev_RenderState,
+                          &jet2dev_TextureState[0][0]);
+        break;
+    }
+    case RecordType::kContext: {
+        const Context& r = as<Context>(header);
+        play_context(r.action, r.vtable, r.object);
+        break;
+    }
+    case RecordType::kDrawVertices: {
+        const DrawVertices& r = as<DrawVertices>(header);
+        const PlayedDraw draw(r.caller);
+        jet2dev_D3DDevice_DrawVertices(r.type, r.first, r.count);
+        break;
+    }
+    case RecordType::kDrawIndexedVertices: {
+        const DrawIndexedVertices& r = as<DrawIndexedVertices>(header);
+        const PlayedDraw draw(r.caller);
+        jet2dev_D3DDevice_DrawIndexedVertices(r.type, r.count, r.indices);
+        break;
+    }
+    case RecordType::kDrawVerticesUP: {
+        const DrawVerticesUP& r = as<DrawVerticesUP>(header);
+        const PlayedDraw draw(r.caller);
+        jet2dev_D3DDevice_DrawVerticesUP(r.type, r.count, tail_of(r), r.stride);
+        break;
+    }
+    case RecordType::kBegin:
+        jet2dev_D3DDevice_Begin(as<Begin>(header).type);
+        break;
+    case RecordType::kVertexData2f: {
+        const VertexData2f& r = as<VertexData2f>(header);
+        jet2dev_D3DDevice_SetVertexData2f(r.index, r.a, r.b);
+        break;
+    }
+    case RecordType::kVertexData4f: {
+        const VertexData4f& r = as<VertexData4f>(header);
+        jet2dev_D3DDevice_SetVertexData4f(r.index, r.a, r.b, r.c, r.d);
+        break;
+    }
+    case RecordType::kEnd: {
+        const PlayedDraw draw(as<End>(header).caller);
+        jet2dev_D3DDevice_End();
+        break;
+    }
+    case RecordType::kSetTransform: {
+        const SetTransform& r = as<SetTransform>(header);
+        jet2dev_D3DDevice_SetTransform(r.state, tail_of(r));
+        break;
+    }
+    case RecordType::kSetTexture: {
+        const SetTexture& r = as<SetTexture>(header);
+        jet2dev_D3DDevice_SetTexture(r.stage, r.texture);
+        break;
+    }
+    case RecordType::kSetStreamSource: {
+        const SetStreamSource& r = as<SetStreamSource>(header);
+        jet2dev_D3DDevice_SetStreamSource(r.stream, r.buffer, r.stride);
+        break;
+    }
+    case RecordType::kSetIndices: {
+        const SetIndices& r = as<SetIndices>(header);
+        jet2dev_D3DDevice_SetIndices(r.indices, r.base);
+        break;
+    }
+    case RecordType::kSetVertexShader:
+        jet2dev_D3DDevice_SetVertexShader(as<SetVertexShader>(header).handle);
+        break;
+    case RecordType::kSetVertexShaderConstant: {
+        const SetVertexShaderConstant& r = as<SetVertexShaderConstant>(header);
+        jet2dev_D3DDevice_SetVertexShaderConstant(r.index, tail_of(r), r.count);
+        break;
+    }
+    case RecordType::kSetShaderConstantMode:
+        jet2dev_D3DDevice_SetShaderConstantMode(as<SetShaderConstantMode>(header).mode);
+        break;
+    case RecordType::kSetLight: {
+        const SetLight& r = as<SetLight>(header);
+        jet2dev_D3DDevice_SetLight(r.index, tail_or_null(r, r.bytes));
+        break;
+    }
+    case RecordType::kLightEnable: {
+        const LightEnable& r = as<LightEnable>(header);
+        jet2dev_D3DDevice_LightEnable(r.index, static_cast<int32_t>(r.enable));
+        break;
+    }
+    case RecordType::kSetMaterial: {
+        const SetMaterial& r = as<SetMaterial>(header);
+        jet2dev_D3DDevice_SetMaterial(tail_or_null(r, r.bytes));
+        break;
+    }
+    case RecordType::kSetViewport: {
+        const SetViewport& r = as<SetViewport>(header);
+        jet2dev_D3DDevice_SetViewport(tail_or_null(r, r.bytes));
+        break;
+    }
+    case RecordType::kClear: {
+        const Clear& r = as<Clear>(header);
+        jet2dev_D3DDevice_Clear(r.count, tail_or_null(r, r.rect_bytes), r.flags, r.colour, r.z, r.stencil);
+        break;
+    }
+    case RecordType::kBackdrop:
+        jet2dev_HostBackdrop(as<Backdrop>(header).on);
+        break;
+    case RecordType::kEndScene:
+        jet2dev_HostEndScene();
+        break;
+    case RecordType::kPixelShader:
+        jet2dev_set_pixel_shader(as<PixelShader>(header).definition);
+        break;
+    default:
+        assert(!"a record of an unknown type");
+    }
+}
 
 void play_context(int32_t action, void* vtable, void* object) {
     s_action = action;

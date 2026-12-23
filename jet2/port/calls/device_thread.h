@@ -1,0 +1,48 @@
+// The device thread of thread mode and the ring it plays (spec M30-D3, D7). The game thread writes records and waits
+// for them; the device thread plays them in order (replay.cpp) and touches nothing but the ring while it has none.
+#pragma once
+
+#include <stdint.h>
+
+#include <atomic>
+#include <memory>
+
+#include "../gxm/ring.h"
+#include "platform.h"
+#include "records.h"
+
+namespace jet2::calls {
+
+class DeviceThread {
+public:
+    // Makes a ring of ring_bytes (a power of two, at least 64) and starts the thread, which takes the calling
+    // thread's float control word. False when the system gives no memory, signal or thread.
+    bool start(Platform& platform, uint32_t ring_bytes);
+    // Lets the thread play what is left, ends it and frees the ring. Nothing when it is not running.
+    void stop();
+
+    // Game thread. Writes a record: its fixed part, then the tail. False, and nothing written, when the record would
+    // be larger than the ring takes.
+    bool write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
+    // Game thread. Returns once every record written has been played; after that the device thread sleeps or looks
+    // at the empty ring until the next one. True when it had to wait.
+    bool wait_until_played();
+    // Game thread, while running.
+    const gxm::RingStats& ring_stats() const { return ring_->stats(); }
+
+private:
+    static void entry(void* self);
+    void run();
+
+    struct FreeMemory {
+        void operator()(void* memory) const;
+    };
+    Platform* platform_ = nullptr;
+    std::unique_ptr<void, FreeMemory> memory_;
+    std::unique_ptr<gxm::WakeSignal> consumer_wake_, producer_wake_;
+    std::unique_ptr<gxm::Ring> ring_;   // null when not running
+    std::atomic<bool> stop_{false};
+    uint32_t float_control_ = 0;
+};
+
+}  // namespace jet2::calls

@@ -11,46 +11,22 @@
 #include "device_layer.h"
 #include "device_side.h"
 #include "doctest.h"
-#include "engine.h"
 #include "entry_points.h"
-#include "fake_device_layer.h"
 #include "game_side.h"
-#include "test_platform.h"
+#include "test_engine.h"
 #include "waiting_names.h"
 
 using fake::bytes_text;
 using fake::hex_text;
+using test::Engine;
+using test::Matrix;
+using test::numbered_matrix;
+using test::pointer;
+using test::Resource;
 
 namespace {
 
-// The engine started for one test, over the fake device layer and game.
-struct Engine {
-    Engine() {
-        fake::reset();
-        jet2::calls::start(jet2::calls::Options{}, &platform);
-    }
-    ~Engine() { jet2::calls::stop(); }
-    test::Platform platform;
-};
-
-// An XResource: three 32-bit words, of which Data is the second (Jet2 host/xd3d.h).
-struct Resource {
-    uint32_t common, data, lock;
-};
-
-struct Matrix {
-    float m[16];
-};
-
-Matrix numbered_matrix(float first) {
-    Matrix matrix;
-    for (int i = 0; i < 16; i++) matrix.m[i] = first + static_cast<float>(i);
-    return matrix;
-}
-
 std::string scalar(uint64_t value) { return " " + hex_text(reinterpret_cast<const void*>(uintptr_t(value))); }
-
-void* pointer(uintptr_t value) { return reinterpret_cast<void*>(value); }
 
 // The log after one call: the device layer had exactly that call.
 void check_one_call(const std::string& expected) {

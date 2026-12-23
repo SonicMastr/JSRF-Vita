@@ -11,6 +11,7 @@
 
 #include "device_layer.h"
 #include "device_side.h"
+#include "device_thread.h"
 #include "game_side.h"
 #include "platform.h"
 #include "recording.h"
@@ -39,6 +40,7 @@ Platform* s_platform = nullptr;
 Mode s_mode = Mode::Inline;
 StateShadow s_shadow;
 DrawAction s_sent_action;
+DeviceThread s_device;
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 Counters s_counters;
 
@@ -66,6 +68,38 @@ void send_draw_action() {
     play_context(now.action, now.vtable, now.object);
 }
 
+// The ring's size for `bytes` asked: the next power of two, as the ring wants (at least 64).
+uint32_t ring_size(uint32_t bytes) {
+    uint32_t size = 64;
+    while (size < bytes && size < (1u << 30)) size *= 2;
+    return size;
+}
+
+// Sets s_mode, and starts the device thread for thread mode: that needs the fourth core (spec M30-D9), and without it,
+// or without a thread, the engine runs as inline.
+void set_mode(const Options& options, Platform& platform) {
+    s_mode = options.mode;   // before the thread starts: it may read it
+    if (s_mode != Mode::Thread) return;
+    const uint32_t ring_bytes = ring_size(options.ring_bytes);
+    if (!platform.fourth_core()) {
+        s_mode = Mode::Inline;
+        platform.log("calls: mode inline (thread asked: no fourth core)");
+    } else if (!s_device.start(platform, ring_bytes)) {
+        s_mode = Mode::Inline;
+        platform.log("calls: mode inline (thread asked: no device thread)");
+    } else {
+        char line[64];
+        snprintf(line, sizeof line, "calls: mode thread, ring %u KB", static_cast<unsigned>(ring_bytes / 1024));
+        platform.log(line);
+    }
+}
+
+// Returns once the device thread has played every record. After it, until the next record, the game thread may call
+// the device layer itself (spec M30-D7).
+void wait_for_device() {
+    if (s_mode == Mode::Thread) s_device.wait_until_played();
+}
+
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
 // and the game thread's transforms become identity, as InitState makes the device layer's.
 void take_initial_state() {
@@ -82,8 +116,6 @@ void take_initial_state() {
 
 void start(const Options& options, Platform* platform) {
     s_platform = platform;
-    s_mode = Mode::Inline;
-    static_cast<void>(options);   // the other modes come next
     // the shadow is what the device's arrays hold now, and nothing has been sent
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
     s_sent_action = DrawAction{};
@@ -93,9 +125,11 @@ void start(const Options& options, Platform* platform) {
     s_off_thread_logged.clear();
     game_stack = platform->current_stack();
     if (const char* name = s_called_before_start.exchange(nullptr)) log_off_game_thread(name);
+    set_mode(options, *platform);
 }
 
 void stop() {
+    s_device.stop();
     game_stack = {0, 0};
     s_platform = nullptr;
     s_mode = Mode::Inline;
@@ -125,8 +159,13 @@ void sync_point() {
     send_draw_action();
 }
 
-bool write_record(RecordType, const void*, uint32_t, const void*, uint64_t) {
-    return false;   // inline mode: the caller makes the call
+bool write_record(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes) {
+    if (s_mode != Mode::Thread) return false;   // the caller makes the call
+    if (s_device.write(type, record, record_bytes, tail, tail_bytes)) return true;
+    // Too large for the ring (a large UP draw): the caller makes the call itself, once everything before it has been
+    // played. A draw's sync point has already been made.
+    s_device.wait_until_played();
+    return false;
 }
 
 void keep_transform(uint32_t state, const void* matrix) {
@@ -162,11 +201,16 @@ void* jet2_calls_draw_caller(void* fallback) {
 
 void jet2_calls_read(const void*, size_t) {}
 
-void jet2_calls_before_announcement(void) {}
+void jet2_calls_before_announcement(void) {
+    // Any thread announces changes to memory; only the game thread's can be ahead of what has been played (spec
+    // M30-D8).
+    if (is_game_thread()) wait_for_device();
+}
 
 void jet2_calls_enter_waiting(uint32_t index) {
     if (!on_game_thread(kJet2WaitingNames[index])) return;
     sync_point();
+    wait_for_device();
 }
 
 }  // extern "C"

@@ -1,6 +1,8 @@
-// The engine's platform for the tests: the PC's (calls/platform_std.h), with the log kept instead of printed.
+// The engine's platform for the tests: the PC's (calls/platform_std.h), with the log kept instead of printed, and a
+// fourth core and a float control word that a test sets.
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -11,6 +13,17 @@ namespace test {
 
 class Platform : public jet2::calls::StdPlatform {
 public:
+    bool has_fourth_core = true;
+    uint32_t game_float_control = 0;                 // what float_control() answers
+    std::atomic<uint32_t> device_float_control{0};   // what set_float_control() was last given
+    std::atomic<int> float_control_sets{0};
+
+    bool fourth_core() override { return has_fourth_core; }
+    uint32_t float_control() override { return game_float_control; }
+    void set_float_control(uint32_t value) override {
+        device_float_control = value;
+        float_control_sets++;
+    }
     void log(const char* line) override {
         std::lock_guard<std::mutex> lock(mutex_);
         lines_.emplace_back(line);

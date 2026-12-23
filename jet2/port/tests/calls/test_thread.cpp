@@ -1,0 +1,280 @@
+// thread mode (spec M30-D3, D7): the entry points record, a device thread plays. It reaches the device layer with the
+// same calls in the same order with the same bytes as inline mode, and the game thread can wait for it.
+//
+// CALLS_STRESS_CALLS sets how many calls the long script makes (20000 without it).
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <atomic>
+#include <chrono>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "device_layer.h"
+#include "device_side.h"
+#include "doctest.h"
+#include "entry_points.h"
+#include "game_side.h"
+#include "test_engine.h"
+#include "waiting_names.h"
+
+using jet2::calls::Mode;
+using test::Engine;
+using test::eventually;
+using test::Matrix;
+using test::pointer;
+using test::Resource;
+
+namespace {
+
+// The game's memory the script reads and writes. One object, so that both runs hand the device layer the same pointers.
+struct ScriptMemory {
+    uint8_t vertices[4096];
+    float constants[96 * 4];
+    Matrix matrix;
+    uint16_t indices[256];
+    Resource buffers[4];
+    uint32_t light[26], material[17], viewport[6];
+    int32_t rects[3][4];
+    int vtables[3], objects[3];
+};
+ScriptMemory s_memory;
+
+void fill(std::mt19937& random, void* to, size_t bytes) {
+    uint8_t* at = static_cast<uint8_t*>(to);
+    for (size_t i = 0; i < bytes; i++) at[i] = static_cast<uint8_t>(random());
+}
+
+// One recorded call of a seeded choice. What the caller keeps owning (vertices, constants, matrices...) is overwritten
+// right after the call, as the game may.
+void script_call(std::mt19937& random) {
+    ScriptMemory& memory = s_memory;
+    const uint32_t a = random() % 16, b = random() % 16;
+    switch (random() % 21) {
+    case 0: D3DDevice_DrawVertices(a, b, random() % 100); break;
+    case 1: {
+        const uint32_t count = random() % 20, stride = 4 * (1 + random() % 8);
+        fill(random, memory.vertices, count * stride);
+        D3DDevice_DrawVerticesUP(a, count, memory.vertices, stride);
+        fill(random, memory.vertices, count * stride);
+        break;
+    }
+    case 2: {
+        // the game changes index memory only after announcing it (spec M30-D8)
+        jet2_calls_before_announcement();
+        memory.indices[random() % 256] = static_cast<uint16_t>(random());
+        D3DDevice_DrawIndexedVertices(a, 1 + random() % 256, memory.indices);
+        break;
+    }
+    case 3: D3DDevice_Begin(a); break;
+    case 4: D3DDevice_SetVertexData2f(static_cast<int32_t>(a) - 8, float(b), float(a)); break;
+    case 5: D3DDevice_SetVertexData4f(static_cast<int32_t>(a) - 8, float(b), float(a), float(b + 1), 0.5f); break;
+    case 6: D3DDevice_End(); break;
+    case 7:
+        fill(random, &memory.matrix, sizeof memory.matrix);
+        D3DDevice_SetTransform(random() % 12, &memory.matrix);
+        fill(random, &memory.matrix, sizeof memory.matrix);
+        break;
+    case 8: D3DDevice_SetTexture(random() % 4, pointer(0x1000 + a * 64)); break;
+    case 9: D3DDevice_SetStreamSource(random() % 4, pointer(0x2000 + a * 64), 4 * b); break;
+    case 10: D3DDevice_SetIndices(random() % 5 ? &memory.buffers[a % 4] : nullptr, b); break;
+    case 11: D3DDevice_SetVertexShader(random()); break;
+    case 12: {
+        const int32_t first = static_cast<int32_t>(random() % 220) - 110;
+        fill(random, memory.constants, sizeof memory.constants);
+        D3DDevice_SetVertexShaderConstant(first, memory.constants, random() % 97);
+        fill(random, memory.constants, sizeof memory.constants);
+        break;
+    }
+    case 13: D3DDevice_SetShaderConstantMode(a); break;
+    case 14:
+        fill(random, memory.light, sizeof memory.light);
+        D3DDevice_SetLight(a, random() % 8 ? memory.light : nullptr);
+        fill(random, memory.light, sizeof memory.light);
+        break;
+    case 15: D3DDevice_LightEnable(a, static_cast<int32_t>(b & 1)); break;
+    case 16:
+        fill(random, memory.material, sizeof memory.material);
+        D3DDevice_SetMaterial(memory.material);
+        fill(random, memory.material, sizeof memory.material);
+        break;
+    case 17:
+        fill(random, memory.viewport, sizeof memory.viewport);
+        D3DDevice_SetViewport(memory.viewport);
+        fill(random, memory.viewport, sizeof memory.viewport);
+        break;
+    case 18: {
+        const uint32_t count = random() % 4;
+        fill(random, memory.rects, sizeof memory.rects);
+        D3DDevice_Clear(count, count ? memory.rects : nullptr, a, b, float(a) / 16, b);
+        fill(random, memory.rects, sizeof memory.rects);
+        break;
+    }
+    case 19: HostBackdrop(static_cast<int>(a & 1)); break;
+    default: HostEndScene(); break;
+    }
+}
+
+// A game: recorded calls, the state words it writes between them, the draw's action it changes and, every 300 calls, a
+// call that waits.
+void run_script(uint32_t calls) {
+    std::mt19937 random(1234);
+    memset(&s_memory, 0, sizeof s_memory);
+    for (int i = 0; i < 4; i++) s_memory.buffers[i] = Resource{1, 0x100u * (i + 1), 0};
+    for (uint32_t i = 0; i < calls; i++) {
+        if (i % 300 == 299) jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_Swap);
+        if (random() % 5 == 0) D3D__RenderState[random() % 146] = random() % 4;
+        if (random() % 7 == 0) D3D__TextureState[random() % 4][random() % 32] = random() % 4;
+        if (random() % 11 == 0) {
+            const int action = static_cast<int>(random() % 3);
+            fake::set_draw_action(action - 1, &s_memory.vtables[action], &s_memory.objects[random() % 3]);
+        }
+        script_call(random);
+    }
+}
+
+uint32_t script_calls() {
+    const char* wanted = getenv("CALLS_STRESS_CALLS");
+    return wanted ? static_cast<uint32_t>(strtoul(wanted, nullptr, 10)) : 20000;
+}
+
+struct Run {
+    std::vector<std::string> device, game;
+    bool some_off_the_game_thread = false;
+};
+
+Run run_in(Mode mode, uint32_t calls) {
+    Engine engine(mode);
+    REQUIRE(jet2::calls::mode() == mode);
+    run_script(calls);
+    jet2::calls::stop();
+    Run run;
+    run.device = fake::device_lines();
+    for (const fake::Call& call : fake::game_calls()) run.game.push_back(call.text);
+    for (const fake::Call& call : fake::device_calls()) run.some_off_the_game_thread |= !call.on_game_thread;
+    return run;
+}
+
+void check_same(const std::vector<std::string>& one, const std::vector<std::string>& other) {
+    CHECK(one.size() == other.size());
+    for (size_t i = 0; i < one.size() && i < other.size(); i++) {
+        if (one[i] == other[i]) continue;
+        CAPTURE(i);
+        CHECK(one[i] == other[i]);
+        return;
+    }
+}
+
+}  // namespace
+
+TEST_CASE("thread: a script of calls reaches the device layer in the order and with the bytes of inline") {
+    const uint32_t calls = script_calls();
+    const Run inline_run = run_in(Mode::Inline, calls);
+    const Run thread_run = run_in(Mode::Thread, calls);
+    CHECK(inline_run.device.size() > calls / 2);
+    CHECK_FALSE(inline_run.some_off_the_game_thread);
+    CHECK(thread_run.some_off_the_game_thread);   // the device thread really played it
+    check_same(inline_run.device, thread_run.device);
+    check_same(inline_run.game, thread_run.game);
+}
+
+TEST_CASE("thread: a draw too large for the ring waits and is made on the game thread") {
+    Engine engine(Mode::Thread);
+    static uint8_t data[200 * 24];
+    for (size_t i = 0; i < sizeof data; i++) data[i] = static_cast<uint8_t>(i);
+    const std::string expected = "D3DDevice_DrawVerticesUP 0x5 0xc8 0x18" + fake::bytes_text(data, sizeof data);
+    D3DDevice_DrawVertices(4, 0, 3);
+    D3DDevice_DrawVerticesUP(5, 200, data, 24);   // 4800 bytes: a record is at most half the 4 KB ring
+    memset(data, 0, sizeof data);
+    REQUIRE(fake::device_calls().size() == 2);
+    CHECK(fake::device_calls()[1].text == expected);
+    CHECK(fake::device_calls()[1].on_game_thread);
+    CHECK(fake::device_calls()[1].caller != nullptr);
+}
+
+TEST_CASE("thread: a waiting entry returns when every earlier call has been played") {
+    Engine engine(Mode::Thread);
+    fake::hold_draws(true);
+    for (uint32_t i = 0; i < 100; i++) D3DDevice_SetTexture(0, pointer(i));
+    D3DDevice_DrawVertices(4, 0, 3);
+    std::thread releaser([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        fake::hold_draws(false);
+    });
+    D3D__RenderState[9] = 3;
+    jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_Swap);
+    CHECK(fake::device_calls().size() == 101);
+    CHECK(jet2dev_RenderState[9] == 3);
+    releaser.join();
+}
+
+TEST_CASE("thread: an announcement waits on the game thread and not on any other") {
+    Engine engine(Mode::Thread);
+    fake::hold_draws(true);
+    D3DDevice_DrawVertices(4, 0, 3);
+    std::atomic<bool> returned{false};
+    std::thread other([&] {
+        jet2_calls_before_announcement();
+        returned = true;
+    });
+    const bool at_once = eventually([&] { return returned.load(); });
+    if (!at_once) fake::hold_draws(false);   // so that the thread can be joined
+    other.join();
+    CHECK(at_once);
+
+    D3D__RenderState[5] = 1;
+    std::thread releaser([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        fake::hold_draws(false);
+    });
+    jet2_calls_before_announcement();
+    CHECK(fake::device_calls().size() == 1);
+    CHECK(jet2dev_RenderState[5] == 0);   // an announcement is not a sync point
+    releaser.join();
+    for (const std::string& line : engine.platform.lines()) CHECK(line.find("off the game thread") == std::string::npos);
+}
+
+TEST_CASE("thread: without a fourth core the engine runs as inline") {
+    fake::reset();
+    test::Platform platform;
+    platform.has_fourth_core = false;
+    jet2::calls::start(jet2::calls::Options{Mode::Thread, 4096}, &platform);
+    CHECK(jet2::calls::mode() == Mode::Inline);
+    CHECK(platform.lines() == std::vector<std::string>{"calls: mode inline (thread asked: no fourth core)"});
+    D3DDevice_SetTexture(1, pointer(0x10));
+    REQUIRE(fake::device_calls().size() == 1);
+    CHECK(fake::device_calls()[0].on_game_thread);
+    jet2::calls::stop();
+}
+
+TEST_CASE("thread: the device thread runs with the game thread's float control word") {
+    fake::reset();
+    test::Platform platform;
+    platform.game_float_control = 0x01000000u;   // flush-to-zero, as the Vita's FPSCR has it
+    jet2::calls::start(jet2::calls::Options{Mode::Thread, 4096}, &platform);
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2::calls::stop();
+    CHECK(platform.float_control_sets == 1);
+    CHECK(platform.device_float_control == 0x01000000u);
+    CHECK(platform.lines() == std::vector<std::string>{"calls: mode thread, ring 4 KB"});
+}
+
+TEST_CASE("thread: the ring size is rounded up to a power of two") {
+    fake::reset();
+    test::Platform platform;
+    jet2::calls::start(jet2::calls::Options{Mode::Thread, 100 * 1024}, &platform);
+    jet2::calls::stop();
+    CHECK(platform.lines() == std::vector<std::string>{"calls: mode thread, ring 128 KB"});
+}
+
+TEST_CASE("thread: stop returns with the ring played, and twice in a row is harmless") {
+    Engine engine(Mode::Thread);
+    for (uint32_t i = 0; i < 500; i++) D3DDevice_SetTexture(0, pointer(i));
+    jet2::calls::stop();
+    CHECK(fake::device_calls().size() == 500);
+    jet2::calls::stop();
+    CHECK(jet2::calls::mode() == Mode::Inline);
+}
