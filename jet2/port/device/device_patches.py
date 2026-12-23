@@ -378,7 +378,15 @@ PER_DRAW = [
      'made again when the distance differs'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
+# Testing: a run whose frames another run can be compared with (docs/superpowers/specs/2026-12-23-m30-device-thread-
+# design.md, section 4). HostSkipDraw has counted the tick by then, so only the decision to skip changes.
+PACING = [
+    before('device.cpp', '\tif (!s_device || s_fast || net::Session()) return 0;\n',
+           '\tif (jet2::device::every_tick()) return 0;   // [jet2/port] JET2_EVERY_TICK: a tick is a frame\n',
+           'no tick goes undrawn'),
+]
+
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + PACING + AFTER_GXM
 
 
 def host_edits():
