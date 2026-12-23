@@ -277,18 +277,16 @@ private:
     jet2::gxm::GpuProgress& progress_;
 };
 
-// The whole path, Recorder to Sink, over a ring large enough that a single thread can write and then play. The player
-// fills the frame slots, unless `fill` has the recorder do it.
+// The whole path, Recorder to Sink, over a ring large enough that a single thread can write and then play.
 struct Path {
-    explicit Path(uint32_t ring_bytes = 1u << 16, uint32_t slot_bytes = 1u << 20,
-                  jet2::gxm::SlotFill fill = jet2::gxm::SlotFill::kRender)
+    explicit Path(uint32_t ring_bytes = 1u << 16, uint32_t slot_bytes = 1u << 20)
         : memory(ring_bytes / 4),
           ring(memory.data(), ring_bytes, consumer, producer),
           slot_memory(slot_bytes),
           slots(slot_memory.base(), slot_bytes),
           progress(gpu_wake),
           sink(staging, progress),
-          recorder(ring, slots, staging, progress, fill),
+          recorder(ring, slots, staging, progress),
           player(ring, sink) {}
 
     // The producer and the consumer are this one thread, so what was recorded is published before it is played.

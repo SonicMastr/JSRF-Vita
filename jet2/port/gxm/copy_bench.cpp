@@ -39,8 +39,7 @@ double time_copies(uint8_t* to, uint32_t room, const std::vector<uint8_t>& from,
     return bytes > 0 ? static_cast<double>(ns.count()) / bytes : 0.0;
 }
 
-// The library's copy, called with a size the compiler does not know: the call the recorder made into the slots when
-// this bench was written (the slots are now filled by slot_fill.h's word loop).
+// The library's copy, called with a size the compiler does not know: the call the recorder makes.
 void copy_by_memcpy(uint8_t* to, const uint8_t* from, size_t bytes) {
     void* (*volatile copy)(void*, const void*, size_t) = std::memcpy;
     copy(to, from, bytes);

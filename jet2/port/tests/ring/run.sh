@@ -2,7 +2,6 @@
 # Builds and runs the tests of jet2/port/gxm's record ring in WSL or Linux: once optimised with warnings as errors, once
 # under ThreadSanitizer. Then compiles each source for the Vita, when VitaSDK is installed.
 #
-# The mirror tests (the vertex constants as they cross the ring) need no Jet2.
 # The record tests include Jet2's host/gpu.h from the user's clone (never copied here: Jet2 has no licence file).
 # JET2 names the clone; without it only the ring's own tests run.
 set -eu
@@ -17,7 +16,7 @@ mkdir -p "$out"
 
 warnings=(-Wall -Wextra -Werror)
 includes=(-I"$gxm" -I"$repo/external/doctest/doctest")
-tests=("$here/doctest_main.cpp" "$here/test_ring.cpp" "$here/test_constants_mirror.cpp")
+tests=("$here/doctest_main.cpp" "$here/test_ring.cpp")
 sources=("$gxm/ring.cpp")
 
 if [ -f "$JET2/host/gpu.h" ]; then

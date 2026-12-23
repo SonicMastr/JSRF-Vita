@@ -5,8 +5,6 @@
 #include <cstring>
 #include <new>
 
-#include "slot_fill.h"
-
 namespace jet2::gxm {
 
 namespace {
@@ -59,20 +57,6 @@ void Player::draw(const DrawRecord& r) {
     sink_.draw(d);
 }
 
-void Player::fill(const FillSlotRecord& r) {
-    uint8_t* const to = r.to.get();
-    fill_slot(to, reinterpret_cast<const uint8_t*>(&r + 1), r.bytes);
-    zero_slot(to + r.bytes, r.zeros);
-}
-
-void Player::fill(const FillConstantsRecord& r) {
-    vertex_mirror_.apply(reinterpret_cast<const uint8_t*>(&r + 1), r.header.size - static_cast<uint32_t>(sizeof r),
-                         r.bytes);
-    uint8_t* const to = r.to.get();
-    fill_slot(to, vertex_mirror_.data(), r.bytes);
-    zero_slot(to + r.bytes, r.zeros);
-}
-
 bool Player::shooting() const {
     return std::find(shots_.begin(), shots_.end(), frame_) != shots_.end();
 }
@@ -87,12 +71,6 @@ void Player::play(const RecordHeader* header) {
     switch (static_cast<RecordType>(header->type)) {
         case RecordType::Draw:
             draw(as<DrawRecord>(header));
-            break;
-        case RecordType::FillSlot:
-            fill(as<FillSlotRecord>(header));
-            break;
-        case RecordType::FillConstants:
-            fill(as<FillConstantsRecord>(header));
             break;
         case RecordType::ClearColour: {
             const auto& r = as<ClearColourRecord>(header);

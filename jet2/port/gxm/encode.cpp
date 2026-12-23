@@ -17,10 +17,7 @@ constexpr uint32_t kBlockAlignment = 16;
 
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
 
-// What follows a record is rounded up to 4, as every record's size is a multiple of it.
-constexpr uint32_t record_tail(uint32_t bytes) { return (bytes + 3) & ~3u; }
-
-// 32-bit indices narrowed to 16, two to a store: in the slot's uncached memory whole words go out fastest.
+// 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
 void write_indices16(uint8_t* to, const uint32_t* from, uint32_t count) {
     uint32_t i = 0;
     for (; i + 1 < count; i += 2) {
@@ -48,9 +45,8 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 
 }  // namespace
 
-Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress, SlotFill fill)
-    : ring_(ring), slots_(slots), staging_(staging), progress_(progress), fill_(fill),
-      runs_(ConstantsMirror::runs_room(kFillSlotInlineBytes)) {
+Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
+    : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
     assert(ring.max_record_bytes() >= sizeof(DrawRecord) + 4 * sizeof(DrawTexture));
 }
@@ -73,65 +69,12 @@ const uint8_t* Recorder::reusable(const LastConstants& last, const void* constan
     return last.at;
 }
 
-void Recorder::write_now(uint8_t* to, const void* from, uint32_t bytes, uint32_t zeros) {
-    fill_slot(to, static_cast<const uint8_t*>(from), bytes);
-    zero_slot(to + bytes, zeros);
-}
-
-uint8_t* Recorder::begin_fill(uint8_t* to, uint32_t bytes, uint32_t zeros) {
-    if (fill_ != SlotFill::kRender || bytes > kFillSlotInlineBytes) return nullptr;
-    const uint32_t record_bytes = sizeof(FillSlotRecord) + record_tail(bytes);
-    if (record_bytes > ring_.max_record_bytes()) return nullptr;
-    auto* r = write<FillSlotRecord>(RecordType::FillSlot, record_bytes);
-    r->to.set(to);
-    r->bytes = bytes;
-    r->zeros = zeros;
-    stats_.fill_slot_records++;
-    stats_.fill_slot_bytes += bytes;
-    return reinterpret_cast<uint8_t*>(r + 1);
-}
-
-void Recorder::write_slot(uint8_t* to, const void* from, uint32_t bytes, uint32_t zeros) {
-    uint8_t* const record = begin_fill(to, bytes, zeros);
-    if (record == nullptr) {
-        write_now(to, from, bytes, zeros);
-        return;
-    }
-    if (bytes) std::memcpy(record, from, bytes);  // the ring is cached memory
-    ring_.commit();
-}
-
-void Recorder::write_vertex_constants(uint8_t* to, const void* constants, uint32_t bytes, uint32_t zeros) {
-    // The record's size is known only after the compare, which changes the mirror: decide by the most it can take.
-    if (fill_ != SlotFill::kRender || bytes > kFillSlotInlineBytes ||
-        sizeof(FillConstantsRecord) + record_tail(ConstantsMirror::runs_room(bytes)) > ring_.max_record_bytes()) {
-        write_now(to, constants, bytes, zeros);
-        return;
-    }
-    const ConstantsMirror::Diff diff = vertex_mirror_.diff(constants, bytes, runs_.data());
-    auto* r = write<FillConstantsRecord>(RecordType::FillConstants,
-                                         sizeof(FillConstantsRecord) + record_tail(diff.bytes));
-    r->to.set(to);
-    r->bytes = static_cast<uint16_t>(bytes);
-    r->zeros = static_cast<uint16_t>(zeros);
-    if (diff.bytes) std::memcpy(r + 1, runs_.data(), diff.bytes);
-    ring_.commit();
-    stats_.fill_constant_records++;
-    stats_.fill_constant_rows += diff.rows;
-}
-
-void Recorder::write_indices(uint8_t* to, const gpu::Draw& d, uint32_t index_count, bool strip, bool index32,
-                             uint32_t bytes) {
-    if (!strip && index32) {
-        write_slot(to, d.indices, bytes, 0);
-        return;
-    }
-    uint8_t* const record = begin_fill(to, bytes, 0);
-    uint8_t* const out = record ? record : to;  // converted straight into the record, or into the slot
-    if (!strip) write_indices16(out, d.indices, index_count);
-    else if (index32) write_lines32(out, d.indices, d.indexCount);
-    else write_lines16(out, d.indices, d.indexCount);
-    if (record) ring_.commit();
+void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* constants, uint32_t bytes,
+                               uint32_t generation, uint32_t size) {
+    const uint32_t game_bytes = constants ? bytes : 0;
+    if (game_bytes) std::memcpy(to, constants, game_bytes);
+    if (size > game_bytes) std::memset(to + game_bytes, 0, size - game_bytes);
+    last = LastConstants{to, generation, game_bytes, size};
 }
 
 void Recorder::wait_for_gpu(uint32_t frame) {
@@ -201,30 +144,30 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         stats_.stream_blocks += new_streams != 0;
     }
 
-    // The fill records come before the draw's: the render thread has filled the blocks when it plays the draw.
     if (new_vertex_constants) {
-        const uint32_t sent = d.vertexConstants ? d.vertexConstantBytes : 0;
-        write_vertex_constants(block, d.vertexConstants, sent, vertex_size - sent);
-        last_vertex_constants_ = LastConstants{block, info.vertex_generation, sent, vertex_size};
+        write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
+                        info.vertex_generation, vertex_size);
         vertex_constants = block;
         block += new_vertex_constants;
     }
     if (new_pixel_constants) {
-        const uint32_t sent = d.pixelConstants ? d.pixelConstantBytes : 0;
-        write_slot(block, d.pixelConstants, sent, pixel_size - sent);
-        last_pixel_constants_ = LastConstants{block, info.pixel_generation, sent, pixel_size};
+        write_constants(last_pixel_constants_, block, d.pixelConstants, d.pixelConstantBytes, info.pixel_generation,
+                        pixel_size);
         pixel_constants = block;
         block += new_pixel_constants;
     }
     const uint8_t* vertices = nullptr;
     if (stream_bytes) {
-        write_slot(block, d.vertices, stream_bytes, 0);
+        std::memcpy(block, d.vertices, stream_bytes);
         vertices = block;
         block += aligned(stream_bytes);
     }
     const uint8_t* indices = nullptr;
     if (indices_bytes) {
-        write_indices(block, d, index_count, strip, index32, indices_bytes);
+        if (strip && index32) write_lines32(block, d.indices, d.indexCount);
+        else if (strip) write_lines16(block, d.indices, d.indexCount);
+        else if (index32) std::memcpy(block, d.indices, indices_bytes);
+        else write_indices16(block, d.indices, index_count);
         indices = block;
     }
 
