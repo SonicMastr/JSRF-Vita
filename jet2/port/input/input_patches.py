@@ -6,10 +6,53 @@ empty without a call and there is no rumble. The keys and the mouse look, which 
 times a tick, answer "nothing" at once.
 
 The input log (a recording of the pad to ux0:data/jsrf/logs, with fflush on the game thread once a second) is off
-unless --env JSRF_INPUTLOG=1 asks for it."""
+unless --env JSRF_INPUTLOG=1 asks for it.
+
+The route player (route_glue.cpp): with --env JET2_ROUTE=<file> the first pad's state each tick is the one the route
+asks for. It needs one call after the pad is read (input.cpp) and two accessors of game state that no host function
+has (GAME_EDITS): the mission that runs (HostWhere's global does not follow a mission's exits) and the first
+player's camera yaw (the stick is read relative to it)."""
 from pathlib import Path
 
 HEADER = (Path(__file__).resolve().parent / 'vita_pad.h').as_posix()
+
+# Added to the game's files (shadow tree paths, applied by build/shadow.py after its own edits).
+_MISSION_ACCESSOR = '''
+// The mission that runs, for the route player (jet2/port/input/route_glue.cpp). Not eGLOBAL_MISSIONDIGITS34 (which
+// HostWhere reads): it keeps the mission the game was started in, since a mission's exits make the next one
+// without writing it (handleMssnExit).
+extern "C" int HostRouteMission(int * chapter, int * mission) {
+	CMission * running = g_lpActMan != NULL ? (CMission *)g_lpActMan->GetAction(eACTID_MISSION) : NULL;
+	if (running == NULL) {
+		return 0;
+	}
+	*chapter = (int)running->chapter;
+	*mission = (int)running->idDigits34;
+	return 1;
+}
+'''
+
+_CAMERA_ACCESSOR = '''
+// The first player's camera for the route player (jet2/port/input/route_glue.cpp): the stick is read relative to
+// viewYaw, unless hasKeptYaw holds an older yaw for it (CPlayerInput::Exec0Default, below).
+extern "C" int HostRouteCamera(int * viewYaw, int * hasKeptYaw) {
+	PlayerCamera * camera = g_lpActMan != NULL ? (PlayerCamera *)g_lpActMan->GetAction(eACTID_PLAYERCAMERA_MIN) : NULL;
+	if (camera == NULL) {
+		return 0;
+	}
+	*viewYaw = (int)camera->viewYaw;
+	*hasKeptYaw = camera->hasKeptYaw != 0;
+	return 1;
+}
+'''
+
+_CREATE = 'void __cdecl MissionCreate(UINT chapter, UINT idDigits34, BOOL alwaysFalse);\n'
+_FREE_CAM = 'extern "C" int HostFreeCam(void);   // host/input.cpp\n'
+
+GAME_EDITS = [
+    ('JSRF/Mission/CMission.cpp', _CREATE, _CREATE + _MISSION_ACCESSOR, 1, 'the route player'),
+    ('JSRF/Input/CPlayerInput.cpp', _FREE_CAM, _FREE_CAM + _CAMERA_ACCESSOR, 1, 'the route player'),
+]
 
 
 def first(name, signature, code, why):
@@ -33,4 +76,10 @@ def host_edits():
         ('inputlog.cpp', '\t\tif (!env || atoi(env) != 0) StartLog();\n',
          '#ifdef __vita__\n\t\tif (env && atoi(env) != 0) StartLog();   // jet2/port/input: off unless asked for\n'
          '#else\n\t\tif (!env || atoi(env) != 0) StartLog();\n#endif\n', 1, 'no input log by default'),
+        ('input.cpp', '#include "net.h"\n',
+         '#include "net.h"\nextern "C" void RoutePad(int port, void * pad);   // jet2/port/input/route_glue.cpp\n', 1,
+         'the route player'),
+        ('input.cpp', '\t\tpad = LocalPad(port);\n',
+         '\t\tpad = LocalPad(port);\n\t\tRoutePad((int)port, &pad);   // jet2/port/input: JET2_ROUTE\n', 1,
+         'the route player'),
     ]
