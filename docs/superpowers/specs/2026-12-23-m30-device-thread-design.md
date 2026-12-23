@@ -356,3 +356,102 @@ texture work on the worker cores).
 - The verify worker reads kept geometry while the game runs, as today; nothing changes for it in Phase 1.
 - The digest may not be stable between runs (check 1). Then pictures by tick are the evidence and the digest is
   narrowed to what is stable.
+
+## 11. Phase 2, first part: the waits of a frame (2026-12-23)
+
+Phase 1's numbers (`gxm-m30c`, title flyover, thread mode): 46.5 fps, a frame 21.2 ms = update 6.6 + draw 13.8 +
+present 0.8; the device thread has records to play for 14.5 ms of it. A frame is update plus the replay, because
+`Swap` waits for the replay. The waits a frame by name: `D3DVertexBuffer_Lock` 7.0 (up to 12 later in the run),
+`D3DDevice_SetRenderTarget` and `HostSkipDraw` once a tick, `D3DDevice_Swap` 1.0, `HostWindowBar` 1.0.
+
+The frame in flight of section 9 needs every one of them gone except `Swap`'s own: a wait in the middle of frame N+1
+would wait for frame N's replay too. This part removes them and changes nothing else; `Present` still runs whole on
+the game thread after `Swap`'s wait, so by itself it moves no time (the replay stays the long side of the draw
+phase). The second part (section 12, to be written from this part's numbers) splits `Present`.
+
+A new entry kind, `split`, joins D1's table: the game's name is a hand-written function in `entry_points.cpp` that
+answers on the game thread and waits only in the cases its decision names. A split entry keeps its index in
+`waiting_names.h`, so the log's counts still name it when it waits.
+
+### D13. A vertex buffer the game writes again is dynamic: its draws carry their bytes
+
+The game thread keeps a small table of vertex buffers by the address of their memory (the header's `Data`, so two
+headers over the same memory are one buffer), with four facts each: `drawn` (a recorded draw named it as stream 0),
+`dynamic`, `shared` (it was bound to a stream above 0 once), and the frame of its last lock. Only stream 0 is ever
+copied, and a draw by reference reads every stream when it is played, so a shared buffer is never dynamic: its
+locks wait as today.
+
+- `D3DVertexBuffer_Lock` of a buffer that is not dynamic waits as before and runs Jet2's function. If the buffer was
+  drawn and is not shared, it is dynamic from then on.
+- `D3DVertexBuffer_Lock` of a dynamic buffer does not wait. The pointer is the header's `Data` plus the offset, which
+  is all Jet2's function answers. The call is recorded and replayed (its answer thrown away), so the device layer's
+  generation of that memory moves in call order as it does today.
+- A recorded `DrawVertices` or `DrawIndexedVertices` whose stream 0 is a dynamic buffer, with a vertex layout that
+  reads stream 0 only, is recorded as the `UP` draw of the same vertices: `DrawVerticesUP` of
+  `[first, first + count) * stride`, or a new record, the indexed `UP` draw, that holds the indices less their lowest
+  and the vertices from `base + lowest` to `base + highest`. Jet2's `UP` path fetches the same floats and expands and
+  submits the same way (`Fetch`, `Expand`, `Submit`); it leaves out the cache (`DrawKept`, `Watch`), which never keeps
+  a buffer whose bytes keep changing.
+- A dynamic draw that cannot be copied (another stream in the layout, no stride, or more bytes than a record holds)
+  waits for the device thread and is made by reference on the game thread, as a record too large for the ring is
+  today.
+- A dynamic buffer that has not been locked for 120 frames is no longer dynamic: its next draw goes by reference
+  again (and may be kept), and its next lock waits once. So a mesh rewritten once does not pay copies for the rest
+  of the run.
+- The layout's streams come from the game thread's own copy of the vertex shader handle and a function added to
+  Jet2's file, `jet2dev_single_stream(handle)`, which only reads (the handle table under its lock, or the FVF bits).
+- The table forgets a buffer when its last reference is released (the waiting case of D14's `Release`), so a new
+  buffer at the same address starts with no facts.
+- Inline mode keeps no table: a lock and a draw are Jet2's functions as before.
+
+Index memory keeps D8's rule: the game's announcements wait. The D12 line counts them; if a frame shows any after
+this part, index buffers get the same treatment.
+
+### D14. Reference counts are the game thread's; SetRenderTarget is split
+
+A resource's count is in its header (`Common`), and after this decision only the game thread changes it.
+
+- `D3DResource_AddRef`, `D3DDevice_GetBackBuffer` and `D3DDevice_GetDepthStencilSurface` are direct: they change a
+  count and read the three device surfaces, which only `Direct3D_CreateDevice` and `D3DDevice_Reset` set.
+- `D3DResource_Release` is split: with more than one reference left it takes one off and answers the new count on
+  the game thread, which is all Jet2's function does then. A null resource, a count of zero or the last reference
+  waits and runs Jet2's function (the destroy touches the device layer's tables and the renderer).
+- `D3DDevice_SetRenderTarget` is split. The game thread keeps its own copy of the two bound targets (set again by a
+  line added at the end of Jet2's `ResetSizes`). Its half takes the new targets' references, records the pair, and
+  drops the old targets' references: by one on the game thread when others remain, else by waiting for the device
+  thread and running Jet2's `Release` (a texture's surface that only the device still held: the wait is exact, and
+  the title has none a frame). The replay's half is a function added to Jet2's file, `jet2dev_bind_targets`, which
+  stores the two targets and sets the viewport from the colour target as Jet2's function ends.
+
+### D15. The two bars are answered from the game thread's target
+
+`HostWindowBar` and `HostHudBar` ask whether the bound colour target is wide. A function added to Jet2's file,
+`jet2game_bar(colour, hud)`, answers both from the target the game thread bound last: `s_wideScale`, `s_menu`
+(`Present` writes it on the game thread while the device thread has nothing to play), and the target's `wide`
+computed from its header and the scene-target table by `HostSizeOf`, which is how `ColourTarget` set it. The
+scene-target table changes only in creates and releases, which run on the game thread with the ring empty.
+
+### D16. The check mode checks the halves
+
+In check mode each split entry runs Jet2's function as before and compares its own answer with Jet2's: the lock's
+pointer, the release's count, the bound targets after `SetRenderTarget`, the bars' values. A difference is counted
+and the calls line gives the count (`N answers differing`), which must be 0. The check mode makes a dynamic draw
+through the same `UP` conversion that thread mode records, at once, and does not look at its list of reads at a
+lock of a dynamic buffer or at `SetRenderTarget`, since thread mode no longer waits there. Its picture against
+inline mode's shows that the conversion draws the same.
+
+### D17. The ring publishes in groups; the state compare makes one pass
+
+From the capture of thread mode (`gxm-m30b`): the ring's functions take 2.86 ms a frame over both rings (0.34 before
+the call ring existed) and `StateShadow::flush` 1.26 ms.
+
+- `Ring::commit` no longer publishes each record. The producer publishes at `wake()` (every `wake_every` records, a
+  frame's end, before it waits) and at a new `publish()`, which the call engine calls after a record that can draw
+  and the GXM recorder after a draw. The consumer publishes what it popped every 16 records and whenever `front()`
+  finds nothing, with the same sleeping protocol as now at those points. A record is seen at most `wake_every`
+  records later than today, and a producer that waits has published first.
+- `StateShadow::flush` first compares the two arrays whole, in one pass with no branch inside (NEON on the Vita),
+  and walks the blocks only when that pass found a difference.
+
+The call ring's default becomes 256 KB: a frame's records (138 KB, more with D13's copies) then fit, and the game
+thread is not stopped by a full ring before `Swap`.
