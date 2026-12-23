@@ -15,7 +15,9 @@ constexpr unsigned kCpu0 = 0x00010000;
 constexpr unsigned kCpu1 = 0x00020000;
 constexpr unsigned kCpu2 = 0x00040000;
 constexpr unsigned kCpu3 = 0x00080000;
-constexpr unsigned kAnyUserCpu = kCpu0 | kCpu1 | kCpu2;
+// Threads with no core of their own: never CPU0, which is the game thread's. Loading, decoding and the log would
+// otherwise take its time whenever it waits, and leave its cache cold.
+constexpr unsigned kOffGameCpu = kCpu1 | kCpu2;
 
 constexpr size_t kKiB = 1024;
 
@@ -26,7 +28,9 @@ constexpr Placement kRoles[] = {
     /* Render       */ {"render", kCpu1, 96, 256 * kKiB, true},
     /* DisplayQueue */ {"display queue", kCpu2, 64, 64 * kKiB, true},
     /* Mixer        */ {"mixer", kCpu3, 72, 128 * kKiB, true},
-    /* VBlank       */ {"vblank", kCpu3, 76, 256 * kKiB, true},
+    // above the mixer: they share a core, there is no time slicing, and the mixer can be busy without a pause (its
+    // effects emulation was about half the samples of a title capture, 2026-12-22)
+    /* VBlank       */ {"vblank", kCpu3, 70, 256 * kKiB, true},
     /* AdxVsync0    */ {"adx vsync", kCpu2, 81, 256 * kKiB, false},
     /* AdxVsync1    */ {"adx vsync 2", kCpu2, 82, 256 * kKiB, false},
     /* AdxSafe      */ {"adx safe", kCpu2, 103, 64 * kKiB, false},
@@ -35,9 +39,9 @@ constexpr Placement kRoles[] = {
     /* FileStream   */ {"file stream", kCpu2, 112, 128 * kKiB, false},
     /* IoWorker     */ {"file io", kCpu2, 112, 64 * kKiB, true},
     /* Worker       */ {"worker", kCpu2, 140, 256 * kKiB, false},
-    /* Graffiti     */ {"graffiti", kAnyUserCpu, 180, 256 * kKiB, false},
-    /* LogWriter    */ {"log writer", kAnyUserCpu, 185, 64 * kKiB, true},
-    /* Unknown      */ {"thread", kAnyUserCpu, 160, 256 * kKiB, false},
+    /* Graffiti     */ {"graffiti", kOffGameCpu, 180, 256 * kKiB, false},
+    /* LogWriter    */ {"log writer", kOffGameCpu, 185, 64 * kKiB, true},
+    /* Unknown      */ {"thread", kOffGameCpu, 160, 256 * kKiB, false},
 };
 static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
 

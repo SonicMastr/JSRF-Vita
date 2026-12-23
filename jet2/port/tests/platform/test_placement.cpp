@@ -15,7 +15,7 @@ using jet2::Role;
 namespace {
 
 constexpr unsigned kCpu0 = 0x00010000, kCpu1 = 0x00020000, kCpu2 = 0x00040000, kCpu3 = 0x00080000;
-constexpr unsigned kUserAll = kCpu0 | kCpu1 | kCpu2;
+constexpr unsigned kOffGame = kCpu1 | kCpu2;
 
 std::vector<Role> all_roles() {
     std::vector<Role> roles;
@@ -62,11 +62,23 @@ TEST_CASE("game and render submission each have a core at 96 that nothing else c
     }
 }
 
+TEST_CASE("only the game thread may run on core 0: loaders, decoders and the log stay off it") {
+    for (bool cpu3 : {true, false}) {
+        for (Role role : all_roles()) {
+            if (role == Role::Game) continue;
+            const Placement p = jet2::placement_for(role, cpu3);
+            CAPTURE(p.name);
+            CHECK((p.cpu_mask & kCpu0) == 0);
+        }
+    }
+}
+
 TEST_CASE("with the fourth core: mixer and vblank there, audio and file work on core 2") {
     const bool cpu3 = true;
     CHECK(jet2::placement_for(Role::Mixer, cpu3).cpu_mask == kCpu3);
     CHECK(jet2::placement_for(Role::VBlank, cpu3).cpu_mask == kCpu3);
-    CHECK(jet2::placement_for(Role::Mixer, cpu3).priority < jet2::placement_for(Role::VBlank, cpu3).priority);
+    // the vblank preempts the mixer, which can run without a pause
+    CHECK(jet2::placement_for(Role::VBlank, cpu3).priority < jet2::placement_for(Role::Mixer, cpu3).priority);
     CHECK(jet2::placement_for(Role::DisplayQueue, cpu3).cpu_mask == kCpu2);
     CHECK(jet2::placement_for(Role::DisplayQueue, cpu3).priority == 64);
     for (Role role : {Role::AdxVsync0, Role::AdxVsync1, Role::AdxSafe, Role::AdxIdle, Role::Watchdog,
@@ -74,7 +86,7 @@ TEST_CASE("with the fourth core: mixer and vblank there, audio and file work on 
         CAPTURE(jet2::placement_for(role, cpu3).name);
         CHECK(jet2::placement_for(role, cpu3).cpu_mask == kCpu2);
     }
-    CHECK(jet2::placement_for(Role::Graffiti, cpu3).cpu_mask == kUserAll);
+    CHECK(jet2::placement_for(Role::Graffiti, cpu3).cpu_mask == kOffGame);
     CHECK(jet2::placement_for(Role::LogWriter, cpu3).priority >= 180);
     CHECK(jet2::placement_for(Role::IoWorker, cpu3).priority == 112);
 }
@@ -93,7 +105,7 @@ TEST_CASE("without the fourth core nothing names it, and only mixer and vblank m
     CHECK(jet2::placement_for(Role::Mixer, false).cpu_mask == kCpu2);
     CHECK(jet2::placement_for(Role::VBlank, false).cpu_mask == kCpu2);
     CHECK(jet2::placement_for(Role::Mixer, false).priority == 72);
-    CHECK(jet2::placement_for(Role::VBlank, false).priority == 76);
+    CHECK(jet2::placement_for(Role::VBlank, false).priority == 70);
     // On one core they still come before the audio decoding.
     CHECK(jet2::placement_for(Role::VBlank, false).priority < jet2::placement_for(Role::AdxVsync0, false).priority);
 }

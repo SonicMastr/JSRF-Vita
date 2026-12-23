@@ -67,7 +67,8 @@ TEST_CASE("the folders follow jet2.cfg, and Jet2's variables are set only for fo
     CHECK(environment("JET2_TEST_VALUE") == "on");
     CHECK(HostNativePath(L"T:\\a") == tree.path("mine/a"));
     CHECK(HostNativePath(L"D:\\a") == tree.path("disc/a"));
-    CHECK(HostNativePath(L"Z:\\a") == tree.path("mine/cache/a"));  // as Jet2 keeps its cache with JSRF_SAVE set
+    CHECK(HostNativePath(L"Z:\\a") == tree.path("cache/a"));   // the base's: never with the saves
+    CHECK(environment("JSRF_CACHE") == tree.path("cache"));
     SetEnvironmentVariableA("JSRF_DATA", nullptr);
     SetEnvironmentVariableA("JSRF_SAVE", nullptr);
 }

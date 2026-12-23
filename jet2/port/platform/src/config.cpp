@@ -60,13 +60,13 @@ void apply_config(const Config& config) {
     folders.base = native_path(config.base);
     folders.data = config.data.empty() ? folders.base + "/game" : native_path(config.data);
     folders.userdata = config.userdata.empty() ? folders.base + "/save" : native_path(config.userdata);
-    // Jet2 keeps its cache inside the save folder when that is not beside the program.
-    folders.cache = !config.cache.empty()      ? native_path(config.cache)
-                    : !config.userdata.empty() ? folders.userdata + "/cache"
-                                               : folders.base + "/cache";
+    // The cache is on the card whatever the save folder is: the saves may be on the PC (host0:), and every file the
+    // game looks for in its cache would then be asked of the PC.
+    folders.cache = !config.cache.empty() ? native_path(config.cache) : folders.base + "/cache";
     set_roots(folders);
     if (!config.data.empty()) setenv("JSRF_DATA", folders.data.c_str(), 1);
     if (!config.userdata.empty()) setenv("JSRF_SAVE", folders.userdata.c_str(), 1);
+    setenv("JSRF_CACHE", folders.cache.c_str(), 1);   // the port's edit of host/files.cpp
     for (const auto& variable : config.environment) setenv(variable.first.c_str(), variable.second.c_str(), 1);
 }
 
