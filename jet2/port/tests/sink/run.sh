@@ -11,8 +11,9 @@ repo="$(cd "$here/../../../.." && pwd)"
 gxm="$repo/jet2/port/gxm"
 JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
 VITASDK="${VITASDK:-/usr/local/vitasdk}"
-# A fixed folder, so nothing ever needs deleting by a variable path.
-out=/tmp/jet2gxm-sink-tests
+# The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
+# testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
+out="$repo/build/jet2-sink-tests"
 
 if [ ! -f "$JET2/host/gpu.h" ]; then
     echo "SKIP: $JET2/host/gpu.h not found; set JET2 to the Jet2 clone"

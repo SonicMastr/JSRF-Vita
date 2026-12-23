@@ -7,8 +7,9 @@ set -eu
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
 profile="$(cd "$tests_dir/../../profile" && pwd)"
 doctest="$(cd "$tests_dir/../../../../external/doctest/doctest" && pwd)"
-# A fixed folder, so nothing ever needs deleting by a variable path.
-out=/tmp/jet2-profile-tests
+# The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
+# testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
+out="$(cd "$tests_dir/../../../.." && pwd)/build/jet2-profile-tests"
 mkdir -p "$out"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_timer_patches.py"

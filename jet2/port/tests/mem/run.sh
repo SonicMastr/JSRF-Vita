@@ -11,8 +11,9 @@ port_dir="$(cd "$tests_dir/../.." && pwd)"
 gxm="$port_dir/gxm"
 doctest="$(cd "$port_dir/../../external/doctest/doctest" && pwd)"
 JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
-# A fixed folder, so nothing ever needs deleting by a variable path.
-out=/tmp/jet2gxm-mem-tests
+# The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
+# testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
+out="$(cd "$port_dir/../.." && pwd)/build/jet2-mem-tests"
 vita_cxx=/usr/local/vitasdk/bin/arm-vita-eabi-g++
 
 if [ ! -f "$JET2/host/gpu.h" ]; then

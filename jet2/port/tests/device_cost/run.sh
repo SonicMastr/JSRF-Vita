@@ -11,8 +11,9 @@ port_dir="$(cd "$tests_dir/../.." && pwd)"
 device="$port_dir/device"
 doctest="$(cd "$port_dir/../../external/doctest/doctest" && pwd)"
 JET2="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}"
-# A fixed folder, so nothing ever needs deleting by a variable path.
-out=/tmp/jet2-device-cost-tests
+# The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
+# testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
+out="$(cd "$port_dir/../.." && pwd)/build/jet2-device-cost-tests"
 mkdir -p "$out"
 
 # The portable sources; hooks.cpp (the glue to Jet2 and the Vita) and verify_thread.cpp (the worker's thread on the

@@ -6,7 +6,9 @@ set -eu
 tests_dir="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$tests_dir/../../../.." && pwd)"
 doctest="$repo/external/doctest/doctest"
-out=/tmp/jet2-game-tests   # a fixed folder, so nothing ever needs deleting by a variable path
+# The worktree's own ignored build folder: a folder in /tmp would be shared by every worktree, and two of them
+# testing at once could run each other's binaries. Nothing in it is ever deleted by this script.
+out="$repo/build/jet2-game-tests"
 mkdir -p "$out"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_game_patches.py"
