@@ -5,9 +5,9 @@
 #   JET2=/path/to/Jet2 [JSRF_DISC=/path/to/disc] bash jet2/port/tests/audio/run.sh
 #
 # JET2 names the user's Jet2 clone: its interpreter is the reference, compiled from there (never copied here: Jet2 has
-# no licence file). Without it only the engine's own snippet tests run. JSRF_DISC names the user's extracted disc:
-# its effects image (Media/Sounds/dsstdfx.bin) is read at run time for the image tests, which are skipped without it.
-# Nothing derived from the image is written into the repository; the build folder is outside it.
+# no licence file). Without it the differential tests and the check of sound.cpp's edits are skipped. JSRF_DISC names
+# the user's extracted disc: its effects image (Media/Sounds/dsstdfx.bin) is read at run time for the image tests, which
+# are skipped without it. Nothing derived from the image is written into the repository; the build folder is outside it.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +24,7 @@ engine=("$audio/gp_decode.cpp" "$audio/gp_alu.cpp" "$audio/gp_ops.cpp" "$audio/g
     "$audio/gp_kernels.cpp" "$audio/gp_kernels_mix.cpp" "$audio/gp_kernels_delay.cpp" "$audio/gp_kernels_filters.cpp"
     "$audio/effects_path.cpp")
 tests=("$here/test_main.cpp" "$here/test_snippets.cpp" "$here/test_timing.cpp"
-    "$here/test_mixer_math.cpp" "$here/test_effects_path.cpp")
+    "$here/test_mixer_math.cpp" "$here/test_effects_path.cpp" "$here/test_voice_cache.cpp")
 glue=("$audio/sound_timing.cpp")  # the parts of the port's sound glue that are plain C++
 
 reference=()
@@ -37,6 +37,14 @@ if [ -f "$JET2/host/dsp56300.cpp" ]; then
     tests+=("$here/test_step.cpp" "$here/test_image.cpp" "$here/test_kernels.cpp" "$here/test_direct_image.cpp")
 else
     echo "SKIP differential tests: no Jet2 clone at $JET2 (set JET2 to run them)"
+fi
+
+# The edits of Jet2's sound.cpp (sound_patches.py), applied to the clone's file in memory.
+if [ -f "$JET2/host/sound.cpp" ]; then
+    echo "== the edits of sound.cpp"
+    JET2="$JET2" python3 -B "$here/test_sound_patches.py"
+else
+    echo "SKIP the edits of sound.cpp: no Jet2 clone at $JET2 (set JET2 to check them)"
 fi
 
 echo "== 64-bit, optimised"

@@ -1,5 +1,13 @@
-// Only for the Vita compile check: the header-only mixer loops as NEON code.
+// Only for the Vita compile check: the header-only mixer loops as NEON code, and what a voice keeps.
 #include "mixer_math.h"
+#include "voice_cache.h"
+
+double UseVoiceCache(const uint8_t * data, uint32_t bytes, long long block, long pitch_register) {
+	jet2audio::DecodedFrom from;
+	from.remember(data, 2);
+	jet2audio::PitchStep step;
+	return from.still(data, bytes, block, 2) ? step.of(pitch_register) : 0.0;
+}
 
 float UseMixerMath(const float * ring, const float * weights, uint32_t * words) {
 	float both[2];
