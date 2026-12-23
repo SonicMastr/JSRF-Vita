@@ -239,6 +239,8 @@ class PatchedDevice(unittest.TestCase):
         for flag in ('s_hdrOverlay = ', 's_scaleOverlay = '):
             self.assertIn('transformed && b.colour == BackTarget()', prepare[prepare.index(flag):].split('\n')[0])
         # what DrawPlaced marks after a draw, a draw left out marks too
+        self.assertIn('Bound b = CurrentTargets();', prepare)
+        self.assertIn('d.colour = b.colour->texture;\n\td.depth = b.depth;', prepare)
         placed = function(device, 'static void DrawPlaced(')
         self.assertIn('if (s_hdr && !s_hdrSceneDrawn && (!s_menu || s_stage) && d.depth && d.colour == '
                       'BackTarget()->texture)\n\t\t\ts_hdrSceneDrawn = true;', placed)
