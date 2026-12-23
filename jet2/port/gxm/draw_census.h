@@ -37,6 +37,7 @@ struct CensusDraw {
     bool fragment_off = false;      // drawn without its fragment program (state.h set_fragment_off)
     uint32_t alpha_reference = 0;   // meaningful with an alpha test
     uint32_t indices = 0;
+    uint32_t vertices = 0;          // the vertices its vertex program shades
     AlphaDecision decision = AlphaDecision::kNoTest;
     ZeroAlpha zero_alpha = ZeroAlpha::kBlendFactors;
     // the texture that keeps the test (kKeptTexture): its identity and what the upload counted
@@ -68,6 +69,14 @@ private:
         bool noblur = false;
     };
     std::unordered_map<uint64_t, Program> programs_;
+    // The draws of each (vertex program, pixel program): the vertex program's outputs that the pixel program does not
+    // read are shaded and stored for nothing, so the pairs with the most vertices say where trimming them would pay.
+    struct Shaded {
+        uint64_t vertex = 0, pixel = 0;
+        uint32_t draws = 0, vertices = 0, indices = 0;
+    };
+    static constexpr size_t kPairsListed = 8;
+    std::vector<Shaded> shaded_;   // a frame has a few dozen pairs: a linear search
     struct Pair {
         CensusDraw first;   // one of the pair's draws
         uint32_t draws = 0, indices = 0;

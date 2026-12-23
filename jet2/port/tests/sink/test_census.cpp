@@ -41,7 +41,9 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     census.report(
         [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
         &lines, 7);
-    REQUIRE(lines.size() == 4);
+    REQUIRE(lines.size() == 6);
+    CHECK(lines[4] == "gxm census pair vertex 0000000000000000 pixel 0000000000000011: 2 draws, 0 vertices, 60 indices");
+    CHECK(lines[5] == "gxm census pair vertex 0000000000000000 pixel 0000000000000022: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[1] ==
           "gxm census alpha test (draws/indices): no test 4/120, blended and kept: depth write 0, blend factors 0");
     lines.erase(lines.begin() + 1);
@@ -52,6 +54,53 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     CHECK(lines[2] == "gxm census program 0000000000000022: 2 draws (0 blended), 60 indices, discard bits 1");
     lines.clear();
     census.report([](void*, const char*) {}, nullptr, 8);
+}
+
+TEST_CASE("census: the pairs of programs that shade the most vertices, the busiest first") {
+    DrawCensus census;
+    CensusDraw small;
+    small.program = 0x11;
+    small.vertex_program = 0xA1;
+    small.vertices = 100;
+    small.indices = 300;
+    CensusDraw large = small;
+    large.vertex_program = 0xB2;
+    large.vertices = 500;
+    large.indices = 900;
+    census.add(small);
+    census.add(small);
+    census.add(large);
+    std::vector<std::string> lines;
+    census.report(
+        [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
+        &lines, 9);
+    std::vector<std::string> pairs;
+    for (const std::string& line : lines)
+        if (line.rfind("gxm census pair ", 0) == 0) pairs.push_back(line);
+    REQUIRE(pairs.size() == 2);
+    CHECK(pairs[0] == "gxm census pair vertex 00000000000000b2 pixel 0000000000000011: 1 draws, 500 vertices, 900 indices");
+    CHECK(pairs[1] == "gxm census pair vertex 00000000000000a1 pixel 0000000000000011: 2 draws, 200 vertices, 600 indices");
+}
+
+TEST_CASE("census: no more than eight pairs are listed") {
+    DrawCensus census;
+    for (uint64_t i = 0; i < 12; ++i) {
+        CensusDraw draw;
+        draw.program = 0x11;
+        draw.vertex_program = 0x100 + i;
+        draw.vertices = static_cast<uint32_t>(10 * (i + 1));
+        census.add(draw);
+    }
+    std::vector<std::string> lines;
+    census.report(
+        [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
+        &lines, 9);
+    int pairs = 0;
+    for (const std::string& line : lines) pairs += line.rfind("gxm census pair ", 0) == 0;
+    CHECK(pairs == 8);
+    CHECK(std::find(lines.begin(), lines.end(),
+                    "gxm census pair vertex 000000000000010b pixel 0000000000000011: 1 draws, 120 vertices, 0 indices") !=
+          lines.end());
 }
 
 TEST_CASE("census: the texture with the most indices kept for its alpha is described per program pair") {

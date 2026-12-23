@@ -527,7 +527,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
     ++scene_info_.draws;
-    if (census_frame_) count_draw(draw, stream.index_count, fragment_off);
+    if (census_frame_) count_draw(draw, stream.vertex_count, stream.index_count, fragment_off);
     scene_info_.vertices += stream.vertex_count;
     scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
@@ -536,7 +536,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     return true;
 }
 
-void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_off) {
+void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indices, bool fragment_off) {
     const gpu::Shader& pixel = *draw.pixel_shader;
     CensusDraw seen;
     seen.program = pixel.ref.hash;
@@ -554,6 +554,7 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices, bool fragment_o
         std::memcpy(&reference, draw.pixel_constants + kAlphaReference, sizeof reference);
     seen.alpha_reference = static_cast<uint32_t>(reference);
     seen.indices = indices;
+    seen.vertices = vertices;
     seen.fragment_off = fragment_off;
     for (int unit = 0; unit < 4; ++unit) {
         const gpu::Texture* texture = draw.textures[unit];

@@ -62,6 +62,13 @@ void DrawCensus::add(const CensusDraw& draw) {
         cutout.indices += draw.indices;
         if (draw.decision != AlphaDecision::kRemovedRegion) add_pair(cutout, draw);
     }
+    auto shaded = std::find_if(shaded_.begin(), shaded_.end(), [&](const Shaded& pair) {
+        return pair.vertex == draw.vertex_program && pair.pixel == draw.program;
+    });
+    if (shaded == shaded_.end()) shaded = shaded_.insert(shaded_.end(), Shaded{draw.vertex_program, draw.program});
+    ++shaded->draws;
+    shaded->vertices += draw.vertices;
+    shaded->indices += draw.indices;
     Program& program = programs_[draw.program];
     ++program.draws;
     program.indices += draw.indices;
@@ -176,6 +183,20 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                           "gxm census program %016llx%s: %u draws (%u blended), %u indices, discard bits %u",
                           static_cast<unsigned long long>(top[i].first), p.noblur ? " noblur" : "", p.draws, p.blended,
                           p.indices, p.discard);
+            log(context, line);
+        }
+        // the pairs that shade the most vertices; ties by indices, then by the hashes, so that the order is fixed
+        std::sort(shaded_.begin(), shaded_.end(), [](const Shaded& a, const Shaded& b) {
+            if (a.vertices != b.vertices) return a.vertices > b.vertices;
+            if (a.indices != b.indices) return a.indices > b.indices;
+            return a.vertex != b.vertex ? a.vertex < b.vertex : a.pixel < b.pixel;
+        });
+        for (size_t i = 0; i < shaded_.size() && i < kPairsListed; ++i) {
+            const Shaded& pair = shaded_[i];
+            std::snprintf(line, sizeof line,
+                          "gxm census pair vertex %016llx pixel %016llx: %u draws, %u vertices, %u indices",
+                          static_cast<unsigned long long>(pair.vertex), static_cast<unsigned long long>(pair.pixel),
+                          pair.draws, pair.vertices, pair.indices);
             log(context, line);
         }
         report_top(log, context);
