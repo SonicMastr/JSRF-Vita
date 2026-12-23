@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "options.h"
 #include "program_words.h"
 #include "view_cull.h"
 
@@ -351,6 +352,15 @@ TEST_CASE("the mode's words") {
     CHECK_FALSE(parse_cull_mode("1", mode));
     CHECK_FALSE(parse_cull_mode("", mode));
     CHECK(mode == CullMode::kCount);
+}
+
+TEST_CASE("the mode is the option --cull, counting until it is named") {
+    Options options;
+    CHECK(options.cull == CullMode::kCount);
+    CHECK(apply_option(options, "--cull", "on"));
+    CHECK(options.cull == CullMode::kOn);
+    CHECK_FALSE(apply_option(options, "--cull", "yes"));
+    CHECK(options.cull == CullMode::kOn);
 }
 
 // ---- the property: what the test calls outside is outside in the GPU's own arithmetic --------------------------

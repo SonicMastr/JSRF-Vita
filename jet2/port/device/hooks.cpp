@@ -33,7 +33,10 @@ void load_options() {
     if (const char * value = getenv("JET2_VERIFY_LONGEST")) apply_option(options, "--verify-longest", value);
     if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
     if (const char * value = getenv("JET2_CHECK_ADDRESS")) apply_option(options, "--check-address", value);
+    if (const char * value = getenv("JET2_CULL")) apply_option(options, "--cull", value);
     timing = options.timing;
+    view_cull.mode = options.cull;
+    HostLog("device: cull %s", cull_mode_name(view_cull.mode));
     frame_dumps = getenv("JSRF_DUMP") != nullptr;
     tracker.schedule.set_interval(options.verify_interval);
     tracker.schedule.set_longest(options.verify_longest);
@@ -65,6 +68,7 @@ void log_clock_cost() {
 void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
+ViewCull view_cull;
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;
@@ -103,6 +107,8 @@ void frame_end() {
     static char line[900];
     if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
         HostLog("%s", line);
+    // whatever the timing: the counts say what leaving the draws out would save (view_cull.h)
+    if (view_cull.mode != CullMode::kOff && view_cull.end_frame(now_us(), line, sizeof line)) HostLog("%s", line);
     static char check[200];
     if (address_check.on && address_check.line(now_us(), check, sizeof check)) HostLog("%s", check);
     jet2::calls::frame_end();   // what the call ring carried (calls/engine.h)
