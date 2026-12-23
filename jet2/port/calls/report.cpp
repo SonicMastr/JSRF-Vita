@@ -43,11 +43,14 @@ std::string report_line(Mode mode, const Counters& now, const Counters& before, 
     char line[512];
     snprintf(line, sizeof line,
              "calls: %s; a frame: %.1f records, %.1f KB, %.1f state words in %.1f runs, %.1f contexts; %.1f waits "
-             "%.1f ms (%s); ring full %llu; device thread %.1f ms busy; check %llu changed",
+             "%.1f ms (%s); %.1f announcements waited %.1f ms; ring full %llu; device thread %.1f ms busy; check %llu "
+             "changed",
              name_of(mode), a_frame(now.records - before.records),
              a_frame(now.record_bytes - before.record_bytes) / 1024.0, a_frame(now.state_words - before.state_words),
              a_frame(now.state_word_runs - before.state_word_runs), a_frame(now.contexts - before.contexts),
              a_frame(calls), a_frame(now.waiting_us - before.waiting_us) / 1000.0, names.c_str(),
+             a_frame(now.announcements_waited - before.announcements_waited),
+             a_frame(now.announcement_us - before.announcement_us) / 1000.0,
              static_cast<unsigned long long>(now.ring_full_waits - before.ring_full_waits),
              a_frame(static_cast<uint32_t>(now.device_busy_us - before.device_busy_us)) / 1000.0,
              static_cast<unsigned long long>(now.check_differences));

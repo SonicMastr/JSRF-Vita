@@ -266,8 +266,8 @@ void jet2_calls_before_announcement(void) {
     // M30-D8).
     if (!is_game_thread()) return;
     check_reads();
-    uint64_t not_counted = 0;   // the waiting entries' time is theirs alone
-    if (wait_for_device(not_counted)) s_counters.announcements_waited++;
+    // counted apart from the waiting entries' time: an announcement comes from the game's own code, not from a call
+    if (wait_for_device(s_counters.announcement_us)) s_counters.announcements_waited++;
 }
 
 void jet2_calls_enter_waiting(uint32_t index) {

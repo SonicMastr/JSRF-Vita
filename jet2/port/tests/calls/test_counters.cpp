@@ -92,6 +92,7 @@ TEST_CASE("counters: how long the waiting entries waited, and that an announceme
         jet2_calls_before_announcement();
     }
     CHECK(jet2::calls::counters().announcements_waited == 1);
+    CHECK(jet2::calls::counters().announcement_us >= 15000);   // the device thread was held for 20 ms
     // the device thread was busy while it waited at the gate
     CHECK(eventually([] { return jet2::calls::counters().device_busy_us >= 30000; }));
 }
@@ -133,8 +134,8 @@ TEST_CASE("counters: a line every two seconds, per frame, with the three most fr
     CHECK(counter_lines(engine) ==
           std::vector<std::string>{
               "calls: inline; a frame: 0.0 records, 0.0 KB, 1.5 state words in 1.0 runs, 0.5 contexts; 3.5 waits 0.0 ms "
-              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5); ring full 0; device thread "
-              "0.0 ms busy; check 0 changed"});
+              "(D3DResource_Release 1.5, D3DDevice_Swap 1.0, D3DDevice_CreateTexture 0.5); 0.0 announcements waited "
+              "0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed"});
 
     // the next interval counts only itself: one frame and no waits
     D3DDevice_DrawVertices(4, 0, 3);
@@ -143,7 +144,7 @@ TEST_CASE("counters: a line every two seconds, per frame, with the three most fr
     REQUIRE(counter_lines(engine).size() == 2);
     CHECK(counter_lines(engine)[1] ==
           "calls: inline; a frame: 0.0 records, 0.0 KB, 0.0 state words in 0.0 runs, 0.0 contexts; 0.0 waits 0.0 ms "
-          "(none); ring full 0; device thread 0.0 ms busy; check 0 changed");
+          "(none); 0.0 announcements waited 0.0 ms; ring full 0; device thread 0.0 ms busy; check 0 changed");
 }
 
 TEST_CASE("counters: the line of thread mode carries the records, and check mode's what it found changed") {

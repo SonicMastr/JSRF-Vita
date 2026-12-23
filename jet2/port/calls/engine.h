@@ -32,6 +32,7 @@ struct Counters {
     std::vector<uint64_t> waits;              // calls of each waiting entry, by its index
     uint64_t waiting_us = 0;                  // waited in them for the device thread
     uint64_t announcements_waited = 0;        // announcements that had to wait
+    uint64_t announcement_us = 0;             // and how long they did
     uint64_t ring_full_waits = 0;
     uint32_t device_busy_us = 0;              // from the device thread's wake to its sleep; wraps
     uint64_t check_differences = 0;           // check mode: ranges a draw read that changed before the next waiting point
