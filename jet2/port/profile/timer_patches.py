@@ -15,17 +15,21 @@ ACTOR_CALL = re.compile(
 
 
 def host_edits():
-    """What is left of the input read, and the frame's event pump, as parts of their own."""
+    """The parts of the input read, and the frame's event pump, as parts of their own."""
     def timed(name, old, call, why):
         return (name, old, old.replace(call + ';', f'JET2_SECTION("{why}", {call});'), 1, why)
 
+    def between(name, lines, why):
+        indent = lines[:len(lines) - len(lines.lstrip('\t'))]
+        return (name, lines, f'{indent}JET2_BEGIN("{why}");\n{lines}{indent}JET2_END();\n', 1, why)
+
     return [
         ('sdlwindow.cpp', '#include "pads.h"\n', '#include "pads.h"\n' + INCLUDE, 1, 'the timers'),
-        ('pads.cpp', '#include "pads.h"\n', '#include "pads.h"\n' + INCLUDE, 1, 'the timers'),
         ('input.cpp', '#include "net.h"\n', '#include "net.h"\n' + INCLUDE, 1, 'the timers'),
-        timed('pads.cpp', '\tSDL_UpdateGamepads();\n', 'SDL_UpdateGamepads()', 'input: gamepad update'),
-        timed('sdlwindow.cpp', '\tSDL_PumpEvents();\n', 'SDL_PumpEvents()', 'input: event pump'),
         timed('input.cpp', '\t\tpad = LocalPad(port);\n', 'pad = LocalPad(port)', 'input: pad'),
+        between('input.cpp', '\tpads::State p = InputReplaying() ? pads::State() : pads::Read((int)port);\n',
+                'input: pad read'),
+        between('input.cpp', '\t\tKeyboard(pad);\n\t\tMouse(pad);\n', 'input: keys and mouse'),
         ('input.cpp', 'InputLogPad((int)port, *(LogPad *)&pad);',
          'JET2_SECTION("input: log", InputLogPad((int)port, *(LogPad *)&pad));', 1, 'input: log'),
         ('sdlwindow.cpp', '\tSDL_Event event;\n\twhile (SDL_PollEvent(&event)) {\n',

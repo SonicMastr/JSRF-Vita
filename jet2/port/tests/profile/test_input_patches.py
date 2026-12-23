@@ -1,6 +1,6 @@
-"""The input fix (jet2/port/input/input_patches.py) and the timers' host edits (jet2/port/profile/timer_patches.py),
-applied to Jet2's host files as the build applies them: every anchor once, in PATCH_LISTS' order. Jet2's clone is only
-read (JET2, or the path below); without it the test is skipped."""
+"""The Vita's input read (jet2/port/input/input_patches.py) and the timers' host edits
+(jet2/port/profile/timer_patches.py), applied to Jet2's host files as the build applies them: every anchor once, in
+PATCH_LISTS' order. Jet2's clone is only read (JET2, or the path below); without it the test is skipped."""
 import os
 import runpy
 import unittest
@@ -26,24 +26,38 @@ class HostEdits(unittest.TestCase):
             texts[name] = text.replace(old, new)
         return texts
 
-    def test_a_tick_no_longer_asks_the_system_for_input_on_the_vita(self):
+    def body(self, text, signature):
+        """The first lines of the function with this signature."""
+        return text.split(signature + ' {\n', 1)[1][:200]
+
+    def test_a_pad_is_read_from_sce_ctrl_on_the_vita(self):
+        text = self.patched()['pads.cpp']
+        self.assertIn('vita_pad.h"', text)
+        for signature, vita in (('void Start()', 'vitapad::start();\n\treturn;'),
+                                ('State Read(int port)', 'return vitapad::read(port);'),
+                                ('bool Connected(int port)', 'return port == 0;'),
+                                ('bool Rumble(int port, WORD left, WORD right)', 'return port == 0;')):
+            self.assertTrue(self.body(text, signature).startswith(f'#ifdef __vita__\n\t{vita}'), signature)
+
+    def test_the_vita_has_no_keyboard_or_mouse(self):
         texts = self.patched()
-        for name, call, stamp in (('sdlwindow.cpp', 'SDL_PumpEvents()', 'refreshed'),
-                                  ('pads.cpp', 'SDL_UpdateGamepads()', 'updated')):
-            refresh = texts[name].split(call)[0].rsplit('Refresh() {', 1)[1]
-            self.assertIn(f'#ifdef __vita__\n\tif (now - {stamp} < 100) return;', refresh, name)
-            self.assertIn(f'#else\n\tif (now == {stamp}) return;', refresh, name)
+        self.assertTrue(self.body(texts['sdlwindow.cpp'], 'bool HostKeyDown(int key)')
+                        .startswith('#ifdef __vita__\n\treturn false;'))
+        self.assertIn('#ifdef __vita__\nbool HostMouseLook() { return false; }', texts['window.cpp'])
 
     def test_the_input_log_is_off_unless_asked_for_on_the_vita(self):
         text = self.patched()['inputlog.cpp']
         self.assertIn('#ifdef __vita__\n\t\tif (env && atoi(env) != 0) StartLog();', text)
 
-    def test_what_is_left_in_input_is_timed(self):
+    def test_the_parts_of_the_input_read_are_timed(self):
         texts = self.patched()
-        self.assertIn('JET2_SECTION("input: gamepad update", SDL_UpdateGamepads());', texts['pads.cpp'])
-        self.assertIn('JET2_SECTION("input: event pump", SDL_PumpEvents());', texts['sdlwindow.cpp'])
-        self.assertIn('JET2_SECTION("input: pad", pad = LocalPad(port));', texts['input.cpp'])
-        self.assertIn('JET2_SECTION("input: log", InputLogPad((int)port, *(LogPad *)&pad));', texts['input.cpp'])
+        text = texts['input.cpp']
+        self.assertIn('JET2_SECTION("input: pad", pad = LocalPad(port));', text)
+        self.assertIn('JET2_SECTION("input: log", InputLogPad((int)port, *(LogPad *)&pad));', text)
+        read = text.split('JET2_BEGIN("input: pad read");\n', 1)[1].split('JET2_END();', 1)[0]
+        self.assertIn('pads::Read((int)port)', read)
+        keys = text.split('JET2_BEGIN("input: keys and mouse");\n', 1)[1].split('JET2_END();', 1)[0]
+        self.assertIn('Keyboard(pad);\n\t\tMouse(pad);', keys)
         self.assertIn('JET2_BEGIN("event pump (frame)");', texts['sdlwindow.cpp'])
 
 
