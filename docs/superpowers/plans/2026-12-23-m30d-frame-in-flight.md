@@ -215,14 +215,15 @@ sets the fake's frame count, the game part sets the fake's game copies from valu
 ### Task 4: the phases, the digest's ticks, the documents
 
 **Files:** `jet2/port/device/phases.*` or `hooks.cpp` (where `jet2_phase_present_begin` and `_end` are),
-`jet2/port/host/renderer.cpp`, `jet2/port/README.md`, the calls README; tests where those files have them
+`jet2/port/host/renderer.cpp`, the repository's `README.md` (the Jet2 port's options) and `AGENTS.md` (the device
+thread's paragraph: the port has no README of its own); tests where those files have them
 (`jet2/port/tests/device/`).
 
 - `jet2_phase_present_begin()` and `jet2_phase_present_end()` do nothing when the caller is not the game thread
   (`jet2::calls`' own test of that), so the device part's calls of them leave the game thread's phases alone.
 - The digest's tick function in `renderer.cpp` is `jet2_calls_ticks`.
-- README: thread mode's frame in flight, `JET2_FRAME_IN_FLIGHT`, the switches that turn it off, the new part of
-  the calls line, the 512 KB default.
+- `README.md` and `AGENTS.md`: thread mode's frame in flight, `JET2_FRAME_IN_FLIGHT`, the switches that turn it
+  off, the new part of the calls line, the 512 KB default.
 
 - [ ] Failing test for the phase hooks (a call from another thread changes nothing), implement, the device suite
       and the calls suite pass. Commit: `jet2: the frame phases stay the game thread's; the digest reads the
@@ -238,7 +239,8 @@ table and why, everything this plan got wrong about the code, and every place wh
 1. Review, merge, the whole build, frozen as `gxm-m30e`.
 2. Device, title 104 s: thread mode with flight (fps against the build before; waits a frame; frame wait; ring
    full; phases), `JET2_FRAME_IN_FLIGHT=0` as the control in the same batch, `--device-thread check` (0 changed, 0
-   answers differing), pictures, a Razor CPU capture with symbols and a GPU capture.
+   answers differing), the digest of a run with flight against one without
+   (`jet2/port/digest/compare_runs.py`: same frames), pictures, a Razor CPU capture with symbols and a GPU capture.
 3. Record, delete the run files, decide what the next limit is from the capture.
 
 ## Self-review notes
