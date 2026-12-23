@@ -61,6 +61,11 @@ struct CensusDraw {
 class DrawCensus {
 public:
     void add(const CensusDraw& draw);
+    // How many kept geometries hold triangle cells (region.h) now, and the bytes of all their cells, for the report.
+    void set_cells_held(uint32_t geometries, uint32_t bytes) {
+        cells_geometries_ = geometries;
+        cells_bytes_ = bytes;
+    }
     // Writes the lines and starts again.
     void report(void (*log)(void* context, const char* line), void* context, uint32_t frame);
 
@@ -128,6 +133,7 @@ private:
     uint32_t discard_depth_ = 0;   // discarding, not blended, writing depth: the ones that stop the ISP
     uint32_t fragment_off_ = 0;    // drawn without a fragment program
     uint32_t trimmed_ = 0, trimmed_vertices_ = 0;   // drawn with a trimmed vertex program
+    uint32_t cells_geometries_ = 0, cells_bytes_ = 0;   // set_cells_held
 };
 
 }  // namespace jet2::gxm

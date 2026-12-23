@@ -490,6 +490,38 @@ TEST_CASE("region: of a vertex's float4s only those whose cells say more than th
     CHECK(cells.size() * sizeof(TriangleCells) <= 200);
 }
 
+// The cells are built for a slot that looks like a coordinate of two floats (the fetch makes its z 0 and its w 1) near
+// the texture, and for no other: a filter for cost, since the walk over the triangles is paid once a geometry.
+TEST_CASE("region: only a slot that looks like a coordinate of two floats has cells") {
+    // the coordinates' slot (slot 1) of a mesh that misses the hole, with one of its four components changed
+    const auto with = [](int component, float value) {
+        Mesh mesh = around_the_middle();
+        for (uint32_t i = 0; i < mesh.count(); ++i) mesh.vertices[8 * i + 4 + component] = value;
+        return mesh;
+    };
+    CHECK(cells_of_mesh(with(2, 1.0f)).empty());   // as a normal: z is not 0
+    CHECK(cells_of_mesh(with(3, 0.5f)).empty());   // as a colour: w is not 1
+    Mesh one_vertex = around_the_middle();
+    one_vertex.vertices[8 * 4 + 6] = 0.25f;        // one vertex's z is enough
+    CHECK(cells_of_mesh(one_vertex).empty());
+
+    // far from the texture, though a repeated texture would read the same cells
+    const auto moved = [](float u, float v) {
+        Mesh mesh = around_the_middle();
+        for (uint32_t i = 0; i < mesh.count(); ++i) {
+            mesh.vertices[8 * i + 4] += u;
+            mesh.vertices[8 * i + 5] += v;
+        }
+        return mesh;
+    };
+    CHECK(cells_of_mesh(moved(9, 0)).empty());
+    CHECK(cells_of_mesh(moved(-9, 0)).empty());
+    CHECK(cells_of_mesh(moved(0, 9)).empty());
+    CHECK(cells_of_mesh(moved(0, -9)).empty());
+    // within [-8, 8] they are built
+    CHECK(cells_of_mesh(moved(7, -7)).size() == 2);
+}
+
 TEST_CASE("region: a remembered answer is the order's too") {
     AlphaGrid grid = grid_holed_in_the_middle();
     grid.serial = 3;

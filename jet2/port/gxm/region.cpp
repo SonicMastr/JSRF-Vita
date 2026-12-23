@@ -77,10 +77,13 @@ uint32_t cells_of(float first, float last, uint32_t size, bool wrap) {
     return span(from, size - 1) | span(0, to - size);
 }
 
-// Adds to `set` every cell in one of the `rows` and one of the `columns`, one bit each.
+// Adds to `set` every cell in one of the `rows` and one of the `columns`, one bit each. Only the rows given are walked:
+// a small triangle reaches one or two, and it is walked for every triangle of a geometry.
 void add_cells(CellSet& set, uint32_t rows, uint32_t columns) {
-    for (uint32_t row = 0; rows >> row != 0; ++row)
-        if (rows >> row & 1) set.rows[row] = static_cast<uint16_t>(set.rows[row] | columns);
+    for (uint32_t left = rows; left != 0; left &= left - 1) {   // left & (left - 1) drops the lowest set bit
+        const uint32_t row = static_cast<uint32_t>(__builtin_ctz(left));
+        set.rows[row] = static_cast<uint16_t>(set.rows[row] | columns);
+    }
 }
 
 bool same_cells(const CellSet& a, const CellSet& b) { return std::memcmp(a.rows, b.rows, sizeof a.rows) == 0; }
@@ -122,25 +125,42 @@ CellSet box_proof_cells(uint32_t width, uint32_t height, const CoordinateBox& bo
 //   are used there only while every coordinate is inside [0, 1] (usable_cells), where the margin covers the edges.
 constexpr float kCellsMargin = 2.5f * kCells / kCellsSmallestSide;   // in cells: 0.15625
 
-// The coordinate past which no cells are built: near it a float still keeps a coordinate to a small part of a texel.
-constexpr float kCellsCoordinateLimit = 1024;
+// The farthest from the texture that coordinates may lie for cells to be built: near it a float keeps a coordinate to a
+// small part of a texel.
+constexpr float kCellsCoordinateLimit = 8;
 
 // The cells of one axis, one bit each, for coordinates from `low` to `high`.
 uint32_t coordinate_cells(float low, float high) {
     return wrapped_cells(floor_of(low * kCells - kCellsMargin), floor_of(high * kCells + kCellsMargin));
 }
 
+// Which float4 slots get cells: those that look like a texture coordinate, an attribute of two floats (z 0 and w 1),
+// within the limit. This is a filter for cost and no part of the proof: the walk over the triangles is paid once a
+// geometry on the device thread, and a position, a normal or a colour would pay it for nothing. A slot left out keeps
+// the box's answer.
 bool cells_built_for(const CoordinateBox& box) {
-    return box.known && box.u0 >= -kCellsCoordinateLimit && box.v0 >= -kCellsCoordinateLimit &&
+    return box.known && box.two_floats && box.u0 >= -kCellsCoordinateLimit && box.v0 >= -kCellsCoordinateLimit &&
            box.u1 <= kCellsCoordinateLimit && box.v1 <= kCellsCoordinateLimit;
+}
+
+// The lowest and the highest of three finite numbers, without the loop that std::min of a list makes.
+float lowest(float a, float b, float c) {
+    const float ab = a < b ? a : b;
+    return ab < c ? ab : c;
+}
+
+float highest(float a, float b, float c) {
+    const float ab = a > b ? a : b;
+    return ab > c ? ab : c;
 }
 
 // The cells of one slot's coordinates `uv` (the first vertex's; `stride_floats` apart) for the indices as a list and as
 // a strip, each triangle by its own box. Stops where the list's cells are `whole`: a strip has the list's triangles too,
-// so neither can then say more than the box.
-void slot_cells(const float* uv, uint32_t stride_floats, const uint32_t* indices, uint32_t index_count,
-                const CellSet& whole, CellSet& list, CellSet& strip) {
-    for (uint32_t i = 0; i + 2 < index_count; ++i) {
+// so neither can then say more than the box. Returns how many windows of three indices it looked at.
+uint32_t slot_cells(const float* uv, uint32_t stride_floats, const uint32_t* indices, uint32_t index_count,
+                    const CellSet& whole, CellSet& list, CellSet& strip) {
+    uint32_t i = 0;
+    for (; i + 2 < index_count; ++i) {
         const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
         // a vertex twice: no area, so nothing is drawn (strips are joined by such triangles: SDK reference, Graphics
         // Internals Guide line 293)
@@ -148,13 +168,14 @@ void slot_cells(const float* uv, uint32_t stride_floats, const uint32_t* indices
         const float* const p = uv + static_cast<size_t>(a) * stride_floats;
         const float* const q = uv + static_cast<size_t>(b) * stride_floats;
         const float* const r = uv + static_cast<size_t>(c) * stride_floats;
-        const uint32_t rows = coordinate_cells(std::min({p[1], q[1], r[1]}), std::max({p[1], q[1], r[1]}));
-        const uint32_t columns = coordinate_cells(std::min({p[0], q[0], r[0]}), std::max({p[0], q[0], r[0]}));
+        const uint32_t rows = coordinate_cells(lowest(p[1], q[1], r[1]), highest(p[1], q[1], r[1]));
+        const uint32_t columns = coordinate_cells(lowest(p[0], q[0], r[0]), highest(p[0], q[0], r[0]));
         add_cells(strip, rows, columns);
         if (i % 3 != 0) continue;   // a list's triangles are every third window of a strip's
         add_cells(list, rows, columns);
-        if (same_cells(list, whole)) return;
+        if (same_cells(list, whole)) return i + 1;
     }
+    return i;
 }
 
 // The triangles' cells of `slot` for a draw that makes `order` of the indices, or null where they do not hold: a texture
@@ -319,6 +340,8 @@ CoordinateBox coordinate_box(const float* uv, uint32_t stride_floats, uint32_t c
     box.u0 = box.u1 = uv[0];
     box.v0 = box.v1 = uv[1];
     bool finite = true;
+    const bool float4s = stride_floats >= 4;
+    bool two_floats = float4s;
     for (uint32_t i = 0; i < count; ++i, uv += stride_floats) {
         const float u = uv[0], v = uv[1];
         // a NaN fails every comparison, so it must be looked for by itself
@@ -327,8 +350,10 @@ CoordinateBox coordinate_box(const float* uv, uint32_t stride_floats, uint32_t c
         box.u1 = std::max(box.u1, u);
         box.v0 = std::min(box.v0, v);
         box.v1 = std::max(box.v1, v);
+        if (float4s) two_floats &= uv[2] == 0 && uv[3] == 1;
     }
     box.known = finite;
+    box.two_floats = two_floats;
     return box;
 }
 
@@ -340,8 +365,9 @@ uint8_t region_min_alpha(const AlphaGrid& grid, uint32_t width, uint32_t height,
 
 std::vector<TriangleCells> triangle_cells(const float* vertices, uint32_t stride_floats, uint32_t slots,
                                           uint32_t vertex_count, const uint32_t* indices, uint32_t index_count,
-                                          const CoordinateBox* boxes) {
+                                          const CoordinateBox* boxes, uint32_t* walked) {
     std::vector<TriangleCells> found;
+    if (walked != nullptr) std::fill_n(walked, slots, 0u);
     if (index_count < 3) return found;
     // an index that names no vertex: the geometry is never drawn (resources.cpp), and there is nothing to read
     for (uint32_t i = 0; i < index_count; ++i)
@@ -351,7 +377,8 @@ std::vector<TriangleCells> triangle_cells(const float* vertices, uint32_t stride
         if (!cells_built_for(box)) continue;
         CellSet whole, list, strip;
         add_cells(whole, coordinate_cells(box.v0, box.v1), coordinate_cells(box.u0, box.u1));
-        slot_cells(vertices + 4 * slot, stride_floats, indices, index_count, whole, list, strip);
+        const uint32_t windows = slot_cells(vertices + 4 * slot, stride_floats, indices, index_count, whole, list, strip);
+        if (walked != nullptr) walked[slot] = windows;
         if (same_cells(list, whole)) continue;
         found.push_back(TriangleCells{static_cast<uint8_t>(slot), CellOrder::kList, list});
         if (!same_cells(strip, whole))

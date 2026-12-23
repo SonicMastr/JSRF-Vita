@@ -246,8 +246,10 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
                                   decision_indices_[i]);
         }
         if (used < static_cast<int>(sizeof line))
-            std::snprintf(line + used, sizeof line - used, " blended and kept: depth write %u, blend factors %u",
-                          blended_depth_, blended_factors_);
+            std::snprintf(line + used, sizeof line - used,
+                          " blended and kept: depth write %u, blend factors %u; triangle cells held by %u geometries, "
+                          "%u bytes",
+                          blended_depth_, blended_factors_, cells_geometries_, cells_bytes_);
         log(context, line);
         if (blended_depth_ + blended_factors_ != 0) {
             used = std::snprintf(line, sizeof line, "gxm census blended draws that keep the test (draws/indices):");

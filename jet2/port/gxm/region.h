@@ -40,10 +40,13 @@ bool build_alpha_grid(AlphaGrid& grid, gpu::Format format, const uint8_t* data, 
 bool fold_alpha_level(AlphaGrid& grid, gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
                       uint32_t row_pitch);
 
-// The box of a set of coordinates. `known` is false where a coordinate is not a finite number.
+// The box of a set of coordinates. `known` is false where a coordinate is not a finite number. `two_floats` says that
+// every vertex's z is 0 and w is 1, as the fetch fills them for an attribute of two floats; it is looked at only where
+// the vertices are float4s (`stride_floats` of 4 or more).
 struct CoordinateBox {
     float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     bool known = false;
+    bool two_floats = false;
 };
 CoordinateBox coordinate_box(const float* uv, uint32_t stride_floats, uint32_t count);
 
@@ -77,10 +80,12 @@ struct TriangleCells {
 
 // The TriangleCells of a geometry, only where they say more than the slot's box. `vertices` are `vertex_count` vertices
 // of `slots` float4s, `stride_floats` floats apart; `boxes` is the coordinate_box of each slot; `indices` are drawn
-// whole. Empty where an index names no vertex.
+// whole. Empty where an index names no vertex. Only the slots that look like a texture coordinate of two floats, within
+// [-8, 8], are walked (a filter for cost: the others keep the box's answer). `walked`, if given, gets `slots` counts:
+// the windows of three indices looked at for each slot, for the cost test.
 std::vector<TriangleCells> triangle_cells(const float* vertices, uint32_t stride_floats, uint32_t slots,
                                           uint32_t vertex_count, const uint32_t* indices, uint32_t index_count,
-                                          const CoordinateBox* boxes);
+                                          const CoordinateBox* boxes, uint32_t* walked = nullptr);
 
 // The two smallest alphas that a sample of one texture unit's draw can return: by the box of its coordinates
 // (region_min_alpha), and by that box and its triangles' cells together, which is never less. Where the cells cannot be

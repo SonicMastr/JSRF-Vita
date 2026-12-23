@@ -141,10 +141,19 @@ void GxmSink::create_geometry(gpu::Geometry* geometry, const float*, uint32_t, u
                               void* block) {
     Timed timed(current_frame_.upload_us);
     worker_.write_geometry(*geometry, block, staging_);
+    if (!geometry->triangle_cells.empty()) {
+        ++cells_held_;
+        cells_held_bytes_ += static_cast<uint32_t>(geometry->triangle_cells.size() * sizeof(TriangleCells));
+    }
 }
 
-// Its memory is the device's, freed after the frames that read it.
-void GxmSink::release_geometry(gpu::Geometry*) {}
+// Its memory is the device's, freed after the frames that read it: the object is whole until this returns (objects.h).
+void GxmSink::release_geometry(gpu::Geometry* geometry) {
+    if (!geometry->triangle_cells.empty()) {
+        --cells_held_;
+        cells_held_bytes_ -= static_cast<uint32_t>(geometry->triangle_cells.size() * sizeof(TriangleCells));
+    }
+}
 
 void GxmSink::wait_converted(TextureEntry& entry) {
     if (entry.kind != TextureEntry::Kind::Sampled || entry.converted) return;
@@ -697,7 +706,10 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
         if (!draw_display_scene(shown, width, height, done)) return;
     }
     scene_place_ = 0;
-    if (census_frame_) census_.report(config_.log, config_.log_context, frame);
+    if (census_frame_) {
+        census_.set_cells_held(cells_held_, cells_held_bytes_);
+        census_.report(config_.log, config_.log_context, frame);
+    }
     // the next frame is counted every five seconds
     const uint64_t now_us = calls::now_us();
     census_frame_ = now_us - census_at_us_ >= 5000000;

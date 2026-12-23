@@ -439,6 +439,32 @@ TEST_CASE("the census says how many draws only the region they read drew without
     CHECK(census.find("; blending turned off 2/6 indices (1 by region);") != std::string::npos);
 }
 
+TEST_CASE("the census says how many kept geometries hold triangle cells, and their bytes") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    gpu::Geometry held, bare;
+    held.triangle_cells.assign(2, jet2::gxm::TriangleCells{});
+    float vertices[32] = {};
+    const uint32_t indices[3] = {0, 1, 2};
+    rig.create_geometry(held, vertices, 4, indices, 3);
+    rig.create_geometry(bare, vertices, 4, indices, 3);
+    // the alpha test line of the census of a frame with one draw
+    const auto counted = [&] {
+        fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+        rig.end_frame(main.colour, 640, 480);
+        rig.sink_lines.clear();
+        rig.submit(rig.draw(&main.colour, &main.depth));
+        rig.end_frame(main.colour, 640, 480);
+        for (const std::string& line : rig.sink_lines)
+            if (line.rfind("gxm census alpha test", 0) == 0) return line;
+        return std::string();
+    };
+    CHECK(counted().find("; triangle cells held by 1 geometries, 68 bytes") != std::string::npos);
+    rig.recorder.release_geometry(&held);
+    rig.play();
+    CHECK(counted().find("; triangle cells held by 0 geometries, 0 bytes") != std::string::npos);
+}
+
 TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {
     Rig rig;
     MainTargets main(rig);

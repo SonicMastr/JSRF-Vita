@@ -52,7 +52,8 @@ TEST_CASE("census: a frame's draws by pass type and the programs used most") {
     CHECK(lines[4] == "gxm census pair vertex 0000000000000000 pixel 0000000000000011: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[5] == "gxm census pair vertex 0000000000000000 pixel 0000000000000022: 2 draws, 0 vertices, 60 indices");
     CHECK(lines[1] ==
-          "gxm census alpha test (draws/indices): no test 4/120, blended and kept: depth write 0, blend factors 0");
+          "gxm census alpha test (draws/indices): no test 4/120, blended and kept: depth write 0, blend factors 0; "
+          "triangle cells held by 0 geometries, 0 bytes");
     lines.erase(lines.begin() + 1);
     CHECK(lines[0] ==
           "gxm census of frame 7: 4 draws: opaque 1, opaque with discard 2, blended 1, blended with discard 0; blending turned "
