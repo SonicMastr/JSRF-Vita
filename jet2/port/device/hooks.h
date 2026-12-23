@@ -27,6 +27,7 @@
 #include "phases.h"
 #include "placement.h"
 #include "recent.h"
+#include "temporary_rows.h"
 #include "tracker.h"
 
 // For the game's sources, which know nothing of the rest.

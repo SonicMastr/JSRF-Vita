@@ -186,6 +186,20 @@ DRAW_PATH = [
           'on the picture, so the title screen does not move it'),
 ]
 
+# PlaceOf's vertex program reads the game's constant table with c58 and c59 set for the viewport. They are written in
+# place and put back (temporary_rows.h) instead of in a copy of all 192 registers made for every such draw. Only the
+# game thread touches s_constants, and RunVertexProgram only reads it. These come after DRAW_PATH, one of whose edits
+# is anchored on the line the first of these replaces.
+PLACEMENT = [
+    ('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
+     'jet2::device::TemporaryRows viewportRows;   // of s_constants: put back at every return\n\tXMatrix all;', 1,
+     'declared here, so that every return below restores the rows'),
+    ('device.cpp', '\t\tmemcpy(c, s_constants, sizeof c);\n', '', 1, 'no copy of the constants'),
+    ('device.cpp', 'memcpy(c[58], scale, 16);\n\t\t\tmemcpy(c[59], offset, 16);',
+     'viewportRows.write(s_constants + 58, scale, offset);', 1, 'the two rows, saved first'),
+    ('device.cpp', 'v, c, pos);', 'v, s_constants, pos);', 1, "the program reads the game's table"),
+]
+
 # Edits of text the GXM renderer's list brings in, so this list must be applied after it (config.PATCH_LISTS' order).
 AFTER_GXM = [
     ('device.cpp', 'memcmp(&now, &inputs, sizeof now)', 'jet2::device::words_differ(&now, &inputs, sizeof now)', 1,
@@ -209,7 +223,7 @@ AFTER_GXM = [
           'the end of it'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + AFTER_GXM
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + AFTER_GXM
 
 
 def host_edits():
