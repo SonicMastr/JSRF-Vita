@@ -21,6 +21,7 @@ public:
     void set_interval(unsigned interval) { interval_ = interval; }
     unsigned interval() const { return interval_; }
     void next_frame() { frame_++; }
+    uint32_t frame() const { return frame_; }
 
     // The resource was hashed just now for another reason: its next turn comes within the interval.
     void start(Verify & verify) {

@@ -114,6 +114,14 @@ TEST_CASE("a resource not used for a while is verified at its next use") {
     CHECK_FALSE(schedule.due(entry));
 }
 
+TEST_CASE("the schedule counts frames, never 0") {
+    Schedule schedule(32);
+    const uint32_t first = schedule.frame();
+    CHECK(first != 0);
+    schedule.next_frame();
+    CHECK(schedule.frame() == first + 1);
+}
+
 TEST_CASE("verify all verifies at every use, verify off never") {
     Schedule all(1), off(0);
     Verify a, b;

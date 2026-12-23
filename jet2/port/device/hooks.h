@@ -31,6 +31,8 @@ extern bool timing;   // --device-timing
 inline uint32_t generation(uintptr_t base) { return tracker.generations.of(base); }
 inline void written(uintptr_t base) { tracker.generations.written(base); }
 inline void mission_loaded() { tracker.generations.everything_written(); }
+// The frame's number, never 0.
+inline uint32_t frame() { return tracker.schedule.frame(); }
 
 // Microseconds of the monotonic clock.
 uint64_t now_us();

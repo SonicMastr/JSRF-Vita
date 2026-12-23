@@ -53,7 +53,20 @@ TEXTURES = [
      'info.format);\n\t\t\t}', 1, 'the time of texture hashing'),
     before('textures.cpp', 'if (!entry.texture || hash != entry.hash) {',
            'jet2::device::tracker.texture_hashed(written, texture->Data, entry.texture && hash != entry.hash, '
-           'info.width, info.height, info.format);\n\t\t\t', 'a change no call announced is logged and demotes it'),
+           'info.width, info.height, info.format);\n\t\t\t'
+           'if (entry.texture && hash != entry.hash) g_textureEpoch++;   // no TextureMemo keeps the one released\n'
+           '\t\t\t', 'a change no call announced is logged and demotes it'),
+]
+
+# Prepare asks HostGetTexture only when its memo of a texture is out of date: without a new one each frame, a texture
+# set draw after draw would never be looked at again, so never verified.
+MEMO = [
+    after('device.cpp', '\tunsigned textureEpoch, targetEpoch;\n', '\tuint32_t frame;   // the frame it was looked up in\n',
+          "a memo's age"),
+    ('device.cpp', 'memo.textureEpoch != g_textureEpoch || memo.targetEpoch != s_targetEpoch) {',
+     'memo.textureEpoch != g_textureEpoch || memo.targetEpoch != s_targetEpoch || memo.frame != jet2::device::frame()) {',
+     1, 'each texture in use is looked at once a frame'),
+    after('device.cpp', 'memo.targetEpoch = s_targetEpoch;', '\n\t\t\tmemo.frame = jet2::device::frame();', "the memo's frame"),
 ]
 
 GEOMETRY = [
@@ -109,7 +122,7 @@ COUNTERS = [
             'a draw call: counted, timed, its caller kept') for draw in DRAWS],
 ]
 
-HOST_EDITS = TEXTURES + GEOMETRY + COUNTERS
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS
 
 
 def host_edits():
