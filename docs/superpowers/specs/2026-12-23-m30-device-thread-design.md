@@ -58,9 +58,10 @@ not in the table, so a new Jet2 version cannot add an unclassified one.
 
 | Class | What the game's call does | Which |
 |---|---|---|
-| direct | runs Jet2's function as today, on the caller's thread | only an entry that is hot on the game thread or is called from other threads, and that touches no state the device thread uses. The stores into the game's own state arrays (the 29 `STATE_SETTER`s, `SetRenderState_Simple`, the four `SetTextureState_*`); `SetPixelShader` and `SetPixelShaderConstant` (D5); header arithmetic (`D3DSurface_GetDesc`, `D3DTexture_GetLevelDesc`, `D3DResource_GetType`, the three `XGSet...Header`); constants (`Direct3DCreate8`, the caps and mode queries, tiles, gamma, `D3DDevice_AddRef`, `D3DDevice_Release`, `GetRasterStatus`); the clock and entries other threads call (`BlockUntilVerticalBlank`, `SetVerticalBlankCallback`, `HostGameSeconds`, `HostTicks`, `HostFast`, `HostTraceOn`, `HostLogAddressSpace`); the game thread's own state (`HostSkipDraw`, `HostFrameNumber`, `HostHudAway`); and two that read only mod files (`HostTitleOnlineDrawn`, `HostModGraffiti`) |
-| recorded | copies its arguments into the call ring and returns; the device thread calls Jet2's function | the hot calls of a frame: `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `Begin`, `SetVertexData2f`, `SetVertexData4f`, `End`, `SetTransform`, `SetTexture`, `SetStreamSource`, `SetIndices`, `SetVertexShader`, `SetVertexShaderConstant`, `SetLight`, `LightEnable`, `SetMaterial`, `SetViewport`, `Clear`, `HostBackdrop`, `HostEndScene` |
-| waiting | waits until the device thread has played everything recorded, then runs Jet2's function on the game thread | everything else: creates, `D3DResource_AddRef`, `D3DResource_Release`, `Register`, contiguous memory, every lock, `GetSurfaceLevel`, `GetBackBuffer`, `GetDepthStencilSurface`, `GetTexture2`, `GetTransform`, `SetRenderTarget`, `CopyRects`, `Swap`, `Reset`, `CreateDevice`, shader create and delete, `SetShaderConstantMode`, `DrawIndexedVerticesUP` (no caller), `HostHudBar`, `HostWindowBar`, `HostShrinkScene`, `HostGraphicsShowing`, `HostTextureMission`, and the settings entries of `host/window.cpp` (`HostApplyDisplaySettings`, `HostRemakeTargets`, `HostSetVSync`, `HostMaxSamples`, `HostSetTickRate`, `HostPendingTickRate`, the HDR ones) |
+| direct | runs Jet2's function as today, on the caller's thread | only an entry that is hot on the game thread or is called from other threads, and that touches no state the device thread uses. The stores into the game's own state arrays (the 29 `STATE_SETTER`s, `SetRenderState_Simple`, the four `SetTextureState_*`); `SetPixelShader` and `SetPixelShaderConstant` (D5); header arithmetic that only reads (`D3DSurface_GetDesc`, `D3DTexture_GetLevelDesc`, `D3DResource_GetType`); constants (`Direct3DCreate8`, the caps and mode queries, tiles, gamma, `D3DDevice_AddRef`, `D3DDevice_Release`, `GetRasterStatus`); the clock and entries other threads call (`BlockUntilVerticalBlank`, `SetVerticalBlankCallback`, `HostGameSeconds`, `HostTicks`, `HostFast`, `HostTraceOn`, `HostLogAddressSpace`); the game thread's own state (`HostFrameNumber`, `HostHudAway`); two that read only mod files (`HostTitleOnlineDrawn`, `HostModGraffiti`); and the settings entries of `host/window.cpp` that only store a value `Present` or `HostSkipDraw` reads on the game thread (`HostApplyDisplaySettings`, `HostRemakeTargets`, `HostSetTickRate`, `HostPendingTickRate`, `HostHdrPeak`, `HostHdrShown`), with `HostTextureMission` (an atomic flag) |
+| recorded | copies its arguments into the call ring and returns; the device thread calls Jet2's function | the hot calls of a frame: `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `Begin`, `SetVertexData2f`, `SetVertexData4f`, `End`, `SetTransform`, `SetTexture`, `SetStreamSource`, `SetIndices`, `SetVertexShader`, `SetVertexShaderConstant`, `SetShaderConstantMode`, `SetLight`, `LightEnable`, `SetMaterial`, `SetViewport`, `Clear`, `HostBackdrop`, `HostEndScene` |
+| game | answered on the game thread from a copy the entry points keep | `GetTransform`: the matrices `SetTransform` was given, identity after the device's initial state. Jet2's device layer stores them unchanged, so the copy is the same value |
+| waiting | waits until the device thread has played everything recorded, then runs Jet2's function on the game thread | everything else: creates, `D3DResource_AddRef`, `D3DResource_Release`, `Register`, contiguous memory, every lock, `GetSurfaceLevel`, `GetBackBuffer`, `GetDepthStencilSurface`, `GetTexture2`, `SetRenderTarget`, `CopyRects`, `Swap`, `Reset`, `CreateDevice`, shader create and delete, `DrawIndexedVerticesUP` (no caller), `HostHudBar`, `HostWindowBar`, `HostShrinkScene`, `HostGraphicsShowing`; `HostSkipDraw` (once a tick, when the ring is empty in Phase 1: it moves the tick count); the three `XGSet...Header` (they write a header that an unplayed draw may name; load time); and the settings entries that reach the renderer or write what a draw reads (`HostSetVSync`, `HostMaxSamples`, `HostHdrChanged`, `HostHdrPeakChanged`) |
 
 A waiting entry is for the game thread. One called from another thread is logged once as an error and runs as it
 does today (the survey found none). Symbols that are not entries at all (data such as `g_burstRequested`, and the
@@ -82,10 +83,13 @@ joins them.
   then `jet2dev_D3DDevice_SetTransform`, and so is every call of it from inside the device layer, which is right: the
   device layer calls itself on whichever thread holds it.
 - Recorded entries: `jet2/port/calls/entry_points.cpp` defines the real names. Each copies its arguments into the call
-  ring (D3). `jet2/port/calls/replay.cpp`, compiled with the same forced header, calls Jet2's functions.
+  ring (D3). `jet2/port/calls/replay.cpp` calls Jet2's functions by their `jet2dev_` names; only Jet2's three files
+  are compiled with the forced header.
 - Waiting entries: a generated assembly file defines each real name as six instructions: save the argument registers
   (`r0`-`r3`, `d0`-`d7`), call `jet2_calls_enter_waiting`, restore, and branch to `jet2dev_<name>`. So a waiting
-  entry needs no prototype, and Jet2's function returns straight to the game.
+  entry needs no prototype, and Jet2's function returns straight to the game. The four with C++ names
+  (`HostSetVSync`, `HostMaxSamples`, `HostHdrChanged`, `HostHdrPeakChanged`) are written out with their types
+  instead, because their symbol names carry them.
 - Direct entries are not renamed.
 
 The header and the assembly file are generated from `entries.py` at build time; nothing of Jet2 is copied.
@@ -118,7 +122,9 @@ in the game, survey Part C), and Jet2's device layer reads them at each draw. So
   time with `words_differ`) and records the words that differ. The replay stores them. Equal arrays record nothing.
 - The functions that write the game's arrays for the game stay direct and keep writing the game's arrays: in
   `device.cpp` the region of the `STATE_SETTER`s and `SetTextureState_*`, the pixel shader region (D5) and
-  `InitState` are compiled with the renames switched off (`#pragma push_macro`, `#undef`, `#pragma pop_macro`).
+  `InitState` are compiled with the two arrays' renames switched off (`#pragma push_macro`, `#undef`,
+  `#pragma pop_macro`). `InitState` runs inside a waiting entry; a call at its end stores the words that differ
+  into the device's arrays at once.
 - The device layer's own write, the temporary `FOGENABLE = 0` of the "no fog" option in `DrawPlaced`, lands in the
   device's array, which is where the draw reads it.
 
@@ -135,7 +141,7 @@ Three recorded or direct entries change something the game reads before the repl
 | `SetTransform` | `g_viewVolume`, which Jet2 widens for the wide screen when the projection is set and the game's culling reads later in the frame | an anchored edit ends `D3DDevice_SetTransform` before that block and makes the block a function of its own, `jet2_SetTransform_game`, which the entry point calls on the game thread. It reads `s_wideScale`, which changes only inside waiting entries |
 | `SetPixelShader`, `SetPixelShaderConstant` | the render state words 0 to 56 and the three after, which Jet2 copies from the shader's definition | both stay direct and run whole on the game thread, on the game's array and on a game-side copy of `s_pixelShader` (the same macro region as D4). One inserted line at the end of `SetPixelShader` records "the device's `s_pixelShader` is this definition" (`jet2dev_set_pixel_shader`); the words reach the device with the next draw's state words. `DeletePixelShader` (waiting) also clears the game-side copy |
 
-`GetTransform` and `GetTexture2` wait in Phase 1.
+`GetTexture2` waits in Phase 1.
 
 ### D6. What the device layer reads from the game during a draw
 
@@ -189,17 +195,26 @@ such producer. A check mode (D10) looks for one on the device.
   entries call them. This is the whole mechanism of D2, D4, D5 and D6 with no threading, and it must draw exactly
   what the build before it draws.
 - `thread`: as designed above.
+- `check`: `inline`, and it looks for D8's gap (D10).
 
 The default is `inline` until the device checks of section 8 pass, and `thread` after. Without CapUnlocker (three
-cores) the mode is `inline` and the threads are placed as today.
+cores) `thread` falls back to `inline`, and the threads are placed as today.
 
 ### D10. The check mode
 
-`JET2_CALL_CHECK=1`, for runs that look for D8's gap: at each recorded draw from a vertex buffer the game thread
-hashes the bytes the draw names (the vertex range for `DrawVertices`; the indices, and the vertex bytes between the
-lowest and highest index, for `DrawIndexedVertices`) and puts the hash in the record. The replay hashes again before it
-draws. A difference is logged once per caller with both hashes and counted; the run's last log line of the mechanism
-gives the count. It is slow and never on by default.
+It answers one question exactly: would any draw have read other bytes if a device thread had played it later?
+
+The draws run at once, as in `inline`, so the picture is the reference. Two inserted lines in Jet2's device layer
+report what a draw that is not kept reads from the game's memory as it reads it: in `Fetch`, each stream's vertex
+range; in `DrawIndices`, the indices. The check hashes each range and keeps (address, bytes, hash, the draw's caller)
+in a list. At every point where `thread` mode waits for the device thread (a waiting entry, a memory announcement,
+which includes `Swap`), before anything else runs, it hashes every listed range again and empties the list. A range
+whose bytes changed is one a device thread could have read after the change: it is logged with the draw's caller,
+once a caller, and counted; the frame line of D12 gives the count.
+
+This is the latest a replay can run in Phase 1, so a run with no difference shows that no draw of that run depends on
+when it is played. The check covers vertex and index bytes. Texture memory keeps Jet2's sampled check, which a replay
+runs within the same frame. It is slow and never on by default.
 
 ### D11. Thread placement
 
@@ -235,7 +250,7 @@ The survey's hazards for a replay later in the same frame, and where each is set
 | 6 | `D3D__IndexData` read live by `DrawKept` and `Watch` | D4: the device's own copy |
 | 7 | A generation read live stamps new bytes as old | D8: the announcement waits first, so no unplayed draw is left to read the generation it raises |
 | 8 | The draw's action read from the game mid-draw | D6 |
-| 9 | Values the game reads that the replay would set late | D5; `GetTransform`, `GetTexture2`, descriptions: waiting or direct |
+| 9 | Values the game reads that the replay would set late | D5; `GetTransform` from the game thread's copy; `GetTexture2`, descriptions: waiting or direct |
 | 10 | "No fog" writes the state array during a draw | D4 |
 | 11 | Counts that are not atomic (`Common`, `g_textureEpoch`, `s_targetEpoch`) | one holder at a time (D7): every entry that touches them is waiting |
 
@@ -268,8 +283,8 @@ which tick and in which frame, and the tool is narrowed before it is used as evi
 - Order: a script of calls played through `inline` and through `thread` (a real second thread, a small ring so that
   it fills) reaches a fake device layer in the same order with the same bytes. Run under ThreadSanitizer as well.
 - The context record: recorded when the action changes, not otherwise.
-- The check mode: a vertex byte changed between record and replay is reported with the draw's caller; unchanged
-  bytes are not.
+- The check mode: a byte of a reported range changed before the next waiting entry is reported with the draw's
+  caller, once; unchanged ranges are not; the list is empty after each such point.
 - `entries.py`: every symbol has one class and a reason; the generated header and assembly name exactly the recorded
   and waiting symbols; `check_entries.py` fails on a symbol that is not in the table (a made-up `nm` listing).
 - The anchored edits: `check_patches.py` applies them in its three orders, and text tests assert the regions (the
@@ -278,8 +293,8 @@ which tick and in which frame, and the tool is narrowed before it is used as evi
 
 ## 6. Options and log lines added
 
-`--device-thread inline|thread`, `--shot-ticks a,b,c`, and the environment switches `JET2_EVERY_TICK`, `JET2_DIGEST`,
-`JET2_CALL_CHECK`, `JET2_CALL_RING_KB`. Log: `calls: mode ...` once at the start, the two-second line of D12, the
+`--device-thread inline|thread|check`, `--shot-ticks a,b,c`, and the environment switches `JET2_EVERY_TICK`,
+`JET2_DIGEST`, `JET2_CALL_RING_KB`. Log: `calls: mode ...` once at the start, the two-second line of D12, the
 digest lines, and the check mode's lines.
 
 ## 7. What does not change
@@ -295,12 +310,12 @@ untouched in Phase 1.
    in the flyover: equal digest lines.
 2. The digest build before M30 against the M30 build in `inline` mode: equal digest lines, equal shots by tick.
 3. `inline` against `thread`: equal digest lines, equal shots; no critical error; a clean exit.
-4. `thread` with `JET2_CALL_CHECK=1`, title: 0 differences.
+4. `check` mode, title: 0 differences.
 5. Timing at real pace (`JET2_EVERY_TICK` off), `thread` against `inline`, content matched by draws and indices of
    scene 0: the game thread's milliseconds a drawn frame, the frame rate, the D12 line; a Razor CPU capture with
    symbols (the thread table must show the device thread on core 1 and the render thread on core 2) and a GPU capture.
 6. A stage (a mission, if Jet2's skip to a mission works on the port): load, play for a minute, exit; no critical
-   error, `JET2_CALL_CHECK` 0 differences.
+   error; the same stage in `check` mode: 0 differences.
 
 Success for Phase 1: checks 1 to 4 and 6 pass, and check 5 shows the game thread at least 5 ms a drawn frame shorter
 in the flyover.
