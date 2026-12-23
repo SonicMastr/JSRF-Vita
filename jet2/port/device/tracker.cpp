@@ -47,7 +47,7 @@ void Tracker::next_frame() {
     counters.released += counts.released;
 }
 
-void Tracker::queue(Resource kind, const Verify & verify, uintptr_t base, const Range & first, const Range & second) {
+void Tracker::queue(Resource kind, Verify & verify, uintptr_t base, const Range & first, const Range & second) {
     Job job;
     job.kind = kind;
     job.key = &verify;
@@ -55,10 +55,12 @@ void Tracker::queue(Resource kind, const Verify & verify, uintptr_t base, const 
     job.generation = generations.of(base);
     job.ranges[0] = first;
     job.ranges[1] = second;
-    if (verifier->submit(job))
+    if (verifier->submit(job)) {
         queued_ = true;
-    else
-        counters.queue_full++;   // its turn comes again
+    } else {
+        counters.queue_full++;
+        schedule.start(verify);   // not hashed: its turn comes again within the interval, and its wait is no longer
+    }
 }
 
 int Tracker::texture_check(uintptr_t data, size_t bytes, uint32_t & seen, Verify & verify, uint64_t sample,

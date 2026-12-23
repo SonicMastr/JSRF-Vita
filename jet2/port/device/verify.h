@@ -7,36 +7,62 @@
 
 namespace jet2::device {
 
-// When a resource was last hashed. One per kept draw or texture.
+// When a resource was last hashed and how long it waits for its next turn. One per kept draw or texture.
 struct Verify {
     uint32_t frame = 0;
+    uint32_t wait = 0;   // frames; 0: the schedule's interval
 };
 
 // Which uses hash: each resource once every `interval` frames it is used in, their turns spread over the interval, so
-// about 1/interval of what is in use is hashed each frame. A write no call announced is therefore used stale for at
-// most interval - 1 frames. interval 1: every use ("all"); 0: never.
+// about 1/interval of what is in use is hashed each frame. interval 1: every use ("all"); 0: never.
+//
+// A resource that keeps passing waits twice as long each time, up to `longest` frames: the hashing reads a megabyte
+// a frame at the interval alone, through the one second-level cache the four cores share, and with it off the game
+// thread ran a millisecond a frame faster (runs m30j j1-j3, jet2.out/opt/device-results-2026-12-22.md). Nearly all of
+// what is hashed never changes after it is made. A write no call announced is therefore used stale for at most
+// interval - 1 frames in a resource not yet checked, and at most longest - 1 in one that has passed its checks; the
+// four-word sample taken at every use (fast_hash.h) still catches at once any write that reaches one of its words.
 class Schedule {
 public:
-    explicit Schedule(unsigned interval = 32) : interval_(interval) {}
+    explicit Schedule(unsigned interval = 32, unsigned longest = 0) : interval_(interval), longest_(longest) {}
     void set_interval(unsigned interval) { interval_ = interval; }
+    // The longest wait of a resource that keeps passing; at or below the interval: every wait is the interval.
+    void set_longest(unsigned longest) { longest_ = longest; }
     unsigned interval() const { return interval_; }
+    unsigned longest() const { return longest_; }
     void next_frame() { frame_++; }
     uint32_t frame() const { return frame_; }
 
-    // The resource was hashed just now for another reason: its next turn comes within the interval.
+    // The resource was hashed just now for another reason (it is new, or was written with notice): its next turn
+    // comes within the interval.
     void start(Verify & verify) {
         verify.frame = frame_ - (interval_ > 1 ? phase_++ % interval_ : 0);
+        verify.wait = 0;
     }
     // Is it this use's turn? If so the caller hashes, and the turn is taken.
     bool due(Verify & verify) {
         if (!interval_) return false;
-        if (interval_ > 1 && frame_ - verify.frame < interval_) return false;
+        if (interval_ == 1) {
+            verify.frame = frame_;
+            return true;
+        }
+        const uint32_t wait = verify.wait ? verify.wait : interval_;
+        if (frame_ - verify.frame < wait) return false;
         verify.frame = frame_;
+        if (wait < longest_) {
+            // Its turns so far found nothing (a resource caught changed leaves the schedule): the next wait is twice
+            // as long. Every second resource takes one more turn after the old wait first, or those that had their
+            // turns within one interval would have them within that same interval of every longer wait.
+            const uint32_t longer = wait * 2 < longest_ ? wait * 2 : longest_;
+            verify.wait = longer;
+            if (phase_++ & 1) verify.frame -= longer - wait;
+        }
         return true;
     }
 
 private:
     unsigned interval_;
+    unsigned longest_;
     uint32_t frame_ = 1;
     unsigned phase_ = 0;
 };

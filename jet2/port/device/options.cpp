@@ -27,12 +27,21 @@ bool apply_verify(Options & options, const std::string & value) {
     return true;
 }
 
+bool apply_frames(unsigned & option, const std::string & value) {
+    char * end = nullptr;
+    const unsigned long number = strtoul(value.c_str(), &end, 10);
+    if (value.empty() || *end || number > 1000000) return false;
+    option = unsigned(number);
+    return true;
+}
+
 }  // namespace
 
 bool apply_option(Options & options, const std::string & name, const std::string & value) {
     if (name == "--device-timing") return apply_switch(options.timing, value);
     if (name == "--verify-thread") return apply_switch(options.verify_thread, value);
     if (name == "--verify-kept") return apply_verify(options, value);
+    if (name == "--verify-longest") return apply_frames(options.verify_longest, value);
     if (name == "--check-address") return apply_switch(options.check_address, value);
     return false;
 }

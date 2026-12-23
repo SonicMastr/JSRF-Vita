@@ -30,14 +30,18 @@ void load_options() {
         for (const auto & [name, value] : config.other) apply_option(options, name, value);
     if (const char * value = getenv("JET2_DEVICE_TIMING")) apply_option(options, "--device-timing", value);
     if (const char * value = getenv("JET2_VERIFY_KEPT")) apply_option(options, "--verify-kept", value);
+    if (const char * value = getenv("JET2_VERIFY_LONGEST")) apply_option(options, "--verify-longest", value);
     if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
     if (const char * value = getenv("JET2_CHECK_ADDRESS")) apply_option(options, "--check-address", value);
     timing = options.timing;
     frame_dumps = getenv("JSRF_DUMP") != nullptr;
     tracker.schedule.set_interval(options.verify_interval);
-    HostLog("device: timing %s, kept draws and textures verified %s (every %u frames)", options.timing ? "on" : "off",
+    tracker.schedule.set_longest(options.verify_longest);
+    HostLog("device: timing %s, kept draws and textures verified %s (every %u frames, up to %u once they keep passing)",
+            options.timing ? "on" : "off",
             options.verify_all ? "at every use" : options.verify_interval ? "in turn" : "never",
-            options.verify_interval);
+            options.verify_interval,
+            options.verify_longest > options.verify_interval ? options.verify_longest : options.verify_interval);
     if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier))
         tracker.verifier = &verifier;
     HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");

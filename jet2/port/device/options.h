@@ -2,6 +2,8 @@
 //   --device-timing 1|0          the once-a-second "device:" line with times (JET2_DEVICE_TIMING)
 //   --verify-kept all|off|<N>    verify each kept draw and texture once every N frames (default 32), at every use and
 //                                log every unnoticed change (all), or never (off) (JET2_VERIFY_KEPT)
+//   --verify-longest <N>         a resource that keeps passing waits twice as long each time, up to N frames
+//                                (default 256; 0: every wait is the interval) (JET2_VERIFY_LONGEST)
 //   --verify-thread 1|0          the turns are verified on a worker (default) or on the game thread
 //                                (JET2_VERIFY_THREAD); "all" always verifies on the game thread
 //   --check-address 1|0          with the null renderer, count the draws that read constants below c96 through a0
@@ -16,6 +18,7 @@ struct Options {
     bool timing = false;
     bool verify_all = false;
     unsigned verify_interval = 32;
+    unsigned verify_longest = 256;
     bool verify_thread = true;
     bool check_address = false;
 };

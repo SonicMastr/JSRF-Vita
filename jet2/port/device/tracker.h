@@ -92,7 +92,7 @@ public:
 
 private:
     void forget_demotions_of_an_earlier_mission();
-    void queue(Resource kind, const Verify & verify, uintptr_t base, const Range & first, const Range & second);
+    void queue(Resource kind, Verify & verify, uintptr_t base, const Range & first, const Range & second);
     void log(const char * format, ...) __attribute__((format(printf, 2, 3)));
 
     Log log_;

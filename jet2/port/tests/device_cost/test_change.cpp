@@ -118,6 +118,88 @@ TEST_CASE("a resource used every frame is verified again within the interval, ne
     for (unsigned frame = 16; frame < 100; frame++) CHECK(per_frame[frame] <= 3);
 }
 
+TEST_CASE("a resource that keeps passing waits twice as long each time, up to the longest wait") {
+    Schedule schedule(8, 64);
+    Verify entry;
+    schedule.start(entry);
+    std::vector<unsigned> gaps;
+    unsigned since = 0;
+    for (unsigned frame = 0; frame < 600; frame++) {
+        schedule.next_frame();
+        since++;
+        if (schedule.due(entry)) {
+            gaps.push_back(since);
+            since = 0;
+        }
+    }
+    REQUIRE(gaps.size() >= 6);
+    CHECK(gaps[0] <= 8);    // its first turn comes within the interval
+    // Then each wait is at most twice the one before and never past the longest; half of the resources take one
+    // turn early at every doubling, which keeps the turns of many spread (the next case).
+    unsigned longest = 0;
+    for (size_t i = 1; i < gaps.size(); i++) {
+        CHECK(gaps[i] <= 64);
+        longest = gaps[i] > longest ? gaps[i] : longest;
+    }
+    CHECK(longest == 64);
+    for (size_t i = gaps.size() - 3; i < gaps.size(); i++) CHECK(gaps[i] == 64);   // and there it stays
+    // Hashed for another reason (written with notice): it starts again at the interval.
+    schedule.start(entry);
+    since = 0;
+    for (unsigned frame = 0; frame < 9; frame++) {
+        schedule.next_frame();
+        since++;
+        if (schedule.due(entry)) break;
+    }
+    CHECK(since <= 8);
+}
+
+TEST_CASE("the turns of resources that wait longer stay spread over the longer wait") {
+    const unsigned interval = 8, longest_wait = 64, count = 320;
+    Schedule schedule(interval, longest_wait);
+    std::vector<Verify> entries(count);
+    for (Verify & entry : entries) schedule.start(entry);
+    std::vector<unsigned> since(count, 0), per_frame(1000, 0);
+    for (unsigned frame = 0; frame < 1000; frame++) {
+        schedule.next_frame();
+        for (size_t i = 0; i < count; i++) {
+            since[i]++;
+            if (schedule.due(entries[i])) {
+                CHECK(since[i] <= longest_wait);   // never later than the longest wait
+                since[i] = 0;
+                per_frame[frame]++;
+            }
+        }
+    }
+    // 320 resources once every 64 frames is 5 a frame. Without the spreading they would all come within 8 frames
+    // of every 64: 40 a frame there and none between.
+    unsigned total = 0;
+    for (unsigned frame = 300; frame < 1000; frame++) {
+        CHECK(per_frame[frame] <= 10);
+        total += per_frame[frame];
+    }
+    CHECK(total >= 700 * 5 - 320);
+    CHECK(total <= 700 * 5 + 320);
+}
+
+TEST_CASE("a longest wait below the interval, or none, leaves every wait the interval") {
+    for (unsigned longest_wait : {0u, 4u, 8u}) {
+        Schedule schedule(8, longest_wait);
+        Verify entry;
+        schedule.start(entry);
+        unsigned since = 0, turns = 0;
+        for (unsigned frame = 0; frame < 200; frame++) {
+            schedule.next_frame();
+            since++;
+            if (schedule.due(entry)) {
+                if (turns++) CHECK(since == 8);
+                since = 0;
+            }
+        }
+        CHECK(turns >= 24);
+    }
+}
+
 TEST_CASE("a resource not used for a while is verified at its next use") {
     Schedule schedule(32);
     Verify entry;
@@ -136,11 +218,13 @@ TEST_CASE("the schedule counts frames, never 0") {
 }
 
 TEST_CASE("verify all verifies at every use, verify off never") {
-    Schedule all(1), off(0);
+    Schedule all(1, 256), off(0, 256);   // the longest wait changes neither
     Verify a, b;
     all.start(a);
     off.start(b);
     CHECK(all.due(a));
+    CHECK(all.due(a));
+    all.next_frame();
     CHECK(all.due(a));
     for (int i = 0; i < 100; i++) off.next_frame();
     CHECK_FALSE(off.due(b));

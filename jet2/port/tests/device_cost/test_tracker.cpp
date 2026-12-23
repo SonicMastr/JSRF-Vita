@@ -217,6 +217,14 @@ TEST_CASE("options: device timing and the verification interval") {
     CHECK(options.verify_interval == 0);
     CHECK_FALSE(apply_option(options, "--verify-kept", "often"));
     CHECK(options.verify_interval == 0);
+    CHECK(options.verify_longest == 256);
+    CHECK(apply_option(options, "--verify-longest", "1024"));
+    CHECK(options.verify_longest == 1024);
+    CHECK(apply_option(options, "--verify-longest", "0"));   // no longer waits
+    CHECK(options.verify_longest == 0);
+    CHECK_FALSE(apply_option(options, "--verify-longest", "long"));
+    CHECK_FALSE(apply_option(options, "--verify-longest", "2000000"));
+    CHECK(options.verify_longest == 0);
     CHECK_FALSE(apply_option(options, "--renderer", "gxm"));
     CHECK(options.verify_thread);
     CHECK(apply_option(options, "--verify-thread", "0"));
@@ -303,6 +311,35 @@ TEST_CASE("a turn with no hash to compare with is hashed here, and a full queue 
     CHECK_FALSE(tracker.queued_since_last_ask());
     for (uint32_t turn = 0; turn < Verifier::QUEUE + 3; turn++) CHECK_FALSE(texture.needs_hash(tracker, TEXTURE_TURN));
     CHECK(tracker.counters.queue_full == 4);
+}
+
+TEST_CASE("a turn the full queue refused comes again within the interval, and its wait is no longer") {
+    static Verifier verifier;   // never run here, so its queue fills
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(4);
+    tracker.schedule.set_longest(64);
+    Watched vertices, indices;
+    std::vector<Verify> fillers(Verifier::QUEUE);
+    for (Verify & filler : fillers) tracker.geometry_started(filler);
+    Verify verify;
+    tracker.geometry_started(verify);
+    for (int frame = 0; frame < 4; frame++) tracker.next_frame();
+    for (Verify & filler : fillers)
+        CHECK_FALSE(tracker.geometry_due(filler, vertices.range(), indices.range(), vertices.data()));
+    const uint32_t refused = tracker.counters.queue_full;
+    CHECK(refused >= 1);
+    CHECK(fillers.front().wait == 8);   // queued: it waits twice as long for its next turn
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
+    CHECK(tracker.counters.queue_full == refused + 1);
+    CHECK(verify.wait == 0);
+    unsigned frames = 0;
+    while (tracker.counters.queue_full == refused + 1 && frames < 10) {
+        tracker.next_frame();
+        frames++;
+        tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data());
+    }
+    CHECK(frames <= 4);
 }
 
 TEST_CASE("with a worker a kept draw's turn is queued, and a change it finds makes its next use hash it") {
