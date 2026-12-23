@@ -46,11 +46,18 @@ TEXTURES = [
      'jet2::device::sample_bytes(data, bytes), entry.sample, entry.texture != nullptr);', 1,
      'hashed only after a write, when a sampled word changed or at its verification turn'),
     ('textures.cpp', 'if (!entry.texture || written != 0) {',
-     'if (jet2::device::texture_needs_hash(written, data, bytes, entry.fast, entry.texture != nullptr)) {', 1,
-     "at a turn Jet2's hash is made only when the faster one moved"),
+     'if (jet2::device::texture_needs_hash(written, data, bytes, entry.verify, entry.fast, entry.texture != nullptr)) {',
+     1, "hashed here only when new, written or suspected: a turn goes to the worker"),
+    # Jet2's 64-bit hash names HD replacements and dumps; without them it only says whether the memory changed, and
+    # hash_bytes (four 32-bit lanes) says that several times faster. It is then also the next turns' reference.
     ('textures.cpp', 'uint64_t hash = Hash(data, bytes, info.format);',
-     'uint64_t hash;\n\t\t\t{\n\t\t\t\tjet2::device::HashScope hash_scope;\n\t\t\t\thash = Hash(data, bytes, '
-     'info.format);\n\t\t\t}', 1, 'the time of texture hashing'),
+     'static const bool named = !Replacements().empty() || getenv("JSRF_TEXDUMP");\n\t\t\tuint64_t hash;\n'
+     '\t\t\t{\n\t\t\t\tjet2::device::HashScope hash_scope;\n'
+     '\t\t\t\thash = named ? Hash(data, bytes, info.format) : jet2::device::hash_bytes(data, bytes);\n\t\t\t}\n'
+     '\t\t\tif (!named) entry.fast = hash;', 1, 'the faster hash where no name is needed'),
+    ('textures.cpp', 'bool made = entry.hd || Create(info, data, entry);',
+     'bool made;\n\t\t\t\t{\n\t\t\t\t\tjet2::device::CreateScope create_scope;\n'
+     '\t\t\t\t\tmade = entry.hd || Create(info, data, entry);\n\t\t\t\t}', 1, 'the time of texture creation'),
     before('textures.cpp', 'if (!entry.texture || hash != entry.hash) {',
            'jet2::device::tracker.texture_hashed(written, texture->Data, entry.texture && hash != entry.hash, '
            'info.width, info.height, info.format);\n\t\t\t'
@@ -61,6 +68,10 @@ TEXTURES = [
 # Prepare asks HostGetTexture only when its memo of a texture is out of date: without a new one each frame, a texture
 # set draw after draw would never be looked at again, so never verified.
 MEMO = [
+    # 256 slots by address for a few hundred textures made the memos of most collide, so the lookup ran per draw
+    ('device.cpp', 's_textureMemo[256];', 's_textureMemo[1024];', 1, 'fewer collisions'),
+    ('device.cpp', 's_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 255]',
+     's_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 1023]', 1, 'fewer collisions'),
     after('device.cpp', '\tunsigned textureEpoch, targetEpoch;\n', '\tuint32_t frame;   // the frame it was looked up in\n',
           "a memo's age"),
     ('device.cpp', 'memo.textureEpoch != g_textureEpoch || memo.targetEpoch != s_targetEpoch) {',
@@ -76,8 +87,10 @@ GEOMETRY = [
      "the indices' generation is their index buffer's (every indexed draw passes D3D__IndexData plus an offset)"),
     ('device.cpp', 'HostWatchGeneration(vertices, vertexBytes)',
      'jet2::device::generation(s_streams[0].buffer->Data)', 2, "the vertices' is their vertex buffer's"),
-    ('device.cpp', 'sample != e.sample) {', 'sample != e.sample || jet2::device::tracker.geometry_due(e.verify)) {', 1,
-     'and hashed at its verification turn'),
+    ('device.cpp', 'sample != e.sample) {',
+     'sample != e.sample || jet2::device::tracker.geometry_due(e.verify, { vertices, vertexBytes, e.vertexHash }, '
+     '{ indices, indexBytes, e.indexHash }, buffer->Data)) {', 1,
+     'and hashed when the worker found it changed (or at its turn without one)'),
     before('device.cpp', 'if ((indices && HashBytes(',
            'jet2::device::tracker.geometry_hashed(indices ? indexBytes : 0, vertexBytes);\n\t\t', 'the bytes hashed'),
     before('device.cpp', 'Drop(e);\n\t\t\tChanged(e);\n',
@@ -122,7 +135,58 @@ COUNTERS = [
             'a draw call: counted, timed, its caller kept') for draw in DRAWS],
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS
+# What else every draw pays for.
+DRAW_PATH = [
+    # the vertex program's object, asked for several times a draw under an SRW lock
+    ('device.cpp', 'return (s_vertexHandle & 1) ? (VertexShaderObject *)HandleObject(s_vertexHandle - 1) : nullptr;',
+     'static jet2::device::HandleMemo memo;\n\tif (!(s_vertexHandle & 1)) return nullptr;\n\t'
+     'return (VertexShaderObject *)memo.find(jet2::device::handles, s_vertexHandle - 1, HandleObject);', 1,
+     'looked up again only after a handle was forgotten or reused'),
+    after('device.cpp', 's_handleFree.pop_back();', '\n\t\tjet2::device::handles.changed();', 'an index reused'),
+    after('device.cpp', 's_handleFree.push_back(index);', '\n\t\tjet2::device::handles.changed();', 'a handle forgotten'),
+    # state blocks compared sixteen bytes at a time
+    ('device.cpp', 'return !memcmp(this, &o, sizeof *this); }',
+     'return !jet2::device::words_differ(this, &o, sizeof *this); }', 2,
+     "the fixed pipeline's and the kept geometry's keys"),
+    ('device.cpp', 'return !memcmp(words, o.words, sizeof words); }',
+     'return !jet2::device::words_differ(words, o.words, sizeof words); }', 1, "the pixel shader map's compare"),
+    ('device.cpp', 'if (lastShader && !memcmp(key, last.words, sizeof last.words)) return lastShader;',
+     'if (lastShader && !jet2::device::words_differ(key, last.words, sizeof last.words)) return lastShader;', 1,
+     'the pixel key of nearly every draw is the last one'),
+    before('device.cpp', 'for (int i = 0; i < PIXEL_KEY_USED; i += 2) h = Mix(',
+           'return (size_t)jet2::device::hash_bytes(k.words, sizeof k.words);\n\t\t', 'a 32-bit hash of the key'),
+    after('device.cpp', 'static bool Dumping() {\n',
+          '\tif (!s_report && !jet2::device::frame_dumps) return false;   // neither JSRF_DUMP nor a report\n',
+          'asked several times a draw'),
+    # widescreen placement: the vertex program is run over a small draw's vertices only while they can still change
+    # the answer (placement.h)
+    before('device.cpp', 'static float c[192][4];\n\tXMatrix all;',
+           'const bool jet2_textured = D3D__TextureState[0][TSS_COLOROP] > 1 && s_textures[0];\n'
+           '\tbool jet2_scene = false;\n'
+           '\tfor (int i = 0; jet2_textured && i < 4; i++)\n'
+           '\t\tif (s_textures[i] && D3D__TextureState[i][TSS_COLOROP] > 1 && s_sceneTargets.count(s_textures[i]->Data)) '
+           'jet2_scene = true;\n'
+           '\tconst XTextureInfo jet2_target = XDecodeTexture(s_renderTarget);\n'
+           '\tconst bool jet2_fullView = s_viewport.X == 0 && s_viewport.Y == 0 && s_viewport.Width >= jet2_target.width '
+           '&& s_viewport.Height >= jet2_target.height;\n'
+           '\tconst bool jet2_stretchable = jet2::device::may_stretch(jet2_textured, jet2_scene, jet2_fullView, '
+           'transformed, D3D__RenderState[RS_LIGHTING] != 0, s_menu);\n'
+           '\tif (!jet2_stretchable && !(count <= 24 && TitleDraw())) return PLACE_MIDDLE;\n\t',
+           'nothing but the middle possible'),
+    after('device.cpp', 'bottom = std::max(bottom, y);',
+          '\n\t\tif (!jet2_stretchable && jet2::device::on_picture(low, high, jet2_target.width)) return PLACE_MIDDLE;',
+          'on the picture, so the title screen does not move it'),
+]
+
+# Edits of text the GXM renderer's list brings in, so this list must be applied after it (config.PATCH_LISTS' order).
+AFTER_GXM = [
+    ('device.cpp', 'memcmp(&now, &inputs, sizeof now)', 'jet2::device::words_differ(&now, &inputs, sizeof now)', 1,
+     "the pixel constants' inputs, compared every draw"),
+    ('device.cpp', 'memcmp(&key, &last, sizeof key)', 'jet2::device::words_differ(&key, &last, sizeof key)', 1,
+     "the key of the GXM renderer's vertex constants, compared every draw"),
+]
+
+HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + AFTER_GXM
 
 
 def host_edits():
@@ -130,8 +194,14 @@ def host_edits():
     return list(HOST_EDITS)
 
 DECLARE = 'extern "C" void jet2_memory_written(const void *);   // jet2/port/device/hooks.cpp\n'
+DECLARE_RELEASING = 'extern "C" void jet2_memory_releasing(const void *, size_t);   // jet2/port/device/hooks.cpp\n'
 
 GAME_EDITS = [
+    # every free that can unmap memory calls this first (host/crt.cpp, stubs/watch.cpp): the worker lets go of it
+    before('JSRF/Files/WideFiles.cpp', 'void WideBlockFreed(void * block, size_t size) {\n', DECLARE_RELEASING,
+           'declare it'),
+    after('JSRF/Files/WideFiles.cpp', 'void WideBlockFreed(void * block, size_t size) {\n',
+          '\tjet2_memory_releasing(block, size);\n', 'a block is about to be freed'),
     before('MUSASHI/DeviceCaps.cpp', 'HRESULT __stdcall CBufferBase::GetIndexData(', DECLARE, 'declare it'),
     after('MUSASHI/DeviceCaps.cpp', '*data = (WORD *)this->indexBuffer->Data;\n', '\tjet2_memory_written(*data);\n',
           'the game is about to write the index buffer'),

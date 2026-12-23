@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks device_patches.py against a Jet2 clone (read only) at JET2_COMMIT: every anchor of a host file must occur
 exactly the stated number of times after the build's own HOST_EDITS and in either order with the GXM renderer's
-(jet2/port/gxm/device_patches.py), and every replaced piece must still be there for theirs. The game edits are checked
+(jet2/port/gxm/device_patches.py), and every replaced piece must still be there for theirs. The AFTER_GXM edits change
+text the GXM list brings in, so they are checked after it only. The game edits are checked
 against the shadow tree when one is given (--shadow <out>/src).
 
     python3 check_patches.py --jet2 <clone> [--shadow <build folder>/src] [--out <folder for the patched copies>]
@@ -62,15 +63,16 @@ def main():
     base = build_host_edits()
     gxm = [edit for edit in load_gxm_patches() if edit[0].endswith('.cpp')]
     names = sorted({edit[0] for edit in [*base, *gxm, *device_patches.HOST_EDITS]})
+    independent = [edit for edit in device_patches.HOST_EDITS if edit not in device_patches.AFTER_GXM]
     original = {name: read(host, name) for name in names}
 
-    for order, lists in (('build, device', [base, device_patches.HOST_EDITS]),
+    for order, lists in (('build, device', [base, independent]),
                          ('build, gxm, device', [base, gxm, device_patches.HOST_EDITS]),
-                         ('build, device, gxm', [base, device_patches.HOST_EDITS, gxm])):
+                         ('build, device, gxm', [base, independent, gxm])):
         files = dict(original)
         for edits in lists:
             apply(files, edits, order, errors)
-        if order == 'build, device' and args.out:
+        if order == 'build, gxm, device' and args.out:
             args.out.mkdir(parents=True, exist_ok=True)
             for name in ('device.cpp', 'textures.cpp'):
                 (args.out / name).write_text(files[name], encoding='latin-1')
@@ -79,7 +81,7 @@ def main():
     if args.shadow:
         names = sorted({edit[0] for edit in device_patches.GAME_EDITS})
         files = {name: read(args.shadow, name) for name in names}
-        if any('jet2_memory_written' in text for text in files.values()):
+        if any('jet2_memory_' in text for text in files.values()):
             errors.append('the shadow tree is already patched: check one made without the device edits')
         else:
             apply(files, device_patches.GAME_EDITS, 'game', errors)

@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "options.h"
+#include "fast_hash.h"
 #include "tracker.h"
+#include "verifier.h"
 
 using namespace jet2::device;
 
@@ -31,14 +33,13 @@ TEST_CASE("a texture is hashed when new, after a write, and at its verification 
         tracker.next_frame();
         const int why = tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true);
         CHECK(why != TEXTURE_WRITTEN);
-        verified += why == TEXTURE_VERIFY;
+        verified += why == TEXTURE_TURN;
     }
     CHECK(verified == 4);
     tracker.generations.written(TEXTURE);
     tracker.next_frame();
     CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_WRITTEN);
-    CHECK(tracker.counters.texture_bytes == 100 + 4 * 100 + 100);
-    CHECK(tracker.counters.verify_bytes == 4 * 100);
+    CHECK(tracker.counters.texture_bytes == 100 + 100);   // a turn is counted where it is hashed
 }
 
 TEST_CASE("a texture found changed at a verification is logged once and hashed every time after") {
@@ -49,8 +50,8 @@ TEST_CASE("a texture found changed at a verification is logged once and hashed e
     uint64_t sample_seen = 0;
     Verify verify;
     tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, false);
-    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_VERIFY);
-    tracker.texture_hashed(TEXTURE_VERIFY, TEXTURE, false, 8, 8, 6);
+    CHECK(tracker.texture_check(TEXTURE, 100, seen, verify, 7, sample_seen, true) == TEXTURE_TURN);
+    tracker.texture_hashed(TEXTURE_TURN, TEXTURE, false, 8, 8, 6);
     CHECK(s_log.empty());
     tracker.texture_hashed(TEXTURE_VERIFY, TEXTURE, true, 256, 128, 6);
     REQUIRE(s_log.size() == 1);
@@ -78,20 +79,25 @@ TEST_CASE("Jet2's hash is made after a write, and at a turn only when the faster
     Tracker tracker(keep_line);
     std::vector<uint8_t> memory(64, 3);
     uint64_t fast = 123;
+    Verify verify;
     // new, and after a write: always
-    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, false));
-    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, true));
-    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), fast, true));
+    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), verify, fast, false));
+    CHECK(tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), verify, fast, true));
+    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), verify, fast, true));
     // the first turn after a write has nothing to compare with; later turns only when the memory moved
-    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
-    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), verify, fast, true));
+    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), verify, fast, true));
     memory[40] ^= 1;
-    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), verify, fast, true));
     // a write in between forgets what the last turn saw
-    tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), fast, true);
-    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), fast, true));
+    tracker.texture_needs_hash(TEXTURE_WRITTEN, memory.data(), memory.size(), verify, fast, true);
+    CHECK(tracker.texture_needs_hash(TEXTURE_VERIFY, memory.data(), memory.size(), verify, fast, true));
+    CHECK(tracker.counters.verify_bytes == 0);
+    // a turn with no worker is hashed here, and counted here
+    CHECK_FALSE(tracker.texture_needs_hash(TEXTURE_TURN, memory.data(), memory.size(), verify, fast, true));
+    CHECK(tracker.counters.verify_bytes == memory.size());
     // no host texture yet (its creation failed): always
-    CHECK(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), fast, false));
+    CHECK(tracker.texture_needs_hash(TEXTURE_UNCHANGED, memory.data(), memory.size(), verify, fast, false));
 }
 
 TEST_CASE("a mission load makes every texture and demotion start over") {
@@ -147,7 +153,7 @@ TEST_CASE("bytes hashed at a verification turn are counted as verification too")
     tracker.geometry_started(verify);
     tracker.geometry_hashed(10, 100);
     CHECK(tracker.counters.verify_bytes == 0);
-    CHECK(tracker.geometry_due(verify));
+    CHECK(tracker.geometry_due(verify, {}, {}, VERTICES));
     tracker.geometry_hashed(10, 100);
     CHECK(tracker.counters.index_bytes == 20);
     CHECK(tracker.counters.vertex_bytes == 200);
@@ -156,26 +162,37 @@ TEST_CASE("bytes hashed at a verification turn are counted as verification too")
 
 TEST_CASE("the report is one line a second with per-frame figures, and the counters start over") {
     Counters counters;
-    char line[600];
+    char line[900];
     uint64_t now = 5000000;
     CHECK_FALSE(counters.end_frame(now, line, sizeof line));
     for (int frame = 0; frame < 9; frame++) {
         counters.draws += 600;
         counters.kept += 580;
         counters.texture_bytes += 4096;
-        counters.draw_us += 3000;
+        counters.sampled_draws += 40;
+        counters.draw_us += 130;
+        counters.prepare_us += 80;
+        counters.hash_us += 700;
+        counters.create_us += 350;
         now += 100000;
         CHECK_FALSE(counters.end_frame(now, line, sizeof line));
     }
     counters.draws += 600;
     counters.kept += 580;
     counters.texture_bytes += 4096;
-    counters.draw_us += 3000;
+    counters.sampled_draws += 40;
+    counters.draw_us += 130;
+    counters.prepare_us += 80;
+    counters.hash_us += 700;
+    counters.create_us += 350;
     CHECK(counters.end_frame(now + 100000, line, sizeof line));
     const std::string report = line;
     CHECK(report.find("10 frames, 100.0 ms") != std::string::npos);
     CHECK(report.find("draws 600 (kept 580)") != std::string::npos);
+    // 130 us in 40 of 600 draws is 1.95 ms; hashing 0.70 and creation 0.35 are whole
     CHECK(report.find("draw calls 3.00 ms") != std::string::npos);
+    CHECK(report.find("prepare 1.20") != std::string::npos);
+    CHECK(report.find("hash 0.70") != std::string::npos);
     CHECK(report.find("texture 4 ") != std::string::npos);
     CHECK(report.find('\n') == std::string::npos);
     CHECK(counters.draws == 0);
@@ -201,4 +218,113 @@ TEST_CASE("options: device timing and the verification interval") {
     CHECK_FALSE(apply_option(options, "--verify-kept", "often"));
     CHECK(options.verify_interval == 0);
     CHECK_FALSE(apply_option(options, "--renderer", "gxm"));
+    CHECK(options.verify_thread);
+    CHECK(apply_option(options, "--verify-thread", "0"));
+    CHECK_FALSE(options.verify_thread);
+}
+
+namespace {
+
+// A texture or a buffer as the patched sources hold it, and its turn's path through the worker.
+struct Watched {
+    std::vector<uint8_t> memory = std::vector<uint8_t>(4096, 5);
+    Verify verify;
+    uint32_t seen = 0;
+    uint64_t sample = 0, fast = 0;
+    uintptr_t data() const { return reinterpret_cast<uintptr_t>(memory.data()); }
+    Range range() const { return { memory.data(), memory.size(), hash_bytes(memory.data(), memory.size()) }; }
+    int check(Tracker & tracker, bool has_texture = true) {
+        return tracker.texture_check(data(), memory.size(), seen, verify, 7, sample, has_texture);
+    }
+    bool needs_hash(Tracker & tracker, int why) {
+        return tracker.texture_needs_hash(why, memory.data(), memory.size(), verify, fast, true);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("with a worker a texture's turn hashes nothing here, and a change it finds is confirmed here") {
+    s_log.clear();
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(1);
+    Watched texture;
+    texture.check(tracker, false);
+    texture.fast = hash_bytes(texture.memory.data(), texture.memory.size());   // made with the host texture
+
+    int why = texture.check(tracker);
+    CHECK(why == TEXTURE_TURN);
+    CHECK_FALSE(texture.needs_hash(tracker, why));
+    CHECK(tracker.counters.verify_bytes == 0);
+    CHECK(tracker.queued_since_last_ask());
+    CHECK_FALSE(tracker.queued_since_last_ask());
+    verifier.run();
+    tracker.next_frame();
+    CHECK(texture.check(tracker) == TEXTURE_TURN);
+    CHECK(tracker.counters.verified_off_thread == texture.memory.size());
+
+    texture.memory[100]++;   // no call announces it, and no sampled word sees it
+    texture.needs_hash(tracker, TEXTURE_TURN);
+    verifier.run();
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 1);
+    why = texture.check(tracker);
+    CHECK(why == TEXTURE_VERIFY);
+    CHECK(texture.needs_hash(tracker, why));
+    tracker.texture_hashed(why, texture.data(), true, 32, 32, 6);
+    CHECK(tracker.counters.unnoticed_textures == 1);
+    CHECK(texture.check(tracker) == TEXTURE_WRITTEN);   // demoted
+}
+
+TEST_CASE("a worker's report about memory written with notice since is ignored") {
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(1);
+    Watched texture;
+    texture.check(tracker, false);
+    texture.fast = hash_bytes(texture.memory.data(), texture.memory.size());
+    texture.needs_hash(tracker, texture.check(tracker));
+    texture.memory[100]++;
+    verifier.run();
+    tracker.generations.written(texture.data());
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 0);
+}
+
+TEST_CASE("a turn with no hash to compare with is hashed here, and a full queue skips the turn") {
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    Watched texture;
+    CHECK(texture.needs_hash(tracker, TEXTURE_TURN));   // fast is 0
+    CHECK(texture.fast != 0);
+    CHECK_FALSE(tracker.queued_since_last_ask());
+    for (uint32_t turn = 0; turn < Verifier::QUEUE + 3; turn++) CHECK_FALSE(texture.needs_hash(tracker, TEXTURE_TURN));
+    CHECK(tracker.counters.queue_full == 4);
+}
+
+TEST_CASE("with a worker a kept draw's turn is queued, and a change it finds makes its next use hash it") {
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(1);
+    Watched vertices, indices;
+    Verify verify;
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
+    verifier.run();
+    tracker.next_frame();
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
+    const Range made_from = indices.range();   // what the kept entry holds
+    indices.memory[9]++;
+    verifier.run();                            // the job queued above reads the changed indices
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 1);
+    Verify other;
+    tracker.geometry_started(other);
+    tracker.schedule.set_interval(0);
+    CHECK_FALSE(tracker.geometry_due(other, vertices.range(), made_from, vertices.data()));
+    CHECK(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
 }

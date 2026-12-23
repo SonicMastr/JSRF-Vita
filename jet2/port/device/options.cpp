@@ -6,9 +6,9 @@ namespace jet2::device {
 
 namespace {
 
-bool apply_timing(Options & options, const std::string & value) {
-    if (value == "1" || value == "on") options.timing = true;
-    else if (value == "0" || value == "off") options.timing = false;
+bool apply_switch(bool & option, const std::string & value) {
+    if (value == "1" || value == "on") option = true;
+    else if (value == "0" || value == "off") option = false;
     else return false;
     return true;
 }
@@ -30,7 +30,8 @@ bool apply_verify(Options & options, const std::string & value) {
 }  // namespace
 
 bool apply_option(Options & options, const std::string & name, const std::string & value) {
-    if (name == "--device-timing") return apply_timing(options, value);
+    if (name == "--device-timing") return apply_switch(options.timing, value);
+    if (name == "--verify-thread") return apply_switch(options.verify_thread, value);
     if (name == "--verify-kept") return apply_verify(options, value);
     return false;
 }
