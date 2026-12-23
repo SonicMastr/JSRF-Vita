@@ -15,7 +15,25 @@ ACTOR_CALL = re.compile(
 
 
 def host_edits():
-    return []
+    """What is left of the input read, and the frame's event pump, as parts of their own."""
+    def timed(name, old, call, why):
+        return (name, old, old.replace(call + ';', f'JET2_SECTION("{why}", {call});'), 1, why)
+
+    return [
+        ('sdlwindow.cpp', '#include "pads.h"\n', '#include "pads.h"\n' + INCLUDE, 1, 'the timers'),
+        ('pads.cpp', '#include "pads.h"\n', '#include "pads.h"\n' + INCLUDE, 1, 'the timers'),
+        ('input.cpp', '#include "net.h"\n', '#include "net.h"\n' + INCLUDE, 1, 'the timers'),
+        timed('pads.cpp', '\tSDL_UpdateGamepads();\n', 'SDL_UpdateGamepads()', 'input: gamepad update'),
+        timed('sdlwindow.cpp', '\tSDL_PumpEvents();\n', 'SDL_PumpEvents()', 'input: event pump'),
+        timed('input.cpp', '\t\tpad = LocalPad(port);\n', 'pad = LocalPad(port)', 'input: pad'),
+        ('input.cpp', 'InputLogPad((int)port, *(LogPad *)&pad);',
+         'JET2_SECTION("input: log", InputLogPad((int)port, *(LogPad *)&pad));', 1, 'input: log'),
+        ('sdlwindow.cpp', '\tSDL_Event event;\n\twhile (SDL_PollEvent(&event)) {\n',
+         '\tSDL_Event event;\n\tJET2_BEGIN("event pump (frame)");\n\twhile (SDL_PollEvent(&event)) {\n', 1,
+         "the frame's event pump"),
+        ('sdlwindow.cpp', '\t\t}\n\t}\n#ifdef __ANDROID__\n\t// a finger scrolls',
+         '\t\t}\n\t}\n\tJET2_END();\n#ifdef __ANDROID__\n\t// a finger scrolls', 1, "the frame's event pump"),
+    ]
 
 
 def time_actor_calls(text):
