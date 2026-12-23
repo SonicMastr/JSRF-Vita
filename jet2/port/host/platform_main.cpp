@@ -36,7 +36,7 @@
 // the platform's game heap, which grows as used; what is left for newlib's is its own stdio and environment
 // allocations and VirtualAlloc requests under 64 KB (memalign). Neither value has been measured on the device.
 extern "C" {
-unsigned int sceUserMainThreadStackSize = 1u << 20;
+unsigned int sceUserMainThreadStackSize = 2u << 20;   // Jet2's PC build has Windows' default 1 MB; twice that here
 unsigned int _newlib_heap_size_user = 32u << 20;
 }
 
