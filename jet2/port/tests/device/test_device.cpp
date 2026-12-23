@@ -544,3 +544,9 @@ TEST_CASE("device: a remembered region answer does not outlive the texture it wa
     CHECK(draws[0].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kRemovedRegion));
     CHECK(draws[1].alpha == static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptRegion));
 }
+
+TEST_CASE("device: the boot log says where the geometry pool is") {
+    Harness h;
+    const auto& lines = log_lines();
+    CHECK(std::find(lines.begin(), lines.end(), "gxm memory: gxm-geometry cdram 8388608") != lines.end());
+}

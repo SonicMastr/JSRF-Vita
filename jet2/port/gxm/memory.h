@@ -89,9 +89,18 @@ constexpr uint32_t kTargetOverflowSegments = 2;
 constexpr uint32_t kTextureArenaBytes = 48u << 20;
 constexpr uint32_t kTextureOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kTextureOverflowSegments = 2;
-constexpr uint32_t kGeometryArenaBytes = 16u << 20;
+// The kept geometry's first block is in CDRAM, where the GPU reads it faster and slows the CPU less (spike S6,
+// docs/superpowers/notes/2026-10-17-m17-gxm-spikes.md, table (a)); 8 MiB is what the CDRAM budget leaves for it. The
+// overflow segments stay in uncached main memory, and three of them keep the pool at 32 MiB, which Jet2's device.cpp is
+// told (device/device_patches.py: with more than 24 MiB of kept geometry it throws unused entries away sooner).
+constexpr uint32_t kGeometryArenaBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegmentBytes = 8u << 20;
-constexpr uint32_t kGeometryOverflowSegments = 2;
+constexpr uint32_t kGeometryOverflowSegments = 3;
+// libgxm writes the context's four rings on the CPU for every draw and scene, so they are in uncached main memory and
+// not in video memory, which the CPU is slow to reach (our GPU checklist, "Placement").
+constexpr MemoryKind kRingMemory = MemoryKind::UncachedMain;
+// The depth buffer of scenes without one (sink_resources.cpp SpareDepth): 960x544 in DF32 and S8 is 2,611,200 bytes.
+constexpr uint32_t kSpareDepthBytes = 960u * 544u * 5u;
 constexpr uint32_t kFrameSlotBytes = 6u << 20;
 constexpr uint32_t kFrameSlotCount = 3;
 constexpr uint32_t kDriverBytesPerTargetSize = 1u << 20;   // one per render target size, rounded to contiguous memory
@@ -168,8 +177,8 @@ struct ArenaStats {
     uint64_t failures = 0;
 };
 
-// The arenas of the budget: textures and targets in CDRAM, geometry in uncached main memory, each with the budget's
-// overflow segments. Textures and geometry are mapped read-only; targets read-write.
+// The arenas of the budget: textures, targets and geometry in CDRAM, each with the budget's overflow segments in
+// uncached main memory. Textures and geometry are mapped read-only; targets read-write.
 ArenaSpec texture_arena_spec();
 ArenaSpec geometry_arena_spec();
 ArenaSpec target_arena_spec();

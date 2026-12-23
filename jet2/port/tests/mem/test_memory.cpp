@@ -37,8 +37,10 @@ TEST_CASE("the default budget fits the 112 MiB of CDRAM and 26 MiB of contiguous
     REQUIRE_MESSAGE(check_budget(budget, totals, err), err);
     CHECK(totals.cdram <= kCdramBudgetBytes);
     CHECK(totals.contiguous <= kContiguousBudgetBytes);
-    // parameter 16 + rings 0.5+4+4+0.25 + patcher 1+2+4 + display 6 + targets 24 + textures 48 = 109.75 MiB
-    CHECK(totals.cdram == 115081216u);
+    // parameter 16 + patcher 1+2+4 + display 6 + targets 24 + textures 48 + geometry 8 + spare depth 2.5 = 111.5 MiB
+    CHECK(totals.cdram == 116916224u);
+    for (const BudgetEntry& entry : budget)
+        if (entry.name.find("ring") != std::string::npos) CHECK(entry.kind == kRingMemory);
     for (const BudgetEntry& entry : budget) {
         CHECK(entry.bytes == round_to_granule(entry.bytes, entry.kind));
         CHECK(std::strlen(entry.why) > 0);
@@ -117,7 +119,9 @@ ArenaSpec spec(uint32_t primary, uint32_t segment, uint32_t segments) {
 TEST_CASE("the pool specs follow the budget: what the GPU writes is mapped read-write") {
     CHECK(texture_arena_spec().primary_bytes == kTextureArenaBytes);
     CHECK(texture_arena_spec().access == MemoryAccess::Read);
-    CHECK(geometry_arena_spec().primary_kind == MemoryKind::UncachedMain);
+    CHECK(geometry_arena_spec().primary_kind == MemoryKind::Cdram);
+    CHECK(geometry_arena_spec().primary_bytes == (8u << 20));
+    CHECK(geometry_arena_spec().primary_bytes + kGeometryOverflowSegments * kGeometryOverflowSegmentBytes == (32u << 20));
     CHECK(target_arena_spec().access == MemoryAccess::ReadWrite);
     CHECK(target_arena_spec().max_overflow_segments == kTargetOverflowSegments);
     CHECK(target_arena_spec().primary_kind == MemoryKind::Cdram);

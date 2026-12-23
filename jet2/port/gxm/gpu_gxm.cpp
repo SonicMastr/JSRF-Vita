@@ -182,6 +182,10 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
         log("gxm: " + error);
         return false;
     }
+    // Where each pool's first block is, in the boot log.
+    for (const jet2gxm::ArenaSpec& spec :
+         {jet2gxm::texture_arena_spec(), jet2gxm::geometry_arena_spec(), jet2gxm::target_arena_spec()})
+        log(jet2gxm::budget_line({spec.name, spec.primary_kind, spec.primary_bytes, ""}));
     i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);

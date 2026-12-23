@@ -30,10 +30,10 @@ std::vector<BudgetEntry> default_budget() {
     // CDRAM. The GPU prefers it for textures and surfaces (Graphics guide 2.5); 112 MiB is what we can take.
     add("parameter-buffer", MemoryKind::Libgxm, kParameterBufferBytes,
         "libgxm's own, in CDRAM (M17 budget.cpp): SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE");
-    add("vdm-ring", MemoryKind::Cdram, kVdmRingBytes, "context ring, M17's validated size");
-    add("vertex-ring", MemoryKind::Cdram, kVertexRingBytes, "context ring, M17's validated size");
-    add("fragment-ring", MemoryKind::Cdram, kFragmentRingBytes, "context ring, M17's validated size");
-    add("fragment-usse-ring", MemoryKind::Cdram, kFragmentUsseRingBytes, "context ring, M17's validated size");
+    add("vdm-ring", kRingMemory, kVdmRingBytes, "context ring, M17's validated size");
+    add("vertex-ring", kRingMemory, kVertexRingBytes, "context ring, M17's validated size");
+    add("fragment-ring", kRingMemory, kFragmentRingBytes, "context ring, M17's validated size");
+    add("fragment-usse-ring", kRingMemory, kFragmentUsseRingBytes, "context ring, M17's validated size");
     add("patcher-buffer", MemoryKind::Cdram, kPatcherBufferBytes, "shader patcher, M17's size");
     add("patcher-vertex-usse", MemoryKind::Cdram, kPatcherVertexUsseBytes, "shader patcher, M17's size");
     add("patcher-fragment-usse", MemoryKind::Cdram, kPatcherFragmentUsseBytes, "shader patcher, M17's size");
@@ -42,13 +42,14 @@ std::vector<BudgetEntry> default_budget() {
     add("targets", MemoryKind::Cdram, kTargetPoolBytes, "colour and DF32_S8 depth surfaces of the game's targets");
     add("textures", MemoryKind::Cdram, kTextureArenaBytes,
         "what the other CDRAM pools leave (the design asked 64 MiB; M17 used 24)");
+    add("geometry", MemoryKind::Cdram, kGeometryArenaBytes, "kept vertex and index buffers (CreateGeometry)");
+    add("spare-depth", MemoryKind::Cdram, kSpareDepthBytes, "the depth buffer of scenes without one (SpareDepth)");
 
     // Uncached main memory. Vertex and uniform data is written by the CPU every frame (guide 2.5: not in CDRAM, not
     // cached memory). The segments beyond the first are allocated only when needed.
     for (uint32_t i = 0; i < kFrameSlotCount; ++i)
         add(("frame-slot-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kFrameSlotBytes,
             "dynamic vertices, indices and uniform blocks of one frame (FrameSlots: one block of all three)");
-    add("geometry", MemoryKind::UncachedMain, kGeometryArenaBytes, "kept vertex and index buffers (CreateGeometry)");
     for (uint32_t i = 0; i < kGeometryOverflowSegments; ++i)
         add(("geometry-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kGeometryOverflowSegmentBytes,
             "allocated only when the geometry block is full");
@@ -116,7 +117,7 @@ ArenaSpec texture_arena_spec() {
                       kTextureOverflowSegments, MemoryAccess::Read, 64);
 }
 ArenaSpec geometry_arena_spec() {
-    return arena_spec("gxm-geometry", MemoryKind::UncachedMain, kGeometryArenaBytes, kGeometryOverflowSegmentBytes,
+    return arena_spec("gxm-geometry", MemoryKind::Cdram, kGeometryArenaBytes, kGeometryOverflowSegmentBytes,
                       kGeometryOverflowSegments, MemoryAccess::Read, 64);
 }
 ArenaSpec target_arena_spec() {

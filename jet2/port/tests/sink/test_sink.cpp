@@ -567,3 +567,14 @@ TEST_CASE("the frame check's second drawing runs every fragment program") {
     CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 1"});
     rig.sink->keep_alpha_test(false);
 }
+
+TEST_CASE("a depth-less scene larger than the screen takes main memory for its depth when video memory is full") {
+    Rig rig;
+    gpu::Texture big;
+    rig.create_target(big, 1024, 1024);
+    rig.memory.cdram_left = 0;
+    fake_gxm::clear_log();
+    rig.submit(rig.draw(&big, nullptr));
+    CHECK(fake_gxm::lines("begin_scene").size() == 1);
+    CHECK(rig.sink->stats().errors == 0);
+}
