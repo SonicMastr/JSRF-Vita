@@ -70,6 +70,41 @@ inline std::vector<uint32_t> program(std::initializer_list<Instruction> instruct
     return words;
 }
 
+// ---- the XDK compiler's screen-space end, which every program of the title has ------------------------------------
+
+// mul r12.xyz, r12, c58 and, beside it in the same instruction, rcc r1.x, r12.w; the multiply half's result goes to the
+// position, the other half's to r1.x.
+inline Instruction screen_end_scale(uint32_t scale_register = 58) {
+    Instruction i;
+    i.mac = kMul;
+    i.ilu = kRcc;
+    i.a = temp(12);
+    i.b = constant();
+    i.c = temp(12, swizzle(3, 3, 3, 3));
+    i.constant = scale_register;
+    i.ilu_mask = 8;   // x
+    i.out_mask = 0xE;   // xyz
+    return i;
+}
+
+// mad r12.xyz, r12, r1.x, c59
+inline Instruction screen_end_offset(uint32_t offset_register = 59) {
+    Instruction i;
+    i.mac = kMad;
+    i.a = temp(12);
+    i.b = temp(1, swizzle(0, 0, 0, 0));
+    i.c = constant();
+    i.constant = offset_register;
+    i.out_mask = 0xE;
+    i.end = true;
+    return i;
+}
+
+inline void append_screen_end(std::vector<uint32_t> & words) {
+    append(words, screen_end_scale());
+    append(words, screen_end_offset());
+}
+
 // ---- programs and registers by chance, for the comparisons of two ways to run one program ------------------------
 
 using Random = std::mt19937;

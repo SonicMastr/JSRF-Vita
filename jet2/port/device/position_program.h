@@ -59,8 +59,15 @@ public:
         bool out_from_ilu = false;
     };
 
+    // The kept instructions, in order, for affine_run.h.
+    const std::vector<Step> & step_list() const { return steps_; }
+    // True when the program writes the position in a way run() leaves out and the GPU does not: a load of a0 that
+    // also names the position output (host/shaders.cpp ProgramBody writes A there). affine_run refuses it.
+    bool gpu_writes_more() const { return gpu_writes_more_; }
+
 private:
     std::vector<Step> steps_;
+    bool gpu_writes_more_ = false;
 };
 
 }  // namespace jet2::device
