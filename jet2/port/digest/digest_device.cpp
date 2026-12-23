@@ -6,9 +6,12 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "../gxm/texture_data.h"
 #include "hash64.h"
@@ -77,10 +80,45 @@ void hash_description(Hash64& hash, const gpu::TextureDesc& desc) {
     hash.pod(desc.samples);
 }
 
+// A frame's hash in its three parts (digest_device.h). Each byte handed to the device goes into exactly one of them.
+struct Parts {
+    Hash64 shape, constants, vertices;
+
+    uint64_t whole() const {
+        Hash64 hash;
+        hash.pod(shape.value);
+        hash.pod(constants.value);
+        hash.pod(vertices.value);
+        return hash.value;
+    }
+};
+
+// Constants for a detail line: two digits a register of sixteen bytes (the last may be shorter), "-" for none.
+std::string register_digits(const void* constants, UINT bytes) {
+    constexpr UINT kRegister = 16;
+    if (!constants || bytes == 0) return "-";
+    static const char digit[] = "0123456789abcdef";
+    std::string digits;
+    digits.reserve((bytes + kRegister - 1) / kRegister * 2);
+    const auto* at = static_cast<const uint8_t*>(constants);
+    for (UINT from = 0; from < bytes; from += kRegister) {
+        Hash64 hash;
+        hash.bytes(at + from, bytes - from < kRegister ? bytes - from : kRegister);
+        // every byte of the hash into the one kept, so that any changed byte of the register shows
+        uint64_t folded = hash.value;
+        folded ^= folded >> 32;
+        folded ^= folded >> 16;
+        folded ^= folded >> 8;
+        digits += digit[(folded >> 4) & 15];
+        digits += digit[folded & 15];
+    }
+    return digits;
+}
+
 class DigestDevice final : public gpu::Device {
 public:
-    DigestDevice(gpu::Device* inner, Window window, TickFn tick, LogFn log)
-        : inner_(inner), window_(window), tick_(std::move(tick)), log_(std::move(log)) {}
+    DigestDevice(gpu::Device* inner, Window window, TickFn tick, LogFn log, unsigned detail_draws)
+        : inner_(inner), window_(window), tick_(std::move(tick)), log_(std::move(log)), detail_draws_(detail_draws) {}
     ~DigestDevice() override { delete inner_; }
 
     const char* Name() override { return inner_->Name(); }
@@ -131,41 +169,47 @@ public:
         inner_->Submit(draw);
     }
     void ClearColour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count) override {
-        frame_.pod(TAG_CLEAR_COLOUR);
-        frame_.pod(textures_.of(target));
-        frame_.bytes(rgba, 4 * sizeof *rgba);
-        frame_.pod(count);
-        if (rects) frame_.bytes(rects, static_cast<size_t>(count) * sizeof *rects);
+        Hash64& shape = frame_.shape;
+        shape.pod(TAG_CLEAR_COLOUR);
+        shape.pod(textures_.of(target));
+        shape.bytes(rgba, 4 * sizeof *rgba);
+        shape.pod(count);
+        if (rects) shape.bytes(rects, static_cast<size_t>(count) * sizeof *rects);
         inner_->ClearColour(target, rgba, rects, count);
     }
     void ClearDepth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) override {
-        frame_.pod(TAG_CLEAR_DEPTH);
-        frame_.pod(textures_.of(target));
-        frame_.pod(depth);
-        frame_.pod(stencil);
-        frame_.pod(z);
-        frame_.pod(s);
+        Hash64& shape = frame_.shape;
+        shape.pod(TAG_CLEAR_DEPTH);
+        shape.pod(textures_.of(target));
+        shape.pod(depth);
+        shape.pod(stencil);
+        shape.pod(z);
+        shape.pod(s);
         inner_->ClearDepth(target, depth, stencil, z, s);
     }
     void Copy(gpu::Texture* to, gpu::Texture* from) override {
-        frame_.pod(TAG_COPY);
-        frame_.pod(textures_.of(to));
-        frame_.pod(textures_.of(from));
+        Hash64& shape = frame_.shape;
+        shape.pod(TAG_COPY);
+        shape.pod(textures_.of(to));
+        shape.pod(textures_.of(from));
         inner_->Copy(to, from);
     }
     void EndFrame(gpu::Texture* back, UINT width, UINT height) override {
-        frame_.pod(TAG_END_FRAME);
-        frame_.pod(textures_.of(back));
-        frame_.pod(width);
-        frame_.pod(height);
+        Hash64& shape = frame_.shape;
+        shape.pod(TAG_END_FRAME);
+        shape.pod(textures_.of(back));
+        shape.pod(width);
+        shape.pod(height);
         inner_->EndFrame(back, width, height);
     }
     void Present() override {
         inner_->Present();
         frames_++;
         log_line();
-        frame_ = Hash64();
+        log_detail();
+        frame_ = Parts();
         draws_ = 0;
+        frame_detail_.clear();
     }
 
     // ---- calls that draw nothing: passed on only ----------------------------------------------------------------
@@ -196,48 +240,97 @@ private:
         return hash.value;
     }
 
-    // Constants as sent: their size, then their bytes.
-    void hash_constants(const void* constants, UINT bytes) {
-        frame_.pod(bytes);
-        if (constants) frame_.bytes(constants, bytes);
+    // One draw, for the detail lines: what of it went into each part.
+    struct DrawDetail {
+        UINT index_count;
+        uint64_t shape, vertices;
+        std::string pixel, vertex;  // register_digits
+    };
+
+    // Whether the frame being drawn may still become the one logged draw by draw.
+    bool detail_wanted() const { return detail_draws_ != 0 && !detail_taken_; }
+
+    // Constants as sent: their size is the draw's shape, their bytes the frame's constants.
+    void hash_constants(Hash64& shape, const void* constants, UINT bytes) {
+        shape.pod(bytes);
+        if (constants) frame_.constants.bytes(constants, bytes);
     }
 
+    // A draw's own two hashes go into the frame's as their values, so that the detail lines cost no second pass.
     void hash_draw(const gpu::Draw& draw) {
-        frame_.pod(TAG_SUBMIT);
-        frame_.pod(textures_.of(draw.colour));
-        frame_.pod(textures_.of(draw.depth));
-        for (const gpu::Texture* texture : draw.textures) frame_.pod(textures_.of(texture));
+        Hash64 shape;
+        shape.pod(TAG_SUBMIT);
+        shape.pod(textures_.of(draw.colour));
+        shape.pod(textures_.of(draw.depth));
+        for (const gpu::Texture* texture : draw.textures) shape.pod(textures_.of(texture));
         // the sampler of a stage without a texture is left over from an earlier draw (gpu.h)
         for (int stage = 0; stage < 4; stage++)
-            if (draw.textures[stage]) frame_.pod(draw.samplers[stage]);
-        frame_.bytes(draw.viewport, sizeof draw.viewport);
-        frame_.pod(draw.scissor);
-        frame_.pod(shaders_.of(draw.vertexShader));
-        frame_.pod(shaders_.of(draw.pixelShader));
-        frame_.pod(draw.state);  // made zeroed, every byte set (gpu.h): its padding is the same in every run
-        frame_.bytes(draw.blendFactor, sizeof draw.blendFactor);
-        frame_.pod(draw.stencilRef);
-        hash_constants(draw.vertexConstants, draw.vertexConstantBytes);
-        hash_constants(draw.pixelConstants, draw.pixelConstantBytes);
-        frame_.pod(geometries_.of(draw.geometry));
-        frame_.pod(draw.stride);
-        frame_.pod(draw.vertexCount);
-        frame_.pod(draw.indexCount);
+            if (draw.textures[stage]) shape.pod(draw.samplers[stage]);
+        shape.bytes(draw.viewport, sizeof draw.viewport);
+        shape.pod(draw.scissor);
+        shape.pod(shaders_.of(draw.vertexShader));
+        shape.pod(shaders_.of(draw.pixelShader));
+        shape.pod(draw.state);  // made zeroed, every byte set (gpu.h): its padding is the same in every run
+        shape.bytes(draw.blendFactor, sizeof draw.blendFactor);
+        shape.pod(draw.stencilRef);
+        hash_constants(shape, draw.vertexConstants, draw.vertexConstantBytes);
+        hash_constants(shape, draw.pixelConstants, draw.pixelConstantBytes);
+        shape.pod(geometries_.of(draw.geometry));
+        shape.pod(draw.stride);
+        shape.pod(draw.vertexCount);
+        shape.pod(draw.indexCount);
         // A kept geometry's bytes are in its id; only a draw without one sends its own, and only then may they be read.
+        Hash64 vertices;
         if (!draw.geometry) {
-            if (draw.vertices) frame_.bytes(draw.vertices, static_cast<size_t>(draw.stride) * draw.vertexCount);
-            if (draw.indices) frame_.bytes(draw.indices, static_cast<size_t>(draw.indexCount) * sizeof *draw.indices);
+            if (draw.vertices) vertices.bytes(draw.vertices, static_cast<size_t>(draw.stride) * draw.vertexCount);
+            if (draw.indices) vertices.bytes(draw.indices, static_cast<size_t>(draw.indexCount) * sizeof *draw.indices);
         }
+        frame_.shape.pod(shape.value);
+        frame_.vertices.pod(vertices.value);
+        if (detail_wanted())
+            frame_detail_.push_back({draw.indexCount, shape.value, vertices.value,
+                                     register_digits(draw.pixelConstants, draw.pixelConstantBytes),
+                                     register_digits(draw.vertexConstants, draw.vertexConstantBytes)});
         draws_++;
     }
 
+    bool in_window(unsigned long tick) const { return tick >= window_.first && tick <= window_.last; }
+
     void log_line() {
         const unsigned long tick = tick_();
-        if (tick < window_.first || tick > window_.last) return;
-        char line[96];
-        std::snprintf(line, sizeof line, "digest tick %lu frame %lu draws %u hash %016llx", tick, frames_, draws_,
-                      static_cast<unsigned long long>(frame_.value));
+        if (!in_window(tick)) return;
+        char line[160];
+        std::snprintf(line, sizeof line,
+                      "digest tick %lu frame %lu draws %u hash %016llx shape %016llx constants %016llx vertices %016llx",
+                      tick, frames_, draws_, static_cast<unsigned long long>(frame_.whole()),
+                      static_cast<unsigned long long>(frame_.shape.value),
+                      static_cast<unsigned long long>(frame_.constants.value),
+                      static_cast<unsigned long long>(frame_.vertices.value));
         log_(line);
+    }
+
+    // Takes the frame just ended as the detailed one when it is the first with enough draws, then logs the next few of
+    // the waiting detail lines: a frame of six hundred draws all at once would overrun the log's queue.
+    void log_detail() {
+        constexpr int kLinesAFrame = 8;
+        if (detail_wanted() && draws_ >= detail_draws_ && in_window(tick_())) {
+            detail_taken_ = true;
+            for (size_t i = 0; i < frame_detail_.size(); i++) {
+                const DrawDetail& draw = frame_detail_[i];
+                char start[128];
+                // %lu, not %zu: the Vita's printf does not take the z
+                std::snprintf(start, sizeof start,
+                              "digest detail frame %lu draw %lu indices %u shape %016llx vertices %016llx", frames_,
+                              static_cast<unsigned long>(i), draw.index_count,
+                              static_cast<unsigned long long>(draw.shape),
+                              static_cast<unsigned long long>(draw.vertices));
+                detail_lines_.push_back(std::string(start) + " pixel " + draw.pixel + " vertex " + draw.vertex);
+            }
+        }
+        for (int i = 0; i < kLinesAFrame && !detail_lines_.empty(); i++) {
+            log_(detail_lines_.front());
+            detail_lines_.pop_front();
+        }
     }
 
     gpu::Device* const inner_;
@@ -249,9 +342,14 @@ private:
     ContentIds textures_{ids_lock_}, shaders_{ids_lock_}, geometries_{ids_lock_};
     uint64_t targets_ = 0;  // textures made without data so far
 
-    Hash64 frame_;          // of the calls since the last Present
+    Parts frame_;           // of the calls since the last Present
     unsigned draws_ = 0;    // and how many of them drew
     unsigned long frames_ = 0;  // Present calls so far
+
+    const unsigned detail_draws_;            // 0: no detail
+    bool detail_taken_ = false;              // the detailed frame has been
+    std::vector<DrawDetail> frame_detail_;   // the draws since the last Present, while detail is still wanted
+    std::deque<std::string> detail_lines_;   // the detailed frame's lines not yet logged
 };
 
 // The digits at `at` into `value`, stepping over them; false when there are none or the number does not fit. (strtoul
@@ -275,8 +373,8 @@ bool parse_window(const char* text, Window& out) {
     return true;
 }
 
-gpu::Device* wrap(gpu::Device* inner, Window window, TickFn tick, LogFn log) {
-    return new DigestDevice(inner, window, std::move(tick), std::move(log));
+gpu::Device* wrap(gpu::Device* inner, Window window, TickFn tick, LogFn log, unsigned detail_draws) {
+    return new DigestDevice(inner, window, std::move(tick), std::move(log), detail_draws);
 }
 
 }  // namespace jet2::digest

@@ -24,9 +24,12 @@ static gpu::Device * with_digest(gpu::Device * device) {
 	jet2::digest::Window window;
 	if (!jet2::digest::parse_window(text, window))
 		HostFatal("JET2_DIGEST is <first tick>-<last tick>, not \"%s\"", text);
-	HostLog("digest: ticks %lu to %lu", window.first, window.last);
+	// JET2_DIGEST_DETAIL=<draws>: the first frame of the window with at least that many draws, draw by draw
+	const char * detail = getenv("JET2_DIGEST_DETAIL");
+	unsigned detail_draws = detail ? (unsigned)strtoul(detail, nullptr, 10) : 0;
+	HostLog("digest: ticks %lu to %lu%s", window.first, window.last, detail_draws ? ", one frame in detail" : "");
 	return jet2::digest::wrap(device, window, [] { return HostTicks(); },
-	                          [](const std::string & line) { HostLog("%s", line.c_str()); });
+	                          [](const std::string & line) { HostLog("%s", line.c_str()); }, detail_draws);
 }
 
 gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height) {

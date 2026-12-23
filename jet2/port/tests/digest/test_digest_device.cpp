@@ -24,9 +24,10 @@ struct Rig {
     std::vector<std::string> lines;
     std::unique_ptr<gpu::Device> device;
 
-    explicit Rig(Window window = {100, 200}) {
+    explicit Rig(Window window = {100, 200}, unsigned detail_draws = 0) {
         device.reset(jet2::digest::wrap(
-            fake, window, [this] { return tick; }, [this](const std::string& line) { lines.push_back(line); }));
+            fake, window, [this] { return tick; }, [this](const std::string& line) { lines.push_back(line); },
+            detail_draws));
     }
 
     // Ends the frame and returns its line, or nothing when no line was logged.
@@ -37,7 +38,12 @@ struct Rig {
     }
 };
 
-std::string hash_of(const std::string& line) { return line.size() < 16 ? line : line.substr(line.size() - 16); }
+// The sixteen digits after `word` in a frame's line ("hash", "shape", "constants", "vertices").
+std::string digits_after(const std::string& line, const char* word) {
+    const size_t at = line.find(std::string(" ") + word + " ");
+    return at == std::string::npos ? std::string("no ") + word : line.substr(at + std::strlen(word) + 2, 16);
+}
+std::string hash_of(const std::string& line) { return digits_after(line, "hash"); }
 
 // A draw with every byte zero, as host/device.cpp makes one before it fills it in.
 gpu::Draw zeroed_draw() {
@@ -257,8 +263,34 @@ TEST_CASE("a line names the tick, the frame and the draws") {
 
     const std::string start = "digest tick 2500 frame 2 draws 3 hash ";
     CHECK(line.rfind(start, 0) == 0);
-    CHECK(line.size() == start.size() + 16);
-    CHECK(line.find_first_not_of("0123456789abcdef", start.size()) == std::string::npos);
+    const std::string hash = hash_of(line);
+    CHECK(hash.find_first_not_of("0123456789abcdef") == std::string::npos);
+    CHECK(line == start + hash + " shape " + digits_after(line, "shape") + " constants " +
+                      digits_after(line, "constants") + " vertices " + digits_after(line, "vertices"));
+}
+
+TEST_CASE("a line's three parts: each changes with its own fields alone") {
+    const std::string unchanged = line_of(Scene{});
+    const auto parts_changed = [&](const std::function<void(Scene&)>& change) {
+        Scene scene;
+        change(scene);
+        const std::string line = line_of(scene);
+        CHECK(hash_of(line) != hash_of(unchanged));
+        std::string changed;
+        for (const char* part : {"shape", "constants", "vertices"})
+            if (digits_after(line, part) != digits_after(unchanged, part)) changed += std::string(part) + " ";
+        return changed;
+    };
+    CHECK(parts_changed([](Scene& s) { s.draw.state.cull = gpu::CULL_BACK; }) == "shape ");
+    CHECK(parts_changed([](Scene& s) { s.bound_texture = 1; }) == "shape ");
+    CHECK(parts_changed([](Scene& s) { s.kept_vertices[7] = 9; }) == "shape ");   // a kept geometry is an object
+    CHECK(parts_changed([](Scene& s) { s.clear_rgba[2] = 0.5f; }) == "shape ");
+    CHECK(parts_changed([](Scene& s) { s.vertex_constants[3] ^= 1; }) == "constants ");
+    CHECK(parts_changed([](Scene& s) { s.pixel_constants[0] ^= 1; }) == "constants ");
+    CHECK(parts_changed([](Scene& s) { s.sent_vertices[6] = 3; }) == "vertices ");
+    CHECK(parts_changed([](Scene& s) { s.sent_indices[1] = 1; }) == "vertices ");
+    // a size is the draw's shape, and the bytes that went with it its constants
+    CHECK(parts_changed([](Scene& s) { s.vertex_constants.pop_back(); }) == "shape constants ");
 }
 
 TEST_CASE("each frame starts its hash and its draw count afresh") {
@@ -268,8 +300,93 @@ TEST_CASE("each frame starts its hash and its draw count afresh") {
     const std::string first = rig.present();
     rig.device->Submit(draw);
     const std::string second = rig.present();
-    CHECK(first == "digest tick 150 frame 1 draws 1 hash " + hash_of(first));
-    CHECK(second == "digest tick 150 frame 2 draws 1 hash " + hash_of(first));
+    CHECK(first.rfind("digest tick 150 frame 1 draws 1 hash ", 0) == 0);
+    CHECK(second.rfind("digest tick 150 frame 2 draws 1 hash " + hash_of(first) + " shape ", 0) == 0);
+    CHECK(second.substr(second.find(" hash ")) == first.substr(first.find(" hash ")));
+}
+
+// A draw with these vertex and pixel constants, sent (no kept geometry) with three indices.
+void submit_with_constants(gpu::Device& device, const std::vector<uint8_t>& vertex, const std::vector<uint8_t>& pixel) {
+    static const float vertices[8] = {};
+    static const uint32_t indices[3] = {0, 1, 0};
+    gpu::Draw draw = zeroed_draw();
+    draw.vertexConstants = vertex.data();
+    draw.vertexConstantBytes = static_cast<UINT>(vertex.size());
+    draw.pixelConstants = pixel.data();
+    draw.pixelConstantBytes = static_cast<UINT>(pixel.size());
+    draw.vertices = vertices;
+    draw.stride = 16;
+    draw.vertexCount = 2;
+    draw.indices = indices;
+    draw.indexCount = 3;
+    device.Submit(draw);
+}
+
+// The lines of `rig` that begin "digest detail".
+std::vector<std::string> detail_lines(const Rig& rig) {
+    std::vector<std::string> found;
+    for (const std::string& line : rig.lines)
+        if (line.rfind("digest detail ", 0) == 0) found.push_back(line);
+    return found;
+}
+
+// What follows `word` in a detail line, up to the next space.
+std::string word_after(const std::string& line, const char* word) {
+    const size_t at = line.find(std::string(" ") + word + " ");
+    if (at == std::string::npos) return std::string("no ") + word;
+    const size_t from = at + std::strlen(word) + 2;
+    return line.substr(from, line.find(' ', from) - from);
+}
+
+TEST_CASE("detail: the first frame with enough draws is logged draw by draw, eight lines a frame, and only once") {
+    Rig rig({100, 200}, 3);
+    const std::vector<uint8_t> constants(32, 1), none;
+    for (int i = 0; i < 2; i++) submit_with_constants(*rig.device, constants, none);
+    rig.present();
+    CHECK(detail_lines(rig).empty());   // two draws are not three
+
+    for (int i = 0; i < 10; i++) submit_with_constants(*rig.device, constants, none);
+    rig.present();
+    REQUIRE(detail_lines(rig).size() == 8);
+    CHECK(detail_lines(rig)[0].rfind("digest detail frame 2 draw 0 indices 3 shape ", 0) == 0);
+    CHECK(detail_lines(rig)[7].rfind("digest detail frame 2 draw 7 indices 3 shape ", 0) == 0);
+
+    // the rest with the next frame, whatever that frame draws; a later frame with enough draws is not logged again
+    for (int i = 0; i < 5; i++) submit_with_constants(*rig.device, constants, none);
+    rig.present();
+    REQUIRE(detail_lines(rig).size() == 10);
+    CHECK(detail_lines(rig)[9].rfind("digest detail frame 2 draw 9 indices 3 shape ", 0) == 0);
+    rig.present();
+    CHECK(detail_lines(rig).size() == 10);
+}
+
+TEST_CASE("detail: a draw's constants are two digits a register of sixteen bytes") {
+    const auto line_with = [](const std::vector<uint8_t>& vertex, const std::vector<uint8_t>& pixel) {
+        Rig rig({100, 200}, 1);
+        submit_with_constants(*rig.device, vertex, pixel);
+        rig.present();
+        REQUIRE(detail_lines(rig).size() == 1);
+        return detail_lines(rig)[0];
+    };
+    std::vector<uint8_t> vertex(48, 1), pixel(20, 2);   // three registers; one and a part of one
+    const std::string unchanged = line_with(vertex, pixel);
+    CHECK(word_after(unchanged, "vertex").size() == 6);
+    CHECK(word_after(unchanged, "pixel").size() == 4);
+    CHECK(unchanged == "digest detail frame 1 draw 0 indices 3 shape " + word_after(unchanged, "shape") + " vertices " +
+                           word_after(unchanged, "vertices") + " pixel " + word_after(unchanged, "pixel") + " vertex " +
+                           word_after(unchanged, "vertex"));
+
+    vertex[20] ^= 0x40;   // in the second register
+    const std::string changed = line_with(vertex, pixel);
+    CHECK(word_after(changed, "vertex").substr(0, 2) == word_after(unchanged, "vertex").substr(0, 2));
+    CHECK(word_after(changed, "vertex").substr(2, 2) != word_after(unchanged, "vertex").substr(2, 2));
+    CHECK(word_after(changed, "vertex").substr(4, 2) == word_after(unchanged, "vertex").substr(4, 2));
+    CHECK(word_after(changed, "pixel") == word_after(unchanged, "pixel"));
+    CHECK(word_after(changed, "shape") == word_after(unchanged, "shape"));
+
+    // no constants at all: a dash, so that the line keeps its words
+    CHECK(word_after(line_with({}, {}), "vertex") == "-");
+    CHECK(word_after(line_with({}, {}), "pixel") == "-");
 }
 
 TEST_CASE("outside the window nothing is logged, and both its ends are inside it") {
