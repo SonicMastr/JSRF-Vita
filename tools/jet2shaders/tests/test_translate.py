@@ -676,5 +676,145 @@ class VertexOutputsTest(unittest.TestCase):
             translate.translate(pixel_program('\treturn i.d0;\n'), outputs=0x605)
 
 
+HALF_HEAD = ('struct V2P {\n'
+             '\tfloat4 pos : WPOS;\n\tfloat4 d0 : COLOR0;\n\tfloat4 d1 : COLOR1;\n'
+             '\tfloat4 t0 : TEXCOORD0;\n\tfloat2 t1 : TEXCOORD1;\n\tfloat fog : TEXCOORD4;\n};\n\n'
+             'uniform float4 constant0[8] : BUFFER[0];\nuniform float4 fogColor : BUFFER[0];\n'
+             'uniform float4 textureFactor : BUFFER[0];\nuniform float4 alphaReference : BUFFER[0];\n'
+             'uniform float4 textureScale[4] : BUFFER[0];\nuniform float4 bumpMatrix[4] : BUFFER[0];\n\n'
+             'uniform sampler2D texture0 : TEXUNIT0;\n'
+             'float4 Fetch0(float2 uv) { return tex2D(texture0, uv); }\n'
+             'uniform sampler2D texture1 : TEXUNIT1;\n'
+             'float4 Fetch1(float2 uv) { return tex2D(texture1, uv); }\n')
+
+
+REGISTERS = '\tfloat4 zero = 0, v0 = i.d0, v1 = i.d1;\n'   # how the generator's main begins
+
+
+def half_program(body, head=HALF_HEAD):
+    """A translated pixel program (Cg) in the shape the other rules leave: the inputs, the constants, the reads, and
+    in main the generator's registers and `body`."""
+    return head + 'float4 main(V2P i) : COLOR0 {\n' + REGISTERS + body + '}\n'
+
+
+class HalfPrecisionTest(unittest.TestCase):
+    def halved(self, body, head=HALF_HEAD):
+        return translate.rule_half_precision(half_program(body, head))
+
+    def test_the_colours_come_in_as_halves_and_the_coordinates_stay_floats(self):
+        cg = self.halved('\treturn i.d0;\n')
+        self.assertEqual(members_of(cg), ['float4 pos : WPOS', 'half4 d0 : COLOR0', 'half4 d1 : COLOR1',
+                                          'float4 t0 : TEXCOORD0', 'float2 t1 : TEXCOORD1', 'float fog : TEXCOORD4'])
+
+    def test_the_constants_keep_their_rows(self):
+        # the block's layout is the processor's too (block_layout): a half4 member would take half a row
+        cg = self.halved('\treturn i.d0;\n')
+        for line in HALF_HEAD.split('\n'):
+            if line.startswith('uniform'):
+                self.assertIn(line + '\n', cg)
+
+    def test_a_read_returns_halves_from_a_float_coordinate(self):
+        cg = self.halved('\treturn Fetch0((i.t0).xy);\n')
+        self.assertIn('half4 Fetch0(float2 uv) { return tex2D(texture0, uv); }\n', cg)
+        self.assertIn('half4 Fetch1(float2 uv) { return tex2D(texture1, uv); }\n', cg)
+
+    def test_main_computes_and_returns_halves(self):
+        cg = self.halved('\tfloat4 t0 = float4(1, 1, 1, 1);\n'
+                         '\tfloat3 cab = t0.rgb * v0.rgb;\n\tfloat aab = t0.a;\n'
+                         '\treturn float4(cab, aab);\n')
+        self.assertIn('half4 main(V2P i) : COLOR0 {\n'
+                      '\thalf4 zero = 0, v0 = i.d0, v1 = i.d1;\n\thalf4 t0 = half4(1, 1, 1, 1);\n'
+                      '\thalf3 cab = t0.rgb * v0.rgb;\n\thalf aab = t0.a;\n\treturn half4(cab, aab);\n', cg)
+
+    def test_the_coordinate_of_a_read_keeps_its_float_arithmetic(self):
+        for read in ('Fetch0((i.t0).xy / (i.t0).w * textureScale[0].xy)',
+                     'Fetch1((float3(i.t1.xy + offset1, 0, 0)).xy * textureScale[1].xy)',
+                     'tex2D(texture1, ((i.t0).xyz).xy)', 'texCUBE(texture1, (i.t0).xyz)'):
+            cg = self.halved('\tfloat4 t1 = float4(1, 1, 1, 1);\n\tt1 = %s;\n\treturn t1;\n' % read)
+            self.assertIn('\thalf4 t1 = half4(1, 1, 1, 1);\n\tt1 = %s;\n\treturn t1;\n' % read, cg, read)
+
+    def test_the_offset_of_a_bumped_read_stays_a_float(self):
+        offset = ('\tfloat2 offset1 = float2(dot(bumpMatrix[1].xy, t0.bg * 2 - 1), '
+                  'dot(bumpMatrix[1].zw, t0.bg * 2 - 1));\n')
+        cg = self.halved('\tfloat4 t0 = Fetch0((i.t0).xy);\n' + offset + '\treturn t0;\n')
+        self.assertIn('\thalf4 t0 = Fetch0((i.t0).xy);\n' + offset, cg)
+
+    def test_the_fog_factor_is_computed_from_floats(self):
+        # the fog input is a distance: beyond a half's range and precision
+        for factor in ('saturate(i.fog)', 'saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y))',
+                       'saturate(exp(-pow(i.fog * alphaReference.w, 2)))'):
+            cg = self.halved('\tfloat fogFactor = %s;\n\treturn fogFactor;\n' % factor)
+            self.assertIn('\thalf fogFactor = %s;\n' % factor, cg, factor)
+
+    def test_a_colour_constant_is_made_a_half_where_main_uses_it(self):
+        # float and half operands in one expression make it a float one, or (lerp) one the compiler refuses
+        cg = self.halved('\tfloat4 r0 = constant0[1] * i.d0 + textureFactor;\n'
+                         '\tr0.rgb = lerp(fogColor.rgb, r0.rgb, textureFactor.a);\n\treturn r0;\n')
+        self.assertIn('\thalf4 r0 = half4(constant0[1]) * i.d0 + half4(textureFactor);\n'
+                      '\tr0.rgb = lerp(half4(fogColor).rgb, r0.rgb, half4(textureFactor).a);\n', cg)
+
+    def test_the_alpha_test_reads_its_reference_as_it_is(self):
+        test = '\t\tfloat y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;\n\t\tif (y < r + 1) discard;\n'
+        cg = self.halved('\tfloat4 result = i.d0;\n\t{\n' + test + '\t}\n\treturn result;\n')
+        self.assertIn('\t\thalf y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;\n'
+                      '\t\tif (y < r + 1) discard;\n', cg)
+
+    def test_the_taps_of_a_blurred_read_stay_floats_and_their_sum_is_a_half(self):
+        blur = ('float4 Fetch0(float2 uv) {\n\tfloat2 step = textureScale[0].zw;\n'
+                '\tfloat4 sum = tex2D(texture0, uv);\n'
+                '\tfor (int k = 0; k < 4; k++) {\n\t\tfloat a = k * 1.5, b = a + 0.7;\n'
+                '\t\tsum += tex2Dlod(texture0, float4(uv + float2(cos(a), sin(a)) * step * 1.5, 0, 0)) * 2;\n'
+                '\t}\n\treturn sum / 9;\n}\n')
+        head = HALF_HEAD.replace('float4 Fetch0(float2 uv) { return tex2D(texture0, uv); }\n', blur)
+        cg = self.halved('\treturn Fetch0((i.t0).xy);\n', head)
+        self.assertIn(blur.replace('float4 Fetch0(', 'half4 Fetch0(').replace('float4 sum', 'half4 sum'), cg)
+
+    def test_a_read_that_sets_the_alpha_makes_a_half(self):
+        opaque = ('float4 FetchRaw0(float2 uv) { return tex2D(texture0, uv); }\n'
+                  'float4 Fetch0(float2 uv) { return float4(FetchRaw0(uv).rgb, 1); }\n')
+        head = HALF_HEAD.replace('float4 Fetch0(float2 uv) { return tex2D(texture0, uv); }\n', opaque)
+        cg = self.halved('\treturn Fetch0((i.t0).xy);\n', head)
+        self.assertIn('half4 FetchRaw0(float2 uv) { return tex2D(texture0, uv); }\n'
+                      'half4 Fetch0(float2 uv) { return half4(FetchRaw0(uv).rgb, 1); }\n', cg)
+
+    def test_a_function_of_another_kind_is_refused(self):
+        # nothing says which of its values are colours: better no bank than a silent mix of precisions
+        head = HALF_HEAD + 'float4 Shade(float4 colour) { return colour * 2; }\n'
+        with self.assertRaisesRegex(translate.TranslateError, 'Shade'):
+            self.halved('\treturn Shade(i.d0);\n', head)
+
+    def test_a_read_at_a_colours_value_leaves_the_program_as_it_is(self):
+        # the colour is the coordinate there: as a half it could land on the next texel of the table it looks up
+        for read in ('Fetch1((float3(t0.ar, 0, 0)).xy * textureScale[1].xy)',
+                     'Fetch1((float3(t0.gb, 0, 0)).xy * textureScale[1].xy)'):
+            source = half_program('\tfloat4 t0 = Fetch0((i.t0).xy);\n\tfloat4 t1 = %s;\n\treturn t1;\n' % read)
+            self.assertEqual(translate.rule_half_precision(source), source, read)
+
+    def test_a_program_of_another_shape_is_left_as_it_is(self):
+        # without the generator's registers a local may carry a coordinate, or the sum of many reads
+        for source in ('struct V2P { float4 pos : WPOS; float2 uv : TEXCOORD0; };\nuniform sampler2D t : TEXUNIT0;\n'
+                       'float4 main(V2P i) : COLOR0 {\n\tfloat2 uv = i.uv;\n\tfloat4 c = 0;\n'
+                       '\tfor (int k = 0; k < 64; k++) c += tex2D(t, uv + k);\n\treturn c / 64;\n}\n',
+                       'uniform sampler2D t : TEXUNIT0;\n'
+                       'float4 main(float4 tint : COLOR0, float2 at : TEXCOORD0) : COLOR0 { return tint; }\n'):
+            self.assertEqual(translate.rule_half_precision(source), source)
+
+    def test_translate_halves_a_pixel_program_only_when_asked(self):
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  'SamplerState ps : register(s0);\nTexture2D paint : register(t0);\n'
+                  + pixel_program(REGISTERS +
+                                  '\tfloat4 result = paint.Sample(ps, (i.t0).xy * textureScale[0].xy) * v0;\n'
+                                  '\treturn result;\n'))
+        self.assertNotIn('half', translate.translate(source).cg)
+        cg = translate.translate(source, half=True).cg
+        self.assertIn('half4 d0 : COLOR0;', cg)
+        self.assertIn('float2 t0 : TEXCOORD0;', cg)
+        self.assertIn('half4 result = tex2D(paint, (i.t0).xy * textureScale[0].xy) * v0;', cg)
+        self.assertIn('half4 main(V2P i) : COLOR0', cg)
+
+    def test_translate_leaves_a_vertex_program_in_floats(self):
+        self.assertEqual(translate.translate(VERTEX, half=True).cg, translate.translate(VERTEX).cg)
+
+
 if __name__ == '__main__':
     unittest.main()

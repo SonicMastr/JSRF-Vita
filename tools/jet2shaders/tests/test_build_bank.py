@@ -244,6 +244,45 @@ class ReferenceBuildTest(unittest.TestCase):
         self.assertTrue(built.call_args.kwargs['reference'])
 
 
+class HalfPrecisionBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / 'hlsl').mkdir()
+        (self.root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
+        (self.root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def asked(self, **options):
+        """The `half` translate() was given, a program at a time."""
+        seen = []
+        real = build_bank.translate.translate
+
+        def spy(source, **asked):
+            seen.append(asked.get('half'))
+            return real(source, **asked)
+
+        with mock.patch.object(build_bank.translate, 'translate', spy):
+            build_bank.build(self.root / 'hlsl', self.root / 'bank', FakeTools(), jobs=1, fallbacks=False,
+                             log=lambda text: None, **options)
+        return seen
+
+    def test_a_half_precision_build_asks_it_of_every_program(self):
+        self.assertEqual(self.asked(half=True), [True, True, True])
+
+    def test_a_build_computes_in_floats_unless_asked(self):
+        self.assertEqual(self.asked(), [False, False, False])
+
+    def test_the_command_line_asks_for_half_precision(self):
+        arguments = ['build_bank.py', '--hlsl', 'h', '--out', 'o', '--psp2cgc', 'c', '--half']
+        with mock.patch.object(build_bank, 'build', return_value={'entries': []}) as built, \
+                mock.patch.object(sys, 'argv', arguments):
+            self.assertEqual(build_bank.main(), 0)
+        self.assertTrue(built.call_args.kwargs['half'])
+
+
 class ParallelModeTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

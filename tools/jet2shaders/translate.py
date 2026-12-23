@@ -895,18 +895,107 @@ def rule_vertex_outputs(cg, outputs):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Half precision (a pixel program's own arithmetic)
+
+# The SGX's operands hold 64 bits: a half4 fits one, a float4 needs the three 128-bit internal registers (the SDK's
+# graphics guide, "USSE registers": `i` is "needed for float4 ops ... half4 fits in 64 bits and does not need GPI").
+# A program's result is a half4 already (the default format of COLOR0). So a pixel program computes its colours as
+# halves. What stays a float: the texture coordinates and everything they are made of (a half has 11 bits: a
+# coordinate of a tiled 512-texel texture would move by texels), the fog distance, and the declarations of the
+# constants, whose rows the processor writes (block_layout). psp2shaderperf: 9 to 6 and 12 to 9 cycles for the title's
+# commonest programs, never more than before (measured 2026-12-23 on 20 programs).
+FLOAT_TYPE = re.compile(r'\bfloat([234]?)\b')
+COLOUR_INPUT = re.compile(r':\s*COLOR\d')
+MAIN = re.compile(r'\bfloat4(\s+main\s*\()')
+HEAD_FUNCTION = re.compile(r'^float4\s+(\w+)\s*\(', re.M)
+TEXTURE_READ = re.compile(r'\b(?:Fetch\w*|tex2D|tex2Dlod|tex2Dproj|texCUBE|tex3D)\s*\(')
+BUMP_OFFSET = re.compile(r'^[ \t]*float2 offset\d[^;]*;', re.M)
+# The constants main reads as colours. In one expression with halves a float operand makes the whole expression a
+# float one (or, for lerp, one the compiler refuses as ambiguous), so each use is made a half.
+COLOUR_CONSTANT = re.compile(r'\b(constant[01]\[\d+\]|finalConstant[01]|textureFactor|fogColor|bumpLuminance\[\d+\])')
+# How main begins in every program of the generator (Jet2's combiner and fixed-function programs): its registers.
+# Only there is it known that coordinates are made in the reads' arguments and nowhere else. Jet2's own two programs
+# (a four-tap and an n-by-n filter) keep a coordinate and a sum of many reads in locals: those stay floats.
+GENERATOR_REGISTERS = re.compile(r'\bfloat4 zero = 0, v0 = i\.d0, v1 = i\.d1;')
+# A register (a texture's result, r0/r1, a vertex colour) named in a read's argument: the colour is the coordinate.
+COLOUR_REGISTER = re.compile(r'(?<![\w.])[trv]\d\b')
+
+
+def reads_at_a_colour(body):
+    """Whether a texture read of main takes a register's value as its coordinate (the Xbox's dependent AR and GB reads,
+    which look a table up). As a half the value could land on the next texel."""
+    for found in TEXTURE_READ.finditer(body):
+        if COLOUR_REGISTER.search(body[found.end():matching(body, found.end() - 1, '(', ')')]):
+            return True
+    return False
+
+
+def float_spans(body):
+    """The parts of main that stay as they are: the argument of every texture read and the offset of a bumped read
+    (coordinates), and the expression of the fog factor (a distance). Sorted (start, end) pairs."""
+    spans = [(found.end(), matching(body, found.end() - 1, '(', ')')) for found in TEXTURE_READ.finditer(body)]
+    spans += [found.span() for found in BUMP_OFFSET.finditer(body)]
+    for found in re.finditer(r'^[ \t]*float fogFactor\s*=[^;]*;', body, re.M):
+        spans.append((found.start() + found.group(0).index('='), found.end()))
+    return sorted(spans)
+
+
+def halved_outside(body, spans):
+    """body with its float types as half types and its colour constants as halves, outside the spans."""
+    def halved(text):
+        return COLOUR_CONSTANT.sub(r'half4(\1)', FLOAT_TYPE.sub(r'half\1', text))
+    pieces, at = [], 0
+    for start, end in spans:
+        if start < at:
+            continue          # inside a span already kept (a read in a read's argument)
+        pieces += [halved(body[at:start]), body[start:end]]
+        at = end
+    return ''.join(pieces) + halved(body[at:])
+
+
+def halved_head(head):
+    """What stands before main: the colour inputs and the reads' results become halves. A read's own arithmetic is
+    its coordinates', and stays."""
+    for name in HEAD_FUNCTION.findall(head):
+        if not name.startswith('Fetch'):
+            raise TranslateError('a function the half precision rule does not know: %s' % name)
+    lines = []
+    for line in head.split('\n'):
+        if COLOUR_INPUT.search(line):
+            line = FLOAT_TYPE.sub(r'half\1', line)
+        line = re.sub(r'^float4(\s+Fetch\w*\s*\()', r'half4\1', line)
+        line = re.sub(r'^(\s*)float4(\s+sum\b)', r'\1half4\2', line)          # the sum of a blurred read's taps
+        line = line.replace('return float4(FetchRaw', 'return half4(FetchRaw')   # a read that sets the alpha
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def rule_half_precision(cg):
+    """A translated pixel program of the generator's shape whose colour arithmetic is in halves. A program of another
+    shape, and one that reads a texture at a colour's value, is left as it is."""
+    main = MAIN.search(cg)
+    if not main or not v2p_struct(cg) or not GENERATOR_REGISTERS.search(cg, main.end()):
+        return cg
+    body = cg[main.end():]
+    if reads_at_a_colour(body):
+        return cg
+    return halved_head(cg[:main.start()]) + 'half4' + main.group(1) + halved_outside(body, float_spans(body))
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
 LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)\w*|Buffer\s*<|StructuredBuffer|'
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True, alpha_test=True, reference=False, scale=True, outputs=ALL_OUTPUTS):
+def translate(source, blur=True, alpha_test=True, reference=False, scale=True, outputs=ALL_OUTPUTS, half=False):
     """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
     one without the alpha test. reference=True leaves out the cost rules of M29b: the programs as they were before them,
     the second set of the device's frame compare (build_bank.py --reference). scale=False makes the variant whose plain
     2D reads take no texture scale. outputs other than ALL_OUTPUTS makes the vertex program that writes only that word,
-    closed (rule_vertex_outputs); a pixel program declares what it reads."""
+    closed (rule_vertex_outputs); a pixel program declares what it reads. half=True makes a pixel program compute its
+    colours in half precision (rule_half_precision); a vertex program is the same either way."""
     stage = stage_of(source)
     if stage == 'pixel' and outputs != ALL_OUTPUTS:
         raise TranslateError('a pixel program has no outputs word to write')
@@ -937,6 +1026,8 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
     cg = rule_vertex_index(cg)
     cg = rule_unsigned_types(cg)
     cg = rule_unroll(cg)
+    if half and stage == 'pixel':
+        cg = rule_half_precision(cg)
     left = LEFT_OVER.search(strip_comments(cg))
     if left:
         raise TranslateError('HLSL left over after the rules: %r' % left.group(0))

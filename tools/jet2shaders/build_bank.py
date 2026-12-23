@@ -275,16 +275,16 @@ def compile_program(tools, folder, name, profile, level, timeout):
 
 
 def build_one(source_path, variant, out, tools, level, timeout, previous, reference=False,
-              outputs=translate.ALL_OUTPUTS):
+              outputs=translate.ALL_OUTPUTS, half=False):
     """One program of a source: `variant` says which of its switches it is compiled with, and for the variant 'outputs'
-    `outputs` is the word the vertex program writes."""
+    `outputs` is the word the vertex program writes. half: a pixel program computes its colours in half precision."""
     data = source_path.read_bytes()
     entry = {'name': entry_name(bank_name(data), variant, outputs), 'hash': bank_name(data), 'variant': variant,
              'source': source_path.name, 'source_bytes': len(data), 'ok': False}
     try:
         result = translate.translate(data.decode('utf-8'), blur=not variant.startswith('noblur'),
                                      alpha_test='notest' not in variant, reference=reference,
-                                     scale=not variant.endswith('-noscale'), outputs=outputs)
+                                     scale=not variant.endswith('-noscale'), outputs=outputs, half=half)
     except translate.TranslateError as error:
         entry.update(error_kind='translate: %s' % error, messages=str(error))
         return entry
@@ -413,11 +413,13 @@ def wanted_variants(files, sources):
 
 
 def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False, log=print, misses=(), fallbacks=True,
-          reference=False, wanted=()):
+          reference=False, wanted=(), half=False):
     """Compiles every *.hlsl of the folder, the sources recorded in the miss files and the fallbacks into out, writes
     out/manifest.json and packs out/BANK_FILE. Returns the manifest. reference=True builds the second bank of the
     device's frame compare: the same programs without the cost rules (translate.translate). The want lines of the
-    wanted lists and of the miss files add the vertex programs written for an outputs word."""
+    wanted lists and of the miss files add the vertex programs written for an outputs word. half=True builds the pixel
+    programs with their colours in half precision (translate.rule_half_precision); the float bank is then the one to
+    compare its frames against."""
     hlsl, out = Path(hlsl), Path(out)
     gxmbank.require_outside_repository(hlsl, 'source folder')
     gxmbank.require_outside_repository(out, 'bank folder')
@@ -439,7 +441,7 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
 
     def one(item):
         name, (path, variant, outputs) = item
-        return build_one(path, variant, out, tools, level, timeout, before.get(name), reference, outputs)
+        return build_one(path, variant, out, tools, level, timeout, before.get(name), reference, outputs, half)
 
     def fallback(item):
         name = entry_name('%016x' % item[0], 'fallback')
@@ -501,6 +503,9 @@ def main():
     parser.add_argument('--perf', action='store_true', help='run psp2shaderperf over the compiled programs')
     parser.add_argument('--reference', action='store_true',
                         help='translate without the M29b cost rules: the bank the device compares the new one against')
+    parser.add_argument('--half', action='store_true',
+                        help='pixel programs compute their colours in half precision (a result may differ from the '
+                             "float bank's by a step of 1/255)")
     parser.add_argument('--misses', action='append', default=[], type=Path,
                         help="a miss file from a device run; its sources are compiled too")
     parser.add_argument('--wanted', action='append', default=[], type=Path,
@@ -511,7 +516,7 @@ def main():
             raise gxmbank.BankError('no psp2cgc given (--psp2cgc or JSRF_PSP2CGC)')
         manifest = build(options.hlsl, options.out, sdk_tools(options.psp2cgc), jobs=options.jobs,
                          level=options.level, perf=options.perf, misses=options.misses, reference=options.reference,
-                         wanted=options.wanted)
+                         wanted=options.wanted, half=options.half)
     except gxmbank.BankError as error:
         sys.stderr.write('build_bank: %s\n' % error)
         return 2
