@@ -3,6 +3,7 @@
 The inputs are written here by hand in the shape of the dialect (never copied from a generated or a game shader): AGENTS
 rule 3 keeps game data out of the repository.
 """
+import math
 import os
 import sys
 import unittest
@@ -321,6 +322,63 @@ class TranslateTest(unittest.TestCase):
     def test_a_construct_left_over_from_hlsl_is_refused(self):
         with self.assertRaises(translate.TranslateError):
             translate.translate('float4 main(float4 p : SV_Position) : SV_Target { uint2 q; Buffer<float4> b; }')
+
+
+def alpha_tested(compare):
+    """A pixel program with the generator's alpha test of `compare`, written here by hand."""
+    return ('float4 main(float4 tint : COLOR0) : SV_Target {\n'
+            '\tfloat4 result = tint;\n'
+            '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+            '\t\tif (!(%s)) discard;\n\t}\n'
+            '\treturn result;\n}\n' % compare)
+
+
+class AlphaCompareTest(unittest.TestCase):
+    def check(self, compare, discard):
+        cg = translate.translate(alpha_tested(compare)).cg
+        self.assertIn('float y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;', cg)
+        self.assertIn('if (%s) discard;' % discard, cg)
+        self.assertNotIn('(int)', cg)
+
+    def test_greater(self):
+        self.check('a > r', 'y < r + 1')
+
+    def test_greater_or_equal(self):
+        self.check('a >= r', 'y < r')
+
+    def test_less(self):
+        self.check('a < r', '!(y < r)')
+
+    def test_less_or_equal(self):
+        self.check('a <= r', '!(y < r + 1)')
+
+    def test_equal(self):
+        self.check('a == r', '!(y >= r && y < r + 1)')
+
+    def test_not_equal(self):
+        self.check('a != r', 'y >= r && y < r + 1')
+
+    def test_never_and_always_stay_as_written(self):
+        for compare in ('false', 'true'):
+            self.assertIn('if (!(%s)) discard;' % compare, translate.translate(alpha_tested(compare)).cg)
+
+    def test_a_reference_translation_keeps_the_integers(self):
+        cg = translate.translate(alpha_tested('a > r'), reference=True).cg
+        self.assertIn('int a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;', cg)
+
+    def test_the_variant_without_the_test_is_still_found_and_made(self):
+        source = alpha_tested('a >= r')
+        self.assertTrue(translate.has_alpha_test(source))
+        self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
+
+    def test_each_form_discards_exactly_when_the_integers_do(self):
+        values = [k + d for k in range(256) for d in (0.0, 0.001, 0.25, 0.5, 0.999)]
+        for compare, discard in translate.ALPHA_DISCARD.items():
+            new = discard.replace('!', 'not ').replace('&&', 'and')
+            for r in range(256):
+                for y in values[max(0, 5 * (r - 2)):5 * (r + 3)]:
+                    old = not eval(compare, {'a': math.floor(y), 'r': r})
+                    self.assertEqual(eval(new, {'y': y, 'r': r}), old, (compare, r, y))
 
 
 if __name__ == '__main__':

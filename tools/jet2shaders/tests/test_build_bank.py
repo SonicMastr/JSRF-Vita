@@ -322,6 +322,30 @@ class RealCompilerTest(unittest.TestCase):
             self.assertEqual(len(manifest['entries']), 3 + len(build_bank.FALLBACKS))
             self.assertTrue((root / 'bank' / build_bank.BANK_FILE).is_file())
 
+    def test_the_float_alpha_test_compiles_for_every_compare_function_and_costs_less(self):
+        program = ('struct V2P { float4 place : SV_Position; float4 tint : COLOR0; };\n'
+                   'cbuffer C : register(b1) { float4 alphaReference; };\n'
+                   'float4 main(V2P i) : SV_Target {\n'
+                   '\tfloat4 result = i.tint;\n'
+                   '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+                   '\t\tif (!(%s)) discard;\n\t}\n'
+                   '\treturn result;\n}\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'hlsl').mkdir()
+            for number, compare in enumerate(('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')):
+                (root / 'hlsl' / ('%d.hlsl' % number)).write_bytes((program % compare).encode())
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            cycles = {}
+            for reference in (False, True):
+                manifest = build_bank.build(root / 'hlsl', root / str(reference), tools, jobs=4, perf=True,
+                                            fallbacks=False, log=lambda text: None, reference=reference)
+                self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
+                cycles[reference] = {e['source']: e['perf']['cycles'] for e in manifest['entries']
+                                     if e['variant'] == 'full'}
+            for name in ('0.hlsl', '1.hlsl'):   # greater and greater-or-equal, the forms the title uses
+                self.assertLess(cycles[False][name], cycles[True][name], name)
+
 
 if __name__ == '__main__':
     unittest.main()

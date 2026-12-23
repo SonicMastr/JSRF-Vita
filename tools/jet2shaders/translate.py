@@ -9,6 +9,7 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 
 Rule list, in the order translate() applies them:
 
+  rule_alpha_compare           (not in the reference) the alpha test as a float compare (cost)
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
@@ -496,6 +497,36 @@ def rule_drop_alpha_test(source):
     return ALPHA_TEST.sub('', source)
 
 
+# The alpha test with any of the generator's compare functions (Jet2 host/shaders.cpp, tests[]: "false", "a < r",
+# "a == r", "a <= r", "a > r", "a != r", "a >= r", "true"). "false" and "true" compare nothing and stay as written.
+ALPHA_COMPARE = re.compile(
+    r'\t\{\r?\n\t\tint a = \(int\)round\(saturate\(result\.a\) \* 255\), r = \(int\)alphaReference\.x;\r?\n'
+    r'\t\tif \(!\((a (?:<=?|==|!=|>=?) r)\)\) discard;\r?\n\t\}\r?\n')
+# For each compare function, when the fragment is discarded: !(a OP r) with a = floor(y) (rule_alpha_compare).
+ALPHA_DISCARD = {
+    'a > r': 'y < r + 1',
+    'a >= r': 'y < r',
+    'a < r': '!(y < r)',
+    'a <= r': '!(y < r + 1)',
+    'a == r': '!(y >= r && y < r + 1)',
+    'a != r': 'y >= r && y < r + 1',
+}
+
+
+def rule_alpha_compare(source):
+    """The generator rounds alpha to an integer and compares integers, which psp2cgc builds as a chain of conversions
+    (the title's main pixel program: 41 cycles as written, 28 with this rule, where the rounding's multiply-add feeds
+    one compare). The integers are not needed. Cg's round(x) is floor(x + 0.5) (seen in the disassembly: one
+    multiply-add, one floor), so with y = saturate(result.a) * 255 + 0.5 the integer a is floor(y). alphaReference.x is
+    a whole number from 0 to 255 (Jet2 host/device.cpp:3205 writes (float)(rs[RS_ALPHAREF] & 255)), and for a whole r:
+    floor(y) > r is y >= r + 1, floor(y) >= r is y >= r, and floor(y) == r is r <= y < r + 1. The proof is for numbers:
+    only a NaN alpha, which no finite combiner input makes, could differ."""
+    def compare(match):
+        return ('\t{\n\t\tfloat y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;\n'
+                '\t\tif (%s) discard;\n\t}\n' % ALPHA_DISCARD[match.group(1)])
+    return ALPHA_COMPARE.sub(compare, source)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
@@ -510,7 +541,10 @@ def translate(source, blur=True, alpha_test=True, reference=False):
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)
-    cg = rule_relative_reads(source if alpha_test else rule_drop_alpha_test(source))
+    cg = source if alpha_test else rule_drop_alpha_test(source)
+    if not reference:
+        cg = rule_alpha_compare(cg)
+    cg = rule_relative_reads(cg)
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
     if not blur:
