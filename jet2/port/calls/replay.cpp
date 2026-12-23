@@ -13,6 +13,7 @@ int32_t s_action = -1;
 void* s_vtable = nullptr;
 void* s_object = nullptr;
 void* s_caller = nullptr;
+uint32_t s_draws = 0;
 
 // A record read as its type, and the bytes that follow it in the ring.
 template <class Record>
@@ -161,9 +162,13 @@ void reset_played() {
     s_caller = nullptr;
 }
 
-PlayedDraw::PlayedDraw(void* caller) { s_caller = caller; }   // draws do not nest
+PlayedDraw::PlayedDraw(void* caller) {   // draws do not nest
+    s_caller = caller;
+    s_draws++;
+}
 PlayedDraw::~PlayedDraw() { s_caller = nullptr; }
 void* played_caller() { return s_caller; }
+uint32_t played_draws() { return s_draws; }
 
 }  // namespace jet2::calls
 

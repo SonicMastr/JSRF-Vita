@@ -25,5 +25,6 @@ public:
     PlayedDraw& operator=(const PlayedDraw&) = delete;
 };
 void* played_caller();   // null when no draw is being made
+uint32_t played_draws();   // counts the PlayedDraws, so that each draw has its own number
 
 }  // namespace jet2::calls

@@ -25,6 +25,7 @@ Mode mode();
 // What went through the engine since start(). The game thread's.
 struct Counters {
     uint64_t state_words = 0, state_word_runs = 0, contexts = 0;
+    uint64_t check_differences = 0;   // check mode: ranges a draw read that changed before the next waiting point
 };
 const Counters& counters();
 

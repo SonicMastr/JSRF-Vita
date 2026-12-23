@@ -28,6 +28,10 @@ struct Call {
 // Empty logs, both sides' state arrays zeroed, no draw action. The calling thread is the game thread.
 void reset();
 
+// Every later DrawVertices tells the engine, `times` times, that it read these bytes (jet2_calls_read), as the device
+// layer does in check mode.
+void set_draw_reads(const void* memory, size_t bytes, int times);
+
 // While held, D3DDevice_DrawVertices does not return: a device thread that is busy.
 void hold_draws(bool held);
 

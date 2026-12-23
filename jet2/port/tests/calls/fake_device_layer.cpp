@@ -39,6 +39,10 @@ void wait_at_the_gate() {
     s_gate_opened.wait(lock, [] { return !s_draws_held; });
 }
 
+const void* s_read_memory = nullptr;   // what the next draws read
+size_t s_read_bytes = 0;
+int s_read_times = 0;
+
 int s_action = -1;   // the game's, set by the test on the game thread
 void* s_vtable = nullptr;
 void* s_object = nullptr;
@@ -92,6 +96,7 @@ void reset() {
     s_sequence = 0;
     s_game_thread = std::this_thread::get_id();
     hold_draws(false);
+    set_draw_reads(nullptr, 0, 0);
     s_action = -1;
     s_vtable = s_object = nullptr;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);
@@ -108,6 +113,12 @@ void hold_draws(bool held) {
         s_draws_held = held;
     }
     s_gate_opened.notify_all();
+}
+
+void set_draw_reads(const void* memory, size_t bytes, int times) {
+    s_read_memory = memory;
+    s_read_bytes = bytes;
+    s_read_times = times;
 }
 
 const std::vector<Call>& device_calls() { return s_device_calls; }
@@ -157,6 +168,7 @@ void* HostDrawActionObject(void) { return s_object; }
 
 void jet2dev_D3DDevice_DrawVertices(uint32_t type, uint32_t first, uint32_t count) {
     wait_at_the_gate();
+    for (int i = 0; i < s_read_times; i++) jet2_calls_read(s_read_memory, s_read_bytes);
     note("D3DDevice_DrawVertices", {type, first, count});
 }
 void jet2dev_D3DDevice_DrawVerticesUP(uint32_t type, uint32_t count, const void* data, uint32_t stride) {

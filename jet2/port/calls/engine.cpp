@@ -14,6 +14,7 @@
 #include "device_thread.h"
 #include "game_side.h"
 #include "platform.h"
+#include "read_check.h"
 #include "recording.h"
 #include "replay.h"
 #include "sizes.h"
@@ -41,6 +42,7 @@ Mode s_mode = Mode::Inline;
 StateShadow s_shadow;
 DrawAction s_sent_action;
 DeviceThread s_device;
+ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 Counters s_counters;
 
@@ -100,6 +102,11 @@ void wait_for_device() {
     if (s_mode == Mode::Thread) s_device.wait_until_played();
 }
 
+// check mode: at a waiting point, before anything else, the ranges the draws read are looked at again.
+void check_reads() {
+    if (s_mode == Mode::Check) s_counters.check_differences += s_reads.check(*s_platform);
+}
+
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
 // and the game thread's transforms become identity, as InitState makes the device layer's.
 void take_initial_state() {
@@ -120,6 +127,7 @@ void start(const Options& options, Platform* platform) {
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
     s_sent_action = DrawAction{};
     reset_played();
+    s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
     s_counters = Counters{};
     s_off_thread_logged.clear();
@@ -199,16 +207,23 @@ void* jet2_calls_draw_caller(void* fallback) {
     return caller ? caller : fallback;
 }
 
-void jet2_calls_read(const void*, size_t) {}
+void jet2_calls_read(const void* memory, size_t bytes) {
+    // every draw of the thread mode calls this too: the mode is the first thing looked at
+    if (s_mode != Mode::Check || !is_game_thread()) return;
+    s_reads.note(memory, bytes, played_draws(), played_caller());
+}
 
 void jet2_calls_before_announcement(void) {
     // Any thread announces changes to memory; only the game thread's can be ahead of what has been played (spec
     // M30-D8).
-    if (is_game_thread()) wait_for_device();
+    if (!is_game_thread()) return;
+    check_reads();
+    wait_for_device();
 }
 
 void jet2_calls_enter_waiting(uint32_t index) {
     if (!on_game_thread(kJet2WaitingNames[index])) return;
+    check_reads();
     sync_point();
     wait_for_device();
 }
