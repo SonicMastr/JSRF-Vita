@@ -1,0 +1,234 @@
+// The records of the call ring (spec M30-D3): one for each recorded Direct3D call, and the two the game thread adds
+// for them (the state words that differ, and the draw's action).
+//
+// A record starts with the ring's header (gxm/ring.h; type 0 is the ring's padding) and holds copies of the call's
+// arguments. Some have a tail of bytes after it (what a pointer argument pointed at). The size in the header is a
+// multiple of 4. A record is copied into and out of the ring with memcpy: the ring's memory is only 4-byte aligned, and
+// a test host's pointers are 8 bytes.
+//
+// The engine does not know Jet2's structures: a light, a material, a viewport and the clear rectangles are bytes whose
+// size the entry point passes (sizes.h).
+#pragma once
+
+#include <stdint.h>
+
+#include "../gxm/ring.h"
+
+namespace jet2::calls {
+
+enum class RecordType : uint16_t {
+    kStateWords = 1,
+    kContext,
+    kDrawVertices,
+    kDrawIndexedVertices,
+    kDrawVerticesUP,
+    kBegin,
+    kVertexData2f,
+    kVertexData4f,
+    kEnd,
+    kSetTransform,
+    kSetTexture,
+    kSetStreamSource,
+    kSetIndices,
+    kSetVertexShader,
+    kSetVertexShaderConstant,
+    kSetShaderConstantMode,
+    kSetLight,
+    kLightEnable,
+    kSetMaterial,
+    kSetViewport,
+    kClear,
+    kBackdrop,
+    kEndScene,
+    kPixelShader,
+    kRecordTypes   // one past the last
+};
+
+using gxm::RecordHeader;
+
+// Each record says its own type. The engine writes the header when it writes the record into the ring.
+
+// The words of the state arrays that changed (spec M30-D4). The tail: count words, from word `first` (state_words.h).
+struct StateWords {
+    static constexpr RecordType kType = RecordType::kStateWords;
+    RecordHeader header;
+    uint16_t first, count;
+};
+
+// The action being drawn, as the game thread saw it (spec M30-D6).
+struct Context {
+    static constexpr RecordType kType = RecordType::kContext;
+    RecordHeader header;
+    int32_t action;
+    void* vtable;
+    void* object;
+};
+
+// A draw's `caller` is the game's code that asked for it, which the verifier's log names.
+struct DrawVertices {
+    static constexpr RecordType kType = RecordType::kDrawVertices;
+    RecordHeader header;
+    uint32_t type, first, count;
+    void* caller;
+};
+
+struct DrawIndexedVertices {
+    static constexpr RecordType kType = RecordType::kDrawIndexedVertices;
+    RecordHeader header;
+    uint32_t type, count;
+    const void* indices;   // the game's memory, not copied: the game announces what it rewrites (spec M30-D8)
+    void* caller;
+};
+
+// The tail: count * stride bytes of vertices.
+struct DrawVerticesUP {
+    static constexpr RecordType kType = RecordType::kDrawVerticesUP;
+    RecordHeader header;
+    uint32_t type, count, stride;
+    void* caller;
+};
+
+struct Begin {
+    static constexpr RecordType kType = RecordType::kBegin;
+    RecordHeader header;
+    uint32_t type;
+};
+
+struct VertexData2f {
+    static constexpr RecordType kType = RecordType::kVertexData2f;
+    RecordHeader header;
+    int32_t index;
+    float a, b;
+};
+
+struct VertexData4f {
+    static constexpr RecordType kType = RecordType::kVertexData4f;
+    RecordHeader header;
+    int32_t index;
+    float a, b, c, d;
+};
+
+struct End {
+    static constexpr RecordType kType = RecordType::kEnd;
+    RecordHeader header;
+    void* caller;
+};
+
+// The tail: the matrix, 64 bytes.
+struct SetTransform {
+    static constexpr RecordType kType = RecordType::kSetTransform;
+    RecordHeader header;
+    uint32_t state;
+};
+
+struct SetTexture {
+    static constexpr RecordType kType = RecordType::kSetTexture;
+    RecordHeader header;
+    uint32_t stage;
+    void* texture;
+};
+
+struct SetStreamSource {
+    static constexpr RecordType kType = RecordType::kSetStreamSource;
+    RecordHeader header;
+    uint32_t stream;
+    void* buffer;
+    uint32_t stride;
+};
+
+struct SetIndices {
+    static constexpr RecordType kType = RecordType::kSetIndices;
+    RecordHeader header;
+    void* indices;
+    uint32_t base;
+};
+
+struct SetVertexShader {
+    static constexpr RecordType kType = RecordType::kSetVertexShader;
+    RecordHeader header;
+    uint32_t handle;
+};
+
+// The tail: count * 16 bytes, count registers of four floats.
+struct SetVertexShaderConstant {
+    static constexpr RecordType kType = RecordType::kSetVertexShaderConstant;
+    RecordHeader header;
+    int32_t index;
+    uint32_t count;
+};
+
+struct SetShaderConstantMode {
+    static constexpr RecordType kType = RecordType::kSetShaderConstantMode;
+    RecordHeader header;
+    uint32_t mode;
+};
+
+// The tail: `bytes` bytes, the light.
+struct SetLight {
+    static constexpr RecordType kType = RecordType::kSetLight;
+    RecordHeader header;
+    uint32_t index, bytes;
+};
+
+struct LightEnable {
+    static constexpr RecordType kType = RecordType::kLightEnable;
+    RecordHeader header;
+    uint32_t index, enable;
+};
+
+// The tail: `bytes` bytes, the material.
+struct SetMaterial {
+    static constexpr RecordType kType = RecordType::kSetMaterial;
+    RecordHeader header;
+    uint32_t bytes;
+};
+
+// The tail: `bytes` bytes, the viewport.
+struct SetViewport {
+    static constexpr RecordType kType = RecordType::kSetViewport;
+    RecordHeader header;
+    uint32_t bytes;
+};
+
+// The tail: rect_bytes bytes of rectangles (0 for no rectangles).
+struct Clear {
+    static constexpr RecordType kType = RecordType::kClear;
+    RecordHeader header;
+    uint32_t count, flags, colour;
+    float z;
+    uint32_t stencil;
+    uint32_t rect_bytes;
+};
+
+struct Backdrop {
+    static constexpr RecordType kType = RecordType::kBackdrop;
+    RecordHeader header;
+    int32_t on;
+};
+
+struct EndScene {
+    static constexpr RecordType kType = RecordType::kEndScene;
+    RecordHeader header;
+};
+
+// The pixel shader of the device layer is this definition now (spec M30-D5).
+struct PixelShader {
+    static constexpr RecordType kType = RecordType::kPixelShader;
+    RecordHeader header;
+    const void* definition;
+};
+
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 25, "24 record types");
+
+template <class... Record>
+constexpr bool sizes_are_multiples_of_four() {
+    return ((sizeof(Record) % 4 == 0) && ...);
+}
+static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, DrawIndexedVertices, DrawVerticesUP, Begin,
+                                          VertexData2f, VertexData4f, End, SetTransform, SetTexture, SetStreamSource,
+                                          SetIndices, SetVertexShader, SetVertexShaderConstant, SetShaderConstantMode,
+                                          SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
+                                          PixelShader>(),
+              "a record's size is a multiple of 4");
+
+}  // namespace jet2::calls
