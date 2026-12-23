@@ -52,6 +52,8 @@ void reset() { state() = State{}; }
 std::vector<std::string>& log() { return state().log; }
 void clear_log() { state().log.clear(); }
 
+void advance_time(uint64_t us) { state().time += us; }
+
 std::vector<std::string> lines(const std::string& prefix) {
     std::vector<std::string> out;
     for (const std::string& line : state().log)

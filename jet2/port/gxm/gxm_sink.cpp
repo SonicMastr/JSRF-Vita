@@ -502,6 +502,9 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.without_blur = draw.without_blur;
     setup.without_scale = draw.without_scale;
     setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
+    // The frame compare's second drawing takes the whole vertex programs too: one run then shows them against the
+    // trimmed ones, with any reference bank, the main bank itself included.
+    setup.whole_vertex = reference_programs_;
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
     if (skipped_pass_ != PassType::kCount &&
@@ -527,7 +530,8 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
     ++scene_info_.draws;
-    if (census_frame_) count_draw(draw, stream.vertex_count, stream.index_count, fragment_off);
+    if (census_frame_)
+        count_draw(draw, stream.vertex_count, stream.index_count, fragment_off, programs.vertex_trimmed);
     scene_info_.vertices += stream.vertex_count;
     scene_info_.indices += stream.index_count;
     current_frame_.indices += stream.index_count;
@@ -536,7 +540,8 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     return true;
 }
 
-void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indices, bool fragment_off) {
+void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indices, bool fragment_off,
+                         bool vertex_trimmed) {
     const gpu::Shader& pixel = *draw.pixel_shader;
     CensusDraw seen;
     seen.program = pixel.ref.hash;
@@ -556,6 +561,7 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
     seen.indices = indices;
     seen.vertices = vertices;
     seen.fragment_off = fragment_off;
+    seen.vertex_trimmed = vertex_trimmed;
     for (int unit = 0; unit < 4; ++unit) {
         const gpu::Texture* texture = draw.textures[unit];
         if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;
@@ -765,6 +771,7 @@ void GxmSink::use_reference_programs(bool use) {
 void GxmSink::count_reference_draw(DrawSetup setup, const DrawPrograms& taken, const SinkDraw& draw) {
     setup.vertex = &draw.vertex_shader->ref;
     setup.pixel = &draw.pixel_shader->ref;
+    setup.whole_vertex = false;
     DrawPrograms first;
     ++reference_draws_;
     if (!programs_.programs_for(setup, &first) || first.vertex != taken.vertex || first.fragment != taken.fragment)

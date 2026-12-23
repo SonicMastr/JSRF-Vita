@@ -206,7 +206,8 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
-                                  i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr};
+                                  i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr,
+                                  i.lookups.get()};
     if (!i.platform->start(setup)) return false;
     i.started = true;
     for (jet2gxm::GpuArena* arena : {&i.texture_arena, &i.geometry_arena, &i.target_arena})

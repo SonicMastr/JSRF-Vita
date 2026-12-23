@@ -21,6 +21,8 @@ std::vector<std::string> lines(const std::string& prefix);
 // The log as one string, a line a call, for a failing test's message.
 std::string text();
 void clear_log();
+// Moves the clock the sink reads (calls::now_us) on by `us`.
+void advance_time(uint64_t us);
 
 void name_region(const void* base, size_t bytes, const std::string& name);
 std::string where(const void* pointer);

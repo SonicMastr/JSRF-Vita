@@ -199,10 +199,11 @@ FragmentPatch fragment_patch(const gpu::State& state, gpu::Format target, bool* 
     return patch;
 }
 
-ProgramCache::ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference)
+ProgramCache::ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference, LookupLog* log)
     : bank_(bank),
       reference_(reference),
       backend_(backend),
+      log_(log),
       ids_(bank.size() + (reference != nullptr ? reference->size() : 0)),
       registrations_(ids_.size(), Registration::kNone) {}
 
@@ -270,6 +271,16 @@ void* ProgramCache::fragment_program(int32_t entry, const FragmentPatch& patch, 
     return created;
 }
 
+int32_t ProgramCache::trimmed_vertex(const DrawSetup& setup, uint16_t outputs, bool* wanted) const {
+    *wanted = false;
+    const ShaderRef& vertex = *setup.vertex;
+    if (outputs == kAllOutputs || vertex.fallback || setup.whole_vertex) return -1;
+    const int32_t variant =
+        bank_.find(vertex.hash, ShaderStage::kVertex, ShaderVariant::kOutputs, vertex.mask, outputs);
+    *wanted = variant < 0;
+    return variant;
+}
+
 bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     const ShaderRef& vertex = *setup.vertex;
     const ShaderRef& pixel = *setup.pixel;
@@ -284,10 +295,13 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     bool approximated;
     const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
 
-    // Everything either program depends on.
+    // Everything either program depends on. Word a: the vertex entry (bits 0-31), its mask (32-47) and the stride
+    // (48-63). Word b: the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex
+    // program the pair takes follows from these: the fragment entry says which outputs word is read.
     const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(vertex.mask) << 32 |
                       static_cast<uint64_t>(setup.stride) << 48,
                   static_cast<uint64_t>(fragment_entry) | patch_bits(patch) << 32 |
+                      static_cast<uint64_t>(setup.whole_vertex) << 62 |
                       static_cast<uint64_t>(setup.index32) << 63};
     if (key == last_key_) {
         ++stats_.last_used_hits;
@@ -299,14 +313,25 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
         ++stats_.table_hits;
         programs = *found;
     } else {
-        programs.vertex = vertex_program(vertex.full, vertex.mask, setup.stride, setup.index32);
+        // The vertex program written for what this fragment program reads, where the bank holds one. The whole one
+        // is always correct: it is drawn where there is none, and where the patcher refuses the trimmed one.
+        const BankProgram fragment_info = program_at(fragment_entry);
+        bool wanted;
+        int32_t vertex_entry = trimmed_vertex(setup, fragment_info.outputs, &wanted);
+        if (vertex_entry >= 0)
+            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup.stride, setup.index32);
+        programs.vertex_trimmed = programs.vertex != nullptr;
+        if (!programs.vertex_trimmed) {
+            vertex_entry = vertex.full;
+            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup.stride, setup.index32);
+        }
         programs.fragment = fragment_program(fragment_entry, patch, approximated);
         if (programs.vertex == nullptr || programs.fragment == nullptr) {
             ++stats_.failures;
             return false;
         }
-        const BankProgram vertex_info = program_at(vertex.full);
-        const BankProgram fragment_info = program_at(fragment_entry);
+        if (wanted && log_ != nullptr) log_->want(vertex.mask, vertex.hash, fragment_info.outputs);
+        const BankProgram vertex_info = program_at(vertex_entry);
         programs.vertex_buffer_bytes = vertex_info.buffer_bytes;
         programs.pixel_buffer_bytes = fragment_info.buffer_bytes;
         programs.samplers = fragment_info.samplers;
@@ -316,7 +341,10 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
         programs.fragment_discards_or_writes_depth =
             (fragment_info.flags & (kProgramDiscards | kProgramWritesDepth)) != 0;
         // A full pair table costs two lookups a draw, nothing else: both programs are still cached.
-        pairs_.insert(key.a, key.b, programs);
+        if (pairs_.insert(key.a, key.b, programs)) {
+            stats_.trimmed_pairs += programs.vertex_trimmed;
+            stats_.wanted_pairs += wanted;
+        }
     }
     last_key_ = key;
     last_ = programs;

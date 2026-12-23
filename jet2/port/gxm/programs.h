@@ -5,7 +5,9 @@
 //   resolve_shader   at gpu::CreateShader, on the calling thread: hash the source once and find it in the bank. A
 //                    source that is not there gets a built-in fallback and goes into the miss log, so this never fails.
 //   ProgramCache     at each draw, on the render thread, which owns the shader patcher: the vertex and fragment
-//                    programs patched for the draw's vertex layout and blend state.
+//                    programs patched for the draw's vertex layout and blend state. Where the bank holds a vertex
+//                    program written for what the pixel program reads (its outputs word, bank.h), the pair takes it;
+//                    otherwise it takes the whole vertex program and asks the miss log for the one it wants.
 // The libgxm calls are behind PatcherBackend (programs_vita.cpp; the tests have a fake).
 //
 // Lifetimes (SDK Graphics Internals Guide 3.10, 4.3, 4.6): the bank's image stays in memory and unmodified as long as
@@ -163,6 +165,7 @@ struct DrawSetup {
     bool without_blur = false;  // blur_is_off(...)
     bool without_test = false;  // the alpha test cannot fail (alpha.h)
     bool without_scale = false;  // scale_is_one(...), used with without_blur
+    bool whole_vertex = false;   // the whole vertex program, whatever the pixel program reads
 };
 
 struct DrawPrograms {
@@ -172,6 +175,7 @@ struct DrawPrograms {
     uint8_t samplers = 0, cubes = 0;                            // of the fragment program
     bool vertex_fallback = false, pixel_fallback = false;
     bool fragment_discards_or_writes_depth = false;   // of the fragment program that is bound (bank flags)
+    bool vertex_trimmed = false;                      // the vertex program writes only an outputs word
 };
 
 struct ProgramStats {
@@ -179,6 +183,8 @@ struct ProgramStats {
     uint32_t vertex_programs = 0, fragment_programs = 0, registered = 0;
     uint32_t failures = 0;           // draws that got no programs: the patcher refused, or a table is full
     uint32_t approximated_blends = 0;   // fragment programs patched with an approximated blend
+    // pairs made (not draws) with a vertex program written for a word, and pairs that wanted one the bank lacks
+    uint32_t trimmed_pairs = 0, wanted_pairs = 0;
 };
 
 // About 300 KB: allocate it on the heap. Not thread-safe: the render thread's, as the patcher is.
@@ -186,8 +192,9 @@ class ProgramCache {
 public:
     static constexpr uint32_t kVertexSlots = 1024, kFragmentSlots = 2048, kPairSlots = 4096;
 
-    // `reference`: the bank of the frame compare's second programs (resolve_reference), or null.
-    ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference = nullptr);
+    // `reference`: the bank of the frame compare's second programs (resolve_reference), or null. `log`: where the
+    // vertex programs the bank lacks are asked for, or null.
+    ProgramCache(const Bank& bank, PatcherBackend& backend, const Bank* reference = nullptr, LookupLog* log = nullptr);
     ~ProgramCache();
     ProgramCache(const ProgramCache&) = delete;
     ProgramCache& operator=(const ProgramCache&) = delete;
@@ -207,6 +214,9 @@ private:
 
     // The program of an entry number: the main bank's below its size, the reference bank's from there.
     BankProgram program_at(int32_t entry) const;
+    // The entry of the vertex program written for `outputs`, the word of the fragment program it is paired with, or
+    // -1: there is nothing to trim, or (with *wanted set) the bank lacks it.
+    int32_t trimmed_vertex(const DrawSetup& setup, uint16_t outputs, bool* wanted) const;
     bool registered(int32_t entry, uintptr_t* id);
     void* vertex_program(int32_t entry, uint16_t mask, uint16_t stride, bool index32);
     void* fragment_program(int32_t entry, const FragmentPatch& patch, bool approximated);
@@ -214,6 +224,7 @@ private:
     const Bank& bank_;
     const Bank* reference_;
     PatcherBackend& backend_;
+    LookupLog* log_;
     std::vector<uintptr_t> ids_;   // by entry number (program_at)
     std::vector<Registration> registrations_;
     FlatTable<void*, kVertexSlots> vertex_programs_;

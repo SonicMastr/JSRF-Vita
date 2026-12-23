@@ -31,6 +31,7 @@ struct RenderThreadSetup {
     jet2gxm::MemoryDevice& memory;    // for the render thread's own blocks
     uint32_t width, height;           // of the window's picture (CreateVulkan's arguments)
     const Bank* reference_bank;       // the frame compare's second programs (JET2_REFERENCE_BANK), or null
+    LookupLog* lookups;               // where the program cache asks for the vertex programs the bank lacks
 };
 
 class RenderPlatform {

@@ -1,4 +1,5 @@
 // gxm/programs.h with a fake patcher: resolving a source, the blend patch, the vertex layout and the cache.
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -38,6 +39,7 @@ struct FakeBackend : PatcherBackend {
     std::set<void*> live;
     std::set<uintptr_t> ids;
     bool refuse_programs = false;
+    int refused_vertex_tag = -1;   // the one vertex program the patcher refuses
     uintptr_t next = 1;
 
     bool register_program(const void* gxp, uint32_t size, uintptr_t* id) override {
@@ -57,6 +59,7 @@ struct FakeBackend : PatcherBackend {
     void* create_vertex_program(uintptr_t id, const VertexPatch& patch) override {
         vertex_tags.push_back(static_cast<uint8_t>(id));
         vertex_patches.push_back(patch);
+        if (static_cast<int>(static_cast<uint8_t>(id)) == refused_vertex_tag) return nullptr;
         return create();
     }
     void* create_fragment_program(uintptr_t id, const FragmentPatch& patch) override {
@@ -104,11 +107,21 @@ gpu::State opaque_state() {
     return state;
 }
 
+// What the lookup log appends to the miss file.
+struct Written : MissWriter {
+    std::string bytes;
+    bool append(const void* data, size_t size) override {
+        bytes.append(static_cast<const char*>(data), size);
+        return true;
+    }
+};
+
 // A bank of the three game programs and the fallbacks, a cache over it, and a draw with the game's two shaders.
 struct Fixture {
     Image image;
     Bank bank;
-    LookupLog log{nullptr};
+    Written written;
+    LookupLog log{&written};
     FakeBackend backend;
     std::unique_ptr<ProgramCache> cache;
     ShaderRef vertex, pixel;
@@ -117,7 +130,7 @@ struct Fixture {
 
     explicit Fixture(std::vector<Program> programs = game_programs()) : image(std::move(programs)) {
         REQUIRE_MESSAGE(bank.open(image.data(), image.size()), std::string(bank.error()));
-        cache = std::make_unique<ProgramCache>(bank, backend);
+        cache = std::make_unique<ProgramCache>(bank, backend, nullptr, &log);
         vertex = resolve_shader(bank, log, gpu::STAGE_VERTEX, kVertexSource, 0x020B);
         pixel = resolve_shader(bank, log, gpu::STAGE_PIXEL, kPixelSource, 0);
         setup.vertex = &vertex;
@@ -482,6 +495,166 @@ TEST_CASE("a reference shader takes no program without the scale that its bank d
     CHECK(covered);
     CHECK(pixel.noblur_noscale == -1);
     CHECK(pixel.noblur_notest_noscale == -1);
+}
+
+// game_programs() whose pixel programs read the outputs word `reads`, with (`with_variant`) the vertex program written for
+// 0x605: it keeps one attribute less, reads fewer uniforms and has tag 0x11.
+std::vector<Program> programs_with_variant(uint16_t reads = 0x605, bool with_variant = true) {
+    std::vector<Program> programs = game_programs();
+    for (size_t i = 1; i < programs.size(); ++i) programs[i].outputs = reads;
+    if (with_variant) {
+        Program trimmed = programs[0];
+        trimmed.variant = 7;
+        trimmed.outputs = 0x605;
+        trimmed.attributes = {0, 3};
+        trimmed.buffer_bytes = 832;
+        trimmed.tag = 0x11;
+        programs.push_back(trimmed);
+    }
+    return programs;
+}
+
+// The line that asks for the variant of the fixture's vertex program for `outputs`.
+std::string want_line(uint16_t outputs) {
+    char line[64];
+    std::snprintf(line, sizeof line, "want 020b %016llx %03x\n",
+                  static_cast<unsigned long long>(fnv1a64(kVertexSource)), outputs);
+    return line;
+}
+
+TEST_CASE("a pair takes the vertex program written for what its pixel program reads") {
+    Fixture f{programs_with_variant()};
+    const DrawPrograms programs = f.draw();
+    CHECK(programs.vertex_trimmed);
+    CHECK(programs.vertex_buffer_bytes == 832);   // the variant's own
+    CHECK(f.backend.vertex_tags == std::vector<uint8_t>{0x11});
+    CHECK(f.backend.registered_tags == std::vector<uint8_t>{0x11, 0x20});   // the whole program is not even registered
+    REQUIRE(f.backend.vertex_patches.size() == 1);
+    REQUIRE(f.backend.vertex_patches[0].count == 2);                        // its own attributes,
+    CHECK(f.backend.vertex_patches[0].slots[1].offset == 32);               // at their places in the draw's vertex
+    CHECK(f.cache->stats().trimmed_pairs == 1);
+    CHECK(f.cache->stats().wanted_pairs == 0);
+    CHECK(f.log.wants() == 0);
+    CHECK(f.written.bytes.empty());
+}
+
+TEST_CASE("without the variant a pair takes the whole program and wants the variant once") {
+    Fixture f{programs_with_variant(0x605, false)};
+    const DrawPrograms programs = f.draw();
+    CHECK_FALSE(programs.vertex_trimmed);
+    CHECK(programs.vertex_buffer_bytes == 2016);
+    CHECK(f.backend.vertex_tags == std::vector<uint8_t>{0x10});
+    f.draw();   // the last one used
+    CHECK(f.log.wants() == 1);
+    CHECK(f.cache->stats().wanted_pairs == 1);
+    CHECK(f.cache->stats().trimmed_pairs == 0);
+    f.setup.stride = 80;   // another pair of the same programs: asked again, written once
+    f.draw();
+    f.setup.stride = 64;
+    f.draw();              // from the table: nothing is asked
+    CHECK(f.cache->stats().table_hits == 1);
+    CHECK(f.log.wants() == 2);
+    CHECK(f.cache->stats().wanted_pairs == 2);
+    CHECK(f.written.bytes == want_line(0x605));
+}
+
+TEST_CASE("a cache without a log draws the whole program where a variant is missing") {
+    Fixture f{programs_with_variant(0x605, false)};
+    f.cache = std::make_unique<ProgramCache>(f.bank, f.backend);
+    CHECK_FALSE(f.draw().vertex_trimmed);
+    CHECK(f.cache->stats().wanted_pairs == 1);
+}
+
+TEST_CASE("a draw that asks for the whole vertex program gets it and wants nothing") {
+    Fixture f{programs_with_variant(0x605, false)};
+    f.setup.whole_vertex = true;
+    CHECK_FALSE(f.draw().vertex_trimmed);
+    CHECK(f.log.wants() == 0);
+    CHECK(f.cache->stats().wanted_pairs == 0);
+}
+
+TEST_CASE("the same pair with and without the whole vertex program is two pairs") {
+    Fixture f{programs_with_variant()};
+    const DrawPrograms trimmed = f.draw();
+    f.setup.whole_vertex = true;
+    const DrawPrograms whole = f.draw();
+    CHECK(trimmed.vertex != whole.vertex);
+    CHECK(trimmed.fragment == whole.fragment);
+    CHECK_FALSE(whole.vertex_trimmed);
+    CHECK(whole.vertex_buffer_bytes == 2016);
+    f.setup.whole_vertex = false;
+    const DrawPrograms again = f.draw();   // from the table
+    CHECK(again.vertex == trimmed.vertex);
+    CHECK(again.vertex_trimmed);
+    CHECK(f.cache->stats().table_hits == 1);
+    CHECK(f.cache->stats().trimmed_pairs == 1);
+}
+
+TEST_CASE("a fallback vertex program never takes a variant") {
+    // A bank that holds a variant for a source it has no whole program of: the fallback stands in, as it is.
+    const std::string source = "worldViewProjection, unknown";
+    std::vector<Program> programs = programs_with_variant();
+    Program orphan = programs.back();
+    orphan.hash = fnv1a64(source);
+    orphan.tag = 0x13;
+    programs.push_back(orphan);
+    Fixture f{programs};
+    ShaderRef missing = resolve_shader(f.bank, f.log, gpu::STAGE_VERTEX, source, 0x020B);
+    REQUIRE(missing.fallback);
+    f.setup.vertex = &missing;
+    const DrawPrograms drawn = f.draw();
+    CHECK(drawn.vertex_fallback);
+    CHECK_FALSE(drawn.vertex_trimmed);
+    CHECK(f.backend.vertex_tags.back() == f.tag_of(missing.full));
+    CHECK(f.log.wants() == 0);
+}
+
+TEST_CASE("a pixel program that reads every output looks no variant up") {
+    Fixture f{programs_with_variant(kAllOutputs)};
+    CHECK_FALSE(f.draw().vertex_trimmed);
+    CHECK(f.backend.vertex_tags == std::vector<uint8_t>{0x10});
+    CHECK(f.log.wants() == 0);
+    CHECK(f.cache->stats().wanted_pairs == 0);
+}
+
+TEST_CASE("the word is that of the pixel program that is drawn") {
+    std::vector<Program> programs = programs_with_variant();
+    programs[2].outputs = 0x601;   // the one without blur reads less
+    Fixture f{programs};
+    CHECK(f.draw().vertex_trimmed);
+    f.setup.without_blur = true;
+    CHECK_FALSE(f.draw().vertex_trimmed);   // no vertex program for 0x601
+    CHECK(f.written.bytes == want_line(0x601));
+}
+
+TEST_CASE("a variant the patcher refuses leaves the whole program to draw") {
+    Fixture f{programs_with_variant()};
+    f.backend.refused_vertex_tag = 0x11;
+    const DrawPrograms programs = f.draw();
+    CHECK_FALSE(programs.vertex_trimmed);
+    CHECK(programs.vertex_buffer_bytes == 2016);
+    CHECK(f.backend.vertex_tags == std::vector<uint8_t>{0x11, 0x10});
+    CHECK(f.cache->stats().failures == 0);
+    CHECK(f.cache->stats().trimmed_pairs == 0);
+    CHECK(f.log.wants() == 0);   // the bank has it
+}
+
+TEST_CASE("the word of a reference bank's pixel program picks the variant too") {
+    std::vector<Program> programs = programs_with_variant();
+    programs.back().outputs = 0x601;
+    Fixture f{programs};
+    std::vector<Program> others = reference_programs();
+    others[1].outputs = 0x601;
+    Image image{others};
+    Bank reference;
+    REQUIRE(reference.open(image.data(), image.size()));
+    f.cache = std::make_unique<ProgramCache>(f.bank, f.backend, &reference, &f.log);
+    bool covered;
+    const ShaderRef pixel = resolve_reference(f.bank, reference, f.pixel, &covered);
+    REQUIRE(pixel.full >= static_cast<int32_t>(f.bank.size()));
+    f.setup.pixel = &pixel;
+    CHECK(f.draw().vertex_trimmed);
+    CHECK(f.backend.vertex_tags == std::vector<uint8_t>{0x11});
 }
 
 TEST_CASE("the table refuses to fill up and finds what it holds") {
