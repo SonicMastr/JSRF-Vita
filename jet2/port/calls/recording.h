@@ -61,8 +61,11 @@ void end_device_frame();
 // Waits until every record is played, counted as a wait of the waiting entry `index`.
 void wait_counted_as(uint32_t index);
 // jet2_calls_enter_waiting() without check mode's look at its reads: for an entry that thread mode makes without a wait
-// (HostSkipDraw, spec M30-D21).
+// (HostSkipDraw, spec M30-D21; Swap, D22).
 void enter_waiting_unchecked(uint32_t index);
+// check mode, at the end of a frame's Swap, where thread mode's waits until the frame before has been played: the
+// reads of that frame are looked at (spec M30-D22).
+void end_frame_of_reads();
 
 // ---- what the split entries and the dynamic draws need (spec M30-D13 to D15) ----------------------------------------
 

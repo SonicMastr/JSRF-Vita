@@ -158,11 +158,12 @@ void refresh_counters() {
 // (jet2_memory_releasing): that is no change of the game's, and it would come in the middle of the work.
 bool s_using_reads = false;
 
-// check mode: at a waiting point, before anything else, the ranges the draws read are looked at again.
-void check_reads() {
+// check mode: at a waiting point, before anything else, the ranges the draws read are looked at again; at a frame's end
+// (`check` is ReadCheck::end_frame) those of the frame before.
+void check_reads(uint32_t (ReadCheck::*check)(Platform&) = &ReadCheck::check) {
     if (s_mode != Mode::Check || s_using_reads) return;
     s_using_reads = true;
-    s_counters.check_differences += s_reads.check(*s_platform);
+    s_counters.check_differences += (s_reads.*check)(*s_platform);
     s_using_reads = false;
 }
 
@@ -262,6 +263,7 @@ void sync_point() {
 
 bool frames_in_flight() { return s_flight; }
 void end_device_frame() { s_device.end_frame(); }
+void end_frame_of_reads() { check_reads(&ReadCheck::end_frame); }
 
 void wait_counted_as(uint32_t index) {
     s_counters.waits[index]++;

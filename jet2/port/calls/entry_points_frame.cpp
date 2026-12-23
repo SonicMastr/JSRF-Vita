@@ -19,6 +19,13 @@ extern "C" {
 // Spec M30-D20. In flight, the device thread plays the device part of Present, frame N's, while the game thread goes on
 // with the game part and frame N+1. The waits: none, unless the frame before this one is still being played.
 void D3DDevice_Swap(uint32_t flags) {
+    if (is_game_thread() && mode() == Mode::Check) {
+        // as inline, but what this frame read is looked at again only at the next Swap (spec M30-D22)
+        enter_waiting_unchecked(JET2_WAITING_D3DDevice_Swap);
+        jet2dev_D3DDevice_Swap(flags);
+        if (flags != 2) end_frame_of_reads();
+        return;
+    }
     if (!is_game_thread() || !frames_in_flight()) {
         jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_Swap);   // off the game thread it only logs
         return jet2dev_D3DDevice_Swap(flags);
