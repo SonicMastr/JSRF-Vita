@@ -105,6 +105,17 @@ class PatchedDevice(unittest.TestCase):
         self.assertNotIn('ceilf(', function(device, 'static bool Prepare('))
         self.assertEqual(device.count('(LONG)jet2::device::ceil_to_int('), 3)
 
+    def test_the_pixel_key_clears_the_words_it_uses(self):
+        shaders = patched('shaders.cpp')
+        make = function(shaders, 'void MakePixelKey(uint32_t * key, bool combiners, const int * dimensions) {')
+        self.assertIn('static_assert(PIXEL_KEY_HDR < 48', make)
+        self.assertIn('memset(key, 0, 48 * sizeof *key);', make)
+        self.assertNotIn('PIXEL_KEY_SIZE * sizeof *key', make)
+        device = patched('device.cpp')
+        self.assertIn('static_assert(PIXEL_KEY_USED == 48', device)
+        self.assertIn('\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];', device)
+        self.assertEqual(device.count('MakePixelKey('), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

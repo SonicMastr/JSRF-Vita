@@ -355,6 +355,16 @@ PER_DRAW = [
           'kept, and given to every draw'),
     # C6: the scissor's two (a narrowed draw's three) ceilings, a libm call each (draw_math.h)
     ('device.cpp', '(LONG)ceilf(', '(LONG)jet2::device::ceil_to_int(', 3, 'no rounding instruction on the Cortex-A9'),
+    # C5: a key's words 48 to 127 are never written; they are zero once, in Prepare's static buffer, and only the
+    # words in use are cleared for a draw
+    ('shaders.cpp', '\tmemset(key, 0, PIXEL_KEY_SIZE * sizeof *key);\n',
+     '\tstatic_assert(PIXEL_KEY_HDR < 48, "[jet2/port] a key uses its first 48 words (device.cpp, PIXEL_KEY_USED)");\n'
+     '\tmemset(key, 0, 48 * sizeof *key);   // [jet2/port] the words in use; the rest stay zero (device.cpp, Prepare)\n',
+     1, 'the words in use'),
+    ('device.cpp', '\tuint32_t pixelKey[PIXEL_KEY_SIZE];\n',
+     '\tstatic_assert(PIXEL_KEY_USED == 48, "[jet2/port] the words MakePixelKey clears (shaders.cpp)");\n'
+     '\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];   // [jet2/port] zero past the words MakePixelKey clears and writes\n',
+     1, 'zero once'),
 ]
 
 HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + AFTER_GXM
