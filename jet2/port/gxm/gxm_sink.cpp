@@ -408,6 +408,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.index32 = stream.index32;
     setup.without_blur = draw.without_blur;
+    setup.without_test = removes_test(static_cast<AlphaDecision>(draw.alpha));
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
 
@@ -449,6 +450,8 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t indices) {
         std::memcpy(&reference, draw.pixel_constants + kAlphaReference, sizeof reference);
     seen.alpha_reference = static_cast<uint32_t>(reference);
     seen.indices = indices;
+    seen.decision = static_cast<AlphaDecision>(draw.alpha);
+    seen.zero_alpha = zero_alpha(*draw.state, draw.depth != nullptr);
     census_.add(seen);
 }
 

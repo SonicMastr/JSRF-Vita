@@ -234,6 +234,23 @@ class NoBlurTest(unittest.TestCase):
         self.assertFalse(translate.has_blur('float4 Tap(float2 at) { return paint.Sample(ps, at); }'))
 
 
+TESTED = ('float4 result = current;\n'
+          '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+          '\t\tif (!(a > r)) discard;\n\t}\n'
+          '\treturn result;\n')
+
+
+class NoAlphaTestTest(unittest.TestCase):
+    def test_the_variant_without_the_alpha_test_loses_its_discard_alone(self):
+        self.assertTrue(translate.has_alpha_test(TESTED))
+        self.assertEqual(translate.rule_drop_alpha_test(TESTED), 'float4 result = current;\n\treturn result;\n')
+
+    def test_other_comparisons_keep_their_test(self):
+        for other in ('a < r', 'a == r', 'a != r', 'a <= r', 'false', 'true'):
+            self.assertFalse(translate.has_alpha_test(TESTED.replace('a > r', other)), other)
+        self.assertTrue(translate.has_alpha_test(TESTED.replace('a > r', 'a >= r')))
+
+
 VERTEX = (
     'struct Out { float4 place : SV_Position; float4 tint : COLOR0; };\n'
     'cbuffer C : register(b0) { float4 k; };\n'

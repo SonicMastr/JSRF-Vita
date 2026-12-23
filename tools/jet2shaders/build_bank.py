@@ -8,6 +8,7 @@ Run on Windows: psp2cgc is a Windows program. It must be the pinned build (tools
 
 <out>/<hash>.gxp          the program for the source whose bytes hash to <hash> (FNV-1a 64, 16 hex digits)
 <out>/<hash>-noblur.gxp   the same pixel program without FetchN's blur taps, for draws whose stages do not blur
+<out>/<hash>-notest.gxp   (and -noblur-notest) the same without the alpha test, for draws where it cannot fail
 <out>/bank.jet2gxm        every program in the one file the device loads (format: jet2/port/gxm/bank.h)
 <out>/misses/             the sources recorded in the --misses files, compiled with the rest
 <out>/manifest.json       per program: hash, variant, stage, attribute mask, reflected attributes, uniforms (offsets in
@@ -71,7 +72,7 @@ BANK_ENTRY = struct.Struct('<QBBHIIIHBBBBH')
 BANK_ATTRIBUTE = struct.Struct('<BBH')
 BANK_ALIGNMENT = 16
 BANK_STAGES = {'vertex': 0, 'pixel': 1}
-BANK_VARIANTS = {'full': 0, 'noblur': 1, 'fallback': 2}
+BANK_VARIANTS = {'full': 0, 'noblur': 1, 'fallback': 2, 'notest': 3, 'noblur-notest': 4}
 BANK_DISCARD, BANK_DEPTH_WRITE = 1, 2
 VECTOR_BYTES = 16          # the host's vertices are one float4 an input
 
@@ -217,7 +218,10 @@ def pack(entries):
 
 
 def variants_of(source):
-    return ('full', 'noblur') if translate.has_blur(source) else ('full',)
+    variants = ('full', 'noblur') if translate.has_blur(source) else ('full',)
+    if translate.has_alpha_test(source):
+        variants += tuple('notest' if v == 'full' else 'noblur-notest' for v in variants)
+    return variants
 
 
 def compile_program(tools, folder, name, profile, level, timeout):
@@ -236,7 +240,8 @@ def build_one(source_path, variant, out, tools, level, timeout, previous):
     entry = {'name': entry_name(bank_name(data), variant), 'hash': bank_name(data), 'variant': variant,
              'source': source_path.name, 'source_bytes': len(data), 'ok': False}
     try:
-        result = translate.translate(data.decode('utf-8'), blur=variant == 'full')
+        result = translate.translate(data.decode('utf-8'), blur=variant in ('full', 'notest'),
+                                     alpha_test=not variant.endswith('notest'))
     except translate.TranslateError as error:
         entry.update(error_kind='translate: %s' % error, messages=str(error))
         return entry

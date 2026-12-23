@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 
+#include "alpha.h"
 #include "draw_census.h"
 #include "geometry.h"
 #include "gpu.h"
@@ -27,6 +28,7 @@ struct Texture {
     jet2gxm::StoredTexture* stored = nullptr;  // a sampled texture: storage plan and memory (textures.h)
     jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
     void* render = nullptr;                    // the render thread's
+    uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.
@@ -37,6 +39,8 @@ struct Shader {
     uint16_t buffer_bytes = 0;
     uint8_t samplers = 0, cubes = 0;  // texture units the program samples, and which of those as cube maps
     jet2::gxm::DiscardFacts discard;  // why the pixel program can discard (draw_census.h)
+    jet2::gxm::AlphaFormula formula;       // of a pixel program's alpha (alpha.h)
+    jet2::gxm::VertexAlpha vertex_alpha;   // of a vertex program's diffuse colour
     void* render = nullptr;           // the render thread's
 };
 
@@ -45,6 +49,7 @@ struct Geometry {
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     void* render = nullptr;                 // the render thread's
+    float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
 };
 
 }  // namespace gpu

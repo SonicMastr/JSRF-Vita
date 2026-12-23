@@ -46,6 +46,7 @@ struct SinkDraw {
     uint8_t stencil_ref;
     // DrawSetup::without_blur for the program cache (programs.h).
     bool without_blur;
+    uint8_t alpha;   // jet2::gxm::AlphaDecision (alpha.h)
 };
 
 // A release reaches the sink in record order, but the GPU may still be reading what earlier draws used: memory is

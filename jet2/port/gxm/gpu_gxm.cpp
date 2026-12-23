@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 
@@ -79,6 +80,8 @@ struct GxmDevice::Impl {
 
     // What a sampled unit gets when the game has bound nothing the program can sample.
     gpu::Texture* white_2d = nullptr;
+    // JET2_GXM_DISCARD=keep: every program keeps the game's alpha test, for comparing on the device
+    bool keep_alpha_test = false;
     gpu::Texture* white_cube = nullptr;
     gpu::Sampler stand_in_sampler{};
 
@@ -146,6 +149,10 @@ bool GxmDevice::make_stand_in_textures() {
     i.stand_in_sampler.minLinear = i.stand_in_sampler.magLinear = 1;
     for (uint8_t& address : i.stand_in_sampler.address) address = gpu::ADDRESS_CLAMP;
     i.stand_in_sampler.maxAnisotropy = 1;
+    const char* discard = std::getenv("JET2_GXM_DISCARD");
+    i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
+    log(i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
+                          : "gxm: alpha test removed from draws where it cannot fail");
     return i.white_2d && i.white_cube;
 }
 
@@ -251,12 +258,114 @@ void GxmDevice::note_use(gpu::Geometry* geometry) {
     if (geometry) impl_->geometry.note_use(*geometry->kept, impl_->recorder->release_frame());
 }
 
+// ---- the alpha test (alpha.h) -------------------------------------------------------------------------------------
+
+namespace {
+
+uint8_t min_alpha_of(const gpu::TextureDesc& desc, const gpu::SubData* initial) {
+    uint8_t (*scan)(const uint8_t*, uint32_t, uint32_t, uint32_t) = nullptr;
+    switch (desc.format) {
+        case gpu::FORMAT_BGRA8: scan = &min_alpha_bgra8; break;
+        case gpu::FORMAT_BC1: scan = &min_alpha_bc1; break;
+        case gpu::FORMAT_BC2: scan = &min_alpha_bc2; break;
+        case gpu::FORMAT_BC3: scan = &min_alpha_bc3; break;
+        default: return 0;
+    }
+    const uint32_t faces = desc.kind == gpu::KIND_CUBE ? 6 : 1;
+    const uint32_t levels = desc.generateMips ? 1 : desc.levels;   // made levels average the first
+    uint8_t smallest = 255;
+    for (uint32_t face = 0; face < faces; ++face) {
+        for (uint32_t level = 0; level < levels && smallest != 0; ++level) {
+            const gpu::SubData& sub = initial[face * levels + level];
+            const uint32_t width = std::max(desc.width >> level, 1u), height = std::max(desc.height >> level, 1u);
+            const uint32_t slices = desc.kind == gpu::KIND_3D ? std::max(desc.depth >> level, 1u) : 1;
+            for (uint32_t z = 0; z < slices; ++z)
+                smallest = std::min(smallest, scan(static_cast<const uint8_t*>(sub.data) + z * sub.slicePitch, width,
+                                                   height, sub.rowPitch));
+        }
+    }
+    return smallest;
+}
+
+void smallest_w(const float* vertices, uint32_t stride, uint32_t count, float (&smallest)[16]) {
+    const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
+    for (uint32_t slot = 0; slot < slots; ++slot) {
+        float lowest = 1;
+        for (uint32_t vertex = 0; vertex < count; ++vertex) {
+            const float w = vertices[static_cast<size_t>(vertex) * floats + 4 * slot + 3];
+            if (w < lowest) lowest = w;
+            else if (w != w) { lowest = -1; break; }
+        }
+        smallest[slot] = lowest;
+    }
+}
+
+float constant_alpha(const void* constants, uint32_t bytes, uint32_t offset) {
+    float value = -1;
+    if (constants != nullptr && offset + sizeof value <= bytes)
+        std::memcpy(&value, static_cast<const uint8_t*>(constants) + offset, sizeof value);
+    return value > 1 ? 1 : value;
+}
+
+// PixelConstants (Jet2 shaders.cpp): textureFactor.a and alphaReference.x
+constexpr uint32_t kTextureFactorAlpha = 316, kAlphaReference = 320;
+
+AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool keep) {
+    const gpu::Shader& pixel = *draw.pixelShader;
+    if (pixel.discard.bits == 0) return AlphaDecision::kNoTest;
+    if (keep) return AlphaDecision::kKeptSwitch;
+    if (pixel.discard.bits != kAlphaTest) return AlphaDecision::kKeptOtherDiscard;
+    const AlphaFormula& formula = pixel.formula;
+    const float reference = draw.pixelConstants != nullptr && draw.pixelConstantBytes >= kAlphaReference + 4
+                                ? *reinterpret_cast<const float*>(
+                                      static_cast<const uint8_t*>(draw.pixelConstants) + kAlphaReference)
+                                : 255.0f;
+    if (pixel.ref.notest < 0) return AlphaDecision::kKeptNoVariant;
+    // a blended draw of a > 0 that writes no depth: what the test drops would have changed nothing
+    if (pixel.discard.greater && reference == 0 &&
+        zero_alpha(draw.state, draw.depth != nullptr) == ZeroAlpha::kChangesNothing)
+        return AlphaDecision::kRemovedBlend;
+    if (!formula.known) return AlphaDecision::kKeptFormula;
+
+    AlphaBounds bounds;
+    for (int unit = 0; unit < 4; ++unit) {
+        const gpu::Texture* texture = info.textures[unit];
+        if (formula.texture[unit] == 0 || texture == nullptr || texture->desc.target) continue;
+        float smallest = texture->min_alpha / 255.0f;
+        const gpu::Sampler* sampler = info.samplers[unit];
+        if (sampler != nullptr && (sampler->address[0] == gpu::ADDRESS_BORDER ||
+                                   sampler->address[1] == gpu::ADDRESS_BORDER ||
+                                   sampler->address[2] == gpu::ADDRESS_BORDER))
+            smallest = std::min(smallest, sampler->border[3]);
+        bounds.texture[unit] = smallest;
+    }
+    if (formula.factor != 0)
+        bounds.factor = constant_alpha(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha);
+    if (formula.vertex != 0) {
+        const VertexAlpha& from = draw.vertexShader->vertex_alpha;
+        if (from.kind == VertexAlpha::kOne) {
+            bounds.vertex = 1;
+        } else if (from.kind == VertexAlpha::kConstant) {
+            bounds.vertex = constant_alpha(draw.vertexConstants, draw.vertexConstantBytes, from.offset);
+        } else if (from.kind == VertexAlpha::kAttribute) {
+            if (draw.geometry == nullptr) return AlphaDecision::kKeptUnkept;
+            const uint16_t mask = draw.vertexShader->ref.mask;
+            if (mask >> from.attribute & 1)
+                bounds.vertex = draw.geometry->min_w[attribute_offset(mask, from.attribute) / kVertexVectorBytes];
+        }
+    }
+    return prove_alpha_test(formula, bounds, static_cast<uint32_t>(reference));
+}
+
+}  // namespace
+
 // ---- textures, shaders, geometry ----------------------------------------------------------------------------------
 
 gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::SubData* initial) {
     Impl& i = *impl_;
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
+    if (!desc.target && initial) texture->min_alpha = min_alpha_of(desc, initial);
     std::string error;
     bool allocated = allocate_storage(*texture, error);
     if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);
@@ -291,9 +400,14 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
     Impl& i = *impl_;
     auto shader = std::make_unique<gpu::Shader>();
     shader->ref = resolve_shader(i.bank, *i.lookups, stage, source, attributes);
-    if (stage == gpu::STAGE_PIXEL) shader->discard = discard_facts(source);
+    if (stage == gpu::STAGE_PIXEL) {
+        shader->discard = discard_facts(source);
+        shader->formula = alpha_formula(source);
+    } else {
+        shader->vertex_alpha = vertex_alpha(source);
+    }
     // Both variants of a pixel program draw with what the device sets up for either.
-    for (const int32_t entry : {shader->ref.full, shader->ref.noblur}) {
+    for (const int32_t entry : {shader->ref.full, shader->ref.noblur, shader->ref.notest, shader->ref.noblur_notest}) {
         if (entry < 0) continue;
         const BankProgram program = i.bank.at(static_cast<uint32_t>(entry));
         shader->buffer_bytes = std::max(shader->buffer_bytes, program.buffer_bytes);
@@ -311,6 +425,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     std::string error;
     auto geometry = std::make_unique<gpu::Geometry>();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
+    smallest_w(vertices, stride, vertex_count, geometry->min_w);
     if (geometry->kept &&
         !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
@@ -369,6 +484,7 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     info.without_blur =
         pixel.ref.noblur >= 0 && blur_is_off(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
     if (pixel.samplers) fill_sampled_units(pixel, info);
+    info.alpha = static_cast<uint8_t>(decide_alpha(draw, info, i.keep_alpha_test));
 
     note_use(draw.colour);
     note_use(draw.depth);
@@ -388,6 +504,7 @@ void GxmDevice::ClearDepth(gpu::Texture* target, bool depth, bool stencil, float
 }
 
 void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
+    if (to) to->min_alpha = 0;
     note_use(to);
     note_use(from);
     impl_->recorder->copy(to, from);

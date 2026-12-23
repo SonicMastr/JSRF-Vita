@@ -17,7 +17,7 @@
 //   entry table, 32 bytes an entry, sorted ascending by (hash, stage, variant, attribute mask), no key twice
 //     0  u64      FNV-1a 64 of the HLSL source bytes; for a fallback, its number below
 //     8  u8       stage: 0 vertex, 1 pixel (gpu::Stage)
-//     9  u8       variant: 0 full, 1 without the blur taps, 2 fallback
+//     9  u8       variant: 0 full, 1 without the blur taps, 2 fallback, 3 and 4: 0 and 1 without the alpha test
 //    10  u16      attribute mask: bit n is set when the source declares ATTRn
 //    12  u32      offset of the program (16-byte aligned)
 //    16  u32      size of the program
@@ -48,7 +48,7 @@
 namespace jet2::gxm {
 
 enum class ShaderStage : uint8_t { kVertex = 0, kPixel = 1 };
-enum class ShaderVariant : uint8_t { kFull = 0, kNoBlur = 1, kFallback = 2 };
+enum class ShaderVariant : uint8_t { kFull = 0, kNoBlur = 1, kFallback = 2, kNoTest = 3, kNoBlurNoTest = 4 };
 
 constexpr unsigned kMaximumAttributes = 16;
 constexpr uint32_t kVertexVectorBytes = 16;

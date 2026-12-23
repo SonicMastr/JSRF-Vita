@@ -419,6 +419,22 @@ def rule_drop_blur(source):
     return source
 
 
+# The alpha test as Jet2's PixelSource writes it, for the two comparisons the device can prove never fail (a > r and
+# a >= r, jet2/port/gxm/alpha.h).
+ALPHA_TEST = re.compile(r'\t\{\r?\n\t\tint a = \(int\)round\(saturate\(result\.a\) \* 255\), r = \(int\)alphaReference\.x;\r?\n'
+                        r'\t\tif \(!\(a >=? r\)\) discard;\r?\n\t\}\r?\n')
+
+
+def has_alpha_test(source):
+    return ALPHA_TEST.search(source) is not None
+
+
+def rule_drop_alpha_test(source):
+    """A program that can discard keeps the ISP from removing hidden surfaces, and the game leaves the alpha test on for
+    draws where it cannot fail; the bank holds a variant without it for the device to pick then."""
+    return ALPHA_TEST.sub('', source)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # What is left of HLSL after the rules
 
@@ -426,12 +442,13 @@ LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True):
-    """The whole translation of one source. blur=False makes the variant without the blur taps."""
+def translate(source, blur=True, alpha_test=True):
+    """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
+    one without the alpha test."""
     stage = stage_of(source)
     mask = attribute_mask(source)
     layout = block_layout(source)
-    cg = rule_relative_reads(source)
+    cg = rule_relative_reads(source if alpha_test else rule_drop_alpha_test(source))
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
     if not blur:

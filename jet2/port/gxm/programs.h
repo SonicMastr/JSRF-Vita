@@ -33,6 +33,8 @@ struct ShaderRef {
     bool fallback = false;
     int32_t full = -1;       // bank entry
     int32_t noblur = -1;     // the pixel program without blur taps, or -1
+    // the pixel program and its noblur one without the alpha test's discard (alpha.h), or -1
+    int32_t notest = -1, noblur_notest = -1;
 };
 
 // Thread-safe.
@@ -141,6 +143,7 @@ struct DrawSetup {
     uint16_t stride = 0;        // the draw's vertex stride
     bool index32 = false;
     bool without_blur = false;  // blur_is_off(...)
+    bool without_test = false;  // the alpha test cannot fail (alpha.h)
 };
 
 struct DrawPrograms {
