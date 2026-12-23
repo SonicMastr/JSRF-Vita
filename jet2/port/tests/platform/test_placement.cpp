@@ -190,7 +190,7 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
     CHECK(game.priority == 96);
     CHECK(device.priority == 96);
     CHECK(render.priority == 96);
-    CHECK(device.stack_bytes == game.stack_bytes);   // Jet2's device layer ran on the game thread's stack
+    CHECK(device.stack_bytes == 2048u * 1024);   // the main thread's size: Jet2's device layer ran on its stack
     CHECK(device.fixed_priority);
 
     for (Role role : all_roles()) {

@@ -27,8 +27,9 @@ constexpr size_t kKiB = 1024;
 constexpr Placement kRoles[] = {
     /* Game         */ {"game", kCpu0, 96, 512 * kKiB, true},
     /* Render       */ {"render", kCpu1, 96, 256 * kKiB, true},
-    // as large a stack as the game thread's, on which Jet2's device layer ran before it had a thread of its own
-    /* Device       */ {"device", kCpu1, 96, 512 * kKiB, true},
+    // as large a stack as the main thread's (sceUserMainThreadStackSize, host/platform_main.cpp), on which Jet2's
+    // device layer ran before it had a thread of its own
+    /* Device       */ {"device", kCpu1, 96, 2048 * kKiB, true},
     /* DisplayQueue */ {"display queue", kCpu2, 64, 64 * kKiB, true},
     /* Mixer        */ {"mixer", kCpu3, 72, 128 * kKiB, true},
     // above the mixer: they share a core, there is no time slicing, and the mixer can be busy without a pause (its
