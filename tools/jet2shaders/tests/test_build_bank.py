@@ -417,13 +417,26 @@ NARROWABLE = (
     '\treturn tex2D(paint, (i.t0).xy) * tex2D(light, (i.t1).xy / (i.t1).w) * i.d0 * tint + i.fog;\n}\n')
 
 
-def compiled_pixel_program(tools, folder, cg):
-    """The .gxp of one Cg pixel program, compiled in its own folder."""
+def compiled_program(tools, folder, cg, profile):
+    """One Cg program compiled in its own folder, which holds program.gxp afterwards."""
     folder.mkdir()
     (folder / 'program.cg').write_text(cg, newline='\n')
-    compiled, _ = build_bank.compile_program(tools, folder, 'program', 'sce_fp_psp2', 3, 600)
+    compiled, _ = build_bank.compile_program(tools, folder, 'program', profile, 3, 600)
     assert compiled.ok, compiled.log
-    return compiled.gxp
+    return compiled
+
+
+# A vertex program in the generator's shape that writes all eight outputs, written by hand.
+EVERY_OUTPUT = (
+    'struct V2P { float4 pos : SV_Position; float4 d0 : COLOR0; float4 d1 : COLOR1; float4 t0 : TEXCOORD0;\n'
+    '\tfloat4 t1 : TEXCOORD1; float4 t2 : TEXCOORD2; float4 t3 : TEXCOORD3; float fog : TEXCOORD4; };\n'
+    'cbuffer C : register(b0) { float4 k[4]; };\n'
+    'struct VIn { float4 a0 : ATTR0; float4 a9 : ATTR9; float4 a10 : ATTR10; };\n'
+    'V2P main(VIn i) {\n\tV2P o;\n'
+    '\to.pos = float4(dot(i.a0, k[0]), dot(i.a0, k[1]), dot(i.a0, k[2]), dot(i.a0, k[3]));\n'
+    '\to.d0 = i.a9; o.d1 = i.a10;\n\to.fog = saturate(o.pos.w);\n'
+    '\to.t0 = float4(i.a9.xy * k[0].xy, 0, 1);\n\to.t1 = float4(i.a10.xy + k[1].xy, 0, 1);\n'
+    '\to.t2 = i.a9 * k[2];\n\to.t3 = i.a10 * k[3];\n\treturn o;\n}\n')
 
 
 @unittest.skipUnless(os.environ.get('JSRF_PSP2CGC'), 'JSRF_PSP2CGC not set')
@@ -434,10 +447,23 @@ class RealCompilerTest(unittest.TestCase):
         self.assertIn('float2 t0 : TEXCOORD0;', narrowed)
         with tempfile.TemporaryDirectory() as temporary:
             tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
-            programs = [compiled_pixel_program(tools, Path(temporary) / str(number), cg)
+            programs = [compiled_program(tools, Path(temporary) / str(number), cg, 'sce_fp_psp2').gxp
                         for number, cg in enumerate((NARROWABLE, narrowed))]
         # bytes 0x10 to 0x13 of the header are a hash of the source text, which the narrowing changes
         self.assertEqual(programs[0][:0x10] + programs[0][0x14:], programs[1][:0x10] + programs[1][0x14:])
+
+    def test_a_vertex_program_for_fewer_outputs_is_parallel_and_costs_no_more(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            perf = {}
+            for word in (build_bank.translate.ALL_OUTPUTS, 0x605):
+                folder = Path(temporary) / str(word)
+                cg = build_bank.translate.translate(EVERY_OUTPUT, outputs=word).cg
+                compiled = compiled_program(tools, folder, cg, 'sce_vp_psp2')
+                gxmbank.check_texcoord_contiguity(compiled.sdb)
+                perf[word] = gxmbank.parse_shaderperf(tools.shaderperf(folder / 'program.gxp', 120))
+        self.assertEqual(perf[0x605]['mode'], 'parallel')
+        self.assertLessEqual(perf[0x605]['cycles'], perf[build_bank.translate.ALL_OUTPUTS]['cycles'])
 
     def test_the_hand_written_pair_compiles_and_keeps_the_layout(self):
         with tempfile.TemporaryDirectory() as temporary:

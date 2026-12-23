@@ -22,6 +22,7 @@ Rule list, in the order translate() applies them:
   rule_sampler_states          SamplerState declarations removed
   rule_sample_calls            .Sample/.SampleLevel -> tex2D/texCUBE/tex2Dlod (guide 5.1)
   rule_pixel_inputs            (pixel) only the inputs read are declared, at the width read (guide 1063-1075)
+  rule_vertex_outputs          (vertex, variant) only the outputs of a word, at its widths (guide 848, 1063-1075)
   rule_position_semantic       SV_Position -> POSITION (vertex output) or WPOS (fragment input) (guide 5.5)
   rule_target_semantic         SV_Target -> COLOR0 (guide 5.5)
   rule_vertex_index            uint id : SV_VertexID -> unsigned int id : INDEX (guide 5.5)
@@ -774,6 +775,23 @@ def pixel_inputs(cg):
     return ALL_OUTPUTS if found is None else outputs_word(*found)
 
 
+def redeclared(cg, match, members, widths):
+    """cg with the members of struct V2P (`match` and `members` from v2p_struct) declared at widths, {name: components}:
+    0 removes the member, fewer than it has narrow it. A member widths does not name stays as it is."""
+    body = match.group(2)
+    for type_name, name, semantic in members:
+        width = widths.get(name)
+        if width is None:
+            continue
+        declaration = r'\b%s\s+%s\s*:\s*%s\s*;' % (type_name, name, semantic)
+        if not width:
+            body = re.sub(r'[ \t]*%s[ \t]*(?:\r?\n)?' % declaration, '', body, count=1)
+        elif width < components(type_name):
+            narrowed = type_name[:-1] + str(width)
+            body = re.sub(r'\b%s(?=\s+%s\s*:)' % (type_name, name), narrowed, body, count=1)
+    return cg[:match.start(2)] + body + cg[match.end(2):]
+
+
 def rule_pixel_inputs(cg):
     """(cg with struct V2P declaring only the inputs the program reads, each texture coordinate at the width it reads;
     the word). The position stays, and so does a program whose inputs cannot be read. The compiled code is the same:
@@ -782,22 +800,98 @@ def rule_pixel_inputs(cg):
     if found is None:
         return cg, ALL_OUTPUTS
     members, reads = found
-    match = v2p_struct(cg)[0]
-    body = match.group(2)
+    widths = {}
     for type_name, name, semantic in members:
-        if semantic not in TEXCOORD_SEMANTICS and semantic not in OUTPUT_BITS:
-            continue          # the position, and what the word does not carry
-        width = reads.get(name, 0)
-        if width > components(type_name):
-            raise TranslateError('pixel input %s is read to %d components and declared %s' % (name, width, type_name))
-        declaration = r'\b%s\s+%s\s*:\s*%s\s*;' % (type_name, name, semantic)
-        if not width:
-            body = re.sub(r'[ \t]*%s[ \t]*(?:\r?\n)?' % declaration, '', body, count=1)
-        elif semantic in TEXCOORD_SEMANTICS and components(type_name) > 2:
-            narrowed = type_name[:-1] + str(max(width, 2))
-            body = re.sub(r'\b%s(?=\s+%s\s*:)' % (type_name, name), narrowed, body, count=1)
-    cg = cg[:match.start(2)] + body + cg[match.end(2):]
-    return cg, outputs_word(members, reads)
+        read = reads.get(name, 0)
+        if read > components(type_name):
+            raise TranslateError('pixel input %s is read to %d components and declared %s' % (name, read, type_name))
+        if semantic in TEXCOORD_SEMANTICS:
+            widths[name] = max(read, 2) if read else 0   # two components at least (guide 1075)
+        elif semantic in OUTPUT_BITS:
+            widths[name] = components(type_name) if read else 0
+    return redeclared(cg, v2p_struct(cg)[0], members, widths), outputs_word(members, reads)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The vertex program written for an outputs word
+
+
+def blank_comments(text):
+    """text with every comment as spaces, so that every other character keeps its place."""
+    return re.sub(r'/\*.*?\*/|//[^\n]*', lambda found: re.sub(r'[^\n]', ' ', found.group(0)), text, flags=re.S)
+
+
+def plain_write(code, use, name):
+    """(start, end, expression span) of the statement `o.name = expression;` that begins at `use`, a match of `o.name`
+    in code without comments. Any other use of an output that changes is refused: a read, a swizzled or compound write,
+    or a write that is not a statement of its own (`if (x) o.t0 = y;`)."""
+    before = code[:use.start()].rstrip()
+    assign = re.compile(r'\s*=(?!=)\s*').match(code, use.end())
+    if (before and before[-1] not in ';{}') or not assign:
+        raise TranslateError('%s is used other than as a plain write: %r' % (name, code[use.start():use.end() + 20]))
+    depth = 0
+    for index in range(assign.end(), len(code)):
+        if code[index] in '([{':
+            depth += 1
+        elif code[index] in ')]}':
+            depth -= 1
+        elif code[index] == ';' and depth == 0:
+            return use.start(), index + 1, (assign.end(), index)
+    raise TranslateError('no ; ends the write of %s' % name)
+
+
+def cut(text, start, end):
+    """text without text[start:end], and without its line when nothing else is left on that."""
+    line_start = text.rfind('\n', 0, start) + 1
+    line_end = text.find('\n', end)
+    line_end = len(text) if line_end < 0 else line_end + 1
+    if not text[line_start:start].strip() and not text[end:line_end].strip():
+        return text[:line_start] + text[line_end:]
+    return text[:start] + text[end:]
+
+
+def vertex_widths(members, outputs):
+    """{name: components} of the members of struct V2P that the outputs word speaks of: what the program writes."""
+    widths = {}
+    for type_name, name, semantic in members:
+        if semantic in TEXCOORD_SEMANTICS:
+            widths[name] = texcoord_width(outputs, TEXCOORD_SEMANTICS[semantic])
+            if widths[name] > components(type_name):
+                raise TranslateError('%d components of %s asked of a %s' % (widths[name], name, type_name))
+        elif semantic in OUTPUT_BITS:
+            widths[name] = components(type_name) if outputs & OUTPUT_BITS[semantic] else 0
+    return widths
+
+
+def rule_vertex_outputs(cg, outputs):
+    """A translated vertex program that writes exactly close_outputs(outputs): the other members of struct V2P gone and
+    the narrowed texture coordinates declared and written at their width. `o.pos` stays, and so does everything else:
+    the compiler removes what only fed an output that is gone."""
+    outputs = close_outputs(outputs)
+    if outputs == ALL_OUTPUTS:
+        return cg
+    struct = v2p_struct(cg)
+    code = blank_comments(cg)
+    variables = re.findall(r'\bV2P\s+(\w+)\s*[;=]', code)
+    if not struct or not variables:
+        raise TranslateError('the outputs cannot be trimmed: no struct V2P, or no variable of it')
+    match, members = struct
+    widths = vertex_widths(members, outputs)
+    edits = []
+    for type_name, name, semantic in members:
+        width = widths.get(name)
+        if width is None or width >= components(type_name):
+            continue          # written as the program writes it
+        for use in re.finditer(r'(?<![\w.])(?:%s)\s*\.\s*%s(?!\w)' % ('|'.join(variables), name), code):
+            start, end, (value, value_end) = plain_write(code, use, name)
+            written = '%s = (%s).%s;' % (use.group(0), cg[value:value_end].rstrip(), 'xyzw'[:width])
+            edits.append((start, end, written if width else ''))
+    declared = redeclared(cg, match, members, widths)
+    shift = len(declared) - len(cg)   # every statement is after the struct
+    for start, end, written in sorted(edits, reverse=True):
+        start, end = start + shift, end + shift
+        declared = declared[:start] + written + declared[end:] if written else cut(declared, start, end)
+    return declared
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -807,12 +901,15 @@ LEFT_OVER = re.compile(r'\b(SV_\w+|cbuffer|SamplerState|Texture(?:1D|2D|3D|Cube)
                        r'\[unroll\]|\[branch\]|\[flatten\]|\.Sample\w*\s*\(|asfloat|asuint|mad\s*\()')
 
 
-def translate(source, blur=True, alpha_test=True, reference=False, scale=True):
+def translate(source, blur=True, alpha_test=True, reference=False, scale=True, outputs=ALL_OUTPUTS):
     """The whole translation of one source. blur=False makes the variant without the blur taps, alpha_test=False the
     one without the alpha test. reference=True leaves out the cost rules of M29b: the programs as they were before them,
     the second set of the device's frame compare (build_bank.py --reference). scale=False makes the variant whose plain
-    2D reads take no texture scale."""
+    2D reads take no texture scale. outputs other than ALL_OUTPUTS makes the vertex program that writes only that word,
+    closed (rule_vertex_outputs); a pixel program declares what it reads."""
     stage = stage_of(source)
+    if stage == 'pixel' and outputs != ALL_OUTPUTS:
+        raise TranslateError('a pixel program has no outputs word to write')
     mask = attribute_mask(source)
     layout = block_layout(source)
     cg = source if alpha_test else rule_drop_alpha_test(source)
@@ -831,9 +928,10 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True):
     cg, samplers = rule_texture_declarations(cg)
     cg = rule_sampler_states(cg)
     cg = rule_sample_calls(cg, samplers)
-    outputs = ALL_OUTPUTS
     if stage == 'pixel':
         cg, outputs = rule_pixel_inputs(cg)   # after the variant rules: a variant may read less
+    else:
+        cg, outputs = rule_vertex_outputs(cg, outputs), close_outputs(outputs)
     cg = rule_position_semantic(cg, stage)
     cg = rule_target_semantic(cg)
     cg = rule_vertex_index(cg)

@@ -590,5 +590,91 @@ class CloseOutputsTest(unittest.TestCase):
         self.assertEqual(translate.close_outputs(translate.ALL_OUTPUTS), translate.ALL_OUTPUTS)
 
 
+def vertex_program(body):
+    """A vertex program in the shape of the generator's: the eight outputs, the position, then `body`."""
+    return ('struct V2P {\n'
+            '\tfloat4 pos : SV_Position;\n'
+            '\tfloat4 d0 : COLOR0;\n\tfloat4 d1 : COLOR1;\n'
+            '\tfloat4 t0 : TEXCOORD0;\n\tfloat4 t1 : TEXCOORD1;\n\tfloat4 t2 : TEXCOORD2;\n\tfloat4 t3 : TEXCOORD3;\n'
+            '\tfloat fog : TEXCOORD4;\n};\n'
+            'struct VIn { float4 a0 : ATTR0; float4 a9 : ATTR9; };\n'
+            'V2P main(VIn i) {\n\tV2P o;\n\to.pos = i.a0;\n' + body + '\treturn o;\n}\n')
+
+
+WRITES = ('\to.d0 = i.a9;\n\to.d1 = i.a9.wzyx;\n\to.fog = i.a9.w;\n'
+          '\to.t0 = oT0; o.t1 = oT1; o.t2 = oT2; o.t3 = oT3;\n')
+
+
+class VertexOutputsTest(unittest.TestCase):
+    def trimmed(self, word, body=WRITES):
+        return translate.rule_vertex_outputs(vertex_program(body), word)
+
+    def test_only_the_outputs_of_the_word_are_declared_and_written(self):
+        cg = self.trimmed(0x605)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float4 d0 : COLOR0', 'float4 d1 : COLOR1',
+                                          'float2 t0 : TEXCOORD0', 'float2 t1 : TEXCOORD1'])
+        self.assertIn('o.pos = i.a0;', cg)
+        self.assertIn('o.d0 = i.a9;', cg)
+        self.assertIn('o.t0 = (oT0).xy; o.t1 = (oT1).xy;', cg)
+        for gone in ('o.fog', 'o.t2', 'o.t3'):
+            self.assertNotIn(gone, cg)
+
+    def test_the_word_is_closed_first(self):
+        cg = self.trimmed(0x030)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float2 t0 : TEXCOORD0',
+                                          'float2 t1 : TEXCOORD1', 'float4 t2 : TEXCOORD2'])
+        self.assertIn('o.t0 = (oT0).xy; o.t1 = (oT1).xy; o.t2 = oT2;', cg)
+
+    def test_the_fog_keeps_all_four_texture_coordinates(self):
+        cg = self.trimmed(translate.FOG_OUTPUT)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float2 t0 : TEXCOORD0',
+                                          'float2 t1 : TEXCOORD1', 'float2 t2 : TEXCOORD2',
+                                          'float2 t3 : TEXCOORD3', 'float fog : TEXCOORD4'])
+        self.assertIn('o.fog = i.a9.w;', cg)
+
+    def test_a_colour_the_word_does_not_hold_is_not_written(self):
+        cg = self.trimmed(translate.COLOR0_OUTPUT)
+        self.assertEqual(members_of(cg), ['float4 pos : SV_Position', 'float4 d0 : COLOR0'])
+        self.assertNotIn('o.d1', cg)
+
+    def test_a_narrowed_write_keeps_its_expression_inside_parentheses(self):
+        cg = self.trimmed(0x002, '\to.t0 = float4(saturate(i.a9.xy + (1, 2)), 0, 1);\n')
+        self.assertIn('o.t0 = (float4(saturate(i.a9.xy + (1, 2)), 0, 1)).xyz;', cg)
+
+    def test_a_comment_is_not_a_use(self):
+        cg = self.trimmed(0x001, '\t// o.t2 = x\n\to.t0 = oT0; /* then o.t1.x */\n')
+        self.assertIn('o.t0 = (oT0).xy; /* then o.t1.x */', cg)
+        self.assertIn('// o.t2 = x', cg)
+
+    def test_any_other_use_of_an_output_that_changes_is_refused(self):
+        for body in ('\to.t0.xy = oT0.xy;\n', '\tx = o.t1;\n', '\to.t2 += oT0;\n', '\tif (x) o.t2 = oT0;\n',
+                     '\to.t2[0] = 1;\n', '\to.t0 = o.t1 = oT0;\n'):
+            with self.assertRaisesRegex(translate.TranslateError, 't[012]', msg=body):
+                self.trimmed(0x201, body)
+
+    def test_a_use_of_an_output_that_stays_as_it_is_is_left_alone(self):
+        cg = self.trimmed(0x605, '\to.d0 = oD0;\n\to.d0.a = 1;\n\to.d1 = o.d0;\n')
+        self.assertIn('o.d0.a = 1;', cg)
+
+    def test_the_whole_word_leaves_the_text_as_it_is(self):
+        source = vertex_program(WRITES)
+        self.assertEqual(translate.rule_vertex_outputs(source, translate.ALL_OUTPUTS), source)
+
+    def test_a_program_without_the_struct_of_the_generator_cannot_be_trimmed(self):
+        with self.assertRaises(translate.TranslateError):
+            translate.rule_vertex_outputs(VERTEX, 0x201)
+
+    def test_translate_writes_the_closed_word(self):
+        source = vertex_program(WRITES.replace('oT', 'i.a'))
+        result = translate.translate(source, outputs=0x030)
+        self.assertEqual(result.outputs, 0x035)
+        self.assertIn('o.t1 = (i.a1).xy;', result.cg)
+        self.assertEqual(translate.translate(source).outputs, translate.ALL_OUTPUTS)
+
+    def test_translate_refuses_a_word_for_a_pixel_program(self):
+        with self.assertRaises(translate.TranslateError):
+            translate.translate(pixel_program('\treturn i.d0;\n'), outputs=0x605)
+
+
 if __name__ == '__main__':
     unittest.main()
