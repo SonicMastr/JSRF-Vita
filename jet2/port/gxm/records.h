@@ -213,6 +213,8 @@ struct EndFrameRecord {
     RecordHeader header;
     RecordPtr<gpu::Texture> back;
     uint32_t width, height;
+    // the frame's draws the device did not record, since they draw nothing (alpha.h), for the census
+    uint32_t left_out_draws, left_out_indices;
 };
 
 // gpu.h Present (:131; sceGxmDisplayQueueAddEntry, Graphics Internals Guide 3.8). Ends the frame.

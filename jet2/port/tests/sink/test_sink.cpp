@@ -920,3 +920,127 @@ TEST_CASE("a released back buffer is forgotten: a new target in its place is not
                                                   "begin_scene 960x544 colour=c102 depth=d1 sync=sync2"});
     CHECK(rig.sink->stats().errors == 0);
 }
+
+// ---- draws whose every fragment fails the alpha test (alpha.h every_fragment_fails) ----------------------------------
+
+namespace {
+
+constexpr uint8_t kNothing = static_cast<uint8_t>(AlphaDecision::kDrawsNothing);
+
+// A stencil shadow volume as the game draws one: a program whose alpha test discards, blend ZERO/ONE, depth tested and
+// not written, the stencil written, one side culled, kept geometry.
+gpu::Draw shadow_volume(Rig& rig, gpu::Texture& colour, gpu::Texture& depth, gpu::Geometry* geometry) {
+    gpu::Draw d = rig.draw(&colour, &depth);
+    d.pixelShader = &rig.cut_shader;
+    d.state.blendEnable = 1;
+    d.state.blendOp = gpu::OP_ADD;
+    d.state.srcColour = d.state.srcAlpha = gpu::BLEND_ZERO;
+    d.state.dstColour = d.state.dstAlpha = gpu::BLEND_ONE;
+    d.state.depthWrite = 0;
+    d.state.stencilEnable = 1;
+    d.state.stencilWrite = 0xFF;
+    d.state.cull = gpu::CULL_FRONT;
+    d.scissor = RECT{0, 0, 100, 100};
+    d.geometry = geometry;
+    d.vertices = nullptr;
+    d.indices = nullptr;
+    return d;
+}
+
+// Kept geometry of one triangle.
+struct Triangle {
+    gpu::Geometry geometry;
+    explicit Triangle(Rig& rig) {
+        const float values[24] = {};
+        const uint32_t list[3] = {0, 1, 2};
+        rig.create_geometry(geometry, values, 3, list, 3);
+        fake_gxm::clear_log();
+    }
+};
+
+std::string last_line(const Rig& rig, const std::string& start) {
+    std::string found;
+    for (const std::string& line : rig.sink_lines)
+        if (line.rfind(start, 0) == 0) found = line;
+    return found;
+}
+
+}  // namespace
+
+TEST_CASE("a draw that draws nothing makes no GXM call, and the draws around it make the calls they make without it") {
+    const auto frame = [](bool with_volume) {
+        Rig rig;
+        rig.generation = 1;   // the constants are copied once: the slot holds the same with and without the volume
+        MainTargets main(rig);
+        gpu::Texture colour, depth;   // the volume's own targets: drawn, it would end the scene and begin another
+        rig.create_target(colour, 640, 480);
+        rig.create_target(depth, 640, 480, gpu::FORMAT_DEPTH);
+        Triangle triangle(rig);
+        rig.submit(rig.draw(&main.colour, &main.depth));
+        if (with_volume) {
+            rig.alpha = kNothing;
+            rig.submit(shadow_volume(rig, colour, depth, &triangle.geometry));
+            rig.alpha = 0;
+        }
+        rig.submit(rig.draw(&main.colour, &main.depth));
+        rig.end_frame(main.colour, 640, 480);
+        return Rig::normalized();
+    };
+    const Lines without = frame(false);
+    CHECK_FALSE(without.empty());
+    CHECK(frame(true) == without);
+}
+
+TEST_CASE("the frame check's second drawing draws what the first left out, with the game's test") {
+    Rig rig;
+    MainTargets main(rig);
+    Triangle triangle(rig);
+    const gpu::Draw volume = shadow_volume(rig, main.colour, main.depth, &triangle.geometry);
+    rig.alpha = kNothing;
+    rig.submit(volume);
+    CHECK(fake_gxm::log().empty());
+    rig.sink->keep_alpha_test(true);
+    rig.submit(volume);
+    CHECK(fake_gxm::lines("draw ").size() == 1);
+    const Lines programs = fake_gxm::lines("fprog");
+    REQUIRE(programs.size() == 1);
+    CHECK(programs[0].rfind("fprog f105", 0) == 0);   // with the test; f106 is without
+    rig.sink->keep_alpha_test(false);
+    fake_gxm::clear_log();
+    rig.submit(volume);
+    CHECK(fake_gxm::log().empty());
+}
+
+TEST_CASE("a shadow volume that may draw something is drawn without test or fragment program, as before") {
+    Rig rig;
+    MainTargets main(rig);
+    Triangle triangle(rig);
+    rig.alpha = static_cast<uint8_t>(AlphaDecision::kRemovedOpaque);
+    rig.submit(shadow_volume(rig, main.colour, main.depth, &triangle.geometry));
+    CHECK(fake_gxm::lines("fragment_enable") == Lines{"fragment_enable 0"});
+    CHECK(fake_gxm::lines("draw ").size() == 1);
+}
+
+TEST_CASE("the census counts what was left out in the alpha test line and in no other total") {
+    Rig rig;
+    MainTargets main(rig);
+    fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
+    rig.end_frame(main.colour, 640, 480);
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    rig.recorder.leave_out(600);       // a volume the device left out of the ring
+    rig.alpha = kNothing;
+    rig.submit(rig.draw(&main.colour, &main.depth));   // one the frame check records
+    rig.end_frame(main.colour, 640, 480);
+    CHECK(last_line(rig, "gxm census of frame").find(": 1 draws:") != std::string::npos);
+    CHECK(last_line(rig, "gxm census alpha test").find(" draws nothing 2/603,") != std::string::npos);
+    // the next counted frame starts from 0
+    rig.alpha = 0;
+    fake_gxm::advance_time(6000000);
+    rig.end_frame(main.colour, 640, 480);
+    rig.sink_lines.clear();
+    rig.submit(rig.draw(&main.colour, &main.depth));
+    rig.end_frame(main.colour, 640, 480);
+    const std::string next = last_line(rig, "gxm census alpha test");
+    CHECK_FALSE(next.empty());
+    CHECK(next.find("draws nothing") == std::string::npos);
+}

@@ -118,6 +118,7 @@ public:
                          const uint32_t* indices, uint32_t index_count, void* block) override;
     void release_geometry(gpu::Geometry* geometry) override;
     void draw(const SinkDraw& draw) override;
+    void left_out(uint32_t draws, uint32_t indices) override;
     void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) override;
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;

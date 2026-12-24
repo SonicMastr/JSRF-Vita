@@ -60,6 +60,7 @@ struct Geometry {
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     void* render = nullptr;                 // the render thread's
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
+    float max_w[16] = {};                   // and the largest; infinity for a float4 past the stride
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)

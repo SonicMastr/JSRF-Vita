@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 
@@ -104,6 +105,8 @@ struct GxmDevice::Impl {
     gpu::Texture* white_2d = nullptr;
     // JET2_GXM_DISCARD=keep: every program keeps the game's alpha test, for comparing on the device
     bool keep_alpha_test = false;
+    // JET2_GXM_DISCARD=check: draws that draw nothing are recorded too, and the sink leaves them out itself (alpha.h)
+    bool record_left_out = false;
     BlendedTest blended_test = BlendedTest::kRules;   // JET2_GXM_DISCARD=keep-blended or drop-blended (alpha.h)
     gpu::Texture* white_cube = nullptr;
     gpu::Sampler stand_in_sampler{};
@@ -169,6 +172,7 @@ bool GxmDevice::make_stand_in_textures() {
     i.stand_in_sampler.maxAnisotropy = 1;
     const char* discard = std::getenv("JET2_GXM_DISCARD");
     i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
+    i.record_left_out = discard != nullptr && std::strcmp(discard, "check") == 0;
     i.blended_test = blended_test_named(discard);
     log(discard != nullptr && std::strcmp(discard, "check") == 0 ? "gxm: alpha test check: shot frames are drawn twice"
         : i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
@@ -332,23 +336,35 @@ uint8_t min_alpha_of(gpu::Texture& texture, const gpu::SubData* initial) {
     return smallest;
 }
 
-void smallest_w(const float* vertices, uint32_t stride, uint32_t count, float (&smallest)[16]) {
+// The smallest w (up to 1; -1 for a float4 with a NaN) and the largest of each float4 of kept geometry's vertices: what
+// a program that hands one through as its diffuse alpha gives. A float4 past the stride: the largest is infinity, which
+// no proof takes (alpha.h vertex_input).
+void w_bounds(const float* vertices, uint32_t stride, uint32_t count, float (&smallest)[16], float (&largest)[16]) {
     const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
+    std::fill(std::begin(largest), std::end(largest), std::numeric_limits<float>::infinity());
     for (uint32_t slot = 0; slot < slots; ++slot) {
-        float lowest = 1;
+        float lowest = 1, highest = 0;
         for (uint32_t vertex = 0; vertex < count; ++vertex) {
             const float w = vertices[static_cast<size_t>(vertex) * floats + 4 * slot + 3];
+            if (w > highest) highest = w;
             if (w < lowest) lowest = w;
             else if (w != w) { lowest = -1; break; }
         }
         smallest[slot] = lowest;
+        largest[slot] = highest;
     }
 }
 
-float constant_alpha(const void* constants, uint32_t bytes, uint32_t offset) {
+// The float at `offset` bytes of the constants; -1 when they end before it.
+float float_constant(const void* constants, uint32_t bytes, uint32_t offset) {
     float value = -1;
     if (constants != nullptr && offset + sizeof value <= bytes)
         std::memcpy(&value, static_cast<const uint8_t*>(constants) + offset, sizeof value);
+    return value;
+}
+
+float constant_alpha(const void* constants, uint32_t bytes, uint32_t offset) {
+    const float value = float_constant(constants, bytes, offset);
     return value > 1 ? 1 : value;
 }
 
@@ -384,6 +400,27 @@ AlphaBounds alpha_bounds(const gpu::Draw& draw, const DrawInfo& info, const Alph
         bounds.vertex = constant_vertex_alpha(from, draw.vertexConstants, draw.vertexConstantBytes);
     }
     return bounds;
+}
+
+// The draw's inputs as the proof that every fragment fails the test sees them (alpha.h). A game texture's texels are of
+// 8 bits, so finite, as is its border colour, a D3DCOLOR; a target's content is not known. The vertices of the draw's own
+// are not examined.
+AlphaInputs alpha_inputs(const gpu::Draw& draw, const DrawInfo& info) {
+    AlphaInputs inputs;
+    for (int unit = 0; unit < 4; ++unit) {
+        const gpu::Texture* texture = info.textures[unit];
+        if (texture != nullptr && !texture->desc.target) inputs.texture[unit] = AlphaInput::kFinite;
+    }
+    inputs.factor = alpha_input(float_constant(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha));
+    const VertexAlpha& from = draw.vertexShader->vertex_alpha;
+    const uint16_t mask = draw.vertexShader->ref.mask;
+    if (from.kind != VertexAlpha::kAttribute) {
+        inputs.vertex = constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes);
+    } else if (draw.geometry != nullptr && (mask >> from.attribute & 1)) {
+        const uint32_t slot = attribute_offset(mask, from.attribute) / kVertexVectorBytes;
+        inputs.vertex = vertex_input(draw.geometry->min_w[slot], draw.geometry->max_w[slot]);
+    }
+    return inputs;
 }
 
 // The triangles a draw makes of its kept geometry's indices (region.h): the sink draws them all, in this topology.
@@ -440,10 +477,15 @@ AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool kee
     if (draw.state.blendEnable && blended_test == BlendedTest::kKeep) return AlphaDecision::kKeptSwitch;
     if (pixel.discard.bits != kAlphaTest) return AlphaDecision::kKeptOtherDiscard;
     const AlphaFormula& formula = pixel.formula;
-    const float reference = draw.pixelConstants != nullptr && draw.pixelConstantBytes >= kAlphaReference + 4
-                                ? *reinterpret_cast<const float*>(
-                                      static_cast<const uint8_t*>(draw.pixelConstants) + kAlphaReference)
-                                : 255.0f;
+    const bool has_reference = draw.pixelConstants != nullptr && draw.pixelConstantBytes >= kAlphaReference + 4;
+    const float reference = has_reference ? float_constant(draw.pixelConstants, draw.pixelConstantBytes, kAlphaReference)
+                                          : 255.0f;
+    // First: a draw that draws nothing needs no program without the test. Not with a fallback of the bank's, which is
+    // not the game's program, nor where the reference is past the game's constants (the program reads 0 there, which
+    // keeps an alpha of 0 with a >= r).
+    if (has_reference && !pixel.ref.fallback && !draw.vertexShader->ref.fallback &&
+        every_fragment_fails(formula, alpha_inputs(draw, info), reference))
+        return AlphaDecision::kDrawsNothing;
     if (pixel.ref.notest < 0) return AlphaDecision::kKeptNoVariant;
     // the measurement that is not the game's picture (alpha.h): the test goes even where it decides a depth write
     if (draw.state.blendEnable && blended_test == BlendedTest::kDrop && pixel.discard.greater && reference == 0)
@@ -594,7 +636,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     std::string error;
     auto geometry = std::make_unique<gpu::Geometry>();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
-    smallest_w(vertices, stride, vertex_count, geometry->min_w);
+    w_bounds(vertices, stride, vertex_count, geometry->min_w, geometry->max_w);
     const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
     for (uint32_t slot = 0; slot < slots; ++slot)
         geometry->boxes[slot] = coordinate_box(vertices + 4 * slot, floats, vertex_count);
@@ -662,6 +704,13 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
         info.without_blur && scale_is_one(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
     if (pixel.samplers) fill_sampled_units(pixel, info);
     const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test, i.blended_test);
+    // A draw whose every fragment fails the test changes nothing: it is not submitted, only counted for the census
+    // (alpha.h). JET2_GXM_DISCARD=check records it all the same: the sink leaves it out of a shot's first drawing and
+    // draws it in the second, with the test, and the comparison shows on the device that no pixel differs.
+    if (decision == AlphaDecision::kDrawsNothing && !i.record_left_out) {
+        i.recorder->leave_out(draw.indexCount);
+        return;
+    }
     info.alpha = static_cast<uint8_t>(decision);
     bool by_region = false;
     info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test, by_region);

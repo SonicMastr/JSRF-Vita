@@ -124,6 +124,7 @@ void Player::play(const RecordHeader* header) {
             break;
         case RecordType::EndFrame: {
             const auto& r = as<EndFrameRecord>(header);
+            sink_.left_out(r.left_out_draws, r.left_out_indices);
             sink_.end_frame(r.back.get(), r.width, r.height, frame_);
             break;
         }

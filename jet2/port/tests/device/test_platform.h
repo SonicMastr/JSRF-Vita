@@ -62,6 +62,7 @@ struct Render {
     jet2::gxm::Staging* staging = nullptr;
     const jet2::gxm::Bank* bank = nullptr;
     uint32_t width = 0, height = 0;
+    uint32_t left_out_draws = 0, left_out_indices = 0;   // Sink::left_out, over all frames
 
     std::vector<std::string> ops() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -178,6 +179,11 @@ public:
         call.alpha = d.alpha;
         add(std::move(call));
     }
+    void left_out(uint32_t draws, uint32_t indices) override {
+        std::lock_guard<std::mutex> lock(render_.mutex);
+        render_.left_out_draws += draws;
+        render_.left_out_indices += indices;
+    }
     void end_frame(gpu::Texture* back, uint32_t, uint32_t, uint32_t frame) override {
         Call call = make("end_frame");
         call.texture = back;
@@ -276,6 +282,42 @@ constexpr const char* kCutoutSource =
     "\tfloat4 result = current;\n"
     "\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n\t\tif (!(a > r)) discard;\n\t}\n"
     "\treturn result;\n}\n";
+// A vertex program whose diffuse colour is ATTR3 (the fixed function's shadow volumes) and one that takes its alpha from
+// the material, and pixel programs tested a > r whose alpha is the vertex colour's, the texture factor's, or unit 0's
+// texture times the vertex colour.
+constexpr const char* kColourSource = "V2P main(VIn i) {\n\tfloat4 v3 = i.a3;\n\to.d0 = v3;\n}\n";
+constexpr const char* kMaterialSource =
+    "V2P main(VIn i) {\n\tfloat4 md = materialDiffuse;\n\to.d0 = saturate(float4(diffuse, md.a));\n}\n";
+#define JET2_TEST_ALPHA_TEST \
+    "\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n\t\tif (!(a > r)) discard;\n\t}\n" \
+    "\treturn result;\n}\n"
+constexpr const char* kShadowSource =
+    "float4 main(V2P i) : SV_Target {\n\tfloat4 current = v0, temporary = 0;\n\tfloat4 result = current;\n"
+    JET2_TEST_ALPHA_TEST;
+constexpr const char* kFactorSource =
+    "float4 main(V2P i) : SV_Target {\n\tfloat4 current = v0, temporary = 0;\n"
+    "\t{\n\t\tfloat4 alpha = textureFactor;\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
+    "\tfloat4 result = current;\n" JET2_TEST_ALPHA_TEST;
+constexpr const char* kTexturedShadowSource =
+    "float4 main(V2P i) : SV_Target {\n\tfloat4 t0 = float4(1, 1, 1, 1);\n\tt0 = Fetch0((i.t0).xy);\n"
+    "\tfloat4 current = v0, temporary = 0;\n"
+    "\t{\n\t\tfloat4 alpha = t0 * v0;\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
+    "\tfloat4 result = current;\n" JET2_TEST_ALPHA_TEST;
+#undef JET2_TEST_ALPHA_TEST
+// A vertex program of `attributes` with a uniform buffer of `buffer_bytes`.
+inline bank_image::Program vertex_program(const char* source, std::vector<uint8_t> attributes, uint16_t buffer_bytes) {
+    bank_image::Program p = program(source, 0, 0, buffer_bytes, 0, 0);
+    p.mask = 0;
+    for (const uint8_t n : attributes) p.mask = static_cast<uint16_t>(p.mask | 1u << n);
+    p.attributes = std::move(attributes);
+    return p;
+}
+// A pixel program with the alpha test (variant 0) or without (variant 3).
+inline bank_image::Program tested_program(const char* source, uint8_t variant, uint8_t samplers) {
+    bank_image::Program p = program(source, 1, variant, 528, samplers, 0);
+    p.flags = variant == 0 ? jet2::gxm::kProgramDiscards : 0;
+    return p;
+}
 inline bank_image::Program coordinate_program() {
     bank_image::Program p = program(kCoordinateSource, 0, 0, 400, 0, 0);
     p.mask = 1 | 1u << 9;
@@ -300,6 +342,15 @@ inline std::string write_bank(const char* path) {
         coordinate_program(),
         cutout_program(0, jet2::gxm::kProgramDiscards),
         cutout_program(3, 0),
+        vertex_program(kColourSource, {0, 3}, 400),
+        vertex_program(kColourSource, {0, 3, 9}, 400),
+        vertex_program(kMaterialSource, {0}, 848),
+        tested_program(kShadowSource, 0, 0),
+        tested_program(kShadowSource, 3, 0),
+        tested_program(kFactorSource, 0, 0),
+        tested_program(kFactorSource, 3, 0),
+        tested_program(kTexturedShadowSource, 0, 1),
+        tested_program(kTexturedShadowSource, 3, 1),
     });
     std::FILE* file = std::fopen(path, "wb");
     std::fwrite(image.data(), 1, image.size(), file);
