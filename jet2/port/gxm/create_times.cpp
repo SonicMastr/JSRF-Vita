@@ -1,14 +1,24 @@
 #include "create_times.h"
 
-#include <chrono>
 #include <cstdio>
+
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#else
+#include <chrono>
+#endif
 
 namespace jet2::gxm {
 
 uint64_t create_clock_us() {
+#ifdef __vita__
+    // newlib's steady_clock is a system call of 7 us, and each creation reads the time four times
+    return sceKernelGetProcessTimeWide();
+#else
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                      std::chrono::steady_clock::now().time_since_epoch())
                                      .count());
+#endif
 }
 
 bool CreateTimes::report(char* line, size_t size) {

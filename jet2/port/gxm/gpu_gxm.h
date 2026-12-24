@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,6 +42,10 @@ struct GxmOptions {
     // The most staging bytes that wait for the scan thread; a creation past it is scanned at once (scan_queue.h). It
     // bounds the game's heap the waiting blocks hold, and the worker's line of the log says how often it is reached.
     uint64_t scan_limit_bytes = 8u << 20;
+    // The memory of the staging blocks, which are written whole as soon as they are taken. The Vita's is not zeroed
+    // first (jet2_platform.h alloc_unset), as its malloc's is.
+    void* (*staging_alloc)(size_t bytes) = std::malloc;
+    void (*staging_free)(void* block) = std::free;
     bool census = false;   // count and keep what the census lines want, as JET2_GXM_CENSUS=1 asks
 };
 
@@ -48,12 +53,16 @@ struct GxmOptions {
 // too is shared, and freed by whichever of the two releases it last.
 class HeapStaging : public Staging {
 public:
+    HeapStaging() = default;
+    HeapStaging(void* (*alloc)(size_t), void (*free)(void*)) : alloc_(alloc), free_(free) {}
     void* allocate(uint32_t bytes) override;
     void release(void* block) override;
     bool share(void* block) override;
     uint32_t live() const { return live_.load(std::memory_order_relaxed); }   // blocks not freed yet
 
 private:
+    void* (*alloc_)(size_t) = std::malloc;
+    void (*free_)(void*) = std::free;
     std::atomic<uint32_t> live_{0};
 };
 

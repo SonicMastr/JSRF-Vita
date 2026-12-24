@@ -68,7 +68,7 @@ struct alignas(std::max_align_t) StagingHeader {
 };
 
 void* HeapStaging::allocate(uint32_t bytes) {
-    void* const raw = std::malloc(sizeof(StagingHeader) + bytes);
+    void* const raw = alloc_(sizeof(StagingHeader) + bytes);
     if (!raw) return nullptr;
     auto* const header = new (raw) StagingHeader{{1}};
     live_.fetch_add(1, std::memory_order_relaxed);
@@ -86,7 +86,7 @@ void HeapStaging::release(void* block) {
     // acquire and release: the last owner frees only after the other's reads
     if (header->owners.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
     live_.fetch_sub(1, std::memory_order_relaxed);
-    std::free(header);
+    free_(header);
 }
 
 // The members in the order they depend on each other: they are destroyed from the last to the first.
@@ -94,6 +94,7 @@ struct GxmDevice::Impl {
     Impl(std::unique_ptr<RenderPlatform> render_platform, const GxmOptions& device_options)
         : platform(std::move(render_platform)),
           options(device_options),
+          staging(options.staging_alloc, options.staging_free),
           texture_arena(platform->memory(), jet2gxm::texture_arena_spec()),
           geometry_arena(platform->memory(), jet2gxm::geometry_arena_spec()),
           target_arena(platform->memory(), jet2gxm::target_arena_spec()),
