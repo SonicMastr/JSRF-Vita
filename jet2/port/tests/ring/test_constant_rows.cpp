@@ -11,6 +11,16 @@
 using namespace ring_test;
 using jet2::gxm::DrawInfo;
 using jet2::gxm::RowSet;
+using jet2::gxm::RowSpans;
+using jet2::gxm::row_spans;
+using jet2::gxm::write_rows;
+using jet2::gxm::write_spans;
+using jet2::gxm::write_lines;
+using jet2::gxm::first_lines;
+using jet2::gxm::rows_of_lines;
+using jet2::gxm::kMaxRows;
+using jet2::gxm::kMaxLines;
+using jet2::gxm::kMaxSpans;
 
 namespace {
 
@@ -293,4 +303,164 @@ TEST_CASE("rows: a shot frame compared for the rows is drawn again with the whol
     CHECK(ops == std::vector<std::string>{"draw", "end_frame", "shot rows", "use_whole_constants on", "draw",
                                           "end_frame", "shot whole", "use_whole_constants off", "present"});
     CHECK(path.sink.draws.at(1).vertex_constants_whole == block(d.constants, RowSet::first(kRows)));
+}
+
+// ---- the rows as spans of lines (M49, JET2_M49_ROW_SPANS) -----------------------------------------------------------
+
+namespace {
+
+struct Random {
+    uint32_t state = 2463534242u;
+    uint32_t below(uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    }
+};
+
+// Some rows below `count`: a few runs of a few rows.
+RowSet some_rows(Random& random, uint32_t count) {
+    RowSet rows;
+    const uint32_t runs = 1 + random.below(5);
+    for (uint32_t i = 0; i < runs; i++) {
+        const uint32_t from = random.below(count), length = 1 + random.below(12);
+        rows.add(from, length < count - from ? length : count - from);
+    }
+    return rows;
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> spans_of(const RowSpans& spans) {
+    std::vector<std::pair<uint32_t, uint32_t>> found;
+    for (uint32_t i = 0; i < spans.count; i++) found.emplace_back(spans.span[i].first, spans.span[i].lines);
+    return found;
+}
+
+}  // namespace
+
+TEST_CASE("spans: the lines of a set and their runs, each found once") {
+    CHECK(row_spans(RowSet()).lines == 0);
+    CHECK(row_spans(RowSet()).count == 0);
+    const RowSpans two = row_spans(rows_of({0, 30}));
+    CHECK(two.lines == (1ull | 1ull << 7));
+    CHECK(spans_of(two) == std::vector<std::pair<uint32_t, uint32_t>>{{0, 1}, {7, 1}});
+    CHECK(spans_of(row_spans(rows_of({0, 1, 4, 5, 8}))) == std::vector<std::pair<uint32_t, uint32_t>>{{0, 3}});
+    CHECK(spans_of(row_spans(RowSet::first(kMaxRows))) == std::vector<std::pair<uint32_t, uint32_t>>{{0, 56}});
+    // the last line of all, and a run across the sets' words
+    CHECK(spans_of(row_spans(rows_of({31, 32, 223}))) ==
+          std::vector<std::pair<uint32_t, uint32_t>>{{7, 2}, {55, 1}});
+    // every other line: the most spans there can be
+    RowSet odd;
+    for (uint32_t line = 1; line < kMaxLines; line += 2) odd.add(line * 4);
+    CHECK(row_spans(odd).count == kMaxSpans);
+    // lines and rows both ways
+    CHECK(first_lines(0) == 0);
+    CHECK(first_lines(1) == 1);
+    CHECK(first_lines(42) == 0x7FF);
+    CHECK(first_lines(kMaxRows) == (1ull << 56) - 1);
+    CHECK(rows_of_lines(two.lines) == lines_of({0, 28}));
+}
+
+TEST_CASE("spans: writing the spans writes the bytes of the walk over the whole lines of the rows") {
+    Random random;
+    std::vector<uint32_t> source(kMaxRows * 4);
+    for (size_t i = 0; i < source.size(); i++) source[i] = static_cast<uint32_t>(i + 1);
+    for (int turn = 0; turn < 3000; turn++) {
+        CAPTURE(turn);
+        const uint32_t block_rows = 1 + random.below(kMaxRows);
+        // the game's bytes: none, a part of a row, or more than the block
+        const uint32_t from_bytes = random.below(4) == 0 ? random.below(block_rows * 16 + 1) : block_rows * 16;
+        const RowSet rows = some_rows(random, block_rows);
+        const RowSpans spans = row_spans(rows);
+        alignas(64) static uint8_t walked[kMaxRows * 16], spanned[kMaxRows * 16], masked[kMaxRows * 16];
+        std::memset(walked, 0xCD, sizeof walked);
+        std::memset(spanned, 0xCD, sizeof spanned);
+        std::memset(masked, 0xCD, sizeof masked);
+        const uint32_t written =
+            write_rows(walked, source.data(), from_bytes, rows.whole_lines() & RowSet::first(block_rows));
+        CHECK(write_spans(spanned, source.data(), from_bytes, spans, block_rows) == written);
+        CHECK(write_lines(masked, source.data(), from_bytes, spans.lines, block_rows) == written);
+        CHECK(std::memcmp(walked, spanned, sizeof walked) == 0);
+        CHECK(std::memcmp(walked, masked, sizeof walked) == 0);
+    }
+}
+
+namespace {
+
+// One path's answers to the same draws, the rows as spans (`spans` 1), walked (0), or changing from draw to draw (2),
+// which is the switch turning inside a frame.
+struct SpanRun {
+    Path path;
+    RowDraw d;
+    RowSpans spans_now;
+};
+
+}  // namespace
+
+TEST_CASE("spans: draws recorded from the spans of their rows hold the same bytes and counts as those walked") {
+    Random random;
+    SpanRun walked, spanned, turning;
+    RowSet pool[6];
+    for (RowSet& rows : pool) rows = some_rows(random, kRows);
+    uint32_t generation = 1, game_rows = kRows;
+    std::vector<uint32_t> constants = walked.d.constants;
+    uint32_t drawn = 0;
+    for (int turn = 0; turn < 3000; turn++) {
+        CAPTURE(turn);
+        const uint32_t what = random.below(20);
+        if (what == 0) {
+            for (SpanRun* run : {&walked, &spanned, &turning}) run->path.recorder.clear_depth(&g_targets[1], true, false, 0, 0);
+            continue;
+        }
+        if (what == 1) {
+            for (SpanRun* run : {&walked, &spanned, &turning}) {
+                run->path.recorder.end_frame(&g_targets[0], 960, 544);
+                run->path.recorder.present();
+                run->path.play();
+            }
+            continue;
+        }
+        if (random.below(3) == 0) {
+            generation++;
+            constants[random.below(kRows * 4)] ^= 0x01000000u;
+            game_rows = random.below(5) == 0 ? 1 + random.below(kRows) : kRows;
+        }
+        const int which = random.below(8) == 0 ? -1 : static_cast<int>(random.below(6));
+        const uint32_t buffer_rows = random.below(4) == 0 ? kRows + 2 : kRows;
+        const bool turn_spans = random.below(2) == 0;
+        for (SpanRun* run : {&walked, &spanned, &turning}) {
+            run->d.constants = constants;
+            run->d.draw.vertexConstants = run->d.constants.data();
+            run->d.draw.vertexConstantBytes = game_rows * 16;
+            run->d.info.vertex_generation = generation;
+            run->d.info.vertex_buffer_bytes = buffer_rows * 16;
+            run->d.info.vertex_rows = nullptr;
+            run->d.info.vertex_spans = nullptr;
+            if (which >= 0) {
+                run->d.reads(pool[which]);
+                run->spans_now = row_spans(run->d.rows);
+                if (run == &spanned || (run == &turning && turn_spans)) run->d.info.vertex_spans = &run->spans_now;
+            }
+            run->path.recorder.submit(run->d.draw, run->d.info);
+            run->path.play();
+        }
+        const std::vector<uint8_t>& expected = walked.path.sink.draws.at(drawn).vertex_constants;
+        CHECK(spanned.path.sink.draws.at(drawn).vertex_constants == expected);
+        // the turning one may take a block of its own where the others topped one up, but holds the rows it reads
+        const std::vector<uint8_t>& block_of_turning = turning.path.sink.draws.at(drawn).vertex_constants;
+        const uint32_t size_rows = static_cast<uint32_t>(block_of_turning.size() / 16);
+        const RowSet need = which >= 0 ? pool[which] : RowSet::first(size_rows);
+        for (uint32_t row = 0; row < size_rows; row++) {
+            if (!need.has(row)) continue;
+            uint32_t want[4] = {};
+            if (row < game_rows) std::memcpy(want, constants.data() + row * 4, 16);
+            CHECK(std::memcmp(block_of_turning.data() + row * 16, want, 16) == 0);
+        }
+        drawn++;
+    }
+    const auto counts = [](SpanRun& run) {
+        const jet2::gxm::RecorderStats s = run.path.recorder.stats();
+        return std::vector<uint64_t>{s.draws, s.slot_bytes, s.vertex_constant_bytes, s.vertex_constant_blocks};
+    };
+    CHECK(counts(spanned) == counts(walked));
 }

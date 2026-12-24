@@ -184,3 +184,12 @@ The game thread's small maths, each made another way with the game's values (`ga
 |---|---|
 | `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
 | `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
+
+## The speed switches of M49 (`JET2_M49_*`)
+
+The encode thread's work on a draw, done another way with the same records and constant blocks; on by default,
+`--env <NAME>=0` or `JET2_AB=<name>` as for M33.
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |

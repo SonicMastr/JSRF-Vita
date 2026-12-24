@@ -20,6 +20,7 @@ namespace {
     memo.program = &vertex;
     memo.scale = scale_bits;
     memo.whole = !address_rows(vertex.constants, geometry.address_values, scale, memo.rows);
+    if (!memo.whole) memo.spans = row_spans(memo.rows);
 }
 
 // Whether JET2_GXM_ROWS=check compares the draws of this frame. Out of line: the check's alone.
@@ -41,6 +42,7 @@ void narrow_rows(const gpu::Shader& vertex, const gpu::Draw& draw, DrawInfo& inf
         if (memo.program != &vertex || memo.scale != scale) fill_row_memo(vertex, *geometry, scale);
         if (!memo.whole) {
             info.vertex_rows = &memo.rows;
+            info.vertex_spans = &memo.spans;
             return;
         }
     }
@@ -88,6 +90,7 @@ void Backend::draw(const gpu::Draw& draw) {
     }
     if (vertex.constants.known) {
         info.vertex_rows = &vertex.constants.claim;
+        info.vertex_spans = &vertex.constants.claim_spans;
         if (vertex.constants.relative) narrow_rows(vertex, draw, info);
     }
     if (setup_.rows_mode == RowsMode::kCheck)

@@ -65,6 +65,9 @@ struct DrawInfo {
     // The rows of the vertex program's buffer the draw reads (constant_plan.h): only they are written into its block.
     // Null: every row. None may lie past vertex_buffer_bytes. Valid during submit.
     const RowSet* vertex_rows = nullptr;
+    // The same rows made into spans once (constant_rows.h row_spans, M49), by whoever made the set. Null: the recorder
+    // walks vertex_rows. Valid during submit.
+    const RowSpans* vertex_spans = nullptr;
     bool whole_palette = false;   // vertex_rows holds all of c[] for want of a narrower set: counted
     bool check_rows = false;      // the row check: a block with the other rows NaN, and a second, whole one
     bool samples_target = false;  // a texture of the draw is drawn to: the sink may begin a scene for this draw
@@ -154,6 +157,11 @@ private:
         RowSet rows;          // unless all
         bool all = true;
         uint32_t scene = 0;   // scene_ when the block was taken
+        // A block written from a draw's spans holds whole lines, clipped to its own rows: its lines stand here in place
+        // of `rows` (M49, JET2_M49_ROW_SPANS).
+        bool by_lines = false;
+        uint64_t lines = 0;
+        uint32_t block_rows = 0;
     };
 
     // What submit has worked out of a draw, for its record.

@@ -26,6 +26,9 @@ constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1)
 jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
 // A draw record leaves out what is the same as the draw before (records.h DrawRecord).
 jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
+// The vertex constants' rows are written from the runs of lines their maker made once (DrawInfo::vertex_spans), and the
+// block's lines are kept in one word; else the rows are walked bit by bit each draw (constant_rows.h).
+jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
 
 // Whether `words` 32-bit words are the same, without a call of memcmp.
 template <uint32_t Words>
@@ -164,18 +167,38 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     assert(vertex_size <= 0xFFFF && pixel_size <= 0xFFFF);
     const bool checked = info.check_rows && info.vertex_rows != nullptr && by_rows(vertex_size);
     if (checked) vertex_constants = nullptr;   // two blocks of its own
+    // The draw's rows from its spans, unless the block it would reuse was written from a set, or has another size (its
+    // lines were clipped to its own rows): then the set is walked for it, as with the switch off.
+    const uint32_t block_rows = vertex_size / kRowBytes;
+    const RowSpans* spans = nullptr;
+    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && from_row_spans.on() &&
+        (vertex_constants == nullptr || held_.all || (held_.by_lines && held_.block_rows == block_rows)))
+        spans = info.vertex_spans;
     // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
     // else the draw takes a block of its own. A row once written stays as it is. A block is written by whole lines of
     // the GPU's cache: libgxm splits a scene into several jobs when a ring buffer runs short (Graphics Internals
     // Guide, "Ring-buffer sizing"), and a line an earlier job read may still be cached, so no row is ever added to it.
     RowSet lacking;
+    uint64_t lacking_lines = 0;   // of `spans`
     bool top_up = false;
     if (vertex_constants != nullptr && !held_.all) {
-        lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(vertex_size / kRowBytes)).without(held_.rows);
-        if (!lacking.empty()) {
-            lacking = lacking.whole_lines() & RowSet::first(vertex_size / kRowBytes);
-            if (held_.scene == scene_) top_up = true;
-            else vertex_constants = nullptr;
+        if (spans != nullptr) {
+            lacking_lines = spans->lines & first_lines(block_rows) & ~held_.lines;
+            if (lacking_lines != 0) {
+                if (held_.scene == scene_) top_up = true;
+                else vertex_constants = nullptr;
+            }
+        } else {
+            if (held_.by_lines) {
+                held_.rows = rows_of_lines(held_.lines) & RowSet::first(held_.block_rows);
+                held_.by_lines = false;
+            }
+            lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(block_rows)).without(held_.rows);
+            if (!lacking.empty()) {
+                lacking = lacking.whole_lines() & RowSet::first(block_rows);
+                if (held_.scene == scene_) top_up = true;
+                else vertex_constants = nullptr;
+            }
         }
     }
 
@@ -207,6 +230,18 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     if (new_vertex_constants) {
         if (checked) {
             whole_constants = write_checked(block, d, *info.vertex_rows, vertex_size);
+        } else if (spans != nullptr) {
+            const uint64_t lines = spans->lines & first_lines(block_rows);
+            assert(lines == spans->lines);   // no row past the program's buffer
+            const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_spans(block, d.vertexConstants, game_bytes, *spans, block_rows);
+            last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
+            held_.all = false;
+            held_.scene = scene_;
+            held_.by_lines = true;
+            held_.lines = lines;
+            held_.block_rows = block_rows;
         } else if (info.vertex_rows != nullptr && by_rows(vertex_size)) {
             assert(info.vertex_rows->without(RowSet::first(vertex_size / kRowBytes)).empty());
             const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
@@ -215,6 +250,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
                 kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows);
             last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
             held_ = HeldRows{rows, false, scene_};
+            held_.block_rows = block_rows;
         } else {
             write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
                             info.vertex_generation, vertex_size);
@@ -225,9 +261,15 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         block += new_vertex_constants;
     } else if (top_up) {
         const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
-        stats_.vertex_constant_bytes +=
-            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking);
-        held_.rows |= lacking;
+        uint8_t* const to = const_cast<uint8_t*>(vertex_constants);
+        if (spans != nullptr) {
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_lines(to, d.vertexConstants, game_bytes, lacking_lines, block_rows);
+            held_.lines |= lacking_lines;
+        } else {
+            stats_.vertex_constant_bytes += kRowBytes * write_rows(to, d.vertexConstants, game_bytes, lacking);
+            held_.rows |= lacking;
+        }
     }
     if (new_pixel_constants) {
         facts_stale_ = true;
