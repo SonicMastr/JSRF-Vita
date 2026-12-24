@@ -116,7 +116,6 @@ WALK_INCLUDE = f'#include "{WALK_AHEAD}"   // jet2/port/game: the walks ask ahea
 ASKS = 'the walk asks for the lines it reads ahead of time'
 ACTION = 'JSRF/Event/Action.cpp'
 ACT_MAN = 'JSRF/Event/ActMan.cpp'
-EFFECT_LIST = 'JSRF/Effect/CEffectList.cpp'
 DRAW_TABLE = (Path(__file__).resolve().parent / 'draw_table.h').as_posix()
 TABLE_INCLUDE = f'#include "{DRAW_TABLE}"   // jet2/port/game: the draw passes read a table of the flags\n'
 TABLE = 'the draw passes look through one table of the flags instead of every action'
@@ -162,49 +161,6 @@ WALK_EDITS = [
     (ACT_MAN, 'void CActMan::DeleteDrawList(CActBase * lpAct) {\n',
      'void CActMan::DeleteDrawList(CActBase * lpAct) {\n\tjet2_draw_table.changed();   // [jet2/port/game]\n', 1, TABLE),
 
-    # CEffectList's five loops. The limit DrawScale gives is read once a walk: an element's step or draw cannot change
-    # the options it comes from, so it is the same float in every turn of the loop.
-    (EFFECT_LIST,
-     'void CEffectList::Exec0Default() {\n\tTICK_EVERY(this);\n'
-     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
-     '\t\tif (element->cameraDistance < 400.0f * DrawScale()) {\n',
-     WALK_INCLUDE + 'void CEffectList::Exec0Default() {\n\tTICK_EVERY(this);\n'
-     '\tauto & walk = jet2_effect_exec0.of(this);   // [jet2/port/game] ask ahead; DrawScale once\n'
-     '\tunsigned step = 0;\n'
-     '\tconst float limit = 400.0f * DrawScale();\n'
-     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
-     '\t\twalk.meet(step++, element);\n'
-     '\t\tif (element->cameraDistance < limit) {\n', 1, ASKS),
-    (EFFECT_LIST,
-     'void CEffectList::Exec1Default() {\n'
-     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
-     '\t\tif (element->cameraDistance <= 400.0f * DrawScale() && ',
-     'void CEffectList::Exec1Default() {\n'
-     '\tauto & walk = jet2_effect_exec1.of(this);   // [jet2/port/game] ask ahead; DrawScale once\n'
-     '\tunsigned step = 0;\n'
-     '\tconst float limit = 400.0f * DrawScale();\n'
-     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
-     '\t\twalk.meet(step++, element);\n'
-     '\t\tif (element->cameraDistance <= limit && ', 1, ASKS),
-    (EFFECT_LIST,
-     '\tfor (element = this->first; element != NULL; element = element->next) {\n\t\tPushMatrix();\n',
-     '\tauto & drawWalk = jet2_effect_draw.of(this);   // [jet2/port/game] ask ahead\n'
-     '\tauto & shadowWalk = jet2_effect_shadow.of(this);\n'
-     '\tunsigned step = 0;\n'
-     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
-     '\t\tdrawWalk.meet(step++, element);\n\t\tPushMatrix();\n', 1, ASKS),
-    (EFFECT_LIST,
-     '\tfor (; element != NULL; element = element->next) {\n',
-     '\tstep = 0;\n\tfor (; element != NULL; element = element->next) {\n\t\tshadowWalk.meet(step++, element);\n', 1, ASKS),
-    (EFFECT_LIST,
-     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
-     '\t\tif ((element->flags & 2) == 0 && element->visibility == 2 && '
-     'element->cameraDistance <= 50.0f * DrawScale()) {\n',
-     '\tconst float close = 50.0f * DrawScale();\n'
-     '\tstep = 0;\n'
-     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
-     '\t\tshadowWalk.meet(step++, element);\n'
-     '\t\tif ((element->flags & 2) == 0 && element->visibility == 2 && element->cameraDistance <= close) {\n', 1, ASKS),
     # The trees: a node's child and sibling are asked for as soon as the node is known, and what it points at. The
     # recursion works through the child's subtree before it comes to the sibling, so asking at the node's start is
     # early enough for both.
