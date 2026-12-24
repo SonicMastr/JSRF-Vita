@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
@@ -186,6 +187,34 @@ TEST_CASE("inline: the boost's question reads the game's own state arrays, and i
     HostBoostPicture(&bump, &ghost, &scene, 0.0f, 128, matrix, 0.5f, 0x010101);
     REQUIRE(fake::device_calls().size() == 1);
     CHECK(fake::device_calls()[0].words[62] == 0x302);
+}
+
+TEST_CASE("inline: a boost keeps its two draws when the renderer lacks the programs of the one draw") {
+    Engine engine;
+    D3D__RenderState[62] = 0x302;   // a state that allows the one draw
+    D3D__RenderState[63] = 0x303;
+    D3D__RenderState[74] = 0x8006;
+    D3D__TextureState[0][0] = D3D__TextureState[0][1] = D3D__TextureState[0][2] = 1;
+    D3D__TextureState[1][28] = 1;
+    jet2_calls_boost_programs(0);
+    CHECK(HostBoostCheck() == -1);
+    CHECK(HostBoostCheck() == -1);
+    jet2_calls_boost_programs(1);
+    CHECK(HostBoostCheck() == 0x010101);
+    CHECK(engine.platform.lines() == std::vector<std::string>{
+                                        "calls: the shader bank lacks the boost's programs: a boost keeps its two draws"});
+}
+
+TEST_CASE("the line of a boost that keeps its two draws stays in its buffer, whatever the state holds") {
+    Engine engine;
+    for (int word = 0; word < 146; word++) D3D__RenderState[word] = 0xFFFFFFFF;
+    for (int stage = 0; stage < 4; stage++)
+        for (int word = 0; word < 32; word++) D3D__TextureState[stage][word] = 0xFFFFFFFF;
+    char buffer[400 + 1024];
+    memset(buffer, 0x5A, sizeof buffer);
+    jet2::calls::describe_two_draws(buffer, 400);
+    CHECK(strlen(buffer) == 399);   // cut
+    CHECK(std::all_of(buffer + 400, buffer + sizeof buffer, [](char c) { return c == 0x5A; }));
 }
 
 TEST_CASE("inline: a state word written between two draws reaches the device layer for the second") {

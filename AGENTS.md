@@ -67,7 +67,7 @@ Both tools work in this repository from the same instructions and follow the sam
 
 ## Building and testing
 
-The build and the suites are described under "The Jet2-based PS Vita port" below and in `README.md`. The Python tests of the tools and the build are not suites of their own `run.sh`; run them with `python3 -m unittest discover -s <folder> -p 'test_*.py'` for `jet2/port/tests/build`, `tools/jet2shaders` and `tools/razor`.
+The build and the suites are described under "The Jet2-based PS Vita port" below and in `README.md`. The Python tests of the tools and the build are not suites of their own `run.sh`; run them with `python3 -m unittest discover -s <folder> -p 'test_*.py'` for `jet2/port/tests/build`, `tools/jet2shaders`, `tools/razor` and `tools/vita`.
 
 Line endings: LF everywhere (`.gitattributes`), CRLF only for `*.ps1`, `*.bat`, `*.cmd`.
 

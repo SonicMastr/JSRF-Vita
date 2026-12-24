@@ -160,6 +160,11 @@ public:
     PrepareMode mode = PrepareMode::kParts;
     PrepareCensus census;
 
+    // Whether what Prepare remembers across draws beside its parts (pixel_key_memo.h) may answer: not while every part
+    // is made in full, which the parts are checked against.
+    bool full_pass = false;   // check mode's second, full run is under way
+    bool memos() const { return mode != PrepareMode::kFull && !full_pass; }
+
     uint32_t marked() const { return dirty_; }
     void changed(uint32_t parts) { dirty_ |= parts; }
     void everything_changed() { dirty_ = kAllParts; }

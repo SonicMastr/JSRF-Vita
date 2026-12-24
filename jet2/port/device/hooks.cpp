@@ -9,7 +9,6 @@
 
 #include "../calls/device_side.h"
 #include "../calls/engine.h"
-#include "../profile/ab_switch.h"
 #include "host.h"
 #include "options.h"
 #include "verify_thread.h"
@@ -46,9 +45,11 @@ void load_options() {
             options.verify_all ? "at every use" : options.verify_interval ? "in turn" : "never",
             options.verify_interval,
             options.verify_longest > options.verify_interval ? options.verify_longest : options.verify_interval);
-    if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier))
+    if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier)) {
         tracker.verifier = &verifier;
-    HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");
+        tracker.wake = wake_verify_thread;
+    }
+    HostLog("device: turns verified on %s", tracker.verifier ? "the worker" : "the device layer's thread");
     const char * renderer = getenv("JET2_RENDERER");   // host/renderer.cpp: anything but "gxm" is the null one
     address_check.on = options.check_address && (!renderer || strcmp(renderer, "gxm"));
     if (options.check_address)
@@ -69,6 +70,9 @@ void log_clock_cost() {
 void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
+ab::Switch sample_later("JET2_M33_SAMPLE");
+ab::Switch kept_hot("JET2_M33_TABLE");
+ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;

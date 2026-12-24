@@ -1,10 +1,12 @@
 // Checks that a source holds Jet Set Radio Future before anything is copied, by the header of its default.xbe.
 //
-// The field offsets are those of the repository's XBE parser (host_common/xbe/xbe.cpp). Header: 0x000 "XBEH", 0x104
-// base address (0x10000), 0x108 size of the headers, 0x118 certificate address, 0x11C number of sections, 0x120
-// section headers' address (0x38 bytes each: the data's offset in the file at 0x0C, its size at 0x10). Certificate:
-// 0x08 title number, 0x0C title name (40 UTF-16 characters), 0xA0 region bits (1 North America). Addresses are memory
-// addresses; the header lies at the base address, so their place in the file is address minus base.
+// The field offsets are the XBE header's, as the XBE parser the clean-up removed read them (git tag
+// before-jet2-cleanup, host_common/xbe/xbe.cpp).
+// Header: 0x000 "XBEH", 0x104 base address (0x10000), 0x108 size of the headers, 0x118 certificate address, 0x11C
+// number of sections, 0x120 section headers' address (0x38 bytes each: the data's offset in the file at 0x0C, its
+// size at 0x10). Certificate: 0x08 title number, 0x0C title name (40 UTF-16 characters), 0xA0 region bits (1 North
+// America). Addresses are memory addresses; the header lies at the base address, so their place in the file is
+// address minus base.
 using System;
 using System.Collections.Generic;
 using System.IO;

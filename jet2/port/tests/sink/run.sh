@@ -26,7 +26,8 @@ warnings=(-Wall -Wextra -Werror)
 includes=(-I"$gxm" -I"$here" -I"$repo/jet2/port/tests/bank" -I"$repo/jet2/port/tests/mem"
           -I"$repo/external/doctest/doctest" -isystem "$JET2/host" -isystem "$JET2/host/posix" -I"$repo/jet2/port/platform/include")
 
-sources=("$here"/*.cpp)
+# The recorder's speed switches are the port's (profile/ab_switch.h).
+sources=("$here"/*.cpp "$repo/jet2/port/profile/ab_switch.cpp")
 for source in "$gxm"/*.cpp; do
     case "$source" in
         *_vita.cpp | *_neon.cpp) ;;
@@ -52,12 +53,12 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     # A frame past 16 KB is an error: the render thread's stack held less than the sink it once built there.
     # -Wno-psabi: GCC notes at every std::sort of 64-bit values that their passing changed in GCC 7.1, and everything
     # here is built by one compiler.
-    printf '%s\n' "$gxm"/*.cpp | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 "${warnings[@]}" \
+    printf '%s\n' "$gxm"/*.cpp "$repo/jet2/port/profile/ab_switch.cpp" | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 "${warnings[@]}" \
         -Wframe-larger-than=16384 -Wno-psabi \
         -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     echo "Vita compile check: OK"
 
-    objects=("$out/main.vita.o")
+    objects=("$out/main.vita.o" "$out/ab_switch.vita.o")
     printf '%s\n' "$here/vita_link/main.cpp" | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 \
         "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     # display_vita and null_device_vita are the port's, not the sink's: they need the platform layer to link

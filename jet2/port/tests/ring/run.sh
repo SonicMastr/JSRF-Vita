@@ -18,7 +18,8 @@ warnings=(-Wall -Wextra -Werror)
 includes=(-I"$gxm" -I"$repo/external/doctest/doctest")
 tests=("$here/doctest_main.cpp" "$here/test_ring.cpp" "$here/test_constant_plan.cpp"
        "$here/test_constant_rows.cpp")
-sources=("$gxm/ring.cpp" "$gxm/constant_plan.cpp")
+# The speed switches of the recorder (profile/ab_switch.h).
+sources=("$gxm/ring.cpp" "$gxm/constant_plan.cpp" "$repo/jet2/port/profile/ab_switch.cpp")
 
 if [ -f "$JET2/host/gpu.h" ]; then
     # -isystem: Jet2's headers are not ours to keep warning-free. host/posix gives them <windows.h>.

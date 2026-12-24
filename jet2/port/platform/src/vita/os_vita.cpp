@@ -174,7 +174,7 @@ void wait_vblank() { sceDisplayWaitVblankStart(); }
 
 // Memory blocks of the ordinary read-write type, sized in 4 KiB pages (Tutorial Internals Guide, "Memory"; at most
 // 2048 live blocks, System Internals Guide "Resource limits").
-void* block_alloc(size_t bytes) {
+void* block_alloc_unset(size_t bytes) {
     const SceSize size = (SceSize)((bytes + 4095) & ~size_t{4095});
     const SceUID block = sceKernelAllocMemBlock("jet2 memory", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, nullptr);
     if (block < 0) return nullptr;
@@ -183,7 +183,12 @@ void* block_alloc(size_t bytes) {
         sceKernelFreeMemBlock(block);
         return nullptr;
     }
-    std::memset(base, 0, size);
+    return base;
+}
+
+void* block_alloc(size_t bytes) {
+    void* base = block_alloc_unset(bytes);
+    if (base) std::memset(base, 0, (bytes + 4095) & ~size_t{4095});
     return base;
 }
 

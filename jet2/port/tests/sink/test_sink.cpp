@@ -118,6 +118,22 @@ TEST_CASE("a new target ends the scene; coming back loads the depth that was sto
                                  "begin_scene 640x480 colour=c1 depth=d2 sync=none"});
 }
 
+TEST_CASE("the spare depth buffer only grows, in both directions") {
+    // Two targets without a depth buffer that do not contain each other: a buffer that only took the new request and
+    // the screen would be made again at every change between them, and every old one stays mapped.
+    Rig rig;
+    gpu::Texture wide, tall;
+    rig.create_target(wide, 1024, 256);
+    rig.create_target(tall, 512, 1024);
+    fake_gxm::clear_log();
+    for (int use = 0; use < 3; use++) {
+        rig.submit(rig.draw(&wide, nullptr));
+        rig.submit(rig.draw(&tall, nullptr));
+    }
+    CHECK(fake_gxm::lines("depth_surface").size() == 2);
+    CHECK(fake_gxm::lines("depth_surface d3 1024x1024").size() == 1);
+}
+
 TEST_CASE("a draw without depth joins the scene that has one, with the depth test off") {
     Rig rig;
     MainTargets main(rig);
@@ -228,6 +244,16 @@ TEST_CASE("EndFrame draws the picture centred into the display buffer and Presen
     rig.recorder.present();
     rig.play();
     CHECK(fake_gxm::log() == Lines{"queue sync2 sync0 display0+0 vsync=1"});
+}
+
+TEST_CASE("the screen's target holds a frame's scenes also when the first frame shown draws nothing on the back buffer") {
+    // The cache keeps a target's scene count from its first use (RenderTargetCache::get), and the display scene
+    // may be that first use: a later frame draws the back buffer straight into the display buffer in up to four.
+    Rig rig;
+    gpu::Texture back;
+    rig.create_target(back, 960, 544);
+    rig.end_frame(back, 960, 544);
+    CHECK(fake_gxm::target_scenes(960, 544) == GxmSink::kScenesPerTarget);
 }
 
 TEST_CASE("the display buffers take turns, vsync follows SetVSync, and a full screen picture needs no border") {

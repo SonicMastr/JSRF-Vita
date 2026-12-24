@@ -1,5 +1,7 @@
 #include "verifier.h"
 
+#include <string.h>
+
 #include <chrono>
 #include <thread>
 
@@ -50,6 +52,35 @@ void Verifier::run() {
             released_.fetch_add(1, std::memory_order_relaxed);
         else if (result == Result::Differs && !reports_.push({ job.kind, job.key, job.base, job.generation }))
             dropped_.fetch_add(1, std::memory_order_relaxed);
+    }
+    look();
+}
+
+// In batches under one mark of reading, which releasing() waits for as it waits for a piece of a job. A look noted
+// after a release the batch's read of releases_ missed is voided with the older ones: the next frame notes it again.
+void Verifier::look() {
+    constexpr unsigned BATCH = 64;
+    unsigned taken = BATCH;
+    while (taken == BATCH && !looks_.empty()) {
+        reading_.store(1, std::memory_order_seq_cst);
+        const uint32_t releases = releases_.load(std::memory_order_seq_cst);
+        Look look;
+        for (taken = 0; taken < BATCH && looks_.pop(look); taken++) {
+            if (look.release != releases) {
+                released_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            uint32_t word;
+            memcpy(&word, look.vertex, 4);
+            bool differs = word != look.vertex_was;
+            if (look.index) {
+                memcpy(&word, look.index, 4);
+                differs |= word != look.index_was;
+            }
+            if (differs && !reports_.push({ Resource::Geometry, look.key, look.base, look.generation }))
+                dropped_.fetch_add(1, std::memory_order_relaxed);
+        }
+        reading_.store(0, std::memory_order_release);
     }
 }
 
