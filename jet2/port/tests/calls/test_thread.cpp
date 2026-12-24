@@ -587,6 +587,27 @@ TEST_CASE("thread: the boost's small picture is asked for without a wait") {
     CHECK_FALSE(last_call().on_game_thread);
 }
 
+TEST_CASE("thread: the boost's one draw is recorded without a wait, its matrix copied") {
+    Engine engine(Mode::Thread);
+    Resource texture{1, 0x1000, 0};
+    float matrix[4] = {0.8f, 0, 0, 0.8f};
+    const float copy[4] = {0.8f, 0, 0, 0.8f};
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        D3D__RenderState[62] = 0x302;
+        HostBoostPicture(&texture, &texture, &texture, 0.0f, 128, matrix, 0.5f, 1);
+        matrix[0] = 9;   // the game's memory is free again
+    }));
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(last_call().words[62] == 0x302);
+    const std::string at = fake::hex_text(&texture);
+    auto scalar = [](uintptr_t value) { return " " + fake::hex_text(reinterpret_cast<const void*>(value)); };
+    CHECK(last_call().text == "HostBoostPicture " + at + " " + at + " " + at + scalar(0) + scalar(128) +
+                                  scalar(0x3f000000) + scalar(1) + fake::bytes_text(copy, sizeof copy));
+    CHECK_FALSE(last_call().on_game_thread);
+}
+
 TEST_CASE("thread: a null colour keeps the bound one, and an unchanged pair changes no count") {
     Engine engine(Mode::Thread);
     Resource a{2, 0x1000, 0}, depth{2, 0x3000, 0}, other{1, 0x4000, 0};

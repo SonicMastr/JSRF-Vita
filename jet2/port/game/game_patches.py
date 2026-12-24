@@ -58,6 +58,48 @@ GAME_EDITS = [
      '\t\t\t\t}\n'
      '\t\t\t}\n', 1, 'and is written in place'),
 
+    # The boost lays two quads over the screen, the ripple and the scene's picture blended over it: each pixel shaded
+    # twice, the second time blended. In one view of the whole screen, and where the state allows it
+    # (device/boost_picture.h), one draw makes both, asked where the first is due and drawn where the second is.
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     'extern "C" void HostShrinkScene(void * from, void * to);   // host/device.cpp\n',
+     'extern "C" void HostShrinkScene(void * from, void * to);   // host/device.cpp\n'
+     'extern "C" int HostBoostCheck(void);   // [jet2/port/game] jet2/port/calls/entry_points.cpp\n'
+     'extern "C" void HostBoostPicture(void * bump, void * ghost, void * scene, float fade, DWORD alpha,\n'
+     '                                 const float * matrix, float depth, DWORD address);\n', 1,
+     'the port draws the boost in one'),
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tif (g_lpMusashi->pixelShaders[9]->SelectPixelShader() >= 0) {\n',
+     '\t\t\tint oneBoost = -1;   // [jet2/port/game] the bump map\'s address modes, when one draw makes both quads\n'
+     '\t\t\tif (g_lpMusashi->pixelShaders[9]->SelectPixelShader() >= 0) {\n', 1, 'whether it does'),
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\t\tif (this->boostFrame != 1) {\n\t\t\t\t\tthis->quadList->DrawBufferEntry(this->quadEntry);\n'
+     '\t\t\t\t}\n',
+     '\t\t\t\tif (this->boostFrame != 1) {\n'
+     '\t\t\t\t\tif (this->m_Viewport.x1 == 0 && this->m_Viewport.y1 == 0 && this->m_Viewport.x2 == 640 &&\n'
+     '\t\t\t\t\t    this->m_Viewport.y2 == 480) {   // [jet2/port/game]\n'
+     '\t\t\t\t\t\toneBoost = HostBoostCheck();\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\tif (oneBoost >= 0) {\n'
+     '\t\t\t\t\t\tg_pMGameGLInterface->setTransform(6, (D3DMATRIX *)-1);   // as DrawBufferEntry leaves it\n'
+     '\t\t\t\t\t} else {\n'
+     '\t\t\t\t\t\tthis->quadList->DrawBufferEntry(this->quadEntry);\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t}\n', 1, 'the first quad is drawn with the second'),
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tthis->quadDrawer_MAYBE->DrawQuad(g_boostBlendVertices, 0);\n',
+     '\t\t\tif (oneBoost >= 0) {   // [jet2/port/game] both, and the stream and shader DrawQuad would have left\n'
+     '\t\t\t\tHostBoostPicture(g_someTextureArray[g_textureSlots.getTexIndex((UINT)(size_t)this->miscFile)],\n'
+     '\t\t\t\t                 g_someTextureArray[g_textureSlots.getTexIndex(this->boostTexture1)],\n'
+     '\t\t\t\t                 g_someTextureArray[g_textureSlots.getTexIndex(this->boostTexture0)],\n'
+     '\t\t\t\t                 this->boostFade, this->boostAlpha, g_boostBumpMatrix, this->quadDrawer_MAYBE->depth, '
+     'oneBoost);\n'
+     '\t\t\t\tthis->quadDrawer_MAYBE->buffer->SetStreamSource(0);\n'
+     '\t\t\t\tthis->quadDrawer_MAYBE->buffer->SelectVertexShader();\n'
+     '\t\t\t} else {\n'
+     '\t\t\t\tthis->quadDrawer_MAYBE->DrawQuad(g_boostBlendVertices, 0);\n'
+     '\t\t\t}\n', 1, 'one draw for the two'),
+
     # A boost draws the scene into a square picture of 512x512, and the screen shows its rows 64 to 448 (the quad's v
     # above, and the 640x480 picture's shape): a quarter of it was drawn for nothing. SetProjection takes the focal length
     # from the viewport's width and the middle from its centre, so in this view everything stands where it stood, the

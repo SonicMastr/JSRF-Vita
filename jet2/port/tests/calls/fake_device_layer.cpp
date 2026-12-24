@@ -420,6 +420,12 @@ void jet2dev_D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, 
 void jet2dev_HostBackdrop(int on) { note("HostBackdrop", {uint32_t(on)}); }
 void jet2dev_HostEndScene(void) { note("HostEndScene", {}); }
 void jet2dev_HostShrinkScene(void* from, void* to) { note("HostShrinkScene", {value_of(from), value_of(to)}); }
+void jet2dev_HostBoostPicture(void* bump, void* ghost, void* scene, float fade, uint32_t alpha, const float* matrix,
+                              float depth, uint32_t address) {
+    note("HostBoostPicture",
+         {value_of(bump), value_of(ghost), value_of(scene), bits_of(fade), alpha, bits_of(depth), address}, matrix,
+         4 * sizeof(float));
+}
 void jet2dev_set_pixel_shader(const void* definition) {
     note("set_pixel_shader", {value_of(definition)});
 }

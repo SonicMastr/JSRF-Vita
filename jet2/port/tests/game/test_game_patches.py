@@ -205,6 +205,33 @@ class BoostQuad(unittest.TestCase):
         self.assertLess(lock, text.index('this->quadList->DrawBufferEntry(this->quadEntry);'))
 
 
+    def test_a_boosts_two_quads_are_one_draw_where_the_renderer_can(self):
+        draw = function_text(shadow_text('JSRF/Event/PlayerCameraModes.cpp'),
+                             'void PlayerCamera::DrawListDefault(unsigned phase) {')
+        # asked where the first quad is due, in one view of the whole screen only (split screen keeps the two)
+        ask = draw.index('oneBoost = HostBoostCheck();')
+        self.assertIn('int oneBoost = -1;', draw[:ask])
+        view = draw.rfind('if (', 0, ask)
+        for side in ('x1 == 0', 'y1 == 0', 'x2 == 640', 'y2 == 480'):
+            self.assertIn('this->m_Viewport.' + side, draw[view:ask])
+        self.assertLess(draw.index('if (this->boostFrame != 1) {', view - 300), ask)
+        # in place of the first draw: the transform it loads; in place of the second: the draw, its stream and shader
+        first = draw.index('this->quadList->DrawBufferEntry(this->quadEntry);')
+        self.assertLess(draw.index('setTransform(6, (D3DMATRIX *)-1);'), first)
+        one = draw.index('HostBoostPicture(')
+        second = draw.index('this->quadDrawer_MAYBE->DrawQuad(g_boostBlendVertices, 0);')
+        self.assertLess(first, one)
+        self.assertLess(one, second)
+        self.assertLess(draw.index('g_boostBlendVertices[3].colour = this->boostAlpha'), one)
+        branch = draw[one:second]
+        for part in ('this->boostFade, this->boostAlpha, g_boostBumpMatrix, this->quadDrawer_MAYBE->depth, oneBoost',
+                     'this->quadDrawer_MAYBE->buffer->SetStreamSource(0);',
+                     'this->quadDrawer_MAYBE->buffer->SelectVertexShader();', '} else {'):
+            self.assertIn(part, branch)
+        # the textures in the order HostBoostPicture takes them: the bump map, the small picture, the scene's
+        self.assertLess(branch.index('this->miscFile'), branch.index('this->boostTexture1'))
+        self.assertLess(branch.index('this->boostTexture1'), branch.index('this->boostTexture0'))
+
     def test_a_boosts_scene_is_drawn_in_the_rows_the_screen_shows(self):
         text = shadow_text('JSRF/Event/PlayerCameraModes.cpp')
         draw = function_text(text, 'void PlayerCamera::DrawListDefault(unsigned phase) {')

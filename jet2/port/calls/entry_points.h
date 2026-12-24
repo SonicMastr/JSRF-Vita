@@ -30,6 +30,9 @@ void D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, uint32_t
 void HostBackdrop(int on);
 void HostEndScene(void);
 void HostShrinkScene(void* from, void* to);
+int HostBoostCheck(void);
+void HostBoostPicture(void* bump, void* ghost, void* scene, float fade, uint32_t alpha, const float* matrix,
+                      float depth, uint32_t address);
 
 // The split entries (spec M30 section 11; entry_points_resources.cpp).
 void D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b);

@@ -48,6 +48,7 @@ enum class RecordType : uint16_t {
     kFrameFlags,
     kTicks,
     kShrinkScene,
+    kBoostPicture,
     kReleaseSurface,
     kRecordTypes   // one past the last
 };
@@ -283,6 +284,21 @@ struct ShrinkScene {
     void* to;
 };
 
+// The boost's picture in one draw (HostBoostPicture): three textures the game keeps while a stage runs, and the
+// numbers of this frame's two quads (boost_picture.h). The matrix is copied: it is the game's.
+struct BoostPicture {
+    static constexpr RecordType kType = RecordType::kBoostPicture;
+    RecordHeader header;
+    void* bump;
+    void* ghost;
+    void* scene;
+    float fade;
+    uint32_t alpha;
+    float depth;
+    uint32_t address;
+    float matrix[4];
+};
+
 // The last reference to a texture's surface that SetRenderTarget replaced (spec M30-D14). The game thread has let go of
 // the texture already, so the replay only deletes the surface's header.
 struct ReleaseSurface {
@@ -298,7 +314,7 @@ constexpr const char* kRecordNames[] = {
     "VertexData2f", "VertexData4f", "End", "SetTransform", "SetTexture", "SetStreamSource", "SetIndices",
     "SetVertexShader", "SetVertexShaderConstant", "SetShaderConstantMode", "SetLight", "LightEnable", "SetMaterial",
     "SetViewport", "Clear", "Backdrop", "EndScene", "PixelShader", "LockVertexBuffer", "DrawIndexedVerticesUP",
-    "BindTargets", "PresentFrame", "FrameFlags", "Ticks", "ShrinkScene", "ReleaseSurface",
+    "BindTargets", "PresentFrame", "FrameFlags", "Ticks", "ShrinkScene", "BoostPicture", "ReleaseSurface",
 };
 static_assert(sizeof kRecordNames / sizeof kRecordNames[0] == kRecordTypeCount, "a name for every record type");
 
@@ -312,7 +328,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 33, "32 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 34, "33 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -323,7 +339,7 @@ static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, Dra
                                           SetIndices, SetVertexShader, SetVertexShaderConstant, SetShaderConstantMode,
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
                                           PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP,
-                                          PresentFrame, FrameFlags, Ticks, ShrinkScene, ReleaseSurface>(),
+                                          PresentFrame, FrameFlags, Ticks, ShrinkScene, BoostPicture, ReleaseSurface>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

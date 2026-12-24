@@ -182,6 +182,11 @@ void play(const RecordHeader& header) {
         jet2dev_HostShrinkScene(r.from, r.to);
         break;
     }
+    case RecordType::kBoostPicture: {
+        const BoostPicture& r = as<BoostPicture>(header);
+        jet2dev_HostBoostPicture(r.bump, r.ghost, r.scene, r.fade, r.alpha, r.matrix, r.depth, r.address);
+        break;
+    }
     case RecordType::kReleaseSurface:
         jet2dev_D3DResource_Release(as<ReleaseSurface>(header).surface);
         break;

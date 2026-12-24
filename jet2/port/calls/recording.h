@@ -18,6 +18,9 @@ namespace jet2::calls {
 // game thread is told by its stack (spec M30-D7).
 extern StackBounds game_stack;
 
+// A line in the port's log; nothing before start().
+void log_line(const char* line);
+
 // Logs `name` once as called off the game thread.
 void log_off_game_thread(const char* name);
 
