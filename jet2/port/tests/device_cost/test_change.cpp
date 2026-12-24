@@ -38,6 +38,22 @@ TEST_CASE("every write is a new generation, and a loaded mission is one for ever
     CHECK(generations.epoch() != epoch);
 }
 
+// 99th Street on the Vita, 2026-12-24: a big mesh whose address shared its slot with a buffer the game fills every
+// frame looked written every frame and was never kept, 3 ms a frame.
+TEST_CASE("a buffer written every frame settles: no resource looks written with it for good") {
+    Generations generations;
+    const uintptr_t busy = 0x82345670;
+    for (int frame = 0; frame < 1000; frame++) generations.written(0x90000000 + frame * 0x1230);   // a stage was loaded
+    unsigned looks_written = 0;
+    for (uintptr_t base = 0x81000000; base < 0x81000000 + (16u << 20); base += 16) {
+        for (int frame = 0; frame < 4; frame++) generations.written(busy);
+        const uint32_t before = generations.of(base);
+        generations.written(busy);
+        looks_written += generations.of(base) != before;
+    }
+    CHECK(looks_written == 0);
+}
+
 TEST_CASE("a change of any one bit changes the hash, at every length") {
     // Lengths cover whole 16-byte blocks, leftover words and leftover bytes.
     for (size_t length = 1; length <= 80; length++) {

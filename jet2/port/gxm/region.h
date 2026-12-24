@@ -94,11 +94,11 @@ struct RegionBounds {
     uint8_t box = 0, triangles = 0;
 };
 
-// The last answer for one texture unit of a kept geometry: the same draw comes every frame, and the walk over the cells
-// costs the game thread a microsecond or two each time. Everything the answer depends on that can differ is compared:
-// the grid by its serial (a new texture, or a replaced content, brings a new grid; the texture's size is fixed with it),
-// the geometry's box and cells by their slot and order (the memo lives in the geometry, whose boxes and cells never
-// change), the texture scale by its bits, and the wrap.
+// The last answer for one texture unit of a kept geometry: the same draw comes every frame, and the walk over the
+// cells costs the device layer's thread a microsecond or two each time. Everything the answer depends on that can
+// differ is compared: the grid by its serial (a new texture, or a replaced content, brings a new grid; the texture's
+// size is fixed with it), the geometry's box and cells by their slot and order (the memo lives in the geometry, whose
+// boxes and cells never change), the texture scale by its bits, and the wrap.
 struct RegionMemo {
     uint32_t grid = 0;                   // AlphaGrid::serial; 0: empty
     uint32_t scale_u = 0, scale_v = 0;   // the bits of textureScale[unit].xy

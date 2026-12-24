@@ -1,7 +1,8 @@
 // The render thread: it owns the context from start() until the Shutdown record, and plays the ring into the sink
 // (render_loop.h).
 //
-// Where it runs: CPU1 at priority 96, in that CPU's own queue (System Internals Guide, "Thread management": 64 to 127
+// Where it runs: the port places it (render_platform_vita.cpp) on CPU1, or on CPU2 when the Direct3D device thread has
+// CPU1 (spec M30-D11), at priority 96 in that CPU's own queue (System Internals Guide, "Thread management": 64 to 127
 // are per-CPU queues, 128 to 191 the shared one). Both are given to sceKernelCreateThread; a started thread's affinity
 // cannot be changed (M18 facts §7). The port's platform layer may place the thread itself through PlaceThread, which is
 // called before the thread starts.

@@ -1,5 +1,5 @@
 // What the patched host/device.cpp (calls_patches.py), device/hooks.cpp and host/renderer.cpp call. Defined in
-// engine.cpp.
+// engine.cpp, jet2_calls_boost_programs in entry_points.cpp.
 #pragma once
 
 #include <stddef.h>
@@ -33,5 +33,8 @@ void jet2_calls_read(const void* memory, size_t bytes);
 void jet2_calls_before_announcement(void);
 // The start of a waiting entry (spec M30-D1): the build's trampolines and the typed C++ stubs.
 void jet2_calls_enter_waiting(uint32_t index);
+// Whether the renderer has the programs of the boost's one draw (device/boost_shader.h), told when it is made. Without
+// them HostBoostCheck answers no, so that the game draws its own two quads.
+void jet2_calls_boost_programs(int held);
 
 }  // extern "C"

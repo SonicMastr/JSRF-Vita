@@ -71,7 +71,8 @@ public:
     SpareDepth(const SpareDepth&) = delete;
     SpareDepth& operator=(const SpareDepth&) = delete;
 
-    // At least width x height; a larger one replaces a smaller, which stays until the end (a scene may still use it).
+    // At least width x height, and at least the screen. One that is too small in either direction is replaced by one that
+    // is no smaller than it in both, and stays until the end (a scene may still use it).
     // Null and `err` when there is no memory.
     DepthSurface* get(uint32_t width, uint32_t height, std::string& err);
 

@@ -27,6 +27,10 @@ struct Signal {
 };
 
 std::atomic<int> g_live_mutexes{0};
+std::mutex g_hold_mutex;
+std::condition_variable g_hold_changed;
+bool g_hold;                     // block_alloc_unset waits while set
+std::atomic<int> g_held{0};
 int live_mutexes() { return g_live_mutexes; }
 
 Mutex* mutex_create() {
@@ -159,15 +163,37 @@ void set_memory_headroom(size_t bytes) {
     blocks().budget = bytes ? blocks().used + bytes : kDefaultBudget;
 }
 
-void* block_alloc(size_t bytes) {
+void hold_block_allocs(bool hold) {
+    {
+        std::lock_guard<std::mutex> lock(g_hold_mutex);
+        g_hold = hold;
+    }
+    g_hold_changed.notify_all();
+}
+
+int held_block_allocs() { return g_held; }
+
+void* block_alloc_unset(size_t bytes) {
+    {   // held before anything is locked here, as a slow system call would be
+        std::unique_lock<std::mutex> lock(g_hold_mutex);
+        ++g_held;
+        g_hold_changed.wait(lock, [] { return !g_hold; });
+        --g_held;
+    }
     Blocks& b = blocks();
     std::lock_guard<std::mutex> lock(b.mutex);
     if (bytes > b.budget || b.used > b.budget - bytes) return nullptr;
     void* base = std::aligned_alloc(4096, (bytes + 4095) & ~size_t{4095});
     if (!base) return nullptr;
-    std::memset(base, 0, bytes);
+    std::memset(base, 0xCD, bytes);   // as memory another use left: only block_alloc clears it
     b.sizes[base] = bytes;
     b.used += bytes;
+    return base;
+}
+
+void* block_alloc(size_t bytes) {
+    void* base = block_alloc_unset(bytes);
+    if (base) std::memset(base, 0, bytes);
     return base;
 }
 

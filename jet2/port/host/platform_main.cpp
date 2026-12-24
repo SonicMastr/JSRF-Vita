@@ -3,8 +3,8 @@
 // Options, one "--name value" a line in ux0:data/jsrf/jet2.cfg ('#' starts a comment), then the command line. The
 // platform layer reads them (jet2_platform.h Config):
 //   --data <folder>      the folder with default.xbe and Media (or --xbe <path to default.xbe>)
-//   --userdata <folder>  the saves (and the cache below them); host0: puts them on the PC
-//   --cache <folder>     the game's Z: cache
+//   --userdata <folder>  the saves; host0: puts them on the PC (the cache does not move with them)
+//   --cache <folder>     the game's Z: cache (default: cache in the port's base folder, on the card)
 //   --log <file>         this run's log; the platform's platform.log lies beside it
 //   --env NAME=VALUE     a variable for Jet2's JSRF_ switches; JET2_DIGEST=<first>-<last> logs a hash of each
 //                        frame of those ticks of the game's logic, and JET2_DIGEST_DETAIL=<draws> the first of them
@@ -15,7 +15,7 @@
 //   --device-thread inline|thread|check  where Jet2's Direct3D device layer runs (calls/engine.h): thread, the default,
 //                        on a thread of its own (it needs the fourth core, and runs as inline without it); inline on
 //                        the game thread. --env JET2_DEVICE_THREAD=... stands before this, and
-//                        --env JET2_CALL_RING_KB=64..1024 sizes its ring (256), and --env JET2_CALL_TYPES=1
+//                        --env JET2_CALL_RING_KB=64..1024 sizes its ring (512), and --env JET2_CALL_TYPES=1
 //                        logs the records a frame by type after each line of counts
 //   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)

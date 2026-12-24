@@ -12,6 +12,7 @@
 
 #include "arena.h"
 #include "doctest.h"
+#include "pc/os_std.h"
 
 // As Jet2's crt.cpp, lowmem.cpp, watch.cpp and threads.cpp declare them.
 extern "C" {
@@ -55,6 +56,43 @@ TEST_CASE("the game's heap gives zeroed, aligned blocks that it owns and takes b
                    blocks[j].first + blocks[j].second <= blocks[i].first));
     for (auto& block : blocks) CHECK(HeapFree(heap, 0, block.first) == TRUE);
     CHECK_FALSE(HostOwns(blocks[6].first));  // a large block's memory goes back to the system
+}
+
+TEST_CASE("a large block is taken from the system and cleared without the heap's lock: other threads go on") {
+    void* heap = nullptr;
+    void* warm = HostLowHeapAlloc(64, &heap);   // a chunk with room is there
+    REQUIRE(warm != nullptr);
+    jet2::os::hold_block_allocs(true);
+    unsigned char* large = nullptr;
+    std::thread slow([&] {
+        void* own = nullptr;
+        large = static_cast<unsigned char*>(HostLowHeapAlloc(2u << 20, &own));
+    });
+    while (jet2::os::held_block_allocs() == 0) std::this_thread::yield();
+    std::atomic<bool> done{false};
+    std::thread other([&] {
+        void* own = nullptr;
+        void* small = HostLowHeapAlloc(100, &own);
+        HeapFree(own, 0, small);
+        done = true;
+    });
+    for (int tries = 0; tries < 5000 && !done; ++tries) Sleep(1);
+    CHECK(done);
+    jet2::os::hold_block_allocs(false);
+    slow.join();
+    other.join();
+    REQUIRE(large != nullptr);
+    CHECK(all_zero(large, 2u << 20));   // cleared before its address is given out
+    HeapFree(heap, 0, large);
+    HeapFree(heap, 0, warm);
+}
+
+TEST_CASE("a large block asked for as it is, is not cleared") {
+    constexpr size_t kBytes = 2u << 20;
+    unsigned char* unset = static_cast<unsigned char*>(jet2::alloc_unset(kBytes));
+    REQUIRE(unset != nullptr);
+    CHECK_FALSE(all_zero(unset, kBytes));   // the PC double leaves memory it does not clear full of 0xCD
+    jet2::free_unset(unset);
 }
 
 TEST_CASE("many small blocks go beyond one chunk, and freed room is used again") {
