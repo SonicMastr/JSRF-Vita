@@ -1,6 +1,6 @@
-// The NEON intrinsics jet2/port/engine/GameLoops.cpp, engine.h and calls/bone_transpose.h use, lane by lane in portable
-// C++, so that the loops can be compared with scalar code on a PC. (NEON's flush of denormals to zero is not reproduced:
-// positions are never that small.)
+// The NEON intrinsics that jet2/port's engine/GameLoops.cpp, engine/engine.h, calls/bone_transpose.h and game/people.h
+// use, lane by lane in portable C++, so that the loops can be compared with scalar code on a PC. (NEON's flush of
+// denormals to zero is not reproduced: positions are never that small.)
 #pragma once
 
 #include <math.h>
@@ -13,6 +13,9 @@ struct float32x4x2_t { float32x4_t val[2]; };
 struct float32x4x4_t { float32x4_t val[4]; };
 struct uint8x16_t { uint8_t lane[16]; };
 struct uint32x4_t { uint32_t lane[4]; };
+struct uint16x4_t { uint16_t lane[4]; };
+struct uint16x8_t { uint16_t lane[8]; };
+struct uint8x8_t { uint8_t lane[8]; };
 
 inline float32x2_t vld1_f32(const float * p) { return { { p[0], p[1] } }; }
 inline void vst1q_f32(float * p, float32x4_t v) { memcpy(p, v.lane, 16); }
@@ -68,6 +71,65 @@ inline float32x4_t vbslq_f32(uint32x4_t mask, float32x4_t a, float32x4_t b) {
     }
     return r;
 }
+
+// people.h's
+inline float32x4x2_t vld2q_lane_f32(const float * p, float32x4x2_t v, int i) {
+    v.val[0].lane[i] = p[0];
+    v.val[1].lane[i] = p[1];
+    return v;
+}
+inline float32x4_t vabsq_f32(float32x4_t v) {
+    for (float & lane : v.lane) lane = fabsf(lane);
+    return v;
+}
+inline uint32x4_t vcltq_f32(float32x4_t a, float32x4_t b) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = a.lane[i] < b.lane[i] ? 0xFFFFFFFFu : 0;
+    return r;
+}
+inline uint32x4_t vdupq_n_u32(uint32_t x) { return { { x, x, x, x } }; }
+inline uint32x4_t vld1q_u32(const uint32_t * p) { return { { p[0], p[1], p[2], p[3] } }; }
+inline void vst1q_u32(uint32_t * p, uint32x4_t v) { memcpy(p, v.lane, 16); }
+inline uint32x4_t vtstq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] = (a.lane[i] & b.lane[i]) != 0 ? 0xFFFFFFFFu : 0;
+    return a;
+}
+inline uint32x4_t vorrq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] |= b.lane[i];
+    return a;
+}
+inline uint32x4_t vbicq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] &= ~b.lane[i];
+    return a;
+}
+inline uint32x4_t vbslq_u32(uint32x4_t mask, uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] = (a.lane[i] & mask.lane[i]) | (b.lane[i] & ~mask.lane[i]);
+    return a;
+}
+inline uint16x4_t vmovn_u32(uint32x4_t v) {
+    return { { uint16_t(v.lane[0]), uint16_t(v.lane[1]), uint16_t(v.lane[2]), uint16_t(v.lane[3]) } };
+}
+inline uint16x8_t vcombine_u16(uint16x4_t a, uint16x4_t b) {
+    uint16x8_t r;
+    memcpy(r.lane, a.lane, 8);
+    memcpy(r.lane + 4, b.lane, 8);
+    return r;
+}
+inline uint8x8_t vmovn_u16(uint16x8_t v) {
+    uint8x8_t r;
+    for (int i = 0; i < 8; i++) r.lane[i] = uint8_t(v.lane[i]);
+    return r;
+}
+inline uint8x8_t vdup_n_u8(uint8_t x) { return { { x, x, x, x, x, x, x, x } }; }
+inline uint8x8_t vand_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; i++) a.lane[i] &= b.lane[i];
+    return a;
+}
+inline uint8x8_t vorr_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; i++) a.lane[i] |= b.lane[i];
+    return a;
+}
+inline void vst1_u8(uint8_t * p, uint8x8_t v) { memcpy(p, v.lane, 8); }
 
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
