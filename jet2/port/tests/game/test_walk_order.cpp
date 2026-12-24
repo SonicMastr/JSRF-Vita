@@ -153,6 +153,7 @@ WALK_WORLD(patched)
 struct NoTable { explicit NoTable(void *) {} };
 typedef NoTable Table_original;
 typedef Jet2DrawTableScope Table_patched;
+static unsigned long g_passes, g_passesTabled;   // of the cameras' passes, those that read a table
 
 namespace original {
 #include "original.inc"
@@ -193,11 +194,14 @@ namespace patched {
                 Table_##space table(list[0]);                                                            \
                 /* drawn in list order, then sorted; no action has the fourth pass's flag */             \
                 const int passes[5][2] = {{7, 4}, {0x11, 4}, {2, 0}, {0x20, 0}, {0x14, 1}};              \
+                const unsigned tabled = jet2_draw_table.used;                                            \
                 for (const int (&pass)[2] : passes) {                                                    \
                     list[0]->drawManyDefault((space::eACTFLAG)pass[0], 0, 1,                             \
                                              camera ? (space::eACTFLAG)2 : none, 1 + camera,             \
                                              (space::eACTFLAG)pass[1], (space::eACTFLAG)2);              \
                 }                                                                                        \
+                g_passesTabled += jet2_draw_table.used - tabled;                                         \
+                g_passes += 5;                                                                          \
             }                                                                                            \
             /* and outside of the passes, where no table is */                                           \
             list[0]->drawManyDefault((space::eACTFLAG)1, 0, 1, none, 3, none, none);                     \
@@ -243,7 +247,7 @@ int main() {
         const bool change = seed % 4 != 0;
         const std::vector<int> expected = actions_original(seed, change, 8);
         const unsigned long before = g_asks;
-        const unsigned usedBefore = jet2_draw_table.used;
+        g_passes = g_passesTabled = 0;
         const std::vector<int> got = actions_patched(seed, change, 8);
         walked += expected.size();
         if (expected != got) {
@@ -254,8 +258,8 @@ int main() {
             printf("the patched action walks asked for nothing (seed %u)\n", seed);
             failures++;
         }
-        if (jet2_draw_table.used == usedBefore) {
-            printf("the patched draw passes never took the table (seed %u)\n", seed);
+        if (g_passesTabled != g_passes) {   // also after an action joined or left the list during a pass
+            printf("%lu of %lu patched draw passes took a table (seed %u)\n", g_passesTabled, g_passes, seed);
             failures++;
         }
     }

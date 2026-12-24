@@ -7,9 +7,11 @@
 //
 // Why a pass still meets the same actions in the same order:
 // - The list changes only in CActMan::InsertDrawList and DeleteDrawList. Both say so (`changed`), and a walk that is
-//   under way goes on along the list itself from the action it is at, as the game's loop would.
+//   under way goes on along the list itself from the action it is at, as the game's loop would. The next pass of the
+//   camera fills the table again (without that, walks along the list were a quarter of drawManyDefault's samples in
+//   the market).
 // - The game's own test of the flags stays in the loop, on the action itself. So a flag taken away between the passes
-//   counts at once. One added there counts from the next camera on: only the constructors, the update and
+//   counts at once. One added there counts from the next filling on: only the constructors, the update and
 //   CProgress::Show add any, and none of them runs from a draw function.
 #pragma once
 
@@ -28,6 +30,7 @@ struct Jet2DrawTable {
     unsigned count;
     const void * head;     // the first action of the list in the table; null: no table
     unsigned generation;   // steps with every change: a walk knows by it that its table is gone
+    bool passes;           // inside the passes of a camera: a pass that finds no table fills it
     unsigned used;         // walks that took the table (the test asks)
 
     // The list, or what is in the table, is no longer what it was.
@@ -41,7 +44,10 @@ struct Jet2DrawTable {
         changed();
         count = 0;
         for (Action * action = first; action != nullptr; action = action->m_lpDrawNext) {
-            if (count == kMost) return;
+            if (count == kMost) {
+                passes = false;   // this camera's passes walk the list
+                return;
+            }
             jet2_draw_walk.meet(count, action);
             entries[count++] = {action, static_cast<uint32_t>(action->m_ActFlag),
                                 static_cast<uint32_t>(action->m_dwDrawChildMask)};
@@ -55,12 +61,19 @@ inline Jet2DrawTable jet2_draw_table;
 // Around the passes of one camera (CActMan::drawMany).
 struct Jet2DrawTableScope {
     template <class Action>
-    explicit Jet2DrawTableScope(Action * first) {
+    explicit Jet2DrawTableScope(Action * first) : around_(jet2_draw_table.passes) {
+        jet2_draw_table.passes = true;
         jet2_draw_table.fill(first);
     }
-    ~Jet2DrawTableScope() { jet2_draw_table.changed(); }
+    ~Jet2DrawTableScope() {
+        jet2_draw_table.changed();
+        jet2_draw_table.passes = around_;
+    }
     Jet2DrawTableScope(const Jet2DrawTableScope &) = delete;
     Jet2DrawTableScope & operator=(const Jet2DrawTableScope &) = delete;
+
+private:
+    bool around_;
 };
 
 // One pass: the actions it may take, from the table if there is one, else every action of the list. `any`, `cameras`
@@ -71,6 +84,7 @@ public:
     Jet2DrawWalk(uint32_t any, uint32_t cameras, uint32_t all) : any_(any), cameras_(cameras), all_(all) {}
 
     Action * first(Action * head) {
+        if (jet2_draw_table.passes && jet2_draw_table.head != head) jet2_draw_table.fill(head);
         tabled_ = head != nullptr && jet2_draw_table.head == head;
         if (!tabled_) return head;
         jet2_draw_table.used++;
