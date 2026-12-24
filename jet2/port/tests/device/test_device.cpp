@@ -2004,6 +2004,18 @@ TEST_CASE("device: a mesh of another topology than the draw's, or without the po
     CAPTURE(line);
     CHECK(line.find("a frame 0 draws with runs (1 kept without") != std::string::npos);
     CHECK(line.find("other 1 (162)") != std::string::npos);
+
+    // wireframe, and a program whose position is not of a known form
+    gpu::Geometry* list = s.create();
+    s.draw.state.wireframe = 1;
+    s.submit(list);
+    s.draw.state.wireframe = 0;
+    s.draw.vertexShader = s.vertex;
+    s.submit(list);
+    const std::string refused = s.runs_line();
+    CAPTURE(refused);
+    CHECK(refused.find("without runs: program 1 (162 vertices), lines 1 (162), one run 0 (0), other 0 (0)") !=
+          std::string::npos);
 }
 
 TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may show") {

@@ -117,6 +117,8 @@ public:
 
 private:
     static constexpr int kCounts = 14;   // RunTally's
+    // Of the counting modes: why a draw of kept geometry is not tested.
+    void count_untested(const gpu::Geometry& geometry, CellOrder order, const PositionForm* form);
 
     RunsMode mode_ = RunsMode::kOff;
     uint32_t run_triangles_ = kDefaultRunTriangles;

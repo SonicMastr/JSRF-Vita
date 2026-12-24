@@ -97,13 +97,6 @@ inline bool may_have_zero_input(const DecisionDraw& draw, const AlphaFormula& fo
     return every_fragment_fails(formula, alpha_inputs(draw), reference);
 }
 
-// The triangles a draw makes of its kept geometry's indices (region.h): the sink draws them all, in this topology.
-CellOrder cell_order(const gpu::State& state) {
-    if (state.wireframe) return CellOrder::kNone;   // the edges of a triangle of no area are drawn too
-    if (state.topology == gpu::TOPOLOGY_TRIANGLES) return CellOrder::kList;
-    return state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP ? CellOrder::kStrip : CellOrder::kNone;
-}
-
 // Replaces the smallest alpha of each texture whose grid and coordinate box are both known by that of the texels the draw
 // can read (region.h): in `by_box` as the box of its coordinates bounds them, in `by_triangles` as its triangles do too,
 // which is never less. False when there was no such texture.

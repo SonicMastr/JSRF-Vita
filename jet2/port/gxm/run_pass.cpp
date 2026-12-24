@@ -62,27 +62,21 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     const gpu::Geometry* const geometry = draw.geometry;
     if (mode_ == RunsMode::kOff || geometry == nullptr) return;
     if (mode_ != RunsMode::kCount && !draw_runs.on()) return;
-    const jet2gxm::GeometryPlan& plan = geometry->kept->plan;
-    const auto untested = [this, &plan](Untested why) {
-        if (!runs_counted(mode_)) return;
-        ++untested_[static_cast<int>(why)];
-        untested_vertices_[static_cast<int>(why)] += plan.vertex_count;
-    };
-    const uint32_t indices = plan.index_count;
-    const uint32_t triangles = draw.state.topology == gpu::TOPOLOGY_TRIANGLES ? indices / 3
-                               : draw.state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP && indices > 2 ? indices - 2
-                                                                                                    : 0;
-    if (triangles == 0 || draw.state.wireframe) return untested(Untested::kLines);
+    // A draw that will not be tested is refused at once, from what every draw reads of its objects: the geometry's
+    // box says whether it has runs and of which triangles (none: a mesh of one run, too).
+    const CellOrder order = cell_order(draw.state);
     const gpu::Shader* const vertex = draw.vertexShader;
-    if (vertex == nullptr || !vertex->position || vertex->position->rows.size() > kMaxRunRows)
-        return untested(Untested::kProgram);
-    if (triangles <= run_triangles_) return untested(Untested::kOneRun);
-    if (!geometry->runs) return untested(Untested::kOther);
+    const PositionForm* const form = vertex != nullptr ? vertex->position.get() : nullptr;
+    const RunBox& box = geometry->run_box;
+    if (order == CellOrder::kNone || box.order != order || form == nullptr || form->rows.size() > kMaxRunRows) {
+        if (runs_counted(mode_)) count_untested(*geometry, order, form);
+        return;
+    }
 
     const auto* const constants = static_cast<const uint8_t*>(draw.vertexConstants);
     const uint32_t bytes = constants != nullptr ? draw.vertexConstantBytes : 0;
     uint32_t rows = 0;
-    for (const uint16_t offset : vertex->position->rows) {
+    for (const uint16_t offset : form->rows) {
         float* const row = request_.rows[rows++];
         if (offset + kRunRowBytes <= bytes) {
             std::memcpy(row, constants + offset, kRunRowBytes);
@@ -91,13 +85,26 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
             if (offset < bytes) std::memcpy(row, constants + offset, bytes - offset);
         }
     }
-    // every other run at the most makes a range of its own
-    const uint32_t runs = (triangles + run_triangles_ - 1) / run_triangles_;
     request_.head = RunRequest{};
     request_.head.rows = static_cast<uint8_t>(rows);
-    request_.head.room =
-        static_cast<uint8_t>(mode_ == RunsMode::kCount ? 0 : std::clamp((runs + 1) / 2, 1u, kMaxDrawRanges));
+    // every other run at the most makes a range of its own
+    request_.head.room = static_cast<uint8_t>(
+        mode_ == RunsMode::kCount ? 0 : std::clamp((box.count + 1u) / 2, 1u, kMaxDrawRanges));
     info.runs = &request_.head;
+}
+
+void RunPass::count_untested(const gpu::Geometry& geometry, CellOrder order, const PositionForm* form) {
+    const jet2gxm::GeometryPlan& plan = geometry.kept->plan;
+    const uint32_t indices = plan.index_count;
+    const uint32_t triangles = order == CellOrder::kList    ? indices / 3
+                               : order == CellOrder::kStrip && indices > 2 ? indices - 2
+                                                                           : 0;
+    const Untested why = triangles == 0 ? Untested::kLines
+                         : form == nullptr || form->rows.size() > kMaxRunRows ? Untested::kProgram
+                         : triangles <= run_triangles_ ? Untested::kOneRun
+                                                       : Untested::kOther;
+    ++untested_[static_cast<int>(why)];
+    untested_vertices_[static_cast<int>(why)] += plan.vertex_count;
 }
 
 void RunPass::held(size_t bytes, bool added) {

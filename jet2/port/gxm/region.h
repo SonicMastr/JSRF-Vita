@@ -64,6 +64,12 @@ struct CellSet {
 // (lines, points, and wireframe, which draws the edges of triangles of no area too). A geometry is kept before its draws
 // say which, so it has cells for a list and for a strip.
 enum class CellOrder : uint8_t { kNone, kList, kStrip };
+// The triangles a draw makes of its kept geometry's indices: the sink draws them all, in this topology.
+inline CellOrder cell_order(const gpu::State& state) {
+    if (state.wireframe) return CellOrder::kNone;   // the edges of a triangle of no area are drawn too
+    if (state.topology == gpu::TOPOLOGY_TRIANGLES) return CellOrder::kList;
+    return state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP ? CellOrder::kStrip : CellOrder::kNone;
+}
 
 // The smallest side, in texels, of a texture that the triangles' cells hold for: their margin is 2.5 texels of such a
 // texture, which is at least 2.5 texels of any larger one. One class, since a second would double the cells a geometry
