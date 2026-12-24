@@ -120,3 +120,14 @@ TEST_CASE("an entry's address outlives the map's growth, and forgetting lets it 
     CHECK(recent.of(map, 1, 1) == 0);
     CHECK(map.count(1) == 1);
 }
+
+TEST_CASE("one entry can be forgotten by its hash") {
+    std::unordered_map<int, int> map;
+    Recent<decltype(map), 4> recent;
+    recent.of(map, 1, 1) = 10;
+    int * two = &(recent.of(map, 2, 2) = 20);
+    recent.forget(5);   // the slot of hash 1
+    map.erase(1);
+    CHECK(recent.of(map, 1, 1) == 0);
+    CHECK(&recent.of(map, 2, 2) == two);
+}

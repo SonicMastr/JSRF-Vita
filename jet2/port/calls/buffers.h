@@ -7,6 +7,8 @@
 
 #include <unordered_map>
 
+#include "../device/recent.h"
+
 namespace jet2::calls {
 
 // What the game thread knows of a vertex buffer (spec M30-D13).
@@ -23,8 +25,8 @@ class VertexBuffers {
 public:
     // By the buffer's memory (its header's Data), so that two headers over the same memory share their facts.
     // Never null; the pointer stays valid until forget() of the same memory.
-    BufferFacts* facts(uint32_t data) { return &by_data_[data]; }
-    void forget(uint32_t data) { by_data_.erase(data); }   // the buffer's last reference went
+    BufferFacts* facts(uint32_t data) { return &recent_.of(by_data_, data, slot_of(data)); }
+    void forget(uint32_t data);                            // the buffer's last reference went
     void bound_above_stream_0(BufferFacts& facts);         // shared from now on, and no longer dynamic
     void clear();
 
@@ -41,7 +43,13 @@ public:
     bool draw_is_copied(BufferFacts& facts);
 
 private:
+    // Every draw binds a buffer and asks for its facts: the recent ones are found without the map's division.
+    static constexpr unsigned kRecent = 512;
+    static uint32_t slot_of(uint32_t data) { return (data * 0x9E3779B1u) >> 23; }   // 2^32 / phi: the top 9 bits mix all
+    static_assert(kRecent == 1u << (32 - 23));
+
     std::unordered_map<uint32_t, BufferFacts> by_data_;   // node-based: a pointer to facts survives other changes
+    device::Recent<std::unordered_map<uint32_t, BufferFacts>, kRecent> recent_;
     uint32_t frame_ = 0;
 };
 

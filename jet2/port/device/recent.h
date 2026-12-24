@@ -20,6 +20,7 @@ public:
         return entry->second;
     }
 
+    void forget(size_t hash) { entries_[hash & (Slots - 1)] = nullptr; }   // the one entry of a key with this hash
     void forget() {
         for (typename Map::value_type *& entry : entries_) entry = nullptr;
     }

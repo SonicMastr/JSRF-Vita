@@ -7,7 +7,13 @@ void VertexBuffers::bound_above_stream_0(BufferFacts& facts) {
     facts.dynamic = false;
 }
 
+void VertexBuffers::forget(uint32_t data) {
+    recent_.forget(slot_of(data));
+    by_data_.erase(data);
+}
+
 void VertexBuffers::clear() {
+    recent_.forget();
     by_data_.clear();
     frame_ = 0;
 }

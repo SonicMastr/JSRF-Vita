@@ -124,6 +124,21 @@ TEST_CASE("buffers: forgetting a buffer gives its address fresh facts and leaves
     CHECK_FALSE(again->shared);
 }
 
+TEST_CASE("buffers: many buffers asked for in turn keep their own facts, forgotten ones included") {
+    VertexBuffers buffers;
+    constexpr uint32_t kBuffers = 3000;   // several for every recent entry
+    const auto data_of = [](uint32_t i) { return 0x04000000u + i * 0x1230u; };
+    for (uint32_t i = 0; i < kBuffers; i++) buffers.facts(data_of(i))->locked_frame = i + 1;
+    for (uint32_t i = 0; i < kBuffers; i += 3) buffers.forget(data_of(i));
+    for (int pass = 0; pass < 2; pass++) {
+        uint32_t wrong = 0;
+        for (uint32_t i = 0; i < kBuffers; i++) {
+            if (buffers.facts(data_of(i))->locked_frame != (i % 3 == 0 ? 0 : i + 1)) wrong++;
+        }
+        CHECK(wrong == 0);
+    }
+}
+
 TEST_CASE("buffers: clear forgets everything and starts the frames again") {
     VertexBuffers buffers;
     dynamic_buffer(buffers, 0x1000);
