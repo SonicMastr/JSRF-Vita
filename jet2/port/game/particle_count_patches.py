@@ -70,8 +70,10 @@ GAME_EDITS = [
      '\tPopMatrix();\n\tg_pMGameGLInterface->SetDepthWriteEnable(TRUE);\n', 1, WHY),
 
     # the three lists
-    (PLAYER, 'void PickupList::DrawListDefault(unsigned phase) {\n',
-     f'#include "{LISTED}"   // jet2/port/game: M52 count\nvoid PickupList::DrawListDefault(unsigned phase) {{\n',
+    # (after the comment above the function, not at its first line: place_patches.py puts its own include there)
+    (PLAYER, 'Case 5 tests the fade of model 0 but draws model 12, as in the original.\n',
+     f'Case 5 tests the fade of model 0 but draws model 12, as in the original.\n'
+     f'#include "{LISTED}"   // jet2/port/game: M52 count\n',
      1, WHY),
 ]
 for path, list_name in ((BOUNCING, 'JET2_M52_BOUNCING'), (FALLING, 'JET2_M52_FALLING')):
