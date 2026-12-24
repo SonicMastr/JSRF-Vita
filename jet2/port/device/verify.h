@@ -39,6 +39,13 @@ public:
         verify.frame = frame_ - (interval_ > 1 ? phase_++ % interval_ : 0);
         verify.wait = 0;
     }
+    // The frame from which due() would take this resource's turn (compared as a signed distance from frame()); far in
+    // the future without turns. For a copy of an entry that must know when to go back to it (kept_table.h).
+    uint32_t next_turn(const Verify & verify) const {
+        if (!interval_) return frame_ + 0x40000000u;
+        if (interval_ == 1) return frame_;
+        return verify.frame + (verify.wait ? verify.wait : interval_);
+    }
     // Is it this use's turn? If so the caller hashes, and the turn is taken.
     bool due(Verify & verify) {
         if (!interval_) return false;

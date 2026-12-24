@@ -327,6 +327,8 @@ void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d
 
 void D3DDevice_SetTransform(uint32_t state, const void* matrix) {
     if (!on_game_thread("D3DDevice_SetTransform")) return jet2dev_D3DDevice_SetTransform(state, matrix);
+    // the matrix it has already, which the game says with every range of a mesh: the copy and the device layer keep it
+    if (recorded_state.transform(state, matrix, kept_transform(state)) && leaves_repeats_out()) return;
     keep_transform(state, matrix);
     if (!recorded(SetTransform{{}, state}, matrix, kMatrixBytes)) jet2dev_D3DDevice_SetTransform(state, matrix);
     // the game's culling reads what a projection widens before the replay would get there (spec M30-D5)
@@ -340,13 +342,19 @@ void D3DDevice_GetTransform(uint32_t state, void* matrix) {
 }
 
 void D3DDevice_SetTexture(uint32_t stage, void* texture) {
-    if (on_game_thread("D3DDevice_SetTexture") && recorded(SetTexture{{}, stage, texture})) return;
+    if (on_game_thread("D3DDevice_SetTexture")) {
+        if (recorded_state.texture(stage, texture) && leaves_repeats_out()) return;
+        if (recorded(SetTexture{{}, stage, texture})) return;
+    }
     jet2dev_D3DDevice_SetTexture(stage, texture);
 }
 
 void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
     if (!on_game_thread("D3DDevice_SetStreamSource"))
         return jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
+    // a repeat leaves the game thread's copy as it is, and needs no look at the buffer's facts
+    const uint32_t data = stream != 0 && buffer && mode() == Mode::Thread ? resource_data(buffer) : 0;
+    if (recorded_state.stream(stream, buffer, data, stride) && leaves_repeats_out()) return;
     keep_stream_source(stream, buffer, stride);
     if (recorded(SetStreamSource{{}, stream, buffer, stride})) return;
     jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
@@ -357,6 +365,7 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
     // the game reads D3D__IndexData in its next statement (spec M30-D5); the device layer sets its own copy
     D3D__IndexData = indices ? index_data_of(indices) : nullptr;
     game_copies().base_vertex = base;
+    if (recorded_state.indices(indices, indices ? resource_data(indices) : 0, base) && leaves_repeats_out()) return;
     if (recorded(SetIndices{{}, indices, base})) return;
     jet2dev_D3DDevice_SetIndices(indices, base);
 }

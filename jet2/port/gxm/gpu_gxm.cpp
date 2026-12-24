@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "../profile/ab_switch.h"
 #include "create_times.h"
 #include "decode.h"
 #include "draw_census.h"
@@ -98,6 +99,11 @@ struct KeptMeshes {
                std::to_string(bytes - cdram_bytes) + " in main memory";
     }
 };
+
+// M33a: a draw does not note the frame its textures, targets and geometry are read in. Only the memory of released
+// objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
+// (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
+jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
 
 }  // namespace
 
@@ -1019,14 +1025,14 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     }
     if (i.rows_mode == RowsMode::kCheck) info.check_rows = frame_checked(i.checked_frames, i.recorder->frame());
 
-    note_use(draw.colour);
-    note_use(draw.depth);
-    for (gpu::Texture* texture : info.textures) {
-        if (texture == nullptr) continue;
-        info.samples_target |= texture->desc.target;
-        note_use(texture);
+    for (const gpu::Texture* texture : info.textures)
+        if (texture != nullptr) info.samples_target |= texture->desc.target;
+    if (!release_notes_use.on()) {
+        note_use(draw.colour);
+        note_use(draw.depth);
+        for (gpu::Texture* texture : info.textures) note_use(texture);
+        note_use(draw.geometry);
     }
-    note_use(draw.geometry);
     i.recorder->submit(draw, info);
 }
 

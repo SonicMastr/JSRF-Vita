@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import aliases
 import config
+import layout
 import report
 
 SDK_LIBRARIES = ['SDL3', 'SceGxm_stub', 'SceDisplay_stub', 'SceCtrl_stub', 'SceTouch_stub', 'SceAudio_stub',
@@ -212,6 +213,7 @@ def attempt(build, paths, game_objects, host_objects):
                # one linked (the host's objects come first): duplicates.txt. The device layer's entries do not rely on
                # it: their names are defined once, by jet2/port/calls, and calls_step.check finds a missed rename
                '-Wl,--allow-multiple-definition', *[f'-Wl,--wrap={n}' for n in WRAPPED],
+               *layout.link_flags(paths.link),
                '-o', elf, f'@{response}', script,
                '-Wl,--start-group', *[f'-l{n}' for n in SDK_LIBRARIES], '-lstdc++', '-Wl,--end-group',
                '-Wl,--whole-archive', '-lpthread', '-Wl,--no-whole-archive']

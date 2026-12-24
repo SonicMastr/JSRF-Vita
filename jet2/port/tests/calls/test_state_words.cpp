@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <initializer_list>
 #include <random>
 #include <vector>
 
@@ -26,14 +27,32 @@ struct Arrays {
     uint32_t texture[kTextureStateWords] = {};
 };
 
-// The runs of the marked lines; without marks given, every line is marked.
-std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks = StateMarks{}) {
+bool marks_are_clear(const StateMarks& marks) {
+    bool clear = true;
+    for (uint32_t mark : marks.render) clear &= mark == 0;
+    for (uint32_t mark : marks.texture) clear &= mark == 0;
+    return clear;
+}
+
+// The marks of these words of the one index space.
+StateMarks marked(std::initializer_list<uint32_t> words) {
+    StateMarks marks = StateMarks::none();
+    for (uint32_t word : words) {
+        uint32_t* array = word < kRenderStateWords ? marks.render : marks.texture;
+        const uint32_t at = word < kRenderStateWords ? word : word - kRenderStateWords;
+        array[at / kMarkBits] |= 1u << (at % kMarkBits);
+    }
+    return marks;
+}
+
+// The runs from the marked words; without marks given, every word is marked.
+std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks = StateMarks{},
+                       bool by_lines = false) {
     std::vector<Run> runs;
     shadow.flush(game.render, game.texture, marks, [&](uint32_t first, const uint32_t* values, uint32_t count) {
         runs.push_back({first, std::vector<uint32_t>(values, values + count)});
-    });
-    CHECK(marks.render == 0);
-    CHECK(marks.texture == 0);
+    }, by_lines);
+    CHECK(marks_are_clear(marks));
     return runs;
 }
 
@@ -138,35 +157,52 @@ TEST_CASE("state words: after assume a flush of the same arrays emits nothing") 
     CHECK(flush(shadow, game).empty());
 }
 
-// flush() looks at the marked lines only: 2.2 KB compared before every draw were 1 ms of a crowded frame.
-TEST_CASE("state words: a line without a mark is not looked at, one with a mark is") {
+// flush() looks at the marked words only: 2.2 KB compared before every draw were 1 ms of a crowded frame.
+TEST_CASE("state words: a word without a mark is not looked at, one with a mark is") {
     StateShadow shadow;
     Arrays game;
     for (uint32_t i = 0; i < kStateWords; i++) word_at(game, i) = i + 100;
     shadow.assume(game.render, game.texture);
-    game.render[17] = 1;    // line 2
-    game.render[145] = 2;   // line 18
-    game.texture[9] = 3;    // line 1
-    CHECK(flush(shadow, game, StateMarks{0, 0}).empty());
-    CHECK(flush(shadow, game, StateMarks{1u << 1 | 1u << 3, 1u << 0}).empty());
-    std::vector<Run> runs = flush(shadow, game, StateMarks{1u << 2, 0});
+    game.render[17] = 1;
+    game.render[145] = 2;
+    game.texture[9] = 3;
+    CHECK(flush(shadow, game, StateMarks::none()).empty());
+    CHECK(flush(shadow, game, marked({16, 18, 144, 146 + 8, 146 + 10})).empty());
+    std::vector<Run> runs = flush(shadow, game, marked({17}));
     REQUIRE(runs.size() == 1);
     CHECK(runs[0].first == 17);
-    runs = flush(shadow, game, StateMarks{1u << 18, 1u << 1});
+    runs = flush(shadow, game, marked({145, 146 + 9}));
     REQUIRE(runs.size() == 2);
     CHECK(runs[0].first == 145);
     CHECK(runs[1].first == 146 + 9);
     CHECK(flush(shadow, game).empty());
 }
 
-TEST_CASE("state words: a run over two marked lines is one run") {
+TEST_CASE("state words: by lines, the eight words around a mark are looked at, and no others") {
     StateShadow shadow;
     Arrays game;
-    for (uint32_t i = 6; i < 18; i++) game.render[i] = i;
-    const std::vector<Run> runs = flush(shadow, game, StateMarks{7, 0});
+    shadow.assume(game.render, game.texture);
+    game.render[17] = 1;    // line 2
+    game.render[145] = 2;   // line 18
+    game.texture[9] = 3;    // line 1
+    CHECK(flush(shadow, game, marked({8, 24, 146 + 16}), true).empty());
+    std::vector<Run> runs = flush(shadow, game, marked({16}), true);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 17);
+    runs = flush(shadow, game, marked({144, 146 + 15}), true);
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first == 145);
+    CHECK(runs[1].first == 146 + 9);
+}
+
+TEST_CASE("state words: a run over several marked words, and past them, is one run") {
+    StateShadow shadow;
+    Arrays game;
+    for (uint32_t i = 6; i < 70; i++) game.render[i] = i;
+    const std::vector<Run> runs = flush(shadow, game, marked({6, 7, 31, 32, 64}));
     REQUIRE(runs.size() == 1);
     CHECK(runs[0].first == 6);
-    CHECK(runs[0].values.size() == 12);
+    CHECK(runs[0].values.size() == 64);
 }
 
 TEST_CASE("state words: every run applied to a copy of the old arrays gives the new ones") {

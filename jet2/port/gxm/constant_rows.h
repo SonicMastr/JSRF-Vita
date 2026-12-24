@@ -82,9 +82,34 @@ inline void copy_row(uint8_t* to, const uint8_t* from) {
 #endif
 }
 
+// `lines` whole lines (64 bytes, four rows) from `from` to `to`, which is 16-byte aligned: the four loads before the
+// four stores, and the source asked for some lines ahead when the run is long, so that a miss of the cache does not
+// stop the stores (the slot is uncached; a line of the Cortex-A9's own is 32 bytes, so two asks a line here).
+inline void copy_lines(uint8_t* to, const uint8_t* from, uint32_t lines) {
+#if defined(__ARM_NEON)
+    constexpr uint32_t kAhead = 256;   // bytes
+    for (; lines != 0; --lines, to += 64, from += 64) {
+        if (lines > 4) {
+            __builtin_prefetch(from + kAhead);
+            __builtin_prefetch(from + kAhead + 32);
+        }
+        const uint8x16_t a = vld1q_u8(from), b = vld1q_u8(from + 16), c = vld1q_u8(from + 32), d = vld1q_u8(from + 48);
+        uint8_t* const at = static_cast<uint8_t*>(__builtin_assume_aligned(to, 16));
+        vst1q_u8(at, a);
+        vst1q_u8(at + 16, b);
+        vst1q_u8(at + 32, c);
+        vst1q_u8(at + 48, d);
+    }
+#else
+    std::memcpy(to, from, static_cast<size_t>(lines) * 64);
+#endif
+}
+
 // The rows of `rows` from `from`, of which there are `from_bytes` bytes (zero past them), to the same rows of `to`
-// (16-byte aligned), in ascending order. The number of rows written. `to`'s other rows are not touched.
-inline uint32_t write_rows(uint8_t* to, const void* from, uint32_t from_bytes, const RowSet& rows) {
+// (16-byte aligned), in ascending order. The number of rows written. `to`'s other rows are not touched. With `by_lines`
+// the whole lines of a run are copied a line at a time (copy_lines); the bytes are the same.
+inline uint32_t write_rows(uint8_t* to, const void* from, uint32_t from_bytes, const RowSet& rows,
+                           bool by_lines = false) {
     const auto* source = static_cast<const uint8_t*>(from);
     const uint32_t whole_rows = from_bytes / kRowBytes;   // the rows `from` has all of
     uint32_t written = 0;
@@ -100,6 +125,14 @@ inline uint32_t write_rows(uint8_t* to, const void* from, uint32_t from_bytes, c
             const uint32_t stop = w * 32 + end;
             written += end - first;
             const uint32_t copied = stop < whole_rows ? stop : whole_rows;
+            if (by_lines) {
+                for (; row < copied && (row & 3) != 0; row++) copy_row(to + row * kRowBytes, source + row * kRowBytes);
+                if (row < copied) {
+                    const uint32_t lines = (copied - row) / 4;
+                    copy_lines(to + row * kRowBytes, source + row * kRowBytes, lines);
+                    row += lines * 4;
+                }
+            }
             for (; row < copied; row++) copy_row(to + row * kRowBytes, source + row * kRowBytes);
             for (; row < stop; row++) {   // past the game's bytes: rare
                 uint8_t bytes[kRowBytes] = {};

@@ -37,6 +37,7 @@ for name in ring encode decode texture_data texture_formats textures textures_co
     constant_plan scans scan_queue gpu_gxm vertex_layout vertex_layout_neon; do
     sources+=("$gxm/$name.cpp")
 done
+sources+=("$repo/jet2/port/profile/ab_switch.cpp")
 tests=("$here/doctest_main.cpp" "$here/test_device.cpp" "$here/test_scans.cpp")
 
 echo "== optimised"
