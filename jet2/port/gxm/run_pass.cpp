@@ -27,7 +27,7 @@ constexpr uint32_t kConstantBytes = 4096;   // past every program's block: a hea
 }  // namespace
 
 RunsMode runs_mode_named(const char* value) {
-    if (value == nullptr) return RunsMode::kOff;
+    if (value == nullptr) return RunsMode::kDraw;   // auto
     if (std::strcmp(value, "count") == 0) return RunsMode::kCount;
     if (std::strcmp(value, "1") == 0 || std::strcmp(value, "auto") == 0) return RunsMode::kDraw;
     return std::strcmp(value, "check") == 0 ? RunsMode::kCheck : RunsMode::kOff;
@@ -37,7 +37,7 @@ RunPass::RunPass() : constants_(kConstantBytes) {}
 
 void RunPass::configure(const char* mode, const char* size, const char* gap) {
     mode_ = runs_mode_named(mode);
-    auto_ = mode != nullptr && std::strcmp(mode, "auto") == 0;
+    auto_ = mode == nullptr || std::strcmp(mode, "auto") == 0;
     testing_ = mode_ != RunsMode::kOff && !auto_;
     const long asked = size != nullptr ? std::strtol(size, nullptr, 10) : 0;
     run_triangles_ = asked > 0 ? std::clamp(static_cast<uint32_t>(asked), kMinRunTriangles, kMaxRunTriangles) & ~1u

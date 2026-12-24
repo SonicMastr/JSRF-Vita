@@ -2025,7 +2025,27 @@ struct RunScene : Scene {
 
 }  // namespace
 
-TEST_CASE("device: without JET2_GXM_RUNS no runs are made") {
+TEST_CASE("device: without JET2_GXM_RUNS the runs are tested while the GPU's vertex job is heavy") {
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    REQUIRE(geometry->run_set != nullptr);
+    REQUIRE(h.render.vertex_job_us != nullptr);
+    for (const uint32_t us : {5900u, 19200u}) {
+        h.render.vertex_job_us->store(us);
+        h.frame();
+        s.submit(geometry);
+        h.drain();
+    }
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK_FALSE(draws[0].cut);
+    CHECK(draws[1].cut);
+}
+
+TEST_CASE("device: with JET2_GXM_RUNS=0 no runs are made") {
+    const Environment mode("JET2_GXM_RUNS", "0");
     Harness h;
     RunScene s(h);
     gpu::Geometry* geometry = s.create();

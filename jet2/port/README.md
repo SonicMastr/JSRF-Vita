@@ -175,7 +175,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
-| `JET2_M34_RUNS` | device | with `JET2_GXM_RUNS=1`, only the runs of a kept mesh that may show are drawn |
+| `JET2_M34_RUNS` | device | while the runs are tested (`JET2_GXM_RUNS`), only the runs of a kept mesh that may show are drawn |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 
@@ -198,10 +198,10 @@ Set it with `--env JET2_GXM_RUNS=<value>`.
 
 | Value | What happens |
 |---|---|
-| unset (default) | no runs are made; every draw is whole |
+| `0` | no runs are made; every draw is whole |
 | `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
 | `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
-| `auto` | as `1` while the GPU's vertex job is what costs: the runs are tested while the mean of the last 30 frames' vertex jobs is above 15 ms, and not again below 11 ms; while off, a draw costs one look at a flag. The picture is the same either way |
+| unset (default) or `auto` | as `1` while the GPU's vertex job is what costs: the runs are tested while the mean of the last 30 frames' vertex jobs is above 15 ms, and not again below 11 ms; while off, a draw costs one look at a flag. The picture is the same either way |
 | `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
 
 `JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 32, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw

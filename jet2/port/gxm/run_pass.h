@@ -29,8 +29,8 @@ enum class RunsMode : uint8_t {
     kDraw,    // the ranges that may show something are drawn
     kCheck,   // as kDraw, and a shot frame (JET2_SHOT_FRAMES) is drawn a second time whole, for comparing
 };
-// JET2_GXM_RUNS: "count", "1", "auto" (kDraw, while the GPU's vertex job is heavy) and "check"; unset, "0" or anything
-// else is off.
+// JET2_GXM_RUNS: "count", "1", "auto" (kDraw, while the GPU's vertex job is heavy; unset is the same) and "check"; "0"
+// or anything else is off.
 RunsMode runs_mode_named(const char* value);
 
 // A count of ranges that stands for the whole mesh.
