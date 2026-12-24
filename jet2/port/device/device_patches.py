@@ -970,6 +970,46 @@ PARTS = [
 # They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
 AFTER_GXM += PARTS
 
+# The pixel shader of a state seen before, by the words it is made from (pixel_key_memo.h): the pixel key is changed
+# some 600 times a frame between few states. These change text PARTS brings in, so they come after it.
+PIXEL_MEMO = [
+    ('device.cpp',
+     '\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
+     '\t\tjet2_pixel = PixelShader(pixelKey);\n'
+     '\t\tif (!jet2_pixel) {\n'
+     '\t\t\tjet2::device::prepared_parts.pixel_key_failed();\n'
+     '\t\t\treturn false;\n'
+     '\t\t}\n',
+     '\t\t// [jet2/port] a state seen before has its shader found by the words it is made from (pixel_key_memo.h); '
+     'not in a full\n\t\t// pass, which the parts are checked against, nor while drawing is dumped, which reads the key\n'
+     '\t\tstatic jet2::device::PixelKeyMemo jet2_memo;\n'
+     '\t\tconst bool jet2_ask = jet2::device::pixel_memo.on() && jet2::device::prepared_parts.memos() && !Dumping();\n'
+     '\t\tconst uint32_t * jet2_render = reinterpret_cast<const uint32_t *>(D3D__RenderState);\n'
+     '\t\tconst uint32_t * jet2_stages = reinterpret_cast<const uint32_t *>(&D3D__TextureState[0][0]);\n'
+     '\t\tconst void * jet2_known = jet2_ask ? jet2_memo.find(jet2_render, jet2_stages, jet2_keyInputs) : nullptr;\n'
+     '\t\tif (jet2_known) {\n'
+     '\t\t\tjet2_pixel = static_cast<gpu::Shader *>(const_cast<void *>(jet2_known));\n'
+     '\t\t} else {\n'
+     '\t\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
+     '\t\t\tjet2_pixel = PixelShader(pixelKey);\n'
+     '\t\t\tif (!jet2_pixel) {\n'
+     '\t\t\t\tjet2::device::prepared_parts.pixel_key_failed();\n'
+     '\t\t\t\treturn false;\n'
+     '\t\t\t}\n'
+     '\t\t\tif (jet2_ask) jet2_memo.put(jet2_render, jet2_stages, jet2_keyInputs, jet2_pixel);\n'
+     '\t\t}\n', 1, 'a state seen before costs one compare'),
+    ('device.cpp', '\tparts.everything_changed();\n\tconst bool full = Prepare(attributes, place, r);\n',
+     '\tparts.everything_changed();\n\tparts.full_pass = true;\n\tconst bool full = Prepare(attributes, place, r);\n'
+     '\tparts.full_pass = false;\n', 1, 'the full run asks no memo'),
+    before('device.cpp', 'static bool Prepare(uint16_t attributes, Place place, DrawRecord & r) {\n',
+           '// [jet2/port] pixel_key_memo.h holds a stage\'s words 11 to 21: MakePixelKey reads these of them\n'
+           + ''.join(f'static_assert({name} >= TSS_ALPHAKILL && {name} <= TSS_TEXTURETRANSFORMFLAGS);\n' for name in (
+               'TSS_COLORARG0', 'TSS_COLORARG1', 'TSS_COLORARG2', 'TSS_ALPHAOP', 'TSS_ALPHAARG0', 'TSS_ALPHAARG1',
+               'TSS_ALPHAARG2'))
+           + 'static_assert(TSS_TEXTURETRANSFORMFLAGS - TSS_ALPHAKILL == 10);\n\n', 'the words the memo holds'),
+]
+AFTER_GXM += PIXEL_MEMO
+
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)

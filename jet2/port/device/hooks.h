@@ -35,6 +35,7 @@
 #include "kept_table.h"
 #include "late_ticks.h"
 #include "phases.h"
+#include "pixel_key_memo.h"
 #include "placement.h"
 #include "prepare_parts.h"
 #include "position_program.h"
@@ -58,6 +59,7 @@ namespace jet2::device {
 extern Tracker tracker;
 extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
 extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
+extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times
