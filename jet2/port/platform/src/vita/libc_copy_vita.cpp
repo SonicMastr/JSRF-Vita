@@ -1,6 +1,6 @@
-// The C library's copy and fill functions, defined by the program: a size of at most 64 bytes is copied here
+// The C library's copy, fill and compare functions, defined by the program: a size of at most 64 bytes is copied here
 // (small_copy.h says why), a larger one goes to the kernel library's function, as VitaSDK's own memcpy, memmove
-// and memset send every size.
+// and memset send every size. memcmp is small_compare.h's for every size.
 //
 // The link takes the first definition of a name, and the port's objects come before the libraries (build/link.py),
 // so these replace newlib's for the whole program, the game's code included.
@@ -18,6 +18,7 @@
 
 #include <jet2_platform.h>
 
+#include "small_compare.h"
 #include "small_copy.h"
 
 namespace {
@@ -54,6 +55,7 @@ extern "C" {
 void* memcpy(void* to, const void* from, size_t bytes) { return copy(to, from, bytes); }
 void* memmove(void* to, const void* from, size_t bytes) { return move(to, from, bytes); }
 void* memset(void* to, int value, size_t bytes) { return fill(to, value, bytes); }
+int memcmp(const void* a, const void* b, size_t bytes) { return jet2::small_compare(a, b, bytes); }
 
 void __aeabi_memcpy(void* to, const void* from, size_t bytes) { copy(to, from, bytes); }
 void __aeabi_memcpy4(void* to, const void* from, size_t bytes) { copy(to, from, bytes); }
@@ -79,6 +81,7 @@ namespace jet2 {
 void log_copy_self_check() {
     log_line(small_copy_self_check() ? "platform: copy self-check passed"
                                      : "platform: CRITICAL: a small copy or fill disagrees with a byte loop");
+    if (!small_compare_self_check()) log_line("platform: CRITICAL: memcmp disagrees with a byte loop");
 }
 
 }  // namespace jet2
