@@ -78,6 +78,16 @@ inline void FoldBed(const float * speakers, float * left, float * right, float r
 	}
 }
 
+// Keeps `lowest` the smallest of the ring `wanted` after its entry that was `gone` became `added`: the limiter's look
+// ahead without a pass over all 64 for every sample. The pass is a NEON read of memory the sample has just written from
+// a VFP register, which the Cortex-A9 waits hundreds of cycles for (a Razor capture: most of the output's time).
+inline void FollowLowest(float & lowest, float gone, float added, const float (&wanted)[64]) {
+	if (added <= lowest)
+		lowest = added;
+	else if (gone == lowest)
+		lowest = Lowest64(wanted);
+}
+
 // A frame of host/sound.cpp's limiter for two channels, while nothing is to be turned down: every gain the last 64
 // samples want is 1 and none of the new ones wants less. The frame is then the delay line, and the gain's climb back to
 // 1, the same bits as the loop's. Returns false, having changed nothing, when something is to be turned down.

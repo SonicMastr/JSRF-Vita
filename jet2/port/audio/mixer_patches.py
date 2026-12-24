@@ -56,8 +56,19 @@ def host_edits():
          '\t// [jet2/port/audio] a frame with nothing to turn down is made at once\n'
          '\tconst bool jet2_quiet = jet2audio::m33::bus.on() && channels == 2 && !s_statsOn\n'
          '\t\t&& jet2audio::QuietLimiter(out, mix, delayed, wanted, limiterAt, limiterGain, MASTER, CEILING);\n'
+         "\t// else the loop, which follows the lowest wanted gain instead of looking for it at every sample\n"
+         '\tconst bool jet2_follow = jet2audio::m33::bus.on();\n'
+         '\tfloat jet2_lowest = jet2_follow && !jet2_quiet ? jet2audio::Lowest64(wanted) : 1.0f;\n'
          '\tfor (int i = jet2_quiet ? FRAME : 0; i < FRAME; i++) {\n\t\tfloat peak = 0.0f;\n', 1,
          'the limiter with nothing to do'),
+        (FILE, '\t\twanted[limiterAt] = peak > CEILING ? CEILING / peak : 1.0f;\n',
+         '\t\tconst float jet2_gone = wanted[limiterAt];   // [jet2/port/audio]\n'
+         '\t\twanted[limiterAt] = peak > CEILING ? CEILING / peak : 1.0f;\n'
+         '\t\tif (jet2_follow) jet2audio::FollowLowest(jet2_lowest, jet2_gone, wanted[limiterAt], wanted);\n', 1,
+         'the lowest wanted gain kept up to date'),
+        (FILE, '\t\tlowest = jet2audio::Lowest64(wanted);\n',
+         '\t\tlowest = jet2_follow ? jet2_lowest : jet2audio::Lowest64(wanted);   // [jet2/port/audio]\n', 1,
+         'and used'),
         # host/spatial.cpp: a speaker's ramp, and the game's six channels into two
         ('spatial.cpp', '#include "hrtf.h"\n',
          '#include "hrtf.h"\n'
