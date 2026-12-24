@@ -134,12 +134,12 @@ bool Tracker::geometry_due(Verify & verify, const Range & vertices, const Range 
     return verifying_;
 }
 
-bool Tracker::look_later(GeometrySample & samples, const Verify & verify, const Range & vertices,
-                         const Range & indices, uintptr_t vertex_base, uint32_t generation) {
+bool Tracker::look_later(const GeometrySample::Words & words, uint8_t & next, const Verify & verify,
+                         const Range & vertices, const Range & indices, uintptr_t vertex_base, uint32_t generation) {
     if (!verifier) return false;
     Look look;
-    if (!samples.next_words(vertices.data, vertices.bytes, indices.data, indices.bytes, look.vertex, look.index,
-                            look.vertex_was, look.index_was))
+    if (!GeometrySample::next_of(words, next, vertices.data, vertices.bytes, indices.data, indices.bytes, look.vertex,
+                                 look.index, look.vertex_was, look.index_was))
         return false;
     look.key = &verify;
     look.base = vertex_base;

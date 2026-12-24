@@ -109,7 +109,12 @@ public:
     // change of a single word may take (geometry_sample.h). False when the caller has to look itself: no worker, no
     // room, or a buffer under four bytes. generation: of vertex_base, as read for this use.
     bool look_later(GeometrySample & samples, const Verify & verify, const Range & vertices, const Range & indices,
-                    uintptr_t vertex_base, uint32_t generation);
+                    uintptr_t vertex_base, uint32_t generation) {
+        return look_later(samples.words(), samples.next_place(), verify, vertices, indices, vertex_base, generation);
+    }
+    // The same for words kept apart from the place read next (kept_table.h).
+    bool look_later(const GeometrySample::Words & words, uint8_t & next, const Verify & verify, const Range & vertices,
+                    const Range & indices, uintptr_t vertex_base, uint32_t generation);
     // For a draw not kept yet: true when a resource of it was written since it was last drawn, so hashing it now would
     // be of no use. The generations seen are updated.
     bool geometry_written_since(uint32_t index_now, uint32_t vertex_now, uint32_t & index_seen,

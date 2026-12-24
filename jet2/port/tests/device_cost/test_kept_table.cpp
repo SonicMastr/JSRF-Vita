@@ -150,3 +150,43 @@ TEST_CASE("a turn told ahead is the one the schedule takes") {
     jet2::device::Schedule always(1);
     CHECK(int32_t(always.frame() - always.next_turn(other)) >= 0);
 }
+
+TEST_CASE("the words and the place of a slot's sample are those filled in, and make the sample again") {
+    static Table table;
+    Full full;
+    std::vector<uint8_t> vertices(1200);
+    for (unsigned i = 0; i < vertices.size(); i++) vertices[i] = uint8_t(i * 7);
+    jet2::device::GeometrySample samples;
+    samples.take(vertices.data(), vertices.size(), nullptr, 0);
+    CHECK(samples.same_at_next_place(vertices.data(), vertices.size(), nullptr, 0));   // the second place is next
+    table.fill(key_of(1), hot_of(1, 10), &full, samples);
+    const unsigned slot = table.find(key_of(1));
+    REQUIRE(slot != Table::kNone);
+    CHECK(table.hot(slot).next_place == 1);
+    jet2::device::GeometrySample again(table.words(slot), table.hot(slot).next_place);
+    // the place filled in as next is the second: a change there is seen at once, one elsewhere not yet
+    vertices[jet2::device::GeometrySample::place(vertices.size(), 1)] ^= 1;
+    CHECK_FALSE(again.same_at_next_place(vertices.data(), vertices.size(), nullptr, 0));
+    CHECK(jet2::device::GeometrySample::same_next(table.words(slot), table.hot(slot).next_place, vertices.data(),
+                                                  vertices.size(), nullptr, 0) == false);
+    CHECK(table.hot(slot).next_place == 2);
+}
+
+TEST_CASE("the draw that came after one is remembered as its next") {
+    static Table table;
+    Full full;
+    jet2::device::GeometrySample samples;
+    table.fill(key_of(1), hot_of(1, 1), &full, samples);
+    table.fill(key_of(2), hot_of(2, 1), &full, samples);
+    const unsigned one = table.find(key_of(1)), two = table.find(key_of(2));
+    REQUIRE((one != Table::kNone && two != Table::kNone));
+    CHECK(table.then(one, 0x1000, 0x2000).slot == Table::kNoSlot);
+    CHECK(table.then(two, 0x3000, 0).slot == Table::kNoSlot);
+    // the next frame: at one, two is told, with its buffers
+    const Table::Then & after_one = table.then(one, 0x1000, 0x2000);
+    CHECK(after_one.slot == two);
+    CHECK(after_one.vertices == 0x3000);
+    CHECK(after_one.indices == 0);
+    table.ask(after_one);   // a hint: nothing to see
+    CHECK(table.then(two, 0x3000, 0).slot == one);
+}
