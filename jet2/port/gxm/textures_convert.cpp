@@ -52,43 +52,79 @@ void swizzle_texels(const uint8_t* src, uint32_t pitch, uint32_t width, uint32_t
 // DXT3 and DXT5 decode their colour half with four colours whatever the endpoints' order. The SGX picks the
 // three-colour palette when c0 <= c1 (our M16-D8 device finding, libs/rhi/src/gxm/m17/texture_layout.cpp), so swap the
 // endpoints and flip selector bit zero (0<->1, 2<->3). Equal endpoints make every colour the same: selector zero.
-void four_colour_block(const uint8_t* src, uint8_t* dst) {
-    const uint16_t c0 = uint16_t(src[0] | src[1] << 8);
-    const uint16_t c1 = uint16_t(src[2] | src[3] << 8);
-    uint8_t out[8];
-    std::memcpy(out, src, 8);
+// The two words of the half: the endpoints (c0 below c1's 16 bits), then the 16 two-bit selectors.
+inline void four_colour_block(const uint8_t* src, uint8_t* dst) {
+    uint32_t endpoints, selectors;
+    std::memcpy(&endpoints, src, 4);
+    std::memcpy(&selectors, src + 4, 4);
+    const uint32_t c0 = endpoints & 0xFFFF, c1 = endpoints >> 16;
     if (c0 == c1) {
-        std::memset(out + 4, 0, 4);
+        selectors = 0;
     } else if (c0 < c1) {
-        std::swap(out[0], out[2]);
-        std::swap(out[1], out[3]);
-        for (int i = 4; i < 8; ++i) out[i] ^= 0x55;
+        endpoints = c0 << 16 | c1;
+        selectors ^= 0x55555555;
     }
-    std::memcpy(dst, out, 8);
+    std::memcpy(dst, &endpoints, 4);
+    std::memcpy(dst + 4, &selectors, 4);
 }
 
-void copy_block(TexelFormat texel, const uint8_t* src, uint8_t* dst) {
-    if (texel == TexelFormat::Ubc1) {
-        std::memcpy(dst, src, 8);
-    } else {
+// How one block of each kind is copied. All sizes are constants: each copy is a few loads and stores, not a call.
+struct ColourBlock {
+    static constexpr uint32_t kBytes = 8;
+    static void copy(const uint8_t* src, uint8_t* dst) { std::memcpy(dst, src, 8); }
+};
+struct AlphaColourBlock {
+    static constexpr uint32_t kBytes = 16;
+    static void copy(const uint8_t* src, uint8_t* dst) {
         std::memcpy(dst, src, 8);   // alpha
         four_colour_block(src + 8, dst + 8);
     }
-}
+};
 
 // Blocks of a compressed level: the block grid is swizzled, each block's bytes kept. A rectangle of blocks
-// [first_x, first_x + count_x) x [first_y, ...) is written; src starts at the rectangle's first block.
+// [first_x, first_x + count_x) x [first_y, ...) is written; src starts at the rectangle's first block. The indices are
+// stepped, never computed a block: at a cut to a new scene this loop runs for half a million blocks.
+template <class Block>
+void copy_blocks(const LevelPlan& level, uint32_t first_x, uint32_t first_y, uint32_t count_x, uint32_t count_y,
+                 const uint8_t* src, uint32_t pitch, uint8_t* dst) {
+    constexpr uint32_t size = Block::kBytes;
+    const uint32_t grid_width = level.storage_width / 4, grid_height = level.storage_height / 4;
+    const MortonMasks mask = masks_of(grid_width, grid_height);
+    const uint32_t first_column = morton_index(first_x, 0, grid_width, grid_height);
+    uint32_t row = morton_index(0, first_y, grid_width, grid_height);
+    // Two rows at once where the rectangle is made of whole 2x2 squares of blocks: a square's four blocks follow each
+    // other in Morton order, (0,0) (0,1) (1,0) (1,1), so the writes go out in runs of 32 or 64 bytes. The memory
+    // written is not cached (memory_vita.cpp), and a scattered write of 8 bytes costs it a transfer of its own.
+    const bool squares = grid_width >= 2 && grid_height >= 2 && (first_x | first_y | count_x | count_y) % 2 == 0;
+    if (squares) {
+        for (uint32_t y = 0; y < count_y; y += 2, row = next_in(next_in(row, mask.y), mask.y)) {
+            const uint8_t* upper = src + size_t(y) * pitch;
+            const uint8_t* lower = upper + pitch;
+            uint32_t column = first_column;
+            for (uint32_t x = 0; x < count_x; x += 2, column = next_in(next_in(column, mask.x), mask.x)) {
+                uint8_t* square = dst + size_t(row | column) * size;
+                Block::copy(upper, square);
+                Block::copy(lower, square + size);
+                Block::copy(upper + size, square + size * 2);
+                Block::copy(lower + size, square + size * 3);
+                upper += size * 2;
+                lower += size * 2;
+            }
+        }
+        return;
+    }
+    for (uint32_t y = 0; y < count_y; ++y, row = next_in(row, mask.y)) {
+        const uint8_t* from = src + size_t(y) * pitch;
+        uint32_t column = first_column;
+        for (uint32_t x = 0; x < count_x; ++x, column = next_in(column, mask.x), from += size)
+            Block::copy(from, dst + size_t(row | column) * size);
+    }
+}
+
 void copy_blocks(const TexturePlan& plan, const LevelPlan& level, uint32_t first_x, uint32_t first_y, uint32_t count_x,
                  uint32_t count_y, const uint8_t* src, uint32_t pitch, uint8_t* dst) {
-    const uint32_t size = block_bytes(plan.texel);
-    const uint32_t grid_width = level.storage_width / 4, grid_height = level.storage_height / 4;
-    for (uint32_t y = 0; y < count_y; ++y) {
-        const uint32_t row = morton_index(0, first_y + y, grid_width, grid_height);
-        for (uint32_t x = 0; x < count_x; ++x) {
-            const uint32_t at = row | morton_index(first_x + x, 0, grid_width, grid_height);
-            copy_block(plan.texel, src + size_t(y) * pitch + size_t(x) * size, dst + size_t(at) * size);
-        }
-    }
+    const auto copy = plan.texel == TexelFormat::Ubc1 ? &copy_blocks<ColourBlock> : &copy_blocks<AlphaColourBlock>;
+    copy(level, first_x, first_y, count_x, count_y, src, pitch, dst);
 }
 
 // The next mip of a tight or pitched BGRA8 image, written tight.

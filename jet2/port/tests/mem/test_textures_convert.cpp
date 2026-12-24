@@ -154,6 +154,58 @@ TEST_CASE("BC2 and BC3 colour halves are made four-colour for the UBC formats") 
     }
 }
 
+TEST_CASE("every size's blocks are stored at the Morton index of the block, with a padded source pitch") {
+    // Against the definition, block by block: the conversion copies two rows of blocks at once where it can.
+    const uint32_t sizes[][2] = {{4, 4}, {4, 64}, {64, 4}, {8, 32}, {32, 8}, {16, 16}, {64, 32}, {32, 128}, {128, 128}};
+    for (const gpu::Format format : {gpu::FORMAT_BC1, gpu::FORMAT_BC2, gpu::FORMAT_BC3}) {
+        const uint32_t block = format == gpu::FORMAT_BC1 ? 8 : 16;
+        for (const auto& size : sizes) {
+            const uint32_t columns = size[0] / 4, rows = size[1] / 4, pitch = columns * block + 24;
+            const TexturePlan plan = plan_of(size[0], size[1], 1, format);
+            std::vector<uint8_t> src(size_t(pitch) * rows, 0x5A);
+            for (uint32_t y = 0; y < rows; ++y)
+                for (uint32_t x = 0; x < columns; ++x) {
+                    uint8_t* at = &src[size_t(y) * pitch + x * block];
+                    for (uint32_t i = 0; i < block; ++i) at[i] = uint8_t(x * 7 + y * 13 + i);
+                    // the colour half's first endpoint is the larger, so that BC2 and BC3 keep its bytes too
+                    at[block - 8] = uint8_t(x), at[block - 7] = 0xF0, at[block - 6] = uint8_t(y), at[block - 5] = 0x10;
+                }
+            const std::vector<uint8_t> out = converted(plan, 0, src.data(), pitch);
+            for (uint32_t y = 0; y < rows; ++y)
+                for (uint32_t x = 0; x < columns; ++x)
+                    REQUIRE_MESSAGE(std::memcmp(&out[size_t(morton_index(x, y, columns, rows)) * block],
+                                                &src[size_t(y) * pitch + x * block], block) == 0,
+                                    "format ", int(format), " size ", size[0], "x", size[1], " block ", x, ",", y);
+        }
+    }
+}
+
+TEST_CASE("a region of blocks lands where the whole level puts it, at any block") {
+    for (const gpu::Format format : {gpu::FORMAT_BC1, gpu::FORMAT_BC3}) {
+        const uint32_t block = format == gpu::FORMAT_BC1 ? 8 : 16, pitch = 8 * block;
+        const TexturePlan plan = plan_of(32, 16, 1, format);
+        std::vector<uint8_t> src(size_t(pitch) * 4);
+        for (size_t i = 0; i < src.size(); ++i) src[i] = uint8_t(i * 31 + i / 256);
+        const std::vector<uint8_t> whole = converted(plan, 0, src.data(), pitch);
+        for (uint32_t y = 0; y < 4; ++y)
+            for (uint32_t x = 0; x < 8; ++x)
+                for (uint32_t rows = 1; y + rows <= 4; ++rows)
+                    for (uint32_t columns = 1; x + columns <= 8; ++columns) {
+                        std::vector<uint8_t> level(plan.level[0].bytes, 0xEE);
+                        std::string err;
+                        REQUIRE(convert_region(plan, 0, {x * 4, y * 4, columns * 4, rows * 4},
+                                               &src[size_t(y) * pitch + x * block], pitch, level.data(), err));
+                        for (uint32_t by = 0; by < 4; ++by)
+                            for (uint32_t bx = 0; bx < 8; ++bx) {
+                                const size_t at = size_t(morton_index(bx, by, 8, 4)) * block;
+                                const bool inside = bx >= x && bx < x + columns && by >= y && by < y + rows;
+                                if (inside) REQUIRE(std::memcmp(&level[at], &whole[at], block) == 0);
+                                if (!inside) REQUIRE(level[at] == 0xEE);
+                            }
+                    }
+    }
+}
+
 TEST_CASE("mips are box filtered with rounding and swizzled") {
     const TexturePlan plan = plan_of(4, 4, 1, gpu::FORMAT_BGRA8, gpu::KIND_2D, true);
     REQUIRE(plan.levels == 3);
