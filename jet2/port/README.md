@@ -174,6 +174,7 @@ a speed switch (on unless `=0`):
 | `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
 | `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
 | `JET2_M41_GEOMETRY` | a draw of a kept mesh takes its counts and addresses from the line of the mesh's handle that it reads anyway, not from a second line behind it (`gxm/geometry.h` `GeometryWords`) |
+| `JET2_M41_RING` | the ring's consumer steps past a record by the size it read when it took it, not by the record's header read again after the draw (`gxm/ring.cpp`) |
 
 `JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
 once a second (`gxm/draw_changes.h`):
