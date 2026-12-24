@@ -1,5 +1,7 @@
 // Every record type through Recorder -> Ring -> Player -> a Sink, compared field by field with what went in.
 #include <algorithm>
+#include <array>
+#include <memory>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -77,6 +79,7 @@ struct SampleDraw {
 
 // The render thread is to see a draw at once; other records wait for their group (spec M30-D17).
 TEST_CASE("records: a draw is published as soon as it is recorded, with what was recorded before it") {
+    const SwitchOff one_by_one("JET2_M33_GXM_PUBLISH");
     Path path;
     path.recorder.clear_depth(&g_textures[0], true, false, 1.0f, 0);
     CHECK_FALSE(path.player.step());
@@ -86,6 +89,129 @@ TEST_CASE("records: a draw is published as soon as it is recorded, with what was
     CHECK(path.player.step());
     CHECK_FALSE(path.player.step());
     CHECK(path.sink.ops() == std::vector<std::string>{"clear_depth", "draw"});
+}
+
+// Published in groups, the render thread still sees at once the draw of a new target, which is what ends the scene before
+// it, and everything before that draw; a later draw of the scene waits for its group.
+TEST_CASE("records: draws are published in groups, a new target's at once") {
+    Path path;
+    SampleDraw sample;
+    path.recorder.submit(sample.draw);   // the first of a scene
+    CHECK(path.player.step());
+    path.recorder.submit(sample.draw);
+    CHECK_FALSE(path.player.step());
+    sample.draw.colour = &g_textures[7];
+    path.recorder.submit(sample.draw);   // a new target: with the one before
+    CHECK(path.player.step());
+    CHECK(path.player.step());
+    path.recorder.submit(sample.draw);
+    path.recorder.copy(&g_textures[6], &g_textures[7]);
+    CHECK_FALSE(path.player.step());
+    sample.draw.depth = &g_textures[3];
+    path.recorder.submit(sample.draw);   // a new depth target
+    for (int i = 0; i < 3; i++) CHECK(path.player.step());
+    CHECK_FALSE(path.player.step());
+    for (int i = 0; i < 7; i++) path.recorder.submit(sample.draw);
+    CHECK_FALSE(path.player.step());
+    path.recorder.submit(sample.draw);   // the eighth of the group
+    for (int i = 0; i < 8; i++) CHECK(path.player.step());
+    path.recorder.submit(sample.draw);
+    path.recorder.end_frame(&g_textures[7], 960, 544);
+    CHECK(path.player.step());
+}
+
+// What a draw has the same as the draw before is left out of its record; the player keeps it.
+TEST_CASE("records: a record leaves out what the draw before left, and the sink gets every draw whole") {
+    for (const bool as_before : {true, false}) {
+        CAPTURE(as_before);
+        std::unique_ptr<SwitchOff> whole;
+        if (!as_before) whole = std::make_unique<SwitchOff>("JET2_M33_GXM_RECORD");
+        Path path;
+        SampleDraw sample;
+        sample.draw.geometry = &g_geometry;
+        sample.draw.vertices = nullptr;
+        sample.draw.indices = nullptr;
+        jet2::gxm::DrawInfo info(sample.draw);
+        info.vertex_generation = 1;
+        info.pixel_generation = 1;
+        std::vector<gpu::Draw> asked;
+        std::vector<uint64_t> bytes;
+        uint64_t before = 0;
+        const auto submit = [&] {
+            gpu::Draw d = sample.draw;
+            for (int i = 0; i < 4; i++) info.textures[i] = d.textures[i];
+            for (int i = 0; i < 4; i++) info.samplers[i] = &d.samplers[i];
+            CHECK(path.recorder.submit(d, info));
+            asked.push_back(d);
+            const uint64_t now = path.recorder.stats().draw_record_bytes;
+            bytes.push_back(now - before);
+            before = now;
+        };
+        submit();   // whole
+        submit();   // nothing new
+        sample.draw.colour = &g_textures[6];
+        submit();
+        sample.draw.depth = nullptr;
+        submit();
+        sample.draw.viewport[2] = 100;
+        submit();
+        sample.draw.scissor.right = 99;
+        submit();
+        sample.draw.state.stencilFunc ^= 1;
+        submit();
+        sample.draw.blendFactor[3] = 2;
+        submit();
+        sample.draw.samplers[2].lodBias = 3;
+        submit();
+        sample.draw.textures[0] = &g_textures[7];   // another texture, the same sampler
+        submit();
+        sample.draw.textures[2] = nullptr;
+        submit();
+        sample.draw.samplers[2].lodBias = 4;        // of a stage without a texture: not looked at
+        submit();
+        sample.draw.textures[2] = &g_textures[5];   // the stage's sampler is the last one sent
+        sample.draw.samplers[2].lodBias = 3;
+        submit();
+        sample.draw.textures[1] = &g_textures[5];   // a stage's first sampler
+        submit();
+        path.recorder.present();   // the player keeps them past the frame
+        path.play();
+        submit();
+        path.play();
+        REQUIRE(path.sink.draws.size() == asked.size());
+        for (size_t n = 0; n < asked.size(); n++) {
+            CAPTURE(n);
+            const CapturedDraw& got = path.sink.draws[n];
+            const gpu::Draw& want = asked[n];
+            CHECK(got.colour == want.colour);
+            CHECK(got.depth == want.depth);
+            CHECK(std::memcmp(got.viewport, want.viewport, 16) == 0);
+            CHECK(same_bytes(got.scissor, want.scissor));
+            CHECK(same_bytes(got.state, want.state));
+            CHECK(std::memcmp(got.blend_factor, want.blendFactor, 16) == 0);
+            for (int i = 0; i < 4; i++) {
+                CHECK(got.textures[i] == want.textures[i]);
+                if (want.textures[i]) CHECK(same_bytes(got.samplers[i], want.samplers[i]));
+            }
+        }
+        const uint64_t head = sizeof(jet2::gxm::DrawRecord), pointer = sizeof(void*);
+        const uint64_t plain = head + 3 * pointer;
+        if (as_before) {
+            CHECK(bytes[1] == plain);
+            CHECK(bytes[2] == plain + 2 * pointer);
+            CHECK(bytes[4] == plain + sizeof(jet2::gxm::DrawView));
+            CHECK(bytes[6] == plain + sizeof(gpu::State));
+            CHECK(bytes[7] == plain + 16);
+            CHECK(bytes[8] == plain + sizeof(gpu::Sampler));
+            CHECK(bytes[9] == plain);
+            CHECK(bytes[11] == plain - pointer);
+            CHECK(bytes[12] == plain);
+            CHECK(bytes[13] == plain + pointer + sizeof(gpu::Sampler));
+            CHECK(bytes[14] == plain + pointer);
+        } else {
+            CHECK(bytes[1] == bytes[0]);
+        }
+    }
 }
 
 TEST_CASE("records: a draw carries every field, its data copied out of the caller's memory") {
@@ -835,6 +961,38 @@ TEST_CASE("records: a shot frame is drawn a second time with the alpha test, its
         ops.push_back(call.op == "write_shot" ? "shot " + std::string(call.data.begin(), call.data.end()) : call.op);
     CHECK(ops == std::vector<std::string>{"draw", "end_frame", "shot rules", "keep_alpha_test", "draw", "end_frame",
                                           "shot keep", "keep_alpha_test", "release_texture", "present"});
+}
+
+// The second drawing plays the frame's records again: what they leave out is what the draw before the frame had.
+TEST_CASE("records: a shot frame's second drawing gives every draw what its first did") {
+    Path path;
+    SampleDraw sample;
+    path.player.set_shots({1}, jet2::gxm::ShotCompare::kAlphaRules);
+    path.recorder.submit(sample.draw);
+    path.recorder.present();
+    path.play();
+    path.recorder.submit(sample.draw);   // leaves out all that frame 0 sent
+    sample.draw.state.stencilFunc ^= 1;
+    sample.draw.viewport[0] = 7;
+    sample.draw.samplers[0].maxLod = 9;
+    sample.draw.colour = &g_textures[5];
+    path.recorder.submit(sample.draw);
+    path.recorder.end_frame(&g_textures[1], 960, 544);
+    path.recorder.present();
+    path.play();
+    const auto& d = path.sink.draws;
+    REQUIRE(d.size() == 5);
+    for (const int i : {0, 1}) {
+        CAPTURE(i);
+        const CapturedDraw& first = d[static_cast<size_t>(1 + i)];
+        const CapturedDraw& again = d[static_cast<size_t>(3 + i)];
+        CHECK(again.colour == first.colour);
+        CHECK(same_bytes(again.state, first.state));
+        CHECK(std::memcmp(again.viewport, first.viewport, 16) == 0);
+        CHECK(same_bytes(again.samplers[0], first.samplers[0]));
+    }
+    CHECK(d[3].colour == &g_textures[0]);
+    CHECK(d[4].colour == &g_textures[5]);
 }
 
 TEST_CASE("records: a shot frame compared between program sets is drawn again with the reference programs") {

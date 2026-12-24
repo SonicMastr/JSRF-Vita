@@ -16,6 +16,7 @@ struct Region {
 
 struct RenderTargetFake {
     uint32_t width, height;
+    uint32_t scenes;   // as first asked, as the real cache keeps it
 };
 
 struct State {
@@ -50,6 +51,11 @@ namespace fake_gxm {
 
 void reset() { state() = State{}; }
 std::vector<std::string>& log() { return state().log; }
+uint32_t target_scenes(uint32_t width, uint32_t height) {
+    const auto found = state().targets.find({width, height});
+    return found == state().targets.end() ? 0 : found->second->scenes;
+}
+
 void clear_log() { state().log.clear(); }
 
 void advance_time(uint64_t us) { state().time += us; }
@@ -233,9 +239,9 @@ void depth_surface_set(DepthSurface* surface, bool load, bool store, float backg
     add("depth_set d%u load=%d store=%d z=%g s=%u", surface->words[0], load, store, background_depth,
         background_stencil);
 }
-RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t) {
+RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t scenes_per_frame) {
     auto& slot = state().targets[{width, height}];
-    if (!slot) slot.reset(new RenderTargetFake{width, height});
+    if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame});
     return reinterpret_cast<RenderTarget*>(slot.get());
 }
 

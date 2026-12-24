@@ -11,6 +11,10 @@ generation, a number in gpu::Draw, and the device copies a block only when the n
   pixel constants    made again only when PixelInputs differ: that test bumps the generation.
   0                  "unknown", which device.cpp's own small passes (memset draws) keep: always copied.
 
+And for the kept meshes: the renderer stores their vertices in formats close to the game's (vertex_layout.h), so Watch
+tells it the game's type of each attribute before CreateGeometry, and counts in s_geometryBytes what the renderer's
+memory gave (gpu_gxm.h jet2_gxm_vertex_types and jet2_gxm_geometry_bytes).
+
 Each entry is (file of host/, text found exactly once, replacement). check_patches.py verifies them against the
 clone at JET2_COMMIT. The entries are applied in order, after the port build's HOST_EDITS of the same files.
 """
@@ -21,6 +25,9 @@ _HELPERS = """static XMaterial s_material;
 // [gxm] The state the vertex constants are made from, counted, and the generations handed to the renderer
 // (jet2/port/gxm/device_patches.py). A setter that changes nothing leaves the count alone.
 static uint32_t s_gxmState = 1, s_gxmVertexGeneration, s_gxmPixelGeneration;
+// [jet2/port/gxm] the renderer's, around CreateGeometry (jet2/port/gxm/gpu_gxm.h); they do nothing without it
+extern "C" void jet2_gxm_vertex_types(const unsigned char * types, unsigned attributes);
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);
 static void GxmSet(void * to, const void * from, size_t bytes) {
 	if (memcmp(to, from, bytes)) {
 		memcpy(to, from, bytes);
@@ -87,9 +94,24 @@ DEVICE_PATCHES = [
      'if (!made || memcmp(&now, &inputs, sizeof now)) {\n\t\ts_gxmPixelGeneration++;'),
     ('device.cpp', 'd.pixelConstantBytes = sizeof s_pixelConstants;',
      'd.pixelConstantBytes = sizeof s_pixelConstants;\n\td.pixelConstantsGeneration = s_gxmPixelGeneration;'),
+
+    # --- device.cpp: Watch hands the kept mesh's vertex types to the renderer and counts what its memory gave ---
+    ('device.cpp', '\te.geometry = g_gpu->CreateGeometry(',
+     '\t{\n'
+     '\t\t// [jet2/port/gxm] the game\'s type of each attribute of s_fetched: the mesh is stored in formats close to\n'
+     '\t\t// them (jet2/port/gxm/vertex_layout.h)\n'
+     '\t\tunsigned char types[16];\n'
+     '\t\tfor (int i = 0; i < 16; i++) types[i] = CurrentLayout().slot[i].type;\n'
+     '\t\tjet2_gxm_vertex_types(types, attributes);\n'
+     '\t}\n'
+     '\te.geometry = g_gpu->CreateGeometry('),
+    ('device.cpp', '\ts_geometryBytes += bytes;\n\te.bytes = bytes;\n',
+     '\t// [jet2/port/gxm] what the geometry memory gave: the vertices may be stored smaller than float4s\n'
+     '\te.bytes = jet2_gxm_geometry_bytes(bytes);\n\ts_geometryBytes += e.bytes;\n'),
 ]
 
 
 def host_edits():
     """The same as entries of jet2/port/build/edits.py's HOST_EDITS: (file, text, replacement, occurrences, why)."""
-    return [(name, old, new, 1, 'constant generations for the GXM renderer') for name, old, new in DEVICE_PATCHES]
+    return [(name, old, new, 1, 'constant generations and kept vertex types for the GXM renderer')
+            for name, old, new in DEVICE_PATCHES]

@@ -1,5 +1,6 @@
 #include "sink_resources.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "present.h"
@@ -75,8 +76,8 @@ SpareDepth::~SpareDepth() {
 
 DepthSurface* SpareDepth::get(uint32_t width, uint32_t height, std::string& err) {
     if (width <= width_ && height <= height_) return &surface_;
-    const uint32_t new_width = width > kDisplayWidth ? width : kDisplayWidth;
-    const uint32_t new_height = height > kDisplayHeight ? height : kDisplayHeight;
+    const uint32_t new_width = std::max({width, width_, kDisplayWidth});
+    const uint32_t new_height = std::max({height, height_, kDisplayHeight});
     const jet2gxm::DepthLayout layout = jet2gxm::depth_layout(new_width, new_height);
     jet2gxm::MemoryBlock block;
     const auto map = [&](jet2gxm::MemoryKind kind) {

@@ -9,6 +9,7 @@
 #include <sstream>
 #include <thread>
 
+#include "bank_holds.h"
 #include "doctest.h"
 #include "test_platform.h"
 
@@ -472,6 +473,116 @@ TEST_CASE("device: a draw of kept geometry carries the handle; the worker has fi
     CHECK(std::memcmp(geometry->kept->indices(), expected, sizeof expected) == 0);
 }
 
+namespace {
+
+// The kept mesh the patched Watch makes for attributes 0 (float3) and 3 (colour): 3 vertices of two float4s.
+constexpr unsigned kPackedMask = 1u | 1u << 3;
+const std::vector<float> kPackedVertices = {1, 2, 3, 1,  1, 0, 0, 1,
+                                            4, 5, 6, 1,  0, 1, 0, 0,
+                                            7, 8, 9, 1,  0, 0, 1, 1};
+const std::vector<uint32_t> kPackedIndices = {2, 1, 0};
+
+// What is handed over before CreateGeometry: the game's type of each attribute.
+void hand_over_types() {
+    unsigned char types[16] = {};
+    types[0] = 0x32;
+    types[3] = 0x40;
+    jet2_gxm_vertex_types(types, kPackedMask);
+}
+
+// The 16 bytes a vertex that kPackedVertices is stored as.
+std::vector<uint8_t> stored_vertices() {
+    const float positions[3][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+    const uint8_t colours[3][4] = {{255, 0, 0, 255}, {0, 255, 0, 0}, {0, 0, 255, 255}};
+    std::vector<uint8_t> out(48);
+    for (int i = 0; i < 3; ++i) {
+        std::memcpy(&out[16 * i], positions[i], 12);
+        std::memcpy(&out[16 * i + 12], colours[i], 4);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("device: a mesh whose types were handed over is kept in the game's formats") {
+    Harness h;
+    hand_over_types();
+    gpu::Geometry* geometry = h.device->CreateGeometry(kPackedVertices.data(), 32, 3, kPackedIndices.data(), 3);
+    REQUIRE(geometry);
+    h.drain();
+    CHECK_FALSE(geometry->broken.load());
+    CHECK(geometry->kept->plan.stride == 16);
+    const std::vector<uint8_t> stored = stored_vertices();
+    CHECK(std::memcmp(geometry->kept->vertices(), stored.data(), stored.size()) == 0);
+    const uint16_t expected[3] = {2, 1, 0};
+    CHECK(std::memcmp(geometry->kept->indices(), expected, sizeof expected) == 0);
+    // what the arena gave: 54 bytes in units of 64
+    CHECK(jet2_gxm_geometry_bytes(102) == 64);
+    CHECK(jet2_gxm_geometry_bytes(102) == 102);   // said once a mesh; else what the caller counted
+
+    // the types were that mesh's: the next one, with none handed over, stays float4s
+    gpu::Geometry* plain = h.device->CreateGeometry(kPackedVertices.data(), 32, 3, kPackedIndices.data(), 3);
+    REQUIRE(plain);
+    h.drain();
+    CHECK(plain->kept->plan.stride == 32);
+    CHECK(std::memcmp(plain->kept->vertices(), kPackedVertices.data(), 96) == 0);
+    CHECK(jet2_gxm_geometry_bytes(102) == 128);
+}
+
+TEST_CASE("device: types of another layout than the vertices' are not used") {
+    Harness h;
+    hand_over_types();   // two attributes: 32 bytes a vertex
+    const std::vector<uint32_t> indices = {0, 1, 0};
+    gpu::Geometry* geometry = h.device->CreateGeometry(kPackedVertices.data(), 48, 2, indices.data(), 3);
+    REQUIRE(geometry);
+    h.drain();
+    CHECK(geometry->kept->plan.stride == 48);
+}
+
+TEST_CASE("device: JET2_GXM_PACK=0 keeps float4 vertices, the bytes as they came") {
+    const Environment pack("JET2_GXM_PACK", "0");
+    Harness h;
+    CHECK(std::count_if(log_lines().begin(), log_lines().end(), [](const std::string& line) {
+              return line.find("JET2_GXM_PACK=0") != std::string::npos;
+          }) == 1);
+    hand_over_types();
+    gpu::Geometry* geometry = h.device->CreateGeometry(kPackedVertices.data(), 32, 3, kPackedIndices.data(), 3);
+    REQUIRE(geometry);
+    h.drain();
+    CHECK(geometry->kept->plan.stride == 32);
+    CHECK(std::memcmp(geometry->kept->vertices(), kPackedVertices.data(), 96) == 0);
+    CHECK(jet2_gxm_geometry_bytes(102) == 128);
+}
+
+TEST_CASE("device: the kept meshes' bytes are logged, packed, as float4s, and by the memory they lie in") {
+    Harness h;
+    const auto line = [&]() -> std::string {
+        log_lines().clear();
+        h.device->log_stats();
+        for (const std::string& text : log_lines())
+            if (text.rfind("gxm: kept meshes", 0) == 0) return text;
+        return "";
+    };
+    CHECK(line().empty());
+    hand_over_types();
+    gpu::Geometry* small = h.device->CreateGeometry(kPackedVertices.data(), 32, 3, kPackedIndices.data(), 3);
+    REQUIRE(small);
+    CHECK(line() == "gxm: kept meshes 1, 64 bytes (128 as float4s), 64 in CDRAM, 0 in main memory");
+    // two meshes of 6 MB: the second does not fit beside the first in the 8 MiB of CDRAM
+    const std::vector<float> many(400000 * 4, 0.5f);
+    gpu::Geometry* first = h.device->CreateGeometry(many.data(), 16, 400000, kPackedIndices.data(), 3);
+    gpu::Geometry* second = h.device->CreateGeometry(many.data(), 16, 400000, kPackedIndices.data(), 3);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(line() ==
+          "gxm: kept meshes 3, 12800192 bytes (12800256 as float4s), 6400128 in CDRAM, 6400064 in main memory");
+    h.device->Release(second);
+    h.device->Release(small);
+    CHECK(line() == "gxm: kept meshes 1, 6400064 bytes (6400064 as float4s), 6400064 in CDRAM, 0 in main memory");
+    h.device->Release(first);
+    CHECK(line().empty());
+}
+
 TEST_CASE("device: an index that names no vertex marks the geometry as not to be drawn") {
     Harness h;
     const std::vector<float> vertices(12, 1.0f);
@@ -617,6 +728,14 @@ TEST_CASE("device: a source the bank lacks gets the fallback and one line of the
     CHECK(misses.find(unknown) != std::string::npos);
     CHECK_FALSE(h.device->CreateShader(gpu::STAGE_PIXEL, kPixelSource, 0)->ref.fallback);
     CHECK(h.device->stats().bank_hits == 1);
+}
+
+TEST_CASE("device: whether the bank has a source's program, for a shortcut that must not draw with a fallback") {
+    Harness h;
+    const char* unknown = "float4 main() : SV_Target { return 3; }";
+    CHECK(jet2::gxm::bank_holds(*h.device, gpu::STAGE_PIXEL, kPixelSource));
+    CHECK_FALSE(jet2::gxm::bank_holds(*h.device, gpu::STAGE_PIXEL, unknown));
+    CHECK(file_text(h.miss_path).find(unknown) != std::string::npos);
 }
 
 TEST_CASE("device: a shader takes its buffer size and sampled units from both variants in the bank") {

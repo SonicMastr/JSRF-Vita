@@ -5,6 +5,7 @@
 #include <cstring>
 #include <new>
 
+#include "../profile/ab_switch.h"
 #include "texture_data.h"
 
 namespace jet2::gxm {
@@ -18,6 +19,25 @@ constexpr uint32_t kLineBytes = 64;   // of the GPU's cache (RowSet::whole_lines
 
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
 constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1) & ~(kLineBytes - 1); }
+
+// M33a's speed switches (profile/ab_switch.h). Each way writes and draws the same, so each may turn at any draw.
+// Draws are published in the ring's groups (Ring::commit), not one by one: the release store of the head waits for the
+// writes to the uncached slot memory to finish (a barrier).
+jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
+// The constant rows are copied a line (four rows) at a time (constant_rows.h copy_lines).
+jet2::ab::Switch rows_by_lines("JET2_M33_GXM_ROWCOPY");
+// A draw record leaves out what is the same as the draw before (records.h DrawRecord).
+jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
+
+// Whether `words` 32-bit words are the same, without a call of memcmp.
+template <uint32_t Words>
+bool same_words(const void* a, const void* b) {
+    uint32_t x[Words], y[Words], difference = 0;
+    std::memcpy(x, a, sizeof x);
+    std::memcpy(y, b, sizeof y);
+    for (uint32_t i = 0; i < Words; i++) difference |= x[i] ^ y[i];
+    return difference == 0;
+}
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
 void write_indices16(uint8_t* to, const uint32_t* from, uint32_t count) {
@@ -50,8 +70,7 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
     : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
-    assert(ring.max_record_bytes() >=
-           sizeof(DrawRecord) + 4 * sizeof(DrawTexture) + sizeof(RecordPtr<const uint8_t>));
+    assert(ring.max_record_bytes() >= kMaxDrawRecordBytes);
 }
 
 // A record in the ring, its header written. The caller fills the rest, then commits.
@@ -86,7 +105,8 @@ void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* con
     constexpr uint32_t kNaN = 0x7FC00000u;
     for (uint32_t at = 0; at < size; at += 4) std::memcpy(to + at, &kNaN, 4);
     const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
-    stats_.vertex_constant_bytes += kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows) + aligned(size);
+    stats_.vertex_constant_bytes +=
+        kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows, rows_by_lines.on()) + aligned(size);
     uint8_t* whole = to + whole_lines(size);
     LastConstants nothing;
     write_constants(nothing, whole, d.vertexConstants, d.vertexConstantBytes, 0, size);
@@ -131,7 +151,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     assert(d.stride <= 0xFFFF);
 
     // Another colour or depth target ends the scene, and so does a target this draw samples (the sink's materialise).
-    if (d.colour != scene_colour_ || d.depth != scene_depth_ || info.samples_target) {
+    const bool new_scene = d.colour != scene_colour_ || d.depth != scene_depth_ || info.samples_target;
+    if (new_scene) {
         scene_colour_ = d.colour;
         scene_depth_ = d.depth;
         scene_may_end();
@@ -192,7 +213,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
             assert(info.vertex_rows->without(RowSet::first(vertex_size / kRowBytes)).empty());
             const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
             const RowSet rows = info.vertex_rows->whole_lines() & RowSet::first(vertex_size / kRowBytes);
-            stats_.vertex_constant_bytes += kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows);
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows, rows_by_lines.on());
             last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
             held_ = HeldRows{rows, false, scene_};
         } else {
@@ -206,7 +228,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     } else if (top_up) {
         const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
         stats_.vertex_constant_bytes +=
-            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking);
+            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking,
+                                   rows_by_lines.on());
         held_.rows |= lacking;
     }
     if (new_pixel_constants) {
@@ -230,57 +253,118 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         indices = block;
     }
 
-    uint32_t mask = 0, textures = 0;
+    write_draw(d, info, DrawValues{index32, strip, index_count, vertex_size, pixel_size, vertices, indices,
+                                   vertex_constants, pixel_constants, whole_constants});
+    ring_.commit();
+    // Published one by one, the render thread sees a draw at once. In groups, it sees at once the draw of a new target,
+    // which is what ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry
+    // at a scene's end. The rest it sees with its group, every eight records (ring.h, a few draws later), and all of
+    // them at once at the frame's end and before this thread waits for anything (Ring::wake; spec M30-D17).
+    if (!group_publish.on() || new_scene) ring_.publish();
+    stats_.draws++;
+    return true;
+}
+
+// The draw's record: the head, and the parts that are not as the draw before left them (records.h).
+void Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawValues& v) {
+    gpu::State state = d.state;
+    if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
+    const bool compare = sent_any_ && record_as_before.on();
+    uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
+    if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
+    if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
+        parts |= kDrawView;
+    static_assert(sizeof(gpu::State) % 4 == 0 && sizeof(RECT) % 4 == 0 && sizeof(gpu::Sampler) % 4 == 0, "");
+    if (!compare || !same_words<sizeof state / 4>(&state, &sent_.state)) parts |= kDrawState;
+    if (!compare || !same_words<4>(d.blendFactor, sent_.blend_factor)) parts |= kDrawBlend;
+    uint32_t mask = 0, samplers = 0;
+    uint32_t bytes = sizeof(DrawRecord);
     for (uint32_t i = 0; i < 4; i++) {
-        if (info.textures[i]) {
-            mask |= 1u << i;
-            textures++;
+        if (!info.textures[i]) continue;
+        mask |= 1u << i;
+        bytes += sizeof(RecordPtr<gpu::Texture>);
+        if (!compare || !(sent_samplers_ >> i & 1) || !same_words<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i])) {
+            samplers |= 1u << i;
+            bytes += sizeof(gpu::Sampler);
         }
     }
-    const uint32_t record_bytes = sizeof(DrawRecord) + textures * sizeof(DrawTexture) +
-                                  (whole_constants ? sizeof(RecordPtr<const uint8_t>) : 0);
-    DrawRecord* r = write<DrawRecord>(RecordType::Draw, record_bytes);
-    r->whole_constants = whole_constants != nullptr;
+    if (parts & kDrawTargets) bytes += sizeof(DrawTargets);
+    if (parts & kDrawView) bytes += sizeof(DrawView);
+    if (parts & kDrawState) bytes += sizeof state;
+    if (parts & kDrawBlend) bytes += sizeof sent_.blend_factor;
+    if (parts & kDrawWholeConstants) bytes += sizeof(RecordPtr<const uint8_t>);
+
+    // Written front to back, in the order of its lines.
+    DrawRecord* r = write<DrawRecord>(RecordType::Draw, bytes);
     r->texture_mask = static_cast<uint8_t>(mask);
+    r->sampler_mask = static_cast<uint8_t>(samplers);
+    r->parts = parts;
     r->stencil_ref = d.stencilRef;
-    r->index32 = index32;
+    r->index32 = v.index32;
     r->without_blur = info.without_blur;
     r->without_scale = info.without_scale;
     r->blend_off_by_region = info.blend_off_by_region;
     r->alpha = info.alpha;
-    r->colour.set(d.colour);
-    r->depth.set(d.depth);
+    r->blend_off = info.blend_off;
     r->vertex_shader.set(d.vertexShader);
     r->pixel_shader.set(d.pixelShader);
     r->geometry.set(d.geometry);
-    r->vertices.set(vertices);
-    r->indices.set(indices);
-    r->vertex_constants.set(vertex_size ? vertex_constants : nullptr);
-    r->pixel_constants.set(pixel_size ? pixel_constants : nullptr);
+    r->vertices.set(v.vertices);
+    r->indices.set(v.indices);
+    r->vertex_constants.set(v.vertex_size ? v.vertex_constants : nullptr);
+    r->pixel_constants.set(v.pixel_size ? v.pixel_constants : nullptr);
     r->vertex_count = d.vertexCount;
-    r->index_count = index_count;
+    r->index_count = v.index_count;
     r->stride = static_cast<uint16_t>(d.stride);
-    r->vertex_constant_bytes = static_cast<uint16_t>(vertex_size);
-    r->pixel_constant_bytes = static_cast<uint16_t>(pixel_size);
-    r->blend_off = info.blend_off;
-    std::memcpy(r->viewport, d.viewport, sizeof r->viewport);
-    r->scissor = d.scissor;
-    r->state = d.state;
-    if (strip) r->state.topology = gpu::TOPOLOGY_LINES;
-    std::memcpy(r->blend_factor, d.blendFactor, sizeof r->blend_factor);
-    auto* texture = reinterpret_cast<uint8_t*>(r + 1);
-    for (uint32_t i = 0; i < 4; i++) {
-        if (!info.textures[i]) continue;
-        DrawTexture* t = new (texture) DrawTexture;
-        t->texture.set(info.textures[i]);
-        t->sampler = *info.samplers[i];
-        texture += sizeof(DrawTexture);
+    r->vertex_constant_bytes = static_cast<uint16_t>(v.vertex_size);
+    r->pixel_constant_bytes = static_cast<uint16_t>(v.pixel_size);
+    r->unused = 0;
+    auto* at = reinterpret_cast<uint8_t*>(r + 1);
+    const auto part = [&at](const void* from, uint32_t size) {
+        std::memcpy(at, from, size);
+        at += size;
+    };
+    if (parts & kDrawTargets) {
+        sent_.colour = d.colour;
+        sent_.depth = d.depth;
+        DrawTargets targets;
+        targets.colour.set(d.colour);
+        targets.depth.set(d.depth);
+        part(&targets, sizeof targets);
     }
-    if (whole_constants) (new (texture) RecordPtr<const uint8_t>)->set(whole_constants);
-    ring_.commit();
-    ring_.publish();  // the render thread is to see a draw at once; other records wait for their group (spec M30-D17)
-    stats_.draws++;
-    return true;
+    if (parts & kDrawView) {
+        std::memcpy(sent_.view.viewport, d.viewport, sizeof sent_.view.viewport);
+        sent_.view.scissor = d.scissor;
+        part(&sent_.view, sizeof sent_.view);
+    }
+    if (parts & kDrawState) {
+        sent_.state = state;
+        part(&state, sizeof state);
+    }
+    if (parts & kDrawBlend) {
+        std::memcpy(sent_.blend_factor, d.blendFactor, sizeof sent_.blend_factor);
+        part(d.blendFactor, sizeof sent_.blend_factor);
+    }
+    for (uint32_t i = 0; i < 4; i++) {
+        if (!(mask >> i & 1)) continue;
+        RecordPtr<gpu::Texture> texture;
+        texture.set(info.textures[i]);
+        part(&texture, sizeof texture);
+    }
+    for (uint32_t i = 0; i < 4; i++) {
+        if (!(samplers >> i & 1)) continue;
+        sent_.samplers[i] = *info.samplers[i];
+        part(info.samplers[i], sizeof(gpu::Sampler));
+    }
+    sent_samplers_ = static_cast<uint8_t>(sent_samplers_ | samplers);
+    if (parts & kDrawWholeConstants) {
+        RecordPtr<const uint8_t> whole;
+        whole.set(v.whole_constants);
+        part(&whole, sizeof whole);
+    }
+    assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
+    sent_any_ = true;
+    stats_.draw_record_bytes += bytes;
 }
 
 bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,

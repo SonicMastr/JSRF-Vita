@@ -8,6 +8,10 @@ namespace jet2::os {
 // Lets block_alloc give out only this much more than it has out now; 0: back to the Vita's usual user budget (300 MB).
 void set_memory_headroom(size_t bytes);
 
+// While held, a block_alloc or block_alloc_unset waits, as a slow system call would, and is counted.
+void hold_block_allocs(bool hold);
+int held_block_allocs();
+
 // The mutexes made and not destroyed.
 int live_mutexes();
 

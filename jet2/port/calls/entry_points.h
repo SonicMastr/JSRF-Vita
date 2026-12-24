@@ -3,6 +3,7 @@
 // entries, with Jet2's prototypes in plain types. The other waiting entries are the build's trampolines.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 extern "C" {
@@ -51,6 +52,11 @@ int HostSkipDraw(void);
 void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count);
 
 }  // extern "C"
+
+// The line HostBoostCheck logs, once, when the state asks for the game's two draws: its state words, cut to `size`.
+namespace jet2::calls {
+void describe_two_draws(char* line, size_t size);
+}
 
 // The four waiting entries of C++ linkage (entry_points_cxx.cpp), with Jet2's prototypes.
 void HostSetVSync(bool on);

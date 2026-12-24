@@ -1,6 +1,6 @@
-// The GPU's progress, handed from the render thread (the consumer) back to the game thread (the producer): the number of
-// the newest frame the GPU has finished. The producer needs it before it writes a frame slot again and before it frees
-// memory that a released texture or geometry occupies.
+// The GPU's progress, handed from the render thread (the consumer) back to the device layer's thread (the producer,
+// gpu_gxm.h): the number of the newest frame the GPU has finished. The producer needs it before it writes a frame slot
+// again and before it frees memory that a released texture or geometry occupies.
 //
 // Frames are numbered as Recorder and Player number them: from 0, one a Present. The counter is one atomic word; there
 // is no lock and no per-frame queue.

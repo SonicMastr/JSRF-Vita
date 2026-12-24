@@ -21,17 +21,21 @@
 #include <stdlib.h>
 
 #include "../calls/recording.h"
+#include "../profile/ab_switch.h"
 #include "../profile/game_hooks.h"
 #include "address_check.h"
 #include "compare.h"
 #include "constants_memo.h"
 #include "draw_math.h"
 #include "fast_hash.h"
+#include "generation_memo.h"
 #include "geometry_sample.h"
 #include "handle_memo.h"
 #include "keep_policy.h"
+#include "kept_table.h"
 #include "late_ticks.h"
 #include "phases.h"
+#include "pixel_key_memo.h"
 #include "placement.h"
 #include "prepare_parts.h"
 #include "position_program.h"
@@ -53,6 +57,10 @@ void jet2_phase_tick(void);
 namespace jet2::device {
 
 extern Tracker tracker;
+extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
+extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
+extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
+extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times
@@ -60,8 +68,15 @@ extern bool frame_dumps;   // JSRF_DUMP is set, so host/device.cpp's Dumping() m
 extern HandleGenerations handles;   // the shader handle table's changes
 
 inline uint32_t generation(uintptr_t base) { return tracker.generations.of(base); }
-inline void written(uintptr_t base) { tracker.generations.written(base); }
-inline void mission_loaded() { tracker.generations.everything_written(); }
+// The generation first, the count after: what generation_memo.h needs.
+inline void written(uintptr_t base) {
+    tracker.generations.written(base);
+    tracker.announced.fetch_add(1, std::memory_order_release);
+}
+inline void mission_loaded() {
+    tracker.generations.everything_written();
+    tracker.announced.fetch_add(1, std::memory_order_release);
+}
 // The frame's number, never 0.
 inline uint32_t frame() { return tracker.schedule.frame(); }
 

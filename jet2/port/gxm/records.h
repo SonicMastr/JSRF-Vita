@@ -17,7 +17,7 @@
 //   Read (:104)                  texture                       handle
 //                                pixels, width, height         address of a    the caller is blocked in drain() until
 //                                                              ReadResult      the consumer has written them
-//   CreateShader (:107)          source                        nothing         the device resolves it on the game thread,
+//   CreateShader (:107)          source                        nothing         the device resolves it in the call,
 //                                                                              which needs null on failure (design 3.2)
 //   CreateGeometry (:111)        vertices, indices             bytes, staging  device.cpp's s_fetched and s_expanded,
 //                                                                              overwritten by the next draw
@@ -31,7 +31,7 @@
 //                                vertices, indices             bytes, slot     s_fetched/s_expanded, as above
 //   EndFrame (:130)              back                          handle
 //
-// Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the game thread; SetHdr/
+// Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the device layer's thread; SetHdr/
 // SetHdrMetadata keep gpu.h's defaults (no HDR); Resize is a no-op (design table, section 1); DisplayHdr,
 // FloatToBgra and ShaderCachePath are free functions.
 //
@@ -94,26 +94,41 @@ struct ReadResult {
     bool ok = false;
 };
 
-// gpu.h Submit(const Draw &) (:115; struct Draw :68). Followed by one DrawTexture for each bit of texture_mask, lowest
-// first: "samplers of the stages with a texture: the others' are not looked at" (:72).
+// gpu.h Submit(const Draw &) (:115; struct Draw :68). A draw is a head and, behind it, only what differs from the draw
+// before it: the targets, viewport and scissor, state, blend factor and samplers are nearly always the same, and the
+// player keeps them (DrawParts). In this order, each present only as its bit of `parts` or `texture_mask` or
+// `sampler_mask` says:
+//
+//   kDrawTargets            colour, depth                                  DrawTargets
+//   kDrawView               viewport, scissor                              DrawView
+//   kDrawState              gpu::State (topology LINES for a strip)
+//   kDrawBlend              blend factor                                   float[4]
+//   texture_mask bit i      textures[i], lowest first                      RecordPtr<gpu::Texture>
+//   sampler_mask bit i      samplers of the stages with a texture, lowest first; a stage with a texture and no bit keeps
+//                           the sampler last sent for it
+//   kDrawWholeConstants     the row check's second vertex block with every row (encode.h DrawInfo::check_rows)
+//
+// "samplers of the stages with a texture: the others' are not looked at" (:72).
 // Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
 // (SDK reference, Graphics Internals Guide 3.7: vertex data until vertex processing ends, uniform buffers read by the
 // fragment program until fragment processing ends).
 struct DrawRecord {
     RecordHeader header;
     uint8_t texture_mask;  // bit i: textures[i] is set
+    uint8_t sampler_mask;  // bit i: a sampler for stage i follows
+    uint8_t parts;         // kDrawTargets and the others
     uint8_t stencil_ref;
     // Of the slot's indices: SCE_GXM_INDEX_FORMAT_U32, else _U16; also part of the vertex program (its streams'
     // indexSource). For kept geometry the device knows its own.
     uint8_t index32;
     // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur), and of
-    // that one the variant without the texture scale (scale_is_one). The game thread decides both, from the constants
-    // while they are still in cached memory. blend_off (below) was proven only by the region the draw can read
-    // (region.h), which the census counts. Bit-fields: the record is
-    // 132 bytes on the Vita with no spare byte. whole_constants: the row check (encode.h DrawInfo::check_rows), and
-    // after the textures a RecordPtr<const uint8_t> to a second vertex block with every row.
-    uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1, whole_constants : 1;
-    RecordPtr<gpu::Texture> colour, depth;
+    // that one the variant without the texture scale (scale_is_one). The device layer's thread decides both, from the
+    // constants while they are still in cached memory. blend_off (below) was proven only by the region the draw can
+    // read (region.h), which the census counts.
+    uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1;
+    uint8_t alpha;  // jet2::gxm::AlphaDecision (alpha.h), made by the device
+    // Blending copies the source for this draw (alpha 1 everywhere, alpha.h): draw it opaque.
+    uint8_t blend_off;
     RecordPtr<gpu::Shader> vertex_shader, pixel_shader;
     RecordPtr<gpu::Geometry> geometry;  // or null: vertices and indices below
     RecordPtr<const uint8_t> vertices;  // or null; sceGxmSetVertexStream
@@ -125,19 +140,34 @@ struct DrawRecord {
     uint16_t stride;       // part of the vertex program (SceGxmVertexStream)
     uint16_t vertex_constant_bytes;
     uint16_t pixel_constant_bytes;
-    uint8_t alpha;  // jet2::gxm::AlphaDecision (alpha.h), made by the device
-    // Blending copies the source for this draw (alpha 1 everywhere, alpha.h): draw it opaque.
-    uint8_t blend_off;
-    float viewport[4];  // x, y, width, height; depth 0 to 1
-    RECT scissor;
-    gpu::State state;  // topology TOPOLOGY_LINES where the recorder expanded a line strip
-    float blend_factor[4];
+    uint16_t unused;
 };
 
-struct DrawTexture {
-    RecordPtr<gpu::Texture> texture;
-    gpu::Sampler sampler;
+// DrawRecord::parts.
+constexpr uint8_t kDrawTargets = 1, kDrawView = 2, kDrawState = 4, kDrawBlend = 8, kDrawWholeConstants = 16;
+
+struct DrawTargets {
+    RecordPtr<gpu::Texture> colour, depth;
 };
+struct DrawView {
+    float viewport[4];  // x, y, width, height; depth 0 to 1
+    RECT scissor;
+};
+
+// The parts of the last draw record, as the recorder sent them and as the player keeps them.
+struct DrawParts {
+    gpu::Texture* colour = nullptr;
+    gpu::Texture* depth = nullptr;
+    DrawView view{};
+    gpu::State state{};
+    float blend_factor[4] = {};
+    gpu::Sampler samplers[4] = {};
+};
+
+constexpr uint32_t kMaxDrawRecordBytes = sizeof(DrawRecord) + sizeof(DrawTargets) + sizeof(DrawView) +
+                                         sizeof(gpu::State) + 4 * sizeof(float) +
+                                         4 * sizeof(RecordPtr<gpu::Texture>) + 4 * sizeof(gpu::Sampler) +
+                                         sizeof(RecordPtr<const uint8_t>);
 
 // gpu.h ClearColour (:99). `all` when rects was null; otherwise `count` RECTs follow. Longer lists are several records.
 struct ClearColourRecord {
@@ -249,7 +279,9 @@ struct ShutdownRecord {
 // Every record is a plain 4-byte-aligned block of whole words.
 template <class Record>
 constexpr bool kIsRecord = std::is_trivially_copyable<Record>::value && alignof(Record) <= 4 && sizeof(Record) % 4 == 0;
-static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTexture> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>, "");
+static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTargets> && kIsRecord<DrawView> && kIsRecord<gpu::State> &&
+                  kIsRecord<gpu::Sampler> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>,
+              "");
 static_assert(kIsRecord<ClearDepthRecord> && kIsRecord<CopyRecord> && kIsRecord<ReadRecord>, "");
 static_assert(kIsRecord<CreateTextureRecord> && kIsRecord<ReleaseTextureRecord> && kIsRecord<CreateShaderRecord>, "");
 static_assert(kIsRecord<ReleaseShaderRecord> && kIsRecord<CreateGeometryRecord> && kIsRecord<ReleaseGeometryRecord>, "");
@@ -259,7 +291,7 @@ static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord
               "");
 // gpu.h compares these as bytes: copied as they are.
 static_assert(sizeof(gpu::State) == 24 && sizeof(gpu::Sampler) == 32, "gpu.h's State and Sampler have changed");
-// On the Vita (32-bit pointers) a draw is 132 bytes and 36 a texture.
-static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 132 && sizeof(DrawTexture) == 36), "");
+// On the Vita (32-bit pointers) a draw's head is 56 bytes, and a draw like the one before with one texture is 60.
+static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 56 && kMaxDrawRecordBytes == 284), "");
 
 }  // namespace jet2::gxm

@@ -1,9 +1,7 @@
 // Stand-in for host/watch.cpp. Jet2 asks Windows which pages of texture and vertex memory were written
-// (MEM_WRITE_WATCH) so that it hashes only those; the Vita has no such thing. So nothing is watched and every answer
-// sends the caller to its own fallback:
-//   - HostWatchChanged answers -1, and host/textures.cpp:573 hashes the texture each time it is used;
-//   - HostWatchGeneration answers 0, and host/device.cpp:3811-3818 hashes the vertex data again for each draw.
-// Both are correct and cost CPU: the renderer needs its own dirty tracking.
+// (MEM_WRITE_WATCH) so that it hashes only those. The Vita has no such thing: the port follows the game's writes
+// itself (device/tracker.h), and the edit list asks that instead (device/device_patches.py). So nothing is watched, and
+// the watched allocations answer null and false.
 //
 // watch.cpp also held the memory functions the game calls (VirtualAlloc and the heap's, so that the watch saw blocks
 // come and go); they are here too, passing on to the platform layer's.
@@ -23,8 +21,6 @@ void HostTextureMission();
 extern "C" void * HostWatchAlloc(size_t) { return nullptr; }
 extern "C" bool HostWatchFree(void *) { return false; }
 void HostWatchFrame() {}
-int HostWatchChanged(const void *, SIZE_T, uint32_t &) { return -1; }
-uint32_t HostWatchGeneration(const void *, SIZE_T) { return 0; }
 
 extern "C" void * __stdcall HostVirtualAlloc(void * address, SIZE_T bytes, DWORD type, DWORD protect) {
 	return KernelVirtualAlloc(address, bytes, type, protect);
