@@ -293,6 +293,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
     if (decides_ && given && facts_stale_) parts |= kDrawPixelFacts;
     if (decides_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
+    if (decides_ && info.runs != nullptr) parts |= kDrawRuns;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
     if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
         parts |= kDrawView;
@@ -317,6 +318,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawWholeConstants) bytes += sizeof(RecordPtr<const uint8_t>);
     if (parts & kDrawPixelFacts) bytes += sizeof(PixelFacts);
     if (parts & kDrawVertexAlpha) bytes += sizeof(VertexAlphaFacts);
+    if (parts & kDrawRuns) bytes += sizeof(RunRequest) + info.runs->room * sizeof(DrawRange);
 
     // Written front to back, in the order of its lines.
     DrawRecord* r = write<DrawRecord>(RecordType::Draw, bytes);
@@ -394,6 +396,11 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
         facts_stale_ = false;
     }
     if (parts & kDrawVertexAlpha) part(&info.vertex_alpha, sizeof info.vertex_alpha);
+    if (parts & kDrawRuns) {
+        part(info.runs, sizeof *info.runs);
+        std::memset(at, 0, info.runs->room * sizeof(DrawRange));   // the decisions write the ranges here
+        at += info.runs->room * sizeof(DrawRange);
+    }
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
     stats_.draw_record_bytes += bytes;

@@ -524,16 +524,29 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     bind_textures(draw, programs, textures);
 
     const uint64_t before = timed ? calls::now_us() : 0;
-    check(calls::draw(context, primitive, stream.index32 ? value::kIndexU32 : value::kIndexU16, stream.indices,
-                      stream.index_count));
+    // Of kept geometry whose runs were tested, the ranges that may show, in order (run_pass.h).
+    const uint32_t index_format = stream.index32 ? value::kIndexU32 : value::kIndexU16;
+    uint32_t drawn_indices = stream.index_count;
+    if (draw.ranges == nullptr || whole_meshes_) {
+        check(calls::draw(context, primitive, index_format, stream.indices, stream.index_count));
+    } else {
+        const auto* indices = static_cast<const uint8_t*>(stream.indices);
+        const uint32_t index_bytes = stream.index32 ? 4 : 2;
+        drawn_indices = 0;
+        for (uint32_t i = 0; i < draw.range_count; ++i) {
+            const DrawRange& range = draw.ranges[i];
+            check(calls::draw(context, primitive, index_format, indices + size_t{range.first} * index_bytes, range.count));
+            drawn_indices += range.count;
+        }
+    }
     if (timed) current_frame_.draw_us += calls::now_us() - before;
     ++current_frame_.draws;
     ++scene_info_.draws;
     if (census_frame_)
-        count_draw(draw, stream.vertex_count, stream.index_count, fragment_off, programs.vertex_trimmed);
+        count_draw(draw, stream.vertex_count, drawn_indices, fragment_off, programs.vertex_trimmed);
     scene_info_.vertices += stream.vertex_count;
-    scene_info_.indices += stream.index_count;
-    current_frame_.indices += stream.index_count;
+    scene_info_.indices += drawn_indices;
+    current_frame_.indices += drawn_indices;
     if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
     if (setup.without_blur && setup.without_scale && pixel->noblur_noscale >= 0) ++current_frame_.noscale_draws;
     return true;
@@ -625,6 +638,8 @@ void GxmSink::draw(const SinkDraw& draw) {
         left_out(1, draw.index_count);
         return;
     }
+    // none of the mesh may show (run_pass.h): no call for it, as for the draw above
+    if (draw.ranges != nullptr && draw.range_count == 0 && !whole_meshes_) return;
     if (draw_records_++ % kTimedDraw != 0) {
         submit(draw, false);
         return;
@@ -745,6 +760,11 @@ void GxmSink::rewind_to_frame_start() {
 
 void GxmSink::use_whole_constants(bool use) {
     whole_constants_ = use;
+    if (use) rewind_to_frame_start();
+}
+
+void GxmSink::use_whole_meshes(bool use) {
+    whole_meshes_ = use;
     if (use) rewind_to_frame_start();
 }
 

@@ -229,7 +229,7 @@ RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect&
     for (const double e : eye) largest = std::max(largest, std::fabs(e));
     if (!(largest > 0) || !std::isfinite(largest)) return view;
     for (int k = 0; k < 4; ++k) view.eye[k] = static_cast<float>(sign * eye[k] / largest);
-    view.facing = true;
+    view.facing = 1;
     return view;
 }
 
@@ -337,7 +337,7 @@ bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCou
         if (side == Side::kBehind || side == Side::kOutside) {
             ++counts.outside_runs;
             counts.outside_triangles += last - first;
-        } else if (side == Side::kInFront && view.facing && faces_away(group, lane, view.eye, eye_size)) {
+        } else if (side == Side::kInFront && view.facing != 0 && faces_away(group, lane, view.eye, eye_size)) {
             ++counts.facing_runs;
             counts.facing_triangles += last - first;
         } else {
@@ -348,7 +348,7 @@ bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCou
     return any;
 }
 
-uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, DrawRange* out) {
+uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, DrawRange* out, uint32_t most) {
     uint32_t ranges = 0;
     for (uint32_t word = 0; word * 32 < runs.count; ++word) {
         for (uint32_t bits = mask[word]; bits != 0; bits &= bits - 1) {
@@ -359,7 +359,7 @@ uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, Dr
             if (ranges != 0) {
                 DrawRange& before = out[ranges - 1];
                 // a strip's neighbours share two indices
-                if (range.first <= before.first + before.count + gap || ranges == kMaxDrawRanges) {
+                if (range.first <= before.first + before.count + gap || ranges == most) {
                     before.count = range.first + range.count - before.first;
                     continue;
                 }

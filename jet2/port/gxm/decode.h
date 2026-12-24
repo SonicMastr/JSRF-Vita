@@ -53,13 +53,18 @@ struct SinkDraw {
     bool blend_off;   // DrawRecord::blend_off
     bool blend_off_by_region;   // DrawRecord::blend_off_by_region
     uint8_t alpha;   // jet2::gxm::AlphaDecision (alpha.h)
+    // Of kept geometry, when its runs were tested (run_pass.h): only these indices may show and are drawn, none
+    // when range_count is 0. Null: the whole mesh.
+    const DrawRange* ranges;
+    uint32_t range_count;
 };
 
 // What each --shot-frames frame is drawn twice for, or kNone: once. kAlphaRules: the second drawing keeps the alpha
 // test (JET2_GXM_DISCARD=check). kReferencePrograms: the second drawing takes the reference bank's programs
-// (JET2_REFERENCE_BANK). kConstantRows: nothing else changes (JET2_GXM_ROWS=check). Every second drawing also takes the
+// (JET2_REFERENCE_BANK). kConstantRows: nothing else changes (JET2_GXM_ROWS=check).
+// kRuns: the second drawing draws whole meshes (JET2_GXM_RUNS=check). Every second drawing also takes the
 // whole vertex blocks of the row check, where the recorder made them.
-enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms, kConstantRows };
+enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms, kConstantRows, kRuns };
 
 // The frames of a list as JET2_SHOT_FRAMES holds them, "N,M"; none for null. Reading stops at anything else.
 std::vector<uint32_t> frames_named(const char* list);
@@ -104,6 +109,8 @@ public:
     virtual void keep_alpha_test(bool keep) { (void)keep; }
     // For the second drawing of a shot: draw with DrawRecord's whole vertex block where it has one (the row check).
     virtual void use_whole_constants(bool use) { (void)use; }
+    // For the second drawing of a shot: draw whole meshes, whatever SinkDraw::ranges say (the runs check).
+    virtual void use_whole_meshes(bool use) { (void)use; }
     virtual void use_reference_programs(bool use) { (void)use; }
     virtual void write_shot(uint32_t frame, const char* name) { (void)frame, (void)name; }
 };

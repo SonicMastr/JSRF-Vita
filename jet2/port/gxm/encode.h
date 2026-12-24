@@ -68,6 +68,8 @@ struct DrawInfo {
     bool blend_off = false;                     // DrawRecord::blend_off
     bool blend_off_by_region = false;           // DrawRecord::blend_off_by_region
     uint8_t alpha = 0;                          // DrawRecord::alpha
+    // Kept geometry whose runs are tested against this view (run_pass.h), else null; valid during submit.
+    const RunRequest* runs = nullptr;
     gpu::Texture* textures[4] = {};             // instead of the draw's (white stand-ins)
     const gpu::Sampler* samplers[4] = {};       // for each texture that is set; valid during submit
 };

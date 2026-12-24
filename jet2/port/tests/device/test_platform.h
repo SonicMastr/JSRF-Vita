@@ -47,6 +47,8 @@ struct Call {
     bool without_scale = false;
     bool blend_off = false, blend_off_by_region = false;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
+    bool cut = false;    // the runs were tested: only `ranges` of the indices are drawn
+    std::vector<jet2::gxm::DrawRange> ranges;
     // of creations
     gpu::TextureDesc desc;
     std::vector<uint8_t> data;
@@ -183,6 +185,8 @@ public:
         call.blend_off = d.blend_off;
         call.blend_off_by_region = d.blend_off_by_region;
         call.alpha = d.alpha;
+        call.cut = d.ranges != nullptr;
+        if (call.cut) call.ranges.assign(d.ranges, d.ranges + d.range_count);
         add(std::move(call));
     }
     void texture_scanned(gpu::Texture* texture, const jet2::gxm::TextureFacts& facts) override {

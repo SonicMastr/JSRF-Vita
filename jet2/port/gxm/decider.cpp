@@ -4,6 +4,7 @@
 #include <cstring>
 #include <new>
 
+#include "geometry.h"
 #include "objects.h"
 #include "region.h"
 
@@ -289,6 +290,13 @@ void Decider::draw(DrawRecord& r) {
     bool by_region = false;
     r.blend_off = blend_is_off(d, decision, options_.keep_alpha_test, by_region);
     r.blend_off_by_region = by_region;
+    if (found.runs != nullptr && options_.runs != nullptr) {
+        // the request and the ranges are in the record, which is this thread's until it passes it on
+        auto* request = reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
+        const jet2gxm::GeometryPlan& plan = d.geometry->kept->plan;
+        options_.runs->test(d.geometry->runs.get(), cell_order(*d.state), plan.index_count, plan.vertex_count, *request,
+                            reinterpret_cast<DrawRange*>(request + 1));
+    }
 }
 
 }  // namespace jet2::gxm

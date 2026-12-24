@@ -88,6 +88,7 @@ struct Geometry {
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
     uint32_t cells_bytes = 0;   // of triangle_cells, for the census (the device thread's)
+    uint32_t runs_bytes = 0;    // of runs; 0: it has none (the device thread's)
     // the smallest w of each float4 of the vertices; -1: a NaN, or not known
     float min_w[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     // and the largest; infinity for a float4 past the stride, or not known
@@ -95,7 +96,7 @@ struct Geometry {
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the decisions' (region.h)
-    std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS, or null (runs.h); the device layer's
+    std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS, or null (runs.h); the decisions'
 };
 
 }  // namespace gpu

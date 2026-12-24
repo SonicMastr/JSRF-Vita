@@ -110,6 +110,8 @@ struct KeptMeshes {
 // objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
 // (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
 jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
+// M34: whether the runs of kept meshes are tested and only what may show drawn, with JET2_GXM_RUNS=1 (run_pass.h).
+jet2::ab::Switch draw_runs("JET2_M34_RUNS");
 
 // M33a: whether the draws' decisions are made on a thread of their own (decider.h), read once at start.
 bool wants_encode_thread() {
@@ -152,6 +154,7 @@ struct GeometryScanned final : ScanResult {
         geometry->zero_w = scan.zero_w;
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
+        geometry->runs = std::move(scan.runs);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
     }
 };
@@ -257,6 +260,7 @@ struct GxmDevice::Impl {
     // JET2_GXM_ROWS (constant_plan.h): which rows of a vertex program's constants a draw writes.
     RowsMode rows_mode = RowsMode::kMesh;
     RunPass runs;   // JET2_GXM_RUNS
+    std::unique_ptr<RunTester> run_tester;   // the decisions' half, while the mode is on
     std::vector<uint32_t> checked_frames;   // of kCheck: JET2_SHOT_FRAMES
     uint64_t address_wanted = 0;   // ConstantPlan::columns of every vertex shader so far
 
@@ -360,6 +364,10 @@ void GxmDevice::read_rows_mode() {
 // JET2_GXM_ENCODE: where the draws' decisions are made (decider.h).
 void GxmDevice::start_decisions() {
     Impl& i = *impl_;
+    if (i.runs.mode() != RunsMode::kOff) {
+        i.run_tester = std::make_unique<RunTester>(i.runs.mode(), i.runs.gap());
+        i.decisions.runs = i.run_tester.get();
+    }
     i.decider = std::make_unique<Decider>(i.decisions);
     const bool wanted = wants_encode_thread();
     if (wanted) i.encode_wake = i.platform->make_wake_signal("jet2 encode");
@@ -606,8 +614,8 @@ std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Geometry& geometry, Geometry
         impl_->cells_bytes += geometry.cells_bytes;
     }
     geometry.address_values = std::move(scan.address_values);
-    geometry.runs = std::move(scan.runs);
-    if (geometry.runs) impl_->runs.held(*geometry.runs, true);
+    geometry.runs_bytes = scan.runs ? static_cast<uint32_t>(scan.runs->bytes()) : 0;
+    if (geometry.runs_bytes != 0) impl_->runs.held(geometry.runs_bytes, true);
     geometry.row_memo = RowMemo();   // made without the addresses: all of c[]
     auto result = std::make_unique<GeometryScanned>();
     result->geometry = &geometry;
@@ -822,7 +830,7 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
         i.cells_meshes--;
         i.cells_bytes -= geometry->cells_bytes;
     }
-    if (geometry->runs) i.runs.held(*geometry->runs, false);
+    if (geometry->runs_bytes != 0) i.runs.held(geometry->runs_bytes, false);
     note_use(geometry);
     i.kept_meshes.add(*geometry->kept, false);
     i.geometry.release(geometry->kept);
@@ -927,7 +935,10 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
         for (gpu::Texture* texture : info.textures) note_use(texture);
         note_use(draw.geometry);
     }
-    if (i.runs.mode() == RunsMode::kCount) i.runs.count(draw, now_ns);
+    RunRequest request;   // the decisions test the runs and the record carries the ranges (run_pass.h)
+    if (i.runs.mode() != RunsMode::kOff && (i.runs.mode() == RunsMode::kCount || draw_runs.on()) &&
+        i.runs.request(draw, request))
+        info.runs = &request;
     i.recorder->submit(draw, info);
 }
 
@@ -1013,7 +1024,7 @@ void GxmDevice::log_stats() {
     if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
     std::string runs;
-    if (i.runs.report(current.frames - i.logged.frames, runs)) log(runs);
+    if (i.run_tester && i.runs.report(current.frames - i.logged.frames, i.run_tester->tally(), runs)) log(runs);
     log(stats_line(current - i.logged, now - i.logged_at_ns));
     i.logged = current;
     i.logged_at_ns = now;

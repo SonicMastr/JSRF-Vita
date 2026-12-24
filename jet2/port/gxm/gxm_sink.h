@@ -127,6 +127,7 @@ public:
     void set_vsync(bool on) override;
     void keep_alpha_test(bool keep) override;
     void use_whole_constants(bool use) override;
+    void use_whole_meshes(bool use) override;
     void use_reference_programs(bool use) override;
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
@@ -203,6 +204,7 @@ private:
     uint32_t scene_place_ = 0;
     bool keep_alpha_test_ = false;
     bool whole_constants_ = false;   // the row check's second drawing (SinkDraw::vertex_constants_whole)
+    bool whole_meshes_ = false;      // the runs check's second drawing (SinkDraw::ranges)
     bool reference_programs_ = false;  // the frame compare's second drawing (ShotCompare)
     // of that drawing: its draws, and those that took another program than the first drawing's
     uint32_t reference_draws_ = 0, reference_draws_changed_ = 0;

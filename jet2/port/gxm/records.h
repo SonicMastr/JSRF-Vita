@@ -47,6 +47,7 @@
 #include <vector>
 
 #include "gpu.h"
+#include "run_pass.h"
 #include "ring.h"
 #include "texture_facts.h"
 
@@ -110,11 +111,13 @@ struct ReadResult {
 //   kDrawWholeConstants     the row check's second vertex block with every row (encode.h DrawInfo::check_rows)
 //   kDrawPixelFacts         of the pixel constants, what the decisions read     PixelFacts
 //   kDrawVertexAlpha        of the vertex constants, what they read             VertexAlphaFacts
+//   kDrawRuns               the runs test of kept geometry (run_pass.h)         RunRequest, then `room` DrawRange
 //
 // The last two are only for the decisions (decider.h), which the record's writer makes no part of: the pixel facts with
 // the first record that reads a new pixel block with the game's constants, the vertex alpha with every draw whose
 // program takes it from the constants. The decisions then change alpha, blend_off, blend_off_by_region and left_out
-// in the record, in place, before the render thread may read it.
+// in the record, in place, before the render thread may read it; of kDrawRuns they write the request's count and
+// the ranges.
 //
 // "samplers of the stages with a texture: the others' are not looked at" (:72).
 // Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
@@ -156,7 +159,8 @@ struct DrawRecord {
 
 // DrawRecord::parts.
 constexpr uint8_t kDrawTargets = 1, kDrawView = 2, kDrawState = 4, kDrawBlend = 8, kDrawWholeConstants = 16,
-                  kDrawPixelFacts = 32, kDrawVertexAlpha = 64;
+                  kDrawPixelFacts = 32, kDrawVertexAlpha = 64,
+                  kDrawRuns = 128;
 
 // PixelConstants (Jet2 shaders.cpp): the bytes of textureFactor.a, alphaReference.x and textureScale[0].
 constexpr uint32_t kTextureFactorAlphaBytes = 316, kAlphaReferenceBytes = 320, kTextureScaleBytes = 336;
@@ -196,7 +200,8 @@ constexpr uint32_t kMaxDrawRecordBytes = sizeof(DrawRecord) + sizeof(DrawTargets
                                          sizeof(gpu::State) + 4 * sizeof(float) +
                                          4 * sizeof(RecordPtr<gpu::Texture>) + 4 * sizeof(gpu::Sampler) +
                                          sizeof(RecordPtr<const uint8_t>) + sizeof(PixelFacts) +
-                                         sizeof(VertexAlphaFacts);
+                                         sizeof(VertexAlphaFacts) + sizeof(RunRequest) +
+                                         kMaxDrawRanges * sizeof(DrawRange);
 
 // What a draw record holds besides what it changes in the kept parts.
 struct DrawFound {
@@ -205,6 +210,7 @@ struct DrawFound {
     const uint8_t* pixel_facts;       // where the record holds a PixelFacts (copy it out: 4-byte aligned), or null
     bool has_vertex_alpha;
     VertexAlphaFacts vertex_alpha;    // when has_vertex_alpha
+    const uint8_t* runs;              // where the record holds a RunRequest and its ranges (4-byte aligned), or null
 };
 
 // Reads a draw record: what it holds of the kept parts goes into `kept`, the rest into `found`.
@@ -245,6 +251,7 @@ inline void read_draw_record(const DrawRecord& r, DrawParts& kept, DrawFound& fo
     }
     found.has_vertex_alpha = (r.parts & kDrawVertexAlpha) != 0;
     if (found.has_vertex_alpha) part(&found.vertex_alpha, sizeof found.vertex_alpha);
+    found.runs = (r.parts & kDrawRuns) != 0 ? at : nullptr;
 }
 
 // What a scan of a texture or mesh found, on its way into the object's alpha facts (decider.h): applied in the order of
@@ -391,6 +398,6 @@ static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord
 // gpu.h compares these as bytes: copied as they are.
 static_assert(sizeof(gpu::State) == 24 && sizeof(gpu::Sampler) == 32, "gpu.h's State and Sampler have changed");
 // On the Vita (32-bit pointers) a draw's head is 56 bytes, and a draw like the one before with one texture is 60.
-static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 56 && kMaxDrawRecordBytes == 352), "");
+static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 56 && kMaxDrawRecordBytes == 716), "");
 
 }  // namespace jet2::gxm

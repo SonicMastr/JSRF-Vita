@@ -1692,6 +1692,11 @@ std::string in_words(Harness& h) {
         words += " " + std::to_string(c.stride) + " " + std::to_string(c.index_count) + " " + std::to_string(c.frame);
         words += " " + std::to_string(c.without_blur) + std::to_string(c.without_scale) + std::to_string(c.blend_off) +
                  std::to_string(c.blend_off_by_region) + " " + std::to_string(c.alpha);
+        if (c.cut) {   // the runs were tested (gxm/runs.h)
+            words += " cut";
+            for (const auto& range : c.ranges)
+                words += " " + std::to_string(range.first) + "+" + std::to_string(range.count);
+        }
         if (c.op == "texture_scanned")
             words += " " + std::to_string(c.facts.min_alpha) + " " + std::to_string(c.facts.has_grid) +
                      (c.facts.has_grid ? " " + bytes(c.facts.grid.smallest, sizeof c.facts.grid.smallest) : std::string());
@@ -1846,6 +1851,7 @@ struct RunScene : Scene {
 
     std::string runs_line() {
         harness.frame();
+        harness.drain();   // the decisions have tested every draw
         log_lines().clear();
         harness.device->log_stats();
         for (const std::string& line : log_lines())
@@ -1924,6 +1930,60 @@ TEST_CASE("device: a mesh of another topology than the draw's, or without the po
     CHECK(line.find("a frame 0 draws with runs (1 kept without") != std::string::npos);
 }
 
+TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may show") {
+    const Environment mode("JET2_GXM_RUNS", "1");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    REQUIRE(geometry->runs != nullptr);
+    s.submit(geometry);                        // the square at 40 is outside the view
+    s.draw.state.cull = gpu::CULL_FRONT;       // and the other faces away: nothing is left
+    s.submit(geometry);
+    s.draw.state.cull = gpu::CULL_NONE;
+    s.draw.state.wireframe = 1;                // not tested
+    s.submit(geometry);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 3);
+    REQUIRE(draws[0].cut);
+    REQUIRE(draws[0].ranges.size() == 1);
+    CHECK(draws[0].ranges[0].first == 0);
+    CHECK(draws[0].ranges[0].count == 384);   // the first square's 128 triangles
+    CHECK(draws[1].cut);
+    CHECK(draws[1].ranges.empty());
+    CHECK_FALSE(draws[2].cut);
+    const std::string line = s.runs_line();
+    CAPTURE(line);
+    // two tested draws of three; their 1536 indices, 384 submitted
+    CHECK(line.find("a frame 2 draws with runs (1 kept without, 1 left out whole), 512 triangles, 128 facing away, "
+                    "256 out of view; indices 384 of 1536") != std::string::npos);
+}
+
+TEST_CASE("device: the ranges are the same decided inline and on the encode thread") {
+    const Environment mode("JET2_GXM_RUNS", "1");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    const auto play = [](const char* where) {
+        const Environment encode("JET2_GXM_ENCODE", where);
+        Harness h;
+        RunScene s(h);
+        gpu::Geometry* geometry = s.create();
+        for (uint32_t i = 0; i < 200; ++i) {
+            s.draw.state.cull = i % 3 == 0 ? gpu::CULL_FRONT : i % 3 == 1 ? gpu::CULL_BACK : gpu::CULL_NONE;
+            s.submit(geometry);
+            if (i % 50 == 49) h.frame();
+        }
+        h.frame();
+        h.drain();
+        return in_words(h);
+    };
+    const std::string inline_calls = play("inline");
+    CHECK(inline_calls.find(" cut 0+384") != std::string::npos);
+    const std::string thread_calls = play("thread");
+    REQUIRE(thread_calls.size() == inline_calls.size());
+    CHECK(thread_calls == inline_calls);
+}
+
 TEST_CASE("device: the runs of a mesh the scan thread scans are there once it is published") {
     const Environment mode("JET2_GXM_RUNS", "count");
     const Environment size("JET2_GXM_RUNS_SIZE", "8");
@@ -1933,6 +1993,7 @@ TEST_CASE("device: the runs of a mesh the scan thread scans are there once it is
     CHECK(geometry->runs == nullptr);
     CHECK(h.scan() > 0);
     h.frame();
+    h.drain();   // the decisions took the scan's record
     REQUIRE(geometry->runs != nullptr);
     CHECK(geometry->runs->count == 32);
     h.device->Release(geometry);

@@ -87,14 +87,14 @@ struct PixelRect {
 };
 
 // What the test needs of a draw, made once a draw.
-struct RunView {
+struct RunView {   // trivially copyable: it goes in a draw record
     // Left, right, top, bottom: a point in front of the eye with dot(screen[i], (p, 1)) < 0 is outside that edge.
     float screen[4][4];
     float w[4];          // the clip w
     // The eye as a homogeneous point (the null vector of the clip rows' x, y, w), turned by the cull mode: a triangle of
     // normal n through p is culled when n . (eye.xyz - eye.w * p) < 0.
     float eye[4];
-    bool facing = false;   // the draw culls a side
+    uint32_t facing = 0;   // the draw culls a side
 };
 // `viewport`: gpu::Draw::viewport (x, y, width, height; width and height above 0). `cull`: gpu::State::cull.
 RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect& pixels, uint8_t cull);
@@ -112,9 +112,10 @@ struct RunCounts {
 // may: the whole mesh shows nothing.
 bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts);
 
-// The ranges that draw the runs of `mask`, in order, joined across gaps of up to `gap` indices; at most
-// kMaxDrawRanges, the last of which then runs to the last run of the mask. Returns how many.
-uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, DrawRange* out);
+// The ranges that draw the runs of `mask`, in order, joined across gaps of up to `gap` indices; at most `most`
+// (1 or more), the last of which then runs to the last run of the mask. Returns how many.
+uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, DrawRange* out,
+                    uint32_t most = kMaxDrawRanges);
 
 // The vertices that only the triangles outside `ranges` use: what a draw of the ranges saves at least, the vertex reuse
 // aside. Needs RunSettings::keep_indices. `scratch` is kept by the caller between calls.
