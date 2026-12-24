@@ -13,7 +13,8 @@
 //                                          types FetchAttribute gives 0, 0, 0, 1)
 //   any other                              4 floats
 //
-// Components past the stored ones must read as 0, 0, 0, 1, which the floats rely on: every float form is then exact.
+// Components past the stored ones must read as 0, 0, 0, 1; with that, every float form is exact. The graphics guide
+// (line 827) says the patcher's code supplies them but not with which values, and this has not been checked on a Vita.
 #include <cstddef>
 #include <cstdint>
 #include <memory>

@@ -30,7 +30,7 @@ void InlineResourceWorker::write_geometry(gpu::Geometry& geometry, void* block, 
     const auto* bytes = static_cast<const uint8_t*>(block);
     std::string error;
     if (!jet2gxm::write_geometry(plan, reinterpret_cast<const float*>(bytes),
-                                 reinterpret_cast<const uint32_t*>(bytes + plan.vertex_bytes),
+                                 reinterpret_cast<const uint32_t*>(bytes + size_t{plan.source_stride} * plan.vertex_count),
                                  geometry.kept->memory.data, error))
         geometry.broken.store(true, std::memory_order_relaxed);
     geometry.ready.store(true, std::memory_order_release);
