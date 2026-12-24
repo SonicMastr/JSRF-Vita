@@ -1,9 +1,10 @@
-// The game's walks of a stage's people (CEffectList) from the table of jet2/port/game/people.h, against the walks as
-// the game writes them. The game's own text is compiled twice, without the edits (original.inc) and with them
-// (patched.inc), both written by test_people.py into a folder outside the repository: the walks, the list's
-// constructor and destructor, the element's Update, Draw, GetVisibility, DrawShadow_MAYBE and
-// DrawSecondPass_MAYBE, and Progress::Animate. The state functions, TryStart, the poses of the animations and
-// everything that draws are stubs that change the element as they like and write down what they are given.
+// The game's walks of a stage's people (CEffectList) from the table of jet2/port/game/people.h, and the matrices kept for
+// their second pass (pose_keep.h), against the walks as the game writes them. The game's own text is compiled twice,
+// without the edits (original.inc) and with them (patched.inc), both written by test_people.py into a folder outside
+// the repository: the walks, the list's constructor and destructor, the element's Update, Draw, GetVisibility,
+// DrawShadow_MAYBE and DrawSecondPass_MAYBE, and Progress::Animate. The state functions, TryStart, the poses of the
+// animations and everything that draws are stubs that change the element as they like and write down what they are
+// given.
 //
 // The table leaves an element alone that needs no drawing, so the element's distance, flags and visibility fall behind
 // the table's. After every walk the test fills those with nonsense: an element's code that ran without them written back
@@ -437,7 +438,11 @@ int main() {
         printf("the table never left an element alone\n");
         failures++;
     }
-    printf("people: %lu words compared, %lu poses against %lu, %d differences\n", compared,
-           posedPatched, posedOriginal, failures);
+    if (jet2_pose_keep.given == 0 || posedPatched >= posedOriginal) {
+        printf("no second pass took the kept matrices (%lu poses against %lu)\n", posedPatched, posedOriginal);
+        failures++;
+    }
+    printf("people: %lu words compared, %lu poses against %lu, %u kept poses given, %d differences\n", compared,
+           posedPatched, posedOriginal, jet2_pose_keep.given, failures);
     return failures != 0;
 }

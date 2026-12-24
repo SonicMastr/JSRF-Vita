@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pose_keep.h"
+
 template <class Element>
 struct Jet2Person {
     Element * element;
@@ -103,7 +105,9 @@ struct Jet2People {
         bool known[kKinds] = {};
         const float farthest = 400.0f * DrawScale();   // the game reads them for every person; they cannot change here
         const float whole = 300.0f * DrawScale();
+        const float close = 50.0f * DrawScale();
         shownCount = 0;
+        jet2_pose_keep.begin();
         for (unsigned i = 0; i < count; i++) {
             Jet2Person<Element> & person = people[i];
             if (i + 4 < count) __builtin_prefetch(&people[i + 4]);
@@ -130,9 +134,11 @@ struct Jet2People {
             }
 
             if (!(flags & 2) && (visibility == 2 || visibility == 3)) {
+                jet2_pose_keep.keep(visibility == 2 && depth <= close);
                 PushMatrix();
                 run(person, [](Element * element) { element->Draw(); });
                 PopMatrix();
+                jet2_pose_keep.keep(false);
                 if (!(person.flags & 2) && person.visibility == 2) shown[shownCount++] = static_cast<uint16_t>(i);
             } else {
                 person.cameraDistance = depth;
@@ -152,7 +158,7 @@ struct Jet2People {
         }
     }
 
-    // The third loop: the second pass of the near ones.
+    // The third loop: the second pass of the near ones. The pose is the first draw's (pose_keep.h).
     void drawSecondPass() {
         const float close = 50.0f * DrawScale();
         for (unsigned i = 0; i < shownCount; i++) {
@@ -162,6 +168,7 @@ struct Jet2People {
             run(person, [](Element * element) { element->DrawSecondPass_MAYBE(); });
             PopMatrix();
         }
+        jet2_pose_keep.end();
     }
 
 private:

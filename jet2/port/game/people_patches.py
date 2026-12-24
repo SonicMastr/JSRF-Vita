@@ -1,11 +1,15 @@
-"""The pedestrians of a stage from a table (people.h): config.PATCH_LISTS. Each of CEffectList's walks takes the table when the list has one and stays the game's own loop
+"""The pedestrians of a stage from a table (people.h), and their second pass's pose from the first's (pose_keep.h):
+config.PATCH_LISTS. Each of CEffectList's walks takes the table when the list has one and stays the game's own loop
 below it (a list too long for a table, or no memory). tests/game/test_people.py runs both."""
 from pathlib import Path
 
 GAME = Path(__file__).resolve().parent
 PEOPLE = (GAME / 'people.h').as_posix()
+POSE_KEEP = (GAME / 'pose_keep.h').as_posix()
 EFFECT_LIST = 'JSRF/Effect/CEffectList.cpp'
+PROGRESS = 'JSRF/Mission/Progress.cpp'
 WHY = 'a person that needs no drawing is not touched'
+ONCE = 'a person drawn twice is posed once'
 MARK = '   // [jet2/port/game]'
 
 CONSTRUCTOR = 'CEffectList::CEffectList(CActBase * lpParent, eACTID ActID, eACTFLAG Flags, BYTE * table)\n'
@@ -41,4 +45,13 @@ GAME_EDITS = [
      '\t\tg_pMGameGLInterface->SetBlendFunc(0x302, 0x303);\n'
      '\t\tpeople->drawSecondPass();\n'
      '\t\treturn;\n\t}\n', 1, WHY),
+    (PROGRESS, 'void Progress::Animate(Motion * anim, float frame) {\n\tif (anim != 0) {\n'
+     '\t\tDrawAnimated(this, this->meshes, anim, frame, 2);\n',
+     f'#include "{POSE_KEEP}"   // jet2/port/game: a pose asked for again\n'
+     'void Progress::Animate(Motion * anim, float frame) {\n\tif (anim != 0) {\n'
+     '\t\tif (jet2_pose_keep.give(this->matrices, this->matrixCount, this, anim, frame,\n'
+     '\t\t                        GetCurrentMatrixPointer())) return;' + MARK + '\n'
+     '\t\tDrawAnimated(this, this->meshes, anim, frame, 2);\n'
+     '\t\tjet2_pose_keep.take(this->matrices, this->matrixCount, this, anim, frame,\n'
+     '\t\t                    GetCurrentMatrixPointer());' + MARK + '\n', 1, ONCE),
 ]
