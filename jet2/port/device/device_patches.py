@@ -292,6 +292,71 @@ DRAW_PATH = [
           'on the picture, so the title screen does not move it'),
 ]
 
+# A kept draw of an entry that is as it was, from the table of two lines (kept_table.h) instead of the map's node.
+# Everything the long way checks is checked here too; anything to look at (a write, a turn, a suspect, a sample word)
+# goes the long way, which drops the copy before it changes the entry and puts it back once all is well.
+DRAW_HOT = (
+    '// [jet2/port] A kept draw from the copy of its entry (jet2/port/device/kept_table.h). -1: go the long way; 0: not\n'
+    '// drawn, as DrawKept\'s false; 1: drawn.\n'
+    'static int DrawHot(const GeometryKey & key, UINT count, const WORD * indices, UINT first, UINT stride) {\n'
+    '\tconst unsigned slot = s_kept.find(key);\n'
+    '\tif (slot == s_kept.kNone) return -1;\n'
+    '\tjet2::device::KeptHot & hot = s_kept.hot(slot);\n'
+    '\tGeometryEntry * e = s_kept.full(slot);\n'
+    '\tstatic jet2::device::GenerationMemo indexGeneration, vertexGeneration;\n'
+    '\tconst uintptr_t vertexBase = key.vertices;\n'
+    '\tconst uint32_t indexWritten = indices ? indexGeneration.of(jet2::device::tracker.generations, '
+    'jet2::device::tracker.announced, (uintptr_t)D3D__IndexData) : 1;\n'
+    '\tconst uint32_t vertexWritten = vertexGeneration.of(jet2::device::tracker.generations, '
+    'jet2::device::tracker.announced, vertexBase);\n'
+    '\tif (indexWritten != hot.index_written || vertexWritten != hot.vertex_written ||\n'
+    '\t    (int32_t)(jet2::device::tracker.schedule.frame() - hot.turn) >= 0 ||\n'
+    '\t    jet2::device::tracker.suspected(e->verify)) return -1;\n'
+    '\tconst BYTE * vertices = (const BYTE *)vertexBase + (size_t)(first + hot.low) * stride;\n'
+    '\tconst size_t vertexBytes = (size_t)hot.vertex_count * stride, indexBytes = (size_t)count * 2;\n'
+    '\tjet2::device::GeometrySample & samples = s_kept.samples(slot);\n'
+    '\tif (!(jet2::device::sample_later.on() && jet2::device::tracker.look_later(samples, e->verify, '
+    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten)) &&\n'
+    '\t    !samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes)) {\n'
+    '\t\tsamples.rewind();\n'
+    '\t\te->samples = samples;   // the long way looks at the same place, and hashes\n'
+    '\t\treturn -1;\n'
+    '\t}\n'
+    '\thot.frame = s_drawFrame;\n'
+    '\tPlace place = PlaceQuick(hot.vertex_count);\n'
+    '\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(hot.vertex_count, first + hot.low);\n'
+    '\tif (place == PLACE_UNKNOWN) return 0;\n'
+    '\tjet2::device::kept_draw();\n'
+    '\tDrawPlaced(place, hot.attributes, (gpu::Topology)hot.topology, (gpu::Geometry *)hot.geometry, '
+    'hot.vertex_count, hot.index_count);\n'
+    '\treturn 1;\n'
+    '}\n\n'
+    '// The copy of an entry that is kept and was never rewritten; one of over 64K vertices or indices is not copied.\n'
+    'static void KeepHot(const GeometryKey & key, GeometryEntry & e) {\n'
+    '\tif (e.changes || e.vertexCount > 0xFFFF || e.indexCount > 0xFFFF || e.low > 0xFFFF) return;\n'
+    '\tjet2::device::KeptHot hot = { e.geometry, e.indexWritten, e.vertexWritten,\n'
+    '\t\tjet2::device::tracker.schedule.next_turn(e.verify), s_drawFrame, (uint16_t)e.vertexCount, '
+    '(uint16_t)e.indexCount,\n'
+    '\t\t(uint16_t)e.low, e.attributes, e.topology };\n'
+    '\ts_kept.fill(key, hot, &e, e.samples);\n'
+    '}\n\n')
+
+# The hot copies beside the map: s_keptOn follows the switch, and a copy never outlives a change of its entry.
+KEPT_HOT = [
+    after('device.cpp', 'static jet2::device::Recent<decltype(s_geometry), 2048> s_recentGeometry;\n',
+          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn;\n',
+          'the copies of the entries a draw reads'),
+    before('device.cpp', 's_recentGeometry.forget();   // the sweep erases entries', 's_kept.clear();\n\t',
+           'the sweep sees the frames the copies were drawn in, and erases what none points to'),
+    before('device.cpp', 'GeometryEntry & e = s_recentGeometry.of(s_geometry, key, GeometryKeyHash()(key));',
+           'if (jet2::device::kept_hot.on() != s_keptOn) {\n\t\ts_kept.clear();\n\t\ts_keptOn = !s_keptOn;\n\t}\n'
+           '\tif (s_keptOn) {\n\t\tconst int hot = DrawHot(key, count, indices, first, stride);\n'
+           '\t\tif (hot >= 0) return hot != 0;\n\t\ts_kept.forget(key);   // the long way may change the entry\n\t}\n\t',
+           'a kept draw of an unchanged entry'),
+    before('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(',
+           'if (s_keptOn) KeepHot(key, e);\n\t', 'copied once all is well'),
+]
+
 # The state half of the placement, asked by PlaceOf and by PlaceFromFirstVertex.
 STATE_MAY_STRETCH = (
     '// Whether the state lets a draw be stretched or extended at all (jet2/port/device/placement.h may_stretch);\n'
@@ -348,7 +413,7 @@ PLACEMENT = [
      STATE_MAY_STRETCH + 'static Place PlaceOf(uint16_t attributes, UINT count, bool firstVertexOnly = false) {\n', 1,
      'one rule for what the state allows, and one vertex can be asked about'),
     before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n',
-           PLACE_FROM_FIRST_VERTEX, "a title draw's place from one vertex"),
+           PLACE_FROM_FIRST_VERTEX + DRAW_HOT, "a title draw's place from one vertex, and a draw from the table"),
     ('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) return false;',
      'Place place = PlaceQuick(e.vertexCount);\n'
      '\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(e.vertexCount, first + e.low);\n'
@@ -906,7 +971,8 @@ PARTS = [
 AFTER_GXM += PARTS
 
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
-              ADDRESS_CHECK + PER_DRAW + PACING + AFTER_GXM)
+              ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
+              AFTER_GXM)
 
 
 def host_edits():

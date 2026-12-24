@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+
 #include "counters.h"
 #include "generations.h"
 #include "geometry_sample.h"
@@ -29,6 +31,11 @@ public:
 
     void add(const void * key) {
         if (count_ < SIZE) keys_[count_++] = key;
+    }
+    bool contains(const void * key) const {
+        for (unsigned at = 0; at < count_; at++)
+            if (keys_[at] == key) return true;
+        return false;
     }
     // True when key is among them, which it then no longer is.
     bool take(const void * key) {
@@ -59,6 +66,10 @@ public:
 
     // The end of a frame: the schedule's clock, and what the worker found.
     void next_frame();
+    // True while the worker found the resource of this Verify changed and it has not been hashed here yet.
+    bool suspected(const Verify & verify) const { return suspects_.contains(&verify); }
+    // The count of announced writes (hooks.h raises it after the generation): generation_memo.h reads it.
+    std::atomic<uint32_t> announced{0};
     // True when a job was queued since the last call: the worker is then to be woken.
     bool queued_since_last_ask() {
         const bool queued = queued_;

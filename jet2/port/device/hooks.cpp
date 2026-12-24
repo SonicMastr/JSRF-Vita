@@ -71,6 +71,7 @@ void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
 ab::Switch sample_later("JET2_M33_SAMPLE");
+ab::Switch kept_hot("JET2_M33_TABLE");
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;
