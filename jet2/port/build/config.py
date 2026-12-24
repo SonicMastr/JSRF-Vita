@@ -11,7 +11,7 @@ PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_pat
                PORT / 'audio' / 'listener_patches.py', PORT / 'audio' / 'mixer_patches.py', PORT / 'game' / 'game_patches.py',
                PORT / 'game' / 'cars_patches.py', PORT / 'game' / 'people_patches.py',
                PORT / 'game' / 'bone_patches.py', PORT / 'game' / 'stage_patches.py',
-               PORT / 'game' / 'object_patches.py',
+               PORT / 'game' / 'object_patches.py', PORT / 'game' / 'collision_patches.py',
                PORT / 'game' / 'stage_list_patches.py',
                PORT / 'input' / 'input_patches.py', PORT / 'profile' / 'timer_patches.py',
                PORT / 'calls' / 'calls_patches.py']   # last: some of its anchors are text the lists above bring in

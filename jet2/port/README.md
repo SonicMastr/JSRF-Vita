@@ -128,6 +128,17 @@ gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 i
 (The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
 main memory), and the number in brackets what they would take as float4s.
 
+## The collision walks' triangles (`JET2_M40_*`)
+
+`game/collision_far.h` throws out a query's far triangles in NEON before the game builds their boxes; the result arrays
+are the game's byte for byte.
+
+| Variable | What it does |
+|---|---|
+| `JET2_M40_TRIANGLES` | a speed switch, on by default (`=0` the game's own tests; `JET2_AB` compares) |
+| `JET2_M40_COUNT=1` | a line a second (`m40:`): the walks' time a step and what they tested |
+| `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the filter would have thrown out, and must be 0 |
+
 ## The speed switches of M33 (`JET2_M33_*`)
 
 Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
