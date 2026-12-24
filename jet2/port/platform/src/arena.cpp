@@ -1,8 +1,13 @@
 // Small blocks come from 8 MB chunks, each a heap of its own; a block of 1 MB or more gets memory of its own, given
 // back when it is freed. Chunks are kept. The table of ranges is sorted by address, for HostOwns (on every free).
+//
+// Every malloc and free of the program comes here, from every thread, so little is done under the lock: a block is
+// zeroed after it is let go, and whether an address is a chunk's is answered without it.
 #include "arena.h"
 
 #include <string.h>
+
+#include <atomic>
 
 #include "os.h"
 
@@ -23,6 +28,11 @@ Range g_ranges[kMaxRanges];
 unsigned g_count;
 size_t g_reserved;
 size_t g_free;
+
+// The chunks again, in the order they were made: written under the lock, only ever added to, so that arena_owns reads
+// them without it. The count is raised after the entry is written.
+std::atomic<uintptr_t> g_chunks[kMaxRanges];
+std::atomic<unsigned> g_chunk_count;
 
 struct Lock {
     Lock() { os::arena_lock(); }
@@ -75,25 +85,46 @@ void* from_chunks(size_t bytes) {
         return nullptr;
     }
     add_range(base, kChunkBytes, space);
+    const unsigned chunk = g_chunk_count.load(std::memory_order_relaxed);
+    g_chunks[chunk].store((uintptr_t)base, std::memory_order_relaxed);
+    g_chunk_count.store(chunk + 1, std::memory_order_release);
     g_free += kChunkBytes;
     void* block = os::mspace_alloc(space, bytes);
     if (block) g_free -= os::mspace_usable(space, block);
     return block;
 }
 
+bool in_a_chunk(uintptr_t address) {
+    const unsigned count = g_chunk_count.load(std::memory_order_acquire);
+    for (unsigned i = 0; i < count; ++i)
+        if (address - g_chunks[i].load(std::memory_order_relaxed) < kChunkBytes) return true;
+    return false;
+}
+
+void* large_block(size_t bytes) {
+    Lock lock;
+    if (g_count == kMaxRanges) return nullptr;
+    void* base = os::block_alloc(bytes);  // zeroed
+    if (base) add_range(base, bytes, nullptr);
+    return base;
+}
+
+void* small_block(size_t bytes) {
+    Lock lock;
+    return from_chunks(bytes);
+}
+
 }  // namespace
+
+void* arena_alloc_unset(size_t bytes) {
+    if (bytes == 0) bytes = 1;
+    return bytes >= kLargeBytes ? large_block(bytes) : small_block(bytes);
+}
 
 void* arena_alloc(size_t bytes) {
     if (bytes == 0) bytes = 1;
-    Lock lock;
-    if (bytes >= kLargeBytes) {
-        if (g_count == kMaxRanges) return nullptr;
-        void* base = os::block_alloc(bytes);  // zeroed
-        if (!base) return nullptr;
-        add_range(base, bytes, nullptr);
-        return base;
-    }
-    void* block = from_chunks(bytes);
+    if (bytes >= kLargeBytes) return large_block(bytes);
+    void* block = small_block(bytes);
     if (block) memset(block, 0, bytes);
     return block;
 }
@@ -115,6 +146,7 @@ void arena_free(void* block) {
 }
 
 bool arena_owns(const void* address) {
+    if (in_a_chunk((uintptr_t)address)) return true;
     Lock lock;
     return range_of((uintptr_t)address) != nullptr;
 }
