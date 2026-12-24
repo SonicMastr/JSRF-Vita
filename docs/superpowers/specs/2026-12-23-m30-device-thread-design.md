@@ -40,8 +40,8 @@ device layer's.
 ```
 core 0   game thread     update, the draw traversal; records each Direct3D call into the call ring
 core 1   device thread   plays the call ring into Jet2's device layer (host/device.cpp), which records GXM draws
-core 2   render thread   plays the GXM ring into libgxm (as today, moved from core 1)
-core 3   mixer, vblank, ADX, file and verify workers
+core 2   render thread   plays the GXM ring into libgxm (as today, moved from core 1); CRI's and the file threads
+core 3   mixer, vblank, watchdog
 ```
 
 Phase 1 (this spec's plan): the split itself, with the game thread waiting at `D3DDevice_Swap` until the device thread
@@ -234,7 +234,8 @@ With the fourth core:
 
 CRI's threads and the file threads were on core 3 until 2026-12-24. There is no time slicing, so they ran only when the
 mixer slept, and in the market's crowd the mixer needed 94 to 141% of the core for seconds: the music's buffer holds
-0.37 s. The renderer uses about 22% of core 2 there.
+0.37 s. The renderer uses about 22% of core 2 there. With the mixer made too heavy on purpose, the first load then took
+more than the game's 15 s for a read and the game stopped itself; with this table the same run loads and plays on.
 
 Without it: the table of today (render on core 1, the rest on core 2), and `inline` mode.
 
