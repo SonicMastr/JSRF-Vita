@@ -1,0 +1,3 @@
+# s_waiting is a volatile count which Jet2's mixer reads without an atomic, between two voices, to learn that somebody
+# wants its lock; it was so before the port's edits of the locks. A read that comes late hands the lock over a voice late.
+race:s_waiting

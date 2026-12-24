@@ -7,9 +7,9 @@ REPO = Path(__file__).resolve().parents[3]
 PORT = REPO / 'jet2' / 'port'
 # Modules of further host file changes, applied in this order after edits.HOST_EDITS (edits.patch_list_edits).
 PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py',
-               PORT / 'audio' / 'sound_patches.py', PORT / 'game' / 'game_patches.py',
-               PORT / 'game' / 'cars_patches.py',
-               PORT / 'game' / 'people_patches.py',
+               PORT / 'audio' / 'sound_patches.py', PORT / 'audio' / 'link_patches.py',
+               PORT / 'audio' / 'listener_patches.py', PORT / 'game' / 'game_patches.py',
+               PORT / 'game' / 'cars_patches.py', PORT / 'game' / 'people_patches.py',
                PORT / 'game' / 'bone_patches.py',
                PORT / 'input' / 'input_patches.py', PORT / 'profile' / 'timer_patches.py',
                PORT / 'calls' / 'calls_patches.py']   # last: some of its anchors are text the lists above bring in
