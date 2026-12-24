@@ -35,7 +35,8 @@ ScanQueue::~ScanQueue() {
 
 bool ScanQueue::has_room(uint32_t bytes) const {
     const uint32_t waiting = head_.load(std::memory_order_relaxed) - tail_.load(std::memory_order_acquire);
-    return waiting < kSlots && pushed_bytes_ - done_bytes_.load(std::memory_order_acquire) + bytes <= limit_bytes_;
+    const uint32_t waiting_bytes = pushed_bytes_ - done_bytes_.load(std::memory_order_acquire);
+    return waiting < kSlots && static_cast<uint64_t>(waiting_bytes) + bytes <= limit_bytes_;
 }
 
 void ScanQueue::push(std::unique_ptr<ScanJob> job) {

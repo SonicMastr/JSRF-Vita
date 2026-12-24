@@ -248,6 +248,26 @@ TEST_CASE("scans: no job is pushed past the byte limit or the ring") {
     CHECK(staging.live() == 0);   // the queue released those never run
 }
 
+TEST_CASE("scans: the byte limit holds past 4 GB of jobs") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    ScanQueue queue(staging, wake, 1u << 31);
+    for (int n = 0; n < 4; ++n) {   // the counts of bytes wrap in the third
+        CAPTURE(n);
+        std::unique_ptr<ScanJob> job = texture_job(staging);
+        void* const block = job->block;
+        job->bytes = 0x60000000u;   // as the bound sees it
+        REQUIRE(queue.has_room(job->bytes));
+        queue.push(std::move(job));
+        CHECK(queue.has_room(0x20000000u));
+        CHECK_FALSE(queue.has_room(0x20000001u));
+        CHECK(queue.run_one());
+        CHECK(queue.take_done() != nullptr);
+        staging.release(block);
+    }
+    CHECK(staging.live() == 0);
+}
+
 TEST_CASE("scans: the end of the queue releases the blocks of jobs never run, and only those") {
     HeapStaging staging;
     jet2::gxm::CvWakeSignal wake;

@@ -76,8 +76,10 @@ private:
     ScanJob* ring_[kSlots] = {};
     std::atomic<uint32_t> head_{0};   // jobs pushed: written by the device thread
     std::atomic<uint32_t> tail_{0};   // jobs run: written by the scan thread
-    uint64_t pushed_bytes_ = 0;                    // the device thread's
-    std::atomic<uint64_t> done_bytes_{0};          // of the jobs run
+    // Bytes since the start, of the jobs pushed and of the jobs run: their difference waits. 32 bits, which wrap (the
+    // difference stays right, it is far below 4 GB): clang calls libatomic for 64, which the port does not link.
+    uint32_t pushed_bytes_ = 0;                    // the device thread's
+    std::atomic<uint32_t> done_bytes_{0};
     std::atomic<bool> stopping_{false};
     std::vector<gpu::SubData> levels_;             // the scan thread's
 };
