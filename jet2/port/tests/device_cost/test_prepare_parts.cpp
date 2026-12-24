@@ -148,6 +148,8 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
         {RecordType::kReleaseSurface, "release surface", kEveryDraw},   // a stage whose texture it was has none
         // M33's one record a flush: its word runs as state words, its texture runs as SetTexture (read every draw)
         {RecordType::kStateRuns, "state runs", kWords},
+        // M48's mesh: its stream and indices as their own records, its draw as draw indexed
+        {RecordType::kDrawMesh, "draw mesh", kCompared},
     };
     static_assert(sizeof kRecords / sizeof *kRecords == jet2::calls::kRecordTypeCount - 1, "a record without its reach");
     uint64_t seen = 0;

@@ -120,7 +120,11 @@ void D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8
 // Spec M30-D14. A release that leaves references changes a count and nothing else. The last one, and a release of
 // nothing, destroys or reads what the device thread may still use: it waits and is Jet2's.
 uint32_t D3DResource_Release(void* resource) {
-    if (!on_game_thread("D3DResource_Release") || mode() == Mode::Inline) return jet2dev_D3DResource_Release(resource);
+    if (!on_game_thread("D3DResource_Release") || mode() == Mode::Inline) {
+        const uint32_t answer = jet2dev_D3DResource_Release(resource);
+        buffers_changed();   // the last one frees a buffer, whose address another may get
+        return answer;
+    }
     if (resource && resource_references(resource) > 1) {
         if (mode() == Mode::Thread) return drop_reference(resource);
         const uint32_t expected = resource_references(resource) - 1;
