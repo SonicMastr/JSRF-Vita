@@ -78,4 +78,19 @@ POSE_EDITS = [
      'GetCurrentMatrixPointer(),\n\t\t                   &model->bounds.min.x, &model->bounds.max.x);\n', 1, POSED),
 ]
 
-GAME_EDITS = CONTACT_EDITS + POSE_EDITS
+# --- CSysColiManager::TestQueryPairs (collider_pairs.h) --------------------------------------------------------------
+# Every pair of collider queries (80 cars have a sphere each, the moving ones a box) went to its test, which began with
+# the masks and returned at once for most. The lists are read once into a table of the masks, and only the pairs the
+# masks let through reach their test, in the game's order. tests/game/test_collider_pairs.py.
+PAIRS_SIGNATURE = 'void CSysColiManager::TestQueryPairs() {\n\tthis->colliderResultCnt = 0;\n'
+PAIRS = 'the pairs of colliders are picked by a table of their masks'
+
+PAIR_EDITS = [
+    (COLLISION, PAIRS_SIGNATURE,
+     include('collider_pairs.h', 'the pairs of colliders by their masks') + PAIRS_SIGNATURE
+     + '\t// [jet2/port/game] the pairs the masks let through; the game\'s walk when a list is longer than the table\n'
+     '\tif (jet2_test_pairs(this, this->colliderSphereQueries, this->colliderCylinderQueries, '
+     'this->colliderBoxQueries)) return;\n', 1, PAIRS),
+]
+
+GAME_EDITS = CONTACT_EDITS + POSE_EDITS + PAIR_EDITS
