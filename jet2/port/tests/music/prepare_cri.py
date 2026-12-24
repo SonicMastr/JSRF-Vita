@@ -31,9 +31,9 @@ from jet2_scripts import load_jet2_build  # noqa: E402
 paths = config.Paths()
 shadow.prepare(load_jet2_build(paths), paths)
 
-# Jet2 has CRI's common blocks as one assembly file; jet2/vita/commons.py turns it into GNU .comm lines.
+# Jet2 has CRI's common blocks as one assembly file; jet2/port/build/commons.py turns it into GNU .comm lines.
 commons = out / 'cri_commons.S'
-subprocess.run([sys.executable, '-B', str(config.VITA / 'commons.py'),
+subprocess.run([sys.executable, '-B', str(config.PORT / 'build' / 'commons.py'),
                 str(paths.source / 'CRI' / 'data_00269A40.asm'), str(commons)], check=True)
 commons.write_text(re.sub(r'(?m)^@.*\n', '', commons.read_text()))   # '@' starts a comment on ARM only
 
