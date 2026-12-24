@@ -90,21 +90,6 @@ TEST_CASE("a list longer than the trail still walks, and asks only for elements 
     }
 }
 
-TEST_CASE("lists that share a walk keep a trail each, by their address") {
-    static Jet2Trails<4, Jet2Trail<16, 1, 0>> trails;
-    // two list objects 16 bytes apart pick different trails
-    alignas(64) static char heads[64];
-    CHECK(&trails.of(heads) != &trails.of(heads + 16));
-    CHECK(&trails.of(heads) == &trails.of(heads));
-
-    std::vector<Element> a(4), b(4);
-    std::vector<Element *> first = pointers(a), second = pointers(b);
-    pass(trails.of(heads), first);
-    pass(trails.of(heads + 16), second);
-    const auto asked = pass(trails.of(heads), first);
-    CHECK(asked[0] == std::vector<const char *>{first[1]->bytes});
-}
-
 TEST_CASE("a walk of a tree keeps one count through its recursion, from the root's start") {
     static Jet2TreeWalk<Jet2Trail<16, 2, 0>> walk;
     std::vector<Element> elements(7);

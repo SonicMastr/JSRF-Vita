@@ -154,45 +154,6 @@ struct NoTable { explicit NoTable(void *) {} };
 typedef NoTable Table_original;
 typedef Jet2DrawTableScope Table_patched;
 
-#define EFFECT_WORLD(space)                                                                                           \
-    namespace space {                                                                                                 \
-    struct ScratchPad {};                                                                                             \
-    static ScratchPad g_scratchPad;                                                                                   \
-    struct GLInterface { void SetBlendFunc(int a, int b) { g_log.push_back(-(a * 1000 + b) - 1); } };                 \
-    static GLInterface g_gl;                                                                                          \
-    static GLInterface * g_pMGameGLInterface = &g_gl;                                                                 \
-    struct EffectElement {                                                                                            \
-        int id;                                                                                                       \
-        unsigned flags;                                                                                               \
-        float cameraDistance;                                                                                         \
-        int visibility;                                                                                               \
-        EffectElement * next;                                                                                         \
-        void step(int what) {                                                                                         \
-            g_log.push_back(id * 16 + what);                                                                          \
-            if (!g_change) return;                                                                                    \
-            const unsigned chance = roll(30);                                                                         \
-            if (chance == 0 && next != nullptr) next = next->next;                                                    \
-            else if (chance == 1) next = new EffectElement{id + 1000, roll(4), (float)roll(900), (int)roll(3), next}; \
-            else if (chance == 2 && next != nullptr) next->cameraDistance = (float)roll(900);                         \
-        }                                                                                                             \
-        void Update() { step(1); }                                                                                    \
-        void TryStart() { step(2); }                                                                                  \
-        void Draw() { step(3); }                                                                                      \
-        void DrawShadow_MAYBE() { step(4); }                                                                          \
-        void DrawSecondPass_MAYBE() { step(5); }                                                                      \
-    };                                                                                                                \
-    struct CEffectList {                                                                                              \
-        EffectElement * first;                                                                                        \
-        float m_fZ;                                                                                                   \
-        void Exec0Default();                                                                                          \
-        void Exec1Default();                                                                                          \
-        void DrawListDefault(unsigned phase);                                                                         \
-    };                                                                                                                \
-    }
-
-EFFECT_WORLD(original)
-EFFECT_WORLD(patched)
-
 namespace original {
 #include "original.inc"
 }
@@ -275,34 +236,6 @@ namespace patched {
 BUILD_ACTIONS(original)
 BUILD_ACTIONS(patched)
 
-#define EFFECTS(space)                                                                                   \
-    static std::vector<int> effects_##space(unsigned seed, bool change, int frames) {                    \
-        g_random.seed(seed);                                                                             \
-        space::CEffectList lists[3] = {};                                                                \
-        int id = 0;                                                                                      \
-        for (space::CEffectList & list : lists) {                                                        \
-            for (int i = 5 + (int)roll(60); i > 0; i--) {                                                \
-                list.first = new space::EffectElement{id++, roll(4), (float)roll(900), (int)roll(3),     \
-                                                      list.first};                                       \
-            }                                                                                            \
-        }                                                                                                \
-        g_log.clear();                                                                                   \
-        for (int frame = 0; frame < frames; frame++) {                                                   \
-            g_drawScale = 1.0f + 0.5f * (float)(frame % 3);                                              \
-            for (space::CEffectList & list : lists) {                                                    \
-                g_change = change;                                                                       \
-                list.Exec0Default();                                                                     \
-                list.Exec1Default();                                                                     \
-                list.DrawListDefault(frame % 5 == 4 ? 7 : 0);                                            \
-            }                                                                                            \
-            g_log.push_back(-frame - 1);                                                                 \
-        }                                                                                                \
-        return g_log;                                                                                    \
-    }
-
-EFFECTS(original)
-EFFECTS(patched)
-
 int main() {
     int failures = 0;
     unsigned long walked = 0;
@@ -323,18 +256,6 @@ int main() {
         }
         if (jet2_draw_table.used == usedBefore) {
             printf("the patched draw passes never took the table (seed %u)\n", seed);
-            failures++;
-        }
-        const std::vector<int> effectsExpected = effects_original(seed, change, 8);
-        const unsigned long beforeEffects = g_asks;
-        const std::vector<int> effectsGot = effects_patched(seed, change, 8);
-        walked += effectsExpected.size();
-        if (effectsExpected != effectsGot) {
-            printf("effect walks differ for seed %u\n", seed);
-            failures++;
-        }
-        if (g_asks == beforeEffects) {
-            printf("the patched effect walks asked for nothing (seed %u)\n", seed);
             failures++;
         }
     }

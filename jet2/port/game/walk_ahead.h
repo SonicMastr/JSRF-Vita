@@ -35,18 +35,6 @@ struct Jet2Trail {
     }
 };
 
-// Several lists through one walk (the effect lists): a trail each, picked by the list's address. Two lists that share
-// one only lose hints.
-template <unsigned Lists, class Trail>
-struct Jet2Trails {
-    static_assert(Lists != 0 && (Lists & (Lists - 1)) == 0, "Lists is a power of two");
-    Trail trail[Lists];
-
-    Trail & of(const void * list) {
-        return trail[(reinterpret_cast<uintptr_t>(list) >> 4) & (Lists - 1)];
-    }
-};
-
 // A walk that recurses (the action tree): one count through the whole recursion, restarted by the call for the root.
 template <class Trail>
 struct Jet2TreeWalk {
@@ -72,10 +60,3 @@ __attribute__((always_inline)) inline void jet2_ask(const void * object) {
 inline Jet2Trail<2048, 6, 4, 12, 52> jet2_draw_walk;
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec0_walk;
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec1_walk;
-
-// EffectElement (CScatterEffect_MAYBE, 0xCC bytes): vtable 0, position 4, flags 48, heading 64, cameraDistance 72,
-// visibility 76, kind 96, variant 100, animation 124, next 200.
-inline Jet2Trails<4, Jet2Trail<512, 4, 0, 72, 200>> jet2_effect_exec0;
-inline Jet2Trails<4, Jet2Trail<512, 4, 48, 72, 200>> jet2_effect_exec1;
-inline Jet2Trails<4, Jet2Trail<512, 3, 0, 48, 72, 124, 200>> jet2_effect_draw;
-inline Jet2Trails<4, Jet2Trail<512, 6, 48, 72, 200>> jet2_effect_shadow;   // and the second pass: mostly skipped
