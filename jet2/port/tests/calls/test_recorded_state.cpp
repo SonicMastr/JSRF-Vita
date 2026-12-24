@@ -48,6 +48,7 @@ constexpr const char* kKinds[] = {"D3DDevice_SetTexture ", "D3DDevice_SetStreamS
 }  // namespace
 
 TEST_CASE("left out: a repeated call reaches the device layer once, and a changed one again") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     Engine engine(Mode::Thread);
     Resource buffer{1, 0x2000, 0};
     Matrix world = numbered_matrix(1);
@@ -119,6 +120,7 @@ TEST_CASE("left out: nothing is left out in inline mode") {
 }
 
 TEST_CASE("left out: with JET2_M33_SAME_STATE=0 every call is recorded, and switching on leaves out at once") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     Engine engine(Mode::Thread);
     Resource buffer{1, 0x2000, 0};
     {
