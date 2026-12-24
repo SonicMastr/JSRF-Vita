@@ -154,6 +154,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
 | `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
 | `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
+| `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
