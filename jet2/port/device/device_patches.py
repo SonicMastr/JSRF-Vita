@@ -587,6 +587,18 @@ PARTS_PIXEL_SHADER = (
     '\treturn slot->second;\n'
 )
 
+PARTS_FIXED_SHADER = (
+    '\t// [jet2/port] The keys asked before the last are kept by their hash, so that fixed-function draws alternating\n'
+    '\t// between a few cost no walk of the map and no division (the map stays, for every other key)\n'
+    '\tstatic std::pair<FixedKey, gpu::Shader *> known[16];\n'
+    '\tif (lastShader) known[FixedKeyHash()(last) & 15] = { last, lastShader };\n'
+    '\tconst std::pair<FixedKey, gpu::Shader *> & slot = known[FixedKeyHash()(k) & 15];\n'
+    '\tif (slot.second && slot.first == k) {\n'
+    '\t\tlast = k;\n'
+    '\t\treturn lastShader = slot.second;\n'
+    '\t}\n'
+)
+
 # The numbers prepare_parts.h reads the state words by, against Jet2's own.
 PARTS_ASSERTS = (
     '// [jet2/port] prepare_parts.h names the state words by number: they are these\n'
@@ -707,6 +719,8 @@ PARTS = [
     ('device.cpp', 'memcpy(head.defaults, s_vertexData, sizeof head.defaults);',
      'if (jet2::device::prepared_parts.copy_defaults(programmed))\n\t\tmemcpy(head.defaults, s_vertexData, sizeof head.defaults);',
      1, 'copied when the vertex data changed'),
+    after('device.cpp', 'if (lastShader && k == last) return lastShader;\n', PARTS_FIXED_SHADER,
+          'the fixed pipeline\'s shader of a key asked before'),
     # the pixel key and its shader
     after('device.cpp', 'static PixelKey last;\n\tstatic gpu::Shader * lastShader;\n', PARTS_PIXEL_SHADER,
           'the lookup of a key that changed'),
