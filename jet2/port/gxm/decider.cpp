@@ -277,8 +277,7 @@ void Decider::draw(DrawRecord& r) {
         const gpu::Texture* target = parts_.colour != nullptr ? parts_.colour : parts_.depth;
         options_.runs->test(RunDraw{d.vertex->position.get(), d.geometry->runs.get(), cell_order(*d.state),
                                     parts_.view.viewport, parts_.view.scissor, target ? target->desc.width : 0u,
-                                    target ? target->desc.height : 0u, static_cast<uint8_t>(d.state->cull),
-                                    plan.index_count, plan.vertex_count},
+                                    target ? target->desc.height : 0u, plan.index_count, plan.vertex_count},
                             request);
     }
 }

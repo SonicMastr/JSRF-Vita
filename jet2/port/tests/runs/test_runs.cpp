@@ -218,29 +218,27 @@ std::vector<bool> left_out_triangles(const MeshRuns& runs, const uint32_t* mask)
 }
 
 struct Tally {
-    uint64_t triangles = 0, left = 0, facing = 0, outside = 0, wrong = 0;
+    uint64_t triangles = 0, left = 0, wrong = 0;
 };
 
-// `asked` is the cull mode given to the code under test, `real` the one the brute force judges by.
-void trial(Random& random, Tally& tally, uint8_t asked, uint8_t real) {
+// `real` is the cull mode the brute force judges by: what is left out draws nothing under it.
+void trial(Random& random, Tally& tally, uint8_t real) {
     const Mesh mesh = random_mesh(random, random.chance(0.4f));
     const uint32_t size = 8u << random.below(4);
     const std::unique_ptr<MeshRuns> runs = mesh.runs(size);
     if (!runs) return;
     for (int turn = 0; turn < 6; ++turn) {
         const Scene scene = random_scene(random);
-        const RunView view = run_view(scene.clip, scene.viewport, scene.pixels, asked);
+        const RunView view = run_view(scene.clip, scene.viewport, scene.pixels);
         uint32_t mask[kRunWords];
         RunCounts counts;
         const bool any = test_runs(*runs, view, mask, counts);
         const std::vector<bool> out = left_out_triangles(*runs, mask);
         const uint64_t left = static_cast<uint64_t>(std::count(out.begin(), out.end(), true));
         CHECK(any == (left < runs->triangles));
-        CHECK(counts.facing_triangles + counts.outside_triangles == left);
+        CHECK(counts.outside_triangles == left);
         tally.triangles += runs->triangles;
         tally.left += left;
-        tally.facing += counts.facing_triangles;
-        tally.outside += counts.outside_triangles;
         for (uint32_t t = 0; t < runs->triangles; ++t) {
             if (!out[t]) continue;
             if (!shows_nothing<double>(scene, mesh, t, real) || !shows_nothing<float>(scene, mesh, t, real)) ++tally.wrong;
@@ -253,23 +251,31 @@ void trial(Random& random, Tally& tally, uint8_t asked, uint8_t real) {
 TEST_CASE("runs: every triangle of a run left out draws no pixel, for random meshes, cameras and cull modes") {
     Random random(1234);
     Tally tally;
-    for (int i = 0; i < 600; ++i) {
-        const uint8_t cull = static_cast<uint8_t>(random.below(3));
-        trial(random, tally, cull, cull);
-    }
+    for (int i = 0; i < 600; ++i) trial(random, tally, static_cast<uint8_t>(random.below(3)));
     CHECK(tally.wrong == 0);
-    MESSAGE("triangles " << tally.triangles << ", left out " << tally.left << ": facing " << tally.facing
-                         << ", outside " << tally.outside);
-    // not vacuous: both rules leave a good share out
-    CHECK(tally.facing > tally.triangles / 40);
-    CHECK(tally.outside > tally.triangles / 5);
+    MESSAGE("triangles " << tally.triangles << ", left out " << tally.left);
+    CHECK(tally.left > tally.triangles / 5);   // not vacuous
 }
 
-TEST_CASE("runs: the brute force catches a facing sign that is wrong") {
+TEST_CASE("runs: the brute force catches a test that leaves out too much") {
+    // the test is told of a narrower view than the brute force judges by
     Random random(99);
-    Tally tally;
-    for (int i = 0; i < 60; ++i) trial(random, tally, gpu::CULL_FRONT, gpu::CULL_BACK);
-    CHECK(tally.wrong > 0);
+    uint64_t wrong = 0;
+    for (int i = 0; i < 60; ++i) {
+        const Mesh mesh = random_mesh(random, random.chance(0.4f));
+        const std::unique_ptr<MeshRuns> runs = mesh.runs(16);
+        if (!runs) continue;
+        const Scene scene = random_scene(random);
+        PixelRect narrow = scene.pixels;
+        narrow.right = (narrow.left + narrow.right) / 2;
+        uint32_t mask[kRunWords];
+        RunCounts counts;
+        test_runs(*runs, run_view(scene.clip, scene.viewport, narrow), mask, counts);
+        const std::vector<bool> out = left_out_triangles(*runs, mask);
+        for (uint32_t t = 0; t < runs->triangles; ++t)
+            if (out[t] && !shows_nothing<double>(scene, mesh, t, gpu::CULL_NONE)) ++wrong;
+    }
+    CHECK(wrong > 0);
 }
 
 namespace {
@@ -311,66 +317,39 @@ Scene ahead() {
     return scene;
 }
 
-bool drawn(const Mesh& mesh, const Scene& scene, uint8_t cull, RunCounts* counted = nullptr) {
+bool drawn(const Mesh& mesh, const Scene& scene, RunCounts* counted = nullptr) {
     const std::unique_ptr<MeshRuns> runs = mesh.runs(8);
     REQUIRE(runs != nullptr);
     uint32_t mask[kRunWords];
     RunCounts counts;
-    const bool any = test_runs(*runs, run_view(scene.clip, scene.viewport, scene.pixels, cull), mask, counts);
+    const bool any = test_runs(*runs, run_view(scene.clip, scene.viewport, scene.pixels), mask, counts);
     if (counted != nullptr) *counted = counts;
     return any;
 }
 
 }  // namespace
 
-TEST_CASE("runs: a square that faces the eye is left out by CULL_FRONT alone, one facing away by CULL_BACK alone") {
+TEST_CASE("runs: outside one edge of the pixels or behind the eye is left out, across the eye's plane is not") {
     for (const bool strip : {false, true}) {
         CAPTURE(strip);
-        const Mesh front = square(8, 0, 0, strip);
         RunCounts counts;
-        CHECK_FALSE(drawn(front, ahead(), gpu::CULL_FRONT, &counts));
-        CHECK(counts.facing_triangles == front.triangles());
-        CHECK(drawn(front, ahead(), gpu::CULL_BACK));
-        CHECK(drawn(front, ahead(), gpu::CULL_NONE));
-        // the same mirrored: x to the left
-        Scene mirrored = ahead();
-        mirrored.clip.x[0] = -1;
-        CHECK(drawn(front, mirrored, gpu::CULL_FRONT));
-        CHECK_FALSE(drawn(front, mirrored, gpu::CULL_BACK));
+        CHECK(drawn(square(8, 0, 0, strip), ahead()));
+        // X/W = 1 at the right edge: x = 10 at z = 10
+        CHECK_FALSE(drawn(square(8, 20, 0, strip), ahead(), &counts));
+        CHECK(counts.outside_triangles == square(8, 20, 0, strip).triangles());
+        CHECK_FALSE(drawn(square(8, -20, 0, strip), ahead()));
+        CHECK_FALSE(drawn(square(8, 0, 20, strip), ahead()));
+        CHECK_FALSE(drawn(square(8, 0, -20, strip), ahead()));
+        CHECK(drawn(square(8, 14, 0, strip), ahead()));   // x from 10 on: it touches the edge
+        Scene behind = ahead();
+        behind.clip.w[2] = -1;
+        CHECK_FALSE(drawn(square(8, 0, 0, strip), behind));
+        // the eye's plane cuts the square: kept, whatever the sides say
+        Scene across = ahead();
+        across.clip.w[0] = 1;
+        across.clip.w[2] = 0;
+        CHECK(drawn(square(8, 0, 0, strip), across));
     }
-}
-
-TEST_CASE("runs: outside one edge of the pixels or behind the eye is left out, across the eye's plane is not") {
-    RunCounts counts;
-    CHECK(drawn(square(8, 0, 0), ahead(), gpu::CULL_NONE));
-    // X/W = 1 at the right edge: x = 10 at z = 10
-    CHECK_FALSE(drawn(square(8, 20, 0), ahead(), gpu::CULL_NONE, &counts));
-    CHECK(counts.outside_triangles == 128);
-    CHECK_FALSE(drawn(square(8, -20, 0), ahead(), gpu::CULL_NONE));
-    CHECK_FALSE(drawn(square(8, 0, 20), ahead(), gpu::CULL_NONE));
-    CHECK_FALSE(drawn(square(8, 0, -20), ahead(), gpu::CULL_NONE));
-    CHECK(drawn(square(8, 14, 0), ahead(), gpu::CULL_NONE));   // x from 10 on: it touches the edge
-    Scene behind = ahead();
-    behind.clip.w[2] = -1;
-    CHECK_FALSE(drawn(square(8, 0, 0), behind, gpu::CULL_NONE));
-    // the eye's plane cuts the square: kept, whatever the sides say
-    Scene across = ahead();
-    across.clip.w[0] = 1;
-    across.clip.w[2] = 0;
-    CHECK(drawn(square(8, 0, 0), across, gpu::CULL_NONE));
-    CHECK(drawn(square(8, 0, 0), across, gpu::CULL_FRONT));
-}
-
-TEST_CASE("runs: a run whose triangles face both ways is not left out by facing") {
-    Mesh mesh = square(8, 0, 0);
-    const Mesh back = square(8, 0, 0);
-    // the same triangles turned round, in the same runs' reach
-    for (size_t i = 0; i < back.indices.size(); i += 3) {
-        const uint32_t at = static_cast<uint32_t>(i);
-        mesh.indices.insert(mesh.indices.begin() + at * 2 + 3, {back.indices[i], back.indices[i + 2], back.indices[i + 1]});
-    }
-    CHECK(drawn(mesh, ahead(), gpu::CULL_FRONT));
-    CHECK(drawn(mesh, ahead(), gpu::CULL_BACK));
 }
 
 TEST_CASE("runs: meshes no runs are made for") {

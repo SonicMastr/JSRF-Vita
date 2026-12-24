@@ -113,7 +113,7 @@ void RunPass::held(size_t bytes, bool added) {
 bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) {
     if (mode_ == RunsMode::kOff || frames == 0) return false;
     const std::atomic<uint32_t>* const counts[kCounts] = {
-        &tally.draws,         &tally.whole,   &tally.triangles,     &tally.facing,   &tally.outside,
+        &tally.draws,         &tally.whole,   &tally.triangles,     &tally.outside,
         &tally.runs,          &tally.ranges,  &tally.drawn_indices, &tally.indices,  &tally.vertices,
         &tally.vertices_left, &tally.us,      &tally.untested,      &tally.untested_vertices};
     uint32_t since[kCounts];
@@ -129,8 +129,8 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
         last_untested_[i] = untested_[i];
         last_untested_vertices_[i] = untested_vertices_[i];
     }
-    without[static_cast<int>(Untested::kOther)] += since[12];
-    vertices[static_cast<int>(Untested::kOther)] += since[13];
+    without[static_cast<int>(Untested::kOther)] += since[11];
+    vertices[static_cast<int>(Untested::kOther)] += since[12];
     for (const uint32_t n : without) all += n;
     const uint32_t meshes = meshes_.load(std::memory_order_relaxed);
     if (since[0] == 0 && all == 0 && meshes == 0) return false;
@@ -138,13 +138,13 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
     char text[768];
     std::snprintf(text, sizeof text,
                   "gxm: runs: a frame %llu draws with runs (%llu kept without, %llu left out whole), %llu triangles, "
-                  "%llu facing away, %llu out of view; indices %llu of %llu, vertices only left out use %llu of %llu; "
+                  "%llu out of view; indices %llu of %llu, vertices only left out use %llu of %llu; "
                   "%llu runs tested, %llu ranges, test %.2f ms; without runs: program %llu (%llu vertices), lines "
                   "%llu (%llu), one run %llu (%llu), other %llu (%llu); %u meshes hold %llu bytes of runs",
                   a_frame(since[0]), a_frame(all), a_frame(since[1]), a_frame(since[2]), a_frame(since[3]),
-                  a_frame(since[4]), a_frame(since[7]), a_frame(since[8]), a_frame(since[10]), a_frame(since[9]),
-                  a_frame(since[5]), a_frame(since[6]),
-                  static_cast<double>(since[11]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
+                  a_frame(since[6]), a_frame(since[7]), a_frame(since[9]), a_frame(since[8]), a_frame(since[4]),
+                  a_frame(since[5]), static_cast<double>(since[10]) / 1e3 / static_cast<double>(frames),
+                  a_frame(without[0]),
                   a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
                   a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes,
                   static_cast<unsigned long long>(bytes_.load(std::memory_order_relaxed)));
@@ -186,7 +186,7 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
         std::memcpy(constants_.data() + offsets[i], rows + i * kRunRowBytes, kRunRowBytes);
     ClipRows clip;
     if (!clip_rows(*draw.form, constants_.data(), kConstantBytes, clip)) return untested();
-    const RunView view = run_view(clip, draw.viewport, pixels, draw.cull);
+    const RunView view = run_view(clip, draw.viewport, pixels);
 
     uint32_t mask[kRunWords];
     RunCounts counts;
@@ -203,7 +203,6 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     add(tally_.draws, 1);
     add(tally_.whole, count == 0);
     add(tally_.triangles, draw.runs->triangles);
-    add(tally_.facing, counts.facing_triangles);
     add(tally_.outside, counts.outside_triangles);
     add(tally_.runs, draw.runs->count);
     add(tally_.ranges, count);

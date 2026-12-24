@@ -1,10 +1,12 @@
 // Runs of a kept mesh's triangles that show nothing are not handed to the GPU (M34). A mesh's triangles, in their
 // order, are cut into runs of consecutive ones. Of each run the scan of the mesh (scans.h) keeps a box of its
-// positions and a cone of its triangles' normals. At a draw, a run is left out only when it provably shows nothing:
+// positions. At a draw, a run is left out only when it provably shows nothing:
 //
 // - its box is behind the eye (w < 0 at every corner), or
-// - its box is in front of the eye (w > 0) and outside one edge of the pixels the draw can reach, or
-// - its box is in front of the eye and every one of its triangles faces the way the draw culls.
+// - its box is in front of the eye (w > 0) and outside one edge of the pixels the draw can reach.
+//
+// Runs that only face away are drawn: the test for them (M34) found 2.6 % of the triangles at Skyscraper and needed
+// most of a run's data.
 //
 // The runs that are left are drawn in their order, neighbours joined, so the triangles the GPU sees are the mesh's
 // own, in their own order and winding, less some that would have drawn no pixel. A run of which a corner may lie on or
@@ -44,11 +46,6 @@ struct RunSettings {
 // Four runs, side by side, so that four are tested at once.
 struct RunGroup {
     float centre[3][4], half[3][4];   // the box of the run's positions
-    float axis[3][4];                 // the cone of its triangles' unit normals: its axis,
-    float cone_cos[4], cone_sin[4];   // and its half angle; cos below -1: no cone, facing says nothing
-    // the smallest and the largest n . (p - centre) over the run's triangles (n their unit normals, p their corners)
-    float offset_min[4], offset_max[4];
-    float radius[4];                  // of the box: its half diagonal
 };
 
 struct MeshRuns {
@@ -69,7 +66,7 @@ struct MeshRuns {
 
 // The runs of a mesh of `vertex_count` vertices, `stride_floats` floats apart, whose first float4 is the position.
 // Null where they would be of no use or could not be trusted: a mesh of one run, a position that is not finite or
-// whose w is not 1, an index that names no vertex, or a small mesh none of whose runs has a cone.
+// whose w is not 1, or an index that names no vertex.
 std::unique_ptr<MeshRuns> build_runs(const float* vertices, uint32_t stride_floats, uint32_t vertex_count,
                                      const uint32_t* indices, uint32_t index_count, const RunSettings& settings);
 
@@ -91,22 +88,12 @@ struct RunView {   // trivially copyable: it goes in a draw record
     // Left, right, top, bottom: a point in front of the eye with dot(screen[i], (p, 1)) < 0 is outside that edge.
     float screen[4][4];
     float w[4];          // the clip w
-    // The eye as a homogeneous point (the null vector of the clip rows' x, y, w), turned by the cull mode: a triangle of
-    // normal n through p is culled when n . (eye.xyz - eye.w * p) < 0.
-    float eye[4];
-    uint32_t facing = 0;   // the draw culls a side
 };
-// `viewport`: gpu::Draw::viewport (x, y, width, height; width and height above 0). `cull`: gpu::State::cull.
-RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect& pixels, uint8_t cull);
-
-// How far, as a sine, the eye must be behind a triangle's plane for the triangle to count as facing away: the margin
-// for the GPU's rounding. 1/64 (0.9 degrees) is far above what a float transform moves a vertex by (about 1e-6 of
-// the distance), and above what the rasterizer's snapping turns a triangle by for all but tiny or needle-thin ones.
-constexpr float kFacingSine = 1.0f / 64;
+// `viewport`: gpu::Draw::viewport (x, y, width, height; width and height above 0).
+RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect& pixels);
 
 struct RunCounts {
-    uint32_t facing_runs = 0, outside_runs = 0;
-    uint32_t facing_triangles = 0, outside_triangles = 0;
+    uint32_t outside_runs = 0, outside_triangles = 0;
 };
 // Sets bit n of mask (kRunWords words) for each run n that may show something, and clears the others. False when no run
 // may: the whole mesh shows nothing.

@@ -69,7 +69,7 @@ constexpr int kUntested = static_cast<int>(Untested::kCount_);
 // What the requests came to, since the start: written where the draws are decided, read by the device layer's thread. 32 bits, which
 // wrap (an 8-byte atomic needs a library the port does not link).
 struct RunTally {
-    std::atomic<uint32_t> draws{0}, whole{0}, triangles{0}, facing{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
+    std::atomic<uint32_t> draws{0}, whole{0}, triangles{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
         indices{0}, vertices{0}, vertices_left{0}, us{0};
     // the requests it could not test (Untested::kOther)
     std::atomic<uint32_t> untested{0}, untested_vertices{0};
@@ -106,7 +106,7 @@ public:
     bool report(uint64_t frames, const RunTally& tally, std::string& line);
 
 private:
-    static constexpr int kCounts = 14;   // RunTally's
+    static constexpr int kCounts = 13;   // RunTally's
 
     RunsMode mode_ = RunsMode::kOff;
     uint32_t run_triangles_ = kDefaultRunTriangles;
@@ -129,7 +129,6 @@ struct RunDraw {
     const float* viewport;           // 4: gpu::Draw::viewport
     RECT scissor;
     uint32_t width, height;          // of the target
-    uint8_t cull;                    // gpu::State::cull
     uint32_t index_count, vertex_count;
 };
 
