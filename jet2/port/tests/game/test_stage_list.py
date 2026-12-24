@@ -1,4 +1,4 @@
-"""Writes StageBin::ListSorted, StageBin::DrawSorted and the mesh tests as the game has them, without and with the edits
+"""Writes StageBin::ListSorted, the stage's draws and the mesh tests as the game has them, without and with the edits
 of jet2/port/game/stage_list_patches.py, and builds and runs test_stage_list.cpp on them beside the list job of
 game/stage_list.h: once with AddressSanitizer and UBSan, once with ThreadSanitizer. The texts are Jet2's, so they are
 written into a temporary folder under $HOME/.cache, never inside the repository, and deleted."""
@@ -24,7 +24,8 @@ PROGRESS = 'JSRF/Mission/Progress.cpp'
 WANTED = [
     (SORTED, ['float StageBin::ListSorted() {'], 'list'),
     (STAGE, ['void StageBin::RadixPass(UINT shift) {'], 'radix'),
-    (STAGE, ['void StageBin::DrawSorted() {'], 'draw'),
+    (STAGE, ['void StageBin::DrawSorted() {', 'void StageBin::DrawStatic() {', 'void StageBin::DrawTransparent() {'],
+     'draw'),
     (MESH_DRAW, ['BOOL IsMeshVisible(DWORD flags, ProgressMesh * mesh) {',
                  'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {'], 'mesh'),
     (PROGRESS, ['void Progress::Draw(Motion * anim, float frame) {', 'void Progress::DrawMeshes(ProgressMesh * mesh, int function) {',

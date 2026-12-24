@@ -1,6 +1,6 @@
 """The stage's sorted list is made by a job on another core (M35, game/stage_list.h): config.PATCH_LISTS. The
-camera's draw passes start and end the job, StageBin::ListSorted takes its list, and a stage whose models change or go
-ends it first."""
+camera's draw passes start and end the job, StageBin::ListSorted takes its list, the stage's draws take its matrices and
+mesh answers, and a stage whose models change or go ends it first."""
 from pathlib import Path
 
 HEADER = (Path(__file__).resolve().parent / 'stage_list.h').as_posix()
@@ -21,6 +21,37 @@ LOAD_SET = 'void StageBin::LoadModelSet(UINT modelSet, UINT * record) {\n'
 FORGET = '\tjet2_list_forget(this);   // [jet2/port/game] the list job reads the models: it ends first\n'
 DRAW_SORTED = 'void StageBin::DrawSorted() {\n\tStageDraw * draw = this->drawList;\n'
 MULTIPLY = '\t\tPushMatrix();\n\t\tMultiMatrix(draw->object->matrix);\n'
+# DrawStatic's and DrawTransparent's walks of the objects under the view, up to the push of an object's draw
+GROUPS = ('\tfor (UINT i = 0; i < this->fileVisuals->count; i++) {\n\t\tif (IsRegionVisible(&g_stageRegions, i)) {\n')
+OBJECT = ('\t\t\t\tStageObject * object = &((StageObject *)((StageObjectGroup *)this->fileVisuals->groups.p)[i]'
+          '.objects.p)[k];\n')
+GROUP_COUNT = '((StageObjectGroup *)this->fileVisuals->groups.p)[i].count; k++) {\n'
+
+
+def walk_edit(type_of_object, k_declared, why):
+    head = (GROUPS + f'\t\t\tfor ({k_declared}k = 0; k < ' + GROUP_COUNT + OBJECT +
+            f'\t\t\t\tif (object->type == {type_of_object}) {{\n')
+    return (STAGE, head + '\t\t\t\t\tPushMatrix();\n',
+            f'\tjet2_list_static_begin(this, {type_of_object});   // [jet2/port/game] the answers made on another core\n'
+            '\tunsigned jet2_owed = 0;\n'
+            + head +
+            '\t\t\t\t\tif (jet2_list_static_left_out(this, object, &jet2_owed)) continue;   // [jet2/port/game]\n'
+            '\t\t\t\t\tjet2_list_pay(&jet2_owed);\n'
+            '\t\t\t\t\tPushMatrix();\n'
+            '\t\t\t\t\tjet2_list_static_known(this, object);\n',
+            1, why)
+
+
+# the draw of one of those objects and the end of the walk, told apart by what follows
+def walk_end_edit(after, why):
+    draw = '\t\t\t\t\t\tthis->models[object->model].progress->Draw(0, 0);\n'
+    end = '\t\t\t\t\t}\n\t\t\t\t\tPopMatrix();\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n'
+    return (STAGE, draw + end + after,
+            draw + '\t\t\t\t\t\tjet2_list_draw_done();   // [jet2/port/game]\n' + end +
+            '\tjet2_list_pay(&jet2_owed);   // [jet2/port/game] what the last objects left out owe\n' + after,
+            1, why)
+
+
 # the object's draw and the end of DrawSorted's loop
 DRAWN = ('\t\t\tthis->models[draw->object->model].progress->Draw(0, 0);\n'
          '\t\t}\n\t\tPopMatrix();\n\t}\n')
@@ -66,7 +97,6 @@ GAME_EDITS = [
     (STAGE, DRAW_SORTED,
      'extern "C" void jet2_list_draw_begin(void * stage);   // [jet2/port/game] game/stage_list.h\n'
      'extern "C" void jet2_list_matrix(void * stage, void * entry);\n'
-     'extern "C" void jet2_list_draw_done(void);\n'
      f'#include "{SKIP}"   // [jet2/port/game] objects that draw nothing are left out\n'
      + DRAW_SORTED +
      '\tjet2_list_draw_begin(this);   // [jet2/port/game] the matrices made on another core\n'
@@ -78,6 +108,10 @@ GAME_EDITS = [
      '\t\tPushMatrix();\n\t\tjet2_list_matrix(this, draw);   // [jet2/port/game] MultiMatrix, or the job\'s product\n',
      1, 'the product of the view and the object\'s matrix, made by the job'),
     (STAGE, DRAWN, DRAWN_NEW, 1, 'the mesh answers are this object\'s only, and the last left out pay'),
+    walk_edit(0, '', 'DrawStatic takes the list job\'s answers, and leaves out what draws nothing'),
+    walk_end_edit('\tNetDoorsHalls(this);\n', 'the doors after the static objects see what those left out would leave'),
+    walk_edit(3, 'UINT ', 'DrawTransparent takes the list job\'s answers, and leaves out what draws nothing'),
+    walk_end_edit('\tif (g_specularEnable != FALSE) {\n', 'what the transparent objects left out owe is paid'),
     (MESH_DRAW, VISIBLE,
      f'#include "{KNOWN}"   // [jet2/port/game] the answers made on another core (M35)\n'
      + VISIBLE +

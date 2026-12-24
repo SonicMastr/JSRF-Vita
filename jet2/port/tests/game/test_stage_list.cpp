@@ -69,7 +69,7 @@ static std::vector<uint64_t> g_draw;     // what was drawn, with the state it wa
 static std::vector<int> g_answers;       // what each sphere test answered, in order
 // The state the game's setters leave on the device, which every draw sees.
 struct Device {
-    int lighting, specular, texture[2], textureOps[2], addressMode[2], texCoordIndex[2];
+    int lighting, specular, texture[2], textureOps[2], addressMode[2], texCoordIndex[2], fog, alphaBlend;
 };
 static Device g_device;
 struct GLInterface {
@@ -79,6 +79,8 @@ struct GLInterface {
         return answer;
     }
     void setLighting(BOOL on) { g_device.lighting = on; }
+    void setFogEnable(BOOL on) { g_device.fog = on; }
+    void setAlphaBlendEnabled(BOOL on) { g_device.alphaBlend = on; }
     void setSpecularEnable(BOOL on) { g_device.specular = on; }
     void setTextureByIndex(int stage, int index) { g_device.texture[stage] = index; }
     void setTextureOps(int stage, int setting) { g_device.textureOps[stage] = setting; }
@@ -193,6 +195,14 @@ struct StageBin {
     float ListSortedOriginal();
     void DrawSorted();
     void DrawSortedOriginal();
+    void DrawStatic();
+    void DrawStaticOriginal();
+    void DrawTransparent();
+    void DrawTransparentOriginal();
+    Progress * progresses[1][5];   // the backdrops'
+    void * textureAnims[1][5];
+    float animFrames[1][5];
+    UINT animGroup;
 };
 struct CStageRegions {
     DWORD visible[8];
@@ -208,6 +218,7 @@ static DWORD g_specularEnable;
 static int g_texIndexPerStage[4];
 static DWORD g_textureOps[4];
 static UINT g_objectCount;
+static BOOL g_fogEnable, g_alphaBlendEnabled;
 struct CTextureSlots {
     int getTexIndex(UINT key) { return key == 0xFFFFFFFF ? -1 : (int)(key % 5) - 1; }
 };
@@ -228,7 +239,7 @@ Jet2KnownMeshes jet2_known_meshes;
 }
 static bool g_threaded = true;
 static int g_counting = 1;
-static int g_takes, g_checking, g_draws, g_answersOn, g_skips;
+static int g_takes, g_checking, g_draws, g_answersOn, g_skips, g_statics;
 static jet2::gxm::CvWakeSignal g_work, g_finished;
 static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
 static unsigned long long g_reportedLines;
@@ -237,6 +248,8 @@ extern "C" void jet2_list_post(void (*run)(void *), void * argument) {
     if (g_threaded) g_handOver.post(run, argument, 0);
     else run(argument);
 }
+extern "C" void jet2_list_publish(unsigned * cell, unsigned value) { __atomic_store_n(cell, value, __ATOMIC_RELEASE); }
+extern "C" unsigned jet2_list_published(const unsigned * cell) { return __atomic_load_n(cell, __ATOMIC_ACQUIRE); }
 extern "C" void jet2_list_wait(void) {
     if (g_threaded) g_handOver.wait([] { return jet2_list_now_us(); });
 }
@@ -250,6 +263,7 @@ extern "C" int jet2_list_takes(void) { return g_takes; }
 extern "C" int jet2_list_draws(void) { return g_draws; }
 extern "C" int jet2_list_answers(void) { return g_answersOn; }
 extern "C" int jet2_list_skips(void) { return g_skips; }
+extern "C" int jet2_list_statics_on(void) { return g_statics; }
 extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 
 #include "original_radix.inc"
@@ -263,9 +277,21 @@ extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 #include "patched_mesh.inc"
 #undef IsMeshVisible
 #undef DrawMesh4
+// the backdrops' host mark and the doors after the static objects, which see the state the objects left
+static void note_device();
+static void HostBackdrop(int on) { g_draw.push_back(0x700 + on); }
+static void NetDoorsHalls(StageBin *) {
+    g_draw.push_back(0x800);
+    g_draw.push_back(g_lighting);
+    note_device();
+}
 #define DrawSorted DrawSortedOriginal
+#define DrawStatic DrawStaticOriginal
+#define DrawTransparent DrawTransparentOriginal
 #include "original_draw.inc"
 #undef DrawSorted
+#undef DrawStatic
+#undef DrawTransparent
 #include "stage_list_skip.h"
 #include "patched_draw.inc"
 #include "patched_progress.inc"
@@ -324,28 +350,36 @@ struct Start {
     BOOL lighting;
     DWORD specular;
     int texture0, texture1, bound1;
+    BOOL fog, alphaBlend;
     DWORD ops1;
     int address1, coordinate1;
     std::vector<float> alphaOffsets;
 };
 
-// One DrawSorted from that state: every part drawn with its matrix and state, and what is left behind.
-static std::vector<uint64_t> drawn(StageBin & bin, bool patched, const Start & start, std::vector<Progress> & progresses) {
+enum Draw { kSorted, kStatic, kTransparent };
+
+// One of the stage's draws from that state: every part drawn with its matrix and state, and what is left behind.
+static std::vector<uint64_t> drawn(StageBin & bin, Draw draw, bool patched, const Start & start,
+                                   std::vector<Progress> & progresses) {
+    g_fogEnable = start.fog;
+    g_alphaBlendEnabled = start.alphaBlend;
     g_lighting = start.lighting;
     g_specularEnable = start.specular;
     g_texIndexPerStage[0] = start.texture0;
     g_texIndexPerStage[1] = start.texture1;
     g_textureOps[1] = start.ops1;
     g_device = Device{start.lighting, (int)start.specular, {start.texture0, start.bound1}, {2, (int)start.ops1},
-                      {1, start.address1}, {0, start.coordinate1}};
+                      {1, start.address1}, {0, start.coordinate1},
+                      start.fog, start.alphaBlend};
     for (size_t i = 0; i < progresses.size(); i++) progresses[i].stage1AlphaOffset = start.alphaOffsets[i];
     g_objectCount = 0;
     g_draw.clear();
     g_answers.clear();
     g_patchedMeshes = patched;
     float * const top = g_top;
-    if (patched) bin.DrawSorted();
-    else bin.DrawSortedOriginal();
+    if (draw == kSorted) patched ? bin.DrawSorted() : bin.DrawSortedOriginal();
+    else if (draw == kStatic) patched ? bin.DrawStatic() : bin.DrawStaticOriginal();
+    else patched ? bin.DrawTransparent() : bin.DrawTransparentOriginal();
     CHECK(g_top == top);
     note(g_objectCount);
     note(g_lighting);
@@ -353,6 +387,8 @@ static std::vector<uint64_t> drawn(StageBin & bin, bool patched, const Start & s
     note(g_texIndexPerStage[0]);
     note(g_texIndexPerStage[1]);
     note(g_textureOps[1]);
+    note(g_fogEnable);
+    note(g_alphaBlendEnabled);
     note_device();
     for (const Progress & progress : progresses) note(bits_of(progress.stage1AlphaOffset));
     return g_draw;
@@ -363,6 +399,14 @@ static std::mt19937 g_random(35);
 static int pick(int from, int to) { return std::uniform_int_distribution<int>(from, to)(g_random); }
 static float real(float from, float to) { return std::uniform_real_distribution<float>(from, to)(g_random); }
 static bool one_in(int n) { return pick(1, n) == 1; }
+
+static Start random_start(const std::vector<Progress> & progresses) {
+    Start start = {one_in(2), (DWORD)one_in(2), pick(-1, 9), pick(-1, 9), 0, (BOOL)one_in(2), (BOOL)one_in(2),
+                   (DWORD)pick(0, 4), pick(1, 3), pick(0, 1), {}};
+    start.bound1 = start.texture1 == -1 && one_in(4) ? pick(0, 9) : start.texture1;
+    for (size_t k = 0; k < progresses.size(); k++) start.alphaOffsets.push_back(real(-1.0f, 1.0f));
+    return start;
+}
 
 static void random_matrix(float * m, float scale, float shift) {
     for (int row = 0; row < 3; row++) {
@@ -456,7 +500,7 @@ struct World {
                 if (k != 0 && one_in(4)) memcpy(object.matrix, objects[i][k - 1].matrix, sizeof object.matrix);   // ties
                 if (one_in(300)) object.matrix[pick(12, 14)] = NAN;   // the order of fmin's arguments shows
                 object.model = pick(0, modelCount - 1);
-                object.type = one_in(3) ? pick(0, 3) : 1;
+                object.type = one_in(2) ? pick(0, 3) : 1;
                 object.modelValue_MAYBE = real(-1.0f, 1.0f);
             }
             total += count;
@@ -470,6 +514,7 @@ struct World {
         bin.fileVisuals = &visuals;
         bin.models = models.data();
         bin.draws = draws.data();
+        for (int k = 0; k < 5; k++) bin.progresses[0][k] = one_in(3) ? &progresses[pick(0, modelCount - 1)] : NULL;
     }
 };
 
@@ -575,7 +620,8 @@ int main() {
     g_meshDrawFuncs[6] = mesh_function_3;
     g_meshDrawFuncs[4] = mesh_function_4;
     std::thread worker([] { g_handOver.serve([](uint32_t) {}); });
-    unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0, testsMade = 0, testsSaved = 0, skipped = 0;
+    unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0, testsMade = 0, testsSaved = 0, skipped = 0, staticSkipped = 0,
+                       staticSaved = 0, staticLate = 0;
     for (int round = 0; round < 700; round++) {
         World world;
         World other;
@@ -591,6 +637,7 @@ int main() {
             g_takes = one_in(3) ? 0 : 1;
             g_checking = one_in(8);
             g_draws = one_in(4) ? 0 : 1;
+            g_statics = one_in(4) ? 0 : 1;
             g_answersOn = one_in(4) ? 0 : 1;
             g_skips = one_in(4) ? 0 : 1;
             const Jet2ListNumbers was = s_jet2Numbers;
@@ -607,6 +654,39 @@ int main() {
             StageBin & bin = change == kStage ? other.bin : world.bin;
             if (change == kForget) jet2_list_forget(&world.bin);
             World & listed = change == kStage ? other : world;
+            // DrawStatic and DrawTransparent, the camera's first passes, with the job still under way
+            for (const Draw which : {kStatic, kTransparent}) {
+                const bool wanted = s_jet2Started && s_jet2Job.staticsWanted;
+                const bool same = jobStage == &bin && (change == kNone || change == kStage);
+                const Jet2ListNumbers before = s_jet2Numbers;
+                const Start start = random_start(listed.progresses);
+                const std::vector<uint64_t> game = drawn(bin, which, false, start, listed.progresses);
+                const size_t tests = g_answers.size();
+                const std::vector<uint64_t> port = drawn(bin, which, true, start, listed.progresses);
+                CHECK(port == game);
+                const bool uses = wanted && same && (g_statics || g_checking);
+                const bool late = s_jet2Numbers.static_late != before.static_late;   // (a held-up thread)
+                staticLate += late;
+                CHECK(late ? s_jet2Static == NULL : (s_jet2Static != NULL) == uses);
+                CHECK((s_jet2Numbers.static_other != before.static_other) ==
+                      (wanted && !same && (g_statics || g_checking)));
+                jet2_list_wait();
+                unsigned hidden = 0;
+                if (uses && g_skips && !g_checking) {
+                    for (UINT n = 0; n < s_jet2Job.staticsMade; n++) {
+                        const Jet2ListEntry & entry = s_jet2Job.statics[n];
+                        if (entry.object->type == (which == kStatic ? 0 : 3)) hidden += entry.hidden;
+                    }
+                }
+                if (!late) CHECK(s_jet2Numbers.static_skipped - before.static_skipped == hidden);
+                staticSkipped += s_jet2Numbers.static_skipped - before.static_skipped;
+                CHECK(g_answers.size() <= tests);
+                if (uses && !g_checking && (g_answersOn || g_skips)) staticSaved += tests - g_answers.size();
+                else if (!late) CHECK(g_answers.size() == tests);
+                CHECK(jet2_known_meshes.count == 0);
+                CHECK(s_jet2Numbers.differ_mesh == before.differ_mesh &&
+                      s_jet2Numbers.differ_hidden == before.differ_hidden);
+            }
 
             clear_draws(listed);
             float nearest = listed.bin.ListSortedOriginal();
@@ -654,14 +734,11 @@ int main() {
             if (later == kVolume) g_viewVolume[pick(0, 3)][pick(0, 1)] += 0.25f;
             if (later == kNear) g_someMin += 0.5f;
             if (later == kFar) g_someMax += 0.5f;
-            Start start = {one_in(2), (DWORD)one_in(2), pick(-1, 9), pick(-1, 9), 0, (DWORD)pick(0, 4), pick(1, 3), pick(0, 1),
-                           {}};
-            start.bound1 = start.texture1 == -1 && one_in(4) ? pick(0, 9) : start.texture1;
-            for (size_t k = 0; k < listed.progresses.size(); k++) start.alphaOffsets.push_back(real(-1.0f, 1.0f));
-            const std::vector<uint64_t> game = drawn(bin, false, start, listed.progresses);
+            const Start start = random_start(listed.progresses);
+            const std::vector<uint64_t> game = drawn(bin, kSorted, false, start, listed.progresses);
             const size_t tests = g_answers.size();
             const unsigned skippedWas = s_jet2Numbers.skipped;
-            const std::vector<uint64_t> port = drawn(bin, true, start, listed.progresses);
+            const std::vector<uint64_t> port = drawn(bin, kSorted, true, start, listed.progresses);
             CHECK(port == game);
             const bool uses = took && (g_draws || g_answersOn || g_skips || g_checking) &&
                               (later == kNone || later == kRegions);
@@ -716,6 +793,10 @@ int main() {
     printf("stage list: the draws made %llu sphere tests less of %llu, and left out %llu objects\n", testsSaved,
            testsMade, skipped);
     CHECK(skipped > 1000);
+    printf("stage list: the static draws made %llu sphere tests less, and left out %llu objects (%llu went on late)\n",
+           staticSaved, staticSkipped, staticLate);
+    CHECK(staticLate < frames / 10);
+    CHECK(staticSkipped > 1000 && staticSaved > 10000);
     CHECK(objects > 10000);
     CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);
     CHECK(g_reportedLines > 0);
