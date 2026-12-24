@@ -21,8 +21,8 @@ namespace PrepareGame
 
     public sealed class Job
     {
-        public const string MissingBank = "Still missing: the shader bank; build bank.jet2gxm with "
-                                          + "tools/jet2shaders/build_bank.py and put it in ux0:data/jsrf/ on the Vita.";
+        public const string MissingBank = "Still missing: the shader bank; make bank.jet2gxm with "
+                                          + "tools/jet2shaders/build_bank.py and put it in ux0:data/jsrf/.";
         private const string BankMagic = "JET2GXMB";  // jet2/port/gxm/bank.h
         private const int MaxPath = 259;
 
