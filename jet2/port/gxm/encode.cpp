@@ -48,7 +48,8 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
     : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
-    assert(ring.max_record_bytes() >= sizeof(DrawRecord) + 4 * sizeof(DrawTexture));
+    assert(ring.max_record_bytes() >=
+           sizeof(DrawRecord) + 4 * sizeof(DrawTexture) + sizeof(RecordPtr<const uint8_t>));
 }
 
 // A record in the ring, its header written. The caller fills the rest, then commits.
@@ -75,6 +76,20 @@ void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* con
     if (game_bytes) std::memcpy(to, constants, game_bytes);
     if (size > game_bytes) std::memset(to + game_bytes, 0, size - game_bytes);
     last = LastConstants{to, generation, game_bytes, size};
+}
+
+// Rare (the check, in a shot frame), so out of line.
+[[gnu::noinline]] const uint8_t* Recorder::write_checked(uint8_t* to, const gpu::Draw& d, const RowSet& rows,
+                                                         uint32_t size) {
+    constexpr uint32_t kNaN = 0x7FC00000u;
+    for (uint32_t at = 0; at < size; at += 4) std::memcpy(to + at, &kNaN, 4);
+    const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
+    stats_.vertex_constant_bytes += kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows) + aligned(size);
+    uint8_t* whole = to + aligned(size);
+    LastConstants nothing;
+    write_constants(nothing, whole, d.vertexConstants, d.vertexConstantBytes, 0, size);
+    last_vertex_constants_.at = nullptr;   // no other draw uses either
+    return whole;
 }
 
 void Recorder::wait_for_gpu(uint32_t frame) {
@@ -113,16 +128,36 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     if (streamed && index_count == 0) return true;  // nothing to draw, as gpu_vulkan.cpp's Submit
     assert(d.stride <= 0xFFFF);
 
+    // Another colour or depth target ends the scene, and so does a target this draw samples (the sink's materialise).
+    if (d.colour != scene_colour_ || d.depth != scene_depth_ || info.samples_target) {
+        scene_colour_ = d.colour;
+        scene_depth_ = d.depth;
+        scene_may_end();
+    }
+
     uint32_t vertex_size = 0, pixel_size = 0;
     const uint8_t* vertex_constants = reusable(last_vertex_constants_, d.vertexConstants, d.vertexConstantBytes,
                                                info.vertex_generation, info.vertex_buffer_bytes, vertex_size);
     const uint8_t* pixel_constants = reusable(last_pixel_constants_, d.pixelConstants, d.pixelConstantBytes,
                                               info.pixel_generation, info.pixel_buffer_bytes, pixel_size);
     assert(vertex_size <= 0xFFFF && pixel_size <= 0xFFFF);
+    const bool checked = info.check_rows && info.vertex_rows != nullptr && by_rows(vertex_size);
+    if (checked) vertex_constants = nullptr;   // two blocks of its own
+    // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
+    // else the draw takes a block of its own. A row once written stays as it is.
+    RowSet lacking;
+    bool top_up = false;
+    if (vertex_constants != nullptr && !held_.all) {
+        lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(vertex_size / kRowBytes)).without(held_.rows);
+        if (!lacking.empty()) {
+            if (held_.scene == scene_) top_up = true;
+            else vertex_constants = nullptr;
+        }
+    }
 
     // One block of the slot for everything new this draw brings.
     const bool index32 = streamed && d.vertexCount > 0x10000;
-    const uint32_t new_vertex_constants = vertex_constants ? 0 : aligned(vertex_size);
+    const uint32_t new_vertex_constants = vertex_constants ? 0 : aligned(vertex_size) * (checked ? 2 : 1);
     const uint32_t new_pixel_constants = pixel_constants ? 0 : aligned(pixel_size);
     const uint32_t stream_bytes = streamed && d.vertices ? d.vertexCount * d.stride : 0;
     const uint32_t indices_bytes = streamed ? index_count * (index32 ? 4 : 2) : 0;
@@ -136,7 +171,6 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
             return false;
         }
         stats_.slot_bytes += total;
-        stats_.vertex_constant_bytes += new_vertex_constants;
         stats_.vertex_constant_blocks += new_vertex_constants != 0;
         stats_.pixel_constant_bytes += new_pixel_constants;
         stats_.pixel_constant_blocks += new_pixel_constants != 0;
@@ -144,11 +178,31 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         stats_.stream_blocks += new_streams != 0;
     }
 
+    stats_.whole_palette_draws += info.whole_palette;
+    const uint8_t* whole_constants = nullptr;   // the check's second block
     if (new_vertex_constants) {
-        write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
-                        info.vertex_generation, vertex_size);
+        if (checked) {
+            whole_constants = write_checked(block, d, *info.vertex_rows, vertex_size);
+        } else if (info.vertex_rows != nullptr && by_rows(vertex_size)) {
+            assert(info.vertex_rows->without(RowSet::first(vertex_size / kRowBytes)).empty());
+            const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_rows(block, d.vertexConstants, game_bytes, *info.vertex_rows);
+            last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
+            held_ = HeldRows{*info.vertex_rows, false, scene_};
+        } else {
+            write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
+                            info.vertex_generation, vertex_size);
+            held_.all = true;
+            stats_.vertex_constant_bytes += new_vertex_constants;
+        }
         vertex_constants = block;
         block += new_vertex_constants;
+    } else if (top_up) {
+        const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
+        stats_.vertex_constant_bytes +=
+            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking);
+        held_.rows |= lacking;
     }
     if (new_pixel_constants) {
         write_constants(last_pixel_constants_, block, d.pixelConstants, d.pixelConstantBytes, info.pixel_generation,
@@ -178,7 +232,10 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
             textures++;
         }
     }
-    DrawRecord* r = write<DrawRecord>(RecordType::Draw, sizeof(DrawRecord) + textures * sizeof(DrawTexture));
+    const uint32_t record_bytes = sizeof(DrawRecord) + textures * sizeof(DrawTexture) +
+                                  (whole_constants ? sizeof(RecordPtr<const uint8_t>) : 0);
+    DrawRecord* r = write<DrawRecord>(RecordType::Draw, record_bytes);
+    r->whole_constants = whole_constants != nullptr;
     r->texture_mask = static_cast<uint8_t>(mask);
     r->stencil_ref = d.stencilRef;
     r->index32 = index32;
@@ -215,6 +272,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         t->sampler = *info.samplers[i];
         texture += sizeof(DrawTexture);
     }
+    if (whole_constants) (new (texture) RecordPtr<const uint8_t>)->set(whole_constants);
     ring_.commit();
     ring_.publish();  // the render thread is to see a draw at once; other records wait for their group (spec M30-D17)
     stats_.draws++;
@@ -263,6 +321,7 @@ bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, U
 
 void Recorder::release_texture(gpu::Texture* texture) {
     if (!texture) return;
+    scene_may_end();
     write<ReleaseTextureRecord>(RecordType::ReleaseTexture)->texture.set(texture);
     ring_.commit();
 }
@@ -283,6 +342,7 @@ void Recorder::clear_colour(gpu::Texture* target, const float rgba[4], const REC
     const bool all = rects == nullptr;
     if (all) count = 0;
     else if (count == 0) return;
+    scene_may_end();
     do {
         const uint32_t part = count < kMaxClearRects ? count : kMaxClearRects;
         auto* r = write<ClearColourRecord>(RecordType::ClearColour, sizeof(ClearColourRecord) + part * sizeof(RECT));
@@ -298,6 +358,7 @@ void Recorder::clear_colour(gpu::Texture* target, const float rgba[4], const REC
 }
 
 void Recorder::clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) {
+    scene_may_end();
     auto* r = write<ClearDepthRecord>(RecordType::ClearDepth);
     r->target.set(target);
     r->z = z;
@@ -309,6 +370,7 @@ void Recorder::clear_depth(gpu::Texture* target, bool depth, bool stencil, float
 }
 
 void Recorder::copy(gpu::Texture* to, gpu::Texture* from) {
+    scene_may_end();
     auto* r = write<CopyRecord>(RecordType::Copy);
     r->to.set(to);
     r->from.set(from);
@@ -318,6 +380,7 @@ void Recorder::copy(gpu::Texture* to, gpu::Texture* from) {
 bool Recorder::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, UINT& width, UINT& height) {
     ReadResult result;
     result.pixels = &pixels;
+    scene_may_end();
     auto* r = write<ReadRecord>(RecordType::Read);
     r->texture.set(texture);
     r->result.set(&result);
@@ -337,6 +400,7 @@ void Recorder::create_shader(gpu::Shader* shader, gpu::Stage stage, uint16_t att
 }
 
 void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
+    scene_may_end();
     auto* r = write<EndFrameRecord>(RecordType::EndFrame);
     r->back.set(back);
     r->width = width;
@@ -357,6 +421,7 @@ void Recorder::present() {
     frame_++;
     slot_begun_ = false;
     ended_ = false;
+    scene_may_end();
     last_vertex_constants_.at = nullptr;
     last_pixel_constants_.at = nullptr;
 }
