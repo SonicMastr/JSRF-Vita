@@ -49,7 +49,9 @@ private:
     bool have_tick_ = false;
     uint32_t tick_ = 0;              // of the pad last made
     Pad pad_ = {};                   // that pad
+    uint32_t passed_ = 0;            // ticks between that pad and the one before
     uint32_t start_ = 0;             // the tick the step began
+    uint32_t away_ = 0;              // goto: the ticks since then without control, which its limit does not count
     int start_chapter_ = 0, start_mission_ = 0;
     bool start_has_mission_ = false;
     // goto: the nearest the player has been, when that was, and what is being tried to get past what stops him: a jump

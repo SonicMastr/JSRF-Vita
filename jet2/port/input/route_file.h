@@ -10,7 +10,9 @@
 //   tap <button> until mission <c> <m> [limit <ticks>]
 //   tap <button> until playing [limit <ticks>]    press the button once a second until then
 //   goto <x> <z> <radius> [y <low> <high>] [limit <ticks>]
-//                                                 steer there; also done when the mission changes (an exit taken)
+//                                                 steer there; also done when the mission changes (an exit taken);
+//                                                 the limit counts only the ticks the player is in control, as a load
+//                                                 runs its ticks as fast as it can
 //   end                                           the route is over, the pad's own state passes again
 //
 // Buttons: a b x y black white lt rt start back up down left right. Times are ticks of the game's logic, 60 a second

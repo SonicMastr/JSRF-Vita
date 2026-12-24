@@ -411,6 +411,59 @@ TEST_CASE("no progress is counted while the player is not in control") {
     CHECK_FALSE(log.has("going round"));
 }
 
+TEST_CASE("the ticks of a load do not count toward a goto's limit") {
+    // On the Vita the load behind a door ran 2,600 ticks in nine seconds (the game does not pace its loading screens),
+    // more than the whole limit of the step that had just walked through the door.
+    Log log;
+    route::Runner runner(steps_of("goto 0 300 10 limit 100\nmission 2 40\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.stuck_hard = true;
+    uint32_t tick = 0;
+    auto drive = [&](bool loading, int mission) {
+        route::Observation seen = walker.see(tick++);
+        seen.mission = mission;
+        if (loading) seen.playing = seen.has_position = seen.has_mission = false;
+        route::Pad pad = {};
+        return runner.drive(seen, pad);
+    };
+    for (int n = 0; n < 50; n++) REQUIRE(drive(false, 0));
+    for (int n = 0; n < 2600; n++) REQUIRE(drive(true, 0));
+    CHECK_FALSE(log.has("gave up"));
+    drive(false, 40);
+    CHECK(log.has("the mission changed"));
+    CHECK(log.has("finished"));
+
+    // Loads aside the limit is what it was: 50 ticks in control before a load and 50 after it.
+    Log stuck;
+    route::Runner again(steps_of("goto 0 300 10 limit 100\nend\n"), Log::add, &stuck);
+    int given = 0;
+    for (uint32_t at = 0; at < 1000; at++) {
+        route::Observation seen = walker.see(at);
+        if (at >= 50 && at < 800) seen.playing = false;
+        route::Pad pad = {};
+        if (!again.drive(seen, pad)) break;
+        given++;
+    }
+    CHECK(stuck.has("gave up"));
+    CHECK(given >= 848);
+    CHECK(given <= 852);
+}
+
+TEST_CASE("a goto in a load that never ends gives up all the same") {
+    Log log;
+    route::Runner runner(steps_of("goto 0 300 10 limit 100\nend\n"), Log::add, &log);
+    Walker walker;
+    uint32_t tick = 0;
+    for (; tick < 2 * route::WAIT_LIMIT; tick++) {
+        route::Observation seen = walker.see(tick);
+        seen.playing = false;
+        route::Pad pad = {};
+        if (!runner.drive(seen, pad)) break;
+    }
+    CHECK(log.has("gave up"));
+    CHECK(tick == route::WAIT_LIMIT + 100);
+}
+
 TEST_CASE("a second read in the same tick gets the same pad and the route does not move on") {
     Log log;
     route::Runner runner(steps_of("press a 2\nend\n"), Log::add, &log);

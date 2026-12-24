@@ -8,8 +8,8 @@
 mission 2 96
 mission 2 94 limit 12000
 pause 120
-tap a until mission 2 0 limit 3600
-playing limit 3600
+tap a until mission 2 0 limit 12000
+playing limit 12000
 pause 60
 
 # The garage: off the deck (east, down its ramp), north up the central floor, west along the top, south down the west
@@ -30,9 +30,11 @@ goto -325 -298 15 limit 900
 goto -402 -348 25 limit 900
 goto -522 -420 10 limit 900
 
+# (A wait's limit counts the loads too, and a load runs up to 300 ticks a second on the Vita.)
+#
 # Rokkaku-dai Heights (mission 40): its first visit starts with the game's own scene. Stand there a while, then give the
 # pad back.
-mission 2 40 limit 1800
-playing limit 3600
+mission 2 40 limit 12000
+playing limit 12000
 pause 600
 end

@@ -33,6 +33,11 @@ bool mission_is(const Step & step, const Observation & seen) {
 
 bool in_control(const Observation & seen) { return seen.playing && seen.has_position; }
 
+bool is_over(const Step & step, uint32_t elapsed, uint32_t away) {
+    if (step.limit == 0) return false;
+    return elapsed - away >= step.limit || elapsed >= step.limit + WAIT_LIMIT;
+}
+
 }  // namespace
 
 Runner::Runner(std::vector<Step> steps, Log log, void * context)
@@ -53,6 +58,7 @@ void Runner::begin(const Observation & seen) {
     const Step & step = steps_[at_];
     begun_ = true;
     start_ = seen.tick;
+    away_ = 0;
     start_has_mission_ = seen.has_mission;
     start_chapter_ = seen.chapter;
     start_mission_ = seen.mission;
@@ -118,6 +124,7 @@ bool Runner::goto_done(const Step & step, const Observation & seen) {
         tracking_ = false;   // a scene or a load: what has not moved has not failed to move
         going_round_ = false;
         hopped_ = false;
+        if (seen.tick != start_) away_ += passed_;   // the loads' ticks run five times too fast to be a limit
         return false;
     }
     const bool high_enough = !step.has_height || (seen.y >= step.low && seen.y <= step.high);
@@ -158,6 +165,7 @@ bool Runner::drive(const Observation & seen, Pad & pad) {
         pad = pad_;
         return true;
     }
+    passed_ = have_tick_ ? seen.tick - tick_ : 0;
     have_tick_ = true;
     tick_ = seen.tick;
     pad_ = Pad();
@@ -166,9 +174,9 @@ bool Runner::drive(const Observation & seen, Pad & pad) {
     while (at_ < steps_.size()) {
         const Step & step = steps_[at_];
         if (!begun_) begin(seen);
-        if (step.limit != 0 && seen.tick - start_ >= step.limit) {
+        if (is_over(step, seen.tick - start_, away_)) {
             note(seen, "step %d (line %d) gave up after %u ticks; the route ends here", static_cast<int>(at_) + 1,
-                 step.line, static_cast<unsigned>(step.limit));
+                 step.line, static_cast<unsigned>(seen.tick - start_));
             over_ = true;
             return false;
         }
