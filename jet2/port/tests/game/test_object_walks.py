@@ -12,6 +12,7 @@ PATCHES = runpy.run_path(str(TESTS / 'test_game_patches.py'), run_name='object_w
 shadow_text, function_text = PATCHES['shadow_text'], PATCHES['function_text']
 OBJECTS = runpy.run_path(str(TESTS.parents[1] / 'game' / 'object_patches.py'))
 EDITS = OBJECTS['GAME_EDITS']
+LATER = runpy.run_path(str(TESTS.parents[1] / 'game' / 'place_patches.py'))['GAME_EDITS']
 
 PICKUPS = 'JSRF/Player/CPlayer.cpp'
 FUNCTIONS = ['void PickupList::Exec0Default()', 'void PickupList::Exec1Default()',
@@ -28,8 +29,8 @@ def cache():
     return folder
 
 
-def without_edits(rel, text):
-    for name, old, new, count, why in reversed(EDITS):
+def without_edits(rel, text, edits=None):
+    for name, old, new, count, why in reversed(EDITS if edits is None else edits):
         if name == rel:
             found = text.count(new)
             assert found == count, f'{rel}: {found} of the {count} places of an edit'
@@ -54,7 +55,8 @@ def main():
         shadow_text(name)   # every anchor is in its file, as often as said
         if name not in RUN:
             only_adds_asks(name, old, new)
-    text = shadow_text(PICKUPS)
+    # place_patches.py's edits come after and change what these brought in: test_place.py covers them
+    text = without_edits(PICKUPS, shadow_text(PICKUPS), LATER)
     plain = without_edits(PICKUPS, text)
     original = [function_text(plain, signature) for signature in FUNCTIONS]
     patched = [function_text(text, signature) for signature in FUNCTIONS]
