@@ -1,6 +1,7 @@
 // The NEON form of alpha_rows.h's loops, for the Cortex-A9. Built only for ARM with NEON (and, on the PC, against
 // tests/mem/neon_shim). Each has a plain tail for the last texels of a row that is not a multiple of 16 long.
 #include "alpha_rows.h"
+#include "prefetch.h"
 
 #if defined(__ARM_NEON) || defined(JET2GXM_NEON_SHIM)
 
@@ -58,6 +59,8 @@ bool transparent_in_bc1(const uint8_t* blocks, uint32_t count) {
     uint32_t i = 0;
     uint16x8_t found = vdupq_n_u16(0);
     for (; i + 8 <= count; i += 8) {
+        jet2gxm::prefetch_ahead(blocks + 8 * i);   // eight blocks are two lines
+        jet2gxm::prefetch_ahead(blocks + 8 * i + jet2gxm::kCacheLine);
         // VLD4 takes the blocks' halfwords apart: colour0, colour1, and the indices of two rows of texels each
         const uint16x8x4_t block = vld4q_u16(reinterpret_cast<const uint16_t*>(blocks + 8 * i));
         const uint16x8_t upper = vandq_u16(block.val[2], vshrq_n_u16(block.val[2], 1));   // index 3 has both bits set

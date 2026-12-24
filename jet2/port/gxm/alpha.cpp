@@ -1,6 +1,7 @@
 #include "alpha.h"
 
 #include "alpha_rows.h"
+#include "prefetch.h"
 
 #include <algorithm>
 #include <cctype>
@@ -450,7 +451,9 @@ uint8_t smallest_of_blocks(const uint8_t* blocks, uint32_t width, uint32_t heigh
     for (uint32_t y = 0; y < (height + 3) / 4 && smallest != 0; ++y) {
         const uint8_t* row = blocks + static_cast<size_t>(y) * row_pitch;
         for (uint32_t x = 0; x < (width + 3) / 4 && smallest != 0; ++x) {
-            const uint8_t alpha = block(row + static_cast<size_t>(x) * block_bytes);
+            const uint8_t* const at = row + static_cast<size_t>(x) * block_bytes;
+            jet2gxm::prefetch_ahead(at);
+            const uint8_t alpha = block(at);
             if (alpha < smallest) smallest = alpha;
         }
     }
