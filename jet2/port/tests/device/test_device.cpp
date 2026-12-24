@@ -1970,7 +1970,7 @@ TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what
     CAPTURE(line);
     CHECK(line.find("a frame 1 draws with runs (0 kept without, 0 left out whole, 1 cut by the view's edge), 256 "
                     "triangles, 128 out of view; indices 384 of 768, vertices only left out use 81 of 162; 32 runs tested, "
-                    "1 ranges") != std::string::npos);
+                    "1 ranges, 1 views made") != std::string::npos);
     CHECK(line.find("1 meshes hold") != std::string::npos);
 
     // culled the other way: the square in view faces away, which the runs do not ask about
@@ -1980,6 +1980,7 @@ TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what
     CAPTURE(culled);
     CHECK(culled.find("(0 kept without, 0 left out whole, 1 cut by the view's edge), 256 triangles, "
                       "128 out of view") != std::string::npos);
+    CHECK(culled.find(", 0 views made") != std::string::npos);   // the view of the draw before: nothing of it changed
 
     h.device->Release(geometry);
     CHECK(s.runs_line().empty());   // no draws, no runs held: nothing to say

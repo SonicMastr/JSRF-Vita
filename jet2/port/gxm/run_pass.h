@@ -81,6 +81,7 @@ struct RunTally {
     // `cut`: draws whose mesh the view's edge cuts; only theirs has its runs looked at (`runs`)
     std::atomic<uint32_t> draws{0}, whole{0}, cut{0}, triangles{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
         indices{0}, vertices{0}, vertices_left{0}, us{0};
+    std::atomic<uint32_t> views{0};   // views made; the other draws shared the one of the draw before
     // the requests it could not test (Untested::kOther)
     std::atomic<uint32_t> untested{0}, untested_vertices{0};
 };
@@ -117,7 +118,7 @@ public:
     bool report(uint64_t frames, const RunTally& tally, std::string& line);
 
 private:
-    static constexpr int kCounts = 14;   // RunTally's
+    static constexpr int kCounts = 15;   // RunTally's
     // Of the counting modes: why a draw of kept geometry is not tested.
     void count_untested(const gpu::Geometry& geometry, CellOrder order, const PositionForm* form);
 

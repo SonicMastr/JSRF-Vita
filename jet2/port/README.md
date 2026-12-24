@@ -206,11 +206,11 @@ rather takes along than start another range (default 48). With `1` the log says 
 and their bytes. With `count` and `check` it says, per frame:
 
 ```
-gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole, 110 cut by the view's edge), 160000 triangles, 43000 out of view; indices 300000 of 430000, vertices only left out use 72000 of 250000; 1800 runs tested, 480 ranges, test 0.60 ms; without runs: program 100 (20000 vertices), lines 0 (0), one run 690 (15000), other 10 (900); 397 meshes hold 40000 bytes of runs
+gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole, 110 cut by the view's edge), 160000 triangles, 43000 out of view; indices 300000 of 430000, vertices only left out use 72000 of 250000; 1800 runs tested, 480 ranges, 150 views made, test 0.60 ms; without runs: program 100 (20000 vertices), lines 0 (0), one run 690 (15000), other 10 (900); 397 meshes hold 40000 bytes of runs
 ```
 
 (The numbers are made up to show the fields.) `cut by the view's edge` is the draws whose runs are looked at (`runs
-tested` counts theirs). `vertices only left out use` is what a draw of the ranges would at least save of the vertex work
+tested` counts theirs), `views made` the draws that could not share the view of the draw before. `vertices only left out use` is what a draw of the ranges would at least save of the vertex work
 (only `count` computes it; 0 otherwise), and `test` the time of the test itself on the recording thread (every 16th draw
 timed). The counting of vertices is not in that time but slows that thread while counting. `indices D of I` is what
 would be submitted of what the tested draws have. `without runs` names the kept draws that are not tested and the

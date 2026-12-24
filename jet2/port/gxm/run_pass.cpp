@@ -129,11 +129,11 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
         return true;
     }
     enum { kDraws, kLeftWhole, kCutMeshes, kTriangles, kOutside, kRunsLooked, kRanges, kDrawnIndices, kIndices,
-           kVertices, kVerticesLeft, kUs, kUntestedDraws, kUntestedVertices };
+           kVertices, kVerticesLeft, kUs, kUntestedDraws, kUntestedVertices, kViews };
     const std::atomic<uint32_t>* const counts[kCounts] = {
         &tally.draws,         &tally.whole,   &tally.cut,      &tally.triangles,     &tally.outside,
         &tally.runs,          &tally.ranges,  &tally.drawn_indices, &tally.indices,  &tally.vertices,
-        &tally.vertices_left, &tally.us,      &tally.untested,      &tally.untested_vertices};
+        &tally.vertices_left, &tally.us,      &tally.untested,      &tally.untested_vertices, &tally.views};
     uint32_t since[kCounts];
     for (int i = 0; i < kCounts; ++i) {
         const uint32_t now = counts[i]->load(std::memory_order_relaxed);
@@ -157,13 +157,13 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
     std::snprintf(text, sizeof text,
                   "gxm: runs: a frame %llu draws with runs (%llu kept without, %llu left out whole, %llu cut by the "
                   "view's edge), %llu triangles, %llu out of view; indices %llu of %llu, vertices only left out use "
-                  "%llu of %llu; %llu runs tested, %llu ranges, test %.2f ms; without runs: program %llu (%llu "
+                  "%llu of %llu; %llu runs tested, %llu ranges, %llu views made, test %.2f ms; without runs: program %llu (%llu "
                   "vertices), lines %llu (%llu), one run %llu (%llu), other %llu (%llu); %u meshes hold %llu bytes of "
                   "runs",
                   a_frame(since[kDraws]), a_frame(all), a_frame(since[kLeftWhole]), a_frame(since[kCutMeshes]),
                   a_frame(since[kTriangles]), a_frame(since[kOutside]), a_frame(since[kDrawnIndices]),
                   a_frame(since[kIndices]), a_frame(since[kVerticesLeft]), a_frame(since[kVertices]),
-                  a_frame(since[kRunsLooked]), a_frame(since[kRanges]),
+                  a_frame(since[kRunsLooked]), a_frame(since[kRanges]), a_frame(since[kViews]),
                   static_cast<double>(since[kUs]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
                   a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
                   a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes,
@@ -182,6 +182,7 @@ const RunView* RunTester::view_of(const RunDraw& draw, const RunRequest& request
         std::memcmp(&draw.scissor, &made_of_.scissor, sizeof made_of_.scissor) == 0 &&
         std::memcmp(rows, made_of_.constants, bytes) == 0)
         return view_given_ ? &view_ : nullptr;
+    if (runs_counted(mode_)) tally_.views.fetch_add(1, std::memory_order_relaxed);
     made_of_.form = draw.form;
     made_of_.rows = request.rows;
     made_of_.width = draw.width;
