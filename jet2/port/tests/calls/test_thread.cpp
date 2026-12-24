@@ -197,14 +197,13 @@ std::vector<std::string> what_each_call_found(const std::vector<std::string>& li
     for (const std::string& line : lines) {
         const std::string said = line.substr(0, line.find(" | "));
         const std::string name = said.substr(0, said.find(' '));
-        const bool by_index = name == "D3DDevice_SetTexture" || name == "D3DDevice_SetStreamSource" ||
-                              name == "D3DDevice_SetTransform";
+        const bool by_index = name == "D3DDevice_SetStreamSource" || name == "D3DDevice_SetTransform";
         if (by_index || name == "D3DDevice_SetIndices" || name == "D3DDevice_SetVertexShader") {
             const std::string key = by_index ? said.substr(0, said.find(' ', name.size() + 1)) : name;
             bound[key] = said;
             continue;
         }
-        if (name == "D3DDevice_SetVertexShaderConstant") continue;
+        if (name == "D3DDevice_SetVertexShaderConstant" || name == "D3DDevice_SetTexture") continue;
         std::string with = line;
         for (const auto& entry : bound) with += " & " + entry.second;
         found.push_back(with);
@@ -221,10 +220,11 @@ std::vector<std::string> without_no_op_halves(const std::vector<std::string>& li
     return left;
 }
 
-// The script with JET2_M33_SAME_STATE and JET2_M33_CONSTANTS as given, "0" or "1".
+// The script with JET2_M33_SAME_STATE, JET2_M33_CONSTANTS and JET2_M33_HELD_TEXTURES as given, "0" or "1".
 Run run_with_repeats_left_out(const char* left_out, Mode mode, uint32_t calls) {
     const test::Environment switched("JET2_M33_SAME_STATE", left_out);
     const test::Environment held("JET2_M33_CONSTANTS", left_out);
+    const test::Environment textures("JET2_M33_HELD_TEXTURES", left_out);
     jet2::ab::start([](const char*) {});
     return run_in(mode, calls);
 }
@@ -268,6 +268,7 @@ TEST_CASE("thread: a draw too large for the ring waits and is made on the game t
 }
 
 TEST_CASE("thread: a waiting entry returns when every earlier call has been played") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case fills the ring with SetTexture records
     Engine engine(Mode::Thread);
     fake::hold_draws(true);
     for (uint32_t i = 0; i < 100; i++) D3DDevice_SetTexture(0, pointer(i));
@@ -343,6 +344,7 @@ TEST_CASE("thread: the ring size is rounded up to a power of two") {
 }
 
 TEST_CASE("thread: stop returns with the ring played, and twice in a row is harmless") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case fills the ring with SetTexture records
     Engine engine(Mode::Thread);
     for (uint32_t i = 0; i < 500; i++) D3DDevice_SetTexture(0, pointer(i));
     jet2::calls::stop();

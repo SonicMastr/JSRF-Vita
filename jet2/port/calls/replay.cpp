@@ -39,7 +39,7 @@ void play(const RecordHeader& header) {
     case RecordType::kStateRuns: {
         const StateRuns& r = as<StateRuns>(header);
         apply_state_runs(static_cast<const uint32_t*>(tail_of(r)), (header.size - sizeof r) / 4, jet2dev_RenderState,
-                         &jet2dev_TextureState[0][0]);
+                         &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
         break;
     }
     case RecordType::kStateWords: {

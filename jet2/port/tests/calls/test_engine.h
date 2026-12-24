@@ -10,6 +10,7 @@
 #include <chrono>
 #include <thread>
 
+#include "../../profile/ab_switch.h"
 #include "device_layer.h"
 #include "device_side.h"
 #include "doctest.h"
@@ -41,6 +42,24 @@ public:
     ~Environment() { unsetenv(name_); }
     Environment(const Environment&) = delete;
     Environment& operator=(const Environment&) = delete;
+
+private:
+    const char* name_;
+};
+
+// A switch of the program as given while this lives, and as the environment has it after.
+class Switched {
+public:
+    Switched(const char* name, const char* value) : name_(name) {
+        setenv(name, value, 1);
+        jet2::ab::start([](const char*) {});
+    }
+    ~Switched() {
+        unsetenv(name_);
+        jet2::ab::start([](const char*) {});
+    }
+    Switched(const Switched&) = delete;
+    Switched& operator=(const Switched&) = delete;
 
 private:
     const char* name_;

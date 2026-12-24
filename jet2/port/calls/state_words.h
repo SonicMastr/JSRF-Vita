@@ -12,6 +12,8 @@ namespace jet2::calls {
 
 // The most flush_runs() writes: every word once, each in a run of its own.
 constexpr uint32_t kRunWords = 2 * kStateWords;
+// A run whose first is kStateWords + stage is a texture to bind at that stage, its pointer in the run's words.
+constexpr uint32_t kPointerWords = sizeof(void*) / sizeof(uint32_t);
 
 // The words of the game's arrays against a shadow of what the device's arrays hold, or will hold once every record has
 // been played. Game thread only.
@@ -100,7 +102,23 @@ private:
 
 // Stores a run of words into the device's arrays.
 void apply_state_words(uint32_t first, const uint32_t* values, uint32_t count, uint32_t* render, uint32_t* texture);
-// Stores the runs of flush_runs(), `used` words of them.
-void apply_state_runs(const uint32_t* runs, uint32_t used, uint32_t* render, uint32_t* texture);
+// Stores the runs of flush_runs(), `used` words of them, and calls bind(stage, texture) for each run that is a texture.
+template <class Bind>
+void apply_state_runs(const uint32_t* runs, uint32_t used, uint32_t* render, uint32_t* texture, Bind&& bind) {
+    for (uint32_t at = 0; at < used;) {
+        const uint32_t first = runs[at] & 0xFFFF, count = runs[at] >> 16;
+        if (first < kStateWords) {
+            apply_state_words(first, runs + at + 1, count, render, texture);
+        } else {
+            void* bound;
+            memcpy(&bound, runs + at + 1, sizeof bound);
+            bind(first - kStateWords, bound);
+        }
+        at += 1 + count;
+    }
+}
+inline void apply_state_runs(const uint32_t* runs, uint32_t used, uint32_t* render, uint32_t* texture) {
+    apply_state_runs(runs, used, render, texture, [](uint32_t, void*) {});
+}
 
 }  // namespace jet2::calls

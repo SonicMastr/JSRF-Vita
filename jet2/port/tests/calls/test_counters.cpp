@@ -65,6 +65,7 @@ struct ReleaseLater {
 }  // namespace
 
 TEST_CASE("counters: records, bytes, state words and runs, contexts, waiting calls by name") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
     for (const bool one : {true, false}) {   // the runs of a draw's state words as one record, or a record each
         CAPTURE(one);
@@ -124,6 +125,7 @@ TEST_CASE("counters: how long the waiting entries waited, and that an announceme
 }
 
 TEST_CASE("counters: a full ring is counted") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     Engine engine(Mode::Thread);
     fake::hold_draws(true);
     D3DDevice_DrawVertices(4, 0, 3);
@@ -200,6 +202,7 @@ TEST_CASE("counters: the line names eight waiting entries at most, so that it st
 }
 
 TEST_CASE("counters: the line of thread mode carries the records, and check mode's what it found changed") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
     SUBCASE("thread") {
         Engine engine(Mode::Thread, true);
@@ -341,6 +344,7 @@ TEST_CASE("counters: every record type has its struct's name") {
 }
 
 TEST_CASE("counters: the records are counted by type, those made in place and those filled after") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
     Engine engine(Mode::Thread);
     D3DDevice_SetTexture(0, nullptr);
@@ -358,6 +362,7 @@ TEST_CASE("counters: the records are counted by type, those made in place and th
 }
 
 TEST_CASE("counters: with JET2_CALL_TYPES=1 the line by type follows the calls line, without it there is none") {
+    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     const auto two_intervals = [](Engine& engine) {
         for (int i = 0; i < 4; i++) D3DDevice_SetTexture(0, pointer(i));
         D3DDevice_SetVertexShader(2);

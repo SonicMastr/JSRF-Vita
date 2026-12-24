@@ -345,6 +345,8 @@ void D3DDevice_GetTransform(uint32_t state, void* matrix) {
 
 void D3DDevice_SetTexture(uint32_t stage, void* texture) {
     if (on_game_thread("D3DDevice_SetTexture")) {
+        if (holds_textures() && stage < HeldTextures::kStages) return held_textures.hold(stage, texture);
+        held_textures.drop(stage);
         if (recorded_state.texture(stage, texture) && leaves_repeats_out()) return;
         if (recorded(SetTexture{{}, stage, texture})) return;
     }

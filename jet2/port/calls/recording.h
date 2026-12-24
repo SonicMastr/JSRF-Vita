@@ -9,6 +9,7 @@
 #include "buffers.h"
 #include "engine.h"
 #include "held_constants.h"
+#include "held_textures.h"
 #include "platform.h"
 #include "record_write.h"
 #include "recorded_state.h"
@@ -129,7 +130,11 @@ inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread &&
 
 // ---- the vertex shader constants (spec M33, held_constants.h) --------------------------------------------------------
 
-extern HeldConstants held_constants;   // game thread only
+extern HeldConstants held_constants;
+// The textures held back for the next draw (held_textures.h).
+extern HeldTextures held_textures;
+extern ab::Switch textures_switch;
+inline bool holds_textures() { return detail::engine.mode == Mode::Thread && textures_switch.on(); }   // game thread only
 
 // JET2_M33_CONSTANTS: whether the constants are held back until a draw. Off, every call is recorded.
 extern ab::Switch constants_switch;

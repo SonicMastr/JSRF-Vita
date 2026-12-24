@@ -28,7 +28,9 @@ namespace jet2::calls {
 StackBounds game_stack = {0, 0};
 RecordedState recorded_state;
 HeldConstants held_constants;
+HeldTextures held_textures;
 ab::Switch constants_switch("JET2_M33_CONSTANTS");
+ab::Switch textures_switch("JET2_M33_HELD_TEXTURES");
 ab::Switch same_state_switch("JET2_M33_SAME_STATE");
 
 namespace detail {
@@ -90,22 +92,44 @@ __attribute__((always_inline)) inline void send_state_words(uint32_t first, cons
 // The runs of one flush as one record, or into the device's arrays where calls are made at once.
 void send_state_runs(const uint32_t* runs, uint32_t used) {
     for (uint32_t at = 0; at < used; at += 1 + (runs[at] >> 16)) {
+        if ((runs[at] & 0xFFFF) >= kStateWords) continue;   // a texture
         s_counters.state_words += runs[at] >> 16;
         s_counters.state_word_runs++;
     }
     if (recorded_words(StateRuns{{}}, runs, used)) return;
-    apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
+    apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
+}
+
+// The held textures that differ from what was last recorded, as runs after `used` words; answers the words then.
+uint32_t append_textures(uint32_t* runs, uint32_t used) {
+    held_textures.flush([&](uint32_t stage, void* texture) {
+        if (recorded_state.texture(stage, texture)) return;
+        runs[used] = (kStateWords + stage) | kPointerWords << 16;
+        memcpy(runs + used + 1, &texture, sizeof texture);
+        used += 1 + kPointerWords;
+    });
+    return used;
+}
+
+// The same as records of their own, for where no record of runs goes.
+void send_textures() {
+    held_textures.flush([](uint32_t stage, void* texture) {
+        if (recorded_state.texture(stage, texture)) return;
+        if (!recorded(SetTexture{{}, stage, texture})) jet2dev_D3DDevice_SetTexture(stage, texture);
+    });
 }
 
 // sync_point()'s flush of the state words. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the
 // marks of lines did; what is sent is the same either way, since every word that differs is marked.
 void flush_state_words() {
     if (s_one_record.on()) {
-        uint32_t runs[kRunWords];
-        const uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
-                                                  !s_word_marks.on());
+        uint32_t runs[kRunWords + HeldTextures::kStages * (1 + kPointerWords)];
+        uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
+                                            !s_word_marks.on());
+        if (held_textures.pending()) used = append_textures(runs, used);
         if (used) send_state_runs(runs, used);
     } else {
+        if (held_textures.pending()) send_textures();
         s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
                        [](uint32_t first, const uint32_t* values, uint32_t count) {
                            send_state_words(first, values, count);
@@ -244,6 +268,7 @@ void take_initial_state() {
     for (auto& transform : s_transforms) memcpy(transform, identity, kMatrixBytes);
     recorded_state.forget();
     held_constants.forget();
+    held_textures.forget();
 }
 
 }  // namespace
@@ -266,6 +291,7 @@ void start(const Options& options, Platform* platform) {
     s_game_copies = GameCopies{};
     recorded_state = RecordedState{};
     held_constants = HeldConstants{};
+    held_textures = HeldTextures{};
     s_vertex_buffers.clear();
     s_reads_unnoted = false;
     s_counters = Counters{};
@@ -359,6 +385,7 @@ namespace {
 // Before a wait, whose caller then runs the device layer's code or draws itself: what is pending is recorded, and
 // nothing is known any more of what was recorded.
 void forget_recorded() {
+    send_textures();
     send_constants();
     held_constants.forget();
     recorded_state.forget();
