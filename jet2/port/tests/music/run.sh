@@ -17,6 +17,8 @@ if [ ! -f "$JET2/build.py" ]; then
     exit 0
 fi
 mkdir -p "$out/obj"
+# The patched copy goes when the script ends, however it ends: nothing of Jet2 is kept.
+trap 'python3 -B "$here/prepare_cri.py" "$out" --clean' EXIT
 PYTHONDONTWRITEBYTECODE=1 python3 -B "$here/prepare_cri.py" "$out" >/dev/null
 src="$out/shadow/src"
 

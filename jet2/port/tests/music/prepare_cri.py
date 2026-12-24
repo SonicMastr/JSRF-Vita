@@ -3,14 +3,24 @@ build makes it (build/shadow.py: Jet2's edits and the port's), CRI's common bloc
 work-area macros the game sizes its ADX handles with.
 
     JET2=/path/to/Jet2 python3 prepare_cri.py <out>
+    python3 prepare_cri.py <out> --clean       removes the patched copy again: none of Jet2's text is kept
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+REPOSITORY = Path(__file__).resolve().parents[4]
 out = Path(sys.argv[1]).resolve()
+if out == REPOSITORY or REPOSITORY in out.parents:
+    sys.exit(f'{out} is inside the repository: no copy of a Jet2 file goes there')
+if sys.argv[2:] == ['--clean']:
+    shutil.rmtree(out / 'shadow', ignore_errors=True)
+    for name in ('calc_work.h', 'cri_commons.S'):   # made from Jet2's text as well
+        (out / name).unlink(missing_ok=True)
+    sys.exit(0)
 os.environ['JET2_PORT_BUILD'] = str(out / 'shadow')
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'build'))
 
