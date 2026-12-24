@@ -214,6 +214,8 @@ class BoostQuad(unittest.TestCase):
         view = draw.rfind('if (', 0, ask)
         for side in ('x1 == 0', 'y1 == 0', 'x2 == 640', 'y2 == 480'):
             self.assertIn('this->m_Viewport.' + side, draw[view:ask])
+        # and with nothing on the last two texture stages, which HostBoostCheck cannot see
+        self.assertIn('g_texIndexPerStage[2] == -1 && g_texIndexPerStage[3] == -1', draw[view:ask])
         self.assertLess(draw.index('if (this->boostFrame != 1) {', view - 300), ask)
         # in place of the first draw: the transform it loads; in place of the second: the draw, its stream and shader
         first = draw.index('this->quadList->DrawBufferEntry(this->quadEntry);')

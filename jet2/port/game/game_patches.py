@@ -77,7 +77,8 @@ GAME_EDITS = [
      '\t\t\t\t}\n',
      '\t\t\t\tif (this->boostFrame != 1) {\n'
      '\t\t\t\t\tif (this->m_Viewport.x1 == 0 && this->m_Viewport.y1 == 0 && this->m_Viewport.x2 == 640 &&\n'
-     '\t\t\t\t\t    this->m_Viewport.y2 == 480) {   // [jet2/port/game]\n'
+     '\t\t\t\t\t    this->m_Viewport.y2 == 480 &&   // [jet2/port/game]\n'
+     '\t\t\t\t\t    g_texIndexPerStage[2] == -1 && g_texIndexPerStage[3] == -1) {\n'
      '\t\t\t\t\t\toneBoost = HostBoostCheck();\n'
      '\t\t\t\t\t}\n'
      '\t\t\t\t\tif (oneBoost >= 0) {\n'

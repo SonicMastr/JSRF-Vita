@@ -63,10 +63,21 @@ inline bool boost_reads_missing(uint32_t op, const uint32_t args[3]) {
     return (use0 && (args[0] & 0xF) == 2) || (use1 && (args[1] & 0xF) == 2) || (use2 && (args[2] & 0xF) == 2);
 }
 
+// Whether half a stage without a texture leaves the current colour (or alpha) as it is: for want of its texture, or
+// because it selects that very argument (D3DTOP_SELECTARG1 is 2, SELECTARG2 is 3; D3DTA_CURRENT is 1, and 0x10 and
+// 0x20 are its complement and its alpha). The game's texture settings leave the alpha by the second
+// (MGameGL.cpp, setTextureOps).
+inline bool boost_passes_on(uint32_t op, const uint32_t args[3]) {
+    if (op == 2 && (args[1] & 0x3F) == 1) return true;
+    if (op == 3 && (args[2] & 0x3F) == 1) return true;
+    return boost_reads_missing(op, args);
+}
+
 // Asked where the game draws the first quad, with its two state arrays: the address modes of stage 0, which the bump
 // map is read with (U | V << 8 | W << 16), if one draw makes the picture of the two; -1 if the game must draw them.
 // What the game sets between the two draws is known: blending on, stage 0 clamped with BLENDTEXTUREALPHA and the
-// diffuse alpha (the picture of the scene has no alpha, so its colour alone), no texture on stage 1.
+// diffuse alpha (the picture of the scene has no alpha, so its colour alone), no texture on stage 1. The caller has
+// seen to it that there is none on stages 2 and 3.
 inline int boost_bump_address(const uint32_t * rs, const uint32_t (*tss)[32]) {
     enum { ZFUNC = 57, ALPHAFUNC = 58, ALPHATEST = 60, ALPHAREF = 61, SRCBLEND = 62, DESTBLEND = 63, BLENDOP = 74,
            FOGENABLE = 82, FOGTABLEMODE = 83, FOGSTART = 84, FOGEND = 85, ZENABLE = 124, STENCILENABLE = 125 };
@@ -92,11 +103,10 @@ inline int boost_bump_address(const uint32_t * rs, const uint32_t (*tss)[32]) {
     }
     if (tss[0][TEXCOORDINDEX] != 0 || tss[1][TEXCOORDINDEX] != 1) return -1;
     if (tss[0][TEXTURETRANSFORMFLAGS] || tss[1][TEXTURETRANSFORMFLAGS]) return -1;
-    // the second draw's later stages: none, or a stage 1 that passes the colour on for want of its texture
-    if (tss[1][COLOROP] > 1) {
-        if (!boost_reads_missing(tss[1][COLOROP], tss[1] + COLORARG0)) return -1;
-        if (tss[1][ALPHAOP] > 1 && !boost_reads_missing(tss[1][ALPHAOP], tss[1] + ALPHAARG0)) return -1;
-        if (tss[2][COLOROP] > 1) return -1;
+    // the second draw's later stages, up to the first that is off: each must pass the colour on
+    for (int stage = 1; stage < 4 && tss[stage][COLOROP] > 1; stage++) {
+        if (!boost_passes_on(tss[stage][COLOROP], tss[stage] + COLORARG0)) return -1;
+        if (tss[stage][ALPHAOP] > 1 && !boost_passes_on(tss[stage][ALPHAOP], tss[stage] + ALPHAARG0)) return -1;
     }
     return static_cast<int>(tss[0][ADDRESSU] | tss[0][ADDRESSV] << 8 | tss[0][ADDRESSW] << 16);
 }

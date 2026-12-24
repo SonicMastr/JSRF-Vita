@@ -184,6 +184,20 @@ TEST_CASE("the game's state of the boost asks for one draw and names the bump ma
     CHECK(s.ask() == (3 | 1 << 8 | 1 << 16));
 }
 
+TEST_CASE("the state a boost has on the console asks for one draw") {
+    // from the log of a boost on Dogenzaka Hill: stages 1 and 2 are left at the game's texture setting 2, the texture
+    // times the current colour, and stage 3 off; no texture is on stage 2, and none on stage 1 at the second quad
+    State s;
+    s.rs[61] = 0;
+    s.rs[84] = float_bits(100);
+    s.rs[85] = float_bits(500);
+    for (int stage = 0; stage < 3; stage++) {
+        const uint32_t setting[8] = {4, 2, 2, stage ? 1u : 0u, 4, 2, 2, stage ? 1u : 0u};
+        std::memcpy(&s.tss[stage][12], setting, sizeof setting);
+    }
+    CHECK(s.ask() >= 0);
+}
+
 TEST_CASE("a state the one draw does not stand for keeps the two draws") {
     auto refused = [](auto change) {
         State s;
@@ -202,7 +216,9 @@ TEST_CASE("a state the one draw does not stand for keeps the two draws") {
     CHECK(refused([](State & s) { s.tss[0][21] = 2; }));     // a texture transform
     CHECK(refused([](State & s) { s.tss[1][21] = 2; }));
     CHECK(refused([](State & s) { s.tss[1][12] = 4; s.tss[1][14] = 1; s.tss[1][15] = 0; }));   // current * diffuse
-    CHECK(refused([](State & s) { s.tss[2][12] = 4; s.tss[1][12] = 4; s.tss[1][14] = 2; s.tss[1][16] = 1; }));
+    // the same on stage 2, after a stage 1 that passes the colour on
+    CHECK(refused([](State & s) { s.tss[1][12] = s.tss[2][12] = 4; s.tss[1][14] = 2; s.tss[2][14] = 1; }));
+    CHECK(refused([](State & s) { s.tss[1][12] = s.tss[2][12] = 2; s.tss[1][14] = 2; s.tss[2][14] = 0; }));
 }
 
 TEST_CASE("alpha test, depth test and stage states the one draw does stand for") {
@@ -224,6 +240,36 @@ TEST_CASE("alpha test, depth test and stage states the one draw does stand for")
         s.tss[1][16] = 4;
         s.tss[1][18] = 2;
     }));
+    // the game's texture settings 1, 3 and 6 to 8 (MGameGL.cpp, setTextureOps): the alpha is argument 2, the current one
+    CHECK(taken([](State & s) {
+        s.tss[1][12] = 4;
+        s.tss[1][14] = 2;
+        s.tss[1][15] = 1;
+        s.tss[1][16] = 3;    // SELECTARG2
+        s.tss[1][19] = 1;    // CURRENT
+    }));
+    CHECK(taken([](State & s) {
+        s.tss[1][12] = 2;    // SELECTARG1 of the current colour, and of the current alpha
+        s.tss[1][14] = 1;
+        s.tss[1][16] = 2;
+        s.tss[1][18] = 1;
+    }));
+}
+
+TEST_CASE("a second stage that selects anything but the plain current colour keeps the two draws") {
+    auto refused = [](uint32_t op, uint32_t arg1, uint32_t arg2) {
+        State s;
+        s.tss[1][12] = 4;
+        s.tss[1][14] = 2;
+        s.tss[1][16] = op;
+        s.tss[1][18] = arg1;
+        s.tss[1][19] = arg2;
+        return s.ask() < 0;
+    };
+    CHECK(refused(3, 1, 0));       // the diffuse alpha
+    CHECK(refused(3, 1, 0x11));    // the complement of the current one
+    CHECK(refused(2, 0, 1));
+    CHECK(refused(4, 1, 1));       // current * current
 }
 
 TEST_CASE("fog keeps the two draws unless it starts behind the first quad") {
