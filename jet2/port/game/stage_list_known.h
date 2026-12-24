@@ -25,6 +25,12 @@ struct Jet2KnownMeshes {
 };
 
 extern "C" Jet2KnownMeshes jet2_known_meshes;   // stage_list_glue.cpp
+extern "C" void jet2_list_mesh_differs(void);   // check: an answer was not the game's (counted, stage_list.h)
+
+// Whether part i (below 64) is visible, when the mesh's parts_known holds.
+inline unsigned jet2_known_part(const Jet2MeshAnswer * answer, unsigned i) {
+    return ((i < 32 ? answer->parts_low : answer->parts_high) >> (i & 31)) & 1;
+}
 
 // The answer for mesh, or null: mesh is not one of the object's, or the answers were made for another test.
 template <class Mesh>

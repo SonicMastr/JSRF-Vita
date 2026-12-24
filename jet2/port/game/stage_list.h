@@ -80,6 +80,7 @@ static unsigned s_jet2Drawing;            // the drawMany that runs now
 static int s_jet2Started;                 // a job is posted or done, and not yet thrown away
 static int s_jet2Asked;                   // ... and ListSorted has looked at it
 static const Jet2ListJob * s_jet2Usable;  // the job whose list this stage's draw may use
+static const Jet2ListJob * s_jet2Drawn;   // ... and whose matrices DrawSorted is using
 static Jet2ListNumbers s_jet2Numbers;
 static unsigned long long s_jet2Reported;  // when the last line was written
 
@@ -271,7 +272,7 @@ extern "C" void jet2_list_begin(unsigned filter) {
         jet2_list_wait_job();
         s_jet2Started = 0;
     }
-    if (!(jet2_list_takes() || jet2_list_counting() || jet2_list_checking())) return;
+    if (!(jet2_list_takes() || jet2_list_draws() || jet2_list_counting() || jet2_list_checking())) return;
     if (s_jet2Stage == NULL || filter != s_jet2Filter) return;
     Jet2ListJob & job = s_jet2Job;
     Jet2ListInputs & in = job.in;
@@ -398,3 +399,55 @@ static void jet2_list_compare(StageBin * stage, float nearest) {
     if (!differ) differ = draw != NULL;
     s_jet2Numbers.differ_list += differ;
 }
+
+// ---- StageBin::DrawSorted (JSRF/Files/StageBin.cpp) ----
+
+// DrawSorted starts: its objects may take the job's matrices while the view and the view volume are still the job's.
+extern "C" void jet2_list_draw_begin(void * stage) {
+    s_jet2Drawn = NULL;
+    jet2_known_meshes.count = 0;
+    const Jet2ListJob * job = s_jet2Usable;
+    if (job == NULL || job->in.stage != stage || !(jet2_list_draws() || jet2_list_checking())) return;
+    if (memcmp(job->in.view, GetCurrentMatrixPointer(), sizeof job->in.view) != 0 ||
+        memcmp(job->in.volume, g_viewVolume, sizeof job->in.volume) != 0 ||
+        memcmp(&job->in.near_plane, &g_someMin, 4) != 0 || memcmp(&job->in.far_plane, &g_someMax, 4) != 0) {
+        return;
+    }
+    s_jet2Drawn = job;
+}
+
+// In the place of MultiMatrix(draw->object->matrix) after DrawSorted's PushMatrix: the job's product, and the job's
+// answers about the object's meshes for the object's draw.
+extern "C" void jet2_list_matrix(void * stage, void * entryOfList) {
+    StageBin * bin = (StageBin *)stage;
+    StageDraw * draw = (StageDraw *)entryOfList;
+    const Jet2ListJob * job = s_jet2Drawn;
+    const UINT index = (UINT)(draw - bin->draws);
+    if (job == NULL || index >= job->count || job->entries[index].object != draw->object) {
+        MultiMatrix(draw->object->matrix);
+        return;
+    }
+    const Jet2ListEntry & entry = job->entries[index];
+    if (jet2_list_checking()) {
+        MultiMatrix(draw->object->matrix);
+        s_jet2Numbers.differ_matrix += memcmp(GetCurrentMatrixPointer(), entry.product, sizeof entry.product) != 0;
+    } else {
+        LoadMatrix((float *)entry.product);
+    }
+    const Progress * progress = bin->models[draw->object->model].progress;
+    if (entry.answers != JET2_LIST_NO_ANSWERS && progress != NULL && progress->meshes == entry.meshes &&
+        progress->flags == entry.flags && progress->drawMode == entry.drawMode &&
+        progress->matrixCount == entry.meshCount) {
+        jet2_known_meshes.meshes = entry.meshes;
+        jet2_known_meshes.count = entry.meshCount;
+        jet2_known_meshes.flags = entry.flags;
+        jet2_known_meshes.drawMode = entry.drawMode;
+        jet2_known_meshes.answers = job->answers + entry.answers;
+        jet2_known_meshes.check = jet2_list_checking();
+    }
+}
+
+// The object is drawn: its answers are no other draw's.
+extern "C" void jet2_list_draw_done(void) { jet2_known_meshes.count = 0; }
+
+extern "C" void jet2_list_mesh_differs(void) { s_jet2Numbers.differ_mesh++; }

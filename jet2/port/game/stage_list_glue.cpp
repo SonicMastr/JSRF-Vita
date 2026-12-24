@@ -23,6 +23,7 @@ Jet2KnownMeshes jet2_known_meshes;
 namespace {
 
 jet2::ab::Switch s_take_list("JET2_M35_LIST");
+jet2::ab::Switch s_take_draw("JET2_M35_DRAW");
 
 jet2::gxm::SemaWake s_work, s_finished;
 jet2::stage_list::HandOver s_hand_over(s_work, s_finished);
@@ -87,6 +88,7 @@ extern "C" void jet2_list_wait(void) {
 extern "C" unsigned long long jet2_list_now_us(void) { return sceKernelGetProcessTimeWide(); }
 
 extern "C" int jet2_list_takes(void) { return s_take_list.on(); }
+extern "C" int jet2_list_draws(void) { return s_take_draw.on(); }
 
 extern "C" int jet2_list_counting(void) {
     static const bool on = env_on("JET2_M35_COUNT");

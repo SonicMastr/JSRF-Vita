@@ -196,7 +196,7 @@ Jet2KnownMeshes jet2_known_meshes;
 }
 static bool g_threaded = true;
 static int g_counting = 1;
-static int g_takes, g_checking;
+static int g_takes, g_checking, g_draws;
 static jet2::gxm::CvWakeSignal g_work, g_finished;
 static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
 static unsigned long long g_reportedLines;
@@ -215,6 +215,7 @@ extern "C" unsigned long long jet2_list_now_us(void) {
 extern "C" int jet2_list_counting(void) { return g_counting; }
 extern "C" int jet2_list_checking(void) { return g_checking; }
 extern "C" int jet2_list_takes(void) { return g_takes; }
+extern "C" int jet2_list_draws(void) { return g_draws; }
 extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 
 #include "original_radix.inc"
@@ -223,6 +224,73 @@ extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 #undef ListSorted
 #include "patched_list.inc"
 #include "original_mesh.inc"
+#define IsMeshVisible IsMeshVisiblePatched
+#define DrawMesh4 DrawMesh4Patched
+#include "patched_mesh.inc"
+#undef IsMeshVisible
+#undef DrawMesh4
+#define DrawSorted DrawSortedOriginal
+#include "original_draw.inc"
+#undef DrawSorted
+#include "patched_draw.inc"
+
+static int g_failures;
+#define CHECK(condition)                                               \
+    do {                                                               \
+        if (!(condition)) {                                            \
+            if (g_failures++ < 20) printf("FAIL line %d: %s\n", __LINE__, #condition); \
+        }                                                              \
+    } while (0)
+
+// Progress::Draw as DrawSorted reaches it (drawMode 2's and 6's mesh functions, the same matrix for every mesh), through
+// the mesh functions with or without the edits.
+static bool g_patchedMeshes;
+static uint32_t bits_of(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, 4);
+    return bits;
+}
+void Progress::Draw(void *, float) {
+    if (entryList == NULL) return;
+    note(0x500);
+    note((uintptr_t)this);
+    note(bits_of(stage1AlphaOffset));
+    note_matrix(g_top);
+    PushMatrix();
+    for (UINT i = 0; i < matrixCount; i++) {
+        ProgressMesh * mesh = &meshes[i];
+        if (mesh->entry == NULL) continue;
+        if (drawMode == 6) {
+            if (g_patchedMeshes) DrawMesh4Patched(this, mesh);
+            else DrawMesh4(this, mesh);
+        } else if (g_patchedMeshes ? IsMeshVisiblePatched(flags, mesh) : IsMeshVisible(flags, mesh)) {
+            note(0x600);
+            note(i);
+            note_matrix(g_top);
+        }
+    }
+    PopMatrix();
+}
+
+// One DrawSorted, from the same state: everything the text does, in order.
+static std::vector<uint64_t> drawn(StageBin & bin, bool patched, BOOL lighting, DWORD specular) {
+    g_lighting = lighting;
+    g_specularEnable = specular;
+    g_texIndexPerStage[0] = -7;
+    g_objectCount = 0;
+    g_events.clear();
+    g_answers.clear();
+    g_patchedMeshes = patched;
+    float * const top = g_top;
+    if (patched) bin.DrawSorted();
+    else bin.DrawSortedOriginal();
+    CHECK(g_top == top);
+    note(g_objectCount);
+    note(g_lighting);
+    note(g_specularEnable);
+    note(g_texIndexPerStage[0]);
+    return g_events;
+}
 
 // --- random stages ---
 static std::mt19937 g_random(35);
@@ -347,14 +415,6 @@ static void random_view() {
     g_someMax = real(80.0f, 300.0f);
 }
 
-static int g_failures;
-#define CHECK(condition)                                               \
-    do {                                                               \
-        if (!(condition)) {                                            \
-            if (g_failures++ < 20) printf("FAIL line %d: %s\n", __LINE__, #condition); \
-        }                                                              \
-    } while (0)
-
 struct List {
     std::vector<StageObject *> objects;
     std::vector<uint32_t> depths, keys, slots;
@@ -366,11 +426,6 @@ struct List {
     }
 };
 
-static uint32_t bits_of(float value) {
-    uint32_t bits;
-    memcpy(&bits, &value, 4);
-    return bits;
-}
 
 static List read_list(StageBin & bin, float nearest) {
     List list;
@@ -444,7 +499,7 @@ enum Change { kNone, kMatrix, kMatrixSign, kRegions, kVolume, kNear, kFar, kStag
 
 int main() {
     std::thread worker([] { g_handOver.serve([](uint32_t) {}); });
-    unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0;
+    unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0, testsMade = 0, testsSaved = 0;
     for (int round = 0; round < 700; round++) {
         World world;
         World other;
@@ -459,6 +514,7 @@ int main() {
             if (change == kMatrixSign) g_top[3] = 0.0f;
             g_takes = one_in(3) ? 0 : 1;
             g_checking = one_in(8);
+            g_draws = one_in(4) ? 0 : 1;
             const Jet2ListNumbers was = s_jet2Numbers;
             const StageBin * const jobStage = s_jet2Stage;   // of the last list asked for
             const bool expectJob = jobStage != NULL;
@@ -512,6 +568,29 @@ int main() {
                 // draws[] are in append order, and check_answers reads them
                 check_answers(listed);
             }
+            // DrawSorted of the list, sometimes after the view or the view volume changed: the same as the game's
+            const Change later = one_in(6) ? (Change)pick(1, 6) : kNone;   // nothing, or a change of the inputs
+            if (later == kMatrix) g_top[pick(0, 15)] += 0.5f;
+            if (later == kMatrixSign) g_top[3] = bits_of(g_top[3]) == 0x80000000u ? 0.0f : -0.0f;
+            if (later == kRegions) g_stageRegions.visible[0] ^= 1;   // (not an input of the draw)
+            if (later == kVolume) g_viewVolume[pick(0, 3)][pick(0, 1)] += 0.25f;
+            if (later == kNear) g_someMin += 0.5f;
+            if (later == kFar) g_someMax += 0.5f;
+            const BOOL lighting = one_in(2);
+            const DWORD specular = one_in(2);
+            const std::vector<uint64_t> game = drawn(bin, false, lighting, specular);
+            const size_t tests = g_answers.size();
+            const std::vector<uint64_t> port = drawn(bin, true, lighting, specular);
+            CHECK(port == game);
+            const bool uses = took && (g_draws || g_checking) && (later == kNone || later == kRegions);
+            CHECK((s_jet2Drawn != NULL) == uses);
+            CHECK(g_answers.size() <= tests);
+            if (uses && !g_checking) testsSaved += tests - g_answers.size();
+            else CHECK(g_answers.size() == tests);
+            testsMade += tests;
+            CHECK(jet2_known_meshes.count == 0);
+            CHECK(s_jet2Numbers.differ_matrix == was.differ_matrix && s_jet2Numbers.differ_mesh == was.differ_mesh);
+
             jet2_list_end();
             CHECK(!s_jet2Started);
         }
@@ -543,6 +622,8 @@ int main() {
            taken, frames, fromJobs, objects, g_checkedMeshes, g_hiddenMeshes, g_checkedParts);
     CHECK(taken > frames / 3);
     CHECK(fromJobs > frames / 5);
+    CHECK(testsSaved > testsMade / 4);
+    printf("stage list: the draws made %llu sphere tests less of %llu\n", testsSaved, testsMade);
     CHECK(objects > 10000);
     CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);
     CHECK(g_reportedLines > 0);
