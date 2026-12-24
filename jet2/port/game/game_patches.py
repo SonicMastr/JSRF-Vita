@@ -115,7 +115,11 @@ WALK_AHEAD = (Path(__file__).resolve().parent / 'walk_ahead.h').as_posix()
 WALK_INCLUDE = f'#include "{WALK_AHEAD}"   // jet2/port/game: the walks ask ahead\n'
 ASKS = 'the walk asks for the lines it reads ahead of time'
 ACTION = 'JSRF/Event/Action.cpp'
+ACT_MAN = 'JSRF/Event/ActMan.cpp'
 EFFECT_LIST = 'JSRF/Effect/CEffectList.cpp'
+DRAW_TABLE = (Path(__file__).resolve().parent / 'draw_table.h').as_posix()
+TABLE_INCLUDE = f'#include "{DRAW_TABLE}"   // jet2/port/game: the draw passes read a table of the flags\n'
+TABLE = 'the draw passes look through one table of the flags instead of every action'
 
 
 WALK_EDITS = [
@@ -124,7 +128,7 @@ WALK_EDITS = [
     (ACTION,
      'void CActBase::recursiveExec0Default() {\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n',
-     WALK_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
+     WALK_INCLUDE + TABLE_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
      '\tif (this->m_lpParent == NULL) jet2_exec0_walk.start();   // [jet2/port/game] ask ahead\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n'
      '\t\tjet2_exec0_walk.meet(lpAct);\n', 1, ASKS),
@@ -136,18 +140,27 @@ WALK_EDITS = [
      '\tCActBase* lpAct = this;\n\twhile (lpAct) {\n'
      '\t\tCActBase* lpSibling = lpAct->m_lpSiblingNext;\n'
      '\t\tjet2_exec1_walk.meet(lpAct);\n', 1, ASKS),
-    # The five drawMany functions (Default and the four other modes) have the same text.
+    # The draw passes (draw_table.h). The five drawMany functions (Default and the four other modes) have the same text.
     (ACTION, '\tCActBase * lpAct;\n\n\tif (flagFilterAny1 & 0x1110) {\n',
-     '\tCActBase * lpAct;\n\tunsigned jet2Step = 0, jet2Sorted = 0;   // [jet2/port/game] ask ahead\n\n'
-     '\tif (flagFilterAny1 & 0x1110) {\n', 5, ASKS),
+     '\tCActBase * lpAct;\n\tunsigned jet2Sorted = 0;   // [jet2/port/game]\n'
+     '\tJet2DrawWalk<CActBase> jet2Walk((unsigned)flagFilterAny1, otherBitfieldFilterAny, (unsigned)flagFilterAll);\n\n'
+     '\tif (flagFilterAny1 & 0x1110) {\n', 5, TABLE),
     (ACTION, '\t\t\tlpAct = this;\n\t\t\tdo {\n',
-     '\t\t\tlpAct = this;\n\t\t\tdo {\n\t\t\t\tjet2_draw_walk.meet(jet2Step++, lpAct);\n', 5, ASKS),
+     '\t\t\tlpAct = jet2Walk.first(this);\n\t\t\tif (lpAct != NULL) do {\n', 5, TABLE),
+    (ACTION, '\t\t\t\tlpAct = lpAct->m_lpDrawNext;\n', '\t\t\t\tlpAct = jet2Walk.next(lpAct);\n', 5, TABLE),
     (ACTION, '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n',
      '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n'
      '\t\t\t\tjet2_sorted_walk.meet(jet2Sorted++, lpAct);\n', 5, ASKS),
     (ACTION, '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n',
-     '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n'
-     '\t\t\tjet2_draw_walk.meet(jet2Step++, lpAct);\n', 5, ASKS),
+     '\t\tfor (lpAct = jet2Walk.first(this); lpAct != NULL; lpAct = jet2Walk.next(lpAct)) {\n', 5, TABLE),
+    (ACT_MAN, 'void CActMan::drawMany(eACTFLAG flagFilterAll, BOOL bTranslated) {\n',
+     TABLE_INCLUDE + 'void CActMan::drawMany(eACTFLAG flagFilterAll, BOOL bTranslated) {\n'
+     '\tJet2DrawTableScope jet2Table(this->m_lpDrawRoot);   // [jet2/port/game]\n', 1, TABLE),
+    (ACT_MAN, 'void CActMan::InsertDrawList(CActBase * lpAct) {\n',
+     TABLE_INCLUDE + 'void CActMan::InsertDrawList(CActBase * lpAct) {\n'
+     '\tjet2_draw_table.changed();   // [jet2/port/game]\n', 1, TABLE),
+    (ACT_MAN, 'void CActMan::DeleteDrawList(CActBase * lpAct) {\n',
+     'void CActMan::DeleteDrawList(CActBase * lpAct) {\n\tjet2_draw_table.changed();   // [jet2/port/game]\n', 1, TABLE),
 
     # CEffectList's five loops. The limit DrawScale gives is read once a walk: an element's step or draw cannot change
     # the options it comes from, so it is the same float in every turn of the loop.

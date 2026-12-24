@@ -13,6 +13,7 @@
 static unsigned long g_asks;
 #define JET2_ASK(address) (g_asks++, __builtin_prefetch(address))
 #include "../../game/walk_ahead.h"
+#include "../../game/draw_table.h"
 
 typedef uint32_t DWORD;
 typedef unsigned int UINT;
@@ -72,7 +73,8 @@ static unsigned roll(unsigned sides) { return g_random() % sides; }
         void step(int what);                                                                                          \
         virtual void Exec0Default() { step(1); }                                                                      \
         virtual void Exec1Default() { step(2); }                                                                      \
-        virtual void DrawListDefault(unsigned phase) { g_log.push_back(id * 16 + 3 + phase * 0); }                    \
+        virtual void DrawListDefault(unsigned phase) { g_log.push_back(id * 16 + 3 + phase * 0); drawn(); }           \
+        void drawn();                                                                                                 \
         static void deleteActionChild(CActBase *) {}                                                                  \
         void recursiveExec0Default();                                                                                 \
         void recursiveExec1Default();                                                                                 \
@@ -101,6 +103,27 @@ static unsigned roll(unsigned sides) { return g_random() % sides; }
         g_actions.push_back(action);                                                                                  \
         return action;                                                                                                \
     }                                                                                                                 \
+    /* an action joins the end of the draw list or leaves it, as CActMan::InsertDrawList and DeleteDrawList do */     \
+    static std::vector<CActBase *> g_drawList;                                                                        \
+    static void link() {                                                                                              \
+        for (size_t i = 0; i < g_drawList.size(); i++) {                                                              \
+            g_drawList[i]->m_lpDrawNext = i + 1 < g_drawList.size() ? g_drawList[i + 1] : nullptr;                    \
+        }                                                                                                             \
+        jet2_draw_table.changed();                                                                                    \
+    }                                                                                                                 \
+    void CActBase::drawn() {                                                                                          \
+        if (!g_change) return;                                                                                        \
+        const unsigned chance = roll(60);                                                                             \
+        if (chance == 0 && g_drawList.size() < 600) {                                                                 \
+            g_drawList.push_back(make(g_actions[0]));                                                                 \
+            link();                                                                                                   \
+        } else if (chance == 1) {   /* never the head (the root action stays), nor the one being drawn */             \
+            const size_t at = 1 + roll((unsigned)g_drawList.size() - 1);                                              \
+            if (g_drawList[at] == this) return;                                                                       \
+            g_drawList.erase(g_drawList.begin() + at);                                                                \
+            link();                                                                                                   \
+        }                                                                                                             \
+    }                                                                                                                 \
     void CActBase::step(int what) {                                                                                   \
         g_log.push_back(id * 16 + what);                                                                              \
         if (!g_change || g_actions.size() > 600) return;                                                              \
@@ -124,6 +147,11 @@ static unsigned roll(unsigned sides) { return g_random() % sides; }
 
 WALK_WORLD(original)
 WALK_WORLD(patched)
+
+// What the edits put around the passes of CActMan::drawMany; the game's own text has nothing there.
+struct NoTable { explicit NoTable(void *) {} };
+typedef NoTable Table_original;
+typedef Jet2DrawTableScope Table_patched;
 
 #define EFFECT_WORLD(space)                                                                                           \
     namespace space {                                                                                                 \
@@ -196,15 +224,22 @@ namespace patched {
             root->recursiveExec1Default();                                                               \
             /* the draw list: every action still there, as it was made */                                \
             std::vector<space::CActBase *> list = space::g_actions;                                      \
-            for (size_t i = 0; i + 1 < list.size(); i++) list[i]->m_lpDrawNext = list[i + 1];            \
-            list.back()->m_lpDrawNext = nullptr;                                                         \
-            g_change = false;                                                                            \
+            space::g_drawList = list;                                                                    \
+            space::link();                                                                               \
             const space::eACTFLAG none = space::eACTFLAG_NONE;                                           \
-            /* drawn in list order, then sorted */                                                       \
-            list[0]->drawManyDefault((space::eACTFLAG)7, 0, 1, none, 3, (space::eACTFLAG)4,              \
-                                     (space::eACTFLAG)2);                                                \
-            list[0]->drawManyDefault((space::eACTFLAG)0x11, 0, 1, none, 3, (space::eACTFLAG)4,           \
-                                     (space::eACTFLAG)2);                                                \
+            for (int camera = 0; camera < 2; camera++) {                                                 \
+                Table_##space table(list[0]);                                                            \
+                /* drawn in list order, then sorted; no action has the fourth pass's flag */             \
+                const int passes[5][2] = {{7, 4}, {0x11, 4}, {2, 0}, {0x20, 0}, {0x14, 1}};              \
+                for (const int (&pass)[2] : passes) {                                                    \
+                    list[0]->drawManyDefault((space::eACTFLAG)pass[0], 0, 1,                             \
+                                             camera ? (space::eACTFLAG)2 : none, 1 + camera,             \
+                                             (space::eACTFLAG)pass[1], (space::eACTFLAG)2);              \
+                }                                                                                        \
+            }                                                                                            \
+            /* and outside of the passes, where no table is */                                           \
+            list[0]->drawManyDefault((space::eACTFLAG)1, 0, 1, none, 3, none, none);                     \
+            g_change = false;                                                                            \
             /* and sorted by depth, as CActMan::sortDrawList does */                                 \
             for (size_t i = 0; i < list.size(); i++) {                                               \
                 list[i]->m_dwZSort = roll(4) == 0 ? 7u : (DWORD)g_random();                          \
@@ -268,6 +303,7 @@ int main() {
         const bool change = seed % 4 != 0;
         const std::vector<int> expected = actions_original(seed, change, 8);
         const unsigned long before = g_asks;
+        const unsigned usedBefore = jet2_draw_table.used;
         const std::vector<int> got = actions_patched(seed, change, 8);
         walked += expected.size();
         if (expected != got) {
@@ -276,6 +312,10 @@ int main() {
         }
         if (g_asks == before) {
             printf("the patched action walks asked for nothing (seed %u)\n", seed);
+            failures++;
+        }
+        if (jet2_draw_table.used == usedBefore) {
+            printf("the patched draw passes never took the table (seed %u)\n", seed);
             failures++;
         }
         const std::vector<int> effectsExpected = effects_original(seed, change, 8);
