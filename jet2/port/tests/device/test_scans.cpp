@@ -1,20 +1,45 @@
 // The scans of new textures and meshes (gxm/scans.h): their results from a staging block are those from the game's own
 // pointers, bit for bit, and an object that has none proves nothing (gxm/objects.h).
+#include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <thread>
 #include <vector>
 
 #include "alpha.h"
 #include "doctest.h"
+#include "gpu_gxm.h"
 #include "objects.h"
+#include "scan_queue.h"
 #include "scans.h"
 #include "texture_data.h"
 
 namespace {
 
 using jet2::gxm::GeometryScan;
+using jet2::gxm::HeapStaging;
+using jet2::gxm::ScanJob;
+using jet2::gxm::ScanQueue;
 using jet2::gxm::TextureScan;
+
+// A job for a 4x4 texture of alpha 64 as the device makes one: its block is shared, the other owner's release is the
+// test's to make.
+std::unique_ptr<ScanJob> texture_job(jet2::gxm::Staging& staging) {
+    auto job = std::make_unique<ScanJob>();
+    job->is_texture = true;
+    job->desc.width = job->desc.height = 4;
+    const std::vector<uint8_t> texels(64, 64);
+    const gpu::SubData data{texels.data(), 16, 64};
+    job->bytes = jet2::gxm::texture_data_bytes(job->desc);
+    job->block = staging.allocate(job->bytes);
+    jet2::gxm::pack_texture_data(job->desc, &data, job->block);
+    CHECK(staging.share(job->block));
+    return job;
+}
 
 // The same numbers in every run.
 struct Numbers {
@@ -126,4 +151,172 @@ TEST_CASE("scans: an object without a scan's results proves nothing") {
     bounds.texture[0] = texture.min_alpha / 255.0f;
     CHECK(jet2::gxm::prove_alpha_test(formula, bounds, 0) == jet2::gxm::AlphaDecision::kKeptTexture);
     CHECK_FALSE(jet2::gxm::alpha_is_one(formula, bounds));
+}
+
+TEST_CASE("scans: a shared staging block is freed at its second release") {
+    HeapStaging staging;
+    void* const block = staging.allocate(100);
+    void* const alone = staging.allocate(8);
+    REQUIRE(block != nullptr);
+    CHECK(reinterpret_cast<uintptr_t>(block) % alignof(std::max_align_t) == 0);
+    CHECK(staging.share(block));
+    CHECK(staging.live() == 2);
+    staging.release(block);
+    CHECK(staging.live() == 2);
+    staging.release(alone);   // one owner: freed at once
+    CHECK(staging.live() == 1);
+    staging.release(block);
+    CHECK(staging.live() == 0);
+}
+
+TEST_CASE("scans: the block is freed once whether the render thread or the scan thread releases it first") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    ScanQueue queue(staging, wake, 1u << 20);
+    for (const bool render_first : {true, false}) {
+        std::unique_ptr<ScanJob> job = texture_job(staging);
+        void* const block = job->block;
+        queue.push(std::move(job));
+        if (render_first) staging.release(block);
+        CHECK(queue.run_one());
+        CHECK(staging.live() == (render_first ? 0 : 1));
+        if (!render_first) staging.release(block);
+        CHECK(staging.live() == 0);
+        const std::unique_ptr<ScanJob> done = queue.take_done();
+        REQUIRE(done);
+        CHECK(done->texture_scan.min_alpha == 64);
+    }
+    CHECK_FALSE(queue.run_one());
+}
+
+TEST_CASE("scans: jobs are taken back oldest first, and only once run") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    ScanQueue queue(staging, wake, 1u << 20);
+    CHECK_FALSE(queue.take_done());
+    std::vector<void*> blocks;
+    for (uint32_t n = 0; n < 2; ++n) {
+        std::unique_ptr<ScanJob> job = texture_job(staging);
+        job->created_frame = n;
+        blocks.push_back(job->block);
+        queue.push(std::move(job));
+    }
+    CHECK_FALSE(queue.take_done());
+    CHECK(queue.run_one());
+    std::unique_ptr<ScanJob> first = queue.take_done();
+    REQUIRE(first);
+    CHECK(first->created_frame == 0);
+    CHECK_FALSE(queue.take_done());
+    CHECK(queue.run_one());
+    std::unique_ptr<ScanJob> second = queue.take_done();
+    REQUIRE(second);
+    CHECK(second->created_frame == 1);
+    for (void* block : blocks) staging.release(block);
+    CHECK(staging.live() == 0);
+}
+
+TEST_CASE("scans: no job is pushed past the byte limit or the ring") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    {
+        ScanQueue queue(staging, wake, 100);
+        CHECK(queue.has_room(100));
+        CHECK_FALSE(queue.has_room(101));
+        std::unique_ptr<ScanJob> job = texture_job(staging);   // 64 bytes
+        void* const block = job->block;
+        queue.push(std::move(job));
+        CHECK(queue.has_room(36));
+        CHECK_FALSE(queue.has_room(37));
+        CHECK(queue.run_one());
+        CHECK(queue.has_room(100));   // scanned bytes no longer wait, taken back or not
+        staging.release(block);
+    }
+    {
+        ScanQueue queue(staging, wake, 1u << 30);
+        std::vector<void*> blocks;
+        for (uint32_t n = 0; n < ScanQueue::kSlots; ++n) {
+            REQUIRE(queue.has_room(64));
+            std::unique_ptr<ScanJob> job = texture_job(staging);
+            blocks.push_back(job->block);
+            queue.push(std::move(job));
+        }
+        CHECK_FALSE(queue.has_room(64));
+        CHECK(queue.run_one());
+        CHECK(queue.has_room(64));
+        for (void* block : blocks) staging.release(block);
+    }
+    CHECK(staging.live() == 0);   // the queue released those never run
+}
+
+TEST_CASE("scans: the end of the queue releases the blocks of jobs never run, and only those") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    {
+        ScanQueue queue(staging, wake, 1u << 20);
+        for (uint32_t n = 0; n < 3; ++n) {
+            std::unique_ptr<ScanJob> job = texture_job(staging);
+            void* const block = job->block;
+            queue.push(std::move(job));
+            staging.release(block);   // the render thread has read it
+        }
+        CHECK(queue.run_one());   // finished, never taken; the other two queued
+    }
+    CHECK(staging.live() == 0);
+}
+
+namespace {
+
+// A staging whose release waits for the test: a scan thread stays inside its job until let go.
+class HeldStaging : public jet2::gxm::Staging {
+public:
+    void* allocate(uint32_t bytes) override { return heap.allocate(bytes); }
+    bool share(void* block) override { return heap.share(block); }
+    void release(void* block) override {
+        inside.store(true);
+        while (hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        heap.release(block);
+    }
+    HeapStaging heap;
+    std::atomic<bool> hold{true}, inside{false};
+};
+
+}  // namespace
+
+TEST_CASE("scans: a queue stopped while its thread runs a job ends without running the others") {
+    HeldStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    {
+        ScanQueue queue(staging, wake, 1u << 20);
+        std::vector<void*> blocks;
+        for (uint32_t n = 0; n < 3; ++n) {
+            std::unique_ptr<ScanJob> job = texture_job(staging);
+            blocks.push_back(job->block);
+            queue.push(std::move(job));
+        }
+        std::thread thread([&queue] { queue.run(); });
+        while (!staging.inside.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        queue.stop();
+        staging.hold.store(false);
+        thread.join();
+        for (void* block : blocks) staging.heap.release(block);   // the render thread's share
+        CHECK(staging.heap.live() == 2);                          // the two jobs not run still hold theirs
+    }
+    CHECK(staging.heap.live() == 0);
+}
+
+TEST_CASE("scans: a sleeping thread wakes for a job and ends at stop") {
+    HeapStaging staging;
+    jet2::gxm::CvWakeSignal wake;
+    ScanQueue queue(staging, wake, 1u << 20);
+    std::thread thread([&queue] { queue.run(); });
+    std::unique_ptr<ScanJob> job = texture_job(staging);
+    void* const block = job->block;
+    queue.push(std::move(job));
+    std::unique_ptr<ScanJob> done;
+    while (!(done = queue.take_done())) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(done->texture_scan.min_alpha == 64);
+    queue.stop();
+    thread.join();
+    staging.release(block);
+    CHECK(staging.live() == 0);
 }

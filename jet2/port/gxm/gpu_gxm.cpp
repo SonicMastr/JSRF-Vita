@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <unordered_map>
 #include <utility>
 
@@ -14,6 +16,7 @@
 #include "decode.h"
 #include "draw_census.h"
 #include "scans.h"
+#include "texture_data.h"
 
 namespace jet2::gxm {
 
@@ -59,8 +62,32 @@ GxmDevice* g_live_device = nullptr;  // for jet2_gxm_log_stats
 
 }  // namespace
 
-void* HeapStaging::allocate(uint32_t bytes) { return std::malloc(bytes); }
-void HeapStaging::release(void* block) { std::free(block); }
+// In front of every block: how many owners still hold it.
+struct alignas(std::max_align_t) StagingHeader {
+    std::atomic<uint32_t> owners;
+};
+
+void* HeapStaging::allocate(uint32_t bytes) {
+    void* const raw = std::malloc(sizeof(StagingHeader) + bytes);
+    if (!raw) return nullptr;
+    auto* const header = new (raw) StagingHeader{{1}};
+    live_.fetch_add(1, std::memory_order_relaxed);
+    return header + 1;
+}
+
+bool HeapStaging::share(void* block) {
+    (static_cast<StagingHeader*>(block) - 1)->owners.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+void HeapStaging::release(void* block) {
+    if (!block) return;
+    StagingHeader* const header = static_cast<StagingHeader*>(block) - 1;
+    // acquire and release: the last owner frees only after the other's reads
+    if (header->owners.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+    live_.fetch_sub(1, std::memory_order_relaxed);
+    std::free(header);
+}
 
 // The members in the order they depend on each other: they are destroyed from the last to the first.
 struct GxmDevice::Impl {
@@ -86,6 +113,14 @@ struct GxmDevice::Impl {
     HeapStaging staging;
     InlineResourceWorker worker;
     std::unique_ptr<Recorder> recorder;
+
+    // The scans of new textures and meshes on a thread of their own (scan_queue.h); null: the device thread scans at
+    // creation. After staging, whose blocks the queue releases.
+    std::unique_ptr<WakeSignal> scan_wake;
+    std::unique_ptr<ScanQueue> scans;
+    ScanTimes scan_times;
+    GeometryTimes geometry_times;
+    bool census = false;   // the census lines are wanted (GxmOptions::census, JET2_GXM_CENSUS)
 
     jet2gxm::GpuArena texture_arena, geometry_arena, target_arena;
     jet2gxm::TextureStore textures;
@@ -136,6 +171,12 @@ GxmDevice::~GxmDevice() {
     if (i.started) {
         i.recorder->shutdown();  // the sink waits for the GPU: after this nothing reads the memory
         i.platform->join();
+    }
+    // after the render thread, which releases its share of the blocks first; the queue releases those never scanned
+    if (i.scans) {
+        i.scans->stop();
+        i.platform->join_scan_thread();
+        i.scans.reset();
     }
     if (i.slot_block.base) i.platform->memory().unmap_block(i.slot_block);
 }
@@ -207,8 +248,26 @@ void GxmDevice::read_rows_mode() {
                                           : "gxm: constants: only the rows a draw reads are written");
 }
 
+// JET2_GXM_SCANS: where new textures and meshes are scanned (README).
+void GxmDevice::start_scans() {
+    Impl& i = *impl_;
+    const char* value = std::getenv("JET2_GXM_SCANS");
+    if (value != nullptr && std::strcmp(value, "inline") == 0) {
+        log("gxm: new textures and meshes are scanned at creation (JET2_GXM_SCANS=inline)");
+        return;
+    }
+    i.scan_wake = i.platform->make_wake_signal("jet2 scans");
+    if (i.scan_wake) {
+        i.scans = std::make_unique<ScanQueue>(i.staging, *i.scan_wake, i.options.scan_limit_bytes);
+        if (!i.platform->start_scan_thread(*i.scans)) i.scans.reset();
+    }
+    log(i.scans ? "gxm: new textures and meshes are scanned on a thread of their own (JET2_GXM_SCANS=worker)"
+                : "gxm: no scan thread: new textures and meshes are scanned at creation");
+}
+
 bool GxmDevice::init(uint32_t width, uint32_t height) {
     Impl& i = *impl_;
+    i.census = i.options.census || census_wanted();
     if (!load_bank()) return false;
     read_rows_mode();
 
@@ -251,6 +310,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
                                   i.lookups.get()};
     if (!i.platform->start(setup)) return false;
     i.started = true;
+    start_scans();   // after the stand-in textures, which are scanned at once
     for (jet2gxm::GpuArena* arena : {&i.texture_arena, &i.geometry_arena, &i.target_arena})
         arena->set_before_growth([this, arena, ring = i.ring.get()] {
             log(std::string("gxm: a graphics memory block is added to ") + arena->name() +
@@ -526,7 +586,52 @@ bool blend_is_off(const gpu::Draw& draw, const DrawInfo& info, AlphaDecision dec
 
 }  // namespace
 
-// ---- publication (scans.h) ----------------------------------------------------------------------------------------
+// ---- publication (scans.h, scan_queue.h) --------------------------------------------------------------------------
+
+std::unique_ptr<ScanJob> GxmDevice::scan_job(void* block, uint32_t bytes) const {
+    auto job = std::make_unique<ScanJob>();
+    job->block = block;
+    job->bytes = bytes;
+    job->float_control = float_control();
+    job->created_frame = static_cast<uint32_t>(impl_->frames);
+    return job;
+}
+
+void GxmDevice::publish_scans() {
+    Impl& i = *impl_;
+    if (!i.scans) return;
+    while (const std::unique_ptr<ScanJob> job = i.scans->take_done()) {
+        ScanTimes& times = i.scan_times;
+        times.jobs++;
+        times.bytes += job->bytes;
+        times.us += job->us;
+        times.most_frames = std::max(times.most_frames, static_cast<uint32_t>(i.frames) - job->created_frame);
+        // neither: released, or written over, since (cancel_scan)
+        if (job->texture) {
+            job->texture->scan = nullptr;
+            publish(*job->texture, std::move(job->texture_scan));
+        } else if (job->geometry) {
+            job->geometry->scan = nullptr;
+            publish(*job->geometry, std::move(job->geometry_scan));
+        }
+    }
+}
+
+namespace {
+
+// The object is released or written over: what its scan finds is for nothing now.
+void cancel_scan(gpu::Texture& texture) {
+    if (!texture.scan) return;
+    texture.scan->texture = nullptr;
+    texture.scan = nullptr;
+}
+void cancel_scan(gpu::Geometry& geometry) {
+    if (!geometry.scan) return;
+    geometry.scan->geometry = nullptr;
+    geometry.scan = nullptr;
+}
+
+}  // namespace
 
 // What a scan found, into the object. What was remembered of its "not known" is forgotten (here alone: an object is
 // published once).
@@ -558,8 +663,13 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
     const uint64_t began = create_clock_us();   // the parts of a creation from data, for the log (create_times.h)
+    const bool from_data = !desc.target && initial;
+    // The scan thread scans the staging block while there is room in its queue; else it is scanned here and now.
+    const uint32_t bytes = from_data && i.scans ? texture_data_bytes(desc) : 0;
+    const bool deferred = from_data && i.scans && i.scans->has_room(bytes);
     TextureScan scan;
-    if (!desc.target && initial) scan = scan_texture(desc, initial, census_wanted());
+    if (from_data && !deferred) scan = scan_texture(desc, initial, i.census);
+    void* block = nullptr;   // the staging block, if the scan thread shares it
     const uint64_t scanned = create_clock_us();
     uint64_t staging_began = scanned, staged = scanned;
     std::string error;
@@ -567,7 +677,7 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);
     if (allocated) {
         staging_began = create_clock_us();
-        const bool recorded = i.recorder->create_texture(texture.get(), desc, initial);
+        const bool recorded = i.recorder->create_texture(texture.get(), desc, initial, deferred ? &block : nullptr);
         staged = create_clock_us();
         if (!recorded) {
             release_storage(*texture);
@@ -582,8 +692,20 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     }
     gpu::Texture* const handle = texture.get();
     i.live_textures.emplace(handle, std::move(texture));
-    if (!desc.target && initial) publish(*handle, std::move(scan));
-    if (!desc.target && initial) {
+    if (block) {
+        std::unique_ptr<ScanJob> job = scan_job(block, bytes);
+        job->texture = handle;
+        job->is_texture = true;
+        job->desc = desc;
+        job->census = i.census;
+        handle->scan = job.get();
+        i.scans->push(std::move(job));
+    } else if (from_data) {
+        if (deferred) scan = scan_texture(desc, initial, i.census);   // the staging cannot share its blocks
+        publish(*handle, std::move(scan));
+        if (i.scans) i.scan_times.at_once++;
+    }
+    if (from_data) {
         CreateTimes& times = create_times();
         times.textures++;
         times.alpha_us += scanned - began;
@@ -597,6 +719,7 @@ void GxmDevice::Release(gpu::Texture* texture) {
     if (!texture) return;
     Impl& i = *impl_;
     i.recorder->release_texture(texture);
+    cancel_scan(*texture);
     note_use(texture);  // the render thread reads the object until it has played the release
     if (texture->stored) i.textures.release(texture->stored);
     if (texture->target) i.targets.release(texture->target);
@@ -669,17 +792,24 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
                                          UINT index_count) {
     Impl& i = *impl_;
     std::string error;
+    const uint64_t began = create_clock_us();
     auto geometry = std::make_unique<gpu::Geometry>();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
+    // as a texture: by the scan thread from the staging block (vertices, then indices) while there is room
+    const uint32_t bytes = stride * vertex_count + index_count * 4;
+    const bool deferred = geometry->kept && i.scans && i.scans->has_room(bytes);
     GeometryScan scan;
-    if (geometry->kept)
+    if (geometry->kept && !deferred)
         scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
-    if (geometry->kept &&
-        !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
+    void* block = nullptr;
+    const uint64_t scanned = create_clock_us();
+    if (geometry->kept && !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices,
+                                                       index_count, deferred ? &block : nullptr)) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
         geometry->kept = nullptr;
         error = "no staging memory";
     }
+    const uint64_t staged = create_clock_us();
     if (!geometry->kept) {
         i.failed_creations++;
         log("gxm: geometry not kept: " + error);
@@ -687,7 +817,25 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     }
     gpu::Geometry* const handle = geometry.get();
     i.live_geometry.emplace(handle, std::move(geometry));
-    publish(*handle, std::move(scan));
+    if (block) {
+        std::unique_ptr<ScanJob> job = scan_job(block, bytes);
+        job->geometry = handle;
+        job->stride = stride;
+        job->vertex_count = vertex_count;
+        job->index_count = index_count;
+        job->address_wanted = i.address_wanted;
+        handle->scan = job.get();
+        i.scans->push(std::move(job));
+    } else {
+        if (deferred) scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
+        publish(*handle, std::move(scan));
+        if (i.scans) i.scan_times.at_once++;
+    }
+    GeometryTimes& times = i.geometry_times;
+    times.meshes++;
+    times.scan_us += scanned - began;
+    times.staging_us += staged - scanned;
+    times.rest_us += create_clock_us() - staged;
     return handle;
 }
 
@@ -695,6 +843,7 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
     if (!geometry) return;
     Impl& i = *impl_;
     i.recorder->release_geometry(geometry);
+    cancel_scan(*geometry);
     note_use(geometry);
     i.geometry.release(geometry->kept);
     const auto found = i.live_geometry.find(geometry);
@@ -820,6 +969,7 @@ void GxmDevice::ClearDepth(gpu::Texture* target, bool depth, bool stencil, float
 
 void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
     if (to) {
+        cancel_scan(*to);   // a scan under way would bring the old texels' answer back
         to->min_alpha = 0;
         to->alpha_grid.reset();
     }
@@ -843,6 +993,7 @@ void GxmDevice::Present() {
     impl_->recorder->present();
     impl_->frames++;
     retire();
+    publish_scans();
 }
 
 void GxmDevice::SetVSync(bool on) { impl_->recorder->set_vsync(on); }
@@ -883,7 +1034,10 @@ void GxmDevice::log_stats() {
     const uint64_t now = now_ns();
     if (now - i.logged_at_ns < i.options.stats_interval_ns) return;
     char created[256];
-    if (create_times().report(created, sizeof created)) log(created);   // nothing in a second without creations
+    // nothing in a second without creations
+    if (create_times().report(created, sizeof created)) log(created);
+    if (i.geometry_times.report(created, sizeof created)) log(created);
+    if (i.scan_times.report(created, sizeof created)) log(created);
     const Stats current = stats();
     log(stats_line(current - i.logged, now - i.logged_at_ns));
     i.logged = current;

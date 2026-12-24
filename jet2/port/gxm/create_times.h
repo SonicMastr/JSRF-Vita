@@ -26,4 +26,25 @@ struct CreateTimes {
 // The device's counts: the textures are made on one thread.
 CreateTimes& create_times();
 
+// Since the last line: the meshes kept, and the microseconds of their parts.
+struct GeometryTimes {
+    uint32_t meshes = 0;
+    uint64_t scan_us = 0;      // the scans on the device thread (none while the scan thread takes them)
+    uint64_t staging_us = 0;   // the copy into staging memory and its record
+    uint64_t rest_us = 0;      // the rest of CreateGeometry
+
+    bool report(char* line, size_t size);   // as CreateTimes::report
+};
+
+// Since the last line: the scan thread's work (scan_queue.h).
+struct ScanTimes {
+    uint32_t jobs = 0;          // results taken back
+    uint64_t bytes = 0;         // of their staging blocks
+    uint64_t us = 0;            // of the scans
+    uint32_t most_frames = 0;   // the longest wait from a creation to its publication
+    uint32_t at_once = 0;       // creations scanned on the device thread, past the byte limit
+
+    bool report(char* line, size_t size);   // false, and no line, where there was neither
+};
+
 }  // namespace jet2::gxm

@@ -63,6 +63,7 @@ struct Render {
     jet2::gxm::ResourceWorker* worker = nullptr;
     jet2::gxm::Staging* staging = nullptr;
     const jet2::gxm::Bank* bank = nullptr;
+    jet2::gxm::ScanQueue* scans = nullptr;   // the device's, while it has a scan thread
     uint32_t width = 0, height = 0;
     uint32_t left_out_draws = 0, left_out_indices = 0;   // Sink::left_out, over all frames
 
@@ -221,9 +222,14 @@ private:
     Render& render_;
 };
 
+// Which thread scans new textures and meshes (scan_queue.h): none, so that the device scans itself; the test, by hand
+// through Render::scans; or a thread of the platform's own.
+enum class Scans { kNone, kByHand, kThread };
+
 class TestPlatform : public jet2::gxm::RenderPlatform {
 public:
-    TestPlatform(Render& render, jet2gxm::test::FakeMemory& memory) : render_(render), memory_(memory) {}
+    TestPlatform(Render& render, jet2gxm::test::FakeMemory& memory, Scans scans = Scans::kNone)
+        : render_(render), memory_(memory), scans_(scans) {}
     jet2gxm::MemoryDevice& memory() override { return memory_; }
     std::unique_ptr<jet2::gxm::WakeSignal> make_wake_signal(const char*) override {
         return std::make_unique<jet2::gxm::CvWakeSignal>();
@@ -243,10 +249,21 @@ public:
     void join() override {
         if (thread_.joinable()) thread_.join();
     }
+    bool start_scan_thread(jet2::gxm::ScanQueue& queue) override {
+        if (scans_ == Scans::kNone) return false;
+        render_.scans = &queue;
+        if (scans_ == Scans::kThread) scan_thread_ = std::thread([&queue] { queue.run(); });
+        return true;
+    }
+    void join_scan_thread() override {
+        if (scan_thread_.joinable()) scan_thread_.join();
+    }
 
 private:
     Render& render_;
     jet2gxm::test::FakeMemory& memory_;
+    Scans scans_;
+    std::thread scan_thread_;
     std::unique_ptr<CopyingSink> sink_;
     std::unique_ptr<jet2::gxm::Player> player_;
     std::thread thread_;
@@ -405,7 +422,8 @@ inline void keep_log(const char* line) { log_lines().push_back(line); }
 // A device over the harness. `folder` receives the bank and the miss file.
 struct Harness {
     explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER,
-                     const std::string& reference = std::string()) {
+                     const std::string& reference = std::string(), Scans scans = Scans::kNone,
+                     uint64_t scan_limit_bytes = 8u << 20) {
         jet2::gxm::GxmOptions options;
         options.bank_path = write_bank((folder + "/test.jet2gxm").c_str());
         options.reference_bank_path = reference;
@@ -415,11 +433,18 @@ struct Harness {
         options.slot_bytes = slot_bytes;
         options.log = keep_log;
         options.stats_interval_ns = 0;
+        options.scan_limit_bytes = scan_limit_bytes;
         log_lines().clear();
-        device = jet2::gxm::make_gxm_device(std::make_unique<TestPlatform>(render, memory), options, 960, 544);
+        device = jet2::gxm::make_gxm_device(std::make_unique<TestPlatform>(render, memory, scans), options, 960, 544);
     }
     // Everything recorded has been played.
     void drain() { device->drain(); }
+    // With Scans::kByHand: runs every waiting scan. Their results reach the objects at the next frame().
+    uint32_t scan() {
+        uint32_t run = 0;
+        while (render.scans && render.scans->run_one()) ++run;
+        return run;
+    }
     // Ends and presents one frame.
     void frame(gpu::Texture* back = nullptr) {
         device->EndFrame(back, 960, 544);

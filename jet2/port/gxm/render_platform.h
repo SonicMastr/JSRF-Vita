@@ -15,6 +15,7 @@
 #include "memory.h"
 #include "resources.h"
 #include "ring.h"
+#include "scan_queue.h"
 #include "wake.h"
 
 struct SDL_Window;
@@ -44,6 +45,14 @@ public:
     virtual bool start(const RenderThreadSetup& setup) = 0;
     // Waits for the thread, after the shutdown record has been played.
     virtual void join() = 0;
+    // Starts a thread of low priority that runs `queue.run()` (scan_queue.h). False: none, and the device thread scans
+    // itself.
+    virtual bool start_scan_thread(ScanQueue& queue) {
+        (void)queue;
+        return false;
+    }
+    // Waits for it, after queue.stop().
+    virtual void join_scan_thread() {}
 };
 
 // The Vita's platform, provided by the render thread's half. Initialises libgxm; null (with a logged reason) on failure.

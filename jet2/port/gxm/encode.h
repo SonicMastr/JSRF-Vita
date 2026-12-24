@@ -75,7 +75,10 @@ public:
     Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress);
 
     // False (and nothing recorded) when there is no staging memory: the device then fails the creation.
-    bool create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial);
+    // `shared`, if not null: the staging block is given a second owner (Staging::share) and returned in it, for the scan
+    // thread; null there where there is no block or it cannot be shared.
+    bool create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
+                        void** shared = nullptr);
     void release_texture(gpu::Texture* texture);  // null is ignored, as gpu.h's Release (all three)
     void clear_colour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count);
     void clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s);
@@ -85,7 +88,7 @@ public:
     void create_shader(gpu::Shader* shader, gpu::Stage stage, uint16_t attributes);
     void release_shader(gpu::Shader* shader);
     bool create_geometry(gpu::Geometry* geometry, const float* vertices, UINT stride, UINT vertex_count,
-                         const uint32_t* indices, UINT index_count);
+                         const uint32_t* indices, UINT index_count, void** shared = nullptr);
     void release_geometry(gpu::Geometry* geometry);
     // False when the draw was dropped for want of room in the frame's slots. Waits for the GPU when the slot it needs
     // next is still being read.

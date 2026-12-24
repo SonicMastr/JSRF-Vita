@@ -25,6 +25,10 @@
 #include "targets.h"
 #include "textures.h"
 
+namespace jet2::gxm {
+struct ScanJob;   // scan_queue.h
+}
+
 namespace gpu {
 
 // What a scan of an object's data finds (scans.h) is "not known" until it is published, and each "not known" value
@@ -33,6 +37,7 @@ namespace gpu {
 // reads these fields.
 struct Texture {
     TextureDesc desc;
+    jet2::gxm::ScanJob* scan = nullptr;       // its scan under way (the device thread's); null: none
     // Exactly one of the two, by desc.target.
     jet2gxm::StoredTexture* stored = nullptr;  // a sampled texture: storage plan and memory (textures.h)
     jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
@@ -66,6 +71,7 @@ struct Shader {
 struct Geometry {
     static constexpr float kNoW = std::numeric_limits<float>::infinity();   // max_w: not known
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
+    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)

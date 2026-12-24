@@ -23,6 +23,27 @@ bool CreateTimes::report(char* line, size_t size) {
     return true;
 }
 
+bool GeometryTimes::report(char* line, size_t size) {
+    if (meshes == 0) return false;
+    const uint64_t total = scan_us + staging_us + rest_us;
+    std::snprintf(line, size, "gxm: geometry created %u in %.1f ms: scans %.1f, staging copy %.1f, rest %.1f",
+                  static_cast<unsigned>(meshes), total / 1000.0, scan_us / 1000.0, staging_us / 1000.0,
+                  rest_us / 1000.0);
+    *this = GeometryTimes();
+    return true;
+}
+
+bool ScanTimes::report(char* line, size_t size) {
+    if (jobs == 0 && at_once == 0) return false;
+    std::snprintf(line, size,
+                  "gxm: scans on the worker: %u jobs, %llu bytes, %.1f ms, at most %u frames to publication, %u "
+                  "scanned at once",
+                  static_cast<unsigned>(jobs), static_cast<unsigned long long>(bytes), us / 1000.0,
+                  static_cast<unsigned>(most_frames), static_cast<unsigned>(at_once));
+    *this = ScanTimes();
+    return true;
+}
+
 CreateTimes& create_times() {
     static CreateTimes times;
     return times;

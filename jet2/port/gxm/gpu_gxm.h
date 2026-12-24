@@ -6,6 +6,7 @@
 // thread only: gpu.h lets compile threads call CreateShader, but device.cpp starts none while ShaderCached is true.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -37,13 +38,23 @@ struct GxmOptions {
     uint32_t slot_bytes = jet2gxm::kFrameSlotBytes;       // one of the three frame slots (memory.h's budget)
     void (*log)(const char* line) = nullptr;              // null: nothing is logged
     uint64_t stats_interval_ns = 1000000000u;             // jet2_gxm_log_stats
+    // The most staging bytes that wait for the scan thread; a creation past it is scanned at once (scan_queue.h). It
+    // bounds the game's heap the waiting blocks hold, and the worker's line of the log says how often it is reached.
+    uint64_t scan_limit_bytes = 8u << 20;
+    bool census = false;   // count and keep what the census lines want, as JET2_GXM_CENSUS=1 asks
 };
 
-// Texture and geometry data on its way to the render thread: plain cached heap memory.
+// Texture and geometry data on its way to the render thread: plain cached heap memory. A block the scan thread reads
+// too is shared, and freed by whichever of the two releases it last.
 class HeapStaging : public Staging {
 public:
     void* allocate(uint32_t bytes) override;
     void release(void* block) override;
+    bool share(void* block) override;
+    uint32_t live() const { return live_.load(std::memory_order_relaxed); }   // blocks not freed yet
+
+private:
+    std::atomic<uint32_t> live_{0};
 };
 
 class GxmDevice final : public gpu::Device {
@@ -91,6 +102,7 @@ private:
     void log(const std::string& line) const;
     bool load_bank();
     void read_rows_mode();   // JET2_GXM_ROWS
+    void start_scans();      // JET2_GXM_SCANS
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
     bool make_stand_in_textures();
     // Gives the draw white textures where the pixel program samples and the game bound nothing usable.
@@ -101,6 +113,10 @@ private:
     // Allocates the texture's or target's storage; false with `error`.
     bool allocate_storage(gpu::Texture& texture, std::string& error);
     void release_storage(gpu::Texture& texture);
+    // A job for the scan thread over `block`, a staging block of `bytes` bytes that the Recorder shared.
+    std::unique_ptr<ScanJob> scan_job(void* block, uint32_t bytes) const;
+    // Once a frame: the results of the scans the thread has run go into their objects.
+    void publish_scans();
     // Writes a scan's results into the object.
     void publish(gpu::Texture& texture, TextureScan&& scan);
     void publish(gpu::Geometry& geometry, GeometryScan&& scan);
