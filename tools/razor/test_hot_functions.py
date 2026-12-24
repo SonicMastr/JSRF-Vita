@@ -27,6 +27,8 @@ class HotFunctions(unittest.TestCase):
 
     def test_the_file_says_the_thread(self):
         for source, thread in [('/x/host_patched/device.cpp:12', 'device'), ('/x/jet2/port/gxm/encode.cpp:1', 'device'),
+                               ('/x/jet2/port/gxm/decider.cpp:1', 'encode'), ('/x/jet2/port/calls/engine.cpp:1', 'game'),
+                               ('/x/jet2/port/include/../audio/sinc_frame.h:5', 'mixer'),
                                ('/x/jet2/port/gxm/gxm_sink.cpp:1', 'render'), ('/x/host_patched/sound.cpp:3', 'mixer'),
                                ('/x/src/JSRF/Stage/CStage.cpp:9', 'game'), ('??:0', 'game')]:
             self.assertEqual(hot_functions.thread_of(source), thread, source)
