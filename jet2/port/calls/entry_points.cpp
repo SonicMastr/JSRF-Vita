@@ -6,6 +6,9 @@
 #include "entry_points.h"
 
 #include <string.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #include <vector>
 
@@ -143,9 +146,49 @@ void draw_dynamic_indexed(uint32_t type, uint32_t count, const void* indices, vo
     count_copied_draw(uint64_t(count) * sizeof(uint16_t) + vertex_bytes);
 }
 
+// The first `registers` registers of a row of bone matrices, each transposed: register r of a bone is column r of its
+// matrix, as CVertexShader::SetShaderConstant's mode 2 sends it. Loads and stores only, so every bit is kept.
+void transpose_bones(float* out, const float* matrices, uint32_t registers) {
+#ifdef __ARM_NEON
+    for (; registers >= 4; registers -= 4, matrices += 16, out += 16) {
+        const float32x4x4_t columns = vld4q_f32(matrices);   // val[j]: every fourth float, so column j
+        vst1q_f32(out, columns.val[0]);
+        vst1q_f32(out + 4, columns.val[1]);
+        vst1q_f32(out + 8, columns.val[2]);
+        vst1q_f32(out + 12, columns.val[3]);
+    }
+#endif
+    for (uint32_t i = 0; i < registers * 4; i++)   // the whole palette on a PC, the rows of a cut last bone on the Vita
+        memcpy(out + i, matrices + (i / 16) * 16 + (i % 4) * 4 + (i % 16) / 4, sizeof(float));
+}
+
+// jet2_SetBonePalette() where there is no record to fill in place: off the game thread, in inline and check mode, and
+// with a record too large for the ring.
+__attribute__((noinline)) void send_bone_palette(int32_t first, const float* matrices, uint32_t registers) {
+    float transposed[kConstantRegisters * 4];
+    transpose_bones(transposed, matrices, registers);
+    jet2dev_D3DDevice_SetVertexShaderConstant(first, transposed, registers);
+}
+
 }  // namespace
 
 extern "C" {
+
+void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
+    if (first < -kConstantRegisterBias || first >= kConstantRegisters - kConstantRegisterBias) return;
+    const uint32_t left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - first);
+    const uint32_t registers = count <= left / 4 ? count * 4 : left;   // what the calls of the loop would reach
+    if (registers == 0) return;
+    if (on_game_thread("jet2_SetBonePalette")) {
+        const SetVertexShaderConstant record{{}, first, registers};
+        uint8_t* tail = reserve_record(record.kType, &record, sizeof record, uint64_t(registers) * kRegisterBytes);
+        if (tail) {
+            transpose_bones(reinterpret_cast<float*>(tail), matrices, registers);
+            return commit_record();
+        }
+    }
+    send_bone_palette(first, matrices, registers);
+}
 
 // ---- draws --------------------------------------------------------------------------------------------------------
 // noinline: their return address is the game's call, which the device layer's verifier names in its log.
