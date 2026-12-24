@@ -59,6 +59,7 @@ void Backend::fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const
         if (bound && (bound->desc.kind == gpu::KIND_CUBE) == cube) continue;
         info.textures[unit] = cube ? setup_.white_cube : setup_.white_2d;
         info.samplers[unit] = setup_.stand_in_sampler;
+        info.sampler_generation[unit] = kStandInSamplerGeneration;
     }
 }
 
@@ -69,6 +70,11 @@ void Backend::draw(const gpu::Draw& draw) {
 #ifdef JET2_GPU_CONSTANT_GENERATIONS
     info.vertex_generation = draw.vertexConstantsGeneration;
     info.pixel_generation = draw.pixelConstantsGeneration;
+#endif
+#ifdef JET2_GPU_PART_GENERATIONS
+    info.view_generation = draw.viewGeneration;
+    info.state_generation = draw.stateGeneration;
+    for (int i = 0; i < 4; i++) info.sampler_generation[i] = draw.samplerGeneration[i];
 #endif
     const gpu::Shader& pixel = *draw.pixelShader;
     info.vertex_buffer_bytes = draw.vertexShader->buffer_bytes;

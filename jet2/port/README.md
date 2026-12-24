@@ -193,3 +193,4 @@ The encode thread's work on a draw, done another way with the same records and c
 | Switch | What it changes |
 |---|---|
 | `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
+| `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |

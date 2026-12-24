@@ -5,6 +5,7 @@
 #include <cstring>
 #include <new>
 
+#include "../device/compare.h"
 #include "../profile/ab_switch.h"
 #include "texture_data.h"
 
@@ -29,6 +30,9 @@ jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
 // The vertex constants' rows are written from the runs of lines their maker made once (DrawInfo::vertex_spans), and the
 // block's lines are kept in one word; else the rows are walked bit by bit each draw (constant_rows.h).
 jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
+// A draw record's writer does not compare a part whose generation it has seen (DrawInfo), compares the others in core
+// registers, and asks for the record's lines in the ring before it works out what goes into them.
+jet2::ab::Switch quick_record("JET2_M49_RECORD");
 
 // Whether `words` 32-bit words are the same, without a call of memcmp.
 template <uint32_t Words>
@@ -38,6 +42,13 @@ bool same_words(const void* a, const void* b) {
     std::memcpy(y, b, sizeof y);
     for (uint32_t i = 0; i < Words; i++) difference |= x[i] ^ y[i];
     return difference == 0;
+}
+
+// Whether `words` words differ. In core registers, or as same_words, which clang makes a NEON compare of: the answer's
+// move to a core register then waits for the NEON pipeline (device/compare.h).
+template <uint32_t Words>
+__attribute__((always_inline)) inline bool differ(const void* a, const void* b, bool in_core) {
+    return in_core ? jet2::device::words_differ_few<Words>(a, b) : !same_words<Words>(a, b);
 }
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
@@ -330,24 +341,38 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     gpu::State state = d.state;
     if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
     const bool compare = sent_any_ && record_as_before.on();
+    const bool quick = quick_record.on();
+    if (quick) ring_.expect_write();
+    // What the generations say is already in sent_.
+    const auto sent_already = [quick](uint32_t generation, uint32_t sent) {
+        return quick && generation != 0 && generation == sent;
+    };
     uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
     // Without a byte of them the decisions read nothing of them, as when there are none.
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
     if (completer_ && given && facts_stale_) parts |= kDrawPixelFacts;
     if (completer_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
-    if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
-        parts |= kDrawView;
     static_assert(sizeof(gpu::State) % 4 == 0 && sizeof(RECT) % 4 == 0 && sizeof(gpu::Sampler) % 4 == 0, "");
-    if (!compare || !same_words<sizeof state / 4>(&state, &sent_.state)) parts |= kDrawState;
-    if (!compare || !same_words<4>(d.blendFactor, sent_.blend_factor)) parts |= kDrawBlend;
+    if (!compare || (!sent_already(info.view_generation, sent_view_generation_) &&
+                     (differ<4>(d.viewport, sent_.view.viewport, quick) ||
+                      differ<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor, quick))))
+        parts |= kDrawView;
+    const bool same_state = compare && sent_already(info.state_generation, sent_state_generation_);
+    // the topology is not the generation's: the draw's own, and a strip's is changed here
+    if (!compare || (same_state ? state.topology != sent_.state.topology
+                                : differ<sizeof state / 4>(&state, &sent_.state, quick)))
+        parts |= kDrawState;
+    if (!compare || (!same_state && differ<4>(d.blendFactor, sent_.blend_factor, quick))) parts |= kDrawBlend;
     uint32_t mask = 0, samplers = 0;
     uint32_t bytes = sizeof(DrawRecord);
     for (uint32_t i = 0; i < 4; i++) {
         if (!info.textures[i]) continue;
         mask |= 1u << i;
         bytes += sizeof(RecordPtr<gpu::Texture>);
-        if (!compare || !(sent_samplers_ >> i & 1) || !same_words<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i])) {
+        if (!compare || !(sent_samplers_ >> i & 1) ||
+            (!sent_already(info.sampler_generation[i], sent_sampler_generation_[i]) &&
+             differ<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i], quick))) {
             samplers |= 1u << i;
             bytes += sizeof(gpu::Sampler);
         }
@@ -438,6 +463,11 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawVertexAlpha) part(&info.vertex_alpha, sizeof info.vertex_alpha);
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
+    // sent_ holds this draw's parts now, sent or found the same, with the switch either way.
+    sent_view_generation_ = info.view_generation;
+    sent_state_generation_ = info.state_generation;
+    for (uint32_t i = 0; i < 4; i++)
+        if (mask >> i & 1) sent_sampler_generation_[i] = info.sampler_generation[i];
     stats_.draw_record_bytes += bytes;
     return &r->header;
 }

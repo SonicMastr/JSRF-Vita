@@ -486,18 +486,29 @@ void PacketPlayer::draw(const uint8_t* at) {
         const ViewPart view = in.value<ViewPart>();
         std::memcpy(draw_.viewport, view.viewport, sizeof draw_.viewport);
         draw_.scissor = view.scissor;
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.viewGeneration = ++part_generation_;
+#endif
     }
     if (parts & kPackState) {
         const StatePart state = in.value<StatePart>();
         draw_.state = state.state;
         std::memcpy(draw_.blendFactor, state.blend_factor, sizeof draw_.blendFactor);
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.stateGeneration = ++part_generation_;
+#endif
     }
     draw_.state.topology = static_cast<decltype(draw_.state.topology)>(head.topology);
     draw_.stencilRef = head.stencil_ref;
     for (uint32_t i = 0; i < 4; i++)
         draw_.textures[i] = head.texture_mask >> i & 1 ? in.value<gpu::Texture*>() : nullptr;
-    for (uint32_t i = 0; i < 4; i++)
-        if (head.sampler_mask >> i & 1) draw_.samplers[i] = in.value<gpu::Sampler>();
+    for (uint32_t i = 0; i < 4; i++) {
+        if (!(head.sampler_mask >> i & 1)) continue;
+        draw_.samplers[i] = in.value<gpu::Sampler>();
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.samplerGeneration[i] = ++part_generation_;
+#endif
+    }
 
     if (parts & kPackRows) {
         struct Run {

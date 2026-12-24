@@ -45,6 +45,9 @@ void* stage_texture(Staging& staging, const gpu::TextureDesc& desc, const gpu::S
 void* stage_geometry(Staging& staging, const float* vertices, UINT stride, UINT vertex_count, const uint32_t* indices,
                      UINT index_count, void** shared);
 
+// The sampler generation of the white stand-in (Backend), whose bytes never change.
+constexpr uint32_t kStandInSamplerGeneration = ~0u;
+
 // What the device knows about a draw beyond gpu::Draw.
 struct DrawInfo {
     DrawInfo() = default;
@@ -59,6 +62,10 @@ struct DrawInfo {
     // same bytes, and the block already in the slot is used without looking at them. 0: unknown, copy. device.cpp
     // supplies the numbers (device_patches.py).
     uint32_t vertex_generation = 0, pixel_generation = 0;
+    // And of the view (viewport and scissor), the fixed state (all of state but its topology, and the blend factor) and
+    // each sampler in samplers[]: the same non-zero number again means the same bytes, which the draw record's writer
+    // then does not compare with what it sent (M49, JET2_M49_RECORD). 0: unknown, compare.
+    uint32_t view_generation = 0, state_generation = 0, sampler_generation[4] = {};
     // The uniform buffer the program reads (objects.h Shader::buffer_bytes): the block is at least this large, zero
     // past the draw's constants.
     uint32_t vertex_buffer_bytes = 0, pixel_buffer_bytes = 0;
@@ -209,6 +216,8 @@ private:
     // any other record and past a frame's end.
     DrawParts sent_;
     uint8_t sent_samplers_ = 0;   // the stages whose sampler sent_ holds
+    // The generations (DrawInfo) of what sent_ holds; 0: unknown.
+    uint32_t sent_view_generation_ = 0, sent_state_generation_ = 0, sent_sampler_generation_[4] = {};
     bool sent_any_ = false;
     RecordCompleter* completer_ = nullptr;
     bool facts_stale_ = true;   // the pixel facts of the block the draws read have not been sent
