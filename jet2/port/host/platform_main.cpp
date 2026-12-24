@@ -26,6 +26,10 @@
 //                        --env JET2_GXM_DISCARD=check each is also drawn with every alpha test kept (-rules, -keep)
 //                        --env JET2_REFERENCE_BANK=<bank> each is also drawn with that bank's programs (-new,
 //                        -reference; build_bank.py --reference)
+//                        --env JET2_GXM_ROWS=check each is also drawn with every vertex constant row written (-rows,
+//                        -whole), its first drawing with the rows the draw does not read set to NaN
+//                        --env JET2_GXM_ROWS=mesh|program|all: which rows of a vertex program's constants a draw writes
+//                        (GXM renderer; mesh, the default: those it reads with its geometry; program: a palette whole)
 //   --shot-dir <folder>  where (a host0: folder reaches the PC)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)
 //   --sound-timing 1     the mixer's time a frame, to the log every 5 s (audio/sound_timing.h)

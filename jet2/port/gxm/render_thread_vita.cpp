@@ -146,19 +146,17 @@ void RenderThread::run() {
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));
     if (initialized_) {
         Player player(setup_->ring, *sink);
-        // --shot-frames; a reference bank (JET2_REFERENCE_BANK) draws each a second time with its programs, and without
-        // one JET2_GXM_DISCARD=check draws it a second time with the alpha test kept
-        std::vector<uint32_t> shots;
-        for (const char* at = std::getenv("JET2_SHOT_FRAMES"); at != nullptr && *at != 0;) {
-            char* end = nullptr;
-            shots.push_back(static_cast<uint32_t>(std::strtoul(at, &end, 10)));
-            at = end != at && *end == ',' ? end + 1 : nullptr;
-        }
+        // --shot-frames; a reference bank (JET2_REFERENCE_BANK) draws each a second time with its programs, without
+        // one JET2_GXM_DISCARD=check draws it a second time with the alpha test kept, and without either
+        // JET2_GXM_ROWS=check with every constant row written
         const char* discard = std::getenv("JET2_GXM_DISCARD");
         const bool check = discard != nullptr && std::strcmp(discard, "check") == 0;
-        player.set_shots(std::move(shots), setup_->reference_bank != nullptr ? ShotCompare::kReferencePrograms
-                                           : check ? ShotCompare::kAlphaRules
-                                                   : ShotCompare::kNone);
+        const bool rows = rows_mode_named(std::getenv("JET2_GXM_ROWS")) == RowsMode::kCheck;
+        player.set_shots(frames_named(std::getenv("JET2_SHOT_FRAMES")),
+                         setup_->reference_bank != nullptr ? ShotCompare::kReferencePrograms
+                         : check ? ShotCompare::kAlphaRules
+                         : rows  ? ShotCompare::kConstantRows
+                                 : ShotCompare::kNone);
         g_ring.store(&setup_->ring);
         render_loop(player, setup_->ring, *sink, &nap, nullptr, &g_halt);
         g_ring.store(nullptr);

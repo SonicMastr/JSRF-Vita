@@ -62,6 +62,9 @@ struct SinkDraw {
 // whole vertex blocks of the row check, where the recorder made them.
 enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms, kConstantRows };
 
+// The frames of a list as JET2_SHOT_FRAMES holds them, "N,M"; none for null. Reading stops at anything else.
+std::vector<uint32_t> frames_named(const char* list);
+
 // A release reaches the sink in record order, but the GPU may still be reading what earlier draws used: memory is
 // unmapped or freed only after the notifications of the frames that used it (SDK reference, Graphics Internals Guide
 // 3.10).

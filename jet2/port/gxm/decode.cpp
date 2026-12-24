@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -16,6 +17,16 @@ const Record& as(const RecordHeader* header) {
 }
 
 }  // namespace
+
+std::vector<uint32_t> frames_named(const char* list) {
+    std::vector<uint32_t> frames;
+    for (const char* at = list; at != nullptr && *at != 0;) {
+        char* end = nullptr;
+        frames.push_back(static_cast<uint32_t>(std::strtoul(at, &end, 10)));
+        at = end != at && *end == ',' ? end + 1 : nullptr;
+    }
+    return frames;
+}
 
 void Player::draw(const DrawRecord& r) {
     SinkDraw d;

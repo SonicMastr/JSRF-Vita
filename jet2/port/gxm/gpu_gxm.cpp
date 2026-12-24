@@ -11,6 +11,7 @@
 
 #include "copy_bench.h"
 #include "create_times.h"
+#include "decode.h"
 
 namespace jet2::gxm {
 
@@ -112,6 +113,11 @@ struct GxmDevice::Impl {
     gpu::Texture* white_cube = nullptr;
     gpu::Sampler stand_in_sampler{};
 
+    // JET2_GXM_ROWS (constant_plan.h): which rows of a vertex program's constants a draw writes.
+    RowsMode rows_mode = RowsMode::kMesh;
+    std::vector<uint32_t> checked_frames;   // of kCheck: JET2_SHOT_FRAMES
+    uint64_t address_wanted = 0;   // ConstantPlan::columns of every vertex shader so far
+
     bool started = false;  // the render thread runs
     uint64_t frames = 0, failed_creations = 0;
     Stats logged;          // as of the last stats line
@@ -185,9 +191,24 @@ bool GxmDevice::make_stand_in_textures() {
     return i.white_2d && i.white_cube;
 }
 
+void GxmDevice::read_rows_mode() {
+    Impl& i = *impl_;
+    const char* rows = std::getenv("JET2_GXM_ROWS");
+    i.rows_mode = rows_mode_named(rows);
+    if (i.rows_mode == RowsMode::kCheck) i.checked_frames = frames_named(std::getenv("JET2_SHOT_FRAMES"));
+    log(i.rows_mode == RowsMode::kAll       ? "gxm: every row of a program's constants is written (JET2_GXM_ROWS=all)"
+        : i.rows_mode == RowsMode::kProgram ? "gxm: constants: the rows a program names, all of c[] for a relative read "
+                                              "(JET2_GXM_ROWS=program)"
+        : i.rows_mode == RowsMode::kCheck && i.checked_frames.empty()
+            ? "gxm: constant row check (JET2_GXM_ROWS=check), but no shot frames: nothing is checked"
+        : i.rows_mode == RowsMode::kCheck ? "gxm: constant row check: shot frames are drawn twice"
+                                          : "gxm: constants: only the rows a draw reads are written");
+}
+
 bool GxmDevice::init(uint32_t width, uint32_t height) {
     Impl& i = *impl_;
     if (!load_bank()) return false;
+    read_rows_mode();
 
     i.consumer_wake = i.platform->make_wake_signal("jet2 ring records");
     i.producer_wake = i.platform->make_wake_signal("jet2 ring room");
@@ -658,9 +679,27 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
             shader->cubes |= program.cubes;
         }
     }
+    if (stage == gpu::STAGE_VERTEX && i.rows_mode != RowsMode::kAll) plan_constants(*shader, source, attributes);
     i.recorder->create_shader(shader.get(), stage, attributes);
     i.shaders.push_back(std::move(shader));
     return i.shaders.back().get();
+}
+
+// Which rows of its constants a vertex shader's draws read. The claim is read off the source, so it holds for the
+// programs compiled from it, not for a fallback, and no row of it may lie past the block the programs are given.
+void GxmDevice::plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes) {
+    Impl& i = *impl_;
+    ConstantPlan plan = constant_plan(source, attributes);
+    if (shader.ref.fallback || shader.reference.fallback || plan.rows * kRowBytes > shader.buffer_bytes) return;
+    if (i.rows_mode == RowsMode::kProgram) plan.narrow = false;
+    if (plan.narrow) i.address_wanted |= plan.columns;
+    else if (plan.relative && i.rows_mode != RowsMode::kProgram) {
+        char line[112];
+        std::snprintf(line, sizeof line, "gxm: shader %016llx reads all of c[]: its a0 is not plainly a vertex input",
+                      static_cast<unsigned long long>(shader.ref.hash));
+        log(line);
+    }
+    shader.constants = std::move(plan);
 }
 
 gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UINT vertex_count, const uint32_t* indices,
@@ -679,6 +718,8 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     if (geometry->kept)
         geometry->triangle_cells =
             triangle_cells(vertices, floats, slots, vertex_count, indices, index_count, geometry->boxes);
+    if (geometry->kept && i.address_wanted != 0)
+        geometry->address_values = address_columns(vertices, stride, vertex_count, i.address_wanted);
     if (geometry->kept &&
         !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
@@ -720,6 +761,41 @@ void GxmDevice::fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) con
     }
 }
 
+namespace {
+
+// The rows of a geometry drawn by a program with a scale it was not last drawn with. Out of line: once a geometry,
+// program and scale.
+[[gnu::noinline]] void fill_row_memo(const gpu::Shader& vertex, gpu::Geometry& geometry, uint32_t scale_bits) {
+    float scale;
+    std::memcpy(&scale, &scale_bits, sizeof scale);
+    RowMemo& memo = geometry.row_memo;
+    memo.program = &vertex;
+    memo.scale = scale_bits;
+    memo.whole = !address_rows(vertex.constants, geometry.address_values, scale, memo.rows);
+}
+
+// The rows a draw with a program that reads through a0 reads: those its kept geometry's addresses reach, else all of
+// c[] (the claim already in info).
+void narrow_rows(const gpu::Shader& vertex, const gpu::Draw& draw, DrawInfo& info) {
+    const ConstantPlan& plan = vertex.constants;
+    gpu::Geometry* const geometry = draw.geometry;
+    if (plan.narrow && geometry != nullptr) {
+        uint32_t scale = 0;   // past the game's constants the block is zero
+        if (draw.vertexConstants != nullptr && draw.vertexConstantBytes >= 4 &&
+            plan.scale_at <= draw.vertexConstantBytes - 4)
+            std::memcpy(&scale, static_cast<const uint8_t*>(draw.vertexConstants) + plan.scale_at, 4);
+        const RowMemo& memo = geometry->row_memo;
+        if (memo.program != &vertex || memo.scale != scale) fill_row_memo(vertex, *geometry, scale);
+        if (!memo.whole) {
+            info.vertex_rows = &memo.rows;
+            return;
+        }
+    }
+    info.whole_palette = true;
+}
+
+}  // namespace
+
 // The path every draw takes: no allocation, no hashing, and the constants are copied only when their generation says
 // they are new (encode.h).
 void GxmDevice::Submit(const gpu::Draw& draw) {
@@ -754,10 +830,22 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
 #ifdef JET2_GPU_PROVEN_OUTSIDE
     info.proven_outside = draw.provenOutside;
 #endif
+    const gpu::Shader& vertex = *draw.vertexShader;
+    if (vertex.constants.known) {
+        info.vertex_rows = &vertex.constants.claim;
+        if (vertex.constants.relative) narrow_rows(vertex, draw, info);
+    }
+    if (i.rows_mode == RowsMode::kCheck)
+        info.check_rows = std::find(i.checked_frames.begin(), i.checked_frames.end(), i.recorder->frame()) !=
+                          i.checked_frames.end();
 
     note_use(draw.colour);
     note_use(draw.depth);
-    for (gpu::Texture* texture : info.textures) note_use(texture);
+    for (gpu::Texture* texture : info.textures) {
+        if (texture == nullptr) continue;
+        info.samples_target |= texture->desc.target;
+        note_use(texture);
+    }
     note_use(draw.geometry);
     i.recorder->submit(draw, info);
 }
@@ -820,6 +908,7 @@ Stats GxmDevice::stats() const {
     stats.pixel_constant_blocks = recorder.pixel_constant_blocks;
     stats.stream_bytes = recorder.stream_bytes;
     stats.stream_blocks = recorder.stream_blocks;
+    stats.whole_palette_draws = recorder.whole_palette_draws;
     stats.slot_overflows = recorder.slot_overflows;
     stats.gpu_waits = recorder.gpu_waits;
     stats.gpu_wait_ns = recorder.gpu_wait_ns;
