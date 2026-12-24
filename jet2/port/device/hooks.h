@@ -34,6 +34,7 @@
 #include "placement.h"
 #include "position_program.h"
 #include "recent.h"
+#include "target_map.h"
 #include "temporary_rows.h"
 #include "tracker.h"
 #include "view_cull.h"

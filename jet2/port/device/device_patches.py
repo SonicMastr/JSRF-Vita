@@ -551,7 +551,17 @@ PACING = [
      'a drawn frame holds as many ticks as the option allows'),
 ]
 
-HOST_EDITS = (TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
+# Prepare and the placement ask for every texture of a draw whether its memory is a render target (target_map.h).
+TARGET_MAPS = [
+    ('device.cpp', 'static std::unordered_map<size_t, Target *> s_colourTargets;',
+     'static jet2::device::TargetMap<Target *> s_colourTargets;   // [jet2/port] a filter in front', 1,
+     'a texture that is no target is not looked up'),
+    ('device.cpp', 'static std::unordered_map<size_t, bool> s_sceneTargets;',
+     'static jet2::device::TargetMap<bool> s_sceneTargets;   // [jet2/port] a filter in front', 1,
+     'nor in the map of the scene\'s targets'),
+]
+
+HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
               PACING + AFTER_GXM)
 
 

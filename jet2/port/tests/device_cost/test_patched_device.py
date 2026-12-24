@@ -224,6 +224,13 @@ class PatchedDevice(unittest.TestCase):
         fields = [line for line in entry[:entry.index('\n};\n')].split('\n') if line.split('//')[0].strip()]
         self.assertIn('jet2::device::GeometryBounds bounds;', fields[-1])
 
+    def test_a_texture_that_is_no_target_is_not_looked_up(self):
+        device = patched('device.cpp')
+        self.assertIn('static jet2::device::TargetMap<Target *> s_colourTargets;', device)
+        self.assertIn('static jet2::device::TargetMap<bool> s_sceneTargets;', device)
+        # the hooks' include comes before the first of them
+        self.assertLess(device.index('device/hooks.h"'), device.index('TargetMap<Target *>'))
+
     def test_the_cull_judges_a_draw_with_what_prepare_gives_the_gpu(self):
         # view_cull.h's proof is about Prepare's way back to clip space: a change there is a change in CullKept
         device = patched('device.cpp')
