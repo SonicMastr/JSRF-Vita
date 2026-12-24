@@ -3,6 +3,7 @@
 The game's flags are what this target needs plus what Jet2's own build.py passes for behaviour (packing by four,
 zeroed locals, no vectorising)."""
 import config
+import layout
 
 # The speed switches, for every unit:
 #   -munaligned-access, -fomit-frame-pointer   without the first clang builds every load through a pointer of alignment 1
@@ -27,7 +28,8 @@ def target(paths, triple=TRIPLE):
 
 COMMON = ['-fms-extensions', '-fdeclspec', '-mms-bitfields', '-fno-short-enums', '-femulated-tls',
           '-fsigned-char', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks',
-          '-fno-strict-float-cast-overflow', '-ffp-contract=off', *ARM_SPEED, '-O2', '-g', '-w', '-ferror-limit=30']
+          '-fno-strict-float-cast-overflow', '-ffp-contract=off', *ARM_SPEED, layout.SECTIONS,
+          '-O2', '-g', '-w', '-ferror-limit=30']
 
 
 def profile_use(profile):
