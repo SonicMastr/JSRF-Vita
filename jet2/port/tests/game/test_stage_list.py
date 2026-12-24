@@ -19,6 +19,7 @@ EDITS = LIST['GAME_EDITS']
 SORTED = 'JSRF/Mission/TalkTriggers.cpp'
 STAGE = 'JSRF/Files/StageBin.cpp'
 MESH_DRAW = 'JSRF/Mission/ProgressMeshDraw.cpp'
+PROGRESS = 'JSRF/Mission/Progress.cpp'
 # (file, the functions' signatures, the include file's name)
 WANTED = [
     (SORTED, ['float StageBin::ListSorted() {'], 'list'),
@@ -26,6 +27,9 @@ WANTED = [
     (STAGE, ['void StageBin::DrawSorted() {'], 'draw'),
     (MESH_DRAW, ['BOOL IsMeshVisible(DWORD flags, ProgressMesh * mesh) {',
                  'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {'], 'mesh'),
+    (PROGRESS, ['void Progress::Draw(Motion * anim, float frame) {', 'void Progress::DrawMeshes(ProgressMesh * mesh, int function) {',
+                'void Progress::DrawMode2(Motion * anim, float frame) {',
+                'void Progress::DrawMode6(Motion * anim, float frame) {'], 'progress'),
 ]
 
 

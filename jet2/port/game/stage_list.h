@@ -30,6 +30,7 @@
 extern float g_viewVolume[4][2];   // the view volume the game tests spheres against (MUSASHI/DeviceLights.cpp)
 extern float g_someMin;            // ... its near and far planes
 extern float g_someMax;
+extern UINT g_objectCount;         // parts drawn (JSRF/data_00231D40.cpp)
 
 #define JET2_LIST_NO_ANSWERS 0xFFFFFFFFu
 
@@ -54,6 +55,7 @@ struct Jet2ListEntry {
     UINT drawMode;
     UINT meshCount;
     UINT answers;            // the index of its first answer, or JET2_LIST_NO_ANSWERS
+    UINT hidden;             // nothing of it would be drawn: DrawSorted may leave it out (stage_list_skip.h)
 };
 
 struct Jet2ListJob {
@@ -137,6 +139,7 @@ static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress 
     entry.drawMode = progress->drawMode;
     entry.meshCount = progress->matrixCount;
     entry.answers = JET2_LIST_NO_ANSWERS;
+    entry.hidden = 0;
     if (progress->entryList == NULL || (entry.drawMode != 2 && entry.drawMode != 6)) return;
     if (entry.meshCount > job.answerCapacity - job.answerCount) return;
     entry.answers = job.answerCount;
@@ -161,7 +164,9 @@ static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress 
     }
     job.meshesAsked += asked;
     job.meshesHidden += asked - seen;
-    if (asked != 0 && seen == 0) job.hiddenObjects++;
+    // No mesh of it draws, and it draws no flat meshes either (flags 0x10: Progress::DrawFlat, whatever is visible).
+    entry.hidden = seen == 0 && (entry.flags & 0x10) == 0;
+    if (entry.hidden) job.hiddenObjects++;
 }
 
 // StageBin::RadixPass four times over the indices: stable, the buckets taken from 255 down.
@@ -272,7 +277,10 @@ extern "C" void jet2_list_begin(unsigned filter) {
         jet2_list_wait_job();
         s_jet2Started = 0;
     }
-    if (!(jet2_list_takes() || jet2_list_draws() || jet2_list_counting() || jet2_list_checking())) return;
+    if (!(jet2_list_takes() || jet2_list_draws() || jet2_list_answers() || jet2_list_skips() || jet2_list_counting() ||
+          jet2_list_checking())) {
+        return;
+    }
     if (s_jet2Stage == NULL || filter != s_jet2Filter) return;
     Jet2ListJob & job = s_jet2Job;
     Jet2ListInputs & in = job.in;
@@ -400,14 +408,21 @@ static void jet2_list_compare(StageBin * stage, float nearest) {
     s_jet2Numbers.differ_list += differ;
 }
 
-// ---- StageBin::DrawSorted (JSRF/Files/StageBin.cpp) ----
+// ---- StageBin::DrawSorted (JSRF/Files/StageBin.cpp, stage_list_skip.h) ----
 
-// DrawSorted starts: its objects may take the job's matrices while the view and the view volume are still the job's.
+static int s_jet2MustHide;        // check: the object being drawn was said to draw nothing
+static UINT s_jet2CountWas;       // ... and g_objectCount before it
+
+// DrawSorted starts: its objects may take the job's work while the view and the view volume are still the job's.
 extern "C" void jet2_list_draw_begin(void * stage) {
     s_jet2Drawn = NULL;
+    s_jet2MustHide = 0;
     jet2_known_meshes.count = 0;
     const Jet2ListJob * job = s_jet2Usable;
-    if (job == NULL || job->in.stage != stage || !(jet2_list_draws() || jet2_list_checking())) return;
+    if (job == NULL || job->in.stage != stage ||
+        !(jet2_list_draws() || jet2_list_answers() || jet2_list_skips() || jet2_list_checking())) {
+        return;
+    }
     if (memcmp(job->in.view, GetCurrentMatrixPointer(), sizeof job->in.view) != 0 ||
         memcmp(job->in.volume, g_viewVolume, sizeof job->in.volume) != 0 ||
         memcmp(&job->in.near_plane, &g_someMin, 4) != 0 || memcmp(&job->in.far_plane, &g_someMax, 4) != 0) {
@@ -416,38 +431,70 @@ extern "C" void jet2_list_draw_begin(void * stage) {
     s_jet2Drawn = job;
 }
 
+// The job's entry for a draw of the list, or null: draws[] are in the job's order.
+static const Jet2ListEntry * jet2_list_entry(const Jet2ListJob * job, const StageBin * stage, const StageDraw * draw) {
+    if (job == NULL) return NULL;
+    const UINT index = (UINT)(draw - stage->draws);
+    if (index >= job->count || job->entries[index].object != draw->object) return NULL;
+    return &job->entries[index];
+}
+
+// Whether the object's model is still the one the job looked at.
+static int jet2_list_same_model(const Jet2ListEntry & entry, const Progress * progress) {
+    return progress != NULL && progress->meshes == entry.meshes && progress->flags == entry.flags &&
+           progress->drawMode == entry.drawMode && progress->matrixCount == entry.meshCount;
+}
+
+// The drawMode (2 or 6) of an object DrawSorted may leave out, as nothing of it would be drawn; 0: draw it.
+extern "C" int jet2_list_hidden(void * stage, void * entryOfList) {
+    if (!jet2_list_skips() || jet2_list_checking()) return 0;
+    StageBin * bin = (StageBin *)stage;
+    const StageDraw * draw = (const StageDraw *)entryOfList;
+    const Jet2ListEntry * entry = jet2_list_entry(s_jet2Drawn, bin, draw);
+    if (entry == NULL || !entry->hidden || !jet2_list_same_model(*entry, bin->models[draw->object->model].progress)) {
+        return 0;
+    }
+    s_jet2Numbers.skipped++;
+    return (int)entry->drawMode;
+}
+
 // In the place of MultiMatrix(draw->object->matrix) after DrawSorted's PushMatrix: the job's product, and the job's
 // answers about the object's meshes for the object's draw.
 extern "C" void jet2_list_matrix(void * stage, void * entryOfList) {
     StageBin * bin = (StageBin *)stage;
     StageDraw * draw = (StageDraw *)entryOfList;
-    const Jet2ListJob * job = s_jet2Drawn;
-    const UINT index = (UINT)(draw - bin->draws);
-    if (job == NULL || index >= job->count || job->entries[index].object != draw->object) {
+    const Jet2ListEntry * entry = jet2_list_entry(s_jet2Drawn, bin, draw);
+    const int checking = jet2_list_checking();
+    if (entry == NULL || !jet2_list_draws() || checking) {
         MultiMatrix(draw->object->matrix);
+        if (entry != NULL && checking) {
+            s_jet2Numbers.differ_matrix += memcmp(GetCurrentMatrixPointer(), entry->product, sizeof entry->product) != 0;
+        }
+    } else {
+        LoadMatrix((float *)entry->product);
+    }
+    if (entry == NULL || entry->answers == JET2_LIST_NO_ANSWERS ||
+        !jet2_list_same_model(*entry, bin->models[draw->object->model].progress)) {
         return;
     }
-    const Jet2ListEntry & entry = job->entries[index];
-    if (jet2_list_checking()) {
-        MultiMatrix(draw->object->matrix);
-        s_jet2Numbers.differ_matrix += memcmp(GetCurrentMatrixPointer(), entry.product, sizeof entry.product) != 0;
-    } else {
-        LoadMatrix((float *)entry.product);
+    if (checking && entry->hidden) {
+        s_jet2MustHide = 1;
+        s_jet2CountWas = g_objectCount;
     }
-    const Progress * progress = bin->models[draw->object->model].progress;
-    if (entry.answers != JET2_LIST_NO_ANSWERS && progress != NULL && progress->meshes == entry.meshes &&
-        progress->flags == entry.flags && progress->drawMode == entry.drawMode &&
-        progress->matrixCount == entry.meshCount) {
-        jet2_known_meshes.meshes = entry.meshes;
-        jet2_known_meshes.count = entry.meshCount;
-        jet2_known_meshes.flags = entry.flags;
-        jet2_known_meshes.drawMode = entry.drawMode;
-        jet2_known_meshes.answers = job->answers + entry.answers;
-        jet2_known_meshes.check = jet2_list_checking();
-    }
+    if (!(jet2_list_answers() || checking)) return;
+    jet2_known_meshes.meshes = entry->meshes;
+    jet2_known_meshes.count = entry->meshCount;
+    jet2_known_meshes.flags = entry->flags;
+    jet2_known_meshes.drawMode = entry->drawMode;
+    jet2_known_meshes.answers = s_jet2Drawn->answers + entry->answers;
+    jet2_known_meshes.check = checking;
 }
 
 // The object is drawn: its answers are no other draw's.
-extern "C" void jet2_list_draw_done(void) { jet2_known_meshes.count = 0; }
+extern "C" void jet2_list_draw_done(void) {
+    jet2_known_meshes.count = 0;
+    if (s_jet2MustHide && g_objectCount != s_jet2CountWas) s_jet2Numbers.differ_hidden++;
+    s_jet2MustHide = 0;
+}
 
 extern "C" void jet2_list_mesh_differs(void) { s_jet2Numbers.differ_mesh++; }

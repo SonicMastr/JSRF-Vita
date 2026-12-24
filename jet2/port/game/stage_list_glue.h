@@ -24,6 +24,8 @@ struct Jet2ListNumbers {
     unsigned differ_list;    // answers that differed from the game's own (check and count)
     unsigned differ_matrix;
     unsigned differ_mesh;
+    unsigned differ_hidden;  // checking: an object said to draw nothing drew a part
+    unsigned skipped;        // objects DrawSorted left out
 };
 
 extern "C" {
@@ -33,7 +35,9 @@ void jet2_list_post(void (*run)(void *), void * argument);
 void jet2_list_wait(void);              // until the posted job is done
 unsigned long long jet2_list_now_us(void);
 int jet2_list_takes(void);              // JET2_M35_LIST (on unless 0): ListSorted takes the job's list
-int jet2_list_draws(void);              // JET2_M35_DRAW (on unless 0): DrawSorted takes the job's matrices and answers
+int jet2_list_draws(void);              // JET2_M35_DRAW (on unless 0): DrawSorted takes the job's matrices
+int jet2_list_answers(void);            // JET2_M35_ANSWERS (on unless 0): the mesh functions take the job's tests
+int jet2_list_skips(void);              // JET2_M35_SKIP (on unless 0): DrawSorted leaves out what draws nothing
 int jet2_list_counting(void);           // JET2_M35_COUNT=1
 int jet2_list_checking(void);           // JET2_M35_CHECK=1
 void jet2_list_report(const Jet2ListNumbers * numbers);   // the log's line

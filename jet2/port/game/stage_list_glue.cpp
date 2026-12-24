@@ -24,6 +24,8 @@ namespace {
 
 jet2::ab::Switch s_take_list("JET2_M35_LIST");
 jet2::ab::Switch s_take_draw("JET2_M35_DRAW");
+jet2::ab::Switch s_take_answers("JET2_M35_ANSWERS");
+jet2::ab::Switch s_skip("JET2_M35_SKIP");
 
 jet2::gxm::SemaWake s_work, s_finished;
 jet2::stage_list::HandOver s_hand_over(s_work, s_finished);
@@ -89,6 +91,8 @@ extern "C" unsigned long long jet2_list_now_us(void) { return sceKernelGetProces
 
 extern "C" int jet2_list_takes(void) { return s_take_list.on(); }
 extern "C" int jet2_list_draws(void) { return s_take_draw.on(); }
+extern "C" int jet2_list_answers(void) { return s_take_answers.on(); }
+extern "C" int jet2_list_skips(void) { return s_skip.on(); }
 
 extern "C" int jet2_list_counting(void) {
     static const bool on = env_on("JET2_M35_COUNT");
@@ -104,9 +108,9 @@ extern "C" void jet2_list_report(const Jet2ListNumbers * n) {
     const double lists = n->lists ? n->lists : 1;
     HostLog("stage list: %u lists (%u no job, %u stage, %u matrix, %u regions, %u volume, %u full, %u not asked); "
             "a list: %.1f objects, %.1f none visible, %.1f meshes, %.1f hidden; job %.0f us (most %u), waited %.1f us "
-            "(most %u); differ %u lists, %u matrices, %u meshes",
+            "(most %u); left out %.1f; differ %u lists, %u matrices, %u meshes, %u hidden",
             n->lists, n->not_started, n->other_stage, n->other_matrix, n->other_regions, n->other_volume, n->too_many,
             n->not_asked, n->objects / lists, n->hidden_objects / lists, n->meshes / lists, n->hidden_meshes / lists,
-            n->job_us / lists, n->job_us_most, n->wait_us / lists, n->wait_us_most, n->differ_list, n->differ_matrix,
-            n->differ_mesh);
+            n->job_us / lists, n->job_us_most, n->wait_us / lists, n->wait_us_most, n->skipped / lists, n->differ_list,
+            n->differ_matrix, n->differ_mesh, n->differ_hidden);
 }

@@ -5,6 +5,7 @@ from pathlib import Path
 
 HEADER = (Path(__file__).resolve().parent / 'stage_list.h').as_posix()
 KNOWN = (Path(__file__).resolve().parent / 'stage_list_known.h').as_posix()
+SKIP = (Path(__file__).resolve().parent / 'stage_list_skip.h').as_posix()
 
 SORTED = 'JSRF/Mission/TalkTriggers.cpp'
 LIST_FUNCTION = 'float StageBin::ListSorted() {\n'
@@ -20,7 +21,13 @@ LOAD_SET = 'void StageBin::LoadModelSet(UINT modelSet, UINT * record) {\n'
 FORGET = '\tjet2_list_forget(this);   // [jet2/port/game] the list job reads the models: it ends first\n'
 DRAW_SORTED = 'void StageBin::DrawSorted() {\n\tStageDraw * draw = this->drawList;\n'
 MULTIPLY = '\t\tPushMatrix();\n\t\tMultiMatrix(draw->object->matrix);\n'
-DRAWN = '\t\t\tthis->models[draw->object->model].progress->Draw(0, 0);\n'
+# the object's draw and the end of DrawSorted's loop
+DRAWN = ('\t\t\tthis->models[draw->object->model].progress->Draw(0, 0);\n'
+         '\t\t}\n\t\tPopMatrix();\n\t}\n')
+DRAWN_NEW = ('\t\t\tthis->models[draw->object->model].progress->Draw(0, 0);\n'
+             '\t\t\tjet2_list_draw_done();   // [jet2/port/game]\n'
+             '\t\t}\n\t\tPopMatrix();\n\t}\n'
+             '\tjet2_list_pay(&jet2_owed);   // [jet2/port/game] what the last objects left out owe\n')
 MESH_DRAW = 'JSRF/Mission/ProgressMeshDraw.cpp'
 VISIBLE = 'BOOL IsMeshVisible(DWORD flags, ProgressMesh * mesh) {\n\tif (flags & 0x08) {\n'
 MESH_TEST = '\t\tif (!g_pMGameGLInterface->SphereVisibility(&sphere)) {\n\t\t\treturn FALSE;\n\t\t}\n'
@@ -60,11 +67,17 @@ GAME_EDITS = [
      'extern "C" void jet2_list_draw_begin(void * stage);   // [jet2/port/game] game/stage_list.h\n'
      'extern "C" void jet2_list_matrix(void * stage, void * entry);\n'
      'extern "C" void jet2_list_draw_done(void);\n'
-     + DRAW_SORTED + '\tjet2_list_draw_begin(this);   // [jet2/port/game] the matrices made on another core\n',
+     f'#include "{SKIP}"   // [jet2/port/game] objects that draw nothing are left out\n'
+     + DRAW_SORTED +
+     '\tjet2_list_draw_begin(this);   // [jet2/port/game] the matrices made on another core\n'
+     '\tunsigned jet2_owed = 0;       // [jet2/port/game] what the objects left out would have left behind\n',
      1, 'DrawSorted may take the list job\'s matrices'),
-    (STAGE, MULTIPLY, '\t\tPushMatrix();\n\t\tjet2_list_matrix(this, draw);   // [jet2/port/game] MultiMatrix, or the job\'s product\n',
+    (STAGE, MULTIPLY,
+     '\t\tif (jet2_list_left_out(this, draw, &jet2_owed)) continue;   // [jet2/port/game] it draws nothing\n'
+     '\t\tjet2_list_pay(&jet2_owed);\n'
+     '\t\tPushMatrix();\n\t\tjet2_list_matrix(this, draw);   // [jet2/port/game] MultiMatrix, or the job\'s product\n',
      1, 'the product of the view and the object\'s matrix, made by the job'),
-    (STAGE, DRAWN, DRAWN + '\t\t\tjet2_list_draw_done();   // [jet2/port/game]\n', 1, 'the mesh answers are this object\'s only'),
+    (STAGE, DRAWN, DRAWN_NEW, 1, 'the mesh answers are this object\'s only, and the last left out pay'),
     (MESH_DRAW, VISIBLE,
      f'#include "{KNOWN}"   // [jet2/port/game] the answers made on another core (M35)\n'
      + VISIBLE +
