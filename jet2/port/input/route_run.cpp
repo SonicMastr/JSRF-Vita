@@ -40,8 +40,8 @@ bool is_over(const Step & step, uint32_t elapsed, uint32_t away) {
 
 }  // namespace
 
-Runner::Runner(std::vector<Step> steps, Log log, void * context)
-    : steps_(std::move(steps)), log_(log), context_(context) {}
+Runner::Runner(std::vector<Step> steps, Log log, void * context, Requests requests)
+    : steps_(std::move(steps)), log_(log), context_(context), requests_(requests) {}
 
 void Runner::note(const Observation & seen, const char * format, ...) {
     char text[200], line[320];
@@ -109,6 +109,7 @@ void Runner::steer(const Step & step, const Observation & seen) {
         }
     }
     if (hopped_ && !going_round_ && seen.tick - hop_start_ < PRESS_TICKS) pad_.analog[0] = 255;
+    if (step.tap_every != 0 && (seen.tick - start_) % step.tap_every < PRESS_TICKS) hold(step.button, pad_);
 
     stick_at(pad_angle_for(heading, seen.view_yaw), pad_);
     if ((seen.tick - start_) % LOG_PERIOD == 0)
@@ -153,6 +154,12 @@ bool Runner::step_done(const Step & step, const Observation & seen) {
         return false;
     case Kind::go_to:
         return goto_done(step, seen);
+    case Kind::cans:
+        return requests_.cans && requests_.cans(requests_.context, step.count);
+    case Kind::place: {
+        const float at[3] = {step.x, step.y, step.z};
+        return requests_.place && requests_.place(requests_.context, at, step.angle);
+    }
     case Kind::end:
         return true;
     }

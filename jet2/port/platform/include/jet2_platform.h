@@ -45,6 +45,11 @@ void install_fatal_handlers();
 // (src/vita/libc_copy_vita.cpp). Checks them against a byte loop and logs the result; call once, after log_open.
 void log_copy_self_check();
 
+// A block of the game's heap as it is, for data that is written whole at once. The program's malloc zeroes every block
+// (Jet2's host is written for that). nullptr when out of memory. free_unset gives it back; free() must not.
+void* alloc_unset(size_t bytes);
+void free_unset(void* block);
+
 // What a thread does, which decides where it runs (jet2::placement_for).
 enum class Role {
     Game,

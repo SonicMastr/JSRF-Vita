@@ -3,6 +3,8 @@
 // which mean nothing on a 32-bit system.
 #include <windows.h>
 
+#include <jet2_platform.h>
+
 #include "arena.h"
 
 extern "C" {
@@ -24,3 +26,10 @@ void* HostLowHeapAlloc(SIZE_T bytes, void** heap) {
 bool HostOwns(const void* address) { return jet2::arena_owns(address); }
 
 }  // extern "C"
+
+namespace jet2 {
+
+void* alloc_unset(size_t bytes) { return arena_alloc_unset(bytes); }
+void free_unset(void* block) { arena_free(block); }
+
+}  // namespace jet2

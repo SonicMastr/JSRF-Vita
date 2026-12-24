@@ -84,15 +84,36 @@ TEST_CASE("the triggers give what SDL gave, and count as down past a third") {
     }
 }
 
-TEST_CASE("each button is the one SDL's mapping gave") {
+TEST_CASE("L and R are the Xbox pad's triggers, pulled all the way") {
+    // SCE_CTRL_L1 and SCE_CTRL_R1 (psp2common/ctrl.h), which are the Vita's L and R in the "2" functions
+    vitapad::Sample s = at_rest();
+    s.buttons = 0x0400;
+    pads::State p = vitapad::state(s);
+    CHECK(p.lt == 255);
+    CHECK(p.rt == 0);
+    CHECK(p.buttons == 1 << pads::LT);   // and not White, Jet2's free camera
+
+    s.buttons = 0x0800;
+    p = vitapad::state(s);
+    CHECK(p.lt == 0);
+    CHECK(p.rt == 255);
+    CHECK(p.buttons == 1 << pads::RT);   // and not Black, Jet2's hidden HUD
+
+    // both at once, and L beside a half pulled L2 (a wireless controller on PlayStation TV)
+    s.buttons = 0x0400 | 0x0800;
+    s.lt = 128;
+    p = vitapad::state(s);
+    CHECK(p.lt == 255);
+    CHECK(p.rt == 255);
+}
+
+TEST_CASE("each other button is the one SDL's mapping gave") {
     // SCE_CTRL_ values (psp2common/ctrl.h) against SDL's "PSVita Controller" mapping and pads.cpp's table
     const struct { uint32_t sce; int button; } expected[] = {
         { 0x4000, pads::A },     // cross: a:b2
         { 0x2000, pads::B },     // circle: b:b1
         { 0x8000, pads::X },     // square: x:b3
         { 0x1000, pads::Y },     // triangle: y:b0
-        { 0x0400, pads::LB },    // L1: leftshoulder:b4
-        { 0x0800, pads::RB },    // R1: rightshoulder:b5
         { 0x0001, pads::BACK },  // select
         { 0x0008, pads::START },
         { 0x0002, pads::L3 },

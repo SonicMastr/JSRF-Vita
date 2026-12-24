@@ -207,6 +207,8 @@ SceKernelLwMutexWork g_arena_work;
 // Explicitly aligned, so that the atomics stay instructions under -fmax-type-align=1 (windows.h).
 typedef int __attribute__((aligned(4))) Word;
 Word g_arena_state;  // 0 none, 1 being made, 2 ready
+constexpr unsigned kArenaLockTries = 32;   // about 5 us in all at 444 MHz
+constexpr unsigned kArenaLockPause = 40;   // instructions between two
 
 }  // namespace
 
@@ -219,6 +221,12 @@ void arena_lock() {
         } else {
             sceKernelDelayThread(100);
         }
+    }
+    // The holder is most often on another core and lets go within a few microseconds; to sleep and be woken takes about
+    // thirty. So it is tried for a few first, and the wait is for a holder that has lost its core.
+    for (unsigned tries = 0; tries < kArenaLockTries; ++tries) {
+        if (sceKernelTryLockLwMutex(&g_arena_work, 1) >= 0) return;
+        for (unsigned i = 0; i < kArenaLockPause; ++i) __asm__ volatile("nop");
     }
     sceKernelLockLwMutex(&g_arena_work, 1, nullptr);
 }

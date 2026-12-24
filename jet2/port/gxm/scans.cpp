@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "alpha.h"
+#include "prefetch.h"
 
 namespace jet2::gxm {
 namespace {
@@ -48,7 +49,9 @@ void w_bounds(const float* vertices, uint32_t stride, uint32_t count, float (&sm
     for (uint32_t slot = 0; slot < slots; ++slot) {
         float lowest = 1, highest = 0;
         for (uint32_t vertex = 0; vertex < count; ++vertex) {
-            const float w = vertices[static_cast<size_t>(vertex) * floats + 4 * slot + 3];
+            const float* const at = vertices + static_cast<size_t>(vertex) * floats + 4 * slot + 3;
+            jet2gxm::prefetch_ahead(at);   // the scans after this one find the vertices in the cache
+            const float w = *at;
             if (w > highest) highest = w;
             if (w < lowest) lowest = w;
             else if (w != w) { lowest = -1; break; }

@@ -24,7 +24,8 @@ engine=("$audio/gp_decode.cpp" "$audio/gp_alu.cpp" "$audio/gp_ops.cpp" "$audio/g
     "$audio/gp_kernels.cpp" "$audio/gp_kernels_mix.cpp" "$audio/gp_kernels_delay.cpp" "$audio/gp_kernels_filters.cpp"
     "$audio/effects_path.cpp")
 tests=("$here/test_main.cpp" "$here/test_snippets.cpp" "$here/test_timing.cpp"
-    "$here/test_mixer_math.cpp" "$here/test_effects_path.cpp" "$here/test_voice_cache.cpp")
+    "$here/test_mixer_math.cpp" "$here/test_effects_path.cpp" "$here/test_voice_cache.cpp"
+    "$here/test_resampler.cpp")
 glue=("$audio/sound_timing.cpp")  # the parts of the port's sound glue that are plain C++
 
 reference=()

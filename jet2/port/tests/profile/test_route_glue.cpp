@@ -48,6 +48,8 @@ extern "C" int HostRouteCamera(int * view_yaw, int * has_kept_yaw) {
     *has_kept_yaw = 0;
     return 1;
 }
+extern "C" int HostPlayerCans(int) { return 1; }
+extern "C" int HostPlayerPlace(const float *, int) { return 1; }
 extern "C" void RoutePad(int port, void * pad);
 
 static route::Pad some_pad() {

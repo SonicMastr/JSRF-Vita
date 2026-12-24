@@ -2,8 +2,12 @@
 // (HostOwns), and the rest of Jet2's memory names.
 #include <windows.h>
 
+#include <jet2_platform.h>
+
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "arena.h"
@@ -73,6 +77,46 @@ TEST_CASE("many small blocks go beyond one chunk, and freed room is used again")
         CHECK(all_zero(p, 100 * 1024));
         HeapFree(heap, 0, p);
     }
+}
+
+TEST_CASE("a block taken unset is the heap's like any other, and is not zeroed") {
+    void* first = jet2::alloc_unset(4000);
+    REQUIRE(first != nullptr);
+    CHECK((uintptr_t)first % 16 == 0);
+    CHECK(HostOwns(first));
+    memset(first, 0x7e, 4000);
+    jet2::free_unset(first);
+    unsigned char* again = static_cast<unsigned char*>(jet2::alloc_unset(4000));
+    CHECK(again == first);   // the room just freed is the first that fits
+    CHECK_FALSE(all_zero(again, 4000));
+    jet2::free_unset(again);
+    void* large = jet2::alloc_unset(2u << 20);
+    REQUIRE(large != nullptr);
+    CHECK(HostOwns(large));
+    jet2::free_unset(large);
+    CHECK_FALSE(HostOwns(large));
+    jet2::free_unset(nullptr);
+}
+
+TEST_CASE("threads that take, own and free blocks at once keep them apart") {
+    std::vector<std::thread> threads;
+    std::atomic<int> wrong{0};
+    for (int t = 0; t < 4; ++t)
+        threads.emplace_back([t, &wrong] {
+            void* heap = nullptr;
+            for (int i = 0; i < 400; ++i) {
+                const size_t bytes = 64 + size_t(i * 977 + t * 131) % 200000;
+                unsigned char* p = static_cast<unsigned char*>(HostLowHeapAlloc(bytes, &heap));
+                if (!p || !all_zero(p, bytes) || !HostOwns(p)) ++wrong;
+                memset(p, 0x40 + t, bytes);
+                std::this_thread::yield();
+                for (size_t at = 0; at < bytes; at += 61)
+                    if (p[at] != 0x40 + t) ++wrong;
+                HeapFree(heap, 0, p);
+            }
+        });
+    for (std::thread& thread : threads) thread.join();
+    CHECK(wrong == 0);
 }
 
 TEST_CASE("what the C library gave is not the game heap's") {

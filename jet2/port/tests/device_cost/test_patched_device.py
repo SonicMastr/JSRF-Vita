@@ -28,6 +28,17 @@ def function(text, signature):
     return text[start:text.index('\n}\n', start) + 3]
 
 
+class EditLists(unittest.TestCase):
+    def test_every_list_of_edits_is_applied(self):
+        # a list left out of HOST_EDITS changes nothing and fails nothing: only its speed is gone
+        sys.path.insert(0, str(PORT / 'device'))
+        import device_patches
+        applied = {id(edit) for edit in device_patches.HOST_EDITS + device_patches.GAME_EDITS}
+        for name, value in vars(device_patches).items():
+            if name.isupper() and isinstance(value, list):
+                self.assertEqual([edit[-1] for edit in value if id(edit) not in applied], [], name)
+
+
 @unittest.skipUnless((JET2 / 'host' / 'device.cpp').is_file(), 'no Jet2 clone')
 class PatchedDevice(unittest.TestCase):
     def test_placement_runs_the_program_on_the_games_constants_with_two_rows_put_back(self):
@@ -232,6 +243,32 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('static jet2::device::TargetMap<bool> s_sceneTargets;', device)
         # the hooks' include comes before the first of them
         self.assertLess(device.index('device/hooks.h"'), device.index('TargetMap<Target *>'))
+
+    def test_the_boosts_small_picture_is_made_at_the_frames_end(self):
+        device = patched('device.cpp')
+        asked = function(device, 'extern "C" void HostShrinkScene(void * from, void * to) {')
+        self.assertIn('jet2_shrink = { src, dst };', asked)
+        self.assertNotIn('Submit(', asked)
+        made = function(device, 'static void jet2_shrink_now() {')
+        self.assertEqual(made.count('g_gpu->Submit(d);'), 1)
+        self.assertLess(made.index('jet2_shrink = {};'), made.index('g_gpu->Submit(d);'))
+        # after the game's last draw, with the frame's scene closed
+        self.assertEqual(device.count('jet2_shrink_now();'), 2)   # its declaration, and Present's call
+        self.assertIn('\tNextScene();\n\tTarget * back = BackTarget();\n\tjet2_shrink_now();', device)
+        # a target let go is not drawn from or into
+        forgotten = function(device, 'static void ForgetTargets(size_t data) {')
+        self.assertIn('if (jet2_shrink.from == t || jet2_shrink.to == t) jet2_shrink = {};', forgotten)
+        self.assertLess(forgotten.index('jet2_shrink = {};'), forgotten.index('delete t;'))
+
+    def test_the_small_picture_is_blurred_once(self):
+        device = patched('device.cpp')
+        made = function(device, 'static void jet2_shrink_now() {')
+        self.assertIn('ps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kShrinkBlurPixel, 0);', made)
+        self.assertIn('dst->jet2_blurred = true;',
+                      function(device, 'extern "C" void HostShrinkScene(void * from, void * to) {'))
+        self.assertIn('if (info.width * 2 <= s_guestWidth && !target->jet2_blurred) {',
+                      function(device, 'static bool Prepare('))
+        self.assertLess(device.index('/shrink_shader.h"'), device.index('jet2::device::kShrinkBlurPixel'))
 
     def test_a_setting_of_the_pause_screen_waits_for_the_device_thread_first(self):
         # g_options is what the device thread draws with, and it may still be playing the frame before (spec M30-D21)

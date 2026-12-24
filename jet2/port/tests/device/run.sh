@@ -54,7 +54,7 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "== Vita compile"
     for source in "${sources[@]}" "$gxm/gpu_gxm_vita.cpp"; do
         "$VITASDK/bin/arm-vita-eabi-g++" -std=gnu++17 -O2 "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon "${includes[@]}" \
-            -c "$source" -o "$out/$(basename "$source" .cpp).vita.o"
+            -I"$repo/jet2/port/platform/include" -c "$source" -o "$out/$(basename "$source" .cpp).vita.o"
         echo "compiled $(basename "$source")"
     done
 fi

@@ -3,6 +3,7 @@
 //
 // A tile's 16 texels are x0, y0, x1, y1 of their place (xbox_texels.h): the pairs 0, 2, 4, 6 of the first eight are the
 // left and right halves of rows 0 and 1, so unzipping the pairs gives the two rows. 8 to 15 are rows 2 and 3.
+#include "prefetch.h"
 #include "xbox_texels.h"
 
 #if defined(__ARM_NEON) || defined(JET2GXM_NEON_SHIM)
@@ -63,6 +64,7 @@ void tiles16(const uint16_t* src, uint32_t width, uint32_t height, uint32_t* out
     for_each_tile(width, height, [=](uint32_t tile, uint32_t x, uint32_t y) {
         const uint16_t* from = src + static_cast<size_t>(tile) * 16;
         uint32_t* at = out + static_cast<size_t>(y) * width + x;
+        prefetch_ahead(from);   // a tile is one line
         store_rows(Convert(two_rows(vld1q_u16(from))), at, at + width);
         store_rows(Convert(two_rows(vld1q_u16(from + 8))), at + 2 * width, at + 3 * width);
     });
@@ -74,6 +76,8 @@ void tiles32(const uint32_t* src, uint32_t width, uint32_t height, uint32_t* out
         const uint32_t* from = src + static_cast<size_t>(tile) * 16;
         uint32_t* at = out + static_cast<size_t>(y) * width + x;
         const uint32x4_t alpha = vdupq_n_u32(set);
+        prefetch_ahead(from);   // a tile is two lines
+        prefetch_ahead(from + 8);
         for (uint32_t half = 0; half < 2; ++half, at += 2 * width) {
             const uint32x4_t left = vld1q_u32(from + 8 * half), right = vld1q_u32(from + 8 * half + 4);
             vst1q_u32(at, vorrq_u32(vcombine_u32(vget_low_u32(left), vget_low_u32(right)), alpha));

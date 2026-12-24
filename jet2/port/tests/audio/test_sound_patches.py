@@ -70,6 +70,17 @@ class SoundPatches(unittest.TestCase):
         self.expect(mix, 'pow(2.0, b.pitchRegister', 0)
         self.expect(mix, 'pitchStep.of(')
 
+    def test_the_resampler_takes_its_size_from_resampler_h(self):
+        self.expect(self.text, 'constexpr int SINC_PHASES = jet2audio::RESAMPLER_PHASES, HISTORY = 512;')
+        self.expect(self.text, 'constexpr int KERNEL_TAPS = jet2audio::RESAMPLER_TAPS;')
+        kernel = block(self.text, 'const Kernel & KernelFor(double step) {\n')
+        self.expect(kernel, '\tk.half = jet2audio::ResamplerHalf(KERNEL_TAPS, stretch);\n')
+
+    def test_a_volume_register_is_computed_once(self):
+        gain = block(self.text, 'float Attenuation(WORD value) {\n')
+        self.expect(gain, 'return gains.of(value);')
+        self.expect(gain, 'powf(', 0)
+
     def test_the_play_cursors_read_ahead_keeps_its_pow(self):
         # the game calls it, not the mixer
         self.expect(self.text, 'pow(2.0, b->pitchRegister / 4096.0) * BLOCK')

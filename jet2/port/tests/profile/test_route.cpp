@@ -474,3 +474,84 @@ TEST_CASE("a second read in the same tick gets the same pad and the route does n
         CHECK(pad.analog[0] != 0);
     }
 }
+
+// What the route asks of the game beside the pad: cans and a place for the player.
+struct Asked {
+    int cans = 0, cans_calls = 0, place_calls = 0, angle = 0;
+    float at[3] = {};
+    bool ready = false;   // the game has no player to give them to until then
+
+    static bool give(void * context, int cans) {
+        Asked & asked = *static_cast<Asked *>(context);
+        asked.cans_calls++;
+        if (asked.ready) asked.cans = cans;
+        return asked.ready;
+    }
+    static bool put(void * context, const float * at, int angle) {
+        Asked & asked = *static_cast<Asked *>(context);
+        asked.place_calls++;
+        for (int i = 0; i < 3; i++) asked.at[i] = at[i];
+        asked.angle = angle;
+        return asked.ready;
+    }
+};
+
+TEST_CASE("cans and a place are given to the player once there is one") {
+    const route::Route file = route::parse_route("cans 30\nplace 769 -57 500 32768\npause 3\nend\n");
+    REQUIRE(file.error.empty());
+    REQUIRE(file.steps.size() == 4);
+    CHECK(file.steps[0].count == 30);
+    CHECK(file.steps[1].x == doctest::Approx(769));
+    CHECK(file.steps[1].y == doctest::Approx(-57));
+    CHECK(file.steps[1].z == doctest::Approx(500));
+    CHECK(file.steps[1].angle == 32768);
+
+    Asked asked;
+    Log log;
+    route::Runner runner(file.steps, Log::add, &log, {Asked::give, Asked::put, &asked});
+    Walker walker;
+    route::Pad pad;
+    uint32_t tick = 0;
+    for (; tick < 5; tick++) CHECK(runner.drive(walker.see(tick), pad));
+    CHECK(asked.cans_calls == 5);
+    CHECK(asked.place_calls == 0);   // the cans are not given yet
+    asked.ready = true;
+    CHECK(runner.drive(walker.see(tick++), pad));
+    CHECK(asked.cans == 30);
+    CHECK(asked.place_calls == 1);
+    CHECK(asked.at[1] == doctest::Approx(-57));
+    CHECK(asked.angle == 32768);
+    for (int i = 0; i < 10 && runner.drive(walker.see(tick), pad); i++) tick++;
+    CHECK(asked.cans_calls == 6);    // once each
+    CHECK(asked.place_calls == 1);
+}
+
+TEST_CASE("a goto can press a button again and again on its way: the boost") {
+    const route::Route file = route::parse_route("goto 0 2000 20 tap b 90\nend\n");
+    REQUIRE(file.error.empty());
+    REQUIRE(file.steps.size() == 2);
+    Log log;
+    route::Runner runner(file.steps, Log::add, &log);
+    Walker walker;
+    route::Pad pad;
+    int presses = 0, held = 0;
+    bool down = false;
+    for (uint32_t tick = 0; tick < 360 && runner.drive(walker.see(tick), pad); tick++) {
+        const bool now = pad.analog[1] == 255;
+        if (now && !down) presses++;
+        held += now;
+        down = now;
+        CHECK(pad.ly > 0);           // and goes on skating
+        walker.step(pad);
+    }
+    CHECK(presses == 4);             // ticks 0, 90, 180, 270
+    CHECK(held == 4 * static_cast<int>(route::PRESS_TICKS));
+}
+
+TEST_CASE("the new steps refuse what makes no sense") {
+    for (const char * bad : {"cans", "cans -1", "place 1 2", "place 1 2 3", "goto 0 10 5 tap", "goto 0 10 5 tap b",
+                             "goto 0 10 5 tap b 0", "goto 0 10 5 tap nothing 60"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(route::parse_route(std::string(bad) + "\n").error.empty());
+    }
+}

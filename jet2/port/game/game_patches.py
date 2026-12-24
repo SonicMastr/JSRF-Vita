@@ -16,6 +16,12 @@ GAMMA_RAMP = ('\t\tg_graphicsCOMChild->setGammaRampChannel(GSF(G_CONTRAST_R), GS
               '\t\tg_graphicsCOMChild->commitGammaRamp();\n')
 
 GAME_EDITS = [
+    # The title's menu had a line of Jet2's in its bottom left corner, "Y  Settings", which the disc's has not. The
+    # button still opens the settings; DrawMenuScreen draws them while they are open.
+    ('JSRF/Menu/CTitleScreen.cpp',
+     '\tPauseSettingsOverlay();   // the hint, while the settings are closed\n', '', 1,
+     "no hint of the settings' button on the title"),
+
     # CActMan::IdleSub waits for the next blank with `while (getVblankCount() == this->m_dwFrameCount_MAYBE) {}`. The
     # getter is in another unit: once ThinLTO inlines it, the count is loaded once, C++ lets the empty loop be assumed
     # to end, and the wait is gone (build/check_waits.py finds such waits). The volatile load keeps every turn reading
@@ -35,6 +41,22 @@ GAME_EDITS = [
      'void CMGameGL::GetTransposedCurrentMatrix(float * out) {\n'
      '\tjet2_transposed_copy(out, *this->m_lplpMMatrixCurrentMatrix);\n}', 1,
      'the transposed copy as one NEON routine'),
+
+    # The boost's ripple is a quad whose texture coordinates move. Its list entry was freed and made again in every frame:
+    # two buffers let go and two made, which the device thread has to have played everything for. The buffer's layout is
+    # the mesh's, so making an entry copies these same bytes.
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tthis->quadList->FreeEntry(this->quadEntry);\n\t\t\tif (this->boostAlpha > 0x3C) {\n',
+     '\t\t\tif (this->boostAlpha > 0x3C) {\n', 1, "the boost's quad keeps its buffers"),
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tthis->quadEntry = this->quadList->MakeEntryFromMesh(0x202, &this->quadMesh, 0);\n',
+     '\t\t\t{   // [jet2/port/game] the new vertices into the same buffer\n'
+     '\t\t\t\tBYTE * quadData = NULL;\n'
+     '\t\t\t\tif (this->quadEntry != NULL && this->quadList->LockVertices(this->quadEntry, &quadData, NULL, NULL) >= 0) {\n'
+     '\t\t\t\t\tmemcpy(quadData, g_boostQuadVertices, sizeof(BoostQuadVertex) * 4);\n'
+     '\t\t\t\t\tthis->quadList->UnlockVertices(this->quadEntry);\n'
+     '\t\t\t\t}\n'
+     '\t\t\t}\n', 1, 'and is written in place'),
 
     # Six comparisons a point, each a VCMPE and a VMRS, which waits for the whole VFP pipeline on the Cortex-A9.
     ('JSRF/Stage/CSysColiManager.cpp',

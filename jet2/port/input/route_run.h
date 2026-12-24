@@ -22,11 +22,19 @@ struct Observation {
     bool has_kept_yaw = false;       // the camera holds an older yaw for the stick: let go to end it
 };
 
+// What a route asks of the game beside the pad. Each is false while the game has no player for it: the step asks again
+// at the next tick.
+struct Requests {
+    bool (*cans)(void * context, int count) = nullptr;
+    bool (*place)(void * context, const float * at, int angle) = nullptr;   // at: x, y, z
+    void * context = nullptr;
+};
+
 class Runner {
 public:
     using Log = void (*)(void * context, const char * line);
 
-    Runner(std::vector<Step> steps, Log log, void * context);
+    Runner(std::vector<Step> steps, Log log, void * context, Requests requests = {});
 
     // The pad of this tick, written over `pad`; false (and `pad` left alone) once the route is over: at its end, or
     // when a step gave up.
@@ -43,6 +51,7 @@ private:
     std::vector<Step> steps_;
     Log log_;
     void * context_;
+    Requests requests_;
     size_t at_ = 0;
     bool begun_ = false;
     bool over_ = false;

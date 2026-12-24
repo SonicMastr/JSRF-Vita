@@ -15,13 +15,19 @@ MESH_LISTS = 'Jet2Decomp/src/MUSASHI/MeshLists.cpp'
 DEVICE = 'host/device.cpp'
 
 # host/device.cpp: the shaders it writes itself (not from shaders.cpp) and compiles at run time, by the function that
-# holds the literal. The HDR ones are left out (HDR is off on the Vita).
+# holds the literal. The HDR ones are left out (HDR is off on the Vita), and so is HostShrinkScene's pixel shader, whose
+# place the port's own takes (PORT_SHADERS).
 HOST_SHADERS = (
     ('shrink_vertex', 'extern "C" void HostShrinkScene', 'vertex'),
-    ('shrink_pixel', 'extern "C" void HostShrinkScene', 'pixel'),
     ('drawover_vertex', 'static void DrawOver(', 'vertex'),
     ('scaledcopy_pixel', 'static void ScaledCopy(', 'pixel'),
 )
+
+# The port's own shaders that its edits give the host: (name, file of this repository, variable).
+PORT_SHADERS = (
+    ('shrinkblur_pixel', 'jet2/port/device/shrink_shader.h', 'kShrinkBlurPixel'),
+)
+REPOSITORY = Path(__file__).resolve().parents[2]
 
 VERTEX_FLOATS = 0x12     # the shadow volume's declaration format (MeshLists.cpp)
 PIXEL_TAG = [0x50, 0x53, 0x42, 0x30]     # 'PSB0', then a D3DPIXELSHADERDEF of 60 words
@@ -200,6 +206,13 @@ class Game:
 
 
 def host_shaders(jet2):
-    """(name, HLSL) of the host's own shaders."""
+    """(name, HLSL) of the host's own shaders and of the port's that take the place of some."""
     source = (Path(jet2) / DEVICE).read_text(encoding='utf-8')
-    return [(name, string_literal_after(source, anchor, variable)) for name, anchor, variable in HOST_SHADERS]
+    return ([(name, string_literal_after(source, anchor, variable)) for name, anchor, variable in HOST_SHADERS] +
+            port_shaders())
+
+
+def port_shaders():
+    """(name, HLSL) of the port's own shaders."""
+    return [(name, string_literal_after((REPOSITORY / file).read_text(encoding='utf-8'), 'namespace jet2', variable))
+            for name, file, variable in PORT_SHADERS]

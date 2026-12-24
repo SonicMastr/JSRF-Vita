@@ -6,6 +6,10 @@
 // (SDL_gamepad_db.h), the sticks and triggers on the curve of SDL's Vita driver (SDL_sysjoystick.c, SDL 3.4.16, zlib
 // licence).
 //
+// L and R differ from SDL's mapping on purpose. SDL has them as the bumpers, which Jet2 reads as the Xbox pad's White
+// and Black: its free camera and its hidden HUD, which the game itself has not. The Xbox pad's triggers, which the game
+// plays with, were out of reach. Here L and R are those triggers, and no button is White or Black.
+//
 // The SDK's Input/Output Devices guide, "Controller": a Peek neither blocks nor consumes samples (a Read does both);
 // port 0 is the Vita's pad, and on PlayStation TV controller 1 with the remote; the "2" functions report L and R as L1
 // and R1, as SDL read them.
@@ -52,15 +56,16 @@ inline pads::State state(const Sample & sample) {
     // SCE_CTRL_ values (psp2common/ctrl.h); read() asserts them
     static const struct { uint32_t bit; int button; } map[] = {
         { 0x4000, pads::A }, { 0x2000, pads::B }, { 0x8000, pads::X }, { 0x1000, pads::Y },
-        { 0x0400, pads::LB }, { 0x0800, pads::RB }, { 0x0001, pads::BACK }, { 0x0008, pads::START },
+        { 0x0001, pads::BACK }, { 0x0008, pads::START },
         { 0x0002, pads::L3 }, { 0x0004, pads::R3 }, { 0x0010, pads::UP }, { 0x0040, pads::DOWN },
         { 0x0080, pads::LEFT }, { 0x0020, pads::RIGHT } };
     pads::State p = {};
     p.connected = true;
     for (const auto & m : map)
         if (sample.buttons & m.bit) p.buttons |= 1 << m.button;
-    p.lt = trigger(sample.lt);
-    p.rt = trigger(sample.rt);
+    // L and R are buttons, so pulled all the way or not at all; L2 and R2 are a wireless controller's (PlayStation TV)
+    p.lt = sample.buttons & 0x0400 ? 255 : trigger(sample.lt);   // SCE_CTRL_L1
+    p.rt = sample.buttons & 0x0800 ? 255 : trigger(sample.rt);   // SCE_CTRL_R1
     if (p.lt > 85) p.buttons |= 1 << pads::LT;   // (down past a third, as pads.cpp)
     if (p.rt > 85) p.buttons |= 1 << pads::RT;
     p.lx = (short)axis(sample.lx);

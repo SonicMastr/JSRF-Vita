@@ -76,12 +76,13 @@ TEXTURES = [
           '\tconst uint64_t jet2_began = jet2::gxm::create_clock_us();   // [jet2/port/gxm] the creation log\n',
           'the unswizzle and convert are timed'),
     after('textures.cpp', 'std::vector<std::vector<uint8_t>> storage;\n',
-          '\tstd::vector<std::unique_ptr<uint32_t[]>> converted;   // [jet2/port/gxm] levels converted in one pass\n',
+          '\tstd::vector<jet2::device::UnsetPixels> converted;   // [jet2/port/gxm] levels converted in one pass\n',
           'the levels converted by our routine, kept until the texture is made'),
     ('textures.cpp', '\t\t\t} else {\n\t\t\t\tstd::vector<uint8_t> linear;\n',
      '\t\t\t} else if (!info.linear && depth == 1 && jet2gxm::xbox_swizzled_convertible(info.format, width, height)) {\n'
      '\t\t\t\t// [jet2/port/gxm] one pass, the same pixels, into memory that is not zeroed first: each is written\n'
-     '\t\t\t\tconverted.emplace_back(new uint32_t[(size_t)width * height]);\n'
+     '\t\t\t\tconverted.push_back(jet2::device::unset_pixels((size_t)width * height));\n'
+     '\t\t\t\tif (!converted.back()) return false;\n'
      '\t\t\t\tjet2gxm::convert_xbox_swizzled(info.format, source, width, height, converted.back().get());\n'
      '\t\t\t\tsub.data = converted.back().get();\n'
      '\t\t\t\tsub.rowPitch = width * 4;\n'
@@ -188,6 +189,26 @@ GEOMETRY = [
           '\tjet2::device::written((uintptr_t)memory);\n', 'memory that may be given out again'),
     before('device.cpp', '*data = (BYTE *)buffer->Data + offset;', 'jet2::device::written(buffer->Data);\n\t',
            'the game is about to write the vertex buffer'),
+]
+
+FETCH_LOOPS = 8   # of FetchAttribute, one for each format
+
+FETCH = [
+    # The vertices and indices of a draw are written whole after each resize (FetchAttribute gives every element of its
+    # four floats a value, and Expand every index), and read in step with their source, which is seldom in a cache.
+    ('device.cpp', 'static std::vector<float> s_fetched;', 'static jet2::device::UnsetVector<float> s_fetched;', 1,
+     'the vertices of a draw are not zeroed before they are written'),
+    ('device.cpp', 'static std::vector<uint32_t> s_expanded;', 'static jet2::device::UnsetVector<uint32_t> s_expanded;',
+     1, 'nor its indices'),
+    ('device.cpp', 'static gpu::Topology Expand(DWORD type, UINT count, std::vector<uint32_t> & out, F index) {',
+     'static gpu::Topology Expand(DWORD type, UINT count, jet2::device::UnsetVector<uint32_t> & out, F index) {', 1,
+     'as s_expanded'),
+    after('device.cpp', 'static void FetchAttribute(const BYTE * source, UINT sourceStride, BYTE type, float * out, '
+          'UINT stride, UINT count) {\n', '\tconst UINT ahead = jet2::device::vertex_prefetch(sourceStride);\n',
+          'how far ahead each vertex is asked for'),
+    ('device.cpp', 'i++, source += sourceStride, out += stride)',
+     'i++, source += sourceStride, out += stride, __builtin_prefetch(source + ahead))', FETCH_LOOPS,
+     'every loop of FetchAttribute that reads the vertices asks for them ahead'),
 ]
 
 COUNTERS = [
@@ -509,6 +530,43 @@ TARGET_MAPS = [
      'nor in the map of the scene\'s targets'),
 ]
 
+# The boost at full frame rate (HostShrinkScene): the small picture its ripple reads in the next frame. Jet2 draws it in
+# the middle of the frame, which ends the picture's GPU scene and starts another that loads its colour and depth again,
+# and blurs it in the ripple, with seventeen reads for each pixel of the screen. Here it is drawn after the game's last
+# draw, blurred already (shrink_shader.h), and the ripple reads it once.
+SHRINK_SHADER = (Path(__file__).resolve().parent / 'shrink_shader.h').as_posix()
+BOOST = [
+    after('device.cpp', '\tbool wide = false;\n',
+          '\tbool jet2_blurred = false;                 // [jet2/port] made by jet2_shrink_now, with its blur\n',
+          'the ripple does not blur it again'),
+    before('device.cpp', 'static void ForgetTargets(size_t data) {\n',
+           f'#include "{SHRINK_SHADER}"   // jet2/port/device\n'
+           '// [jet2/port] The shrink HostShrinkScene asked for in this frame, drawn at its end (Present). A later one of the\n'
+           '// same frame takes its place, as it would overwrite the picture.\n'
+           'static struct { Target * from, * to; } jet2_shrink;\n'
+           'static void jet2_shrink_now();\n\n', 'what is asked for'),
+    after('device.cpp', '\t\tTarget * t = it->second;\n\t\tShownForget(t);\n',
+          '\t\tif (jet2_shrink.from == t || jet2_shrink.to == t) jet2_shrink = {};   // [jet2/port]\n',
+          'a target let go before the frame\'s end'),
+    after('device.cpp', '\tif (!src || !dst || src == dst) return;\n',
+          '\tjet2_shrink = { src, dst };   // [jet2/port] drawn at the frame\'s end\n'
+          '\tdst->jet2_blurred = true;\n'
+          '}\n\n'
+          'static void jet2_shrink_now() {\n'
+          '\tTarget * src = jet2_shrink.from, * dst = jet2_shrink.to;\n'
+          '\tif (!src) return;\n'
+          '\tjet2_shrink = {};\n', 'the rest is the drawing'),
+    ('device.cpp', '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, pixel, 0);\n\t}\n\tif (!vs || !ps) return;\n'
+     '\t// the smaller picture\'s pixel,',
+     '\t\t(void)pixel;   // [jet2/port] the shrink alone: the port\'s blurs too\n'
+     '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kShrinkBlurPixel, 0);\n\t}\n'
+     '\tif (!vs || !ps) return;\n\t// the smaller picture\'s pixel,', 1, 'the shader that blurs'),
+    ('device.cpp', 'if (info.width * 2 <= s_guestWidth) {', 'if (info.width * 2 <= s_guestWidth && !target->jet2_blurred) {',
+     1, 'no second blur'),
+    after('device.cpp', '\tNextScene();\n\tTarget * back = BackTarget();\n',
+          '\tjet2_shrink_now();   // [jet2/port]\n', 'the frame\'s last draw is made'),
+]
+
 # Prepare makes again only the parts of a draw whose state changed (prepare_parts.h holds the parts, the state
 # words each reads and the rule). The record of the draws (DrawPlaced's static one) and the two constant buffers
 # keep what a part not made again made before.
@@ -733,8 +791,8 @@ PARTS = [
 # They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
 AFTER_GXM += PARTS
 
-HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW +
-              PACING + AFTER_GXM)
+HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
+              ADDRESS_CHECK + PER_DRAW + PACING + AFTER_GXM)
 
 
 def host_edits():

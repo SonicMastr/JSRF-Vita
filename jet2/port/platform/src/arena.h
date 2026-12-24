@@ -8,6 +8,9 @@
 namespace jet2 {
 
 void* arena_alloc(size_t bytes);  // zeroed, 16-byte aligned; nullptr when out of memory
+// The same block as it is, for data that is written whole at once: zeroing a large block takes half as long as copying
+// into it.
+void* arena_alloc_unset(size_t bytes);
 void arena_free(void* block);
 bool arena_owns(const void* address);
 // The heap handle HostLowHeapAlloc gives (HeapFree takes it back).

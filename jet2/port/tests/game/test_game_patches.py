@@ -193,5 +193,17 @@ class LateTicks(unittest.TestCase):
                       function_text(text, 'void CActMan::SetDrawMode(eDRAWMODE Mode)'))
 
 
+@unittest.skipUnless((JET2 / 'src' / 'JSRF').is_dir(), 'no Jet2 clone')
+class BoostQuad(unittest.TestCase):
+    def test_a_frame_of_a_boost_writes_its_quad_and_makes_no_buffer(self):
+        text = shadow_text('JSRF/Event/PlayerCameraModes.cpp')
+        # made with the camera, let go with it, and written in between
+        self.assertEqual(text.count('this->quadList->MakeEntryFromMesh(0x202, &this->quadMesh, 0);'), 1)
+        self.assertEqual(text.count('this->quadList->FreeEntry(this->quadEntry);'), 1)
+        lock = text.index('this->quadList->LockVertices(this->quadEntry, &quadData, NULL, NULL)')
+        self.assertLess(text.index('g_boostQuadVertices[3].v0 = 1.0f - this->boostFade;'), lock)
+        self.assertLess(lock, text.index('this->quadList->DrawBufferEntry(this->quadEntry);'))
+
+
 if __name__ == '__main__':
     unittest.main()

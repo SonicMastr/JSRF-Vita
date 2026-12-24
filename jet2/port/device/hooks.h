@@ -38,6 +38,7 @@
 #include "target_map.h"
 #include "temporary_rows.h"
 #include "tracker.h"
+#include "unset_memory.h"
 
 // For the game's sources, which know nothing of the rest.
 extern "C" void jet2_memory_written(const void * memory);

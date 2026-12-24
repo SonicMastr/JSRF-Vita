@@ -90,8 +90,10 @@ This writes `C:\jsrf-bank\bank.jet2gxm`. A shader the bank lacks is listed on th
 
 ## Prepare the game files
 
-Turn your own copy of the game into the files the port reads with PrepareGame:
-[tools/prepare_game/README.md](tools/prepare_game/README.md).
+On Windows, double-click `tools\prepare_game\PrepareGame.cmd`. Choose your own disc image or its extracted folder, then
+your Vita's memory card (or any folder), and press Copy files. The program checks that it is the right game, copies what
+the port reads and reads every file back. [tools/prepare_game/README.md](tools/prepare_game/README.md) has the details and
+the command line.
 
 ## Install and run
 
@@ -109,6 +111,19 @@ are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/REA
 On a development kit, run `eboot.bin`.
 
 Saves go to `ux0:data/jsrf/save` and the log to `ux0:data/jsrf/jet2.log`.
+
+## Controls
+
+The Vita's buttons are the buttons of the Xbox controller the game was made for:
+
+| Vita | Xbox |
+|---|---|
+| Cross, Circle, Square, Triangle | A, B, X, Y |
+| L, R | left trigger, right trigger |
+| Start, Select | Start, Back |
+| Directional buttons, left stick, right stick | the same |
+
+The Xbox controller's White and Black buttons are not on the Vita.
 
 ## Checks
 

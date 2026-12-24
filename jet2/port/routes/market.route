@@ -1,0 +1,26 @@
+# Dogenzaka Hill, chapter 1: a boost on the open street, then the market's long street through its crowd (the mission's
+# pedestrian lists have some 350 people between z 400 and z -730 at x about 770), once skating and once boosting.
+# Run with --env JSRF_START=1,10,<character> and --env JET2_ROUTE=<this file> (grammar: jet2/port/input/route_file.h).
+playing limit 12000
+pause 120
+cans 99
+
+# Skating through the crowd.
+place 769 -57 520 32768
+pause 60
+goto 755 100 40 limit 900
+goto 758 -89 40 limit 900
+goto 790 -420 40 limit 900
+goto 798 -700 40 limit 900
+pause 60
+
+# The same way, boosting.
+cans 99
+place 769 -57 520 32768
+pause 60
+goto 755 100 40 tap b 60 limit 900
+goto 758 -89 40 tap b 60 limit 900
+goto 790 -420 40 tap b 60 limit 900
+goto 798 -700 40 tap b 60 limit 900
+pause 120
+end

@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <utility>
 
+#include <jet2_platform.h>
+
 #include "gpu_gxm.h"
 #include "host.h"
 
@@ -46,6 +48,8 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
     const char* reference = std::getenv("JET2_REFERENCE_BANK");
     if (reference) options.reference_bank_path = reference;
     options.log = jet2::gxm::log_line;
+    options.staging_alloc = jet2::alloc_unset;
+    options.staging_free = jet2::free_unset;
     return jet2::gxm::make_gxm_device(std::move(platform), options, width, height).release();
 }
 

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "prefetch.h"
+
 #if defined(__ARM_NEON) || defined(JET2GXM_NEON_SHIM)
 #define JET2GXM_KERNELS neon
 #else
@@ -50,7 +52,7 @@ void swizzle_texels(const uint8_t* src, uint32_t pitch, uint32_t width, uint32_t
 }
 
 // DXT3 and DXT5 decode their colour half with four colours whatever the endpoints' order. The SGX picks the
-// three-colour palette when c0 <= c1 (our M16-D8 device finding, libs/rhi/src/gxm/m17/texture_layout.cpp), so swap the
+// three-colour palette when c0 <= c1 (our M16-D8 device finding), so swap the
 // endpoints and flip selector bit zero (0<->1, 2<->3). Equal endpoints make every colour the same: selector zero.
 // The two words of the half: the endpoints (c0 below c1's 16 bits), then the 16 two-bit selectors.
 inline void four_colour_block(const uint8_t* src, uint8_t* dst) {
@@ -103,6 +105,8 @@ void copy_blocks(const LevelPlan& level, uint32_t first_x, uint32_t first_y, uin
             uint32_t column = first_column;
             for (uint32_t x = 0; x < count_x; x += 2, column = next_in(next_in(column, mask.x), mask.x)) {
                 uint8_t* square = dst + size_t(row | column) * size;
+                prefetch_ahead(upper);
+                prefetch_ahead(lower);
                 Block::copy(upper, square);
                 Block::copy(lower, square + size);
                 Block::copy(upper + size, square + size * 2);
@@ -116,8 +120,10 @@ void copy_blocks(const LevelPlan& level, uint32_t first_x, uint32_t first_y, uin
     for (uint32_t y = 0; y < count_y; ++y, row = next_in(row, mask.y)) {
         const uint8_t* from = src + size_t(y) * pitch;
         uint32_t column = first_column;
-        for (uint32_t x = 0; x < count_x; ++x, column = next_in(column, mask.x), from += size)
+        for (uint32_t x = 0; x < count_x; ++x, column = next_in(column, mask.x), from += size) {
+            prefetch_ahead(from);
             Block::copy(from, dst + size_t(row | column) * size);
+        }
     }
 }
 

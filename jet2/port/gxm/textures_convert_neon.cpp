@@ -1,5 +1,6 @@
 // The NEON kernels of textures_convert.h, for the Cortex-A9. textures_convert_neon.cpp is built only for ARM with NEON
 // (and, on the PC, against tests/mem/neon_shim).
+#include "prefetch.h"
 #include "textures_convert.h"
 
 #if defined(__ARM_NEON) || defined(JET2GXM_NEON_SHIM)
@@ -27,6 +28,7 @@ void swizzle_bgra8_tiles(const uint8_t* src, uint32_t pitch, uint32_t width, uin
         uint32_t column = 0;
         for (uint32_t x = 0; x < width; x += 4, column = (column - mask_x) & mask_x) {
             const uint8_t* at = line + size_t(x) * 4;
+            for (uint32_t i = 0; i < 4; ++i) prefetch_ahead(at + size_t(pitch) * i);
             const uint32x4x2_t top = vzipq_u32(load_pixels(at), load_pixels(at + pitch));
             const uint32x4x2_t bottom = vzipq_u32(load_pixels(at + size_t(pitch) * 2), load_pixels(at + size_t(pitch) * 3));
             uint8_t* tile = dst + size_t(row | column) * 64;
@@ -43,6 +45,8 @@ void halve_rows(const uint8_t* row0, const uint8_t* row1, uint32_t dst_width, ui
     // 16 bits, then round and narrow (the same (sum + 2) >> 2 as the portable loop).
     uint32_t x = 0;
     for (; x + 4 <= dst_width; x += 4) {
+        prefetch_ahead(row0 + x * 8);
+        prefetch_ahead(row1 + x * 8);
         const uint32x4x2_t a = vuzpq_u32(load_pixels(row0 + x * 8), load_pixels(row0 + x * 8 + 16));
         const uint32x4x2_t b = vuzpq_u32(load_pixels(row1 + x * 8), load_pixels(row1 + x * 8 + 16));
         const uint8x16_t even0 = vreinterpretq_u8_u32(a.val[0]), odd0 = vreinterpretq_u8_u32(a.val[1]);

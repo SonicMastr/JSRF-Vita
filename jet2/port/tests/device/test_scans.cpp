@@ -169,6 +169,24 @@ TEST_CASE("scans: a shared staging block is freed at its second release") {
     CHECK(staging.live() == 0);
 }
 
+TEST_CASE("scans: staging blocks come from the memory the device was given") {
+    static int taken, given;
+    taken = given = 0;
+    HeapStaging staging([](size_t bytes) { taken++; return std::malloc(bytes); },
+                        [](void* block) { given++; std::free(block); });
+    void* const block = staging.allocate(100);
+    REQUIRE(block != nullptr);
+    staging.share(block);
+    staging.release(block);
+    CHECK(given == 0);
+    staging.release(block);
+    CHECK(taken == 1);
+    CHECK(given == 1);
+    HeapStaging empty([](size_t) -> void* { return nullptr; }, std::free);
+    CHECK(empty.allocate(100) == nullptr);
+    CHECK(empty.live() == 0);
+}
+
 TEST_CASE("scans: the block is freed once whether the render thread or the scan thread releases it first") {
     HeapStaging staging;
     jet2::gxm::CvWakeSignal wake;
