@@ -123,6 +123,15 @@ TEST_CASE("only a picture of the scene, or a flat full-view quad of one colour, 
     CHECK_FALSE(may_stretch(false, false, false, true, false, true));
 }
 
+TEST_CASE("the boost's view of its square target is the rows the screen shows, over the whole width") {
+    CHECK(boost_view(0, 64, 512, 384, 512, 512));
+    CHECK_FALSE(boost_view(0, 0, 512, 512, 512, 512));   // the whole target
+    CHECK_FALSE(boost_view(0, 0, 256, 256, 512, 512));   // character select's second view, in a corner
+    CHECK_FALSE(boost_view(0, 64, 256, 384, 512, 512));
+    CHECK_FALSE(boost_view(128, 64, 384, 384, 512, 512));
+    CHECK_FALSE(boost_view(0, 60, 640, 360, 640, 480));  // of the back buffer: other rows
+}
+
 TEST_CASE("a draw with a vertex on the picture cannot lie off it") {
     CHECK(on_picture(-5, 3, 640));
     CHECK(on_picture(600, 700, 640));

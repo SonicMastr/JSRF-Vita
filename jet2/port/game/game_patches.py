@@ -58,6 +58,16 @@ GAME_EDITS = [
      '\t\t\t\t}\n'
      '\t\t\t}\n', 1, 'and is written in place'),
 
+    # A boost draws the scene into a square picture of 512x512, and the screen shows its rows 64 to 448 (the quad's v
+    # above, and the 640x480 picture's shape): a quarter of it was drawn for nothing. SetProjection takes the focal length
+    # from the viewport's width and the middle from its centre, so in this view everything stands where it stood, the
+    # game's own culling (g_viewVolume, from the height) leaves out what is above and below, and the GPU skips those
+    # tiles. The ripple reads beyond these rows: device/shrink_shader.h.
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tg_pMGameGLInterface->setViewport(NULL);\n',
+     '\t\t\tstatic D3DRECT shown = { 0, 64, 512, 448 };   // [jet2/port/game] the rows the screen shows\n'
+     '\t\t\tg_pMGameGLInterface->setViewport(&shown);\n', 1, "a boost's scene is drawn where it is seen"),
+
     # Six comparisons a point, each a VCMPE and a VMRS, which waits for the whole VFP pipeline on the Cortex-A9.
     ('JSRF/Stage/CSysColiManager.cpp',
      'void CSysColiManager::PointsBounds(AABB * outBounds, D3DVECTOR * points, UINT cnt) {\n'

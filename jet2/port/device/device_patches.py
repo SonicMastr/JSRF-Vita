@@ -282,8 +282,8 @@ STATE_MAY_STRETCH = (
     '\tfor (int i = 0; textured && i < 4; i++)\n'
     '\t\tif (s_textures[i] && D3D__TextureState[i][TSS_COLOROP] > 1 && s_sceneTargets.count(s_textures[i]->Data)) '
     'scene = true;\n'
-    '\tconst bool fullView = s_viewport.X == 0 && s_viewport.Y == 0 && s_viewport.Width >= target.width && '
-    's_viewport.Height >= target.height;\n'
+    '\tconst bool fullView = (s_viewport.X == 0 && s_viewport.Y == 0 && s_viewport.Width >= target.width && '
+    's_viewport.Height >= target.height) || jet2_boost_view(target.width, target.height);\n'
     '\treturn jet2::device::may_stretch(textured, scene, fullView, transformed, D3D__RenderState[RS_LIGHTING] != 0, '
     's_menu);\n'
     '}\n\n')
@@ -363,6 +363,7 @@ CULL_KEPT = (
     '\tdraw.indices = e.indexCount;\n'
     '\tfloat wide = (b.colour->wide && place != PLACE_STRETCH) ? s_wideScale : 1.0f;\n'
     '\tif (b.colour != BackTarget() && s_sceneTargets.count(s_renderTarget->Data) &&\n'
+    '\t    !jet2_boost_view(b.colour->width, b.colour->height) &&\n'
     '\t    (s_viewport.X != 0 || s_viewport.Y != 0 || s_viewport.Width < b.colour->width || s_viewport.Height < '
     'b.colour->height))\n'
     '\t\twide = 1.0f;\n'
@@ -627,7 +628,21 @@ BOOST = [
            '// [jet2/port] The shrink HostShrinkScene asked for in this frame, drawn at its end (Present). A later one of the\n'
            '// same frame takes its place, as it would overwrite the picture.\n'
            'static struct { Target * from, * to; } jet2_shrink;\n'
-           'static void jet2_shrink_now();\n\n', 'what is asked for'),
+           'static void jet2_shrink_now();\n\n'
+           '// [jet2/port] The viewport is the view of a boost\'s scene (jet2/port/device/placement.h).\n'
+           'static bool jet2_boost_view(UINT width, UINT height) {\n'
+           '\treturn jet2::device::boost_view(s_viewport.X, s_viewport.Y, s_viewport.Width, s_viewport.Height, width, '
+           'height);\n'
+           '}\n\n', 'what is asked for'),
+    # A boost's scene is drawn in the part of its target that the screen shows (game_patches.py), which counts as whole.
+    after('device.cpp', '\t// inside its corner and left a black wedge down the panel\'s left side\n'
+          '\tif (b.colour != BackTarget() && s_sceneTargets.count(s_renderTarget->Data) &&\n',
+          '\t    !jet2_boost_view(b.colour->width, b.colour->height) &&   // [jet2/port]\n', 'as wide as the screen'),
+    ('device.cpp', '\tif (!fullView) return PLACE_MIDDLE;\n',
+     '\tif (!fullView && !jet2_boost_view(target.width, target.height)) return PLACE_MIDDLE;   // [jet2/port]\n', 1,
+     'a fade in it reaches the sides'),
+    before('device.cpp', '\t// a lit mesh over the whole screen in a menu (character select\'s grey backdrop) keeps its',
+           '\tfullView = fullView || jet2_boost_view(target.width, target.height);   // [jet2/port]\n', 'and here'),
     after('device.cpp', '\t\tTarget * t = it->second;\n\t\tShownForget(t);\n',
           '\t\tif (jet2_shrink.from == t || jet2_shrink.to == t) jet2_shrink = {};   // [jet2/port]\n',
           'a target let go before the frame\'s end'),

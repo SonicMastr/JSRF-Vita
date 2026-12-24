@@ -109,6 +109,8 @@ class HostTest(unittest.TestCase):
         self.assertEqual(shrink.count('t.Sample('), 5)
         self.assertEqual(shrink.count('Cross(uv, e'), 4)
         self.assertIn(') / 28;', shrink)
+        # the rows above and below the boost's view hold no picture: they are mirrored from inside it
+        self.assertLess(shrink.index('uv.y = 0.5 + '), shrink.index('Cross(uv, e'))
 
 
 if __name__ == '__main__':
