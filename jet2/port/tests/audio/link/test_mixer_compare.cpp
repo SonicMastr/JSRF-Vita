@@ -164,9 +164,9 @@ int main(int argc, char ** argv) {
 	g_options.xboxDsp = atoi(argv[6]);
 	const std::string switches = argv[7];
 #ifdef MIXER_SWITCHES
-	const char * const names = "JET2_M33_MIX_VOICE,JET2_M33_MIX_BUS,JET2_M33_MIX_WALK";
+	const char * const names = "JET2_M33_MIX_VOICE,JET2_M33_MIX_BUS,JET2_M33_MIX_WALK,JET2_M33_MIX_DIRECT";
 	if (switches == "off")
-		for (const char * name : { "JET2_M33_MIX_VOICE", "JET2_M33_MIX_BUS", "JET2_M33_MIX_WALK" })
+		for (const char * name : { "JET2_M33_MIX_VOICE", "JET2_M33_MIX_BUS", "JET2_M33_MIX_WALK", "JET2_M33_MIX_DIRECT" })
 			setenv(name, "0", 1);
 	if (switches == "turn") setenv("JET2_AB", names, 1), setenv("JET2_AB_SECONDS", "1", 1);
 	jet2::ab::start([](const char *) {});

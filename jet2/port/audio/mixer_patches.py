@@ -28,7 +28,24 @@ def host_edits():
         (FILE, '#include "../audio/listener_marks.h"\n',
          '#include "../audio/listener_marks.h"\n'
          '#include "../audio/mixer_switches.h"\n'
-         '#include "../audio/sinc_frame.h"\n', 1, "the mixer's faster ways"),
+         '#include "../audio/sinc_frame.h"\n'
+         '#include "../audio/awake_voices.h"\n', 1, "the mixer's faster ways"),
+        # the walk over the voices that can need it
+        (FILE, '\t\tEnterCriticalSection(&s_lock);\n\t\tInterlockedDecrement(&s_waiting);\n',
+         '\t\tEnterCriticalSection(&s_lock);\n'
+         '\t\tInterlockedDecrement(&s_waiting);\n'
+         '\t\tjet2audio::VoicesChanged();   // [jet2/port/audio] the list or a buffer changes under this lock\n', 1,
+         'the mixer looks at every buffer again'),
+        (FILE, '\tfor (size_t i = 0; i < s_buffers.size(); i++) {\n\t\tBuffer * b = s_buffers[i];\n',
+         '\tstatic jet2audio::AwakeVoices<Buffer> s_awake;   // [jet2/port/audio] the buffers that can need a look\n'
+         '\tconst bool jet2_awake = jet2audio::m33::walk.on();\n'
+         '\tconst std::vector<Buffer *> * jet2_walk = jet2_awake ? &s_awake.of(s_buffers) : &s_buffers;\n'
+         '\tfor (size_t i = 0; i < jet2_walk->size(); i++) {\n'
+         '\t\tBuffer * b = (*jet2_walk)[i];\n', 1, 'the voices to look at'),
+        (FILE, '\t\t\ti = (size_t)-1;   // the list may have changed\n',
+         '\t\t\ti = (size_t)-1;   // the list may have changed\n'
+         '\t\t\tif (jet2_awake) jet2_walk = &s_awake.of(s_buffers);   // [jet2/port/audio]\n', 1,
+         'and those again after a waiter'),
         # the history with its first frames a second time behind it (source_frames.h), which both ways write
         (FILE, '\tfloat history[2][HISTORY] = {};\n',
          '\tfloat history[2][HISTORY + jet2audio::HISTORY_MIRROR] = {};\n', 1, 'room for the copy'),

@@ -11,5 +11,8 @@ namespace m33 {
 // (sinc_frame.h), and the decoded ADPCM block's bytes compared in words (voice_cache.h).
 inline jet2::ab::Switch voice("JET2_M33_MIX_VOICE");
 
+// Only the buffers that can need it are looked at for a mix block, not all the game's buffers (awake_voices.h).
+inline jet2::ab::Switch walk("JET2_M33_MIX_WALK");
+
 }  // namespace m33
 }  // namespace jet2audio
