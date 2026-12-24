@@ -1,0 +1,15 @@
+// The speed switches of the mixer's faster ways (profile/ab_switch.h), which audio/mixer_patches.py puts into Jet2's
+// host/sound.cpp and host/spatial.cpp. Every one of them may turn between any two mix blocks: both ways of each keep
+// the same state (tests/audio/link/test_mixer_compare.cpp turns them while it mixes).
+#pragma once
+#include "../profile/ab_switch.h"
+
+namespace jet2audio {
+namespace m33 {
+
+// A voice's 32 samples at once: its positions in fixed point, its source frames in runs, its kernel in vectors
+// (sinc_frame.h), and the decoded ADPCM block's bytes compared in words (voice_cache.h).
+inline jet2::ab::Switch voice("JET2_M33_MIX_VOICE");
+
+}  // namespace m33
+}  // namespace jet2audio

@@ -33,6 +33,22 @@ struct DecodedFrom {
 		if ((block + 1) * size > data_bytes) return false;
 		return memcmp(data + block * size, bytes, size) == 0;
 	}
+
+	// The same answer, comparing a word at a time in place of memcmp's call (the data need not be aligned: memcpy is
+	// a single load with -munaligned-access).
+	bool stillWords(const uint8_t * data, uint32_t data_bytes, long long block, uint32_t channels) const {
+		if (!size || size != channels * kBlockBytes || block < 0 || !data) return false;
+		if ((block + 1) * size > data_bytes) return false;
+		const uint8_t * now = data + block * size;
+		uint32_t differ = 0;
+		for (uint32_t i = 0; i < size; i += 4) {
+			uint32_t a, b;
+			memcpy(&a, now + i, sizeof a);
+			memcpy(&b, bytes + i, sizeof b);
+			differ |= a ^ b;
+		}
+		return differ == 0;
+	}
 };
 
 // 2^(register / 4096), the frames of its own a voice takes for one of the output, for the last register asked.
