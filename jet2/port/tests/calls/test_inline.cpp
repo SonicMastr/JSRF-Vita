@@ -152,6 +152,37 @@ TEST_CASE("inline: every recorded entry reaches the device layer once with its a
         HostShrinkScene(&from, &to);
         check_one_call("HostShrinkScene " + hex_text(&from) + " " + hex_text(&to));
     }
+    SUBCASE("HostBoostPicture") {
+        int bump = 0, ghost = 0, scene = 0;   // named, never read
+        const float matrix[4] = {0.8f, 0.1f, -0.2f, 0.7f};
+        HostBoostPicture(&bump, &ghost, &scene, 0.25f, 200, matrix, 0.5f, 0x010101);
+        check_one_call("HostBoostPicture " + hex_text(&bump) + " " + hex_text(&ghost) + " " + hex_text(&scene) +
+                       scalar(0x3e800000) + scalar(200) + scalar(0x3f000000) + scalar(0x010101) +
+                       bytes_text(matrix, sizeof matrix));
+    }
+}
+
+TEST_CASE("inline: the boost's question reads the game's own state arrays, and its draw takes them along") {
+    Engine engine;
+    CHECK(HostBoostCheck() == -1);   // zeroed state: no source-over blend
+    CHECK(HostBoostCheck() == -1);
+    D3D__RenderState[62] = 0x302;
+    D3D__RenderState[63] = 0x303;
+    D3D__RenderState[74] = 0x8006;
+    D3D__TextureState[0][0] = D3D__TextureState[0][1] = D3D__TextureState[0][2] = 1;
+    D3D__TextureState[1][28] = 1;
+    CHECK(HostBoostCheck() == 0x010101);
+    CHECK(fake::device_calls().empty());
+    // the refusal was said once, with the state it read
+    CHECK(engine.platform.lines() == std::vector<std::string>{
+                                        "calls: a boost keeps its two draws: blend 0x0 0x0 0x0, alpha test 0, "
+                                        "fog 0 mode 0 from 0x00000000, depth 0"});
+    CHECK(HostBoostCheck() == 0x010101);
+    int bump = 0, ghost = 0, scene = 0;
+    const float matrix[4] = {};
+    HostBoostPicture(&bump, &ghost, &scene, 0.0f, 128, matrix, 0.5f, 0x010101);
+    REQUIRE(fake::device_calls().size() == 1);
+    CHECK(fake::device_calls()[0].words[62] == 0x302);
 }
 
 TEST_CASE("inline: a state word written between two draws reaches the device layer for the second") {

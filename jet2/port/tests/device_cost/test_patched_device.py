@@ -282,6 +282,24 @@ class PatchedDevice(unittest.TestCase):
                       function(device, 'static bool Prepare('))
         self.assertLess(device.index('/shrink_shader.h"'), device.index('jet2::device::kShrinkBlurPixel'))
 
+    def test_the_boosts_picture_is_one_opaque_draw_in_place(self):
+        device = patched('device.cpp')
+        draw = function(device, 'extern "C" void HostBoostPicture(void * bump, void * ghost, void * scene, float fade, '
+                                'DWORD alpha, const float * matrix, float depth, DWORD address) {')
+        self.assertEqual(draw.count('g_gpu->Submit(d);'), 1)
+        self.assertNotIn('NextScene', draw)
+        for part in ('kBoostPictureVertex', 'kBoostPicturePixel', 'boost_constants(', 'CurrentTargets()',
+                     'RS_ZBIAS', 'FixedState(', 'd.state.blendEnable = 0;',
+                     'd.state.cull = gpu::CULL_NONE;', 's_scaleScene = true;'):
+            self.assertIn(part, draw)
+        # the depth is the second quad's: the blend is gone, but the state's depth test and write stay
+        self.assertLess(draw.index('FixedState('), draw.index('d.state.blendEnable = 0;'))
+        # the bump map is read with the first quad's address modes, and no state of the game's is written
+        self.assertIn('d.samplers[0].address[i] =', draw)
+        self.assertNotIn('D3D__TextureState', draw)
+        self.assertLess(device.index('/boost_shader.h"'), device.index('kBoostPictureVertex'))
+        self.assertLess(device.index('/boost_picture.h"'), device.index('boost_constants('))
+
     def test_a_setting_of_the_pause_screen_waits_for_the_device_thread_first(self):
         # g_options is what the device thread draws with, and it may still be playing the frame before (spec M30-D21)
         window = patched('window.cpp')

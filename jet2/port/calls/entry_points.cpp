@@ -5,10 +5,12 @@
 // `return jet2dev_...;` in a void function makes the call and returns.
 #include "entry_points.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include <vector>
 
+#include "../device/boost_picture.h"
 #include "buffers.h"
 #include "device_layer.h"
 #include "dynamic_draws.h"
@@ -143,6 +145,21 @@ void draw_dynamic_indexed(uint32_t type, uint32_t count, const void* indices, vo
     count_copied_draw(uint64_t(count) * sizeof(uint16_t) + vertex_bytes);
 }
 
+// Said once: the boost keeps its two draws, and the state words that asked for them (boost_picture.h).
+__attribute__((noinline)) void say_two_draws() {
+    static bool said;
+    if (said) return;
+    said = true;
+    const uint32_t* rs = D3D__RenderState;
+    char line[192];
+    snprintf(line, sizeof line,
+             "calls: a boost keeps its two draws: blend 0x%x 0x%x 0x%x, alpha test %u, fog %u mode %u from 0x%08x, "
+             "depth %u",
+             unsigned(rs[62]), unsigned(rs[63]), unsigned(rs[74]), unsigned(rs[60]), unsigned(rs[82]),
+             unsigned(rs[83]), unsigned(rs[84]), unsigned(rs[124]));
+    log_line(line);
+}
+
 }  // namespace
 
 extern "C" {
@@ -217,6 +234,26 @@ void HostEndScene(void) {
 void HostShrinkScene(void* from, void* to) {
     if (on_game_thread("HostShrinkScene") && recorded(ShrinkScene{{}, from, to})) return;
     jet2dev_HostShrinkScene(from, to);
+}
+
+// The boost (game_patches.py): whether one draw makes the picture of the game's two, asked where the first is due.
+// It reads the game's own state arrays, on the game thread, and is no record.
+int HostBoostCheck(void) {
+    const int address = jet2::device::boost_bump_address(D3D__RenderState, D3D__TextureState);
+    if (address < 0) say_two_draws();
+    return address;
+}
+
+// The one draw, asked where the second quad is due: it draws with the state of that draw.
+void HostBoostPicture(void* bump, void* ghost, void* scene, float fade, uint32_t alpha, const float* matrix,
+                      float depth, uint32_t address) {
+    if (!on_game_thread("HostBoostPicture"))
+        return jet2dev_HostBoostPicture(bump, ghost, scene, fade, alpha, matrix, depth, address);
+    sync_point();
+    const BoostPicture record{{}, bump, ghost, scene, fade, alpha, depth, address,
+                              {matrix[0], matrix[1], matrix[2], matrix[3]}};
+    if (recorded(record)) return;
+    jet2dev_HostBoostPicture(bump, ghost, scene, fade, alpha, matrix, depth, address);
 }
 
 // ---- immediate vertices --------------------------------------------------------------------------------------------

@@ -535,12 +535,79 @@ TARGET_MAPS = [
 # and blurs it in the ripple, with seventeen reads for each pixel of the screen. Here it is drawn after the game's last
 # draw, blurred already (shrink_shader.h), and the ripple reads it once.
 SHRINK_SHADER = (Path(__file__).resolve().parent / 'shrink_shader.h').as_posix()
+# The boost's two screen-wide quads in one opaque draw (boost_picture.h): the game asks for it in place of the two
+# (game_patches.py), and the device thread draws it where the second was due, with that draw's state.
+BOOST_SHADER = (Path(__file__).resolve().parent / 'boost_shader.h').as_posix()
+BOOST_PICTURE = (Path(__file__).resolve().parent / 'boost_picture.h').as_posix()
+BOOST_DRAW = (
+    '// [jet2/port] The boost\'s ripple and the scene\'s picture blended over it, in one opaque draw (boost_picture.h). The\n'
+    '// game asked with the second quad\'s state set, but for the bump map\'s address modes, which are the first\'s\n'
+    '// (`address`). The state\'s depth test and write stay.\n'
+    'extern "C" void HostBoostPicture(void * bump, void * ghost, void * scene, float fade, DWORD alpha, const float * matrix, '
+    'float depth, DWORD address) {\n'
+    '\tif (!s_device || !bump || !ghost || !scene) return;\n'
+    '\tXPixelContainer * smallTexture = (XPixelContainer *)ghost, * pictureTexture = (XPixelContainer *)scene;\n'
+    '\tTarget * small = ColourTarget(smallTexture), * picture = ColourTarget(pictureTexture);\n'
+    '\tHostTexture map;\n'
+    '\tif (!HostGetTexture((XPixelContainer *)bump, map)) return;\n'
+    '\tstatic gpu::Shader * vs, * ps;\n'
+    '\tif (!vs) {\n'
+    '\t\tvs = g_gpu->CreateShader(gpu::STAGE_VERTEX, jet2::device::kBoostPictureVertex, 0);\n'
+    '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kBoostPicturePixel, 0);\n'
+    '\t}\n'
+    '\tif (!vs || !ps) return;\n'
+    '\tBound b = CurrentTargets();\n'
+    '\tstatic jet2::device::BoostConstants k;\n'
+    '\tk = jet2::device::boost_constants(fade, alpha, matrix, depth, (int32_t)D3D__RenderState[RS_ZBIAS],\n'
+    '\t                                  b.colour->hostWidth, b.colour->hostHeight, small->width, small->height,\n'
+    '\t                                  picture->width, picture->height);\n'
+    '\tk.vertex.bump[0] *= map.scaleU, k.vertex.bump[2] *= map.scaleU;\n'
+    '\tk.vertex.bump[1] *= map.scaleV, k.vertex.bump[3] *= map.scaleV;\n'
+    '\tgpu::Draw d;\n'
+    '\tmemset(&d, 0, sizeof d);\n'
+    '\tFixedState(b.depth != nullptr, false, d);\n'
+    '\td.state.blendEnable = 0;\n'
+    '\td.state.cull = gpu::CULL_NONE;\n'
+    '\td.state.wireframe = 0;\n'
+    '\td.state.topology = gpu::TOPOLOGY_TRIANGLES;\n'
+    '\td.colour = b.colour->texture;\n'
+    '\td.depth = b.depth;\n'
+    '\td.textures[0] = map.texture;\n'
+    '\td.textures[1] = small->texture;\n'
+    '\td.textures[2] = picture->texture;\n'
+    '\td.samplers[0] = SamplerOf(0, false, map.hd);\n'
+    '\tfor (int i = 0; i < 3; i++) {   // stage 0\'s address modes when the first quad was due, as SamplerOf\'s\n'
+    '\t\tDWORD mode = address >> (8 * i) & 0xFF;\n'
+    '\t\td.samplers[0].address[i] = mode == 2 ? gpu::ADDRESS_MIRROR : mode == 3 || mode == 5 ? gpu::ADDRESS_CLAMP\n'
+    '\t\t                           : mode == 4 ? gpu::ADDRESS_BORDER : gpu::ADDRESS_WRAP;\n'
+    '\t}\n'
+    '\td.samplers[1] = SamplerOf(1, s_sceneTargets.count(smallTexture->Data) != 0, false);\n'
+    '\td.samplers[2] = SamplerOf(0, s_sceneTargets.count(pictureTexture->Data) != 0, false);\n'
+    '\td.viewport[2] = (float)b.colour->hostWidth;\n'
+    '\td.viewport[3] = (float)b.colour->hostHeight;\n'
+    '\td.scissor = { 0, 0, (LONG)b.colour->hostWidth, (LONG)b.colour->hostHeight };   // the game asks in the whole view\n'
+    '\td.vertexShader = vs;\n'
+    '\td.pixelShader = ps;\n'
+    '\td.vertexConstants = &k.vertex;\n'
+    '\td.vertexConstantBytes = sizeof k.vertex;\n'
+    '\td.pixelConstants = &k.pixel;\n'
+    '\td.pixelConstantBytes = sizeof k.pixel;\n'
+    '\tstatic const uint32_t indices[3] = { 0, 1, 2 };\n'
+    '\td.indices = indices;\n'
+    '\td.indexCount = 3;\n'
+    '\tif (!s_scaleScene && !s_menu && d.depth && d.colour == BackTarget()->texture) s_scaleScene = true;\n'
+    '\tg_gpu->Submit(d);\n'
+    '}\n\n')
 BOOST = [
+    before('device.cpp', '// Draws a draw at its place: from geometry kept on the GPU', BOOST_DRAW,
+           'the two quads of the boost are one draw'),
     after('device.cpp', '\tbool wide = false;\n',
           '\tbool jet2_blurred = false;                 // [jet2/port] made by jet2_shrink_now, with its blur\n',
           'the ripple does not blur it again'),
     before('device.cpp', 'static void ForgetTargets(size_t data) {\n',
            f'#include "{SHRINK_SHADER}"   // jet2/port/device\n'
+           f'#include "{BOOST_SHADER}"\n'
+           f'#include "{BOOST_PICTURE}"\n'
            '// [jet2/port] The shrink HostShrinkScene asked for in this frame, drawn at its end (Present). A later one of the\n'
            '// same frame takes its place, as it would overwrite the picture.\n'
            'static struct { Target * from, * to; } jet2_shrink;\n'

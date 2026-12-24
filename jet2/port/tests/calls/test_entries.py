@@ -51,7 +51,7 @@ def symbols_of(obj):
 class Table(unittest.TestCase):
     def test_every_symbol_of_the_survey_is_there_once(self):
         symbols = [symbol for symbol, _, _, _ in entries.ENTRIES]
-        self.assertEqual(len(symbols), 139)
+        self.assertEqual(len(symbols), 140)
         self.assertEqual([s for s, n in collections.Counter(symbols).items() if n > 1], [])
 
     def test_every_entry_has_a_known_kind_and_a_reason(self):
@@ -62,7 +62,7 @@ class Table(unittest.TestCase):
 
     def test_counts_by_kind(self):
         counts = collections.Counter(kind for _, _, kind, _ in entries.ENTRIES)
-        self.assertEqual(dict(counts), {'direct': 75, 'recorded': 22, 'game': 1, 'split': 7, 'waiting': 24,
+        self.assertEqual(dict(counts), {'direct': 75, 'recorded': 23, 'game': 1, 'split': 7, 'waiting': 24,
                                         'waiting_cxx': 4, 'not_an_entry': 6})
 
     def test_a_c_entry_is_named_by_its_symbol_and_a_cxx_one_by_its_source_name(self):
@@ -79,6 +79,7 @@ class Table(unittest.TestCase):
         for symbol, kind in (('D3DDevice_DrawVertices', 'recorded'), ('HostEndScene', 'recorded'),
                              ('D3DDevice_GetTransform', 'game'), ('D3DDevice_Swap', 'split'),
                              ('HostSkipDraw', 'split'), ('HostShrinkScene', 'recorded'),
+                             ('HostBoostPicture', 'recorded'),
                              ('XGSetSurfaceHeader', 'waiting'),
                              ('_Z18HostHdrPeakChangedv', 'waiting_cxx'), ('D3DDevice_SetPixelShader', 'direct'),
                              ('D3DDevice_SetRenderState_Simple', 'direct'), ('g_burstRequested', 'not_an_entry')):
@@ -129,7 +130,7 @@ class Generated(unittest.TestCase):
 
     def test_the_forced_header_renames_the_entries_the_game_functions_and_the_data(self):
         defines = self.defines()
-        self.assertEqual(len(defines), 22 + 1 + 24 + 4 + 7 + 2 + 3)
+        self.assertEqual(len(defines), 23 + 1 + 24 + 4 + 7 + 2 + 3)
         self.assertEqual(len(dict(defines)), len(defines))
         renamed = dict(defines)
         data = dict(entries.RENAMED_DATA)

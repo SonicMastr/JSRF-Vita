@@ -144,6 +144,7 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
         {RecordType::kFrameFlags, "frame flags", kNoInput},
         {RecordType::kTicks, "ticks", kNoInput},
         {RecordType::kShrinkScene, "shrink scene", kEveryDraw},      // the target's jet2_blurred
+        {RecordType::kBoostPicture, "boost picture", kCompared},     // a texture or target made for it
         {RecordType::kReleaseSurface, "release surface", kEveryDraw},   // a stage whose texture it was has none
     };
     static_assert(sizeof kRecords / sizeof *kRecords == jet2::calls::kRecordTypeCount - 1, "a record without its reach");

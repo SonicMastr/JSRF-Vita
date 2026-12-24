@@ -34,6 +34,8 @@ void jet2dev_D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, 
 void jet2dev_HostBackdrop(int on);
 void jet2dev_HostEndScene(void);
 void jet2dev_HostShrinkScene(void* from, void* to);
+void jet2dev_HostBoostPicture(void* bump, void* ghost, void* scene, float fade, uint32_t alpha, const float* matrix,
+                              float depth, uint32_t address);
 
 // the device layer's arrays, defined in device_state.cpp (its files are compiled with the renames)
 extern uint32_t jet2dev_RenderState[146];

@@ -43,6 +43,8 @@ SIGNATURES = [
     'extern "C" void HostBackdrop(int on) {',
     'extern "C" void HostEndScene(void) {',
     'extern "C" void HostShrinkScene(void * from, void * to) {',
+    'extern "C" void HostBoostPicture(void * bump, void * ghost, void * scene, float fade, DWORD alpha, '
+    'const float * matrix, float depth, DWORD address) {',
     # the split entries, and the direct one the SetRenderTarget half calls (spec M30-D13 to D15)
     'void __stdcall D3DVertexBuffer_Lock(XResource * buffer, UINT offset, UINT, BYTE ** data, DWORD) {',
     'ULONG __stdcall D3DResource_Release(XResource * r) {',

@@ -50,7 +50,7 @@ _RECORDED = _functions(
     'D3DDevice_SetMaterial', 'D3DDevice_SetShaderConstantMode', 'D3DDevice_SetStreamSource', 'D3DDevice_SetTexture',
     'D3DDevice_SetTransform', 'D3DDevice_SetVertexData2f', 'D3DDevice_SetVertexData4f', 'D3DDevice_SetVertexShader',
     'D3DDevice_SetVertexShaderConstant', 'D3DDevice_SetViewport', 'HostBackdrop', 'HostEndScene',
-    'HostShrinkScene')
+    'HostShrinkScene', 'HostBoostPicture')
 
 # ---- answered on the game thread -----------------------------------------------------------------------------------
 

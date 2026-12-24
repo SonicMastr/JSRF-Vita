@@ -251,6 +251,10 @@ void frame_end() {
     s_interval_start_us = now_us;
 }
 
+void log_line(const char* line) {
+    if (s_platform) s_platform->log(line);
+}
+
 void log_off_game_thread(const char* name) {
     if (!s_platform) {   // before start(), when there is no log yet: start() logs the first such name
         const char* none = nullptr;

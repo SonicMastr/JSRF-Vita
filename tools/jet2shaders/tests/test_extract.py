@@ -102,7 +102,15 @@ class HostTest(unittest.TestCase):
 
     def test_the_ports_own_shaders_are_read_from_this_repository(self):
         shaders = dict(extract.port_shaders())
-        self.assertEqual(sorted(shaders), ['shrinkblur_pixel'])
+        self.assertEqual(sorted(shaders), ['boostpicture_pixel', 'boostpicture_vertex', 'shrinkblur_pixel'])
+        # the boost's one draw: the bump map and the scene's picture are read with the vertex program's coordinates,
+        # in .xy, and only the small picture's waits for the bump map
+        vertex, pixel = shaders['boostpicture_vertex'], shaders['boostpicture_pixel']
+        self.assertEqual(vertex.count('TEXCOORD'), 3)
+        self.assertEqual(pixel.count('.Sample('), 3)
+        for plain in ('t0.Sample(s0, i.bump)', 't2.Sample(s2, i.scene)'):
+            self.assertIn(plain, pixel)
+        self.assertNotIn('discard', pixel)
         shrink = shaders['shrinkblur_pixel']
         self.assertTrue(shrink.startswith('Texture2D t : register(t0);'))
         # seventeen reads: the middle, and four crosses of four
