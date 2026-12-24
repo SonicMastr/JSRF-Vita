@@ -785,8 +785,15 @@ PARTS_FIXED_SHADER = (
     '\t// [jet2/port] The keys asked before the last are kept by their hash, so that fixed-function draws alternating\n'
     '\t// between a few cost no walk of the map and no division (the map stays, for every other key)\n'
     '\tstatic std::pair<FixedKey, gpu::Shader *> known[16];\n'
-    '\tif (lastShader) known[FixedKeyHash()(last) & 15] = { last, lastShader };\n'
-    '\tconst std::pair<FixedKey, gpu::Shader *> & slot = known[FixedKeyHash()(k) & 15];\n'
+    '\t// (JET2_M33_SCALAR: the place is one multiply of each word, not FixedKeyHash\'s three of 64 bits)\n'
+    '\tconst bool jet2_few = jet2::device::scalar_compare.on();\n'
+    '\tconst auto jet2_at = [jet2_few](const FixedKey & key) -> unsigned {\n'
+    '\t\tif (!jet2_few) return FixedKeyHash()(key) & 15;\n'
+    '\t\treturn (key.fixed[0] * 2654435761u ^ key.fixed[1] * 2246822519u ^ key.fixed[2] * 3266489917u ^\n'
+    '\t\t        key.fixed[3] * 668265263u ^ key.attributes * 374761393u) >> 28;\n'
+    '\t};\n'
+    '\tif (lastShader) known[jet2_at(last)] = { last, lastShader };\n'
+    '\tconst std::pair<FixedKey, gpu::Shader *> & slot = known[jet2_at(k)];\n'
     '\tif (slot.second && slot.first == k) {\n'
     '\t\tlast = k;\n'
     '\t\treturn lastShader = slot.second;\n'
@@ -867,6 +874,7 @@ __attribute__((noinline)) static bool PrepareChecked(uint16_t attributes, Place 
 static bool PrepareDraw(uint16_t attributes, Place place, DrawRecord & r) {
 	jet2::device::PreparedParts & parts = jet2::device::prepared_parts;
 	parts.prepared_a_draw();
+	parts.few_words = jet2::device::scalar_compare.on();
 	if (parts.mode != jet2::device::PrepareMode::kParts) {
 		if (parts.mode == jet2::device::PrepareMode::kCheck) return PrepareChecked(attributes, place, r);
 		parts.everything_changed();
@@ -1078,7 +1086,9 @@ PREPARE_FAST = [
      '\t\t} else\n'
      '\t\t\tmemcpy(key.head, &head, sizeof key.head);', 1, 'a key of three registers'),
     ('device.cpp', 'if (jet2::device::words_differ(&key, &last, sizeof key)) {\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;',
-     'if (jet2_bySerial != jet2_bySerialLast || jet2::device::words_differ(&key, &last, jet2_bySerial ? 48 : sizeof key)) {\n'
+     'if (jet2_bySerial != jet2_bySerialLast || (jet2_bySerial && jet2::device::scalar_compare.on()\n'
+     '\t\t\t? jet2::device::words_differ_few<12>(&key, &last)\n'
+     '\t\t\t: jet2::device::words_differ(&key, &last, jet2_bySerial ? 48 : sizeof key))) {\n'
      '\t\t\tjet2_bySerialLast = jet2_bySerial;\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;', 1,
      'and compared as such'),
     # the stride of a fetched vertex: four floats an attribute
@@ -1089,6 +1099,16 @@ PREPARE_FAST = [
      '\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n', 1, 'counted, not looped over'),
 ]
 AFTER_GXM += PREPARE_FAST
+
+# The fixed pipeline's key compared in core registers (compare.h words_differ_few); after PARTS, whose text it changes.
+AFTER_GXM.append(
+    ('device.cpp', 'uint32_t fixed[4], attributes;\n\tbool operator==(const FixedKey & o) const { return '
+     '!jet2::device::words_differ(this, &o, sizeof *this); }',
+     'uint32_t fixed[4], attributes;\n\tbool operator==(const FixedKey & o) const {\n'
+     '\t\t// [jet2/port] without a move from a NEON register (JET2_M33_SCALAR)\n'
+     '\t\treturn jet2::device::scalar_compare.on() ? !jet2::device::words_differ_few<5>(this, &o)\n'
+     '\t\t                                           : !jet2::device::words_differ(this, &o, sizeof *this);\n'
+     '\t}', 1, 'the fixed pipeline\'s key'))
 
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +

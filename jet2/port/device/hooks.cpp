@@ -76,6 +76,7 @@ ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
 ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
 ab::Switch kept_ahead("JET2_M33_KEPTAHEAD");
+ab::Switch scalar_compare("JET2_M33_SCALAR");
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;

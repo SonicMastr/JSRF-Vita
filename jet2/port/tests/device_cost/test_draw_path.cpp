@@ -126,3 +126,20 @@ TEST_CASE("two rows of a table are written for a scope and put back on every way
     CHECK(sum_inside(table, false) == 104 + 111);
     CHECK(memcmp(table, original, sizeof table) == 0);
 }
+
+TEST_CASE("the compare of a few words in core registers sees a change of any byte and no other") {
+    using jet2::device::words_differ_few;
+    uint32_t a[17], b[17];
+    for (unsigned i = 0; i < 17; i++) a[i] = b[i] = i * 0x01010101u;
+    CHECK_FALSE(words_differ_few<5>(a, b));
+    CHECK_FALSE(words_differ_few<12>(a, b));
+    CHECK_FALSE(words_differ_few<16>(a, b));
+    for (unsigned byte = 0; byte < 64; byte++) {
+        uint32_t c[17];
+        memcpy(c, b, sizeof b);
+        reinterpret_cast<uint8_t *>(c)[byte] ^= 0x40;
+        CHECK(words_differ_few<16>(a, c));
+        CHECK(words_differ_few<12>(a, c) == (byte < 48));
+        CHECK(words_differ_few<5>(a, c) == (byte < 20));
+    }
+}

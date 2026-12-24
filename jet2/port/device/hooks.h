@@ -60,6 +60,7 @@ extern Tracker tracker;
 extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
 extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
 extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
+extern ab::Switch scalar_compare; // JET2_M33_SCALAR: small compares in core registers, no NEON-to-core move
 extern ab::Switch kept_ahead;     // JET2_M33_KEPTAHEAD: the next kept draw's table lines asked for a draw ahead
 extern ab::Switch digest_memo;    // JET2_M33_PIXELDIGEST: the pixel key memo by a digest of the words
 extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
