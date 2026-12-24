@@ -5,10 +5,12 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../profile/ab_switch.h"
 #include "buffers.h"
 #include "engine.h"
 #include "platform.h"
 #include "record_write.h"
+#include "recorded_state.h"
 #include "records.h"
 #include "sizes.h"
 
@@ -98,6 +100,17 @@ __attribute__((always_inline)) inline bool recorded(const Record& record, const 
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
 void commit_record();
 
+// ---- what is already said (spec M33) --------------------------------------------------------------------------------
+
+// What the game thread last recorded of the state whose calls only store (recorded_state.h). Game thread only.
+extern RecordedState recorded_state;
+
+// JET2_M33_SAME_STATE: whether a call that repeats it is left out. Off, it is recorded; what is remembered is the same.
+extern ab::Switch same_state_switch;
+
+// Read where the call says nothing new: thread mode alone records, and the others make every call.
+inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
+
 // ---- the frame (spec M30 section 12) --------------------------------------------------------------------------------
 
 // Whether Swap records the device's part of Present and waits only for the frame before (spec M30-D20, D21): thread
@@ -162,6 +175,7 @@ public:
 
 // The game thread's copy of the transforms it gave SetTransform (spec M30-D5).
 void keep_transform(uint32_t state, const void* matrix);
+const void* kept_transform(uint32_t state);   // the copy of `state`'s matrix, or of state 0's where there is none
 void copy_transform(uint32_t state, void* matrix);
 
 }  // namespace jet2::calls

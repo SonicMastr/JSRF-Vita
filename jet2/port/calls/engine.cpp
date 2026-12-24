@@ -26,6 +26,8 @@
 namespace jet2::calls {
 
 StackBounds game_stack = {0, 0};
+RecordedState recorded_state;
+ab::Switch same_state_switch("JET2_M33_SAME_STATE");
 
 namespace detail {
 EngineState engine;
@@ -206,6 +208,7 @@ void take_initial_state() {
     const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static_assert(sizeof identity == kMatrixBytes, "a matrix is sixteen floats");
     for (auto& transform : s_transforms) memcpy(transform, identity, kMatrixBytes);
+    recorded_state.forget();
 }
 
 }  // namespace
@@ -226,6 +229,7 @@ void start(const Options& options, Platform* platform) {
     s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
     s_game_copies = GameCopies{};
+    recorded_state = RecordedState{};
     s_vertex_buffers.clear();
     s_reads_unnoted = false;
     s_counters = Counters{};
@@ -304,6 +308,7 @@ void end_device_frame() { s_device.end_frame(); }
 void end_frame_of_reads() { check_reads(&ReadCheck::end_frame); }
 
 void wait_counted_as(uint32_t index) {
+    recorded_state.forget();   // the device layer's code runs here next, and may change what was recorded
     s_counters.waits[index]++;
     wait_for_device(s_counters.waiting_us);
 }
@@ -342,6 +347,7 @@ void count_answer_differing() { s_counters.answers_differing++; }
 
 void wait_before_reference_draw() {
     s_counters.reference_draws++;
+    recorded_state.forget();
     check_reads();
     wait_for_device(s_counters.waiting_us);   // with the waiting entries' time: it is a wait of the same kind
 }
@@ -352,6 +358,8 @@ UnnotedReads::~UnnotedReads() { s_reads_unnoted = false; }
 void keep_transform(uint32_t state, const void* matrix) {
     if (state < kTransforms) memcpy(s_transforms[state], matrix, kMatrixBytes);
 }
+
+const void* kept_transform(uint32_t state) { return s_transforms[state < kTransforms ? state : 0]; }
 
 void copy_transform(uint32_t state, void* matrix) {
     if (state < kTransforms) memcpy(matrix, s_transforms[state], kMatrixBytes);
@@ -367,6 +375,7 @@ extern "C" {
 
 void jet2_calls_wait_played(void) {
     if (!is_game_thread()) return;   // no other thread has records of its own to wait for
+    recorded_state.forget();         // what the caller does next may change what was recorded
     wait_for_device(s_counters.waiting_us);
 }
 

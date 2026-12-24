@@ -1,0 +1,98 @@
+// The state whose calls only store in the device layer, as the game thread last recorded it (spec M33). A call that says
+// what is already said changes nothing there, so it is left out of the ring: the device thread is spared it too.
+//
+// What the device layer does on these four calls (Jet2 host/device.cpp):
+//   SetTexture       s_textures[stage] = texture
+//   SetStreamSource  s_streams[stream] = {buffer, stride}
+//   SetIndices       D3D__IndexData = indices->Data, s_baseVertex = base
+//   SetTransform     s_transforms[state] = matrix, only where the words differ; the projection also counts its writes,
+//                    and widens the game's view volume, so it is never left out
+// The game calls SetTransform for every range of every mesh (CBufferEntryList::DrawEntryRange's setTransform(6, -1)),
+// and the buffers and indices with each range too.
+//
+// The only other writer of that state is the device layer itself, in code that runs on the game thread only in waiting
+// and split entries (D3DResource_Release empties the stage of a texture it frees; CreateDevice and Reset set the
+// transforms): those forget everything here (engine.cpp, wait_counted_as). Game thread only.
+#pragma once
+
+#include <stdint.h>
+#include <string.h>
+
+#include "sizes.h"
+
+namespace jet2::calls {
+
+constexpr uint32_t kProjectionState = 1;   // TS_PROJECTION (Jet2 host/xd3d.h, checked in sizes_check.cpp)
+
+class RecordedState {
+public:
+    // Each answers true when the call can be left out. Otherwise what it says is remembered, and the caller records it.
+    bool texture(uint32_t stage, const void* texture) {
+        if (stage >= kStages) return false;
+        if ((textures_known_ & 1u << stage) && textures_[stage] == texture) return true;
+        textures_known_ |= 1u << stage;
+        textures_[stage] = texture;
+        return false;
+    }
+    bool stream(uint32_t stream, const void* buffer, uint32_t stride) {
+        if (stream >= kStreams) return false;
+        Stream& at = streams_[stream];
+        if ((streams_known_ & 1u << stream) && at.buffer == buffer && at.stride == stride) return true;
+        streams_known_ |= 1u << stream;
+        at = {buffer, stride};
+        return false;
+    }
+    // `data` is the index buffer's memory, which the device layer reads from the header when it plays the call.
+    bool indices(const void* indices, uint32_t data, uint32_t base) {
+        if (indices_known_ && indices_ == indices && index_data_ == data && base_vertex_ == base) return true;
+        indices_known_ = true;
+        indices_ = indices;
+        index_data_ = data;
+        base_vertex_ = base;
+        return false;
+    }
+    // `kept` is the game thread's copy of the transform (spec M30-D5), which the caller writes when this answers false.
+    bool transform(uint32_t state, const void* matrix, const void* kept) {
+        if (state >= kTransforms || state == kProjectionState) return false;
+        if ((transforms_known_ & 1u << state) && same_matrix(matrix, kept)) return true;
+        transforms_known_ |= 1u << state;
+        return false;
+    }
+    // Nothing is known any more: the next call of each kind is recorded.
+    void forget() {
+        textures_known_ = 0;
+        streams_known_ = 0;
+        indices_known_ = false;
+        transforms_known_ = 0;
+    }
+
+private:
+    static constexpr uint32_t kStages = 4, kStreams = 16;   // Jet2's arrays
+
+    // Word for word, as the device layer's GxmSet compares them. Matrices that differ mostly differ in their first
+    // words, and the loop stops there.
+    static bool same_matrix(const void* a, const void* b) {
+        const uint8_t* p = static_cast<const uint8_t*>(a);
+        const uint8_t* q = static_cast<const uint8_t*>(b);
+        for (uint32_t at = 0; at < kMatrixBytes; at += 8) {
+            uint32_t x[2], y[2];
+            memcpy(x, p + at, 8);
+            memcpy(y, q + at, 8);
+            if ((x[0] ^ y[0]) | (x[1] ^ y[1])) return false;
+        }
+        return true;
+    }
+
+    struct Stream {
+        const void* buffer;
+        uint32_t stride;
+    };
+    uint32_t textures_known_ = 0, streams_known_ = 0, transforms_known_ = 0;
+    bool indices_known_ = false;
+    const void* textures_[kStages] = {};
+    const void* indices_ = nullptr;
+    uint32_t index_data_ = 0, base_vertex_ = 0;
+    Stream streams_[kStreams] = {};
+};
+
+}  // namespace jet2::calls

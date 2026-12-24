@@ -32,6 +32,7 @@ void D3DDevice_Swap(uint32_t flags) {
     }
     if (flags == 2) return;   // Jet2's presents nothing then
     sync_point();
+    recorded_state.forget();   // the game's part of Present is the device layer's code on this thread
     recorded(PresentFrame{});
     jet2dev_present(JET2_PRESENT_GAME);   // its first line is the phase's begin mark
     int menu = 0, stage = 0;
