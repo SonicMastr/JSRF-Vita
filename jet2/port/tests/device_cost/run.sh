@@ -52,6 +52,16 @@ if [ -f "$JET2/host/shaders.cpp" ]; then
     g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" "$tests_dir/reference/compare_with_jet2.cpp" \
         "$device/position_program.cpp" "$reference/run_vertex_program.o" -o "$reference/compare_with_jet2"
     "$reference/compare_with_jet2"
+
+    # Jet2's generator and its run of a vertex program (patched to keep every output, in the same folder outside the
+    # repository) beside gxm/constant_plan.cpp's claim of which constant rows a draw reads.
+    python3 "$tests_dir/reference/capture_outputs.py" "$JET2" "$reference/shaders_outputs.cpp"
+    g++ -std=c++17 -O2 -w -isystem "$JET2/host" -isystem "$JET2/host/posix" -c "$reference/shaders_outputs.cpp" \
+        -o "$reference/shaders_outputs.o"
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unknown-pragmas -isystem "$JET2/host" -isystem "$JET2/host/posix" \
+        -I "$port_dir/gxm" "$tests_dir/reference/compare_rows.cpp" "$port_dir/gxm/constant_plan.cpp" \
+        "$reference/shaders_outputs.o" -o "$reference/compare_rows"
+    "$reference/compare_rows"
 else
     echo "SKIP: $JET2/host/shaders.cpp not found; the position program is not compared with Jet2's run"
 fi
