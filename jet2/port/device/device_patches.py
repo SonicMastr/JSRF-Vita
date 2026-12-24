@@ -613,6 +613,43 @@ TARGET_MAPS = [
      'nor in the map of the scene\'s targets'),
 ]
 
+# The boost at full frame rate (HostShrinkScene): the small picture its ripple reads in the next frame. Jet2 draws it in
+# the middle of the frame, which ends the picture's GPU scene and starts another that loads its colour and depth again,
+# and blurs it in the ripple, with seventeen reads for each pixel of the screen. Here it is drawn after the game's last
+# draw, blurred already (shrink_shader.h), and the ripple reads it once.
+SHRINK_SHADER = (Path(__file__).resolve().parent / 'shrink_shader.h').as_posix()
+BOOST = [
+    after('device.cpp', '\tbool wide = false;\n',
+          '\tbool jet2_blurred = false;                 // [jet2/port] made by jet2_shrink_now, with its blur\n',
+          'the ripple does not blur it again'),
+    before('device.cpp', 'static void ForgetTargets(size_t data) {\n',
+           f'#include "{SHRINK_SHADER}"   // jet2/port/device\n'
+           '// [jet2/port] The shrink HostShrinkScene asked for in this frame, drawn at its end (Present). A later one of the\n'
+           '// same frame takes its place, as it would overwrite the picture.\n'
+           'static struct { Target * from, * to; } jet2_shrink;\n'
+           'static void jet2_shrink_now();\n\n', 'what is asked for'),
+    after('device.cpp', '\t\tTarget * t = it->second;\n\t\tShownForget(t);\n',
+          '\t\tif (jet2_shrink.from == t || jet2_shrink.to == t) jet2_shrink = {};   // [jet2/port]\n',
+          'a target let go before the frame\'s end'),
+    after('device.cpp', '\tif (!src || !dst || src == dst) return;\n',
+          '\tjet2_shrink = { src, dst };   // [jet2/port] drawn at the frame\'s end\n'
+          '\tdst->jet2_blurred = true;\n'
+          '}\n\n'
+          'static void jet2_shrink_now() {\n'
+          '\tTarget * src = jet2_shrink.from, * dst = jet2_shrink.to;\n'
+          '\tif (!src) return;\n'
+          '\tjet2_shrink = {};\n', 'the rest is the drawing'),
+    ('device.cpp', '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, pixel, 0);\n\t}\n\tif (!vs || !ps) return;\n'
+     '\t// the smaller picture\'s pixel,',
+     '\t\t(void)pixel;   // [jet2/port] the shrink alone: the port\'s blurs too\n'
+     '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kShrinkBlurPixel, 0);\n\t}\n'
+     '\tif (!vs || !ps) return;\n\t// the smaller picture\'s pixel,', 1, 'the shader that blurs'),
+    ('device.cpp', 'if (info.width * 2 <= s_guestWidth) {', 'if (info.width * 2 <= s_guestWidth && !target->jet2_blurred) {',
+     1, 'no second blur'),
+    after('device.cpp', '\tNextScene();\n\tTarget * back = BackTarget();\n',
+          '\tjet2_shrink_now();   // [jet2/port]\n', 'the frame\'s last draw is made'),
+]
+
 # Prepare makes again only the parts of a draw whose state changed (task M30w-J; prepare_parts.h holds the parts, the
 # state words each reads and the rule). The record of the draws (DrawPlaced's static one) and the two constant buffers
 # keep what a part not made again made before.
@@ -837,7 +874,7 @@ PARTS = [
 # They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
 AFTER_GXM += PARTS
 
-HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
+HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
               PACING + AFTER_GXM)
 
 

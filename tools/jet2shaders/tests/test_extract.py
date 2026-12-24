@@ -100,6 +100,16 @@ class HostTest(unittest.TestCase):
         with self.assertRaises(extract.ExtractError):
             extract.string_literal_after(HOST, 'static void NoSuchThing', 'vertex')
 
+    def test_the_ports_own_shaders_are_read_from_this_repository(self):
+        shaders = dict(extract.port_shaders())
+        self.assertEqual(sorted(shaders), ['shrinkblur_pixel'])
+        shrink = shaders['shrinkblur_pixel']
+        self.assertTrue(shrink.startswith('Texture2D t : register(t0);'))
+        # seventeen reads: the middle, and four crosses of four
+        self.assertEqual(shrink.count('t.Sample('), 5)
+        self.assertEqual(shrink.count('Cross(uv, e'), 4)
+        self.assertIn(') / 28;', shrink)
+
 
 if __name__ == '__main__':
     unittest.main()
