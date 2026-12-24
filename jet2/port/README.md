@@ -52,13 +52,7 @@ that core (no CapUnlocker) the device thread does it itself. Both give the same 
 | `thread` (default) | the encode thread decides, on the fourth core; inline when it cannot start |
 | `inline` | the device thread decides each draw as it records it |
 
-The record path's savings have switches, on by default (`--env <name>=0`, or `JET2_AB=<name>`, `profile/ab_switch.h`):
-
-| Switch | What it does |
-|---|---|
-| `JET2_M33_GXM_NOTE_USE` | a draw does not note the frame its textures and geometry are read in (a release does) |
-| `JET2_M33_GXM_PUBLISH` | draws reach the render thread in groups of 8, a new target's at once |
-| `JET2_M33_GXM_RECORD` | a draw record holds only what differs from the draw before |
+The record path's speed switches are with the others of M33, further down.
 
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
 
@@ -133,7 +127,11 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
 | `JET2_M33_SAME_STATE` | game | a call that says what the last one of its kind said is not recorded (`calls/recorded_state.h`) |
 | `JET2_M33_CONSTANTS` | game | vertex shader constants are held back until a draw, and only changed rows recorded (`calls/held_constants.h`) |
+| `JET2_M33_SAME_SHADER` | game | the vertex shader that is selected already is not recorded again |
+| `JET2_M33_HELD_TEXTURES` | game | textures are held back until a draw and go with its state words (`calls/held_textures.h`) |
 | `JET2_M33_STATE_WORDS` | game | a write of a state word marks that word, not the eight around it |
+| `JET2_M33_STATE_ONE` | game | the changed state words of a draw go into one record, not one a run |
+| `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |

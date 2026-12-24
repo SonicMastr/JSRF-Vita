@@ -22,10 +22,12 @@ KEPT = 0.985
 TOOLS = '/usr/local/vitasdk/bin/arm-vita-eabi-'
 # The first that fits the file's path; what fits none is the game's. In the order the linker puts them.
 THREADS = [
-    ('device', r'host_patched/(device|textures|shaders)\.cpp|port/device/|port/calls/(replay|device_|engine)|'
-               r'port/gxm/(encode|gpu_gxm|alpha|region|constant|objects|resources|scans|geometry|records)'),
+    # the device thread decides the draws itself without the encode thread (gxm/decider.h), so theirs lie side by side
+    ('encode', r'port/gxm/(alpha|region|decider)'),
+    ('device', r'host_patched/(device|textures|shaders)\.cpp|port/device/|port/calls/(replay|device_)|'
+               r'port/gxm/(encode|gpu_gxm|constant|objects|resources|scans|geometry|records)'),
     ('render', r'port/gxm/'),
-    ('mixer', r'sound|spatial|port/audio/'),
+    ('mixer', r'sound|spatial|/audio/'),
     ('game', r''),
 ]
 
