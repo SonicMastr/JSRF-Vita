@@ -6,6 +6,7 @@
 #include <cstring>
 #include <utility>
 
+#include "../profile/ab_switch.h"
 #include "objects.h"
 #include "targets.h"
 
@@ -29,6 +30,22 @@ gpu::Sampler white_sampler() {
 }
 
 uint32_t smaller(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+// M41: a draw whose programs are made of what the last one's were takes them without asking the cache.
+jet2::ab::Switch keep_programs("JET2_M41_PROGRAMS");
+
+ProgramsKey programs_key(const SinkDraw& draw, const DrawSetup& setup) {
+    ProgramsKey key;
+    key.vertex = draw.vertex_shader;
+    key.pixel = draw.pixel_shader;
+    key.layout = setup.layout;
+    key.form = setup.stride | uint32_t{setup.index32} << 16 | uint32_t{setup.without_blur} << 17 |
+               uint32_t{setup.without_test} << 18 | uint32_t{setup.without_scale} << 19 |
+               static_cast<uint32_t>(setup.target) << 20;
+    static_assert(sizeof key.state == sizeof(gpu::State), "");
+    std::memcpy(key.state, setup.state, sizeof key.state);
+    return key;
+}
 
 // Adds the time from construction to destruction to a counter.
 class Timed {
@@ -132,7 +149,8 @@ void GxmSink::release_texture(gpu::Texture* texture) {
 
 // The draw reads gpu::Shader::ref, which is set before the record and never changes.
 void GxmSink::create_shader(gpu::Shader*, gpu::Stage, uint16_t) {}
-void GxmSink::release_shader(gpu::Shader*) {}
+// A later shader may get the same address: the programs remembered for this one are forgotten.
+void GxmSink::release_shader(gpu::Shader*) { key_ = ProgramsKey(); }
 
 void GxmSink::create_geometry(gpu::Geometry* geometry, const float*, uint32_t, uint32_t, const uint32_t*, uint32_t,
                               void* block) {
@@ -446,6 +464,32 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
     }
 }
 
+bool GxmSink::find_programs(const SinkDraw& draw, const DrawSetup& setup, const DrawPrograms*& programs,
+                            bool& colour_off, bool& same) {
+    // The second drawing of the frame compare takes other programs from the same shaders: it keeps nothing.
+    if (reference_programs_) {
+        if (!programs_.programs_for(setup, &programs_of_reference_)) return skip(Skip::kNoPrograms);
+        count_reference_draw(setup, programs_of_reference_, draw);
+        programs = &programs_of_reference_;
+        colour_off = colour_unused(*setup.state) && !programs_of_reference_.fragment_discards_or_writes_depth;
+        same = false;
+        return true;
+    }
+    const ProgramsKey key = programs_key(draw, setup);
+    same = key == key_;
+    if (same && keep_programs.on()) {
+        ++programs_kept_;
+    } else {
+        // writes programs_of_key_ only when it succeeds
+        if (!programs_.programs_for(setup, &programs_of_key_)) return skip(Skip::kNoPrograms);
+        key_ = key;
+        colour_off_of_key_ = colour_unused(*setup.state) && !programs_of_key_.fragment_discards_or_writes_depth;
+    }
+    programs = &programs_of_key_;
+    colour_off = colour_off_of_key_;
+    return true;
+}
+
 bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     TextureEntry* colour = TextureRecords::of(draw.colour);
     TextureEntry* depth = TextureRecords::of(draw.depth);
@@ -504,16 +548,16 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     // The frame compare's second drawing takes the whole vertex programs too: one run then shows them against the
     // trimmed ones, with any reference bank, the main bank itself included.
     setup.whole_vertex = reference_programs_;
-    DrawPrograms programs;
-    if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
-    if (reference_programs_) count_reference_draw(setup, programs, draw);
+    const DrawPrograms* found = nullptr;
+    bool colour_off = false, same_programs = false;
+    if (!find_programs(draw, setup, found, colour_off, same_programs)) return false;
+    const DrawPrograms& programs = *found;
 
     state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);
     state_.set_viewport(context, draw.viewport);
     bindings_.programs(context, programs.vertex, programs.fragment);
     // A program whose colour goes nowhere need not run, unless it discards or writes depth (state.h).
-    const bool fragment_off = state_.set_fragment_off(
-        context, colour_unused(*setup.state) && !programs.fragment_discards_or_writes_depth);
+    const bool fragment_off = state_.set_fragment_off(context, colour_off);
     if (stream.vertices != nullptr) bindings_.stream(context, stream.vertices);
     // The device's blocks are at least as large as the programs read, zero past the game's constants (objects.h).
     if (programs.vertex_buffer_bytes != 0)
@@ -536,6 +580,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     current_frame_.indices += stream.index_count;
     if (pixel->noblur >= 0) ++(setup.without_blur ? current_frame_.noblur_draws : current_frame_.blur_draws);
     if (setup.without_blur && setup.without_scale && pixel->noblur_noscale >= 0) ++current_frame_.noscale_draws;
+    if (config_.changes) changes_.count(draw, same_programs);
     return true;
 }
 
@@ -840,6 +885,7 @@ void GxmSink::present(uint32_t frame) {
     if (config_.presented != nullptr) config_.presented(frame);
     close_frame();
     memory_.begin_frame(frame_);
+    changes_.frame();
     report_times();
     if (frame % kLogFrames == kLogFrames - 1) report(frame);
 }
@@ -861,6 +907,9 @@ void GxmSink::report_times() {
         config_.log(config_.log_context, line);
     }
     if (times_ != nullptr) times_->report(config_.log, config_.log_context);
+    std::string changes;
+    if (config_.changes && changes_.line(changes) && config_.log != nullptr)
+        config_.log(config_.log_context, changes.c_str());
     times_logged_us_ = now;
 }
 
