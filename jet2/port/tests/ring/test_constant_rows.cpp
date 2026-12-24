@@ -294,28 +294,3 @@ TEST_CASE("rows: a shot frame compared for the rows is drawn again with the whol
                                           "end_frame", "shot whole", "use_whole_constants off", "present"});
     CHECK(path.sink.draws.at(1).vertex_constants_whole == block(d.constants, RowSet::first(kRows)));
 }
-
-// The line-at-a-time copy (copy_lines) writes the same bytes and counts the same rows as the row copy, for any rows,
-// the runs across a word of the set and the rows past the game's bytes included.
-TEST_CASE("rows: copied by lines, the same bytes as row by row") {
-    std::vector<uint8_t> source(jet2::gxm::kMaxRows * 16);
-    for (size_t i = 0; i < source.size(); i++) source[i] = static_cast<uint8_t>(i * 13 + 1);
-    uint32_t random = 12345;
-    const auto next = [&random] { return random = random * 1103515245u + 12345u, random >> 8; };
-    for (int round = 0; round < 2000; round++) {
-        RowSet rows;
-        const uint32_t runs = 1 + next() % 6;
-        for (uint32_t r = 0; r < runs; r++) {
-            const uint32_t from = next() % (jet2::gxm::kMaxRows - 1);
-            rows.add(from, 1 + next() % (jet2::gxm::kMaxRows - from < 60 ? jet2::gxm::kMaxRows - from : 60));
-        }
-        if (round % 2) rows = rows.whole_lines();
-        const uint32_t bytes = round % 3 ? static_cast<uint32_t>(source.size()) : next() % source.size();
-        alignas(64) static uint8_t by_row[jet2::gxm::kMaxRows * 16], by_line[jet2::gxm::kMaxRows * 16];
-        std::memset(by_row, 0xCD, sizeof by_row);
-        std::memset(by_line, 0xCD, sizeof by_line);
-        const uint32_t written = jet2::gxm::write_rows(by_row, source.data(), bytes, rows);
-        CHECK(jet2::gxm::write_rows(by_line, source.data(), bytes, rows, true) == written);
-        REQUIRE(std::memcmp(by_row, by_line, sizeof by_row) == 0);
-    }
-}

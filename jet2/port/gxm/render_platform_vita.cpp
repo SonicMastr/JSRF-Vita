@@ -26,6 +26,17 @@ int scan_main(SceSize, void* argument) {
     return 0;
 }
 
+struct EncodeStart {
+    void (*main)(void*);
+    void* argument;
+};
+
+int encode_entry(SceSize, void* argument) {
+    const EncodeStart start = *static_cast<const EncodeStart*>(argument);   // the kernel's copy on this thread's stack
+    start.main(start.argument);
+    return 0;
+}
+
 class VitaRenderPlatform final : public RenderPlatform {
 public:
     bool create(std::string& err) {
@@ -83,10 +94,34 @@ public:
         scan_thread_ = -1;
     }
 
+    // The placement table's encode role: the fourth core, below the mixer and the vblank there. Without that core the
+    // device thread makes the decisions itself (decider.h): core 2 is the renderer's.
+    bool start_encode_thread(void (*main)(void*), void* argument) override {
+        if (!jet2::cpu3_usable()) return false;
+        const jet2::Placement placement = jet2::placement_for(jet2::Role::Encode, true);
+        encode_thread_ = sceKernelCreateThread("gxm-encode", &encode_entry, placement.priority, placement.stack_bytes, 0,
+                                               static_cast<int>(placement.cpu_mask), nullptr);
+        if (!note_result("sceKernelCreateThread", encode_thread_)) return false;
+        EncodeStart start{main, argument};
+        if (note_result("sceKernelStartThread", sceKernelStartThread(encode_thread_, sizeof start, &start))) return true;
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(encode_thread_));
+        encode_thread_ = -1;
+        return false;
+    }
+
+    void join_encode_thread() override {
+        if (encode_thread_ < 0) return;
+        int status = 0;
+        note_result("sceKernelWaitThreadEnd", sceKernelWaitThreadEnd(encode_thread_, &status, nullptr));
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(encode_thread_));
+        encode_thread_ = -1;
+    }
+
 private:
     VitaContext context_;   // destroyed after the thread has ended
     RenderThread thread_;
     SceUID scan_thread_ = -1;
+    SceUID encode_thread_ = -1;
 };
 
 }  // namespace

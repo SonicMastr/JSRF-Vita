@@ -266,6 +266,13 @@ public:
         if (scans_ == Scans::kThread) scan_thread_ = std::thread([&queue] { queue.run(); });
         return true;
     }
+    bool start_encode_thread(void (*main)(void*), void* argument) override {
+        encode_thread_ = std::thread(main, argument);
+        return true;
+    }
+    void join_encode_thread() override {
+        if (encode_thread_.joinable()) encode_thread_.join();
+    }
     void join_scan_thread() override {
         if (scan_thread_.joinable()) scan_thread_.join();
     }
@@ -274,7 +281,7 @@ private:
     Render& render_;
     jet2gxm::test::FakeMemory& memory_;
     Scans scans_;
-    std::thread scan_thread_;
+    std::thread scan_thread_, encode_thread_;
     std::unique_ptr<CopyingSink> sink_;
     std::unique_ptr<jet2::gxm::Player> player_;
     std::thread thread_;
