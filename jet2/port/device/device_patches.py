@@ -305,10 +305,13 @@ DRAW_HOT = (
     '\tGeometryEntry * e = s_kept.full(slot);\n'
     '\tstatic jet2::device::GenerationMemo indexGeneration, vertexGeneration;\n'
     '\tconst uintptr_t vertexBase = key.vertices;\n'
-    '\tconst uint32_t indexWritten = indices ? indexGeneration.of(jet2::device::tracker.generations, '
-    'jet2::device::tracker.announced, (uintptr_t)D3D__IndexData) : 1;\n'
-    '\tconst uint32_t vertexWritten = vertexGeneration.of(jet2::device::tracker.generations, '
-    'jet2::device::tracker.announced, vertexBase);\n'
+    '\t// with s_keptSince the copy holds Generations::since\'s word for the bases, one line each in place of two\n'
+    '\tconst uint32_t indexWritten = !indices ? 1 : s_keptSince\n'
+    '\t\t? jet2::device::tracker.generations.since((uintptr_t)D3D__IndexData)\n'
+    '\t\t: indexGeneration.of(jet2::device::tracker.generations, jet2::device::tracker.announced, '
+    '(uintptr_t)D3D__IndexData);\n'
+    '\tconst uint32_t vertexWritten = s_keptSince ? jet2::device::tracker.generations.since(vertexBase)\n'
+    '\t\t: vertexGeneration.of(jet2::device::tracker.generations, jet2::device::tracker.announced, vertexBase);\n'
     '\tif (indexWritten != hot.index_written || vertexWritten != hot.vertex_written ||\n'
     '\t    (int32_t)(jet2::device::tracker.schedule.frame() - hot.turn) >= 0 ||\n'
     '\t    jet2::device::tracker.suspected(e->verify)) return -1;\n'
@@ -316,7 +319,7 @@ DRAW_HOT = (
     '\tconst size_t vertexBytes = (size_t)hot.vertex_count * stride, indexBytes = (size_t)count * 2;\n'
     '\tconst jet2::device::GeometrySample::Words & words = s_kept.words(slot);\n'
     '\tif (!(jet2::device::sample_later.on() && jet2::device::tracker.look_later(words, hot.next_place, e->verify, '
-    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten)) &&\n'
+    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten, s_keptSince)) &&\n'
     '\t    !jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)) {\n'
     '\t\t// the long way looks at the same place, and hashes\n'
     '\t\te->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));\n'
@@ -332,9 +335,19 @@ DRAW_HOT = (
     '\treturn 1;\n'
     '}\n\n'
     '// The copy of an entry that is kept and was never rewritten; one of over 64K vertices or indices is not copied.\n'
-    'static void KeepHot(const GeometryKey & key, GeometryEntry & e) {\n'
+    'static void KeepHot(const GeometryKey & key, GeometryEntry & e, bool indexed) {\n'
     '\tif (e.changes || e.vertexCount > 0xFFFF || e.indexCount > 0xFFFF || e.low > 0xFFFF) return;\n'
-    '\tjet2::device::KeptHot hot = { e.geometry, e.indexWritten, e.vertexWritten,\n'
+    '\tuint32_t indexWritten = e.indexWritten, vertexWritten = e.vertexWritten;\n'
+    '\tif (s_keptSince) {\n'
+    '\t\t// asked before the generations are compared, so that a write in between shows in one or the other\n'
+    '\t\tconst uint32_t indexSince = indexed ? jet2::device::tracker.generations.since((uintptr_t)D3D__IndexData) : 1;\n'
+    '\t\tconst uint32_t vertexSince = jet2::device::tracker.generations.since(key.vertices);\n'
+    '\t\tif ((indexed && jet2::device::generation((uintptr_t)D3D__IndexData) != e.indexWritten) ||\n'
+    '\t\t    jet2::device::generation(key.vertices) != e.vertexWritten) return;   // written since: no copy\n'
+    '\t\tindexWritten = indexSince;\n'
+    '\t\tvertexWritten = vertexSince;\n'
+    '\t}\n'
+    '\tjet2::device::KeptHot hot = { e.geometry, indexWritten, vertexWritten,\n'
     '\t\tjet2::device::tracker.schedule.next_turn(e.verify), s_drawFrame, (uint16_t)e.vertexCount, '
     '(uint16_t)e.indexCount,\n'
     '\t\t(uint16_t)e.low, e.attributes, e.topology, 0 };   // fill takes the place from the sample\n'
@@ -344,17 +357,19 @@ DRAW_HOT = (
 # The hot copies beside the map: s_keptOn follows the switch, and a copy never outlives a change of its entry.
 KEPT_HOT = [
     after('device.cpp', 'static jet2::device::Recent<decltype(s_geometry), 2048> s_recentGeometry;\n',
-          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn;\n',
+          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn, s_keptSince;\n',
           'the copies of the entries a draw reads'),
     before('device.cpp', 's_recentGeometry.forget();   // the sweep erases entries', 's_kept.clear();\n\t',
            'the sweep sees the frames the copies were drawn in, and erases what none points to'),
     before('device.cpp', 'GeometryEntry & e = s_recentGeometry.of(s_geometry, key, GeometryKeyHash()(key));',
            'if (jet2::device::kept_hot.on() != s_keptOn) {\n\t\ts_kept.clear();\n\t\ts_keptOn = !s_keptOn;\n\t}\n'
+           '\tif (jet2::device::kept_since.on() != s_keptSince) {   // what the copies hold changes: none is left\n'
+           '\t\ts_kept.clear();\n\t\ts_keptSince = !s_keptSince;\n\t}\n'
            '\tif (s_keptOn) {\n\t\tconst int hot = DrawHot(key, count, indices, first, stride);\n'
            '\t\tif (hot >= 0) return hot != 0;\n\t\ts_kept.forget(key);   // the long way may change the entry\n\t}\n\t',
            'a kept draw of an unchanged entry'),
     before('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(',
-           'if (s_keptOn) KeepHot(key, e);\n\t', 'copied once all is well'),
+           'if (s_keptOn) KeepHot(key, e, indices != nullptr);\n\t', 'copied once all is well'),
 ]
 
 # The state half of the placement, asked by PlaceOf and by PlaceFromFirstVertex.

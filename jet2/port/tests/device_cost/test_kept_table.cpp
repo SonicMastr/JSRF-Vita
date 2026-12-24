@@ -171,3 +171,31 @@ TEST_CASE("the words and the place of a slot's sample are those filled in, and m
                                                   vertices.size(), nullptr, 0) == false);
     CHECK(table.hot(slot).next_place == 2);
 }
+
+TEST_CASE("what since() says stands until the base is written or everything is, and not for a write elsewhere") {
+    static jet2::device::Generations generations;
+    constexpr uintptr_t A = 0x81000000, B = 0x82000040;
+    const uint32_t before = generations.since(A);
+    CHECK(generations.since(A) == before);
+    generations.written(B);   // another place of the table
+    CHECK(generations.since(A) == before);
+    generations.written(A);
+    CHECK(generations.since(A) != before);
+    const uint32_t then = generations.since(A);
+    generations.everything_written();
+    CHECK(generations.since(A) != then);
+}
+
+TEST_CASE("a base written shows in since() as surely as in of()") {
+    static jet2::device::Generations generations;
+    for (unsigned n = 0; n < 20000; n++) {
+        const uintptr_t base = 0x81000000u + (n * 7919u % 4096u) * 16;
+        const uint32_t of = generations.of(base), since = generations.since(base);
+        if (n % 3 == 0) {
+            generations.written(base);
+            CHECK(generations.of(base) != of);
+            CHECK(generations.since(base) != since);
+        } else
+            generations.written(base + 16 * (1 + n % 50));
+    }
+}
