@@ -136,6 +136,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | Switch | Thread | What it changes |
 |---|---|---|
 | `JET2_M33_SAMPLE` | device | a kept draw's two sample words are compared by the verify worker, not at the draw |
+| `JET2_M45_LOOKS` | device | a kept draw's sample words are looked at every second frame, half of the table in each |
 | `JET2_M33_TABLE` | device | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
 | `JET2_M33_PIXELKEY` | device | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
 | `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |

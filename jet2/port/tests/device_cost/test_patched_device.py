@@ -157,6 +157,11 @@ class PatchedDevice(unittest.TestCase):
                       # the long way looks again at the place this draw read
                       'e->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));'):
             self.assertIn(check, hot)
+        # the words are looked at every second frame; the writes, the turn and the suspects at every use
+        looks = hot.index('const bool looks = !jet2::device::half_looks.on() || '
+                          's_kept.looks_in(slot, jet2::device::tracker.schedule.frame());')
+        self.assertLess(hot.index('tracker.suspected(e->verify)'), looks)
+        self.assertLess(looks, hot.index('if (looks && !(jet2::device::sample_later.on() &&'))
         kept = function(device, 'static bool DrawKept(')
         dropped = kept.index('s_kept.forget(key);')
         self.assertLess(kept.index('tracker.geometry_demoted(buffer->Data)'), kept.index('DrawHot(key,'))
