@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "copy_bench.h"
+#include "create_times.h"
 
 namespace jet2::gxm {
 
@@ -498,6 +499,7 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     Impl& i = *impl_;
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
+    const uint64_t began = create_clock_us();   // the parts of a creation from data, for the log (create_times.h)
     if (!desc.target && initial) texture->min_alpha = min_alpha_of(*texture, initial);
     // A grid for a texture with alpha below 255 somewhere (the test's proof and the blend's both look at it) whose every
     // level is given: the levels the GPU makes itself (generateMips) are not known here, and neither is the level a
@@ -516,13 +518,20 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
             texture->alpha_grid = std::move(grid);
         }
     }
+    const uint64_t scanned = create_clock_us();
+    uint64_t staging_began = scanned, staged = scanned;
     std::string error;
     bool allocated = allocate_storage(*texture, error);
     if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);
-    if (allocated && !i.recorder->create_texture(texture.get(), desc, initial)) {
-        release_storage(*texture);
-        allocated = false;
-        error = "no staging memory";
+    if (allocated) {
+        staging_began = create_clock_us();
+        const bool recorded = i.recorder->create_texture(texture.get(), desc, initial);
+        staged = create_clock_us();
+        if (!recorded) {
+            release_storage(*texture);
+            allocated = false;
+            error = "no staging memory";
+        }
     }
     if (!allocated) {
         i.failed_creations++;
@@ -531,6 +540,13 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     }
     gpu::Texture* const handle = texture.get();
     i.live_textures.emplace(handle, std::move(texture));
+    if (!desc.target && initial) {
+        CreateTimes& times = create_times();
+        times.textures++;
+        times.alpha_us += scanned - began;
+        times.staging_us += staged - staging_began;
+        times.rest_us += create_clock_us() - began - (scanned - began) - (staged - staging_began);
+    }
     return handle;
 }
 
@@ -747,6 +763,8 @@ void GxmDevice::log_stats() {
     Impl& i = *impl_;
     const uint64_t now = now_ns();
     if (now - i.logged_at_ns < i.options.stats_interval_ns) return;
+    char created[256];
+    if (create_times().report(created, sizeof created)) log(created);   // nothing in a second without creations
     const Stats current = stats();
     log(stats_line(current - i.logged, now - i.logged_at_ns));
     i.logged = current;
