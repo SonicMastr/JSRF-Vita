@@ -1,0 +1,375 @@
+// The stage's sorted list, made by a job on another core (spec M35). Included by the game's unit of
+// StageBin::ListSorted (JSRF/Mission/TalkTriggers.cpp, game/stage_list_patches.py), after its includes: it reads the
+// game's own types and calls the game's fmin.
+//
+// ListSorted lists the sorted objects (type 1) of the visible regions by depth: for each, the product of the view and
+// the object's matrix and the model's bounding sphere's centre through it; then StageBin::DrawSorted multiplies the
+// same matrices again, and its mesh functions test each mesh's sphere against the view volume. The job does all of it
+// on matrices of its own, with the matrix stack's sums (engine/matrix_ops.h) and the view volume's test
+// (engine/view_volume.h), so every value is the game's bit for bit.
+//
+// The inputs. The job starts when a camera's draw passes start (CActMan::drawMany): then the matrix on top of the stack
+// is the camera's view and g_stageRegions holds the camera's visible regions. They are copied into the job with the view
+// volume's constants, and when the list is asked for they are compared bit for bit with the real ones; if anything
+// differs, the game's own code runs. What else the job reads is the stage's data, which is fixed while the camera
+// draws: the stage file's objects (written at load only), StageBin::models and each model's Progress (made and freed by
+// StageBin::LoadModelSet, ReleaseGroup and the destructor, which the FileManager's readers and freers call from its
+// exec step, never from a draw; each of the three still ends the job first). The job ends at the latest with the
+// camera's draw passes (jet2_list_end), so nothing outside a draw runs beside it.
+#pragma once
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../engine/matrix_ops.h"
+#include "../engine/view_volume.h"
+#include "stage_list_glue.h"
+#include "stage_list_known.h"
+
+extern float g_viewVolume[4][2];   // the view volume the game tests spheres against (MUSASHI/DeviceLights.cpp)
+extern float g_someMin;            // ... its near and far planes
+extern float g_someMax;
+
+#define JET2_LIST_NO_ANSWERS 0xFFFFFFFFu
+
+struct Jet2ListInputs {
+    StageBin * stage;
+    StageVisuals * visuals;
+    StageModel * models;
+    float view[16];          // the matrix on top of the stack
+    DWORD visible[8];        // g_stageRegions.visible
+    float volume[4][2];
+    float near_plane, far_plane;
+};
+
+// One object of the list, in the order ListSorted appends them (draws[index]).
+struct Jet2ListEntry {
+    float product[16];       // the view times the object's matrix
+    StageObject * object;
+    float depth;
+    DWORD key;               // the radix sort's key
+    ProgressMesh * meshes;   // the model's, with its flags and drawMode: what the answers were made of
+    DWORD flags;
+    UINT drawMode;
+    UINT meshCount;
+    UINT answers;            // the index of its first answer, or JET2_LIST_NO_ANSWERS
+};
+
+struct Jet2ListJob {
+    Jet2ListInputs in;
+    // what the job made
+    Jet2ListEntry * entries;
+    UINT * order;            // the entries in the list's order (nearest last: the keys descend)
+    UINT * sorting;          // the radix passes' other half
+    UINT capacity;
+    Jet2MeshAnswer * answers;
+    UINT answerCapacity;
+    UINT answerCount;
+    UINT count;
+    float nearest;
+    int overflow;            // more objects than there was room for: nothing may be used
+    unsigned job_us;
+    UINT hiddenObjects, meshesAsked, meshesHidden;
+};
+
+static Jet2ListJob s_jet2Job;
+static StageBin * s_jet2Stage;            // the stage of the last list: the next job's
+static unsigned s_jet2Filter;             // the drawMany the last list was made in (its flagFilterAll)
+static unsigned s_jet2Drawing;            // the drawMany that runs now
+static int s_jet2Started;                 // a job is posted or done, and not yet thrown away
+static int s_jet2Asked;                   // ... and ListSorted has looked at it
+static const Jet2ListJob * s_jet2Usable;  // the job whose list this stage's draw may use
+static Jet2ListNumbers s_jet2Numbers;
+static unsigned long long s_jet2Reported;  // when the last line was written
+
+// ---- the job ----
+
+// IsMeshVisible's test (JSRF/Mission/ProgressMeshDraw.cpp) of a mesh under the object's matrix: pushed holds rows 0 to
+// 2 of product, and its row 3 is set here as SetTranslateTransformedCoord does it.
+static BOOL jet2_list_mesh_visible(const Jet2ListInputs & in, const float * product, float * pushed, DWORD flags,
+                                   const ProgressMesh * mesh) {
+    if (flags & 0x08) {
+        D3DVECTOR4 sphere;
+        sphere.w = mesh->sphere.w;
+        engine::matrix::translate_transformed_row(pushed, product, mesh->nodeMatrix.m);
+        engine::matrix::transform_vertex(&sphere.x, pushed, &mesh->sphere.x);
+        if (flags & 0x80) {
+            float radius[3] = {0.0f, 0.0f, sphere.w};
+            engine::matrix::transform_normal(radius, pushed, radius);
+            sphere.w = sqrtf(radius[0] * radius[0] + radius[1] * radius[1] + radius[2] * radius[2]);   // vNorm
+        }
+        if (!engine::sphere_visibility(sphere, in.volume, in.near_plane, in.far_plane)) return FALSE;
+    }
+    return TRUE;
+}
+
+// DrawMesh4's tests (the same file): the mesh's sphere through the object's matrix alone, then each part's own sphere
+// after the mesh's matrix.
+static void jet2_list_mesh4(const Jet2ListInputs & in, const float * product, float * pushed, const ProgressMesh * mesh,
+                            Jet2MeshAnswer * answer) {
+    D3DVECTOR4 sphere = mesh->sphere;
+    engine::matrix::transform_vertex(&sphere.x, product, &sphere.x);
+    answer->visible = engine::sphere_visibility(sphere, in.volume, in.near_plane, in.far_plane) != 0;
+    if (!answer->visible || mesh->partCount > 64) return;
+    engine::matrix::translate_transformed_row(pushed, product, mesh->nodeMatrix.m);
+    const ProgressMeshPart * part = mesh->parts;
+    for (UINT i = 0; i < mesh->partCount; i++, part++) {
+        if (part->partSphere == NULL) continue;
+        float centre[4];
+        memcpy(centre, part->partSphere, sizeof centre);
+        engine::matrix::transform_vertex(centre, pushed, centre);
+        D3DVECTOR4 own;
+        memcpy(&own, centre, sizeof own);
+        if (engine::sphere_visibility(own, in.volume, in.near_plane, in.far_plane) != 0) {
+            (i < 32 ? answer->parts_low : answer->parts_high) |= 1u << (i & 31);
+        }
+    }
+    answer->parts_known = 1;
+}
+
+// The answers of one object's meshes, for the drawModes whose tests are made here. The stage's models have 2 or 6
+// (StageBin::LoadModelSet).
+static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress * progress) {
+    entry.meshes = progress->meshes;
+    entry.flags = progress->flags;
+    entry.drawMode = progress->drawMode;
+    entry.meshCount = progress->matrixCount;
+    entry.answers = JET2_LIST_NO_ANSWERS;
+    if (progress->entryList == NULL || (entry.drawMode != 2 && entry.drawMode != 6)) return;
+    if (entry.meshCount > job.answerCapacity - job.answerCount) return;
+    entry.answers = job.answerCount;
+    job.answerCount += entry.meshCount;
+
+    float pushed[16];
+    engine::matrix::copy_matrix(pushed, entry.product);   // PushMatrix
+    UINT asked = 0, seen = 0;
+    for (UINT i = 0; i < entry.meshCount; i++) {
+        const ProgressMesh * mesh = &entry.meshes[i];
+        Jet2MeshAnswer * answer = &job.answers[entry.answers + i];
+        memset(answer, 0, sizeof *answer);
+        if (mesh->entry == NULL) continue;   // Progress::DrawMeshes does not draw it
+        if (entry.drawMode == 2) {
+            answer->visible = jet2_list_mesh_visible(job.in, entry.product, pushed, entry.flags, mesh) != FALSE;
+        } else {
+            jet2_list_mesh4(job.in, entry.product, pushed, mesh, answer);
+        }
+        answer->computed = 1;
+        asked++;
+        seen += answer->visible;
+    }
+    job.meshesAsked += asked;
+    job.meshesHidden += asked - seen;
+    if (asked != 0 && seen == 0) job.hiddenObjects++;
+}
+
+// StageBin::RadixPass four times over the indices: stable, the buckets taken from 255 down.
+static void jet2_list_sort(Jet2ListJob & job) {
+    UINT * from = job.order;
+    UINT * to = job.sorting;
+    for (UINT i = 0; i < job.count; i++) from[i] = i;
+    for (UINT shift = 0; shift < 32; shift += 8) {
+        UINT at[256];
+        memset(at, 0, sizeof at);
+        for (UINT i = 0; i < job.count; i++) at[(job.entries[i].key >> shift) & 0xFF]++;
+        UINT sum = 0;
+        for (int b = 255; b >= 0; b--) {
+            const UINT here = at[b];
+            at[b] = sum;
+            sum += here;
+        }
+        for (UINT i = 0; i < job.count; i++) to[at[(job.entries[from[i]].key >> shift) & 0xFF]++] = from[i];
+        UINT * swap = from;
+        from = to;
+        to = swap;
+    }
+    // four passes: the result is back in job.order
+}
+
+// The walk of StageBin::ListSorted.
+static void jet2_list_run(void * argument) {
+    Jet2ListJob & job = *(Jet2ListJob *)argument;
+    const unsigned long long from = jet2_list_now_us();
+    const Jet2ListInputs & in = job.in;
+    float nearest = 10000.0f;
+    job.count = 0;
+    job.answerCount = 0;
+    job.hiddenObjects = job.meshesAsked = job.meshesHidden = 0;
+    for (UINT i = 0; i < in.visuals->count; i++) {
+        if (!(in.visible[i >> 5] & (1 << (i & 0x1F)))) continue;
+        const StageObjectGroup & group = ((const StageObjectGroup *)in.visuals->groups.p)[i];
+        StageObject * objects = (StageObject *)group.objects.p;
+        for (UINT k = 0; k < group.count; k++) {
+            StageObject * object = &objects[k];
+            __builtin_prefetch((const char *)object + 320);   // the fourth object on, and the model of the second
+            __builtin_prefetch((const char *)object + 384);
+            if (k + 2 < group.count) __builtin_prefetch(&in.models[object[2].model]);
+            if (object->type != 1 || in.models[object->model].progress == NULL) continue;
+            if (job.count == job.capacity) {
+                job.overflow = 1;
+                return;
+            }
+            Jet2ListEntry & entry = job.entries[job.count];
+            engine::matrix::multiply(entry.product, object->matrix, in.view);   // PushMatrix, MultiMatrix
+            Progress * progress = in.models[object->model].progress;
+            D3DVECTOR centre;
+            engine::matrix::transform_vertex(&centre.x, entry.product, &progress->meshes->sphere.x);
+            entry.object = object;
+            entry.depth = centre.z;
+            float back = centre.z + progress->meshes->sphere.w;
+            if (centre.z >= 0.0f) {
+                entry.key = *(DWORD *)&back | 0x80000000;
+            } else {
+                entry.key = -*(int *)&back;
+            }
+            nearest = fmin(nearest, centre.z);
+            jet2_list_meshes(job, entry, progress);
+            job.count++;
+        }
+    }
+    job.nearest = nearest;
+    jet2_list_sort(job);
+    job.job_us = (unsigned)(jet2_list_now_us() - from);
+}
+
+// ---- the game thread's side ----
+
+static void jet2_list_wait_job(void) {
+    if (!s_jet2Started) return;
+    const unsigned long long from = jet2_list_now_us();
+    jet2_list_wait();
+    const unsigned waited = (unsigned)(jet2_list_now_us() - from);
+    s_jet2Numbers.wait_us += waited;
+    if (waited > s_jet2Numbers.wait_us_most) s_jet2Numbers.wait_us_most = waited;
+}
+
+// Room for every object of the stage and their meshes' answers. False without memory.
+static int jet2_list_room(Jet2ListJob & job, const StageVisuals * visuals) {
+    UINT objects = 0;
+    for (UINT i = 0; i < visuals->count; i++) objects += ((const StageObjectGroup *)visuals->groups.p)[i].count;
+    if (objects <= job.capacity && job.entries != NULL) return 1;
+    free(job.entries);
+    free(job.order);
+    free(job.sorting);
+    free(job.answers);
+    job.capacity = objects < 64 ? 64 : objects;
+    job.answerCapacity = job.capacity * 8;
+    job.entries = (Jet2ListEntry *)malloc(job.capacity * sizeof(Jet2ListEntry));
+    job.order = (UINT *)malloc(job.capacity * sizeof(UINT));
+    job.sorting = (UINT *)malloc(job.capacity * sizeof(UINT));
+    job.answers = (Jet2MeshAnswer *)malloc(job.answerCapacity * sizeof(Jet2MeshAnswer));
+    if (job.entries != NULL && job.order != NULL && job.sorting != NULL && job.answers != NULL) return 1;
+    job.capacity = 0;
+    return 0;
+}
+
+// The camera's draw passes start (CActMan::drawMany).
+extern "C" void jet2_list_begin(unsigned filter) {
+    s_jet2Drawing = filter;
+    s_jet2Usable = NULL;
+    if (s_jet2Started) {   // (drawMany inside drawMany, which the game has not got)
+        jet2_list_wait_job();
+        s_jet2Started = 0;
+    }
+    if (!(jet2_list_counting() || jet2_list_checking())) return;
+    if (s_jet2Stage == NULL || filter != s_jet2Filter) return;
+    Jet2ListJob & job = s_jet2Job;
+    Jet2ListInputs & in = job.in;
+    in.stage = s_jet2Stage;
+    in.visuals = s_jet2Stage->fileVisuals;
+    in.models = s_jet2Stage->models;
+    if (in.visuals == NULL || in.visuals->count > 256 || !jet2_list_room(job, in.visuals)) return;
+    memcpy(in.view, GetCurrentMatrixPointer(), sizeof in.view);
+    memcpy(in.visible, g_stageRegions.visible, sizeof in.visible);
+    memcpy(in.volume, g_viewVolume, sizeof in.volume);
+    in.near_plane = g_someMin;
+    in.far_plane = g_someMax;
+    job.overflow = 0;
+    s_jet2Started = 1;
+    s_jet2Asked = 0;
+    jet2_list_post(jet2_list_run, &job);
+}
+
+// The camera's draw passes are over: the job must be, and a line of numbers is written every second.
+extern "C" void jet2_list_end(void) {
+    if (s_jet2Started) {
+        jet2_list_wait_job();
+        if (!s_jet2Asked) {   // the stage's list was not asked for: no job until it is again
+            s_jet2Numbers.not_asked++;
+            s_jet2Stage = NULL;
+        }
+        s_jet2Started = 0;
+    }
+    s_jet2Usable = NULL;
+    if (!(jet2_list_counting() || jet2_list_checking())) return;
+    const unsigned long long now = jet2_list_now_us();
+    if (now - s_jet2Reported < 1000000) return;
+    s_jet2Reported = now;
+    jet2_list_report(&s_jet2Numbers);
+    memset(&s_jet2Numbers, 0, sizeof s_jet2Numbers);
+}
+
+// The stage's models are about to change or go (StageBin's destructor, ReleaseGroup, LoadModelSet).
+extern "C" void jet2_list_forget(void * stage) {
+    if (s_jet2Started) {
+        jet2_list_wait_job();
+        s_jet2Started = 0;
+    }
+    s_jet2Usable = NULL;
+    if (s_jet2Stage == stage) s_jet2Stage = NULL;
+}
+
+// ListSorted is asked for stage's list: the job, waited for, if it was made of what is there now, else null.
+static const Jet2ListJob * jet2_list_job_for(StageBin * stage) {
+    s_jet2Usable = NULL;
+    s_jet2Stage = stage;
+    s_jet2Filter = s_jet2Drawing;
+    if (!s_jet2Started || s_jet2Asked) {
+        s_jet2Numbers.not_started++;
+        return NULL;
+    }
+    s_jet2Asked = 1;
+    jet2_list_wait_job();
+    const Jet2ListJob & job = s_jet2Job;
+    const Jet2ListInputs & in = job.in;
+    if (in.stage != stage || in.visuals != stage->fileVisuals || in.models != stage->models) {
+        s_jet2Numbers.other_stage++;
+    } else if (memcmp(in.view, GetCurrentMatrixPointer(), sizeof in.view) != 0) {
+        s_jet2Numbers.other_matrix++;
+    } else if (memcmp(in.visible, g_stageRegions.visible, sizeof in.visible) != 0) {
+        s_jet2Numbers.other_regions++;
+    } else if (memcmp(in.volume, g_viewVolume, sizeof in.volume) != 0 || memcmp(&in.near_plane, &g_someMin, 4) != 0 ||
+               memcmp(&in.far_plane, &g_someMax, 4) != 0) {
+        s_jet2Numbers.other_volume++;
+    } else if (job.overflow) {
+        s_jet2Numbers.too_many++;
+    } else {
+        s_jet2Usable = &job;
+        s_jet2Numbers.lists++;
+        s_jet2Numbers.objects += job.count;
+        s_jet2Numbers.hidden_objects += job.hiddenObjects;
+        s_jet2Numbers.meshes += job.meshesAsked;
+        s_jet2Numbers.hidden_meshes += job.meshesHidden;
+        s_jet2Numbers.job_us += job.job_us;
+        if (job.job_us > s_jet2Numbers.job_us_most) s_jet2Numbers.job_us_most = job.job_us;
+        return &job;
+    }
+    return NULL;
+}
+
+// The game's own list has been made: is the job's the same? (counting and checking)
+static void jet2_list_compare(StageBin * stage, float nearest) {
+    const Jet2ListJob * job = jet2_list_job_for(stage);
+    if (job == NULL) return;
+    int differ = job->count != stage->drawCount || memcmp(&job->nearest, &nearest, sizeof nearest) != 0;
+    StageDraw * draw = stage->drawList;
+    for (UINT i = 0; !differ && i < job->count; i++) {
+        const UINT index = job->order[i];
+        const Jet2ListEntry & entry = job->entries[index];
+        differ = draw != &stage->draws[index] || draw->object != entry.object || draw->key != entry.key ||
+                 memcmp(&draw->depth, &entry.depth, sizeof entry.depth) != 0;
+        if (!differ) draw = draw->next;
+    }
+    if (!differ) differ = draw != NULL;
+    s_jet2Numbers.differ_list += differ;
+}

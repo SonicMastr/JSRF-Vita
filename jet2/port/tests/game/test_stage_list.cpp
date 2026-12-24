@@ -1,0 +1,542 @@
+// The stage's sorted list made by a job (game/stage_list.h, spec M35) against the game's own code, over random stages,
+// matrices and regions. The game's functions are compiled from its text twice, without the edits of
+// game/stage_list_patches.py (original_*.inc) and with them (patched_*.inc), written by test_stage_list.py into a folder
+// outside the repository. The job runs on a thread of its own through the port's hand-over (game/stage_list_worker.h),
+// or in place as without a fourth core. The matrix stack is engine/MatrixStack.cpp's: its sums are
+// engine/matrix_ops.h's, which the assembly test (asm_diff/MatrixStack_test.cpp) holds to the game's assembly.
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <chrono>
+#include <random>
+#include <thread>
+#include <vector>
+
+#include "../engine/matrix_ops.h"
+#include "../engine/view_volume.h"
+#include "../gxm/wake.h"
+#include "stage_list_glue.h"
+#include "stage_list_known.h"
+#include "stage_list_worker.h"
+#include "walk_ahead.h"
+
+typedef uint8_t BYTE;
+typedef uint16_t WORD;
+typedef uint32_t DWORD;
+typedef unsigned int UINT;
+typedef int BOOL;
+#define FALSE 0
+#define TRUE 1
+#define fmin jet2_fmin   // the game's own fmin (engine/MMath.cpp), not C99's
+// windows.h's, which the game's units have around them: no name in the headers may be one of these
+#define near
+#define far
+
+struct D3DVECTOR {
+    float x, y, z;
+};
+struct D3DVECTOR4 {
+    float x, y, z, w;
+};
+
+// --- the matrix stack (engine/MatrixStack.cpp) and the game's float helpers ---
+static float g_matrixStack[64][16];
+static float * g_top = g_matrixStack[0];
+static float * GetCurrentMatrixPointer() { return g_top; }
+static void PushMatrix() {
+    engine::matrix::copy_matrix(g_top + 16, g_top);
+    g_top += 16;
+}
+static void PopMatrix() { g_top -= 16; }
+static void LoadMatrix(float * m) { engine::matrix::copy_matrix(g_top, m); }
+static void MultiMatrix(float * m) { engine::matrix::multiply(g_top, m, g_top); }
+static void SetTranslateTransformedCoord(float * v) { engine::matrix::translate_transformed_row(g_top, g_top, v); }
+static void TransformVertex(float * out, float * v) { engine::matrix::transform_vertex(out, g_top, v); }
+static void TransformNormal(float * out, float * v) { engine::matrix::transform_normal(out, g_top, v); }
+static float vNorm(D3DVECTOR * v) { return sqrtf(v->x * v->x + v->y * v->y + v->z * v->z); }
+static float fmin(float x, float y) { return y >= x ? x : y; }
+
+// --- the view volume (MUSASHI/DeviceLights.cpp) ---
+float g_viewVolume[4][2];
+float g_someMin, g_someMax;
+static std::vector<uint64_t> g_events;   // what the game's text did, in order
+static std::vector<int> g_answers;       // what each sphere test answered, in order
+struct GLInterface {
+    UINT SphereVisibility(D3DVECTOR4 * sphere) {
+        const UINT answer = engine::sphere_visibility(*sphere, g_viewVolume, g_someMin, g_someMax);
+        g_answers.push_back(answer != 0);
+        return answer;
+    }
+    void setLighting(BOOL on) { g_events.push_back(0x100 + on); }
+    void setSpecularEnable(BOOL on) { g_events.push_back(0x200 + on); }
+    void setTextureByIndex(int stage, int index) { g_events.push_back(0x300 + stage); g_events.push_back(index); }
+};
+static GLInterface g_gl;
+static GLInterface * g_pMGameGLInterface = &g_gl;
+
+static void note(uint64_t value) { g_events.push_back(value); }
+static void note_matrix(const float * m) {
+    for (int i = 0; i < 16; i++) {
+        uint32_t word;
+        memcpy(&word, &m[i], 4);
+        note(word);
+    }
+}
+
+// --- the game's records (JSRF/Mission/RacePathManager.hpp, JSRF/Effect/CLensFlare.hpp) ---
+struct ProgressMeshPart {
+    DWORD triangles, firstIndex, partTextureIndex;
+    int texture;
+    void * partSphere;
+};
+struct ProgressMatrix {
+    float m[16];
+};
+struct ProgressMesh {
+    void * entry;
+    ProgressMeshPart * parts;
+    UINT partCount;
+    ProgressMatrix nodeMatrix;
+    D3DVECTOR4 sphere;
+};
+struct Progress;
+struct EntryList {
+    void DrawEntryRange(void * entry, DWORD triangles, DWORD firstIndex) {
+        note(0x400);
+        note((uintptr_t)entry);
+        note(triangles);
+        note(firstIndex);
+        note_matrix(g_top);
+    }
+};
+struct Progress {
+    DWORD flags;
+    UINT drawMode;
+    EntryList * entryList;
+    ProgressMesh * meshes;
+    UINT matrixCount;
+    float stage1AlphaOffset;
+    int GetPartTexture(UINT index) { return (int)index * 3; }
+    void Draw(void * motion, float frame);
+};
+struct StageObject {
+    float matrix[16];
+    int model;
+    int type;
+    DWORD unused_0x48;
+    float modelValue_MAYBE;
+};
+struct StagePointer {
+    void * p;
+};
+struct StageObjectGroup {
+    StagePointer objects;
+    UINT count;
+};
+struct StageVisuals {
+    StagePointer groups;
+    StagePointer regions;
+    UINT count;
+};
+struct StageModel {
+    DWORD kind;
+    void * textures;
+    BOOL lighting;
+    Progress * progress;
+    int refs;
+};
+struct StageDraw {
+    StageObject * object;
+    float depth;
+    DWORD key;
+    StageDraw * next;
+};
+struct StageBin {
+    StageVisuals * fileVisuals;
+    StageModel * models;
+    StageDraw * draws;
+    UINT drawCount;
+    StageDraw * drawList;
+    StageDraw ** drawTail;
+    StageDraw * buckets[256];
+    StageDraw ** bucketTails[256];
+    void RadixPass(UINT shift);
+    float ListSorted();
+    float ListSortedOriginal();
+    void DrawSorted();
+    void DrawSortedOriginal();
+};
+struct CStageRegions {
+    DWORD visible[8];
+};
+static CStageRegions g_stageRegions;
+static BOOL IsRegionVisible(CStageRegions * regions, int id) {
+    return id >= 0 && (regions->visible[id >> 5] & (1 << (id & 0x1F)));
+}
+
+// --- the log's globals the draw's text uses ---
+static BOOL g_lighting;
+static DWORD g_specularEnable;
+static int g_texIndexPerStage[4];
+static UINT g_objectCount;
+
+// --- the game's text ---
+extern "C" int jet2_list_asks(void) { return 1; }   // game/stage_patches.py's asks
+#include "stage_list.h"
+
+// --- the port's side (game/stage_list_glue.cpp), with a std::thread for the worker ---
+extern "C" {
+Jet2KnownMeshes jet2_known_meshes;
+}
+static bool g_threaded = true;
+static int g_counting = 1;
+static jet2::gxm::CvWakeSignal g_work, g_finished;
+static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
+static unsigned long long g_reportedLines;
+
+extern "C" void jet2_list_post(void (*run)(void *), void * argument) {
+    if (g_threaded) g_handOver.post(run, argument, 0);
+    else run(argument);
+}
+extern "C" void jet2_list_wait(void) {
+    if (g_threaded) g_handOver.wait([] { return jet2_list_now_us(); });
+}
+extern "C" unsigned long long jet2_list_now_us(void) {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+extern "C" int jet2_list_counting(void) { return g_counting; }
+extern "C" int jet2_list_checking(void) { return 0; }
+extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
+
+#include "original_radix.inc"
+#define ListSorted ListSortedOriginal
+#include "original_list.inc"
+#undef ListSorted
+#include "patched_list.inc"
+#include "original_mesh.inc"
+
+// --- random stages ---
+static std::mt19937 g_random(35);
+static int pick(int from, int to) { return std::uniform_int_distribution<int>(from, to)(g_random); }
+static float real(float from, float to) { return std::uniform_real_distribution<float>(from, to)(g_random); }
+static bool one_in(int n) { return pick(1, n) == 1; }
+
+static void random_matrix(float * m, float scale, float shift) {
+    for (int row = 0; row < 3; row++) {
+        for (int c = 0; c < 3; c++) m[row * 4 + c] = (row == c ? 1.0f : 0.0f) + real(-scale, scale);
+        m[row * 4 + 3] = 0.0f;
+    }
+    for (int c = 0; c < 3; c++) m[12 + c] = real(-shift, shift);
+    m[15] = 1.0f;
+}
+
+static void random_sphere(D3DVECTOR4 & s, float around) {
+    s.x = real(-around, around);
+    s.y = real(-around, around);
+    s.z = real(-around, around);
+    s.w = one_in(8) ? 0.0f : real(0.0f, 8.0f);
+}
+
+struct World {
+    std::vector<std::vector<StageObject>> objects;
+    std::vector<StageObjectGroup> groups;
+    StageVisuals visuals;
+    std::vector<StageModel> models;
+    std::vector<Progress> progresses;
+    std::vector<std::vector<ProgressMesh>> meshes;
+    std::vector<std::vector<ProgressMeshPart>> parts;
+    std::vector<std::vector<float>> partSpheres;
+    std::vector<StageDraw> draws;
+    EntryList entryList;
+    StageBin bin;
+
+    World() {
+        const int modelCount = pick(1, 10);
+        progresses.resize(modelCount);
+        meshes.resize(modelCount);
+        models.resize(modelCount);
+        parts.reserve(4096);
+        partSpheres.reserve(65536);
+        for (int i = 0; i < modelCount; i++) {
+            const int meshCount = one_in(10) ? 20 : pick(1, 5);
+            meshes[i].resize(meshCount);
+            for (ProgressMesh & mesh : meshes[i]) {
+                memset(&mesh, 0, sizeof mesh);
+                mesh.entry = one_in(6) ? NULL : (void *)&mesh;
+                random_matrix(mesh.nodeMatrix.m, 0.3f, 10.0f);
+                random_sphere(mesh.sphere, 10.0f);
+                mesh.partCount = one_in(20) ? 70 : pick(0, 6);
+                parts.emplace_back(mesh.partCount);
+                for (ProgressMeshPart & part : parts.back()) {
+                    memset(&part, 0, sizeof part);
+                    part.partTextureIndex = pick(0, 5);
+                    part.triangles = pick(1, 100);
+                    part.firstIndex = pick(0, 1000);
+                    if (!one_in(4)) {
+                        partSpheres.emplace_back(4);
+                        D3DVECTOR4 s;
+                        random_sphere(s, 30.0f);
+                        memcpy(partSpheres.back().data(), &s, sizeof s);
+                        part.partSphere = partSpheres.back().data();
+                    }
+                }
+                mesh.parts = parts.back().data();
+            }
+            Progress & progress = progresses[i];
+            memset(&progress, 0, sizeof progress);
+            progress.flags = (DWORD)((one_in(5) ? 0 : 0x08) | (one_in(2) ? 0x80 : 0) | (one_in(2) ? 0x20 : 0));
+            progress.drawMode = one_in(12) ? 3 : one_in(2) ? 2 : 6;
+            progress.entryList = one_in(15) ? NULL : &entryList;
+            progress.meshes = meshes[i].data();
+            progress.matrixCount = meshCount;
+            memset(&models[i], 0, sizeof models[i]);
+            models[i].lighting = one_in(2);
+            models[i].progress = one_in(8) ? NULL : &progress;
+        }
+        const int groupCount = pick(1, 40);
+        objects.resize(groupCount);
+        size_t total = 0;
+        for (int i = 0; i < groupCount; i++) {
+            const int count = one_in(5) ? 0 : pick(1, 24);
+            objects[i].resize(count);
+            for (int k = 0; k < count; k++) {
+                StageObject & object = objects[i][k];
+                memset(&object, 0, sizeof object);
+                random_matrix(object.matrix, 0.5f, 120.0f);
+                if (k != 0 && one_in(4)) memcpy(object.matrix, objects[i][k - 1].matrix, sizeof object.matrix);   // ties
+                if (one_in(300)) object.matrix[pick(12, 14)] = NAN;   // the order of fmin's arguments shows
+                object.model = pick(0, modelCount - 1);
+                object.type = one_in(3) ? pick(0, 3) : 1;
+                object.modelValue_MAYBE = real(-1.0f, 1.0f);
+            }
+            total += count;
+        }
+        for (auto & group : objects) groups.push_back(StageObjectGroup{{group.data()}, (UINT)group.size()});
+        visuals.groups.p = groups.data();
+        visuals.regions.p = NULL;
+        visuals.count = groupCount;
+        draws.resize(total + 1);
+        memset(&bin, 0, sizeof bin);
+        bin.fileVisuals = &visuals;
+        bin.models = models.data();
+        bin.draws = draws.data();
+    }
+};
+
+static void random_view() {
+    g_top = g_matrixStack[0];
+    random_matrix(g_top, 0.4f, 40.0f);
+    g_top[14] = real(-20.0f, 160.0f);
+    for (DWORD & word : g_stageRegions.visible) word = (DWORD)g_random() | (one_in(2) ? (DWORD)g_random() : 0);
+    const float slope = real(0.4f, 1.4f);
+    const float volume[4][2] = {{sqrtf(1 + slope * slope), slope * 0.6f},
+                                {sqrtf(1 + slope * slope), -slope},
+                                {sqrtf(1 + slope * slope), slope},
+                                {sqrtf(1 + slope * slope), -slope * 0.6f}};
+    memcpy(g_viewVolume, volume, sizeof volume);
+    g_someMin = 1.0f;
+    g_someMax = real(80.0f, 300.0f);
+}
+
+static int g_failures;
+#define CHECK(condition)                                               \
+    do {                                                               \
+        if (!(condition)) {                                            \
+            if (g_failures++ < 20) printf("FAIL line %d: %s\n", __LINE__, #condition); \
+        }                                                              \
+    } while (0)
+
+struct List {
+    std::vector<StageObject *> objects;
+    std::vector<uint32_t> depths, keys, slots;
+    uint32_t nearest;
+    bool tailRight;
+    bool operator==(const List & other) const {
+        return objects == other.objects && depths == other.depths && keys == other.keys && slots == other.slots &&
+               nearest == other.nearest && tailRight && other.tailRight;
+    }
+};
+
+static uint32_t bits_of(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, 4);
+    return bits;
+}
+
+static List read_list(StageBin & bin, float nearest) {
+    List list;
+    list.nearest = bits_of(nearest);
+    StageDraw ** tail = &bin.drawList;
+    for (StageDraw * draw = bin.drawList; draw != NULL; draw = draw->next) {
+        list.objects.push_back(draw->object);
+        list.depths.push_back(bits_of(draw->depth));
+        list.keys.push_back(draw->key);
+        list.slots.push_back((uint32_t)(draw - bin.draws));
+        tail = &draw->next;
+    }
+    list.tailRight = bin.drawTail == tail && list.objects.size() == bin.drawCount;
+    return list;
+}
+
+static void clear_draws(World & world) {
+    memset(world.draws.data(), 0xCD, world.draws.size() * sizeof(StageDraw));
+    world.bin.drawList = NULL;
+    world.bin.drawCount = 12345;
+}
+
+// The job's matrices and mesh answers against the game's own text under the same matrix.
+static unsigned long long g_checkedMeshes, g_checkedParts, g_hiddenMeshes, g_seenMeshes;
+static void check_answers(World & world) {
+    const Jet2ListJob & job = s_jet2Job;
+    for (UINT n = 0; n < job.count; n++) {
+        const Jet2ListEntry & entry = job.entries[n];
+        CHECK(entry.object == world.bin.draws[n].object);
+        PushMatrix();
+        MultiMatrix(entry.object->matrix);
+        CHECK(memcmp(g_top, entry.product, 64) == 0);
+        Progress * progress = world.bin.models[entry.object->model].progress;
+        CHECK(entry.meshes == progress->meshes && entry.flags == progress->flags && entry.drawMode == progress->drawMode);
+        if (entry.answers != JET2_LIST_NO_ANSWERS) {
+            for (UINT i = 0; i < entry.meshCount; i++) {
+                const Jet2MeshAnswer & answer = job.answers[entry.answers + i];
+                ProgressMesh * mesh = &progress->meshes[i];
+                CHECK(answer.computed == (mesh->entry != NULL));
+                if (!answer.computed) continue;
+                g_checkedMeshes++;
+                (answer.visible ? g_seenMeshes : g_hiddenMeshes)++;
+                float * before = g_top;
+                if (entry.drawMode == 2) {
+                    CHECK((IsMeshVisible(progress->flags, mesh) != FALSE) == answer.visible);
+                } else {
+                    g_answers.clear();
+                    DrawMesh4(progress, mesh);
+                    CHECK(!g_answers.empty() && g_answers[0] == answer.visible);
+                    CHECK(answer.parts_known == (answer.visible && mesh->partCount <= 64));
+                    size_t next = 1;
+                    if (answer.parts_known) {
+                        for (UINT k = 0; k < mesh->partCount; k++) {
+                            if (mesh->parts[k].partSphere == NULL) continue;
+                            const unsigned bit = (k < 32 ? answer.parts_low >> k : answer.parts_high >> (k - 32)) & 1;
+                            CHECK(next < g_answers.size() && g_answers[next] == (int)bit);
+                            next++;
+                            g_checkedParts++;
+                        }
+                        CHECK(next == g_answers.size());
+                    }
+                }
+                CHECK(g_top == before);
+            }
+        }
+        PopMatrix();
+    }
+}
+
+enum Change { kNone, kMatrix, kMatrixSign, kRegions, kVolume, kNear, kFar, kStage, kForget, kChanges };
+
+int main() {
+    std::thread worker([] { g_handOver.serve([](uint32_t) {}); });
+    unsigned long long frames = 0, taken = 0, objects = 0;
+    for (int round = 0; round < 700; round++) {
+        World world;
+        World other;
+        g_threaded = round % 7 != 0;
+        s_jet2Stage = NULL;
+        memset(&s_jet2Numbers, 0, sizeof s_jet2Numbers);
+        s_jet2Reported = jet2_list_now_us() + (round == 0 ? 0 : 3600000000ull);   // no line zeroes the counters
+        const unsigned filter = 0x1110;
+        for (int frame = 0; frame < 8; frame++, frames++) {
+            random_view();
+            const Change change = frame >= 2 && one_in(3) ? (Change)pick(1, kChanges - 1) : kNone;
+            if (change == kMatrixSign) g_top[3] = 0.0f;
+            const Jet2ListNumbers was = s_jet2Numbers;
+            const StageBin * const jobStage = s_jet2Stage;   // of the last list asked for
+            const bool expectJob = jobStage != NULL;
+            jet2_list_begin(filter);
+            CHECK(s_jet2Started == expectJob);
+            if (change == kMatrix) g_top[pick(0, 15)] += 0.5f;
+            if (change == kMatrixSign) g_top[3] = -0.0f;   // equal as floats, not in bits
+            if (change == kRegions) g_stageRegions.visible[0] ^= 1;
+            if (change == kVolume) g_viewVolume[pick(0, 3)][pick(0, 1)] += 0.25f;
+            if (change == kNear) g_someMin += 0.5f;
+            if (change == kFar) g_someMax += 0.5f;
+            StageBin & bin = change == kStage ? other.bin : world.bin;
+            if (change == kForget) jet2_list_forget(&world.bin);
+            World & listed = change == kStage ? other : world;
+
+            clear_draws(listed);
+            float nearest = listed.bin.ListSortedOriginal();
+            const List want = read_list(listed.bin, nearest);
+            clear_draws(listed);
+            nearest = bin.ListSorted();
+            CHECK(read_list(bin, nearest) == want);
+
+            CHECK(s_jet2Numbers.differ_list == was.differ_list);
+            const bool took = s_jet2Numbers.lists != was.lists;
+            const bool sameStage = jobStage == &bin;
+            // (kStage asks for the other stage: a job made for that one is its answer)
+            CHECK(took == (expectJob && sameStage && (change == kNone || change == kStage)));
+            if (expectJob) {
+                const bool forgot = change == kForget;
+                const bool stageDiffers = !forgot && !sameStage;
+                const bool compared = !forgot && sameStage;
+                CHECK((s_jet2Numbers.not_started != was.not_started) == forgot);
+                CHECK((s_jet2Numbers.other_stage != was.other_stage) == stageDiffers);
+                CHECK((s_jet2Numbers.other_matrix != was.other_matrix) ==
+                      (compared && (change == kMatrix || change == kMatrixSign)));
+                CHECK((s_jet2Numbers.other_regions != was.other_regions) == (compared && change == kRegions));
+                CHECK((s_jet2Numbers.other_volume != was.other_volume) ==
+                      (compared && (change == kVolume || change == kNear || change == kFar)));
+            }
+            if (took) {
+                taken++;
+                objects += s_jet2Job.count;
+                CHECK(s_jet2Job.count == want.objects.size());
+                CHECK(s_jet2Job.count == listed.bin.drawCount);
+                // draws[] are in append order, and check_answers reads them
+                check_answers(listed);
+            }
+            jet2_list_end();
+            CHECK(!s_jet2Started);
+        }
+        // a job that no list asks for is waited for at the end, and none is started again until a list is asked for
+        random_view();
+        jet2_list_begin(filter);
+        const bool started = s_jet2Started;
+        jet2_list_end();
+        if (started) {
+            jet2_list_begin(filter);
+            CHECK(!s_jet2Started);
+            jet2_list_end();
+        }
+        // another pass's drawMany starts no job
+        clear_draws(world);
+        jet2_list_begin(filter);
+        world.bin.ListSorted();
+        jet2_list_end();
+        jet2_list_begin(filter ^ 1);
+        CHECK(!s_jet2Started);
+        jet2_list_end();
+        jet2_list_forget(&world.bin);
+        CHECK(s_jet2Stage != &world.bin);
+    }
+    g_handOver.stop();
+    worker.join();
+    printf("stage list: %llu draws of %llu taken from the job, %llu objects, %llu meshes (%llu hidden) and %llu parts "
+           "as the game's tests answer\n",
+           taken, frames, objects, g_checkedMeshes, g_hiddenMeshes, g_checkedParts);
+    CHECK(taken > frames / 3);
+    CHECK(objects > 10000);
+    CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);
+    CHECK(g_reportedLines > 0);
+    if (g_failures) {
+        printf("FAIL: %d checks\n", g_failures);
+        return 1;
+    }
+    printf("stage list: PASS\n");
+    return 0;
+}
