@@ -167,6 +167,36 @@ inline uint32x2_t vpmax_u32(uint32x2_t a, uint32x2_t b) {
 }
 inline uint32_t vget_lane_u32(uint32x2_t v, int i) { return v.lane[i]; }
 
+// matrix_ops.h's, and view_volume_neon.h's.
+inline float32x4_t vdupq_n_f32(float x) { return { { x, x, x, x } }; }
+inline float32x4_t vdupq_lane_f32(float32x2_t v, int i) { return vdupq_n_f32(v.lane[i]); }
+inline float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) {
+    float32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = a.lane[i] - b.lane[i];
+    return r;
+}
+inline float vgetq_lane_f32(float32x4_t v, int i) { return v.lane[i]; }
+inline float32x2_t vrev64_f32(float32x2_t v) { return { { v.lane[1], v.lane[0] } }; }
+inline float32x4x2_t vld2q_f32(const float * p) {
+    float32x4x2_t v;
+    for (int i = 0; i < 8; i++) memcpy(&v.val[i % 2].lane[i / 2], p + i, 4);
+    return v;
+}
+inline uint32x4_t vmvnq_u32(uint32x4_t a) {
+    for (uint32_t & lane : a.lane) lane = ~lane;
+    return a;
+}
+inline uint32x4_t veorq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] ^= b.lane[i];
+    return a;
+}
+inline uint32x4_t vandq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] &= b.lane[i];
+    return a;
+}
+inline uint32x2_t vand_u32(uint32x2_t a, uint32x2_t b) { return { { a.lane[0] & b.lane[0], a.lane[1] & b.lane[1] } }; }
+inline uint32x2_t vbic_u32(uint32x2_t a, uint32x2_t b) { return { { a.lane[0] & ~b.lane[0], a.lane[1] & ~b.lane[1] } }; }
+
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
 float32x2_t vmul_f32(float32x2_t, float32x2_t);

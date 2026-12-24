@@ -113,6 +113,9 @@ static float g_lookAt[16];
 float * g_lpMMatrixLookAt = g_lookAt;
 static MGLSINCOS g_table[4096];
 MGLSINCOS * s_lpSinCosTable = g_table;
+// for the port's sphere tests in MatrixStack.cpp, which this walk does not call
+float g_someMin, g_someMax, g_viewVolume[4][2];
+float vNorm(D3DVECTOR *) { return 0.0f; }
 
 namespace {
 
