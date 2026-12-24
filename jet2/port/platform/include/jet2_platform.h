@@ -69,6 +69,7 @@ enum class Role {
     Graffiti,    // one-shot scan and picture threads
     LogWriter,
     Scan,  // the renderer's scans of new textures and meshes (gxm/scans.h)
+    StageList,  // the job that makes the stage's sorted list during the game's draw (game/stage_list.h)
     Unknown,
     Count
 };

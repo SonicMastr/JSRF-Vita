@@ -94,6 +94,23 @@ TEST_CASE("with the fourth core: mixer and vblank there, audio and file work on 
     CHECK(jet2::placement_for(Role::IoWorker, cpu3).priority == 112);
 }
 
+// The game thread waits for the stage's list (game/stage_list.h): its job is on the renderer's core with the device
+// thread, above it and below CRI and the display queue, which run for moments.
+TEST_CASE("the stage list job runs on core 2, above the renderer and below CRI") {
+    for (bool device_thread : {false, true}) {
+        jet2::set_device_thread(device_thread);
+        const Placement list = jet2::placement_for(Role::StageList, true);
+        CHECK(list.cpu_mask == kCpu2);
+        CHECK(list.fixed_priority);
+        CHECK(list.priority < jet2::placement_for(Role::Render, true).priority);
+        for (Role role : {Role::AdxVsync0, Role::AdxVsync1, Role::AdxIdle, Role::DisplayQueue}) {
+            CAPTURE(jet2::placement_for(role, true).name);
+            CHECK(jet2::placement_for(role, true).priority < list.priority);
+        }
+    }
+    jet2::set_device_thread(false);
+}
+
 TEST_CASE("the scan thread is below every thread with a deadline, on the cores that idle at a cut") {
     for (bool device_thread : {false, true}) {
         jet2::set_device_thread(device_thread);
@@ -174,6 +191,7 @@ constexpr Row kToday[] = {
     {Role::IoWorker, kCpu2, kCpu2, 112},     {Role::Worker, kCpu2, kCpu2, 140},
     {Role::Graffiti, kOffGame, kOffGame, 180}, {Role::LogWriter, kOffGame, kOffGame, 185},
     {Role::Scan, kCpu0 | kCpu3, kCpu0 | kCpu2, 170},
+    {Role::StageList, kCpu2, kCpu2, 92},     // run in place without the fourth core (game/stage_list_glue.cpp)
     {Role::Unknown, kOffGame, kOffGame, 160},
 };
 static_assert(sizeof kToday / sizeof kToday[0] == (size_t)Role::Count, "a row for every role");
