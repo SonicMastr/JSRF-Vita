@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <random>
 #include <string>
 #include <thread>
@@ -15,6 +16,7 @@
 
 #include "device_layer.h"
 #include "device_side.h"
+#include "../../profile/ab_switch.h"
 #include "doctest.h"
 #include "entry_points.h"
 #include "game_side.h"
@@ -80,9 +82,9 @@ void script_call(std::mt19937& random) {
     case 5: D3DDevice_SetVertexData4f(static_cast<int32_t>(a) - 8, float(b), float(a), float(b + 1), 0.5f); break;
     case 6: D3DDevice_End(); break;
     case 7:
-        fill(random, &memory.matrix, sizeof memory.matrix);
-        D3DDevice_SetTransform(random() % 12, &memory.matrix);
-        fill(random, &memory.matrix, sizeof memory.matrix);
+        // every third time the matrix of the time before, to one of few states, as the game says the world matrix again
+        if (random() % 3) fill(random, &memory.matrix, sizeof memory.matrix);
+        D3DDevice_SetTransform(random() % (random() % 2 ? 2 : 12), &memory.matrix);
         break;
     case 8: D3DDevice_SetTexture(random() % 4, pointer(0x1000 + a * 64)); break;
     // the engine reads a bound buffer's header (spec M30-D13), so these are resources
@@ -175,12 +177,61 @@ void check_same(const std::vector<std::string>& one, const std::vector<std::stri
     }
 }
 
+// The calls that only store (calls/recorded_state.h) taken out of the device layer's log, and what they had stored put
+// behind every other line: what each of those found bound.
+std::vector<std::string> what_each_call_found(const std::vector<std::string>& lines) {
+    std::map<std::string, std::string> bound;
+    std::vector<std::string> found;
+    for (const std::string& line : lines) {
+        const std::string said = line.substr(0, line.find(" | "));
+        const std::string name = said.substr(0, said.find(' '));
+        const bool by_index = name == "D3DDevice_SetTexture" || name == "D3DDevice_SetStreamSource" ||
+                              name == "D3DDevice_SetTransform";
+        if (by_index || name == "D3DDevice_SetIndices") {
+            const std::string key = by_index ? said.substr(0, said.find(' ', name.size() + 1)) : name;
+            bound[key] = said;
+            continue;
+        }
+        std::string with = line;
+        for (const auto& entry : bound) with += " & " + entry.second;
+        found.push_back(with);
+    }
+    return found;
+}
+
+// The game's half of SetTransform does something for the projection alone (Jet2's widens the view volume for it), and
+// is not made where a transform is left out: its other calls are taken out of the game's log.
+std::vector<std::string> without_no_op_halves(const std::vector<std::string>& lines) {
+    std::vector<std::string> left;
+    for (const std::string& line : lines)
+        if (line.find("SetTransform_game ") != 0 || line.find("SetTransform_game 0x1 ") == 0) left.push_back(line);
+    return left;
+}
+
+// The script with JET2_M33_SAME_STATE as given, "0" or "1".
+Run run_with_repeats_left_out(const char* left_out, Mode mode, uint32_t calls) {
+    const test::Environment switched("JET2_M33_SAME_STATE", left_out);
+    jet2::ab::start([](const char*) {});
+    return run_in(mode, calls);
+}
+
 }  // namespace
+
+TEST_CASE("thread: with repeated calls left out, every other call finds bound what it finds inline") {
+    const uint32_t calls = script_calls();
+    const Run inline_run = run_with_repeats_left_out("1", Mode::Inline, calls);
+    const Run thread_run = run_with_repeats_left_out("1", Mode::Thread, calls);
+    jet2::ab::start([](const char*) {});
+    CHECK(thread_run.device.size() < inline_run.device.size());   // some were left out
+    check_same(what_each_call_found(inline_run.device), what_each_call_found(thread_run.device));
+    check_same(without_no_op_halves(inline_run.game), without_no_op_halves(thread_run.game));
+}
 
 TEST_CASE("thread: a script of calls reaches the device layer in the order and with the bytes of inline") {
     const uint32_t calls = script_calls();
-    const Run inline_run = run_in(Mode::Inline, calls);
-    const Run thread_run = run_in(Mode::Thread, calls);
+    const Run inline_run = run_with_repeats_left_out("0", Mode::Inline, calls);
+    const Run thread_run = run_with_repeats_left_out("0", Mode::Thread, calls);
+    jet2::ab::start([](const char*) {});
     CHECK(inline_run.device.size() > calls / 2);
     CHECK_FALSE(inline_run.some_off_the_game_thread);
     CHECK(thread_run.some_off_the_game_thread);   // the device thread really played it
