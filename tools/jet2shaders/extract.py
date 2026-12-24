@@ -32,6 +32,11 @@ PORT_SHADERS = (
 )
 REPOSITORY = Path(__file__).resolve().parents[2]
 
+# The programs a particle system's one draw takes (jet2/port/game/particle_batch.h): the progress programs of draw
+# mode 4, one a row of g_progressLayouts, with the colour read from v5.
+PARTICLE_PROGRAMS = ('g_progressProgram04', 'g_progressProgram14', 'g_progressProgram24', 'g_progressProgram34')
+COLOUR_REGISTER = 5
+
 VERTEX_FLOATS = 0x12     # the shadow volume's declaration format (MeshLists.cpp)
 PIXEL_TAG = [0x50, 0x53, 0x42, 0x30]     # 'PSB0', then a D3DPIXELSHADERDEF of 60 words
 PIXEL_WORDS = 60
@@ -146,6 +151,38 @@ def program_words(array):
     return array[1:1 + 4 * length]
 
 
+def colour_from_vertex(words):
+    """particle_batch.h's colour_from_vertex on a program's words without its header: the one instruction that writes
+    oD0 from c[1] reads v5 instead. The fields are xemu's (libs/xshader of the main repository)."""
+    patched, writers = list(words), 0
+    for at in range(0, len(words), 4):
+        d = words[at:at + 4]
+        if not ((d[3] >> 12) & 15 and (d[3] >> 11) & 1) or (d[3] >> 3) & 15 != 3:    # 3 is oD0
+            continue
+        ilu, mac, constant = (d[1] >> 25) & 7, (d[1] >> 21) & 15, (d[1] >> 13) & 255
+        a_mux, c_mux = (d[2] >> 26) & 3, (d[3] >> 28) & 3
+        writers += 1
+        leaves_v = mac == 0 or (mac in (1, 13) and a_mux != 2)    # the instruction's one input number is free
+        if (writers > 1 or not (d[3] >> 2) & 1 or (d[3] >> 1) & 1 or ilu != 1 or c_mux != 3 or constant != 1 + 96
+                or not leaves_v):
+            raise ExtractError('the colour of a particle program is not one MOV of c[1] to oD0')
+        patched[at + 1] = (d[1] & ~(15 << 9)) | COLOUR_REGISTER << 9
+        patched[at + 3] = (d[3] & ~(3 << 28)) | 2 << 28
+    if writers != 1:
+        raise ExtractError('a particle program that writes no oD0')
+    return patched
+
+
+def particle_programs(arrays):
+    """(mask, words, name) of the programs a particle system's one draw takes, from the game's arrays."""
+    programs = []
+    for row, name in enumerate(PARTICLE_PROGRAMS):
+        if name in arrays:
+            mask = layout_mask(arrays['g_progressLayouts'][row]) | 1 << COLOUR_REGISTER
+            programs.append((mask, colour_from_vertex(program_words(arrays[name])), 'particle_' + name))
+    return programs
+
+
 def shadow_program(source):
     """The shadow volume program, a local array of CreateShadowVolumeShader, and the format it declares."""
     text = strip_comments(source)
@@ -201,6 +238,8 @@ class Game:
         unique = {}
         for name, layout in uses:
             unique.setdefault((tuple(program_words(arrays[name])), layout_mask(layout)), name)
+        for mask, words, name in particle_programs(arrays):
+            unique.setdefault((tuple(words), mask), name)
         program, layout = shadow_program((jet2 / MESH_LISTS).read_text(encoding='utf-8'))
         unique.setdefault((tuple(program_words(program)), layout_mask(layout)), 'shadow_volume')
         self.programs = [(mask, list(words), name) for (words, mask), name in unique.items()]
