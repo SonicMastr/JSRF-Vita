@@ -49,9 +49,8 @@ def make_razor_self(elf, stock):
     for i, ph in enumerate(phdrs):
         own = unpack('<8I',stock,self_phoff+i*32)
         # vita-make-fself writes a 4 KiB page as each load segment's p_align
-        # (0x1000), while host_native links jsrf-native with
-        # -z max-page-size=0x10000 (host_native/CMakeLists.txt), so the VELF
-        # says 0x10000. The alignment is not a load address: every other field
+        # (0x1000), while a link with -z max-page-size=0x10000 leaves 0x10000 in
+        # the VELF. The alignment is not a load address: every other field
         # must match, and the SELF's alignment must be a power of two dividing
         # the VELF's. The result's ELF view then takes the SELF's alignment, so
         # both views agree as they did with 4 KiB pages.

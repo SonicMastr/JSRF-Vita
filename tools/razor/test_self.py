@@ -186,8 +186,8 @@ class SelfTests(unittest.TestCase):
             make_razor_self(elf[:100],stock)
 
     def test_wider_linker_page_alignment_takes_the_self_alignment(self):
-        # host_native links jsrf-native with -z max-page-size=0x10000 (its CMakeLists.txt), and vita-make-fself writes
-        # 4 KiB pages: the VELF's load segments say p_align 0x10000, the stock SELF's 0x1000.
+        # A link with -z max-page-size=0x10000 and vita-make-fself's 4 KiB pages: the VELF's load segments say p_align
+        # 0x10000, the stock SELF's 0x1000.
         elf, stock = fixture()
         elf, stock = bytearray(elf), bytearray(stock)
         struct.pack_into('<I', elf, 52+28, 0x10000)
