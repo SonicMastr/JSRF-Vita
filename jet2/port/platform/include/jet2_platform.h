@@ -70,6 +70,7 @@ enum class Role {
     Worker,      // MUSASHI's CThread workers
     Graffiti,    // one-shot scan and picture threads
     LogWriter,
+    Scan,  // the renderer's scans of new textures and meshes (gxm/scans.h)
     Unknown,
     Count
 };
