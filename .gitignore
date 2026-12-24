@@ -8,7 +8,6 @@
 
 # Build output
 /build/
-/out/
 *.log
 *.dmp
 __pycache__/
@@ -16,8 +15,6 @@ __pycache__/
 # Editor/IDE
 .vs/
 .idea/
-cmake-build-*/
-CMakeUserPresets.json
 .vscode/
 *.user
 
