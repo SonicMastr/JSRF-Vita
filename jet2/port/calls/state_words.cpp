@@ -5,6 +5,7 @@
 namespace jet2::calls {
 
 StateMarks state_marks;
+bool marks_only_changes = false;
 
 void StateShadow::assume(const uint32_t* render, const uint32_t* texture) {
     memcpy(render_, render, kRenderStateWords * sizeof(uint32_t));

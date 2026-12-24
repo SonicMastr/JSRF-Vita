@@ -69,6 +69,7 @@ GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
 ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
+ab::Switch s_write_compare("JET2_M38_WRITE_COMPARE");   // marks_only_changes (state_marks.h)
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -281,6 +282,7 @@ void start(const Options& options, Platform* platform) {
     // the shadow is what the device's arrays hold now, and nothing has been sent
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
     state_marks = StateMarks{};   // the game's arrays may differ from it anywhere
+    marks_only_changes = s_write_compare.on();
     s_unmarked_logged = 0;
     s_sent_action = DrawAction{};
     s_sent_ticks = 0;
@@ -315,6 +317,7 @@ void stop() {
     s_platform = nullptr;
     s_mode = Mode::Inline;
     s_flight = false;
+    marks_only_changes = false;
 }
 
 Mode mode() { return s_mode; }
@@ -327,6 +330,7 @@ const Counters& counters() {
 void frame_end() {
     if (!is_game_thread()) return;   // before start(), after stop(), or another thread
     s_vertex_buffers.next_frame();
+    marks_only_changes = s_write_compare.on();   // either way is right at every write (state_marks.h)
     s_interval_frames++;
     const uint64_t now_us = s_platform->now_us();
     if (now_us - s_interval_start_us < kReportUs) return;
