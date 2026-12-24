@@ -15,6 +15,11 @@ namespace jet2::calls {
 
 class DeviceThread {
 public:
+    // The game thread shows the device thread its records this many at a time, and wakes it then if it sleeps; a frame's
+    // end and a wait show the rest (spec M30-D17). Each time costs the game thread three barriers, which wait for its
+    // writes to reach memory, and the game thread is the one with no time to spare.
+    static constexpr uint32_t kGroup = 16;
+
     // Makes a ring of ring_bytes (a power of two, at least 64) and starts the thread, which takes the calling
     // thread's float control word. False when the system gives no memory, signal or thread.
     bool start(Platform& platform, uint32_t ring_bytes);
@@ -24,8 +29,7 @@ public:
     // Game thread, while running: the ring, for the engine's inline record write (recording.h). Null when not running.
     gxm::Ring* ring() const { return ring_.get(); }
     // Game thread. Writes a record: its fixed part, then the tail. Answers its bytes, or 0, and writes nothing, when it
-    // would be larger than the ring takes. The device thread sees it when its group is published (gxm/ring.h), or at
-    // once when it can draw (record_write.h).
+    // would be larger than the ring takes. The device thread sees it with its group.
     uint32_t write(RecordType type, const void* record, uint32_t record_bytes, const void* tail, uint64_t tail_bytes);
     // Game thread. As write(), for a tail the caller fills in place before commit(): answers where the tail starts, or
     // null, with nothing written, when the record would be larger than the ring takes (spec M30-D13).
@@ -62,7 +66,6 @@ private:
     std::atomic<bool> stop_{false};
     uint32_t float_control_ = 0;
     uint64_t full_waits_at_stop_ = 0, frame_waits_at_stop_ = 0, frame_wait_us_at_stop_ = 0;
-    RecordType reserved_type_ = RecordType::kRecordTypes;   // of the record reserve() last made room for; game thread
     // written by the device thread, on a cache line of its own
     alignas(64) std::atomic<uint32_t> busy_us_{0};
 };

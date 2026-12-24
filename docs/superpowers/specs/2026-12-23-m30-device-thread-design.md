@@ -460,6 +460,10 @@ the call ring existed) and `StateShadow::flush` 1.26 ms.
   and the GXM recorder after a draw. The consumer publishes what it popped every 16 records and whenever `front()`
   finds nothing, with the same sleeping protocol as now at those points. A record is seen at most `wake_every`
   records later than today, and a producer that waits has published first.
+- The call ring's group is 16 records (`DeviceThread::kGroup`), and nothing publishes a part of one but a frame's end
+  and a wait (2026-12-24). Before, it woke at every fourth record and published after each record that can draw: about
+  a thousand wakes of three barriers a frame, 0.8 ms of the game thread in the market of Dogenzaka Hill (capture
+  `m31i-crowd`), to give a device thread that is idle 40 % of the time its records some microseconds earlier.
 - `StateShadow::flush` first compares the two arrays whole, in one pass with no branch inside (NEON on the Vita),
   and walks the blocks only when that pass found a difference. (Replaced on 2026-12-24 by the marks of D4.)
 

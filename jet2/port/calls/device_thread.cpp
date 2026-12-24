@@ -10,8 +10,6 @@
 namespace jet2::calls {
 namespace {
 
-// The producer wakes a sleeping device thread once every this many records (spec M30-D3).
-constexpr uint32_t kWakeEvery = 4;
 // How long a side that has nothing to do looks again before it sleeps in the kernel (spec M30-D7).
 constexpr uint64_t kSpinUs = 50;
 // The ring's memory starts on a cache line.
@@ -33,7 +31,8 @@ bool DeviceThread::start(Platform& platform, uint32_t ring_bytes) {
     consumer_wake_ = platform.make_wake_signal("call ring device");
     producer_wake_ = platform.make_wake_signal("call ring game");
     if (!memory_ || !consumer_wake_ || !producer_wake_) return false;
-    ring_ = std::make_unique<gxm::Ring>(memory_.get(), ring_bytes, *consumer_wake_, *producer_wake_, kWakeEvery);
+    ring_ = std::make_unique<gxm::Ring>(memory_.get(), ring_bytes, *consumer_wake_, *producer_wake_, kGroup,
+                                        kGroup);
     stop_ = false;
     float_control_ = platform.float_control();
     if (platform.start_thread(&DeviceThread::entry, this)) return true;
@@ -70,14 +69,10 @@ uint8_t* DeviceThread::reserve(RecordType type, const void* record, uint32_t rec
     const uint64_t bytes = record_size(record_bytes, tail_bytes);
     if (bytes > ring_->max_record_bytes()) return nullptr;
     uint8_t* at = start_record(*ring_, type, record, record_bytes, static_cast<uint32_t>(bytes));
-    reserved_type_ = type;
     return at + record_bytes;
 }
 
-void DeviceThread::commit() {
-    ring_->commit();
-    if (published_at_once(reserved_type_)) ring_->publish();   // as write() does
-}
+void DeviceThread::commit() { ring_->commit(); }
 
 bool DeviceThread::wait_until_played() {
     if (ring_->drained()) return false;

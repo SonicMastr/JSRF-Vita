@@ -14,24 +14,6 @@
 
 namespace jet2::calls {
 
-// The records after which the device thread is to see everything written at once, not when its group is published: the
-// ones that can draw, and a frame's end (spec M30-D17). A record type that can draw and is added to records.h belongs
-// here too.
-constexpr bool published_at_once(RecordType type) {
-    switch (type) {
-    case RecordType::kDrawVertices:
-    case RecordType::kDrawIndexedVertices:
-    case RecordType::kDrawVerticesUP:
-    case RecordType::kDrawIndexedVerticesUP:
-    case RecordType::kEnd:
-    case RecordType::kClear:
-    case RecordType::kEndScene:
-        return true;
-    default:
-        return false;
-    }
-}
-
 // Makes room in `ring` for a record of `bytes` bytes and writes its start: the fixed part, then the header over its
 // first word. The caller writes the rest and commits. `bytes` is record_size() of the fixed part and the tail, and at
 // most ring.max_record_bytes(). Answers where the record starts.
@@ -44,8 +26,7 @@ __attribute__((always_inline)) inline uint8_t* start_record(gxm::Ring& ring, Rec
     return at;
 }
 
-// Writes a whole record, the fixed part and the tail, commits it and publishes it as its type asks. Answers its bytes,
-// or 0, and writes nothing, when it would be larger than the ring takes. The up to 3 bytes that rounding its size up to
+// Writes a whole record, the fixed part and the tail, and commits it. Answers its bytes, or 0, and writes nothing, when it would be larger than the ring takes. The up to 3 bytes that rounding its size up to
 // a multiple of 4 adds after a tail keep what the ring held there: the player never reads them.
 __attribute__((always_inline)) inline uint32_t put_record(gxm::Ring& ring, RecordType type, const void* record,
                                                           uint32_t record_bytes, const void* tail,
@@ -56,10 +37,8 @@ __attribute__((always_inline)) inline uint32_t put_record(gxm::Ring& ring, Recor
     if (tail_bytes != 0) memcpy(at + record_bytes, tail, static_cast<size_t>(tail_bytes));
     ring.commit();
     // The frame's end: a sleeping device thread is woken for it, since the game part of Present may pace the game for a
-    // long time before anything else is written (spec M30-D20). Other records wake it once every few (the ring's
-    // wake_every, kWakeEvery in device_thread.cpp).
+    // long time before anything else is written (spec M30-D20). Other records wait for their group (DeviceThread::kGroup).
     if (type == RecordType::kPresentFrame) ring.wake();
-    else if (published_at_once(type)) ring.publish();   // does not wake a sleeping device thread
     return static_cast<uint32_t>(bytes);
 }
 

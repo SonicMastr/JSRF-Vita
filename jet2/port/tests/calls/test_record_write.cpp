@@ -8,9 +8,9 @@
 
 #include <atomic>
 #include <thread>
-#include <type_traits>
 #include <vector>
 
+#include "device_thread.h"
 #include "doctest.h"
 #include "engine.h"
 #include "recording.h"
@@ -48,8 +48,8 @@ private:
     jet2::gxm::CvWakeSignal inner_;
 };
 
-// The engine in thread mode, with recorded() writing into a ring of the test's own, filled with kUntouched. It wakes its
-// consumer and publishes a group only after 1000 records, so that what is seen earlier was published or woken for.
+// The engine in thread mode, with recorded() writing into a ring of the test's own, filled with kUntouched. Its group is
+// 1000 records, so that what is seen earlier was woken for.
 class OwnRing {
 public:
     explicit OwnRing(uint32_t capacity = 4096)
@@ -135,27 +135,20 @@ TEST_CASE("record write: a record follows the one before it, and both are counte
     CHECK(jet2::calls::counters().record_bytes == 2 * sizeof record);
 }
 
-TEST_CASE("record write: a record that can draw is published at once, any other with its group") {
+TEST_CASE("record write: a record waits for its group, one that can draw too, and a frame's end shows it all") {
     OwnRing ring;
     REQUIRE(jet2::calls::recorded(SetTexture{{}, 0, nullptr}));
+    REQUIRE(jet2::calls::recorded(DrawVertices{{}, 4, 0, 3, nullptr}));
+    REQUIRE(jet2::calls::recorded(jet2::calls::EndScene{{}}));
     CHECK(ring.ring.front() == nullptr);
-    const auto seen_at_once = [&ring](const auto& record) {
-        REQUIRE(jet2::calls::recorded(record));
-        for (const RecordHeader* seen = ring.ring.front(); seen != nullptr; seen = ring.ring.front()) {
-            const auto type = static_cast<RecordType>(seen->type);
-            ring.ring.pop();
-            if (type == std::remove_reference_t<decltype(record)>::kType) return true;
-        }
-        return false;
-    };
-    CHECK(seen_at_once(DrawVertices{{}, 4, 0, 3, nullptr}));
-    CHECK(seen_at_once(jet2::calls::DrawIndexedVertices{{}, 4, 3, nullptr, nullptr}));
-    CHECK(seen_at_once(jet2::calls::DrawVerticesUP{{}, 4, 0, 12, nullptr}));
-    CHECK(seen_at_once(jet2::calls::DrawIndexedVerticesUP{{}, 4, 0, 12, 0, nullptr}));
-    CHECK(seen_at_once(jet2::calls::End{{}, nullptr}));
-    CHECK(seen_at_once(jet2::calls::Clear{{}, 0, 1, 0, 1.0f, 0, 0}));
-    CHECK(seen_at_once(jet2::calls::EndScene{{}}));
-    CHECK(ring.consumer.posts.load() == 0);   // publishing wakes nobody
+    REQUIRE(jet2::calls::recorded(jet2::calls::PresentFrame{{}}));
+    for (const RecordType type : {RecordType::kSetTexture, RecordType::kDrawVertices, RecordType::kEndScene,
+                                  RecordType::kPresentFrame}) {
+        REQUIRE(ring.ring.front() != nullptr);
+        CHECK(static_cast<RecordType>(ring.ring.front()->type) == type);
+        ring.ring.pop();
+    }
+    CHECK(ring.ring.front() == nullptr);
 }
 
 TEST_CASE("record write: a frame's end wakes a sleeping device thread") {
@@ -179,14 +172,10 @@ TEST_CASE("record write: a record larger than the ring takes is not written, and
     CHECK(jet2::calls::counters().records == 0);
 }
 
-TEST_CASE("record write: a record is seen by the engine's device thread without another record or a wake") {
+TEST_CASE("record write: the engine's device thread plays a full group without a wake") {
     Engine engine_under_test(Mode::Thread);
-    fake::hold_draws(true);
-    REQUIRE(jet2::calls::recorded(DrawVertices{{}, 4, 0, 3, nullptr}));   // the device thread waits in it
-    for (uintptr_t texture = 1; texture <= 3; texture++)                  // the fourth record wakes it
-        REQUIRE(jet2::calls::recorded(SetTexture{{}, 0, pointer(texture)}));
-    REQUIRE(jet2::calls::recorded(DrawVertices{{}, 4, 1, 3, nullptr}));   // wakes nobody
-    fake::hold_draws(false);
+    for (uint32_t n = 0; n < jet2::calls::DeviceThread::kGroup; n++)
+        REQUIRE(jet2::calls::recorded(DrawVertices{{}, 4, n, 3, nullptr}));
     CHECK(test::eventually([] { return engine.ring->drained(); }));
 }
 
