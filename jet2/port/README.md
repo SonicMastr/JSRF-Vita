@@ -91,3 +91,30 @@ gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 i
 (The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
 main memory), and the number in brackets what they would take as float4s.
 
+## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
+
+The GPU's vertex work is the limit in the busiest views: tiling throws most triangles away because they face away or lie
+outside the screen. A kept mesh's triangles, in their order, can be cut into runs of consecutive triangles, each with a
+box of its positions and a cone of its triangles' normals (`gxm/runs.h`). A run is left out of a draw only when it
+provably shows nothing: its box is behind the eye, or in front of it and outside one edge of the pixels the draw can
+write, or in front of it with every triangle facing the culled way. The triangles drawn are the mesh's own, in their own
+order, so depth ties and blending give the same picture. Only draws whose vertex program makes its position linearly from
+ATTR0 (`gxm/position_form.h`: the transforming fixed pipeline and NV2A programs without relative addressing) are tested.
+Set it with `--env JET2_GXM_RUNS=<value>`.
+
+| Value | What happens |
+|---|---|
+| unset (default) | no runs are made; every draw is whole |
+| `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
+
+`JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 64, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw
+rather takes along than start another range (default 48). With `count` the log has, each second, per frame:
+
+```
+gxm: runs: a frame 900 draws with runs (40 kept without, 120 left out whole), 160000 triangles, 60000 facing away, 30000 out of view; indices 210000 of 480000, vertices only left out use 130000 of 290000; 9000 runs tested, 1100 ranges, test 0.60 ms; 812 meshes hold 1200000 bytes of runs
+```
+
+(The numbers are made up to show the fields.) `vertices only left out use` is what a draw of the ranges would at least
+save of the vertex work, and `test` the time of the test itself (the counting of those vertices is not in it, but slows
+the frame down while counting).
+

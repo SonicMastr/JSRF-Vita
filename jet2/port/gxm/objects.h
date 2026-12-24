@@ -20,7 +20,9 @@
 #include "draw_census.h"
 #include "geometry.h"
 #include "region.h"
+#include "runs.h"
 #include "gpu.h"
+#include "position_form.h"
 #include "programs.h"
 #include "targets.h"
 #include "texture_facts.h"
@@ -65,6 +67,9 @@ struct Shader {
     // Of a vertex program, the rows of its constants a draw reads; unknown (every row) with JET2_GXM_ROWS=all. The
     // render thread looks at `fixed` only: the rows every draw writes.
     jet2::gxm::ConstantPlan constants;
+    // Of a vertex program, how it makes its position, while runs are made (JET2_GXM_RUNS); null: not linear in
+    // ATTR0 alone (position_form.h).
+    std::unique_ptr<jet2::gxm::PositionForm> position;
     void* render = nullptr;           // the render thread's
 };
 
@@ -87,6 +92,7 @@ struct Geometry {
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the device layer's (region.h)
+    std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS, or null (runs.h); the device layer's
 };
 
 }  // namespace gpu

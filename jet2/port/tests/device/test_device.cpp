@@ -1641,3 +1641,157 @@ TEST_CASE("device: creations, draws, releases and copies while the scan thread r
     // the end comes with scans waiting
     for (uint32_t n = 0; n < 20; ++n) s.make_corner(128);
 }
+
+// ---- runs of kept meshes (gxm/runs.h, JET2_GXM_RUNS) -----------------------------------------------------------------
+
+namespace {
+
+// Two squares of 8x8 quads facing the eye in one mesh at z = 10, one around x = 0 and one around x = 40 (outside the
+// view), drawn by the pipeline of kLinearSource with X = x, Y = y and W = z.
+struct RunScene : Scene {
+    explicit RunScene(Harness& harness) : Scene(harness) {
+        linear = harness.device->CreateShader(gpu::STAGE_VERTEX, kLinearSource, 1);
+        draw.vertexShader = linear;
+        constants_v.assign(384, 0);
+        const auto set = [this](uint32_t byte, float x, float y, float z, float w) {
+            const float v[4] = {x, y, z, w};
+            std::memcpy(constants_v.data() + byte, v, sizeof v);
+        };
+        set(0, 1.0f / 480, 1.0f / 272, 1, 0);   // screen
+        set(16, 0, 0, 960, 544);                // screenView
+        set(320, 1, 0, 0, 0);
+        set(336, 0, 1, 0, 0);
+        set(352, 0, 0, 1, 1);
+        draw.vertexConstants = constants_v.data();
+        draw.vertexConstantBytes = 384;
+        draw.vertexConstantsGeneration = 7;
+        for (const float centre : {0.0f, 40.0f}) {
+            const uint32_t base = static_cast<uint32_t>(mesh.size() / 4);
+            for (uint32_t j = 0; j <= 8; ++j)
+                for (uint32_t i = 0; i <= 8; ++i) {
+                    const float p[4] = {centre + float(i) - 4, float(j) - 4, 10, 1};
+                    mesh.insert(mesh.end(), p, p + 4);
+                }
+            const auto at = [base](uint32_t i, uint32_t j) { return base + j * 9 + i; };
+            for (uint32_t j = 0; j < 8; ++j)
+                for (uint32_t i = 0; i < 8; ++i) {
+                    const uint32_t q[6] = {at(i, j + 1), at(i + 1, j + 1), at(i, j),
+                                           at(i + 1, j + 1), at(i + 1, j), at(i, j)};
+                    mesh_indices.insert(mesh_indices.end(), q, q + 6);
+                }
+        }
+    }
+
+    gpu::Geometry* create(uint32_t topology = gpu::TOPOLOGY_TRIANGLES) {
+        jet2_gxm_geometry_topology(topology, 1);
+        gpu::Geometry* geometry = harness.device->CreateGeometry(
+            mesh.data(), 16, static_cast<uint32_t>(mesh.size() / 4), mesh_indices.data(),
+            static_cast<uint32_t>(mesh_indices.size()));
+        REQUIRE(geometry);
+        return geometry;
+    }
+
+    void submit(gpu::Geometry* geometry) {
+        draw.geometry = geometry;
+        draw.vertices = nullptr;
+        draw.indices = nullptr;
+        draw.vertexCount = static_cast<uint32_t>(mesh.size() / 4);
+        draw.indexCount = static_cast<uint32_t>(mesh_indices.size());
+        draw.state.topology = gpu::TOPOLOGY_TRIANGLES;
+        harness.device->Submit(draw);
+    }
+
+    std::string runs_line() {
+        harness.frame();
+        log_lines().clear();
+        harness.device->log_stats();
+        for (const std::string& line : log_lines())
+            if (line.find("gxm: runs:") == 0) return line;
+        return std::string();
+    }
+
+    gpu::Shader* linear;
+    std::vector<float> mesh;
+    std::vector<uint32_t> mesh_indices;
+};
+
+}  // namespace
+
+TEST_CASE("device: without JET2_GXM_RUNS no runs are made") {
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    CHECK(geometry->runs == nullptr);
+    CHECK(s.linear->position == nullptr);
+    s.submit(geometry);
+    CHECK(s.runs_line().empty());
+}
+
+TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what would be left out, drawing all") {
+    const Environment mode("JET2_GXM_RUNS", "count");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    CHECK(s.linear->position != nullptr);
+    CHECK(s.vertex->position == nullptr);   // kVertexSource has no position of the known forms
+    gpu::Geometry* geometry = s.create();
+    REQUIRE(geometry->runs != nullptr);
+    CHECK(geometry->runs->count == 32);
+    s.submit(geometry);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].geometry == geometry);
+    const std::string line = s.runs_line();
+    CAPTURE(line);
+    CHECK(line.find("a frame 1 draws with runs (0 kept without, 0 left out whole), 256 triangles, 0 facing away, "
+                    "128 out of view; indices 384 of 768, vertices only left out use 81 of 162; 32 runs tested, "
+                    "1 ranges") != std::string::npos);
+    CHECK(line.find("1 meshes hold") != std::string::npos);
+
+    // culled the other way: the square in view faces away too
+    s.draw.state.cull = gpu::CULL_FRONT;
+    s.submit(geometry);
+    const std::string culled = s.runs_line();
+    CAPTURE(culled);
+    CHECK(culled.find("(0 kept without, 1 left out whole), 256 triangles, 128 facing away, 128 out of view") !=
+          std::string::npos);
+
+    h.device->Release(geometry);
+    CHECK(s.runs_line().empty());   // no draws, no runs held: nothing to say
+}
+
+TEST_CASE("device: a mesh of another topology than the draw's, or without the position first, is drawn whole") {
+    const Environment mode("JET2_GXM_RUNS", "count");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* lines = s.create(gpu::TOPOLOGY_LINES);
+    CHECK(lines->runs == nullptr);
+    jet2_gxm_geometry_topology(gpu::TOPOLOGY_TRIANGLES, 1u << 3);
+    gpu::Geometry* unplaced = h.device->CreateGeometry(s.mesh.data(), 16, static_cast<uint32_t>(s.mesh.size() / 4),
+                                                       s.mesh_indices.data(),
+                                                       static_cast<uint32_t>(s.mesh_indices.size()));
+    CHECK(unplaced->runs == nullptr);
+    gpu::Geometry* strip = s.create(gpu::TOPOLOGY_TRIANGLE_STRIP);
+    REQUIRE(strip->runs != nullptr);
+    s.submit(strip);   // drawn as a list: not the order its runs were made for
+    const std::string line = s.runs_line();
+    CAPTURE(line);
+    CHECK(line.find("a frame 0 draws with runs (1 kept without") != std::string::npos);
+}
+
+TEST_CASE("device: the runs of a mesh the scan thread scans are there once it is published") {
+    const Environment mode("JET2_GXM_RUNS", "count");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand);
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    CHECK(geometry->runs == nullptr);
+    CHECK(h.scan() > 0);
+    h.frame();
+    REQUIRE(geometry->runs != nullptr);
+    CHECK(geometry->runs->count == 32);
+    h.device->Release(geometry);
+    h.frame();
+}

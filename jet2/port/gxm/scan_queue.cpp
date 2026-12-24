@@ -76,7 +76,7 @@ bool ScanQueue::run_one() {
         const uint32_t vertex_bytes = job.stride * job.vertex_count;
         job.geometry_scan = scan_geometry(reinterpret_cast<const float*>(block), job.stride, job.vertex_count,
                                           reinterpret_cast<const uint32_t*>(block + vertex_bytes), job.index_count,
-                                          job.address_wanted);
+                                          job.address_wanted, job.runs);
     }
     staging_.release(job.block);
     job.us = static_cast<uint32_t>(create_clock_us() - began);

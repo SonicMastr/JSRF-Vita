@@ -12,6 +12,7 @@
 #include "constant_plan.h"
 #include "gpu.h"
 #include "region.h"
+#include "runs.h"
 
 namespace jet2::gxm {
 
@@ -32,10 +33,11 @@ struct GeometryScan {
     CoordinateBox boxes[16];
     std::vector<TriangleCells> triangle_cells;
     std::vector<AddressColumn> address_values;
+    std::unique_ptr<MeshRuns> runs;   // runs.h
 };
 // Of a mesh to be kept: `vertices` of `stride` bytes of float4s and its indices. `address_wanted`: the vertex values
-// that vertex programs take a0 from (ConstantPlan::columns of every one so far).
+// that vertex programs take a0 from (ConstantPlan::columns of every one so far). `runs`: how its runs are made.
 GeometryScan scan_geometry(const float* vertices, uint32_t stride, uint32_t vertex_count, const uint32_t* indices,
-                           uint32_t index_count, uint64_t address_wanted);
+                           uint32_t index_count, uint64_t address_wanted, const RunSettings& runs = {});
 
 }  // namespace jet2::gxm
