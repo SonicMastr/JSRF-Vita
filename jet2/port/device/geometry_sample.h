@@ -56,6 +56,9 @@ public:
         return !indices || word(indices, index_bytes, which) == index_[which];
     }
 
+    // Gives the place last taken to the next use again, to look at it once more.
+    void rewind() { next_--; }
+
     // The next place of each buffer for a reader elsewhere (verifier.h Look): where its words are and what take() read
     // there. The place is taken, as same_at_next_place takes it. False, with nothing taken, for a buffer under four
     // bytes, which a reader of words would read past.

@@ -1,0 +1,152 @@
+// The kept draws' entries as a draw reads them (kept_table.h): what is found for which key, what leaves the table, and
+// that the frames it was drawn in reach the full entries.
+#include "doctest.h"
+
+#include <stdint.h>
+
+#include <atomic>
+#include <vector>
+
+#include "generation_memo.h"
+#include "kept_table.h"
+#include "verify.h"
+
+using jet2::device::KeptHot;
+using jet2::device::KeptTable;
+
+namespace {
+
+// As host/device.cpp's GeometryKey: 32 bytes on the Vita.
+struct Key {
+    uint32_t indices, vertices;
+    uint64_t layout;
+    uint32_t count, first, stride, type;
+    bool operator==(const Key & o) const {
+        return indices == o.indices && vertices == o.vertices && layout == o.layout && count == o.count &&
+               first == o.first && stride == o.stride && type == o.type;
+    }
+};
+
+struct Full {
+    unsigned frame = 0;
+};
+
+using Table = KeptTable<Key, Full>;
+
+Key key_of(unsigned n) { return { 0x81000000u + n * 64, 0x82000000u, 7, 36, 0, 32, 5 }; }
+
+KeptHot hot_of(unsigned n, unsigned frame) {
+    KeptHot hot = {};
+    hot.vertex_count = uint16_t(n);
+    hot.frame = frame;
+    return hot;
+}
+
+}  // namespace
+
+TEST_CASE("what was filled is found again, and only for the whole key") {
+    static Table table;
+    Full full;
+    CHECK(table.find(key_of(1)) == Table::kNone);
+    jet2::device::GeometrySample samples;
+    table.fill(key_of(1), hot_of(1, 10), &full, samples);
+    const unsigned slot = table.find(key_of(1));
+    REQUIRE(slot != Table::kNone);
+    CHECK(table.hot(slot).vertex_count == 1);
+    CHECK(table.full(slot) == &full);
+    for (int field = 0; field < 7; field++) {
+        Key other = key_of(1);
+        uint32_t * words[] = { &other.indices, &other.vertices, nullptr, &other.count, &other.first, &other.stride,
+                               &other.type };
+        if (words[field]) (*words[field])++;
+        else other.layout += uint64_t(1) << 32;
+        CHECK(table.find(other) == Table::kNone);
+    }
+}
+
+TEST_CASE("an entry is two lines of 32 bytes on the Vita") {
+    // the PC's pointers are twice as long: the Vita build holds the header's static_assert
+    CHECK((sizeof(void *) != 4 || (sizeof(KeptHot) == 32 && Table::kEntryBytes == 64)));
+}
+
+TEST_CASE("two keys of one set are both found, and a third takes the place of the one drawn longest ago") {
+    static Table table;
+    Full a, b, c;
+    jet2::device::GeometrySample samples;
+    // keys of one set: found by trying
+    std::vector<Key> same;
+    for (unsigned n = 0; same.size() < 3 && n < 100000; n++)
+        if (Table::set_of(key_of(n)) == Table::set_of(key_of(0))) same.push_back(key_of(n));
+    REQUIRE(same.size() == 3);
+    table.fill(same[0], hot_of(1, 5), &a, samples);
+    table.fill(same[1], hot_of(2, 9), &b, samples);
+    CHECK(table.find(same[0]) != Table::kNone);
+    CHECK(table.find(same[1]) != Table::kNone);
+    table.fill(same[2], hot_of(3, 10), &c, samples);
+    CHECK(table.find(same[2]) != Table::kNone);
+    CHECK(table.find(same[1]) != Table::kNone);
+    CHECK(table.find(same[0]) == Table::kNone);
+    CHECK(a.frame == 5);   // its frame goes back to its full entry as it leaves
+    // filled again under its own key: it keeps its place
+    table.fill(same[1], hot_of(4, 11), &b, samples);
+    CHECK(table.hot(table.find(same[1])).vertex_count == 4);
+    CHECK(table.find(same[2]) != Table::kNone);
+}
+
+TEST_CASE("forgetting a key and clearing the table give every full entry the frame it was last drawn in") {
+    static Table table;
+    Full full[100];
+    jet2::device::GeometrySample samples;
+    for (unsigned n = 0; n < 100; n++) table.fill(key_of(n), hot_of(n, 100 + n), &full[n], samples);
+    for (unsigned n = 0; n < 100; n++) {
+        const unsigned slot = table.find(key_of(n));
+        if (slot != Table::kNone) table.hot(slot).frame = 500 + n;   // drawn since
+    }
+    table.forget(key_of(3));
+    CHECK(table.find(key_of(3)) == Table::kNone);
+    CHECK(full[3].frame == 503);
+    table.clear();
+    for (unsigned n = 0; n < 100; n++) {
+        CHECK(table.find(key_of(n)) == Table::kNone);
+        CHECK(full[n].frame >= 100 + n);
+    }
+    CHECK(full[99].frame == 599);
+}
+
+TEST_CASE("a generation is asked for again after any announced write, and for another base") {
+    static jet2::device::Generations generations;
+    std::atomic<uint32_t> announced{0};
+    const auto written = [&](uintptr_t base) {   // as hooks.h written
+        generations.written(base);
+        announced.fetch_add(1);
+    };
+    jet2::device::GenerationMemo memo;
+    constexpr uintptr_t A = 0x81000000, B = 0x82000040;
+    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    CHECK(memo.of(generations, announced, B) == generations.of(B));
+    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    const uint32_t before = generations.of(A);
+    written(A);
+    CHECK(memo.of(generations, announced, A) != before);
+    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    generations.everything_written();
+    announced.fetch_add(1);
+    CHECK(memo.of(generations, announced, A) == generations.of(A));
+}
+
+TEST_CASE("a turn told ahead is the one the schedule takes") {
+    jet2::device::Schedule schedule(8, 64);
+    jet2::device::Verify verify;
+    schedule.start(verify);
+    for (int frame = 0; frame < 600; frame++) {
+        schedule.next_frame();
+        const bool told = int32_t(schedule.frame() - schedule.next_turn(verify)) >= 0;
+        CHECK(schedule.due(verify) == told);
+    }
+    jet2::device::Schedule never(0);
+    jet2::device::Verify other;
+    never.start(other);
+    CHECK_FALSE(int32_t(never.frame() - never.next_turn(other)) >= 0);
+    jet2::device::Schedule always(1);
+    CHECK(int32_t(always.frame() - always.next_turn(other)) >= 0);
+}

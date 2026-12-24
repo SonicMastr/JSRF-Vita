@@ -125,10 +125,14 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(device.count('Prepare(attributes, place, r)'), 3)   # PrepareChecked's two, PrepareDraw's one
 
     def test_a_kept_draw_reads_one_sampled_place_of_each_buffer_at_a_use(self):
+        # the look goes to the worker while its switch is on and the entry was never found changed; else the draw
+        # reads the two words itself
         device = patched('device.cpp')
         kept = function(device, 'static bool DrawKept(')
-        self.assertIn('const bool sampleSame = e.samples.same_at_next_place(vertices, vertexBytes, indices, '
-                      'indexBytes);', kept)
+        self.assertIn('const bool sampleSame = (jet2::device::sample_later.on() && !e.changes &&\n\t\t\t'
+                      'jet2::device::tracker.look_later(e.samples, e.verify, { vertices, vertexBytes }, '
+                      '{ indices, indexBytes }, buffer->Data, vertexWritten)) ||\n\t\t'
+                      'e.samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes);', kept)
         self.assertIn('|| !sampleSame || jet2::device::tracker.geometry_due(', kept)
         # hashed and found as it was kept: all the places are read again
         self.assertIn('e.vertexWritten = vertexWritten;\n\t\te.samples.take(vertices, vertexBytes, indices, '
@@ -140,6 +144,24 @@ class PatchedDevice(unittest.TestCase):
         self.assertNotIn('e.sample =', device)
         entry = device[device.index('struct GeometryEntry {'):]
         self.assertIn('jet2::device::GeometrySample samples;', entry[:entry.index('\n};\n')])
+
+    def test_a_draw_from_the_table_checks_what_the_long_way_checks_and_the_long_way_drops_the_copy_first(self):
+        device = patched('device.cpp')
+        hot = function(device, 'static int DrawHot(')
+        for check in ('indexWritten != hot.index_written || vertexWritten != hot.vertex_written',
+                      'jet2::device::tracker.schedule.frame() - hot.turn', 'tracker.suspected(e->verify)',
+                      'jet2::device::sample_later.on() && jet2::device::tracker.look_later(samples, e->verify',
+                      '!samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes)'):
+            self.assertIn(check, hot)
+        kept = function(device, 'static bool DrawKept(')
+        dropped = kept.index('s_kept.forget(key);')
+        self.assertLess(kept.index('tracker.geometry_demoted(buffer->Data)'), kept.index('DrawHot(key,'))
+        self.assertLess(dropped, kept.index('GeometryEntry & e = s_recentGeometry.of('))
+        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e);'))
+        # an entry found changed once is never copied, and the sweep that erases entries clears the copies first
+        self.assertIn('if (e.changes || ', function(device, 'static void KeepHot('))
+        sweep = function(device, 'static void GeometryFrame() {')
+        self.assertLess(sweep.index('s_kept.clear();'), sweep.index('it = s_geometry.erase(it);'))
 
     def test_a_draw_steps_over_the_debug_paths_nothing_switched_on(self):
         device = patched('device.cpp')
