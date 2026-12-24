@@ -3,7 +3,10 @@
 // output frame after another, write every output sample to one file and every voice's play position and status after
 // every frame to another: the second must be the same byte for byte, the first within -90 dB.
 //
-//   mixer_compare <samples> <positions> <frames> <voice or -1 for all> <spatial output> <xboxdsp> <switches>
+//   mixer_compare <samples> <positions> <frames> <voice, -1 for all, -2 for all of them loud> <spatial output> <xboxdsp>
+//       <switches>
+//
+// Loud: every voice at full volume, the 2D ones into the front pair four times over, so that the limiter turns the sum down now and then and lets it back up.
 //
 // switches, of the build with the faster ways (-DMIXER_SWITCHES): on, off (every one of them off) or turn (they all
 // turn every few frames, so that a voice's state goes back and forth between the two ways).
@@ -84,6 +87,8 @@ void Occlude(Buffer * b, LONG amount) {
 	IDirectSoundBuffer_SetI3DL2Source(b, &source, 0);
 }
 
+bool s_loud;
+
 void NewVoice(int kind) {
 	Voice & v = s_voices[kind];
 	switch (kind) {
@@ -109,6 +114,13 @@ void NewVoice(int kind) {
 	if (kind == TONE) IDirectSoundBuffer_SetLoopRegion(b, 500 * 2, 1001 * 2);
 	if (kind == ADPCM_STEREO_LOOP) IDirectSoundBuffer_SetLoopRegion(b, 2 * 72, 72);
 	if (kind == FAST) IDirectSoundBuffer_SetFrequency(b, 150000);
+	if (s_loud) {
+		IDirectSoundBuffer_SetVolume(b, 0);
+		// the front pair four times over, so that the sum passes full scale
+		const MixBinVolumePair pairs[8] = { { 0, 0 }, { 1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 1, 0 } };
+		const MixBins bins = { 8, pairs };
+		if (!v.threeD) IDirectSoundBuffer_SetMixBins(b, &bins);
+	}
 	IDirectSoundBuffer_Play(b, 0, 0, v.loops ? 1 : 0);
 }
 
@@ -119,7 +131,7 @@ void Call(int kind, long frame) {
 	switch (Random(12)) {
 	case 0: IDirectSoundBuffer_Play(b, 0, 0, v.loops ? 1 : 0); break;
 	case 1: if (Random(4) == 0) IDirectSoundBuffer_Stop(b); break;
-	case 2: IDirectSoundBuffer_SetVolume(b, -(LONG)Random(2000)); break;
+	case 2: IDirectSoundBuffer_SetVolume(b, s_loud ? 0 : -(LONG)Random(2000)); break;
 	case 3:
 		IDirectSoundBuffer_SetCurrentPosition(b,
 			v.adpcm ? Random(v.frames / 64) * 36 : Random(v.frames) * v.frameBytes);
@@ -143,7 +155,7 @@ void Call(int kind, long frame) {
 	case 9: {
 		const MixBinVolumePair pairs[3] = { { 0, -(LONG)Random(600) }, { 1, -(LONG)Random(600) }, { Random(6), -900 } };
 		const MixBins bins = { 2 + Random(2), pairs };
-		if (!v.threeD && frame % 3 == 0) IDirectSoundBuffer_SetMixBins(b, Random(4) ? &bins : nullptr);
+		if (!s_loud && !v.threeD && frame % 3 == 0) IDirectSoundBuffer_SetMixBins(b, Random(4) ? &bins : nullptr);
 		break;
 	}
 	default: break;
@@ -159,7 +171,8 @@ int main(int argc, char ** argv) {
 	}
 	FILE * samples = fopen(argv[1], "wb"), * positions = fopen(argv[2], "wb");
 	const long frames = atol(argv[3]);
-	const int only = atoi(argv[4]);
+	const int voice = atoi(argv[4]), only = voice < 0 ? -1 : voice;
+	s_loud = voice == -2;
 	const spatial::Output output = (spatial::Output)atoi(argv[5]);
 	g_options.xboxDsp = atoi(argv[6]);
 	const std::string switches = argv[7];
@@ -184,7 +197,7 @@ int main(int argc, char ** argv) {
 	if (only >= 0) s_statsOn = true;   // the other way through the limiter as well
 
 	static float out[FRAME * spatial::MAX_CHANNELS];
-	long heard = 0;
+	long heard = 0, limited = 0;
 	for (long frame = 0; frame < frames; frame++) {
 #ifdef MIXER_SWITCHES
 		jet2::ab::frame_end((uint64_t)(frame + 1) * 150000);   // a turn every seven frames
@@ -224,11 +237,20 @@ int main(int argc, char ** argv) {
 				heard++;
 				break;
 			}
+		for (int k = 0; k < FRAME * channels; k++)
+			if (out[k] > 0.9f || out[k] < -0.9f) {
+				limited++;
+				break;
+			}
 	}
 	fclose(samples);
 	fclose(positions);
 	if (heard * 4 < frames) {
 		fprintf(stderr, "sound in only %ld of %ld frames\n", heard, frames);
+		return 1;
+	}
+	if (s_loud && (limited == 0 || limited * 2 > frames)) {
+		fprintf(stderr, "the loud run is near full scale in %ld of %ld frames\n", limited, frames);
 		return 1;
 	}
 	return 0;

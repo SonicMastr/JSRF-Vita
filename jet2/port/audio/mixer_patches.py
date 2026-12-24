@@ -29,7 +29,55 @@ def host_edits():
          '#include "../audio/listener_marks.h"\n'
          '#include "../audio/mixer_switches.h"\n'
          '#include "../audio/sinc_frame.h"\n'
-         '#include "../audio/awake_voices.h"\n', 1, "the mixer's faster ways"),
+         '#include "../audio/awake_voices.h"\n'
+         '#include "../audio/gain_ramp.h"\n', 1, "the mixer's faster ways"),
+        # the loops after a voice's samples, in vector registers
+        (FILE, 'void MixVoice(Buffer & b, float bins[BINS][FRAME], float placed[spatial::MAX_CHANNELS][FRAME]) {\n',
+         'void MixVoice(Buffer & b, float bins[BINS][FRAME], float placed[spatial::MAX_CHANNELS][FRAME]) {\n'
+         '\tconst bool jet2_bus = jet2audio::m33::bus.on();   // [jet2/port/audio]\n'
+         '\tstatic_assert(FRAME == jet2audio::RAMP_SAMPLES);\n', 1, 'one look at the switch a voice'),
+        (FILE, '\t\tfor (int i = 0; i < FRAME; i++) {\n\t\t\tfloat in = source[0][i];\n',
+         '\t\tif (jet2_bus && !xbox)   // [jet2/port/audio] the two low passes side by side\n'
+         '\t\t\tjet2audio::LowPasses(source[0], b.directState, b.reverbState, directA, reverbA, direct, reverb);\n'
+         '\t\telse for (int i = 0; i < FRAME; i++) {\n\t\t\tfloat in = source[0][i];\n', 1, "a 3D voice's low passes"),
+        (FILE, '\t\t\tfor (int i = 0; i < FRAME; i++) {\n\t\t\t\tgain += delta;\n'
+         '\t\t\t\tsound[i] = direct[i] * gain;\n\t\t\t}\n',
+         '\t\t\tif (jet2_bus)   // [jet2/port/audio]\n'
+         '\t\t\t\tjet2audio::RampInto(sound, direct, gain, delta);\n'
+         '\t\t\telse for (int i = 0; i < FRAME; i++) {\n\t\t\t\tgain += delta;\n'
+         '\t\t\t\tsound[i] = direct[i] * gain;\n\t\t\t}\n', 1, "a placed sound's volume"),
+        (FILE, '\t\tfor (int i = 0; i < FRAME; i++) {\n\t\t\tgain += delta;\n\t\t\tto[i] += from[i] * gain;\n\t\t}\n',
+         '\t\tif (jet2_bus)   // [jet2/port/audio]\n'
+         '\t\t\tjet2audio::AddRamp(to, from, gain, delta);\n'
+         '\t\telse for (int i = 0; i < FRAME; i++) {\n\t\t\tgain += delta;\n\t\t\tto[i] += from[i] * gain;\n\t\t}\n',
+         1, "a voice's volume into a mix bin"),
+        # the limiter while nothing is to be turned down
+        (FILE, '\tfor (int i = 0; i < FRAME; i++) {\n\t\tfloat peak = 0.0f;\n',
+         '\t// [jet2/port/audio] a frame with nothing to turn down is made at once\n'
+         '\tconst bool jet2_quiet = jet2audio::m33::bus.on() && channels == 2 && !s_statsOn\n'
+         '\t\t&& jet2audio::QuietLimiter(out, mix, delayed, wanted, limiterAt, limiterGain, MASTER, CEILING);\n'
+         '\tfor (int i = jet2_quiet ? FRAME : 0; i < FRAME; i++) {\n\t\tfloat peak = 0.0f;\n', 1,
+         'the limiter with nothing to do'),
+        # host/spatial.cpp: a speaker's ramp, and the game's six channels into two
+        ('spatial.cpp', '#include "hrtf.h"\n',
+         '#include "hrtf.h"\n'
+         '#include "../audio/mixer_switches.h"\n'
+         '#include "../audio/gain_ramp.h"\n', 1, "the mixer's faster ways"),
+        ('spatial.cpp', '\tfor (int c = 0; c < s_channels; c++) {\n\t\tfloat gain = fresh ? gains[c]',
+         '\tstatic_assert(FRAME == jet2audio::RAMP_SAMPLES);\n'
+         '\tconst bool jet2_bus = jet2audio::m33::bus.on();   // [jet2/port/audio]\n'
+         '\tfor (int c = 0; c < s_channels; c++) {\n\t\tfloat gain = fresh ? gains[c]', 1, 'one look at the switch a sound'),
+        ('spatial.cpp', '\t\tfor (int i = 0; i < FRAME; i++) {\n\t\t\tgain += step;\n\t\t\tto[i] += in[i] * gain;\n\t\t}\n',
+         '\t\tif (jet2_bus)   // [jet2/port/audio]\n'
+         '\t\t\tjet2audio::AddRamp(to, in, gain, step);\n'
+         '\t\telse for (int i = 0; i < FRAME; i++) {\n\t\t\tgain += step;\n\t\t\tto[i] += in[i] * gain;\n\t\t}\n',
+         1, "a placed sound into a speaker"),
+        ('spatial.cpp', "\t\t// channel left out\n",
+         '\t\t// channel left out\n'
+         '\t\tif (jet2audio::m33::bus.on()) {   // [jet2/port/audio] the same, four samples at a time\n'
+         '\t\t\tjet2audio::FoldBed(&speakers[0][0], out[0], out[1], ROOT_HALF);\n'
+         '\t\t\treturn;\n'
+         '\t\t}\n', 1, "the game's six channels into two"),
         # the walk over the voices that can need it
         (FILE, '\t\tEnterCriticalSection(&s_lock);\n\t\tInterlockedDecrement(&s_waiting);\n',
          '\t\tEnterCriticalSection(&s_lock);\n'

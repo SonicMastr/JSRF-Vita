@@ -17,5 +17,8 @@ inline jet2::ab::Switch walk("JET2_M33_MIX_WALK");
 // The direct path looks only at the bins that a voice wrote and rounds them in vector registers (effects_path.h).
 inline jet2::ab::Switch direct("JET2_M33_MIX_DIRECT");
 
+// The loops after a voice's samples are made, in vector registers (gain_ramp.h).
+inline jet2::ab::Switch bus("JET2_M33_MIX_BUS");
+
 }  // namespace m33
 }  // namespace jet2audio
