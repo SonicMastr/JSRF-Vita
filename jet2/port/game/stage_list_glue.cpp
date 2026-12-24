@@ -12,6 +12,7 @@
 #include <string>
 
 #include "../gxm/wake_vita.h"
+#include "../profile/ab_switch.h"
 #include "host.h"
 #include "stage_list_glue.h"
 #include "stage_list_known.h"
@@ -20,6 +21,8 @@
 Jet2KnownMeshes jet2_known_meshes;
 
 namespace {
+
+jet2::ab::Switch s_take_list("JET2_M35_LIST");
 
 jet2::gxm::SemaWake s_work, s_finished;
 jet2::stage_list::HandOver s_hand_over(s_work, s_finished);
@@ -82,6 +85,8 @@ extern "C" void jet2_list_wait(void) {
 }
 
 extern "C" unsigned long long jet2_list_now_us(void) { return sceKernelGetProcessTimeWide(); }
+
+extern "C" int jet2_list_takes(void) { return s_take_list.on(); }
 
 extern "C" int jet2_list_counting(void) {
     static const bool on = env_on("JET2_M35_COUNT");

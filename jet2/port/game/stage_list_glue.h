@@ -2,7 +2,8 @@
 // it runs on, the clock, the switches and the log. Game units include no header of the port's C++, so this is C.
 #pragma once
 
-// What the job did, summed since the last line (every second with JET2_M35_COUNT=1 or JET2_M35_CHECK=1).
+// What the job did, summed since the last line (every second with JET2_M35_COUNT=1 or JET2_M35_CHECK=1). The list is
+// compared with the game's (differ_list) only where the game's walk runs: with JET2_M35_CHECK=1 or JET2_M35_LIST=0.
 struct Jet2ListNumbers {
     unsigned lists;          // lists of the game that a job had made
     unsigned not_started;    // ... and that no job was started for
@@ -31,6 +32,7 @@ extern "C" {
 void jet2_list_post(void (*run)(void *), void * argument);
 void jet2_list_wait(void);              // until the posted job is done
 unsigned long long jet2_list_now_us(void);
+int jet2_list_takes(void);              // JET2_M35_LIST (on unless 0): ListSorted takes the job's list
 int jet2_list_counting(void);           // JET2_M35_COUNT=1
 int jet2_list_checking(void);           // JET2_M35_CHECK=1
 void jet2_list_report(const Jet2ListNumbers * numbers);   // the log's line

@@ -46,8 +46,10 @@ struct D3DVECTOR4 {
 // --- the matrix stack (engine/MatrixStack.cpp) and the game's float helpers ---
 static float g_matrixStack[64][16];
 static float * g_top = g_matrixStack[0];
+static unsigned long long g_pushes;   // PushMatrix calls: none when the job's list is taken
 static float * GetCurrentMatrixPointer() { return g_top; }
 static void PushMatrix() {
+    g_pushes++;
     engine::matrix::copy_matrix(g_top + 16, g_top);
     g_top += 16;
 }
@@ -194,6 +196,7 @@ Jet2KnownMeshes jet2_known_meshes;
 }
 static bool g_threaded = true;
 static int g_counting = 1;
+static int g_takes, g_checking;
 static jet2::gxm::CvWakeSignal g_work, g_finished;
 static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
 static unsigned long long g_reportedLines;
@@ -210,7 +213,8 @@ extern "C" unsigned long long jet2_list_now_us(void) {
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 extern "C" int jet2_list_counting(void) { return g_counting; }
-extern "C" int jet2_list_checking(void) { return 0; }
+extern "C" int jet2_list_checking(void) { return g_checking; }
+extern "C" int jet2_list_takes(void) { return g_takes; }
 extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 
 #include "original_radix.inc"
@@ -440,7 +444,7 @@ enum Change { kNone, kMatrix, kMatrixSign, kRegions, kVolume, kNear, kFar, kStag
 
 int main() {
     std::thread worker([] { g_handOver.serve([](uint32_t) {}); });
-    unsigned long long frames = 0, taken = 0, objects = 0;
+    unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0;
     for (int round = 0; round < 700; round++) {
         World world;
         World other;
@@ -453,6 +457,8 @@ int main() {
             random_view();
             const Change change = frame >= 2 && one_in(3) ? (Change)pick(1, kChanges - 1) : kNone;
             if (change == kMatrixSign) g_top[3] = 0.0f;
+            g_takes = one_in(3) ? 0 : 1;
+            g_checking = one_in(8);
             const Jet2ListNumbers was = s_jet2Numbers;
             const StageBin * const jobStage = s_jet2Stage;   // of the last list asked for
             const bool expectJob = jobStage != NULL;
@@ -472,7 +478,9 @@ int main() {
             float nearest = listed.bin.ListSortedOriginal();
             const List want = read_list(listed.bin, nearest);
             clear_draws(listed);
+            const unsigned long long pushesWas = g_pushes;
             nearest = bin.ListSorted();
+            const unsigned long long pushes = g_pushes - pushesWas;
             CHECK(read_list(bin, nearest) == want);
 
             CHECK(s_jet2Numbers.differ_list == was.differ_list);
@@ -492,6 +500,10 @@ int main() {
                 CHECK((s_jet2Numbers.other_volume != was.other_volume) ==
                       (compared && (change == kVolume || change == kNear || change == kFar)));
             }
+            // the walk pushes a matrix an object; a list that is taken from the job pushes none
+            const bool fromJob = took && g_takes && !g_checking;
+            CHECK(pushes == (fromJob ? 0 : want.objects.size()));
+            fromJobs += fromJob;
             if (took) {
                 taken++;
                 objects += s_jet2Job.count;
@@ -526,10 +538,11 @@ int main() {
     }
     g_handOver.stop();
     worker.join();
-    printf("stage list: %llu draws of %llu taken from the job, %llu objects, %llu meshes (%llu hidden) and %llu parts "
-           "as the game's tests answer\n",
-           taken, frames, objects, g_checkedMeshes, g_hiddenMeshes, g_checkedParts);
+    printf("stage list: %llu draws of %llu had a job's list (%llu took it), %llu objects, %llu meshes (%llu hidden) "
+           "and %llu parts as the game's tests answer\n",
+           taken, frames, fromJobs, objects, g_checkedMeshes, g_hiddenMeshes, g_checkedParts);
     CHECK(taken > frames / 3);
+    CHECK(fromJobs > frames / 5);
     CHECK(objects > 10000);
     CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);
     CHECK(g_reportedLines > 0);

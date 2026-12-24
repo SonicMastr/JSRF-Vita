@@ -271,7 +271,7 @@ extern "C" void jet2_list_begin(unsigned filter) {
         jet2_list_wait_job();
         s_jet2Started = 0;
     }
-    if (!(jet2_list_counting() || jet2_list_checking())) return;
+    if (!(jet2_list_takes() || jet2_list_counting() || jet2_list_checking())) return;
     if (s_jet2Stage == NULL || filter != s_jet2Filter) return;
     Jet2ListJob & job = s_jet2Job;
     Jet2ListInputs & in = job.in;
@@ -357,10 +357,35 @@ static const Jet2ListJob * jet2_list_job_for(StageBin * stage) {
     return NULL;
 }
 
+// ListSorted's list, made from the job's: true when taken (the caller returns *nearest); false when the game's walk is to
+// run. Asked at every ListSorted, so the next job is made for the stage that was asked for.
+static int jet2_list_take(StageBin * stage, float * nearest) {
+    const Jet2ListJob * job = jet2_list_job_for(stage);
+    if (job == NULL || !jet2_list_takes() || jet2_list_checking()) return 0;
+    for (UINT i = 0; i < job->count; i++) {   // as the walk appends them
+        const Jet2ListEntry & entry = job->entries[i];
+        StageDraw & draw = stage->draws[i];
+        draw.object = entry.object;
+        draw.depth = entry.depth;
+        draw.key = entry.key;
+    }
+    StageDraw ** tail = &stage->drawList;     // as the four radix passes leave them
+    for (UINT i = 0; i < job->count; i++) {
+        StageDraw * draw = &stage->draws[job->order[i]];
+        *tail = draw;
+        tail = &draw->next;
+    }
+    *tail = NULL;
+    stage->drawTail = tail;
+    stage->drawCount = job->count;
+    *nearest = job->nearest;
+    return 1;
+}
+
 // The game's own list has been made: is the job's the same? (counting and checking)
 static void jet2_list_compare(StageBin * stage, float nearest) {
-    const Jet2ListJob * job = jet2_list_job_for(stage);
-    if (job == NULL) return;
+    const Jet2ListJob * job = s_jet2Usable;
+    if (job == NULL || !(jet2_list_counting() || jet2_list_checking())) return;
     int differ = job->count != stage->drawCount || memcmp(&job->nearest, &nearest, sizeof nearest) != 0;
     StageDraw * draw = stage->drawList;
     for (UINT i = 0; !differ && i < job->count; i++) {
