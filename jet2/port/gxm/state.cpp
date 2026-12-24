@@ -3,8 +3,21 @@
 #include <cmath>
 #include <cstring>
 
+#include "../device/compare.h"
+#include "../profile/ab_switch.h"
+
 namespace jet2::gxm {
 namespace {
+
+// M41: the compares each draw makes of its state, viewport and samplers are words in core registers, not calls of
+// newlib's memcmp (a loop with a branch a word). Off: memcmp.
+jet2::ab::Switch compare_words("JET2_M41_COMPARE");
+
+template <uint32_t Size>
+bool same_bytes(const void* a, const void* b) {
+    static_assert(Size % 4 == 0, "");
+    return compare_words.on() ? !jet2::device::words_differ_few<Size / 4>(a, b) : std::memcmp(a, b, Size) == 0;
+}
 
 uint32_t address_word(uint8_t mode, const TextureShapeFacts& texture, Gaps& gaps) {
     if (texture.cube) return value::kAddressClamp;   // a cube map has no coordinate outside its face
@@ -70,7 +83,7 @@ void DrawState::scene_began(GxmContext* context) {
 void DrawState::apply(GxmContext* context, const gpu::State& state, bool depth_attached, uint8_t stencil_ref,
                       Gaps& gaps) {
     if (applied_ && depth_attached == last_attached_ && stencil_ref == last_ref_ &&
-        std::memcmp(&state, &last_, sizeof state) == 0)
+        same_bytes<sizeof state>(&state, &last_))
         return;
     last_ = state;
     last_attached_ = depth_attached;
@@ -129,10 +142,10 @@ void DrawState::apply(GxmContext* context, const gpu::State& state, bool depth_a
 }
 
 void DrawState::set_viewport(GxmContext* context, const float viewport[4]) {
-    uint32_t words[4];
-    std::memcpy(words, viewport, sizeof words);
-    if (std::memcmp(words, viewport_, sizeof words) == 0) return;
-    std::memcpy(viewport_, words, sizeof words);
+    // compared as bits, straight from the draw's floats: a copy to the stack first went through NEON
+    static_assert(sizeof viewport_ == 4 * sizeof(float), "");
+    if (same_bytes<sizeof viewport_>(viewport, viewport_)) return;
+    std::memcpy(viewport_, viewport, sizeof viewport_);
     const float half_width = viewport[2] * 0.5f, half_height = viewport[3] * 0.5f;
     // D3D clip space has y up and z from 0 to w. The programs output it as it is, so the viewport flips y and passes
     // z / w through.
@@ -215,7 +228,7 @@ void Bindings::fragment_uniforms(GxmContext* context, const void* data) {
 void Bindings::texture(GxmContext* context, uint32_t unit, uint32_t identity, const TextureWords& words,
                        const TextureShapeFacts& facts, const gpu::Sampler& sampler, Gaps& gaps) {
     Unit& bound = units_[unit];
-    if (bound.identity == identity && std::memcmp(&bound.sampler, &sampler, sizeof sampler) == 0) return;
+    if (bound.identity == identity && same_bytes<sizeof sampler>(&bound.sampler, &sampler)) return;
     bound.identity = identity;
     bound.sampler = sampler;
 

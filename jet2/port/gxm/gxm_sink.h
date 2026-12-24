@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "draw_census.h"
+#include "draw_changes.h"
 #include "scene_times.h"
 #include "decode.h"
 #include "frame_memory.h"
@@ -35,6 +36,7 @@ struct SinkConfig {
     void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
     const char* shot_folder = nullptr;             // where write_shot puts its files (a host0: folder reaches the PC)
     bool census = false;                           // JET2_GXM_CENSUS=1 (draw_census.h census_wanted)
+    bool changes = false;                          // JET2_GXM_CHANGES=1 (draw_changes.h)
 };
 
 // The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.
@@ -93,6 +95,23 @@ struct SinkStats {
 
 class SceneTimes;
 
+// What ProgramCache::programs_for's answer is made of, of one draw: the gpu::Shaders (their bank entries never change
+// while they live), the state's bytes and the rest of the DrawSetup. A draw with the key of the last one asked for takes
+// its programs (JET2_M41_PROGRAMS).
+struct ProgramsKey {
+    const gpu::Shader* vertex = nullptr;
+    const gpu::Shader* pixel = nullptr;
+    const jet2gxm::VertexLayout* layout = nullptr;
+    uint32_t form = 0;        // stride (16 bits), index32, without_blur, without_test, without_scale, target
+    uint32_t state[6] = {};   // gpu::State's bytes, its blending off where the draw's is
+    bool operator==(const ProgramsKey& other) const {
+        uint32_t differ = 0;
+        for (int i = 0; i < 6; ++i) differ |= state[i] ^ other.state[i];
+        return vertex == other.vertex && pixel == other.pixel && layout == other.layout && form == other.form &&
+               differ == 0;
+    }
+};
+
 class GxmSink : public Sink {
 public:
     static constexpr uint32_t kNotificationWords = 4;
@@ -140,6 +159,8 @@ public:
     const SinkStats& stats() const { return stats_; }
     const FrameStats& last_frame() const { return last_frame_; }
     size_t live_textures() const { return textures_.live(); }
+    // Draws that took the programs of the one before without asking the cache (JET2_M41_PROGRAMS), since the start.
+    uint32_t programs_kept() const { return programs_kept_; }
 
 private:
     // What a draw's geometry comes to.
@@ -156,6 +177,10 @@ private:
     bool resolve_stream(const SinkDraw& draw, Stream& out);
     bool expand_strip(Stream& stream);
     void bind_textures(const SinkDraw& draw, const DrawPrograms& programs, TextureEntry* const (&textures)[4]);
+    // The programs for a draw of `setup` and whether its fragment program need not run; false: skip the draw. `same`:
+    // they are made of what the last draw's were.
+    bool find_programs(const SinkDraw& draw, const DrawSetup& setup, const DrawPrograms*& programs, bool& colour_off,
+                       bool& same);
 
     // The sampled texture's memory is written before anything reads it (resources.h).
     void wait_converted(TextureEntry& entry);
@@ -243,6 +268,13 @@ private:
     uint32_t next_to_complete_ = 0;    // the oldest frame not yet seen complete
     // The frame whose end last went to the GPU with each notification word.
     uint32_t ended_[kNotificationWords] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+
+    // The last draw's programs and what they are made of (find_programs); key_.vertex null: none.
+    ProgramsKey key_;
+    DrawPrograms programs_of_key_, programs_of_reference_;
+    bool colour_off_of_key_ = false;
+    uint32_t programs_kept_ = 0;
+    DrawChanges changes_;
 
     SinkStats stats_;
     FrameStats current_frame_, last_frame_;

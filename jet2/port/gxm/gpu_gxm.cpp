@@ -807,7 +807,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     g_made_bytes = 0;
     const RunSettings runs = i.runs.settings(g_handed_topology.topology, g_handed_topology.attributes);
     g_handed_topology = HandedTopology();
-    geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error, layout);
+    geometry->keep(i.geometry.reserve(stride, vertex_count, index_count, error, layout));
     // as a texture: by the scan thread from the staging block (vertices, then indices) while there is room
     const uint32_t bytes = stride * vertex_count + index_count * 4;
     const bool deferred = geometry->kept && i.scans && i.scans->has_room(bytes);

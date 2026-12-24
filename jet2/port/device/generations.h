@@ -35,12 +35,6 @@ public:
                             mixed_[mix(base)].load(std::memory_order_acquire)) +
                all_.load(std::memory_order_acquire);
     }
-    // Rises when base is written and when everything is, so what it said before stands exactly as long as base was not
-    // written since (a write to another base of the same place can raise it too). One line of memory where of() reads
-    // two, and the one that neighbouring resources share: a kept draw compares this (kept_table.h).
-    uint32_t since(uintptr_t base) const {
-        return folded_[fold(base)].load(std::memory_order_acquire) + all_.load(std::memory_order_acquire);
-    }
     // How many times everything was written.
     uint32_t epoch() const { return all_.load(std::memory_order_acquire); }
 

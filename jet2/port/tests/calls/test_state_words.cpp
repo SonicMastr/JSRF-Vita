@@ -235,13 +235,17 @@ TEST_CASE("state words: the runs of one flush, one after the other, are what flu
         }
         const bool by_lines = round % 2 != 0;
         std::vector<uint32_t> expected;
+        uint32_t run_count = 0;
         for (const Run& run : flush(by_words, game, StateMarks{}, by_lines)) {
+            run_count++;
             expected.push_back(run.first | static_cast<uint32_t>(run.values.size()) << 16);
             expected.insert(expected.end(), run.values.begin(), run.values.end());
         }
         StateMarks marks;
         uint32_t runs[kRunWords];
-        const uint32_t used = by_runs.flush_runs(game.render, game.texture, marks, runs, by_lines);
+        uint32_t counted = 0;
+        const uint32_t used = by_runs.flush_runs(game.render, game.texture, marks, runs, by_lines, &counted);
+        CHECK(counted == run_count);   // the log line's words are then `used` less one a run (JET2_M38_SYNC)
         CHECK(marks_are_clear(marks));
         CHECK(std::vector<uint32_t>(runs, runs + used) == expected);
         apply_state_runs(runs, used, device.render, device.texture);

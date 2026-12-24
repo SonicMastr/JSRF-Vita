@@ -64,6 +64,20 @@ TEST_CASE("what was filled is found again, and only for the whole key") {
     }
 }
 
+TEST_CASE("the words of every slot are looked at in one of two frames, and half the slots in each") {
+    for (const uint32_t frame : { 0u, 1u, 1000u, 0xFFFFFFFFu }) {
+        unsigned in_first_ways = 0, in_second_ways = 0;
+        for (unsigned slot = 0; slot < Table::kSlots; slot++) {
+            const bool now = Table::looks_in(slot, frame);
+            CHECK(now != Table::looks_in(slot, frame + 1));
+            (slot % Table::kWays ? in_second_ways : in_first_ways) += now;
+        }
+        // most sets hold one entry, in the first way: these too are spread over both frames
+        CHECK(in_first_ways == Table::kSets / 2);
+        CHECK(in_second_ways == Table::kSets / 2);
+    }
+}
+
 TEST_CASE("an entry is two lines of 32 bytes on the Vita") {
     // the PC's pointers are twice as long: the Vita build holds the header's static_assert
     CHECK((sizeof(void *) != 4 || (sizeof(KeptHot) == 32 && Table::kEntryBytes == 64)));
@@ -170,32 +184,4 @@ TEST_CASE("the words and the place of a slot's sample are those filled in, and m
     CHECK(jet2::device::GeometrySample::same_next(table.words(slot), table.hot(slot).next_place, vertices.data(),
                                                   vertices.size(), nullptr, 0) == false);
     CHECK(table.hot(slot).next_place == 2);
-}
-
-TEST_CASE("what since() says stands until the base is written or everything is, and not for a write elsewhere") {
-    static jet2::device::Generations generations;
-    constexpr uintptr_t A = 0x81000000, B = 0x82000040;
-    const uint32_t before = generations.since(A);
-    CHECK(generations.since(A) == before);
-    generations.written(B);   // another place of the table
-    CHECK(generations.since(A) == before);
-    generations.written(A);
-    CHECK(generations.since(A) != before);
-    const uint32_t then = generations.since(A);
-    generations.everything_written();
-    CHECK(generations.since(A) != then);
-}
-
-TEST_CASE("a base written shows in since() as surely as in of()") {
-    static jet2::device::Generations generations;
-    for (unsigned n = 0; n < 20000; n++) {
-        const uintptr_t base = 0x81000000u + (n * 7919u % 4096u) * 16;
-        const uint32_t of = generations.of(base), since = generations.since(base);
-        if (n % 3 == 0) {
-            generations.written(base);
-            CHECK(generations.of(base) != of);
-            CHECK(generations.since(base) != since);
-        } else
-            generations.written(base + 16 * (1 + n % 50));
-    }
 }

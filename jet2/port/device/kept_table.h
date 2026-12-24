@@ -20,8 +20,7 @@ namespace jet2::device {
 // The second line: what a draw of the entry needs besides its key.
 struct alignas(32) KeptHot {
     const void * geometry;   // the renderer's (gpu::Geometry)
-    // the generations the entry was made at, or what Generations::since said of the bases then (s_keptSince)
-    uint32_t index_written, vertex_written;
+    uint32_t index_written, vertex_written;   // the generations the entry was made at
     uint32_t turn;           // the schedule's frame from which it is verified again (verify.h next_turn)
     uint32_t frame;          // the frame it was last drawn
     uint16_t vertex_count, index_count, low, attributes;
@@ -55,7 +54,9 @@ public:
     Full * full(unsigned slot) const { return full_[slot]; }
     // The words the draw's buffers had when it was kept (geometry_sample.h; the place to read is in hot).
     const GeometrySample::Words & words(unsigned slot) const { return words_[slot]; }
-
+    // Whether a draw of slot looks at its buffers' words in this frame: every second one, half of the sets in each
+    // (JET2_M45_LOOKS). A look costs two cache misses here and two on the verify worker's core.
+    static bool looks_in(unsigned slot, uint32_t frame) { return ((slot / kWays ^ frame) & 1) != 0; }
 
     // Puts a copy of full's entry under key: in the slot the key has, else in a free one, else in that of the one drawn
     // longer ago.

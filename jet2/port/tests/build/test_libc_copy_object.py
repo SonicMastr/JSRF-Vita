@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The program's own memcpy, memmove and memset (platform/src/vita/libc_copy_vita.cpp), compiled as the build
+"""The program's own memcpy, memmove, memset and memcmp (platform/src/vita/libc_copy_vita.cpp), compiled as the build
 compiles the platform layer. Run in WSL with clang 18 and VitaSDK:
 
     python3 jet2/port/tests/build/test_libc_copy_object.py
@@ -26,7 +26,7 @@ SDK = Path('/usr/local/vitasdk')
 SOURCE = PORT / 'platform' / 'src' / 'vita' / 'libc_copy_vita.cpp'
 
 # The C names, and the ARM run-time ABI's: the compiler calls those for the copies and fills it makes itself.
-DEFINED = ['memcpy', 'memmove', 'memset',
+DEFINED = ['memcpy', 'memmove', 'memset', 'memcmp',
            *[f'__aeabi_{name}{width}' for name in ('memcpy', 'memmove', 'memset', 'memclr') for width in ('', '4', '8')]]
 KERNEL = {'sceClibMemcpy', 'sceClibMemmove', 'sceClibMemset'}
 
@@ -79,14 +79,19 @@ class LibcCopyObject(unittest.TestCase):
                 self.assertIn(reloc.group(1), KERNEL, f'{name} calls {reloc.group(1)}')
 
     def test_no_defined_function_branches_to_another_of_the_names(self):
-        # a call inside the object needs no relocation: the disassembly names its target
+        # a call inside the object needs no relocation: the disassembly names its target. `<name+0x20>` is a jump
+        # within a function, `<name>` its start.
         for name, lines in self.functions().items():
             if name not in DEFINED:
                 continue
             for line in lines:
-                target = re.search(r'\sbl?x?(?:\.[wn])?\s+[0-9a-f]+ <([^>+]+)', line)
+                target = re.search(r'\sbl?x?(?:\.[wn])?\s+[0-9a-f]+ <([^>+]+)>', line)
                 if target:
                     self.assertNotIn(target.group(1), DEFINED, f'{name} branches to {target.group(1)}')
+
+    def test_memcmp_calls_nothing(self):
+        lines = self.functions()['memcmp']
+        self.assertEqual([line for line in lines if re.search(r'R_ARM_|\sblx?\s', line)], [])
 
     def test_a_small_size_never_leaves_the_function(self):
         # memcpy's only way out of the object is the jump for a large size

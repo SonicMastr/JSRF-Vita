@@ -75,15 +75,22 @@ struct Shader {
     void* render = nullptr;           // the render thread's
 };
 
-struct Geometry {
+// Aligned to a cache line: the render thread reads `draw`, `ready` and `broken` at every draw, and they are its first.
+struct alignas(32) Geometry {
     static constexpr float kNoW = std::numeric_limits<float>::infinity();   // max_w: not known
-    jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
-    // Of JET2_GXM_RUNS: the whole mesh's box, beside what every draw reads of the object, so that a mesh wholly in or
-    // wholly out of view is decided with no other line of memory (runs.h). Written with `runs`; the decisions'.
-    jet2::gxm::RunBox run_box;
-    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
+    jet2gxm::GeometryWords draw;            // of `kept` (keep()), written before the mesh's record
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
+    jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
+    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
+    // Of JET2_GXM_RUNS: the whole mesh's box, in one line with nothing the render thread writes, so that a mesh wholly
+    // in or wholly out of view is decided with no other memory of the mesh (runs.h). Written with `runs`; the
+    // decisions'.
+    jet2::gxm::RunBox run_box;
+    void keep(jet2gxm::KeptGeometry* geometry) {
+        kept = geometry;
+        if (geometry != nullptr) draw = jet2gxm::words_of(*geometry);
+    }
     uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)
     void* render = nullptr;                 // the render thread's
     // The values of the components that vertex programs take a0 from, and the rows of the program that drew it last

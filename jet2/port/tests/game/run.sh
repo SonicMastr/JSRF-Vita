@@ -12,6 +12,7 @@ out="$repo/build/jet2-game-tests"
 mkdir -p "$out"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_game_patches.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_m44_maths.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_walk_order.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_track_segment.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_car_contact.py"
@@ -23,6 +24,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_bone_walk.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_material.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_object_walks.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_list.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_collision_far.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -U__x86_64__ -I "$tests_dir/neon_shim" -c \

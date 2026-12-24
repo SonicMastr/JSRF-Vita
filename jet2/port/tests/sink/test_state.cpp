@@ -2,8 +2,10 @@
 // libgxm's (psp2/gxm.h) and the semantics Jet2's gpu_vulkan.cpp gives each gpu.h value.
 #include <doctest.h>
 
+#include <cstdlib>
 #include <cstring>
 
+#include "../../profile/ab_switch.h"
 #include "fake_gxm.h"
 #include "state.h"
 
@@ -306,4 +308,43 @@ TEST_CASE("the fragment program is turned off and on only when it changes, and s
     draw_state.allow_fragment_off(false);
     CHECK_FALSE(draw_state.set_fragment_off(fake_gxm::context(), true));
     CHECK(fake_gxm::log() == std::vector<std::string>{"fragment_enable 1"});
+}
+
+TEST_CASE("a change of any byte of a sampler or a viewport is seen, with JET2_M41_COMPARE or without") {
+    for (const char* words : {"1", "0"}) {
+        CAPTURE(words);
+        setenv("JET2_M41_COMPARE", words, 1);
+        jet2::ab::start([](const char*) {});
+        fake_gxm::reset();
+        Bindings bindings;
+        DrawState draw_state;
+        Gaps gaps;
+        TextureWords texture{{1, 0, 0, 0}};
+        const TextureShapeFacts facts{4, false, false, false};
+        gpu::Sampler sampler{};
+        bindings.texture(fake_gxm::context(), 0, 5, texture, facts, sampler, gaps);
+        for (uint32_t byte = 0; byte < sizeof sampler; ++byte) {
+            CAPTURE(byte);
+            reinterpret_cast<uint8_t*>(&sampler)[byte] ^= 1;
+            fake_gxm::clear_log();
+            bindings.texture(fake_gxm::context(), 0, 5, texture, facts, sampler, gaps);
+            CHECK(fake_gxm::lines("tex").size() == 1);
+            bindings.texture(fake_gxm::context(), 0, 5, texture, facts, sampler, gaps);
+            CHECK(fake_gxm::lines("tex").size() == 1);
+        }
+        float viewport[4] = {0, 0, 640, 480};
+        draw_state.set_viewport(fake_gxm::context(), viewport);
+        for (uint32_t byte = 0; byte < sizeof viewport; ++byte) {
+            CAPTURE(byte);
+            reinterpret_cast<uint8_t*>(viewport)[byte] ^= 1;
+            fake_gxm::clear_log();
+            draw_state.set_viewport(fake_gxm::context(), viewport);
+            const size_t set = fake_gxm::log().size();
+            CHECK(set > 0);
+            draw_state.set_viewport(fake_gxm::context(), viewport);
+            CHECK(fake_gxm::log().size() == set);
+        }
+    }
+    unsetenv("JET2_M41_COMPARE");
+    jet2::ab::start([](const char*) {});
 }

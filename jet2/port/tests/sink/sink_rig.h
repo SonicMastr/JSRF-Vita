@@ -197,9 +197,9 @@ inline std::vector<bank_image::Program> game_programs(bool trimmed_vertex) {
 
 struct Rig {
     // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK). `with_census`:
-    // JET2_GXM_CENSUS=1.
+    // JET2_GXM_CENSUS=1. `with_changes`: JET2_GXM_CHANGES=1.
     explicit Rig(std::vector<bank_image::Program> reference_programs = {}, bool trimmed_vertex = false,
-                 bool with_census = true)
+                 bool with_census = true, bool with_changes = false)
         : image(prepare(game_programs(trimmed_vertex))), storage(memory),
           ring_memory(16384),
           ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
@@ -220,6 +220,7 @@ struct Rig {
         }
         config.notification_words = words;
         config.census = with_census;
+        config.changes = with_changes;
         config.log = [](void* lines, const char* line) {
             static_cast<std::vector<std::string>*>(lines)->emplace_back(line);
         };
@@ -293,7 +294,7 @@ struct Rig {
     void create_geometry(gpu::Geometry& geometry, const float* values, uint32_t vertex_count, const uint32_t* list,
                          uint32_t index_count) {
         std::string err;
-        geometry.kept = storage.geometry.reserve(32, vertex_count, index_count, err);
+        geometry.keep(storage.geometry.reserve(32, vertex_count, index_count, err));
         REQUIRE_MESSAGE(geometry.kept != nullptr, err);
         CHECK(recorder.create_geometry(&geometry, values, 32, vertex_count, list, index_count));
         play();
