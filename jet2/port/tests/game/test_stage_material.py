@@ -14,6 +14,23 @@ shadow_text, function_text = PATCHES['shadow_text'], PATCHES['function_text']
 STAGE = runpy.run_path(str(TESTS.parents[1] / 'game' / 'stage_patches.py'))
 
 MESH = 'JSRF/Mission/ProgressMeshDraw.cpp'
+LIST = 'JSRF/Mission/TalkTriggers.cpp'
+
+
+def check_list_sorted_only_asks():
+    """The walk of the sorted objects only asks ahead: without the lines the edit adds, the text is the game's."""
+    signature = 'float StageBin::ListSorted()'
+    text = shadow_text(LIST)
+    plain = text
+    for name, old, new, count, why in STAGE['GAME_EDITS']:
+        if name == LIST:
+            assert plain.count(new) == count, why
+            plain = plain.replace(new, old)
+    patched, plain = function_text(text, signature), function_text(plain, signature)
+    assert '__builtin_prefetch' in patched and 'jet2_list_asks()' in patched, 'no asks'
+    assert 'jet2' not in plain and '__builtin' not in plain, plain
+    added = [line for line in patched.splitlines() if line not in plain.splitlines()]
+    assert not any(re.search(r'(?<![=!<>])=(?!=)', line) for line in added if 'const int jet2_asks' not in line), added
 
 
 def check_draw_mesh_3_reads_one_word():
@@ -86,4 +103,5 @@ def check_the_game_makes_the_same_word():
 
 if __name__ == '__main__':
     check_draw_mesh_3_reads_one_word()
+    check_list_sorted_only_asks()
     sys.exit(check_the_game_makes_the_same_word())

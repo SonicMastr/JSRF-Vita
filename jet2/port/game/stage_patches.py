@@ -11,6 +11,24 @@ MESH_3_ASK = ('\t\t\tg_pMGameGLInterface->GetMaterialPart(part->texture, 0x20, m
               '\t\t\tfloat params[4];\n')
 
 
+# StageBin::ListSorted walks the objects of the visible regions (0x50 bytes each, in arrays) and reads each sorted one's
+# model: in the m31r capture of 99th Street its 0.72 ms were almost all waits for those lines. The walk asks for them
+# ahead of time; the hints change nothing it does.
+SORTED = 'JSRF/Mission/TalkTriggers.cpp'
+LIST_OPEN = 'float StageBin::ListSorted() {\n\tUINT i = 0;\n'
+LIST_OBJECT = ('\t\t\t\tStageObject * object = &((StageObject *)((StageObjectGroup *)this->fileVisuals->groups.p)[i]'
+               '.objects.p)[k];\n'
+               '\t\t\t\tif (object->type == 1 && this->models[object->model].progress != NULL) {\n')
+ASK_OBJECTS = ('\t\t\t\tif (jet2_asks) {   // [jet2/port/game] the fourth object on, and the model of the second\n'
+               '\t\t\t\t\t__builtin_prefetch((const char *)object + 320);\n'
+               '\t\t\t\t\t__builtin_prefetch((const char *)object + 352);\n'
+               '\t\t\t\t\t__builtin_prefetch((const char *)object + 384);\n'
+               '\t\t\t\t\tif (k + 2 < ((StageObjectGroup *)this->fileVisuals->groups.p)[i].count) {\n'
+               '\t\t\t\t\t\t__builtin_prefetch(&this->models[object[2].model]);\n'
+               '\t\t\t\t\t}\n'
+               '\t\t\t\t}\n')
+
+
 def host_edits():
     return []
 
@@ -29,4 +47,10 @@ GAME_EDITS = [
          '\t\t\t} else {\n'
          '\t\t\t\tg_pMGameGLInterface->GetMaterialPart(part->texture, 0x20, material);\n'
          '\t\t\t}\n'), 1, 'a material is packed as far as it is read'),
+    (SORTED, LIST_OPEN,
+     'extern "C" int jet2_list_asks(void);   // [jet2/port/game] jet2/port/calls/stage_switches.cpp\n'
+     + LIST_OPEN + '\tconst int jet2_asks = jet2_list_asks();   // [jet2/port/game] ask ahead\n', 1,
+     'whether the walk of the sorted objects asks ahead'),
+    (SORTED, LIST_OBJECT, LIST_OBJECT.replace('\n\t\t\t\tif (object', '\n' + ASK_OBJECTS + '\t\t\t\tif (object'), 1,
+     'the walk asks for the lines it reads ahead of time'),
 ]
