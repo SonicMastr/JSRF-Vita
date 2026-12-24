@@ -205,20 +205,6 @@ bool blend_is_off(const DecisionDraw& draw, AlphaDecision decision, bool keep, b
 
 }  // namespace
 
-void decide_on_stage(Ring& ring, Decider& decider, const std::atomic<bool>& stop) {
-    for (;;) {
-        if (RecordHeader* record = ring.stage_front()) {
-            decider.complete(record);
-            ring.stage_pass();
-        } else if (stop.load(std::memory_order_seq_cst)) {
-            ring.stage_flush();
-            return;
-        } else {
-            ring.stage_sleep(&stop);
-        }
-    }
-}
-
 void Decider::complete(RecordHeader* header) {
     switch (static_cast<RecordType>(header->type)) {
         case RecordType::Draw:
@@ -237,12 +223,6 @@ void Decider::complete(RecordHeader* header) {
             r.left_out_draws += left_out_draws_;
             r.left_out_indices += left_out_indices_;
             left_out_draws_ = left_out_indices_ = 0;
-            break;
-        }
-        case RecordType::Scanned: {
-            ScanResult* result = std::launder(reinterpret_cast<ScannedRecord*>(header))->result.get();
-            result->apply();
-            delete result;
             break;
         }
         default:

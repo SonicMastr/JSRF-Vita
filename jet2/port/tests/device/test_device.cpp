@@ -14,6 +14,8 @@
 #include "doctest.h"
 #include "test_platform.h"
 
+#include "packets.h"
+
 #ifndef JET2_GPU_CONSTANT_GENERATIONS
 #error "build against the patched gpu.h (run.sh puts it first on the include path)"
 #endif
@@ -1703,6 +1705,38 @@ std::string in_words(Harness& h) {
     return words;
 }
 
+// A scene whose vertex constants are a block marked as device.cpp marks its programs' (packets.h): the encode thread
+// keeps a copy of it and takes the marked rows. Row 3 and two rows past the marked ones are compared, not marked.
+struct MarkedScene : Scene {
+    static constexpr uint32_t kRows = 40;
+    explicit MarkedScene(Harness& harness) : Scene(harness), block(kRows * 4, 0.0f) {
+        static constexpr unsigned kCompared[] = {3, 30, 31};
+        jet2_gxm_constant_block(block.data(), kRows * 16, kCompared, 3);
+        draw.vertexConstants = block.data();
+        draw.vertexConstantBytes = kRows * 16;
+    }
+    // Rows [first, first + count) written, and marked.
+    void write(uint32_t first, uint32_t count, float value, bool mark = true) {
+        for (uint32_t i = first * 4; i < (first + count) * 4; i++) block[i] = value + static_cast<float>(i);
+        if (mark) jet2_gxm_constant_rows(first, count);
+        draw.vertexConstantsGeneration = ++generation;
+    }
+    std::vector<float> block;
+    uint32_t generation = 100;
+};
+
+// Draws with vertices of their own: a large one (past what a packet holds), a line strip, and one without vertices.
+struct StreamedScene : Scene {
+    explicit StreamedScene(Harness& harness) : Scene(harness) {
+        large.resize(4 * 1500);
+        for (size_t i = 0; i < large.size(); i++) large[i] = static_cast<float>(i);
+        list.resize(3000);
+        for (size_t i = 0; i < list.size(); i++) list[i] = static_cast<uint32_t>(i % 1500);
+    }
+    std::vector<float> large;
+    std::vector<uint32_t> list;
+};
+
 // Draws of every decision, their state changed in every way, with scans, copies, releases, creations and frames between.
 // `pace`: the device thread waits for the render thread after every `pace`-th step (0: never, so that the encode thread
 // runs behind it).
@@ -1714,6 +1748,8 @@ std::string play_script(const char* mode, uint32_t pace) {
     SurroundedScene surrounded(h);
     VolumeScene volume(h);
     Scene plain(h);
+    MarkedScene marked(h);
+    StreamedScene streamed(h);
     gpu::Texture* copied = cutout.make_holed(0, 0);
     gpu::Texture* const target = h.device->CreateTexture(target_desc(64, 64, gpu::FORMAT_BGRA8), nullptr);
     uint32_t steps = 0;
@@ -1738,6 +1774,17 @@ std::string play_script(const char* mode, uint32_t pace) {
         plain.draw.viewport[2] = 100.0f + static_cast<float>(n % 7);
         plain.draw.scissor.right = 100 + static_cast<int>(n % 5);
         draw(plain.draw);
+        marked.write((n * 7) % 24, 1 + n % 5, static_cast<float>(n));
+        if (n % 5 == 0) marked.write(3, 1, static_cast<float>(n), false);    // compared
+        if (n % 8 == 0) marked.write(30, 2, static_cast<float>(n), false);   // compared
+        draw(marked.draw);
+        draw(marked.draw);
+        streamed.draw.vertices = n % 4 == 3 ? nullptr : streamed.large.data();
+        streamed.draw.vertexCount = 1500;
+        streamed.draw.indices = streamed.list.data();
+        streamed.draw.indexCount = n % 2 ? 3 : 3000;
+        streamed.draw.state.topology = n % 3 == 0 ? gpu::TOPOLOGY_LINE_STRIP : gpu::TOPOLOGY_TRIANGLES;
+        draw(streamed.draw);
         if (n % 7 == 0) volume.set_pixel_constant(316, n % 14 == 0 ? 0.0f : 0.5f);
         if (n % 11 == 0) volume.use_alphas(n % 22 == 0 ? std::vector<float>{0, 0, 0} : std::vector<float>{0, 1, 0});
         if (n % 4 == 0) {
@@ -1768,6 +1815,29 @@ std::string play_script(const char* mode, uint32_t pace) {
 
 }  // namespace
 
+TEST_CASE("device: the encode check says when a marked block's row was written without its mark") {
+    setenv("JET2_GXM_ENCODE", "check", 1);
+    Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand, 8u << 20, true);
+    unsetenv("JET2_GXM_ENCODE");
+    MarkedScene marked(h);
+    const auto differences = [] {
+        return std::count_if(log_lines().begin(), log_lines().end(), [](const std::string& line) {
+            return line.find("encode check differs") != std::string::npos;
+        });
+    };
+    marked.write(5, 2, 1.0f);
+    h.device->Submit(marked.draw);
+    marked.write(12, 1, 2.0f);
+    h.device->Submit(marked.draw);
+    h.frame();
+    h.drain();
+    CHECK(differences() == 0);
+    marked.write(9, 1, 3.0f, false);
+    h.device->Submit(marked.draw);
+    h.drain();
+    CHECK(differences() == 1);
+}
+
 TEST_CASE("device: the render thread is given the same calls, byte for byte, inline and on the encode thread") {
     const std::string inline_calls = play_script("inline", 0);
     CHECK(inline_calls.find(" " + std::to_string(static_cast<int>(AlphaDecision::kRemovedRegion)) + "\n") !=
@@ -1775,6 +1845,11 @@ TEST_CASE("device: the render thread is given the same calls, byte for byte, inl
     CHECK(inline_calls.find("left out 0 ") == std::string::npos);
     for (const uint32_t pace : {0u, 1u, 3u}) {
         CAPTURE(pace);
+        const std::string checked = play_script("check", pace);
+        CHECK(std::none_of(log_lines().begin(), log_lines().end(), [](const std::string& line) {
+            return line.find("encode check differs") != std::string::npos;
+        }));
+        CHECK(checked == inline_calls);
         const std::string threaded = play_script("thread", pace);
         const bool logged = std::any_of(log_lines().begin(), log_lines().end(), [](const std::string& line) {
             return line.find("encode thread (JET2_GXM_ENCODE=thread)") != std::string::npos;

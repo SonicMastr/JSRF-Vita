@@ -12,6 +12,7 @@
 #include <stdlib.h>
 
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "state_words.h"
@@ -45,6 +46,39 @@ bool HostGetTexture(const XPixelContainer * t, HostTexture & out) {
 // the GXM renderer's (gxm/gpu_gxm.h), which the patched Watch calls around CreateGeometry
 extern "C" void jet2_gxm_vertex_types(const unsigned char *, unsigned) {}
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) { return float4_bytes; }
+
+// Its encode thread's copy of the programs' constant block (gxm/packets.h), kept as its writer keeps it: all of the
+// block at its first draw, then the rows marked since, and the compared rows.
+namespace {
+struct KeptBlock {
+	const uint8_t * block = nullptr;
+	std::vector<uint8_t> kept;
+	std::vector<std::pair<unsigned, unsigned>> marked;   // first row, rows
+	std::vector<unsigned> compared;
+	bool whole = false;
+	unsigned marks = 0;
+
+	bool holds(const void * constants, size_t bytes) {
+		if (constants != block) return true;
+		if (whole) memcpy(kept.data(), block, kept.size());
+		for (const auto & [first, count] : marked) memcpy(&kept[16 * first], block + 16 * first, 16 * count);
+		for (const unsigned row : compared) memcpy(&kept[16 * row], block + 16 * row, 16);
+		whole = false;
+		marked.clear();
+		return memcmp(kept.data(), block, bytes) == 0;
+	}
+} s_keptBlock;
+}  // namespace
+extern "C" void jet2_gxm_constant_block(const void * block, unsigned bytes, const unsigned * compared, unsigned count) {
+	s_keptBlock.block = (const uint8_t *)block;
+	s_keptBlock.kept.assign(bytes, 0);
+	s_keptBlock.compared.assign(compared, compared + count);
+	s_keptBlock.whole = true;
+}
+extern "C" void jet2_gxm_constant_rows(unsigned first, unsigned count) {
+	s_keptBlock.marked.emplace_back(first, count);
+	s_keptBlock.marks++;
+}
 
 extern "C" void * HostDrawActionObject(void) { return nullptr; }
 extern "C" int HostCurrentDrawAction(void ** vtable) { *vtable = nullptr; return 0; }
@@ -282,7 +316,7 @@ int main(int argc, char ** argv) {
 	jet2::device::prepared_parts.mode = jet2::device::PrepareMode::kCheck;
 	if (digests && !jet2::device::parse_prepare_mode(argv[3], jet2::device::prepared_parts.mode)) return 2;
 #endif
-	Named vertex, pixel;
+	Named vertex, pixel, view, state, samplers[4];
 	static DrawRecord r;
 	unsigned failed = 0, prepared = 0;
 	for (int i = 0; i < draws; i++) {
@@ -306,6 +340,27 @@ int main(int argc, char ** argv) {
 			printf("draw %d: a vertex constants generation names two contents\n", i);
 		if (!pixel.holds(d.pixelConstantsGeneration, d.pixelConstants, d.pixelConstantBytes) && failed++ < 8)
 			printf("draw %d: a pixel constants generation names two contents\n", i);
+#ifndef BASELINE
+		struct { float viewport[4]; RECT scissor; } seen;
+		memcpy(seen.viewport, d.viewport, sizeof seen.viewport);
+		seen.scissor = d.scissor;
+		if (!view.holds(d.viewGeneration, &seen, sizeof seen) && failed++ < 8)
+			printf("draw %d: a view generation names two contents\n", i);
+		struct { gpu::State state; float blend[4]; uint32_t stencil; } fixed;
+		memset(&fixed, 0, sizeof fixed);
+		memcpy(&fixed.state, &d.state, sizeof d.state);
+		fixed.state.topology = {};
+		memcpy(fixed.blend, d.blendFactor, sizeof fixed.blend);
+		fixed.stencil = d.stencilRef;
+		if (!state.holds(d.stateGeneration, &fixed, sizeof fixed) && failed++ < 8)
+			printf("draw %d: a state generation names two contents\n", i);
+		for (int s = 0; s < 4; s++)
+			if (d.textures[s] && !samplers[s].holds(d.samplerGeneration[s], &d.samplers[s], sizeof d.samplers[s]) &&
+			    failed++ < 8)
+				printf("draw %d: a sampler generation of stage %d names two contents\n", i, s);
+		if (!s_keptBlock.holds(d.vertexConstants, d.vertexConstantBytes) && failed++ < 8)
+			printf("draw %d: a row of the constant block was written without its mark\n", i);
+#endif
 		if (digests) {   // one line of everything the draw record and its constants hold
 			uint64_t h = Hash(d.textures, sizeof d.textures, 0xCBF29CE484222325ull);
 			for (int s = 0; s < 4; s++)
@@ -330,6 +385,10 @@ int main(int argc, char ** argv) {
 		d.state.topology = Once(2) ? gpu::Topology(1) : gpu::Topology(0);   // as DrawPlaced does after Prepare
 	}
 #ifndef BASELINE
+	if (!s_keptBlock.block || !s_keptBlock.marks) {
+		printf("the programs' constant block was not told, or no row of it was marked\n");
+		failed++;
+	}
 	if (digests) return failed ? 1 : 0;
 	const jet2::device::PreparedParts & parts = jet2::device::prepared_parts;
 	const jet2::device::PrepareCensus & census = parts.census;

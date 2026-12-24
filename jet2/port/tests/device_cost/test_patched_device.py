@@ -97,10 +97,12 @@ class PatchedDevice(unittest.TestCase):
     def test_a_draw_copies_the_registers_written_since_its_last_copy(self):
         device = patched('device.cpp')
         prepare = function(device, 'static bool Prepare(')
+        # and marks them for the renderer's encode thread (gxm/packets.h)
         self.assertIn('const jet2::device::CopiedRegisters::Rows rows = '
                       'jet2::device::copied_registers.stale(count, s_constantMode);\n\t\t'
-                      'if (rows.count) memcpy(s_programConstants.c[rows.first], s_constants[rows.first], '
-                      'rows.count * 16);', prepare)
+                      'if (rows.count) {\n\t\t\t'
+                      'memcpy(s_programConstants.c[rows.first], s_constants[rows.first], rows.count * 16);\n\t\t\t'
+                      'jet2_gxm_constant_rows(sizeof(VertexHeader) / 16 + rows.first, rows.count);', prepare)
         self.assertNotIn('memcpy(s_programConstants.c, s_constants', device)
         # every write of the registers goes through the setter that tells the rows it changed
         setter = function(device, 'static void GxmSetRegisters(size_t first, const void * from, size_t bytes) {')
