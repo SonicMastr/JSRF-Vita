@@ -27,6 +27,32 @@ namespace jet2::calls {
 
 constexpr uint32_t kProjectionState = 1;   // TS_PROJECTION (Jet2 host/xd3d.h, checked in sizes_check.cpp)
 
+namespace detail {
+// One word as a plain load: clang otherwise gathers neighbouring words into NEON registers, whose results cost the
+// Cortex-A9 a stall to read.
+__attribute__((always_inline)) inline uint32_t scalar_word(const uint8_t* at) {
+    uint32_t word;
+    memcpy(&word, at, sizeof word);
+    asm("" : "+r"(word));
+    return word;
+}
+}  // namespace detail
+
+// Two matrices word for word, as the device layer's GxmSet compares them (JET2_M38_TRANSFORM), inline, where
+// same_matrix() was a call: the game's repeats are two calls in three, and each is all sixteen words. Plain loads, a
+// row at a time, so that matrices that differ (most in their first row) leave early. Either pointer need only be aligned
+// to a word.
+__attribute__((always_inline)) inline bool same_matrix_words(const void* a, const void* b) {
+    const uint8_t* p = static_cast<const uint8_t*>(a);
+    const uint8_t* q = static_cast<const uint8_t*>(b);
+    for (uint32_t at = 0; at < kMatrixBytes; at += 16) {
+        uint32_t differ = 0;
+        for (uint32_t i = 0; i < 16; i += 4) differ |= detail::scalar_word(p + at + i) ^ detail::scalar_word(q + at + i);
+        if (differ) return false;
+    }
+    return true;
+}
+
 class RecordedState {
 public:
     // Each answers true when the call can be left out. Otherwise what it says is remembered, and the caller records it.
@@ -58,9 +84,12 @@ public:
         return false;
     }
     // `kept` is the game thread's copy of the transform (spec M30-D5), which the caller writes when this answers false.
-    bool transform(uint32_t state, const void* matrix, const void* kept) {
+    // `words` compares with same_matrix_words() (JET2_M38_TRANSFORM).
+    __attribute__((always_inline)) bool transform(uint32_t state, const void* matrix, const void* kept,
+                                                  bool words = false) {
         if (state >= kTransforms || state == kProjectionState) return false;
-        if ((transforms_known_ & 1u << state) && same_matrix(matrix, kept)) return true;
+        if ((transforms_known_ & 1u << state) && (words ? same_matrix_words(matrix, kept) : same_matrix(matrix, kept)))
+            return true;
         transforms_known_ |= 1u << state;
         return false;
     }

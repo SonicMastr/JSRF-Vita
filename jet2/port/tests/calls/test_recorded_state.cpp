@@ -10,6 +10,7 @@
 #include "device_side.h"
 #include "doctest.h"
 #include "entry_points.h"
+#include "recorded_state.h"
 #include "records.h"
 #include "test_engine.h"
 #include "waiting_names.h"
@@ -176,4 +177,39 @@ TEST_CASE("left out: a program's handle is selected again when programs carry co
     D3DDevice_SetVertexShader(0x102);   // not a program's handle
     D3DDevice_SetVertexShader(0x102);
     CHECK(records() == 3);
+}
+
+TEST_CASE("recorded state: matrices compare word for word, wherever they lie (JET2_M38_TRANSFORM)") {
+    alignas(16) uint8_t first[68] = {}, second[68] = {};
+    for (uint32_t offset : {0u, 4u}) {
+        for (uint32_t word = 0; word < 16; word++) {
+            const uint32_t values = 0x3F800000u + word;
+            memcpy(first + offset + 4 * word, &values, 4);
+            memcpy(second + offset + 4 * word, &values, 4);
+        }
+        CHECK(jet2::calls::same_matrix_words(first + offset, second + offset));
+        for (uint32_t byte = 0; byte < 64; byte += 3) {
+            second[offset + byte] ^= 1;
+            CHECK_FALSE(jet2::calls::same_matrix_words(first + offset, second + offset));
+            CHECK_FALSE(jet2::calls::same_matrix_words(second + offset, first + offset));
+            second[offset + byte] ^= 1;
+        }
+        CHECK(jet2::calls::same_matrix_words(first + offset, second + offset));
+    }
+}
+
+TEST_CASE("recorded state: repeated matrices are left out either way of comparing them") {
+    for (const char* fast : {"0", "1"}) {
+        test::Switched as("JET2_M38_TRANSFORM", fast);
+        Engine engine(Mode::Thread);
+        const Matrix one = numbered_matrix(1), two = numbered_matrix(2);
+        D3DDevice_SetTransform(0, &one);
+        D3DDevice_SetTransform(0, &one);
+        D3DDevice_SetTransform(2, &one);
+        D3DDevice_SetTransform(0, &two);
+        D3DDevice_SetTransform(0, &two);
+        D3DDevice_SetTransform(1, &two);   // the projection is never left out
+        D3DDevice_SetTransform(1, &two);
+        CHECK(played("D3DDevice_SetTransform ") == 5);
+    }
 }

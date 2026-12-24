@@ -32,10 +32,12 @@ HeldTextures held_textures;
 ab::Switch constants_switch("JET2_M33_CONSTANTS");
 ab::Switch textures_switch("JET2_M33_HELD_TEXTURES");
 ab::Switch same_state_switch("JET2_M33_SAME_STATE");
+ab::Switch compare_words_switch("JET2_M38_TRANSFORM");
 ab::Switch same_shader_switch("JET2_M33_SAME_SHADER");
 
 namespace detail {
 EngineState engine;
+alignas(32) uint8_t transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 }  // namespace detail
 
 namespace {
@@ -64,7 +66,6 @@ DrawAction s_sent_action;
 uint32_t s_sent_ticks = 0;         // the game's ticks as last sent to the device thread (spec M30-D19)
 DeviceThread s_device;
 ReadCheck s_reads;   // check mode
-uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
@@ -265,7 +266,7 @@ void take_initial_state() {
                    });
     const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static_assert(sizeof identity == kMatrixBytes, "a matrix is sixteen floats");
-    for (auto& transform : s_transforms) memcpy(transform, identity, kMatrixBytes);
+    for (auto& transform : detail::transforms) memcpy(transform, identity, kMatrixBytes);
     recorded_state.forget();
     held_constants.forget();
     held_textures.forget();
@@ -288,7 +289,7 @@ void start(const Options& options, Platform* platform) {
     s_sent_ticks = 0;
     reset_played();
     s_reads.clear();
-    memset(s_transforms, 0, sizeof s_transforms);
+    memset(detail::transforms, 0, sizeof detail::transforms);
     s_game_copies = GameCopies{};
     recorded_state = RecordedState{};
     held_constants = HeldConstants{};
@@ -445,13 +446,11 @@ UnnotedReads::UnnotedReads() { s_reads_unnoted = true; }
 UnnotedReads::~UnnotedReads() { s_reads_unnoted = false; }
 
 void keep_transform(uint32_t state, const void* matrix) {
-    if (state < kTransforms) memcpy(s_transforms[state], matrix, kMatrixBytes);
+    if (state < kTransforms) memcpy(detail::transforms[state], matrix, kMatrixBytes);
 }
 
-const void* kept_transform(uint32_t state) { return s_transforms[state < kTransforms ? state : 0]; }
-
 void copy_transform(uint32_t state, void* matrix) {
-    if (state < kTransforms) memcpy(matrix, s_transforms[state], kMatrixBytes);
+    if (state < kTransforms) memcpy(matrix, detail::transforms[state], kMatrixBytes);
 }
 
 }  // namespace jet2::calls
