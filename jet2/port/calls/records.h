@@ -50,6 +50,7 @@ enum class RecordType : uint16_t {
     kShrinkScene,
     kBoostPicture,
     kReleaseSurface,
+    kStateRuns,
     kRecordTypes   // one past the last
 };
 
@@ -64,6 +65,13 @@ struct StateWords {
     static constexpr RecordType kType = RecordType::kStateWords;
     RecordHeader header;
     uint16_t first, count;
+};
+
+// The runs of one flush of the state words, in one record (spec M33). The tail: for each run the word first | count << 16,
+// then its count words (StateShadow::flush_runs).
+struct StateRuns {
+    static constexpr RecordType kType = RecordType::kStateRuns;
+    RecordHeader header;
 };
 
 // The action being drawn, as the game thread saw it (spec M30-D6).
@@ -315,6 +323,7 @@ constexpr const char* kRecordNames[] = {
     "SetVertexShader", "SetVertexShaderConstant", "SetShaderConstantMode", "SetLight", "LightEnable", "SetMaterial",
     "SetViewport", "Clear", "Backdrop", "EndScene", "PixelShader", "LockVertexBuffer", "DrawIndexedVerticesUP",
     "BindTargets", "PresentFrame", "FrameFlags", "Ticks", "ShrinkScene", "BoostPicture", "ReleaseSurface",
+    "StateRuns",
 };
 static_assert(sizeof kRecordNames / sizeof kRecordNames[0] == kRecordTypeCount, "a name for every record type");
 
@@ -328,7 +337,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 34, "33 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 35, "34 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -339,7 +348,8 @@ static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, Dra
                                           SetIndices, SetVertexShader, SetVertexShaderConstant, SetShaderConstantMode,
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
                                           PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP,
-                                          PresentFrame, FrameFlags, Ticks, ShrinkScene, BoostPicture, ReleaseSurface>(),
+                                          PresentFrame, FrameFlags, Ticks, ShrinkScene, BoostPicture, ReleaseSurface,
+                                          StateRuns>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

@@ -49,6 +49,10 @@ constexpr Placement kRoles[] = {
     // the game thread waits for the device thread, so it may take core 0, and the fourth core; it sleeps otherwise.
     // In the common queue, so that it may name more than one core and the scheduler moves it to the idle one.
     /* Scan         */ {"scan", kCpu0 | kCpu3, 170, 128 * kKiB, true},
+    // The renderer's decisions on the draws' records (gxm/decider.h), a stage between the device thread and the
+    // renderer: below the mixer and the vblank, which it must never delay, and above the scans. Only with the fourth
+    // core (gxm/render_platform_vita.cpp).
+    /* Encode       */ {"encode", kCpu3, 96, 64 * kKiB, true},
     // The stage's sorted list (game/stage_list.h): a job a camera a frame that the game thread waits for, on the
     // renderer's core with the device thread on. Above the renderer, so the job does not wait for it, and below CRI
     // and the display queue, which run for moments.
@@ -82,6 +86,7 @@ constexpr unsigned kDeviceThreadCores[] = {
     /* Graffiti     */ kOffGameCpu,
     /* LogWriter    */ kOffGameCpu,
     /* Scan         */ kCpu0 | kCpu3,
+    /* Encode       */ kCpu3,
     /* StageList    */ kCpu2,
     /* Unknown      */ kOffGameCpu,
 };

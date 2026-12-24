@@ -7,6 +7,10 @@
 
 #include "mixer_math.h"
 
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
 namespace jet2audio {
 namespace {
 
@@ -29,7 +33,52 @@ bool Sounds(const float * bin) {
 typedef int32_t Ints2 __attribute__((vector_size(8)));
 typedef int64_t Longs2 __attribute__((vector_size(16)));
 
+// Four mix samples as the speakers' 24-bit words, held as floats: halved, saturated and rounded to the nearest with
+// ties to even, as To24Scaled does. Adding 2^23 with the value's sign and taking it off again leaves the rounding to
+// the float addition: the sum's last bit is worth 1, and 2^23 is even. It also turns every -0 into +0, as a word of 0
+// reads.
+inline Floats Words(const float * bin) {
+	Floats v = LoadFloats(bin) * 0.5f * 8388608.0f;
+	const Floats high = { 8388607.0f, 8388607.0f, 8388607.0f, 8388607.0f };
+	const Floats low = -high - 1.0f;
+	v = v > high ? high : v;
+	v = v < low ? low : v;
+	const Floats big = { 8388608.0f, 8388608.0f, 8388608.0f, 8388608.0f };
+	const Floats signedBig = (Floats)(((Ints)v & INT32_MIN) | (Ints)big);
+	return (v + signedBig) - signedBig;
+}
+
+// (front * REAR_FEED) >> 23, rounded down, of four 24-bit words.
+inline Ints RearFeed(Ints front) {
+#ifdef __ARM_NEON
+	// the high half of the doubled product of front * 256 is (front * REAR_FEED) >> 23
+	return (Ints)vqdmulhq_n_s32(vshlq_n_s32((int32x4_t)front, 8), REAR_FEED);
+#else
+	Ints fed;
+	for (int i = 0; i < 4; i++) fed[i] = static_cast<int32_t>((static_cast<int64_t>(front[i]) * REAR_FEED) >> 23);
+	return fed;
+#endif
+}
+
 }  // namespace
+
+void DirectSpeakersInRegisters(const float * bins, float * speakers) {
+	// bins 0 to 3 go through as they are
+	for (int i = 0; i < 4 * FRAME; i += 4) {
+		const Floats out = Words(bins + i) * STEP;
+		memcpy(speakers + i, &out, sizeof out);
+	}
+	// 4 and 5 take 0 and 1
+	const Ints high = { 0x7FFFFF, 0x7FFFFF, 0x7FFFFF, 0x7FFFFF }, low = { -0x800000, -0x800000, -0x800000, -0x800000 };
+	for (int i = 0; i < 2 * FRAME; i += 4) {
+		const Ints front = __builtin_convertvector(Words(bins + i), Ints);
+		Ints rear = __builtin_convertvector(Words(bins + 4 * FRAME + i), Ints) + RearFeed(front);
+		rear = rear > high ? high : rear;
+		rear = rear < low ? low : rear;
+		const Floats out = __builtin_convertvector(rear, Floats) * STEP;
+		memcpy(speakers + 4 * FRAME + i, &out, sizeof out);
+	}
+}
 
 void DirectSpeakers(const float * bins, float * speakers) {
 	uint32_t words[SPEAKERS * FRAME];
@@ -67,11 +116,12 @@ void EffectsPath::ImageLoaded() {
 	quiet_ = 0;
 }
 
-EffectsPath::Reason EffectsPath::Needed(const float * bins, const GpEngine & gp, uint32_t reverbGainsWord, int & bin) {
+EffectsPath::Reason EffectsPath::Needed(const float * bins, const GpEngine & gp, uint32_t reverbGainsWord,
+	uint32_t written, int & bin) {
 	if (written_) return PARAMETERS;
 	for (bin = SPEAKERS; bin < BINS; bin++)
-		if (bin != SEND_BIN && Sounds(bins + bin * FRAME)) return OTHER_BIN;
-	if (!reverbGainsWord || !Sounds(bins + SEND_BIN * FRAME)) return NONE;
+		if (bin != SEND_BIN && (written >> bin & 1) && Sounds(bins + bin * FRAME)) return OTHER_BIN;
+	if (!reverbGainsWord || !(written >> SEND_BIN & 1) || !Sounds(bins + SEND_BIN * FRAME)) return NONE;
 	for (uint32_t i = 0; i < 6; i++)  // four reflections', the short and the long reverb's
 		if (gp.x[GpEngine::XIndex(reverbGainsWord + i)]) return SEND;
 	return NONE;
@@ -98,11 +148,11 @@ void EffectsPath::Say(Reason reason, int bin, int room) {
 }
 
 bool EffectsPath::Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines,
-	int room) {
+	int room, uint32_t written, bool inRegisters) {
 	if (mode_ == EffectsMode::Engine) return false;
 	if (mode_ == EffectsMode::Auto) {
 		int bin = 0;
-		Reason reason = Needed(bins, gp, reverbGainsWord, bin);
+		Reason reason = Needed(bins, gp, reverbGainsWord, written, bin);
 		if (reason != NONE) {
 			if (!engine_ && gp.scratch.size() > delayLines)
 				memset(gp.scratch.data() + delayLines, 0, gp.scratch.size() - delayLines);
@@ -112,7 +162,10 @@ bool EffectsPath::Direct(const float * bins, float * speakers, GpEngine & gp, ui
 		frameQuiet_ = reason == NONE;
 		if (engine_) return false;
 	}
-	DirectSpeakers(bins, speakers);
+	if (inRegisters)
+		DirectSpeakersInRegisters(bins, speakers);
+	else
+		DirectSpeakers(bins, speakers);
 	directFrames_++;
 	return true;
 }

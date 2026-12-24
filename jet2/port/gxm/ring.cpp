@@ -59,11 +59,16 @@ void* Ring::reserve_slow(uint32_t bytes) {
     return memory_ + (head_local_ & mask_);
 }
 
+void Ring::wake_if_asleep(std::atomic<bool>& asleep, WakeSignal& signal) {
+    if (asleep.load(std::memory_order_seq_cst) && asleep.exchange(false)) signal.post();
+}
+
 void Ring::wake() {
     since_wake_ = 0;
     since_publish_ = 0;
     head_.store(head_local_, std::memory_order_seq_cst);
-    if (consumer_asleep_.load(std::memory_order_seq_cst) && consumer_asleep_.exchange(false)) consumer_wake_.post();
+    if (stage_wake_) wake_if_asleep(stage_asleep_, *stage_wake_);
+    else wake_if_asleep(consumer_asleep_, consumer_wake_);
 }
 
 void Ring::wait_for_tail(uint32_t target, uint64_t& waits, uint64_t& wait_ns) {
@@ -105,7 +110,7 @@ void Ring::drain() {
 const RecordHeader* Ring::front() {
     for (;;) {
         if (read_ == head_seen_) {
-            head_seen_ = head_.load(std::memory_order_acquire);
+            head_seen_ = consumer_head_->load(std::memory_order_acquire);
             if (read_ == head_seen_) return nullptr;
         }
         const auto* header = reinterpret_cast<const RecordHeader*>(memory_ + (read_ & mask_));
@@ -147,13 +152,53 @@ void Ring::publish_popped() {
 // Nothing is left to publish here: advance() publishes as soon as all that was seen is popped, and a consumer that has
 // not popped all it saw has a record, so it does not sleep.
 void Ring::sleep(const std::atomic<bool>* stop) {
-    while (read_ == head_.load(std::memory_order_acquire)) {
+    while (read_ == consumer_head_->load(std::memory_order_acquire)) {
         if (stop != nullptr && stop->load(std::memory_order_seq_cst)) break;
         consumer_asleep_.store(true, std::memory_order_seq_cst);
-        if (read_ != head_.load(std::memory_order_seq_cst)) break;
+        if (read_ != consumer_head_->load(std::memory_order_seq_cst)) break;
         consumer_wake_.wait();
     }
     consumer_asleep_.store(false, std::memory_order_relaxed);
+}
+
+RecordHeader* Ring::stage_front() {
+    for (;;) {
+        if (stage_read_ == stage_head_seen_) {
+            stage_head_seen_ = head_.load(std::memory_order_acquire);
+            if (stage_read_ == stage_head_seen_) return nullptr;
+        }
+        auto* header = reinterpret_cast<RecordHeader*>(memory_ + (stage_read_ & mask_));
+        if (header->type != kPaddingType) return header;
+        stage_read_ += header->size;   // published with the record that follows it
+    }
+}
+
+void Ring::stage_pass() {
+    stage_read_ += reinterpret_cast<const RecordHeader*>(memory_ + (stage_read_ & mask_))->size;
+    stage_since_publish_++;
+    if (++stage_since_wake_ >= wake_every_) {
+        stage_flush();
+    } else if (stage_since_publish_ >= publish_every_ || stage_read_ == stage_head_seen_) {
+        stage_since_publish_ = 0;
+        staged_.store(stage_read_, std::memory_order_release);
+    }
+}
+
+void Ring::stage_flush() {
+    stage_since_publish_ = stage_since_wake_ = 0;
+    staged_.store(stage_read_, std::memory_order_seq_cst);
+    wake_if_asleep(consumer_asleep_, consumer_wake_);
+}
+
+void Ring::stage_sleep(const std::atomic<bool>* stop) {
+    while (stage_read_ == head_.load(std::memory_order_acquire)) {
+        stage_flush();
+        if (stop != nullptr && stop->load(std::memory_order_seq_cst)) break;
+        stage_asleep_.store(true, std::memory_order_seq_cst);
+        if (stage_read_ != head_.load(std::memory_order_seq_cst)) break;
+        stage_wake_->wait();
+    }
+    stage_asleep_.store(false, std::memory_order_relaxed);
 }
 
 }  // namespace jet2::gxm

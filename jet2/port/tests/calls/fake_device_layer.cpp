@@ -134,6 +134,10 @@ fake::DeviceWords device_words() {
     return words;
 }
 
+// The fake's vertex shader constants, stored as Jet2's device layer stores them; every draw notes what they hold.
+float s_registers[192][4];
+void* s_textures[4];   // the stages' textures, as the draws see them
+
 // One call of the fake device layer, with the scalars and the pointed-at bytes' hash.
 void note(const char* name, std::initializer_list<uint64_t> scalars, const void* bytes = nullptr, size_t size = 0) {
     fake::Call call;
@@ -147,11 +151,15 @@ void note(const char* name, std::initializer_list<uint64_t> scalars, const void*
     call.menu = s_device_menu;
     call.stage = s_device_stage;
     call.ticks = jet2_calls_ticks();
+    const std::string registers = strstr(name, "Draw") || strcmp(name, "D3DDevice_End") == 0
+                                      ? " constants=" + hex_text(fake::hash_of(s_registers, sizeof s_registers)) +
+                                            " textures=" + hex_text(fake::hash_of(s_textures, sizeof s_textures))
+                                      : "";
     call.seen = " | state=" + hex_text(fake::hash_of(call.words.data(), sizeof call.words)) +
                 " action=" + std::to_string(action) + " vtable=" + fake::hex_text(vtable) +
                 " object=" + fake::hex_text(jet2dev_HostDrawActionObject()) + " caller=" + fake::hex_text(call.caller) +
                 " menu=" + std::to_string(call.menu) + " stage=" + std::to_string(call.stage) +
-                " ticks=" + std::to_string(call.ticks);
+                " ticks=" + std::to_string(call.ticks) + registers;
     call.sequence = s_sequence++;
     call.on_game_thread = std::this_thread::get_id() == s_game_thread;
     s_device_calls.push_back(std::move(call));
@@ -203,6 +211,8 @@ void reset() {
     s_action = -1;
     s_vtable = s_object = nullptr;
     s_keep_vertices = false;
+    memset(s_registers, 0, sizeof s_registers);
+    memset(s_textures, 0, sizeof s_textures);
     s_single_stream = true;
     s_single_stream_asked = 0;
     s_lock_answer_shift = 0;
@@ -376,6 +386,7 @@ void jet2dev_D3DDevice_SetTransform(uint32_t state, const void* matrix) {
 void jet2dev_D3DDevice_GetTransform(uint32_t state, void*) { note("D3DDevice_GetTransform", {state}); }
 void jet2dev_D3DDevice_SetTexture(uint32_t stage, void* texture) {
     note("D3DDevice_SetTexture", {stage, value_of(texture)});
+    if (stage < 4) s_textures[stage] = texture;
 }
 void jet2dev_D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
     if (stream == 0) {
@@ -394,6 +405,11 @@ void jet2dev_D3DDevice_SetIndices(void* indices, uint32_t base) {
 }
 void jet2dev_D3DDevice_SetVertexShader(uint32_t handle) { note("D3DDevice_SetVertexShader", {handle}); }
 void jet2dev_D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t count) {
+    const int32_t first = index + 96;
+    if (first >= 0 && first < 192) {
+        const uint32_t rows = first + count > 192 ? 192 - first : count;
+        memcpy(s_registers[first], data, size_t(rows) * 16);
+    }
     note("D3DDevice_SetVertexShaderConstant", {uint32_t(index), count}, data, size_t(count) * 16);
 }
 void jet2dev_D3DDevice_SetShaderConstantMode(uint32_t mode) { note("D3DDevice_SetShaderConstantMode", {mode}); }

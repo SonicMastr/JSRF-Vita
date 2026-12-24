@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../profile/ab_switch.h"
 #include "record_write.h"
 #include "replay.h"
 #include "spin.h"
@@ -14,6 +15,21 @@ namespace {
 constexpr uint64_t kSpinUs = 50;
 // The ring's memory starts on a cache line.
 constexpr size_t kMemoryAlignment = 64;
+
+// The records are written by the game thread's core up to a frame before they are played, into a ring too large to
+// stay in the first-level cache, so each new line of them is a miss the replay waits for (the first instruction after
+// a record's first load is the hottest of several setters in CPU capture m31r-street). Asking for the lines some
+// records ahead moves that wait off the replay's path. Only a hint: nothing is read, so a line past what was written,
+// or past the ring's memory, does no harm (a preload never faults). Records lie end to end, so asking for as many
+// bytes ahead as each record has asks for every line.
+constexpr uint32_t kReadAheadBytes = 384;
+constexpr uint32_t kCacheLineBytes = 32;   // Cortex-A9
+ab::Switch read_ahead("JET2_M33_READAHEAD");
+
+__attribute__((always_inline)) inline void ask_ahead(const gxm::RecordHeader& record) {
+    const char* ahead = reinterpret_cast<const char*>(&record) + kReadAheadBytes;
+    for (uint32_t at = 0; at < record.size; at += kCacheLineBytes) __builtin_prefetch(ahead + at);
+}
 
 // Looks at `done` for about kSpinUs (spin.h). True when `done` held in time.
 template <class Done>
@@ -100,6 +116,7 @@ void DeviceThread::run() {
             busy_from_us = platform_->now_us();
             if (record == nullptr) continue;   // woken: look again
         }
+        if (read_ahead.on()) ask_ahead(*record);
         play(*record);
         ring_->pop();
     }

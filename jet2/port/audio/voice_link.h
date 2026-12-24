@@ -27,6 +27,13 @@
 
 namespace jet2audio {
 
+// Counts what can give the mixer something to do that it did not have: an order left, or a change of the list of
+// buffers or of a buffer's samples (made with the mix lock held). While it stands still, only the voices that already
+// play need a look (awake_voices.h).
+inline std::atomic<uint32_t> g_voicesChanged{0};
+
+inline void VoicesChanged() { g_voicesChanged.fetch_add(1, std::memory_order_release); }
+
 // The game's counts, on its buffer (under the game's lock).
 struct VoiceGame {
 	uint32_t plays = 0;    // every Play
@@ -127,6 +134,7 @@ void WriteOrder(Buffer & b) {
 	order.seeks = b.jet2_game.seeks;
 	order.seekTo = b.cursor;
 	b.jet2_link.version.store(b.jet2_link.version.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+	VoicesChanged();   // after the version: whoever reads this count reads the order
 }
 
 // Whether the voice plays, as the game sees it: it was not stopped, and it has not run out since the last Play.

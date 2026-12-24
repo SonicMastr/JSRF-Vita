@@ -53,6 +53,14 @@ public:
     }
     // Waits for it, after queue.stop().
     virtual void join_scan_thread() {}
+    // Starts a thread that runs `main(argument)` beside the mixer and below it: the draws' decisions (decider.h). False:
+    // none, and the device thread makes them as it records.
+    virtual bool start_encode_thread(void (*main)(void*), void* argument) {
+        (void)main, (void)argument;
+        return false;
+    }
+    // Waits for it, after it was told to stop.
+    virtual void join_encode_thread() {}
 };
 
 // The Vita's platform, provided by the render thread's half. Initialises libgxm; null (with a logged reason) on failure.

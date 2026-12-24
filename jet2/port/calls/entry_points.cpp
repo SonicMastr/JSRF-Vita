@@ -196,6 +196,8 @@ void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
     const uint32_t registers = count <= left / 4 ? count * 4 : left;   // what the calls of the loop would reach
     if (registers == 0) return;
     if (on_game_thread("jet2_SetBonePalette")) {
+        // a record of its own: what was pending on these registers is overwritten by it
+        held_constants.passed(static_cast<uint32_t>(first + kConstantRegisterBias), registers);
         const SetVertexShaderConstant record{{}, first, registers};
         uint8_t* tail = reserve_record(record.kType, &record, sizeof record, uint64_t(registers) * kRegisterBytes);
         if (tail) {
@@ -314,12 +316,18 @@ void D3DDevice_Begin(uint32_t type) {
 }
 
 void D3DDevice_SetVertexData2f(int32_t index, float a, float b) {
-    if (on_game_thread("D3DDevice_SetVertexData2f") && recorded(VertexData2f{{}, index, a, b})) return;
+    if (on_game_thread("D3DDevice_SetVertexData2f")) {
+        recorded_state.vertex_data_written();
+        if (recorded(VertexData2f{{}, index, a, b})) return;
+    }
     jet2dev_D3DDevice_SetVertexData2f(index, a, b);
 }
 
 void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d) {
-    if (on_game_thread("D3DDevice_SetVertexData4f") && recorded(VertexData4f{{}, index, a, b, c, d})) return;
+    if (on_game_thread("D3DDevice_SetVertexData4f")) {
+        recorded_state.vertex_data_written();
+        if (recorded(VertexData4f{{}, index, a, b, c, d})) return;
+    }
     jet2dev_D3DDevice_SetVertexData4f(index, a, b, c, d);
 }
 
@@ -343,6 +351,8 @@ void D3DDevice_GetTransform(uint32_t state, void* matrix) {
 
 void D3DDevice_SetTexture(uint32_t stage, void* texture) {
     if (on_game_thread("D3DDevice_SetTexture")) {
+        if (holds_textures() && stage < HeldTextures::kStages) return held_textures.hold(stage, texture);
+        held_textures.drop(stage);
         if (recorded_state.texture(stage, texture) && leaves_repeats_out()) return;
         if (recorded(SetTexture{{}, stage, texture})) return;
     }
@@ -373,6 +383,14 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
 void D3DDevice_SetVertexShader(uint32_t handle) {
     if (!on_game_thread("D3DDevice_SetVertexShader")) return jet2dev_D3DDevice_SetVertexShader(handle);
     game_copies().vertex_shader = handle;
+    // a program with constants of its own writes them as it is selected: after what is pending, and over what was held
+    const bool loads_constants = (handle & 1) && held_constants.any_program_rows();
+    if (loads_constants) {
+        send_constants();
+        held_constants.program_selected();
+    }
+    // the handle it has already, with no constants to load again: the device layer has nothing to do (recorded_state.h)
+    if (recorded_state.vertex_shader(handle) && !loads_constants && leaves_shader_repeats_out()) return;
     if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }
@@ -384,6 +402,9 @@ void D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t
     if (index < -kConstantRegisterBias || index >= kConstantRegisters - kConstantRegisterBias) return;
     const uint32_t registers_left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - index);
     if (count > registers_left) count = registers_left;
+    const uint32_t row = static_cast<uint32_t>(index + kConstantRegisterBias);
+    if (holds_constants()) return held_constants.write(row, data, count);   // recorded before the next draw
+    held_constants.passed(row, count);
     if (recorded(SetVertexShaderConstant{{}, index, count}, data, uint64_t(count) * kRegisterBytes)) return;
     jet2dev_D3DDevice_SetVertexShaderConstant(index, data, count);
 }

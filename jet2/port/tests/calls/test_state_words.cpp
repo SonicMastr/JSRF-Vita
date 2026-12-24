@@ -223,8 +223,44 @@ TEST_CASE("state words: every run applied to a copy of the old arrays gives the 
     }
 }
 
+TEST_CASE("state words: the runs of one flush, one after the other, are what flush() emits, and applied give the arrays") {
+    std::minstd_rand random(2);
+    StateShadow by_runs, by_words;
+    Arrays game, device;
+    for (int round = 0; round < 50; round++) {
+        for (int change = 0; change < 6; change++) {
+            const uint32_t at = random() % kStateWords;
+            const uint32_t length = 1 + random() % 4;
+            for (uint32_t i = at; i < at + length && i < kStateWords; i++) word_at(game, i) = random() % 3;
+        }
+        const bool by_lines = round % 2 != 0;
+        std::vector<uint32_t> expected;
+        for (const Run& run : flush(by_words, game, StateMarks{}, by_lines)) {
+            expected.push_back(run.first | static_cast<uint32_t>(run.values.size()) << 16);
+            expected.insert(expected.end(), run.values.begin(), run.values.end());
+        }
+        StateMarks marks;
+        uint32_t runs[kRunWords];
+        const uint32_t used = by_runs.flush_runs(game.render, game.texture, marks, runs, by_lines);
+        CHECK(marks_are_clear(marks));
+        CHECK(std::vector<uint32_t>(runs, runs + used) == expected);
+        apply_state_runs(runs, used, device.render, device.texture);
+        CHECK(memcmp(device.render, game.render, sizeof game.render) == 0);
+        CHECK(memcmp(device.texture, game.texture, sizeof game.texture) == 0);
+    }
+}
+
+TEST_CASE("state words: no mark, no run") {
+    StateShadow shadow;
+    Arrays game;
+    game.render[5] = 1;
+    StateMarks marks = StateMarks::none();
+    uint32_t runs[kRunWords];
+    CHECK(shadow.flush_runs(game.render, game.texture, marks, runs, false) == 0);
+}
+
 TEST_CASE("records: every record has a header and a size that is a multiple of 4") {
-    CHECK(static_cast<int>(RecordType::kRecordTypes) == 34);
+    CHECK(static_cast<int>(RecordType::kRecordTypes) == 35);
     CHECK(sizeof(EndScene) == 4);   // nothing but the header
     CHECK(sizeof(StateWords) == 8);
 }

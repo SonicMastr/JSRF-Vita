@@ -19,6 +19,9 @@ void jet2_calls_wait_played(void);
 // being drawn had when the game recorded it; else HostTicks(). The frame digest reads them.
 unsigned long jet2_calls_ticks(void);
 
+// CreateVertexShader, for each constant token of the declaration: the program writes these registers (raw, 0..191)
+// whenever it is selected (held_constants.h).
+void jet2_calls_program_constants(uint32_t first, uint32_t count);
 // The end of InitState: the device's initial state is in the game's arrays (spec M30-D4).
 void jet2_calls_state_initialised(void);
 // The end of D3DDevice_SetPixelShader: the device layer's shader is this definition (spec M30-D5).

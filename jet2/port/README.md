@@ -39,6 +39,21 @@ With `--device-timing 1` the device line ends with the draws prepared and how of
 again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
 attributes into the vertex header's buffer.
 
+## The draws' decisions (`JET2_GXM_ENCODE`)
+
+Whether a draw can do without its alpha test or blending, or draws nothing at all, is worked out from its textures,
+constants and vertices (`gxm/alpha.h`, `region.h`, `decider.h`). By default a thread of its own does that, on the
+fourth core below the mixer, between the device thread that records a draw and the render thread that plays it. Without
+that core (no CapUnlocker) the device thread does it itself. Both give the same picture. Set it with
+`--env JET2_GXM_ENCODE=<value>`, read once at start; the boot log says which is in effect.
+
+| Value | What happens |
+|---|---|
+| `thread` (default) | the encode thread decides, on the fourth core; inline when it cannot start |
+| `inline` | the device thread decides each draw as it records it |
+
+The record path's speed switches are with the others of M33, further down.
+
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
 
 A new texture's texels and a new mesh's vertices are scanned for facts that only make their draws cheaper: draws
@@ -91,3 +106,32 @@ gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 i
 (The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
 main memory), and the number in brackets what they would take as float4s.
 
+## The speed switches of M33 (`JET2_M33_*`)
+
+Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
+turns it on and off in one run (`profile/ab_switch.h`).
+
+| Switch | Thread | What it changes |
+|---|---|---|
+| `JET2_M33_SAMPLE` | device | a kept draw's two sample words are compared by the verify worker, not at the draw |
+| `JET2_M33_TABLE` | device | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
+| `JET2_M33_PIXELKEY` | device | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
+| `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
+| `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
+| `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
+| `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
+| `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
+| `JET2_M33_SAME_STATE` | game | a call that says what the last one of its kind said is not recorded (`calls/recorded_state.h`) |
+| `JET2_M33_CONSTANTS` | game | vertex shader constants are held back until a draw, and only changed rows recorded (`calls/held_constants.h`) |
+| `JET2_M33_SAME_SHADER` | game | the vertex shader that is selected already is not recorded again |
+| `JET2_M33_HELD_TEXTURES` | game | textures are held back until a draw and go with its state words (`calls/held_textures.h`) |
+| `JET2_M33_STATE_WORDS` | game | a write of a state word marks that word, not the eight around it |
+| `JET2_M33_STATE_ONE` | game | the changed state words of a draw go into one record, not one a run |
+| `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
+| `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
+| `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
+| `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
+| `JET2_M33_MIX_VOICE` | mixer | a voice's 32 samples are made at once (`audio/sinc_frame.h`) |
+| `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
+| `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
+| `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
