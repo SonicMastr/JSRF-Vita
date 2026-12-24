@@ -39,6 +39,27 @@ With `--device-timing 1` the device line ends with the draws prepared and how of
 again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
 attributes into the vertex header's buffer.
 
+## The draws' decisions (`JET2_GXM_ENCODE`)
+
+Whether a draw can do without its alpha test or blending, or draws nothing at all, is worked out from its textures,
+constants and vertices (`gxm/alpha.h`, `region.h`, `decider.h`). By default a thread of its own does that, on the
+fourth core below the mixer, between the device thread that records a draw and the render thread that plays it. Without
+that core (no CapUnlocker) the device thread does it itself. Both give the same picture. Set it with
+`--env JET2_GXM_ENCODE=<value>`, read once at start; the boot log says which is in effect.
+
+| Value | What happens |
+|---|---|
+| `thread` (default) | the encode thread decides, on the fourth core; inline when it cannot start |
+| `inline` | the device thread decides each draw as it records it |
+
+The record path's savings have switches, on by default (`--env <name>=0`, or `JET2_AB=<name>`, `profile/ab_switch.h`):
+
+| Switch | What it does |
+|---|---|
+| `JET2_M33_GXM_NOTE_USE` | a draw does not note the frame its textures and geometry are read in (a release does) |
+| `JET2_M33_GXM_PUBLISH` | draws reach the render thread in groups of 8, a new target's at once |
+| `JET2_M33_GXM_RECORD` | a draw record holds only what differs from the draw before |
+
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
 
 A new texture's texels and a new mesh's vertices are scanned for facts that only make their draws cheaper: draws
@@ -91,6 +112,19 @@ gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 i
 (The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
 main memory), and the number in brackets what they would take as float4s.
 
+## The device thread's speed switches of M33 (`JET2_M33_*`)
+
+Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
+turns it on and off in one run (`profile/ab_switch.h`).
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M33_SAMPLE` | a kept draw's two sample words are compared by the verify worker, not at the draw |
+| `JET2_M33_TABLE` | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
+| `JET2_M33_PIXELKEY` | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
+| `JET2_M33_PREPARE` | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
+| `JET2_M33_READAHEAD` | the replay preloads the call ring's lines ahead of the record it plays |
+
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 
 The GPU's vertex work is the limit in the busiest views: tiling throws most triangles away because they face away or lie
@@ -117,4 +151,3 @@ gxm: runs: a frame 900 draws with runs (40 kept without, 120 left out whole), 16
 (The numbers are made up to show the fields.) `vertices only left out use` is what a draw of the ranges would at least
 save of the vertex work, and `test` the time of the test itself (the counting of those vertices is not in it, but slows
 the frame down while counting).
-

@@ -60,6 +60,9 @@ struct DrawInfo {
     bool whole_palette = false;   // vertex_rows holds all of c[] for want of a narrower set: counted
     bool check_rows = false;      // the row check: a block with the other rows NaN, and a second, whole one
     bool samples_target = false;  // a texture of the draw is drawn to: the sink may begin a scene for this draw
+    // The vertex program takes its diffuse alpha from the constants: what they say, for the decisions (records.h).
+    bool vertex_alpha_given = false;
+    VertexAlphaFacts vertex_alpha{};
     bool without_blur = false;                  // DrawRecord::without_blur
     bool without_scale = false;                 // DrawRecord::without_scale
     bool blend_off = false;                     // DrawRecord::blend_off
@@ -94,6 +97,14 @@ public:
     // next is still being read.
     bool submit(const gpu::Draw& draw, const DrawInfo& info);
     bool submit(const gpu::Draw& draw) { return submit(draw, DrawInfo(draw)); }
+    // The decisions are made of the records (decider.h): draw records carry what they read. `inline_completer`: this
+    // thread completes each record as it writes it; null: the ring's stage does.
+    void use_decider(RecordCompleter* inline_completer) {
+        completer_ = inline_completer;
+        decides_ = true;
+    }
+    // What a scan found, for the decisions; they delete it. Only with a decider.
+    void scanned(ScanResult* result);
     // What a texture's scan found, for the census (after its creation's record, before its release's).
     void texture_scanned(gpu::Texture* texture, const TextureFacts& facts);
     // The counts of Sink::cells_held, for the next end_frame.
@@ -143,9 +154,14 @@ private:
         uint32_t index_count, vertex_size, pixel_size;
         const uint8_t *vertices, *indices, *vertex_constants, *pixel_constants, *whole_constants;
     };
-    void write_draw(const gpu::Draw& draw, const DrawInfo& info, const DrawValues& values);
+    RecordHeader* write_draw(const gpu::Draw& draw, const DrawInfo& info, const DrawValues& values);
     template <class Record>
     Record* write(RecordType type, uint32_t bytes = sizeof(Record));
+    // Commits a record the decisions look at, after completing it when this thread does that.
+    void finish(RecordHeader* record) {
+        if (completer_) completer_->complete(record);
+        ring_.commit();
+    }
     // The slot's copy of one stage's constants, if it serves this draw; else null. `size` receives the uniform
     // buffer's size: 0 when the draw needs none.
     static const uint8_t* reusable(const LastConstants& last, const void* constants, uint32_t bytes,
@@ -178,6 +194,9 @@ private:
     DrawParts sent_;
     uint8_t sent_samplers_ = 0;   // the stages whose sampler sent_ holds
     bool sent_any_ = false;
+    RecordCompleter* completer_ = nullptr;
+    bool decides_ = false;
+    bool facts_stale_ = true;   // the pixel facts of the block the draws read have not been sent
     // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
     // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the
     // GPU job"). scene_ counts the recorder's own view of the sink's scenes, erring towards more.

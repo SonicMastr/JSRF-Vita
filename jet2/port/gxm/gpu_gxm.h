@@ -117,6 +117,7 @@ private:
     void read_pack_mode();   // JET2_GXM_PACK
     void read_runs_mode();   // JET2_GXM_RUNS
     void start_scans();      // JET2_GXM_SCANS
+    void start_decisions();  // JET2_GXM_ENCODE
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
     bool make_stand_in_textures();
     // Gives the draw white textures where the pixel program samples and the game bound nothing usable.
@@ -131,9 +132,9 @@ private:
     std::unique_ptr<ScanJob> scan_job(void* block, uint32_t bytes) const;
     // Once a frame: the results of the scans the thread has run go into their objects.
     void publish_scans();
-    // Writes a scan's results into the object.
-    void publish(gpu::Texture& texture, TextureScan&& scan);
-    void publish(gpu::Geometry& geometry, GeometryScan&& scan);
+    // Takes a scan's results into the object: what this thread keeps, at once, and returns the rest for the decisions.
+    std::unique_ptr<ScanResult> publish(gpu::Texture& texture, TextureScan&& scan);
+    std::unique_ptr<ScanResult> publish(gpu::Geometry& geometry, GeometryScan&& scan);
     // Frees what was released in frames the GPU has finished.
     void retire();
     // Waits for the GPU to finish the frames presented and frees what that allows. False when there is nothing to wait

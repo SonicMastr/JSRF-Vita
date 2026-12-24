@@ -69,6 +69,7 @@ enum class Role {
     Graffiti,    // one-shot scan and picture threads
     LogWriter,
     Scan,  // the renderer's scans of new textures and meshes (gxm/scans.h)
+    Encode,  // the renderer's decisions on the draws' records (gxm/decider.h), only on the fourth core
     Unknown,
     Count
 };

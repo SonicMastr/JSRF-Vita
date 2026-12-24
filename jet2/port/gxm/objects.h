@@ -36,8 +36,10 @@ namespace gpu {
 
 // What a scan of an object's data finds (scans.h) is "not known" until it is published, and each "not known" value
 // proves nothing: min_alpha 0 (a lower bound of any alpha), no grid, a min_w of -1 (vertex_input takes it as unknown),
-// a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. Only the device thread writes and
-// reads these fields: the render thread's census is given them in records (texture_facts.h).
+// a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. The alpha facts (min_alpha, the
+// grid, min_w, max_w, zero_w, boxes, cells, region memos) are the decisions' from the object's first record on
+// (decider.h); the other fields the device thread's. The render thread's census is given them in records
+// (texture_facts.h).
 struct Texture {
     TextureDesc desc;
     jet2::gxm::ScanJob* scan = nullptr;       // its scan under way (the device thread's); null: none
@@ -85,13 +87,14 @@ struct Geometry {
     // (the device thread's).
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
+    uint32_t cells_bytes = 0;   // of triangle_cells, for the census (the device thread's)
     // the smallest w of each float4 of the vertices; -1: a NaN, or not known
     float min_w[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     // and the largest; infinity for a float4 past the stride, or not known
     float max_w[16] = {kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW};
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
-    jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the device layer's (region.h)
+    jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the decisions' (region.h)
     std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS, or null (runs.h); the device layer's
 };
 

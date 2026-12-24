@@ -29,41 +29,16 @@ std::vector<uint32_t> frames_named(const char* list) {
 }
 
 void Player::draw(const DrawRecord& r) {
-    const auto* at = reinterpret_cast<const uint8_t*>(&r + 1);
-    const auto part = [&at](void* to, uint32_t size) {
-        std::memcpy(to, at, size);
-        at += size;
-    };
     // what the record holds changes what the player keeps (records.h); the rest is as the draw before left it
-    if (r.parts & kDrawTargets) {
-        DrawTargets targets;
-        part(&targets, sizeof targets);
-        state_.colour = targets.colour.get();
-        state_.depth = targets.depth.get();
-    }
-    if (r.parts & kDrawView) part(&state_.view, sizeof state_.view);
-    if (r.parts & kDrawState) part(&state_.state, sizeof state_.state);
-    if (r.parts & kDrawBlend) part(state_.blend_factor, sizeof state_.blend_factor);
+    DrawFound found;
+    read_draw_record(r, state_, found);
+    if (r.left_out) return;
     SinkDraw d;
     for (uint32_t i = 0; i < 4; i++) {
-        if (r.texture_mask & (1u << i)) {
-            RecordPtr<gpu::Texture> texture;
-            part(&texture, sizeof texture);
-            d.textures[i] = texture.get();
-            d.samplers[i] = &state_.samplers[i];
-        } else {
-            d.textures[i] = nullptr;
-            d.samplers[i] = nullptr;
-        }
+        d.textures[i] = found.textures[i];
+        d.samplers[i] = found.textures[i] ? &state_.samplers[i] : nullptr;
     }
-    for (uint32_t i = 0; i < 4; i++)
-        if (r.sampler_mask & (1u << i)) part(&state_.samplers[i], sizeof state_.samplers[i]);
-    d.vertex_constants_whole = nullptr;
-    if (r.parts & kDrawWholeConstants) {
-        RecordPtr<const uint8_t> whole;
-        part(&whole, sizeof whole);
-        d.vertex_constants_whole = whole.get();
-    }
+    d.vertex_constants_whole = found.whole_constants;
     d.colour = state_.colour;
     d.depth = state_.depth;
     d.vertex_shader = r.vertex_shader.get();
@@ -178,6 +153,8 @@ void Player::play(const RecordHeader* header) {
         case RecordType::Shutdown:
             sink_.shutdown();
             stopped_ = true;
+            break;
+        case RecordType::Scanned:   // the decisions' (decider.h)
             break;
         case RecordType::Padding:  // the ring skips it
         default:
