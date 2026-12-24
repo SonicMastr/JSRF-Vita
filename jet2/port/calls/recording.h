@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <atomic>
+
 #include "../profile/ab_switch.h"
 #include "buffers.h"
 #include "engine.h"
@@ -39,6 +41,17 @@ inline bool on_game_thread(const char* name) {
     log_off_game_thread(name);
     return false;
 }
+
+// ---- what the buffers' headers say (spec m48) -----------------------------------------------------------------------
+
+// One word that everything bumps after which something looked up in a buffer's header or facts could be wrong
+// (mesh_records.h). Never 0 once bumped, and read with no order: a thread that frees a buffer the game thread draws
+// would be wrong in the game's own calls too.
+namespace detail {
+extern std::atomic<uint32_t> buffer_generation;
+}
+inline void buffers_changed() { detail::buffer_generation.fetch_add(1, std::memory_order_relaxed); }
+inline uint32_t buffers_generation() { return detail::buffer_generation.load(std::memory_order_relaxed); }
 
 // Before a record that can draw, and before a waiting entry: the state words that differ and the draw's action are
 // sent to the device layer (spec M30-D4, D6).

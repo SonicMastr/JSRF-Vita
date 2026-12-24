@@ -51,6 +51,14 @@ int HostSkipDraw(void);
 // `first` is a register's index, -96 to 95, as there (the game passes 11); with any other, nothing is set.
 void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count);
 
+// The port's own, for the game's meshes (game/mesh_patches.py, CBufferEntryList::DrawEntryRange): SetStreamSource(0,
+// vertices, stride), SetIndices(indices, 0) and DrawIndexedVertices(type, count, D3D__IndexData + first_index, in
+// indices of 2 bytes) in one call, from a record of what they look up (mesh_records.h). False: nothing was done, and the
+// game makes the three calls (another thread, inline mode, nothing to draw, a dynamic vertex buffer, JET2_M48_MESH_CALL
+// off).
+bool jet2_draw_mesh(void* vertices, void* indices, uint32_t stride, uint32_t type, uint32_t count,
+                    uint32_t first_index);
+
 }  // extern "C"
 
 // The line HostBoostCheck logs, once, when the state asks for the game's two draws: its state words, cut to `size`.
