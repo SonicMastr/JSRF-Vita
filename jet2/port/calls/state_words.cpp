@@ -4,6 +4,8 @@
 
 namespace jet2::calls {
 
+StateMarks state_marks;
+
 void StateShadow::assume(const uint32_t* render, const uint32_t* texture) {
     memcpy(render_, render, kRenderStateWords * sizeof(uint32_t));
     memcpy(texture_, texture, kTextureStateWords * sizeof(uint32_t));

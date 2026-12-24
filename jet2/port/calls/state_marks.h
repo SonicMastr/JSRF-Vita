@@ -24,7 +24,7 @@ constexpr uint32_t kAllTextureLines = (1u << ((kTextureStateWords + kLineWords -
 struct StateMarks {
     uint32_t render = kAllRenderLines, texture = kAllTextureLines;   // everything, until the first flush
 };
-inline StateMarks state_marks;
+extern StateMarks state_marks;   // state_words.cpp
 
 // One word of an array. It reads as the word; writing it marks its line; its address may be written through anywhere
 // in the array (the game copies several words at once), so taking it marks every line.
