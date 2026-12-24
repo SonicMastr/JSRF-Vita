@@ -87,4 +87,6 @@ for case in "0 0" "1 0" "3 0" "0 1"; do
 done
 for voice in $(seq 0 12); do compare 4000 "$voice" 0 0 on; done
 compare 4000 9 0 0 turn
+# loud: the limiter turns the sum down now and then
+for switches in on off turn; do compare 8000 -2 0 0 "$switches"; done
 rm -f "$out/before.bin" "$out/new.bin" "$out/before.pos" "$out/new.pos"   # the game's sound code made them

@@ -89,7 +89,6 @@ static int jet2_flags_kept() { return g_late; }
 #define JET2_ASK(address) (g_asks++, __builtin_prefetch(address))
 extern "C" int jet2_m33_pickups_on(void) { return g_switch; }
 extern "C" int jet2_m33_particles_on(void) { return g_switch; }
-extern "C" int jet2_m33_objects_on(void) { return g_switch; }
 // windows.h's, which the game's units have around them: no name in the headers may be one of these
 #define near
 #define far

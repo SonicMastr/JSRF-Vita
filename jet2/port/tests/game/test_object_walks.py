@@ -19,7 +19,7 @@ FUNCTIONS = ['void PickupList::Exec0Default()', 'void PickupList::Exec1Default()
 # the files whose edits are run beside the game's text; the others' edits may only add asks (below)
 RUN = {PICKUPS}
 # what an edit that only asks may add to a walk: none of these lines changes anything the walk computes
-ASKING = ('jet2_ask', 'if (jet2On) jet2_ask', 'if (jet2_m33_objects_on()) jet2_ask', 'const bool jet2On = jet2_m33_', '#include "', 'jet2_trail')
+ASKING = ('jet2_ask', 'if (jet2On) jet2_ask', 'const bool jet2On = jet2_m33_', '#include "')
 
 
 def cache():

@@ -5,6 +5,7 @@
 
 #include <vector>
 
+#include "../../profile/ab_switch.h"
 #include "device_side.h"
 #include "doctest.h"
 #include "entry_points.h"
@@ -149,4 +150,28 @@ TEST_CASE("state marks: check mode finds a word written without its mark, counts
         lines += line == "calls: check: state word 179 was written without its mark";
     }
     CHECK(lines == 2);
+}
+
+TEST_CASE("state marks: a draw's runs are one record, and a record each with JET2_M33_STATE_ONE=0") {
+    for (const bool one : {true, false}) {
+        CAPTURE(one);
+        const test::Environment switched("JET2_M33_STATE_ONE", one ? "1" : "0");
+        jet2::ab::start([](const char*) {});
+        Engine engine(Mode::Thread);
+        D3DDevice_DrawVertices(4, 0, 3);
+        const uint64_t words_before = counters().records_by_type[uint32_t(RecordType::kStateWords)];
+        const uint64_t runs_before = counters().records_by_type[uint32_t(RecordType::kStateRuns)];
+        const uint32_t value = one ? 5000u : 6000u;   // values no other case leaves behind
+        D3D__RenderState[3] = value;
+        D3D__RenderState[50] = value + 1;
+        D3D__TextureState[1][2] = value + 2;
+        D3DDevice_DrawVertices(4, 0, 3);
+        jet2_calls_wait_played();
+        CHECK(jet2dev_RenderState[3] == value);
+        CHECK(jet2dev_RenderState[50] == value + 1);
+        CHECK(jet2dev_TextureState[1][2] == value + 2);
+        CHECK(counters().records_by_type[uint32_t(RecordType::kStateWords)] - words_before == (one ? 0u : 3u));
+        CHECK(counters().records_by_type[uint32_t(RecordType::kStateRuns)] - runs_before == (one ? 1u : 0u));
+    }
+    jet2::ab::start([](const char*) {});
 }

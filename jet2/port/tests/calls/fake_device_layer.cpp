@@ -136,6 +136,7 @@ fake::DeviceWords device_words() {
 
 // The fake's vertex shader constants, stored as Jet2's device layer stores them; every draw notes what they hold.
 float s_registers[192][4];
+void* s_textures[4];   // the stages' textures, as the draws see them
 
 // One call of the fake device layer, with the scalars and the pointed-at bytes' hash.
 void note(const char* name, std::initializer_list<uint64_t> scalars, const void* bytes = nullptr, size_t size = 0) {
@@ -151,7 +152,8 @@ void note(const char* name, std::initializer_list<uint64_t> scalars, const void*
     call.stage = s_device_stage;
     call.ticks = jet2_calls_ticks();
     const std::string registers = strstr(name, "Draw") || strcmp(name, "D3DDevice_End") == 0
-                                      ? " constants=" + hex_text(fake::hash_of(s_registers, sizeof s_registers))
+                                      ? " constants=" + hex_text(fake::hash_of(s_registers, sizeof s_registers)) +
+                                            " textures=" + hex_text(fake::hash_of(s_textures, sizeof s_textures))
                                       : "";
     call.seen = " | state=" + hex_text(fake::hash_of(call.words.data(), sizeof call.words)) +
                 " action=" + std::to_string(action) + " vtable=" + fake::hex_text(vtable) +
@@ -210,6 +212,7 @@ void reset() {
     s_vtable = s_object = nullptr;
     s_keep_vertices = false;
     memset(s_registers, 0, sizeof s_registers);
+    memset(s_textures, 0, sizeof s_textures);
     s_single_stream = true;
     s_single_stream_asked = 0;
     s_lock_answer_shift = 0;
@@ -383,6 +386,7 @@ void jet2dev_D3DDevice_SetTransform(uint32_t state, const void* matrix) {
 void jet2dev_D3DDevice_GetTransform(uint32_t state, void*) { note("D3DDevice_GetTransform", {state}); }
 void jet2dev_D3DDevice_SetTexture(uint32_t stage, void* texture) {
     note("D3DDevice_SetTexture", {stage, value_of(texture)});
+    if (stage < 4) s_textures[stage] = texture;
 }
 void jet2dev_D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
     if (stream == 0) {

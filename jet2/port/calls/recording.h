@@ -9,6 +9,7 @@
 #include "buffers.h"
 #include "engine.h"
 #include "held_constants.h"
+#include "held_textures.h"
 #include "platform.h"
 #include "record_write.h"
 #include "recorded_state.h"
@@ -126,10 +127,17 @@ extern ab::Switch same_state_switch;
 
 // Read where the call says nothing new: thread mode alone records, and the others make every call.
 inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
+// JET2_M33_SAME_SHADER: the same for SetVertexShader.
+extern ab::Switch same_shader_switch;
+inline bool leaves_shader_repeats_out() { return detail::engine.mode == Mode::Thread && same_shader_switch.on(); }
 
 // ---- the vertex shader constants (spec M33, held_constants.h) --------------------------------------------------------
 
-extern HeldConstants held_constants;   // game thread only
+extern HeldConstants held_constants;
+// The textures held back for the next draw (held_textures.h).
+extern HeldTextures held_textures;
+extern ab::Switch textures_switch;
+inline bool holds_textures() { return detail::engine.mode == Mode::Thread && textures_switch.on(); }   // game thread only
 
 // JET2_M33_CONSTANTS: whether the constants are held back until a draw. Off, every call is recorded.
 extern ab::Switch constants_switch;
