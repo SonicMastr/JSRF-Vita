@@ -294,7 +294,7 @@ struct Rig {
     void create_geometry(gpu::Geometry& geometry, const float* values, uint32_t vertex_count, const uint32_t* list,
                          uint32_t index_count) {
         std::string err;
-        geometry.kept = storage.geometry.reserve(32, vertex_count, index_count, err);
+        geometry.keep(storage.geometry.reserve(32, vertex_count, index_count, err));
         REQUIRE_MESSAGE(geometry.kept != nullptr, err);
         CHECK(recorder.create_geometry(&geometry, values, 32, vertex_count, list, index_count));
         play();

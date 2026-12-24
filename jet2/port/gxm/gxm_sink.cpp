@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cstddef>
 #include <utility>
 
 #include "../profile/ab_switch.h"
@@ -30,6 +31,12 @@ gpu::Sampler white_sampler() {
 }
 
 uint32_t smaller(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+// M41: a draw takes a kept mesh's counts and addresses from the line of its gpu::Geometry that it reads anyway, not
+// from the KeptGeometry behind it (a second line).
+jet2::ab::Switch geometry_line("JET2_M41_GEOMETRY");
+// On the Vita (32-bit pointers) what a draw reads of the handle is in its first line.
+static_assert(sizeof(void*) != 4 || offsetof(gpu::Geometry, broken) < 32, "");
 
 // M41: a draw whose programs are made of what the last one's were takes them without asking the cache.
 jet2::ab::Switch keep_programs("JET2_M41_PROGRAMS");
@@ -405,14 +412,15 @@ bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
         gpu::Geometry& geometry = *draw.geometry;
         if (!geometry.ready.load(std::memory_order_acquire)) worker_.wait(geometry.ready);
         if (geometry.broken.load(std::memory_order_relaxed)) return skip(Skip::kNoGeometry);
-        const jet2gxm::KeptGeometry& kept = *geometry.kept;
-        out.vertices = kept.vertices();
-        out.vertex_count = kept.plan.vertex_count;
-        out.indices = kept.indices();
-        out.index_count = kept.plan.index_count;
-        out.stride = kept.plan.stride;
-        out.layout = kept.plan.layout;
-        out.index32 = !kept.plan.index16;
+        const jet2gxm::GeometryWords kept =
+            geometry_line.on() ? geometry.draw : jet2gxm::words_of(*geometry.kept);
+        out.vertices = kept.vertices;
+        out.vertex_count = kept.vertex_count;
+        out.indices = kept.indices;
+        out.index_count = kept.index_count;
+        out.stride = kept.stride;
+        out.layout = kept.layout;
+        out.index32 = kept.index32;
     } else {
         out.vertices = draw.vertices;
         out.vertex_count = draw.vertex_count;

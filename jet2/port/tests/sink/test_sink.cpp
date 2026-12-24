@@ -1135,7 +1135,7 @@ Lines varied_draws(bool keep, uint32_t& kept) {
     rig.create_shader(missing, gpu::STAGE_VERTEX, "vs_missing", 1 | 1u << 3);
     for (auto [geometry, layout] : {std::pair{&packed, colour_last}, std::pair{&repacked, colour_first}}) {
         std::string err;
-        geometry->kept = rig.storage.geometry.reserve(32, 4, 3, err, layout);
+        geometry->keep(rig.storage.geometry.reserve(32, 4, 3, err, layout));
         REQUIRE_MESSAGE(geometry->kept != nullptr, err);
         CHECK(rig.recorder.create_geometry(geometry, quad_vertices, 32, 4, quad_indices, 3));
         rig.play();
@@ -1263,5 +1263,40 @@ TEST_CASE("JET2_GXM_CHANGES logs the counts once a second, and nothing without i
         uint32_t lines = 0;
         for (const std::string& logged : rig.sink_lines) lines += logged.rfind("gxm: changes:", 0) == 0;
         CHECK(lines == (wanted ? 1u : 0u));
+    }
+}
+
+TEST_CASE("JET2_M41_GEOMETRY: a draw of a kept mesh reads it from the mesh's own line, with the same calls") {
+    static_assert(alignof(gpu::Geometry) == 32, "");
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Geometry quad, other;
+    float vertices[32] = {};
+    const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
+    rig.create_geometry(quad, vertices, 4, indices, 6);
+    rig.create_geometry(other, vertices, 3, indices, 3);
+    rig.generation = 1;   // the constants' blocks are reused, so a repeated draw makes the same calls
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.geometry = &quad;
+    d.vertices = nullptr;
+    d.indices = nullptr;
+    d.indexCount = 0;
+    d.stride = 0;
+    jet2gxm::KeptGeometry* const kept = quad.kept;
+    for (const bool line : {true, false}) {
+        CAPTURE(line);
+        const Switched switched("JET2_M41_GEOMETRY", line ? "1" : "0");
+        rig.submit(d);   // whatever is set once is set
+        fake_gxm::clear_log();
+        rig.submit(d);
+        const Lines own = Rig::normalized();
+        CHECK(fake_gxm::lines("draw")[0].find(" n=6") != std::string::npos);
+        // the KeptGeometry behind the handle changed for another mesh's: the line does not notice, the pointer does
+        quad.kept = other.kept;
+        fake_gxm::clear_log();
+        rig.submit(d);
+        CHECK((Rig::normalized() == own) == line);
+        CHECK(fake_gxm::lines("draw")[0].find(line ? " n=6" : " n=3") != std::string::npos);
+        quad.kept = kept;
     }
 }

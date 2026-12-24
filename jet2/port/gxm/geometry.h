@@ -48,6 +48,24 @@ struct KeptGeometry {
     const uint8_t* indices() const { return memory.data + plan.index_offset; }
 };
 
+// What a draw reads of a kept mesh. The mesh's gpu::Geometry holds a copy of it in the line the render thread reads at
+// every draw anyway, so that the draw does not read the KeptGeometry's (M41). Fixed once the mesh is reserved.
+struct GeometryWords {
+    const uint8_t* vertices = nullptr;
+    const uint8_t* indices = nullptr;
+    uint32_t vertex_count = 0, index_count = 0;
+    const VertexLayout* layout = nullptr;
+    uint16_t stride = 0;
+    bool index32 = false;
+};
+
+inline GeometryWords words_of(const KeptGeometry& kept) {
+    return {kept.vertices(),  kept.indices(),
+            kept.plan.vertex_count, kept.plan.index_count,
+            kept.plan.layout, static_cast<uint16_t>(kept.plan.stride),
+            !kept.plan.index16};
+}
+
 // Geometry allocated in an arena. Single-threaded.
 class GeometryStore {
 public:
