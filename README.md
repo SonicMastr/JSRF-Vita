@@ -110,7 +110,14 @@ are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/REA
 
 On a development kit, run `eboot.bin`.
 
-Saves go to `ux0:data/jsrf/save` and the log to `ux0:data/jsrf/jet2.log`.
+Saves go to `ux0:data/jsrf/save` and the log to `ux0:data/jsrf/jet2.log`. Two kinds of line in the log to know:
+
+- `THE GAME STOPPED ITSELF`: the game did what it does for a damaged disc, because a file took more than 15 seconds or a
+  sound stream failed. The picture stands still, or stays black during a load, until you close the application. Nothing
+  crashed, so there is no core dump.
+- `sound: stream <file>`: a music or voice stream is in trouble. The line says how (it ended, could not be opened, had no
+  data for 2 s, was served too late, or was stopped by the sound library's own checks), with its status, error code and
+  age.
 
 ## Controls
 

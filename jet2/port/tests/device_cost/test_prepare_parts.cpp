@@ -143,12 +143,14 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
         {RecordType::kPresentFrame, "present", kCompared},           // the targets' epoch
         {RecordType::kFrameFlags, "frame flags", kNoInput},
         {RecordType::kTicks, "ticks", kNoInput},
+        {RecordType::kShrinkScene, "shrink scene", kEveryDraw},      // the target's jet2_blurred
+        {RecordType::kReleaseSurface, "release surface", kEveryDraw},   // a stage whose texture it was has none
     };
     static_assert(sizeof kRecords / sizeof *kRecords == jet2::calls::kRecordTypeCount - 1, "a record without its reach");
-    uint32_t seen = 0;
+    uint64_t seen = 0;
     for (const auto & record : kRecords) {
         CAPTURE(record.name);
-        const uint32_t bit = 1u << static_cast<uint32_t>(record.type);
+        const uint64_t bit = uint64_t(1) << static_cast<uint32_t>(record.type);
         CHECK_FALSE((seen & bit));   // each once
         seen |= bit;
     }

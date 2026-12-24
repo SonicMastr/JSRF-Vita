@@ -260,6 +260,18 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('if (jet2_shrink.from == t || jet2_shrink.to == t) jet2_shrink = {};', forgotten)
         self.assertLess(forgotten.index('jet2_shrink = {};'), forgotten.index('delete t;'))
 
+    def test_the_boosts_view_is_wide_and_whole_as_the_screens(self):
+        # game_patches.py draws a boost's scene in the rows of its square target that the screen shows. The picture is
+        # as wide as before, and a fade still covers it from side to side.
+        device = patched('device.cpp')
+        self.assertIn('\tif (b.colour != BackTarget() && s_sceneTargets.count(s_renderTarget->Data) &&\n'
+                      '\t    !jet2_boost_view(b.colour->width, b.colour->height) &&', function(device, 'static bool Prepare('))
+        for name in ('static Place PlaceQuick(UINT count) {', 'static Place PlaceOf(',
+                     'static bool StateMayStretch('):
+            self.assertEqual(function(device, name).count('jet2_boost_view(target.width, target.height)'), 1, name)
+        first = min(device.index(name) for name in ('static Place PlaceQuick(', 'static bool Prepare('))
+        self.assertLess(device.index('static bool jet2_boost_view(UINT width, UINT height) {'), first)
+
     def test_the_small_picture_is_blurred_once(self):
         device = patched('device.cpp')
         made = function(device, 'static void jet2_shrink_now() {')

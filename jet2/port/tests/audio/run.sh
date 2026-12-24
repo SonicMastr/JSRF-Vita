@@ -77,7 +77,7 @@ fi
 
 if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
     echo "== Vita compile"
-    for source in "${engine[@]}" "${glue[@]}" "$here/vita_check.cpp"; do
+    for source in "${engine[@]}" "${glue[@]}" "$audio/stream_watch.cpp" "$here/vita_check.cpp"; do
         "$VITASDK/bin/arm-vita-eabi-g++" -std=gnu++17 -O2 -mcpu=cortex-a9 -mfpu=neon "${warnings[@]}" -I"$audio" \
             -c "$source" -o "$out/$(basename "$source" .cpp).vita.o"
         echo "compiled $(basename "$source")"

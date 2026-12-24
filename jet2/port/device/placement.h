@@ -18,6 +18,14 @@ inline bool may_stretch(bool textured, bool samples_scene, bool full_view, bool 
     return full_view && (transformed || !lit || menu);
 }
 
+// True for the view a boost's scene is drawn in (game_patches.py): of its square target, the rows the screen shows (an
+// eighth to seven eighths) over the whole width. It counts as a view of the whole target: as wide as the screen's, and
+// a fade in it reaches the sides. Any other part of a target does not (character select's second view, in a corner).
+inline bool boost_view(unsigned x, unsigned y, unsigned width, unsigned height, unsigned target_width,
+                       unsigned target_height) {
+    return x == 0 && width >= target_width && y * 8 == target_height && height * 4 == target_height * 3;
+}
+
 // True when the extent [low, high] of the vertices seen so far overlaps [0, width): more vertices only widen it.
 inline bool on_picture(float low, float high, unsigned width) { return low < float(width) && high > 0; }
 

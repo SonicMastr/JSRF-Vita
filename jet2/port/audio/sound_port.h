@@ -11,6 +11,8 @@ namespace sound {
 
 void StartMixerThread();  // the thread's floating point mode, and the run's sound options
 void YieldToLockWaiter();  // while a thread waits for the mixer's lock
+// Between two voices, the lock just left: gives a thread that `waiting` counts the time to wake and take it.
+void LetLockWaiterIn(const volatile int * waiting);   // the LONG of platform/include/windows.h
 
 // The effects (effects_path.h). ImageLoaded and Direct are called with the processor's lock held.
 void ImageLoaded();                  // a new effects image

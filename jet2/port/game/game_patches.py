@@ -58,6 +58,16 @@ GAME_EDITS = [
      '\t\t\t\t}\n'
      '\t\t\t}\n', 1, 'and is written in place'),
 
+    # A boost draws the scene into a square picture of 512x512, and the screen shows its rows 64 to 448 (the quad's v
+    # above, and the 640x480 picture's shape): a quarter of it was drawn for nothing. SetProjection takes the focal length
+    # from the viewport's width and the middle from its centre, so in this view everything stands where it stood, the
+    # game's own culling (g_viewVolume, from the height) leaves out what is above and below, and the GPU skips those
+    # tiles. The ripple reads beyond these rows: device/shrink_shader.h.
+    ('JSRF/Event/PlayerCameraModes.cpp',
+     '\t\t\tg_pMGameGLInterface->setViewport(NULL);\n',
+     '\t\t\tstatic D3DRECT shown = { 0, 64, 512, 448 };   // [jet2/port/game] the rows the screen shows\n'
+     '\t\t\tg_pMGameGLInterface->setViewport(&shown);\n', 1, "a boost's scene is drawn where it is seen"),
+
     # Six comparisons a point, each a VCMPE and a VMRS, which waits for the whole VFP pipeline on the Cortex-A9.
     ('JSRF/Stage/CSysColiManager.cpp',
      'void CSysColiManager::PointsBounds(AABB * outBounds, D3DVECTOR * points, UINT cnt) {\n'
@@ -78,6 +88,14 @@ GAME_EDITS = [
      '\t\tjet2_points_bounds(&outBounds->min.x, &outBounds->max.x, &points[0].x, cnt);\n'
      '\t}\n}', 1,
      'the bounds of a point array in one NEON loop (the same selection per comparison as fmin and fmax)'),
+
+    # When a file has not arrived after 15 seconds, or a sound stream fails, the game shows "There's a problem with the
+    # disc" and then sleeps for good (CActMan::Idle). During a load the message is not drawn: the screen stays black.
+    ('JSRF/Event/ActMan.cpp', 'void CActMan::Fatal() {\n\tm_bFatal = TRUE;\n',
+     'void HostLog(const char * format, ...);   // [jet2/port/game] host/log.cpp\n'
+     'void CActMan::Fatal() {\n\tm_bFatal = TRUE;\n'
+     '\tHostLog("THE GAME STOPPED ITSELF: its message says the disc has a problem (a file took over 15 s, or a stream "\n'
+     '\t        "failed); it sleeps until it is closed");\n', 1, 'the log says why the game stands still'),
 
     # The commit ends in D3DDevice_SetGammaRamp, which does nothing in Jet2's host/device.cpp, and no code that runs
     # reads the ramp again (its only other reader, allocateSomeMember, has no caller, nor has freeSomeMember). The

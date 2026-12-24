@@ -324,6 +324,8 @@ TEST_CASE("counters: every record type has its struct's name") {
     CHECK_NAME(PresentFrame);
     CHECK_NAME(FrameFlags);
     CHECK_NAME(Ticks);
+    CHECK_NAME(ShrinkScene);
+    CHECK_NAME(ReleaseSurface);
 #undef CHECK_NAME
 }
 

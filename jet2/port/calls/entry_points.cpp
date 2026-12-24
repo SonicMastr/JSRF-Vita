@@ -213,6 +213,12 @@ void HostEndScene(void) {
     jet2dev_HostEndScene();
 }
 
+// It only names the two pictures; the drawing is at the frame's end (device_patches.py BOOST), so no sync point.
+void HostShrinkScene(void* from, void* to) {
+    if (on_game_thread("HostShrinkScene") && recorded(ShrinkScene{{}, from, to})) return;
+    jet2dev_HostShrinkScene(from, to);
+}
+
 // ---- immediate vertices --------------------------------------------------------------------------------------------
 
 void D3DDevice_Begin(uint32_t type) {

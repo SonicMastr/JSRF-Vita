@@ -10,10 +10,17 @@
 #include "host.h"
 #include "sound_port.h"
 #include "sound_timing.h"
+#include "stream_watch.h"
 
 namespace jet2audio {
 
 void GpLogLine(const char * line) { HostLog("%s", line); }
+}  // namespace jet2audio
+
+// stream_watch.h's clock: microseconds since the process started.
+extern "C" unsigned long long jet2_stream_now_us(void) { return sceKernelGetProcessTimeWide(); }
+
+namespace jet2audio {
 
 namespace sound {
 namespace {
@@ -22,6 +29,7 @@ constexpr uint64_t REPORT_PERIOD_MICROS = 5000000, PACE_PERIOD_MICROS = 1000000;
 constexpr unsigned FRAMES_PER_SECOND = 48000 / 32;  // host/sound.cpp's RATE and FRAME
 // The wait for a thread that wants the mixer's lock: long enough to let one of a lower priority on this core run.
 constexpr unsigned YIELD_MICROS = 50;
+constexpr unsigned LOCK_HANDOVER_MICROS = 40;   // about what one voice takes to mix
 
 SoundOptions s_options;
 EffectsPath s_path;
@@ -60,6 +68,13 @@ void StartMixerThread() {
 }
 
 void YieldToLockWaiter() { sceKernelDelayThread(YIELD_MICROS); }
+
+// The waiter is on another core and already told, so this spins: a sleep would cost the mixer more than the waiter
+// needs. It gives up after a while (a waiter that lost its core), and the lock is there again after the next voice.
+void LetLockWaiterIn(const volatile int * waiting) {
+	const uint64_t until = Now() + LOCK_HANDOVER_MICROS;
+	while (*waiting && Now() < until) __asm__ volatile("yield");
+}
 
 void ImageLoaded() { s_path.ImageLoaded(); }
 void EffectDataWritten() { s_path.EffectDataWritten(); }

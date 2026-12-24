@@ -64,6 +64,24 @@ void jet2dev_bound_targets(XPixelContainer ** colour, XPixelContainer ** depth) 
 }
 """
 
+# After Jet2's Release: what the game thread needs to drop the last reference to a texture's surface without a wait.
+TAKE_PARENT = """\
+
+// [jet2/port/calls] The texture of a surface whose last reference is about to go, taken from the surface, so that its
+// release only deletes the header (spec M30-D14). Null, and nothing taken, when the surface has memory of its own, was
+// not made by this file, or is all that keeps the texture. The game thread calls it: it alone changes the counts, and
+// the device thread reads neither field.
+void * jet2game_take_parent(void * surface) {
+\tif (!(((XResource *)surface)->Common & XCOMMON_CREATED)) return nullptr;
+\tXHostResource * host = (XHostResource *)surface;
+\tif (host->magic != XHOST_MAGIC || host->memory || !host->parent) return nullptr;
+\tif ((host->parent->Common & XCOMMON_REFCOUNT) < 2) return nullptr;
+\tXHostResource * texture = host->parent;
+\thost->parent = nullptr;
+\treturn texture;
+}
+"""
+
 # After HostWindowBar: D15 answers both bars from the target the game thread bound last. "Wide" is what ColourTarget
 # stores in a new target; no target is made, and s_colourTargets is not looked at (the device thread changes it).
 BAR_QUESTION = """\
@@ -194,6 +212,8 @@ HOST_EDITS = [
 
     # the split entries (spec M30-D13 to D15)
     after('\treturn s_fvfLayout;\n}\n', '\n' + SINGLE_STREAM, 'the game thread asks what a layout reads'),
+    before('\nDWORD __stdcall D3DResource_GetType(XResource * r) {\n', TAKE_PARENT,
+           'the last reference of a level, dropped without a wait'),
     after('\ts_viewport = { 0, 0, info.width, info.height, 0, 1 };\n}\n', '\n' + BIND_TARGETS,
           'the replay\'s half of SetRenderTarget, and the bound targets'),
     after('\tD3DResource_AddRef((XResource *)s_depthStencil);\n',

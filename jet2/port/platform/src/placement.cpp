@@ -53,8 +53,12 @@ constexpr Placement kRoles[] = {
 };
 static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
 
-// The cores when the Direct3D device thread is on (spec M30-D11), which takes core 1: the renderer moves to core 2 and
-// core 2's other threads to core 3. Names, priorities and stacks are kRoles'. Only with the fourth core.
+// The cores when the Direct3D device thread is on (spec M30-D11), which takes core 1: the renderer moves to core 2.
+// Names, priorities and stacks are kRoles'. Only with the fourth core.
+//
+// CRI's and the file threads share core 2 with the renderer, which leaves about 70% of it free, and not core 3 with
+// the mixer: the mixer can need more than its whole core for seconds in a crowd, nothing below it on that core runs
+// then, and the music's buffer holds 0.37 s. CRI is above the renderer and the file threads are below it.
 constexpr unsigned kCpu23 = kCpu2 | kCpu3;
 constexpr unsigned kDeviceThreadCores[] = {
     /* Game         */ kCpu0,
@@ -63,13 +67,13 @@ constexpr unsigned kDeviceThreadCores[] = {
     /* DisplayQueue */ kCpu2,
     /* Mixer        */ kCpu3,
     /* VBlank       */ kCpu3,
-    /* AdxVsync0    */ kCpu3,
-    /* AdxVsync1    */ kCpu3,
-    /* AdxSafe      */ kCpu3,
-    /* AdxIdle      */ kCpu3,
+    /* AdxVsync0    */ kCpu2,
+    /* AdxVsync1    */ kCpu2,
+    /* AdxSafe      */ kCpu2,
+    /* AdxIdle      */ kCpu2,
     /* Watchdog     */ kCpu3,
-    /* FileStream   */ kCpu3,
-    /* IoWorker     */ kCpu3,
+    /* FileStream   */ kCpu2,
+    /* IoWorker     */ kCpu2,
     /* Worker       */ kCpu23,
     /* Graffiti     */ kOffGameCpu,
     /* LogWriter    */ kOffGameCpu,

@@ -205,5 +205,27 @@ class BoostQuad(unittest.TestCase):
         self.assertLess(lock, text.index('this->quadList->DrawBufferEntry(this->quadEntry);'))
 
 
+    def test_a_boosts_scene_is_drawn_in_the_rows_the_screen_shows(self):
+        text = shadow_text('JSRF/Event/PlayerCameraModes.cpp')
+        draw = function_text(text, 'void PlayerCamera::DrawListDefault(unsigned phase) {')
+        self.assertIn('static D3DRECT shown = { 0, 64, 512, 448 };', draw)
+        # cleared whole first, then the view
+        self.assertLess(draw.index('g_lpActMan->ClearScreen();'), draw.index('setViewport(&shown);'))
+        self.assertNotIn('setViewport(NULL)', draw)
+        # the rows are the ones the picture's quad shows (its v is in texels of the 512x512 texture)
+        for corner in ('0xFFFFFFFF, 0.0f, 0.0f, 64.0f }', '0xFFFFFFFF, 0.0f, 512.0f, 448.0f }'):
+            self.assertIn(corner, text)
+
+
+class TheGameStopsItself(unittest.TestCase):
+    """CActMan::Fatal leaves the game asleep for good behind a message about the disc: the log has to say so."""
+
+    @unittest.skipUnless(ACTMAN.is_file(), 'needs the clone of Jet2')
+    def test_the_log_says_so_first(self):
+        body = function_text(shadow_text('JSRF/Event/ActMan.cpp'), 'void CActMan::Fatal() {')
+        self.assertEqual(body.count('HostLog("THE GAME STOPPED ITSELF'), 1)
+        self.assertLess(body.index('HostLog('), body.index('FadeOutMusic(0)'))
+
+
 if __name__ == '__main__':
     unittest.main()
