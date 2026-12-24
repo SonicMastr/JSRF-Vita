@@ -150,3 +150,46 @@ RESAMPLE_NEW = (
     '\t\t\tleft = both[0];\n'
     '\t\t\tright = both[1];\n'
     '\t\t}\n')
+
+
+# Lines of the log for CRI's streams (audio/stream_watch.h), in the game's CRI: CRI says nothing when a stream ends,
+# and its checks (ADXT_ExecErrChk) stop or restart a stream and clear the error before the game can read it.
+_CRI_DECLARATIONS = ('extern void jet2_stream_opened(const void *adxt, const char *name);\n'
+                     'extern void jet2_stream_open_failed(const void *adxt, const char *name);\n')
+_WATCH_DECLARATIONS = ('extern void jet2_stream_watch(const void *adxt, int status, int error, int loops, int '
+                       'short_ticks, int stall_ticks);\n'
+                       'extern void jet2_stream_recovered(const void *adxt, const char *reason, int restart, int status, '
+                       'int error, int loops);\n')
+_OPENED = '\tadxt_start_stm(adxt);\n\tadxt->lnkflg = 0;\n'
+_CANT_OPEN = '\tif (adxt->stm == 0) {\n\t\tADXCRS_Unlock();\n'   # the failure branch's start: the CRI lock is held
+_STALLED = '\t\t\tif (adxt->autorcvr == 1 || adxt->autorcvr == 2)\n\t\t\t\tADXT_Stop(adxt);\n'
+_NO_DATA = ('\t\t\tif (adxt->autorcvr == 1)\n\t\t\t\tADXT_Stop(adxt);\n'
+            '\t\t\telse if (adxt->autorcvr == 2)\n\t\t\t\tadxt_RcvrReplay(adxt);\n')
+_READ_ERROR = '\tif (adxt->stm != 0 && ADXT_GetStat(adxt->stm) == 4) {\n'
+_CHECKED = '\tif (ercode != ercode0)\n\t\tadxt->ercode = ercode;\n'
+
+
+def _recovered(reason, restart, indent):
+    return (f'{indent}if (adxt->autorcvr == 1 || adxt->autorcvr == 2)\n'
+            f'{indent}\tjet2_stream_recovered(adxt, "{reason}", {restart}, adxt->stat, ercode, adxt->lpcnt);\n')
+
+
+GAME_EDITS = [
+    ('CRI/adx_tlk2.c', 'void ADXT_StartFname(ADXT adxt, Char8 *fname)\n',
+     _CRI_DECLARATIONS + 'void ADXT_StartFname(ADXT adxt, Char8 *fname)\n', 1, 'the hooks of the lines below'),
+    ('CRI/adx_tlk2.c', _CANT_OPEN, '\tif (adxt->stm == 0) {\n\t\tjet2_stream_open_failed(adxt, fname);\n\t\tADXCRS_Unlock();\n', 1,
+     'a stream that cannot be opened is silent'),
+    ('CRI/adx_tlk2.c', _OPENED, '\tjet2_stream_opened(adxt, fname);\n' + _OPENED, 1,
+     "the stream's name, for the log"),
+    ('CRI/adx_tsvr.c', 'void ADXT_ExecErrChk(ADXT adxt)\n', _WATCH_DECLARATIONS + 'void ADXT_ExecErrChk(ADXT adxt)\n', 1,
+     'the hooks of the lines below'),
+    ('CRI/adx_tsvr.c', _STALLED, _recovered('decoded nothing for 5 s', 0, '\t\t\t') + _STALLED, 1,
+     'the check for a decoder that makes nothing stops the stream'),
+    ('CRI/adx_tsvr.c', _NO_DATA, _recovered('no data for 5 s', 'adxt->autorcvr == 2', '\t\t\t') + _NO_DATA, 1,
+     'the check for an input without data stops or restarts the stream'),
+    ('CRI/adx_tsvr.c', _READ_ERROR, _READ_ERROR + _recovered('read error', 'adxt->autorcvr == 2', '\t\t'), 1,
+     'a read error stops or restarts the stream'),
+    ('CRI/adx_tsvr.c', _CHECKED,
+     _CHECKED + '\tjet2_stream_watch(adxt, adxt->stat, adxt->ercode, adxt->lpcnt, adxt->eshrtcnt, adxt->edeccnt);\n', 1,
+     "each tick's look at the stream"),
+]
