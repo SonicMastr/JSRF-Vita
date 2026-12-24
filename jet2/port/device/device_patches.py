@@ -1010,6 +1010,68 @@ PIXEL_MEMO = [
 ]
 AFTER_GXM += PIXEL_MEMO
 
+# What every draw paid beside its parts, found the short way (JET2_M33_PREPARE, one switch for them all).
+PREPARE_FAST = [
+    # CurrentTargets is asked twice a draw: the compare of the draw before in line, the search (which inlines the
+    # making of targets, and saves registers for it) a call
+    ('device.cpp',
+     'static Bound CurrentTargets() {\n\tstatic Bound bound;\n\tstatic struct { const XPixelContainer * colour, * depth; '
+     'size_t colourData; DWORD colourFormat, colourSize; size_t depthData; unsigned epoch; } of;\n',
+     'static Bound jet2_bound;\n'
+     'static struct { const XPixelContainer * colour, * depth; size_t colourData; DWORD colourFormat, colourSize; '
+     'size_t depthData; unsigned epoch; } jet2_boundOf;\n'
+     'static Bound FindTargets();\n'
+     '// [jet2/port] the draw before\'s targets while its surfaces are as they were; else FindTargets, which checks it all\n'
+     'static inline __attribute__((always_inline)) Bound CurrentTargets() {\n'
+     '\tconst XPixelContainer * c = s_renderTarget, * d = s_depthStencil;\n'
+     '\tif (jet2::device::prepare_fast.on() && jet2_boundOf.colour == c && jet2_boundOf.depth == d &&\n'
+     '\t    jet2_boundOf.colourData == c->Data && jet2_boundOf.colourFormat == c->Format && jet2_boundOf.colourSize == c->Size &&\n'
+     '\t    jet2_boundOf.depthData == (d ? d->Data : 0) && jet2_boundOf.epoch == s_targetEpoch)\n'
+     '\t\treturn jet2_bound;\n'
+     '\treturn FindTargets();\n'
+     '}\n'
+     'static __attribute__((noinline)) Bound FindTargets() {\n'
+     '\tBound & bound = jet2_bound;\n'
+     '\tauto & of = jet2_boundOf;\n', 1, 'found once a target, asked in line'),
+    ('device.cpp', 's_placeMove = 0;\n\tif (s_wideScale >= 1.0f || !count || !CurrentTargets().colour->wide) return PLACE_MIDDLE;\n'
+     '\tif (count <= 24 && TitleDraw())',
+     's_placeMove = 0;\n'
+     '\t// [jet2/port] every path below answers this for a larger draw; its targets Prepare finds right after\n'
+     '\tif (count > 24 && jet2::device::prepare_fast.on()) return PLACE_MIDDLE;\n'
+     '\tif (s_wideScale >= 1.0f || !count || !CurrentTargets().colour->wide) return PLACE_MIDDLE;\n'
+     '\tif (count <= 24 && TitleDraw())', 1, 'most draws are larger than any the title or a bar moves'),
+    # the constants' generation: the header's screen fields by the serial of their content, not 64 bytes of them
+    after('device.cpp', '\thead.depthRange[3] = 1.0f / b.colour->hostHeight;\n',
+          '\t// [jet2/port] a serial for the content of the screen\'s fields, which the constants\' generation compares\n'
+          '\tif (jet2::device::words_differ(jet2_screenWas, &jet2_screen, sizeof jet2_screenWas)) {\n'
+          '\t\tmemcpy(jet2_screenWas, &jet2_screen, sizeof jet2_screenWas);\n'
+          '\t\tjet2_screenSerial++;\n'
+          '\t}\n', 'when they are made again'),
+    after('device.cpp', 'static VertexHeader jet2_screen;\n',
+          '\tstatic float jet2_screenWas[12];   // [jet2/port] screen, screenView, depthRange\n'
+          '\tstatic uint32_t jet2_screenSerial;\n', 'their serial'),
+    ('device.cpp', 'memcpy(key.head, &head, sizeof key.head);',
+     '// [jet2/port] by the serial and the reversed depth alone: the other fields are the screen\'s, copied above\n'
+     '\t\tstatic bool jet2_bySerialLast;\n'
+     '\t\tconst bool jet2_bySerial = jet2::device::prepare_fast.on();\n'
+     '\t\tif (jet2_bySerial) {\n'
+     '\t\t\tmemcpy(&key.head[0], &jet2_screenSerial, 4);\n'
+     '\t\t\tmemcpy(&key.head[1], head.reverse, sizeof head.reverse);\n'
+     '\t\t} else\n'
+     '\t\t\tmemcpy(key.head, &head, sizeof key.head);', 1, 'a key of three registers'),
+    ('device.cpp', 'if (jet2::device::words_differ(&key, &last, sizeof key)) {\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;',
+     'if (jet2_bySerial != jet2_bySerialLast || jet2::device::words_differ(&key, &last, jet2_bySerial ? 48 : sizeof key)) {\n'
+     '\t\t\tjet2_bySerialLast = jet2_bySerial;\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;', 1,
+     'and compared as such'),
+    # the stride of a fetched vertex: four floats an attribute
+    ('device.cpp', 'UINT indexCount) {\n\tUINT width = 0;\n\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n',
+     'UINT indexCount) {\n\tUINT width = 0;\n'
+     '\tif (jet2::device::prepare_fast.on()) width = 4u * (UINT)__builtin_popcount(attributes);   // [jet2/port]\n'
+     '\telse\n'
+     '\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n', 1, 'counted, not looped over'),
+]
+AFTER_GXM += PREPARE_FAST
+
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)
