@@ -20,8 +20,7 @@ namespace jet2::device {
 // The second line: what a draw of the entry needs besides its key.
 struct alignas(32) KeptHot {
     const void * geometry;   // the renderer's (gpu::Geometry)
-    // the generations the entry was made at, or what Generations::since said of the bases then (s_keptSince)
-    uint32_t index_written, vertex_written;
+    uint32_t index_written, vertex_written;   // the generations the entry was made at
     uint32_t turn;           // the schedule's frame from which it is verified again (verify.h next_turn)
     uint32_t frame;          // the frame it was last drawn
     uint16_t vertex_count, index_count, low, attributes;

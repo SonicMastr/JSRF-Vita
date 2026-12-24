@@ -419,34 +419,6 @@ TEST_CASE("a sample left to the worker is looked at there, and a changed word ma
     CHECK(tracker.counters.suspects == 1);
 }
 
-TEST_CASE("a sample noted with what since() said is of no interest once the base was written") {
-    static Verifier verifier;
-    Tracker tracker(keep_line);
-    tracker.verifier = &verifier;
-    tracker.schedule.set_interval(0);
-    Watched vertices, indices;
-    jet2::device::GeometrySample samples;
-    samples.take(vertices.range().data, vertices.range().bytes, indices.range().data, indices.range().bytes);
-    Verify verify;
-    const uint32_t since = tracker.generations.since(vertices.data());
-    vertices.memory[0]++;
-    for (unsigned use = 0; use < 4; use++)
-        CHECK(tracker.look_later(samples, verify, vertices.range(), indices.range(), vertices.data(), since, true));
-    tracker.next_frame();
-    verifier.run();
-    tracker.next_frame();
-    CHECK(tracker.counters.suspects == 1);
-    CHECK(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
-    vertices.memory[0]++;
-    for (unsigned use = 0; use < 4; use++)
-        CHECK(tracker.look_later(samples, verify, vertices.range(), indices.range(), vertices.data(), since, true));
-    tracker.next_frame();
-    verifier.run();
-    tracker.generations.written(vertices.data());
-    tracker.next_frame();
-    CHECK(tracker.counters.suspects == 1);
-}
-
 TEST_CASE("without a worker, or for a buffer under four bytes, the caller looks at the sample itself") {
     Tracker tracker(keep_line);
     Watched vertices, indices;
