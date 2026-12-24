@@ -637,11 +637,24 @@ BOOST = [
           '\tTarget * src = jet2_shrink.from, * dst = jet2_shrink.to;\n'
           '\tif (!src) return;\n'
           '\tjet2_shrink = {};\n', 'the rest is the drawing'),
-    ('device.cpp', '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, pixel, 0);\n\t}\n\tif (!vs || !ps) return;\n'
+    ('device.cpp', '\t\tvs = g_gpu->CreateShader(gpu::STAGE_VERTEX, vertex, 0);\n'
+     '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, pixel, 0);\n\t}\n\tif (!vs || !ps) return;\n'
      '\t// the smaller picture\'s pixel,',
-     '\t\t(void)pixel;   // [jet2/port] the shrink alone: the port\'s blurs too\n'
+     '\t\t(void)vertex, (void)pixel;   // [jet2/port] the shrink alone: the port\'s blurs too\n'
+     '\t\tvs = g_gpu->CreateShader(gpu::STAGE_VERTEX, jet2::device::kShrinkBlurVertex, 0);\n'
      '\t\tps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kShrinkBlurPixel, 0);\n\t}\n'
-     '\tif (!vs || !ps) return;\n\t// the smaller picture\'s pixel,', 1, 'the shader that blurs'),
+     '\tif (!vs || !ps) return;\n\t// the smaller picture\'s pixel,', 1, 'the shaders that blur'),
+    ('device.cpp', '\td.vertexConstants = d.pixelConstants = texel;\n'
+     '\td.vertexConstantBytes = d.pixelConstantBytes = sizeof texel;\n'
+     '\td.indices = indices;\n\td.indexCount = 3;\n',
+     '\t// [jet2/port] the seventeen places, and three bands of rows for the two mirrors (shrink_shader.h)\n'
+     '\t(void)texel, (void)indices;\n'
+     '\tstatic jet2::device::ShrinkConstants k;\n'
+     '\tk = jet2::device::shrink_constants((float)dst->hostWidth, (float)dst->hostHeight);\n'
+     '\td.vertexConstants = &k;\n'
+     '\td.vertexConstantBytes = sizeof k;\n'
+     '\td.indices = jet2::device::kShrinkIndices;\n'
+     '\td.indexCount = 18;\n', 1, 'the blur\'s coordinates come from the vertex program'),
     ('device.cpp', 'if (info.width * 2 <= s_guestWidth) {', 'if (info.width * 2 <= s_guestWidth && !target->jet2_blurred) {',
      1, 'no second blur'),
     after('device.cpp', '\tNextScene();\n\tTarget * back = BackTarget();\n',

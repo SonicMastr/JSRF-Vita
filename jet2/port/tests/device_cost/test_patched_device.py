@@ -276,6 +276,20 @@ class PatchedDevice(unittest.TestCase):
         device = patched('device.cpp')
         made = function(device, 'static void jet2_shrink_now() {')
         self.assertIn('ps = g_gpu->CreateShader(gpu::STAGE_PIXEL, jet2::device::kShrinkBlurPixel, 0);', made)
+        # the port's vertex program makes the seventeen coordinates, over the three bands of rows
+        self.assertIn('vs = g_gpu->CreateShader(gpu::STAGE_VERTEX, jet2::device::kShrinkBlurVertex, 0);', made)
+        self.assertIn('jet2::device::shrink_constants((float)dst->hostWidth, (float)dst->hostHeight)', made)
+        self.assertIn('d.indices = jet2::device::kShrinkIndices;', made)
+        self.assertIn('d.indexCount = 18;', made)
+        self.assertIn('d.vertexConstants = &k;', made)
+        self.assertNotIn('d.pixelConstants', made)
+        # the port's vertex program makes the seventeen coordinates, over the three bands of rows
+        self.assertIn('vs = g_gpu->CreateShader(gpu::STAGE_VERTEX, jet2::device::kShrinkBlurVertex, 0);', made)
+        self.assertIn('jet2::device::shrink_constants((float)dst->hostWidth, (float)dst->hostHeight)', made)
+        self.assertIn('d.indices = jet2::device::kShrinkIndices;', made)
+        self.assertIn('d.indexCount = 18;', made)
+        self.assertIn('d.vertexConstants = &k;', made)
+        self.assertNotIn('d.pixelConstants', made)
         self.assertIn('dst->jet2_blurred = true;',
                       function(device, 'extern "C" void HostShrinkScene(void * from, void * to) {'))
         self.assertIn('if (info.width * 2 <= s_guestWidth && !target->jet2_blurred) {',

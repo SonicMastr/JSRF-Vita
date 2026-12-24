@@ -102,7 +102,8 @@ class HostTest(unittest.TestCase):
 
     def test_the_ports_own_shaders_are_read_from_this_repository(self):
         shaders = dict(extract.port_shaders())
-        self.assertEqual(sorted(shaders), ['boostpicture_pixel', 'boostpicture_vertex', 'shrinkblur_pixel'])
+        self.assertEqual(sorted(shaders), ['boostpicture_pixel', 'boostpicture_vertex', 'shrinkblur_pixel',
+                                           'shrinkblur_vertex'])
         # the boost's one draw: the bump map and the scene's picture are read with the vertex program's coordinates,
         # in .xy, and only the small picture's waits for the bump map
         vertex, pixel = shaders['boostpicture_vertex'], shaders['boostpicture_pixel']
@@ -113,12 +114,19 @@ class HostTest(unittest.TestCase):
         self.assertNotIn('discard', pixel)
         shrink = shaders['shrinkblur_pixel']
         self.assertTrue(shrink.startswith('Texture2D t : register(t0);'))
-        # seventeen reads: the middle, and four crosses of four
-        self.assertEqual(shrink.count('t.Sample('), 5)
-        self.assertEqual(shrink.count('Cross(uv, e'), 4)
-        self.assertIn(') / 28;', shrink)
-        # the rows above and below the boost's view hold no picture: they are mirrored from inside it
-        self.assertLess(shrink.index('uv.y = 0.5 + '), shrink.index('Cross(uv, e'))
+        # seventeen reads, every coordinate an interpolant: ten from .xy, issued before the program runs, and
+        # seven from .zw
+        self.assertEqual(shrink.count('t.Sample('), 17)
+        for n in range(10):
+            self.assertEqual(shrink.count('t.Sample(s, i.c%d.xy)' % n), 1, n)
+        for n in range(7):
+            self.assertEqual(shrink.count('t.Sample(s, i.c%d.zw)' % n), 1, n)
+        # the weights of the places in the order of shrink_constants: the middle 4, the next eight 2, the rest 1
+        inner = shrink[shrink.index('float4 inner ='):shrink.index('float4 outer =')]
+        self.assertEqual([n for n in range(10) if 'i.c%d.xy' % n in inner], list(range(1, 9)))
+        self.assertNotIn('.zw', inner)
+        self.assertIn('return t.Sample(s, i.c0.xy) * (4.0 / 28) + inner * (2.0 / 28) + outer * (1.0 / 28);', shrink)
+        self.assertEqual(shaders['shrinkblur_vertex'].count(': TEXCOORD'), 10)
 
 
 if __name__ == '__main__':

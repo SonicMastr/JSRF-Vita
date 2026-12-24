@@ -25,6 +25,7 @@ HOST_SHADERS = (
 
 # The port's own shaders that its edits give the host: (name, file of this repository, variable).
 PORT_SHADERS = (
+    ('shrinkblur_vertex', 'jet2/port/device/shrink_shader.h', 'kShrinkBlurVertex'),
     ('shrinkblur_pixel', 'jet2/port/device/shrink_shader.h', 'kShrinkBlurPixel'),
     ('boostpicture_vertex', 'jet2/port/device/boost_shader.h', 'kBoostPictureVertex'),
     ('boostpicture_pixel', 'jet2/port/device/boost_shader.h', 'kBoostPicturePixel'),
