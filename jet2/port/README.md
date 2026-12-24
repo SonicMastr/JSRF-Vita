@@ -204,6 +204,27 @@ sphere test to the scalar one.
 lines of the object four places on (`game/place_patches.py`), as the other walks over these arrays do. The test checks
 that these edits only add asks.
 
+## A particle system's quads are one draw (`JET2_M52_BATCH`)
+
+The game draws a system of mesh particles with one mesh draw a particle (168 quads in 12 systems at 99th Street).
+`CParticleSystem::DrawKind3` now takes the particles of a system whose mesh is one quad (drawing mode 4, one node, one
+part of two triangles) into one draw of up to 21 particles (`game/particle_batch.h`, `game/particle_batch_game.h`):
+the same corners in the same order, each particle's matrix in the constants the game's skinning uses, and its alpha in
+the vertex. Any other system takes the game's path. On by default; `--env JET2_M52_BATCH=0` for the game's draws, or
+`JET2_AB=JET2_M52_BATCH` to alternate in one run.
+
+The draw needs four vertex programs in the shader bank: the game's progress programs of draw mode 4
+(`g_progressProgram04`, `14`, `24`, `34`), changed to take the colour from the vertex (`tools/jet2shaders/extract.py`
+lists them for the bank). A bank without them draws the particles as the game does, and the log says so:
+
+```
+m52: a particle program is NOT in the shader bank (attributes 3f)
+m52: a particle system takes the game's path: no program in the shader bank
+```
+
+With them the first line reads `is in the shader bank`, once for each of the four a stage uses. A system the batch
+does not take for another reason logs its own `takes the game's path:` line, once a reason.
+
 ## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
 
 Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
