@@ -111,6 +111,7 @@ private:
     void log(const std::string& line) const;
     bool load_bank();
     void read_rows_mode();   // JET2_GXM_ROWS
+    void read_pack_mode();   // JET2_GXM_PACK
     void start_scans();      // JET2_GXM_SCANS
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
     bool make_stand_in_textures();
@@ -152,3 +153,10 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height);
 
 // Logs the device's counters once a second; the host calls it as often as it likes. No device: nothing.
 extern "C" void jet2_gxm_log_stats(void);
+// The next CreateGeometry's vertices hold one float4 an attribute of `attributes` (bit n for ATTRn), in ascending order,
+// made of the game's types types[n] (16 entries). The mesh is then stored in the game's formats (vertex_layout.h). The
+// patched Watch of device.cpp calls it just before CreateGeometry, on the thread that makes it. No device: nothing.
+extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes);
+// The geometry memory the CreateGeometry just made got, so that device.cpp counts what the arena gave; `float4_bytes`
+// when it made none (another renderer, or it failed). Once a mesh.
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);
