@@ -30,7 +30,7 @@ for source in "$src"/CRI/*.c; do
 done
 gcc -m32 -c "$out/cri_commons.S" -o "$out/obj/cri_commons.o"
 
-g++ -m32 -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$here" -I"$out" \
-    "$here/test_music.cpp" "$here/fake_console.cpp" "${cri[@]}" \
+g++ -m32 -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$here" -I"$out" -I"$here/../../audio" \
+    "$here/test_music.cpp" "$here/fake_console.cpp" "$here/../../audio/stream_watch.cpp" "${cri[@]}" \
     "$out/obj/cri_commons.o" -Wl,-z,noexecstack -o "$out/music_test"
 "$out/music_test" "$@"

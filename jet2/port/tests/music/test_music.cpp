@@ -2,6 +2,7 @@
 // up and driven as the game's stream manager does it (CTrtADXStreamManagerXbox.cpp): two music handles that hand over
 // to each other, voice lines on two more, pauses, volume changes, on CRI's own thread at every vblank while the game's
 // thread runs its ticks, several at once after a slow frame. A song the game did not stop must still be playing.
+// Then the lines the port adds to the log (audio/stream_watch.h) for music that is in trouble.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -170,6 +171,83 @@ bool run(const Scenario &scenario) {
     return true;
 }
 
+// The one line with `piece` since `from`, or nothing.
+const fake::LogLine *line_with(const char *piece, size_t from) {
+    const std::vector<fake::LogLine> &lines = fake::log_lines();
+    for (size_t i = from; i < lines.size(); i++)
+        if (lines[i].text.find(piece) != std::string::npos) return &lines[i];
+    return nullptr;
+}
+
+void play_on(int64_t seconds) {
+    for (const int64_t end = fake::now_us() + seconds * 1000000; fake::now_us() < end;) {
+        fake::advance_to(fake::now_us() + kTick);
+        for (Stream &s : g_streams) ADXT_GetStat(s.adxt);
+    }
+}
+
+// What the log must say when the music is in trouble: each case on the handle and with the recovery of the game's.
+bool run_lines() {
+    static const Scenario quiet = {"lines", false, 0, 0, 0, 0, 0, 9};
+    g_scenario = &quiet;
+    g_starved_until = 0;
+    fake::seed(quiet.seed);
+    fake::set_read_latency(2000, 4000);
+    fake::set_open_latency(1000);
+    for (Stream &s : g_streams) stop(s);
+    bool ok = true;
+    const auto expect = [&ok](const char *piece, size_t from) {
+        if (line_with(piece, from)) return;
+        printf("lines: no line with '%s'\n", piece);
+        ok = false;
+    };
+
+    // handle 1 (autorecover 1, stops): reads take 12 s
+    size_t from = fake::log_lines().size();
+    start(g_streams[1], "song.adx", true);
+    play_on(3);
+    fake::set_read_latency(12 * 1000000, 12 * 1000000);
+    play_on(10);
+    expect("stream song.adx has had no data for 2 s", from);
+    expect("stream song.adx stopped by CRI (no data for 5 s): status 3", from);
+    if (ADXT_GetStat(g_streams[1].adxt) != 0) printf("lines: handle 1 was not stopped\n"), ok = false;
+    stop(g_streams[1]);
+    fake::set_read_latency(2000, 4000);
+    play_on(15);
+
+    // CRI's thread kept off the core for longer than the sound's buffers hold
+    from = fake::log_lines().size();
+    start(g_streams[0], "song.adx", true);
+    play_on(3);
+    g_starved_until = fake::now_us() + 2000000;
+    static const Scenario taken = {"lines", false, 0, 0, 1000000, 0, 0, 9};
+    g_scenario = &taken;
+    play_on(4);
+    g_scenario = &quiet;
+    expect("stream song.adx was not served for", from);
+
+    // a voice line that ends, and a name with no file
+    play_on(2);
+    from = fake::log_lines().size();
+    start(g_streams[2], "voice.adx", false);
+    play_on(6);
+    expect("stream voice.adx ended: status 5, error 0", from);
+    start(g_streams[3], "missing.adx", false);
+    play_on(2);
+    expect("stream missing.adx could not be opened", from);
+    for (Stream &s : g_streams) stop(s);
+
+    const std::vector<fake::LogLine> &lines = fake::log_lines();
+    int64_t last = -1000000;
+    for (const fake::LogLine &line : lines) {
+        if (line.text.compare(0, 14, "sound: stream ") != 0) continue;
+        if (line.at - last < 1000000) printf("lines: two lines within a second\n"), ok = false;
+        last = line.at;
+    }
+    printf("lines: %s\n", ok ? "as expected" : "wrong");
+    return ok;
+}
+
 // The song to play: one the test makes, or with JSRF_DISC and JSRF_SONG one of the user's disc, read at run time.
 bool add_songs() {
     // 1000 blocks (0.7 s) of intro, then a 29 s loop
@@ -230,5 +308,6 @@ int main(int argc, char **argv) {
         if (argc > 1 && strcmp(argv[1], scenario.name) != 0) continue;
         ok = run(scenario) && ok;
     }
+    if (argc <= 1 || strcmp(argv[1], "lines") == 0) ok = run_lines() && ok;
     return ok ? 0 : 1;
 }

@@ -10,10 +10,17 @@
 #include "host.h"
 #include "sound_port.h"
 #include "sound_timing.h"
+#include "stream_watch.h"
 
 namespace jet2audio {
 
 void GpLogLine(const char * line) { HostLog("%s", line); }
+}  // namespace jet2audio
+
+// stream_watch.h's clock: microseconds since the process started.
+extern "C" unsigned long long jet2_stream_now_us(void) { return sceKernelGetProcessTimeWide(); }
+
+namespace jet2audio {
 
 namespace sound {
 namespace {
