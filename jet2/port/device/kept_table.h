@@ -54,7 +54,9 @@ public:
     Full * full(unsigned slot) const { return full_[slot]; }
     // The words the draw's buffers had when it was kept (geometry_sample.h; the place to read is in hot).
     const GeometrySample::Words & words(unsigned slot) const { return words_[slot]; }
-
+    // Whether a draw of slot looks at its buffers' words in this frame: every second one, half of the sets in each
+    // (JET2_M45_LOOKS). A look costs two cache misses here and two on the verify worker's core.
+    static bool looks_in(unsigned slot, uint32_t frame) { return ((slot / kWays ^ frame) & 1) != 0; }
 
     // Puts a copy of full's entry under key: in the slot the key has, else in a free one, else in that of the one drawn
     // longer ago.

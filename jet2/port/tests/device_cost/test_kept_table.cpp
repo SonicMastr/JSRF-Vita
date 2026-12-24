@@ -64,6 +64,20 @@ TEST_CASE("what was filled is found again, and only for the whole key") {
     }
 }
 
+TEST_CASE("the words of every slot are looked at in one of two frames, and half the slots in each") {
+    for (const uint32_t frame : { 0u, 1u, 1000u, 0xFFFFFFFFu }) {
+        unsigned in_first_ways = 0, in_second_ways = 0;
+        for (unsigned slot = 0; slot < Table::kSlots; slot++) {
+            const bool now = Table::looks_in(slot, frame);
+            CHECK(now != Table::looks_in(slot, frame + 1));
+            (slot % Table::kWays ? in_second_ways : in_first_ways) += now;
+        }
+        // most sets hold one entry, in the first way: these too are spread over both frames
+        CHECK(in_first_ways == Table::kSets / 2);
+        CHECK(in_second_ways == Table::kSets / 2);
+    }
+}
+
 TEST_CASE("an entry is two lines of 32 bytes on the Vita") {
     // the PC's pointers are twice as long: the Vita build holds the header's static_assert
     CHECK((sizeof(void *) != 4 || (sizeof(KeptHot) == 32 && Table::kEntryBytes == 64)));

@@ -58,6 +58,7 @@ namespace jet2::device {
 
 extern Tracker tracker;
 extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
+extern ab::Switch half_looks;     // JET2_M45_LOOKS: a kept draw's sample words are looked at every second frame
 extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
 extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
 extern ab::Switch scalar_compare; // JET2_M33_SCALAR: small compares in core registers, no NEON-to-core move
