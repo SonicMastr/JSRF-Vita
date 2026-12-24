@@ -10,6 +10,9 @@
 
 namespace jet2::calls {
 
+// The most flush_runs() writes: every word once, each in a run of its own.
+constexpr uint32_t kRunWords = 2 * kStateWords;
+
 // The words of the game's arrays against a shadow of what the device's arrays hold, or will hold once every record has
 // been played. Game thread only.
 class StateShadow {
@@ -25,6 +28,32 @@ public:
         flush_marked(marks.texture, kTextureMarks, texture, texture_, kRenderStateWords, kTextureStateWords, by_lines,
                      emit);
     }
+    // What flush() would emit, written one run after the other into `runs` as the word first | count << 16 and then the
+    // run's words, for one record of them all (StateRuns, records.h). Answers the words written; `runs` holds kRunWords.
+    uint32_t flush_runs(const uint32_t* render, const uint32_t* texture, StateMarks& marks, uint32_t* runs,
+                        bool by_lines) {
+        // The mark words with a mark, found first: most draws have one or two, and a loop over all nine with its
+        // bookkeeping was a third of the flush (CPU capture m336-street).
+        uint32_t marked = 0;
+        for (uint32_t i = 0; i < kRenderMarks; i++) marked |= static_cast<uint32_t>(marks.render[i] != 0) << i;
+        for (uint32_t i = 0; i < kTextureMarks; i++)
+            marked |= static_cast<uint32_t>(marks.texture[i] != 0) << (kRenderMarks + i);
+        uint32_t used = 0;
+        const auto append = [&](uint32_t first, const uint32_t* values, uint32_t count) {
+            runs[used++] = first | count << 16;
+            for (uint32_t i = 0; i < count; i++) runs[used++] = values[i];
+        };
+        for (; marked; marked &= marked - 1) {
+            const uint32_t mark = static_cast<uint32_t>(__builtin_ctz(marked));
+            if (mark < kRenderMarks) {
+                take(marks.render, mark, render, render_, 0, kRenderStateWords, by_lines, append);
+            } else {
+                take(marks.texture, mark - kRenderMarks, texture, texture_, kRenderStateWords, kTextureStateWords,
+                     by_lines, append);
+            }
+        }
+        return used;
+    }
     // The shadow is these words now; nothing is emitted.
     void assume(const uint32_t* render, const uint32_t* texture);
 
@@ -36,27 +65,31 @@ private:
         bits |= bits >> 1;
         return (bits & 0x01010101u) * 0xFFu;
     }
-    // The marked words of one array and its shadow, `count` words from word `first` of the index space. A run that goes
-    // past its mark leaves the shadow equal, so the marks it passed find nothing.
+    // The words of one mark word of an array and its shadow, `count` words from word `first` of the index space. A run
+    // that goes past its mark leaves the shadow equal, so the marks it passed find nothing.
+    template <typename Emit>
+    void take(uint32_t* marks, uint32_t mark, const uint32_t* now, uint32_t* shadow, uint32_t first, uint32_t count,
+              bool by_lines, Emit&& emit) {
+        uint32_t bits = marks[mark];
+        marks[mark] = 0;
+        if (by_lines) bits = whole_lines(bits);
+        while (bits) {
+            const uint32_t at = mark * kMarkBits + static_cast<uint32_t>(__builtin_ctz(bits));
+            bits &= bits - 1;
+            if (at >= count || now[at] == shadow[at]) continue;
+            uint32_t end = at;
+            do {
+                shadow[end] = now[end];
+                end++;
+            } while (end < count && now[end] != shadow[end]);
+            emit(first + at, now + at, end - at);
+        }
+    }
     template <typename Emit>
     void flush_marked(uint32_t* marks, uint32_t mark_words, const uint32_t* now, uint32_t* shadow, uint32_t first,
                       uint32_t count, bool by_lines, Emit&& emit) {
         for (uint32_t mark = 0; mark < mark_words; mark++) {
-            uint32_t bits = marks[mark];
-            if (!bits) continue;
-            marks[mark] = 0;
-            if (by_lines) bits = whole_lines(bits);
-            do {
-                const uint32_t at = mark * kMarkBits + static_cast<uint32_t>(__builtin_ctz(bits));
-                bits &= bits - 1;
-                if (at >= count || now[at] == shadow[at]) continue;
-                uint32_t end = at;
-                do {
-                    shadow[end] = now[end];
-                    end++;
-                } while (end < count && now[end] != shadow[end]);
-                emit(first + at, now + at, end - at);
-            } while (bits);
+            if (marks[mark]) take(marks, mark, now, shadow, first, count, by_lines, emit);
         }
     }
 
@@ -67,5 +100,7 @@ private:
 
 // Stores a run of words into the device's arrays.
 void apply_state_words(uint32_t first, const uint32_t* values, uint32_t count, uint32_t* render, uint32_t* texture);
+// Stores the runs of flush_runs(), `used` words of them.
+void apply_state_runs(const uint32_t* runs, uint32_t used, uint32_t* render, uint32_t* texture);
 
 }  // namespace jet2::calls

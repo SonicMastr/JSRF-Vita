@@ -65,6 +65,8 @@ uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (sp
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
+ab::Switch s_mark_changes("JET2_M33_MARK_CHANGES");   // state_marks.h
+ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -85,12 +87,32 @@ __attribute__((always_inline)) inline void send_state_words(uint32_t first, cons
     apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
 }
 
+// The runs of one flush as one record, or into the device's arrays where calls are made at once.
+void send_state_runs(const uint32_t* runs, uint32_t used) {
+    for (uint32_t at = 0; at < used; at += 1 + (runs[at] >> 16)) {
+        s_counters.state_words += runs[at] >> 16;
+        s_counters.state_word_runs++;
+    }
+    if (recorded_words(StateRuns{{}}, runs, used)) return;
+    apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
+}
+
 // sync_point()'s flush of the state words. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the
 // marks of lines did; what is sent is the same either way, since every word that differs is marked.
 void flush_state_words() {
-    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
-                   [](uint32_t first, const uint32_t* values, uint32_t count) { send_state_words(first, values, count); },
-                   !s_word_marks.on());
+    if (s_one_record.on()) {
+        uint32_t runs[kRunWords];
+        const uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
+                                                  !s_word_marks.on());
+        if (used) send_state_runs(runs, used);
+    } else {
+        s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
+                       [](uint32_t first, const uint32_t* values, uint32_t count) {
+                           send_state_words(first, values, count);
+                       },
+                       !s_word_marks.on());
+    }
+    state_marks.every_write = !s_mark_changes.on();   // for the game's writes from here on
 }
 
 // check mode: a word that differs without a mark was written past the names of state_names.h, and thread mode
