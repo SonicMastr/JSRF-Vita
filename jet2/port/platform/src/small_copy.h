@@ -5,7 +5,7 @@
 // only there is the size looked at (the disassembly of the build of 2026-12-23: `memcpy: b.w
 // __sceClibMemcpy_from_thumb`). The game and the device layer copy matrices, vectors and short records thousands of
 // times a frame, and for those the way there costs more than the copy. vita/libc_copy_vita.cpp therefore defines the
-// three functions for the program: a small size is copied here, a large one goes to the kernel library as before.
+// three functions for the program: a small size is copied here, a large one goes to the kernel library.
 //
 // A size class is copied as blocks from its two ends that overlap in the middle (17 to 32 bytes: the first 16 and
 // the last 16), which needs no loop and no branch on the exact size. Every block is read before any is written, so

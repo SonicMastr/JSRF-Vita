@@ -1,5 +1,5 @@
 #pragma once
-// The alpha scan and the alpha grid as they were before they were made cheaper (M30r-H): the reference that
+// The alpha scan and the alpha grid as they were before they were made cheaper: the reference that
 // test_texture_alpha.cpp holds the port's versions to, bit for bit. Texel alphas are read by alpha.h's
 // block_texel_alpha, which has tests of its own.
 #include <algorithm>

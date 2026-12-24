@@ -2,7 +2,7 @@
 """Cross-unit inlining of the game's units with LLVM's ThinLTO.
 
 VitaSDK's GNU ld cannot read LLVM bitcode, so ThinLTO runs here (libLTO's C interface) and hands ld one ordinary object
-per unit, which the rest of the link treats as before. The game's units are bitcode when config.GAME_LTO is set
+per unit, which the rest of the link treats like any other. The game's units are bitcode when config.GAME_LTO is set
 (compiler.py); the host's, the platform's and the port's are not and are never inlined.
 
 Two rules keep the link's meaning:

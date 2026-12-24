@@ -1,5 +1,5 @@
-// Prepare (host/device.cpp, patched by device_patches.py) makes again only the parts of a draw whose inputs changed
-// (task M30w-J). A frame draws some 630 times and writes some 405 of the game's 274 state words, so most draws see
+// Prepare (host/device.cpp, patched by device_patches.py) makes again only the parts of a draw whose inputs changed.
+// A frame draws some 630 times and writes some 405 of the game's 274 state words, so most draws see
 // none of them change, and what Prepare made for the draw before still stands.
 //
 // The parts, and what decides that one is made again:
@@ -10,15 +10,15 @@
 //   geometry         viewport, scissor, the header's screen fields          no words: targets, viewport, place,
 //                                                                           the scene targets (marked)
 //   defaults         the header's copy of the current vertex data           marked by its writers
-// Everything else Prepare makes is made for every draw, as before.
+// Everything else Prepare makes is made for every draw.
 //
 // A state word marks the parts that read it (kWordParts); a word not placed there marks every part. Whatever the
 // device thread writes the words with (calls/state_words.cpp) tells words_changed. The other inputs are either
 // compared here with what the part was made from, or marked where they are written. The mark is one word of the
 // device thread's own: every writer is that thread, or the game thread while the device thread waits.
 //
-// JET2_PREPARE (or --prepare in jet2.cfg): parts (the default), full (every part made for every draw, as before this
-// change), check (each draw made both ways and the two compared; the full one is drawn).
+// JET2_PREPARE (or --prepare in jet2.cfg): parts (the default), full (every part made for every draw), check (each
+// draw made both ways and the two compared; the full one is drawn).
 #pragma once
 
 #include <array>

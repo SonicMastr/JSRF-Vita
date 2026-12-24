@@ -77,7 +77,7 @@ TEST_CASE("region: a further level's texel lowers the cells its samples can come
     AlphaGrid grid = opaque_grid();
     REQUIRE(fold_alpha_level(grid, gpu::FORMAT_BGRA8, level_with(16, 10, 2, 0).data(), 16, 16, 64));
     CHECK(lowered(grid, 0x001F, 0x1F00, 0));
-    // the box of a draw is asked of the first level's cells, as before
+    // the box of a draw is asked of the first level's cells
     CHECK(region_min_alpha(grid, 64, 64, texels(8, 30, 28, 60), false, false) == 255);
     CHECK(region_min_alpha(grid, 64, 64, texels(8, 2, 24, 30), false, false) == 255);    // left of cell 8
     CHECK(region_min_alpha(grid, 64, 64, texels(8, 2, 34, 30), false, false) == 0);

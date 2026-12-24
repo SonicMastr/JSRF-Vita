@@ -47,7 +47,7 @@ void D3DDevice_Swap(uint32_t flags) {
 // rate changes what the device thread reads (g_options.logic): that waits for every record first.
 int HostSkipDraw(void) {
     if (!is_game_thread() || mode() != Mode::Thread) {
-        // as before; check mode does not look at its reads here, since thread mode does not wait here
+        // Jet2's function at once; check mode does not look at its reads here, since thread mode does not wait here
         enter_waiting_unchecked(JET2_WAITING_HostSkipDraw);
         return jet2dev_HostSkipDraw();
     }

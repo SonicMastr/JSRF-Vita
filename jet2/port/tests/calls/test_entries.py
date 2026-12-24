@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The table of the device layer's entries (jet2/port/calls/entries.py), what generate.py writes from it, and
-check_entries.py (spec M30-D1, D2; plan M30b task B1). Run through jet2/port/tests/calls/run_py.sh. The tests that
+check_entries.py (spec M30-D1, D2). Run through jet2/port/tests/calls/run_py.sh. The tests that
 assemble or compile are skipped without VitaSDK."""
 import collections
 import os

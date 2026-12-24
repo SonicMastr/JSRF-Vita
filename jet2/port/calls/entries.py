@@ -5,7 +5,7 @@ it; check_entries.py stops the build when a symbol is used and not listed here, 
 
 ENTRIES: (symbol, name, kind, reason): the linker's symbol, the source name (the same for a C function), the kind and
 why. The kinds:
-  direct        runs Jet2's function on the caller's thread, as before
+  direct        runs Jet2's function on the caller's thread
   recorded      its arguments are copied into the call ring; the device thread runs it
   game          answered on the game thread from a copy the entry points keep
   waiting       waits for the device thread, then runs Jet2's function: a generated trampoline (generate.py)

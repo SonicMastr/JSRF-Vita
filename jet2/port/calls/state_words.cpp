@@ -13,7 +13,7 @@ void apply_state_words(uint32_t first, const uint32_t* values, uint32_t count, u
     uint32_t* words = first < kRenderStateWords ? render + first : texture + (first - kRenderStateWords);
     // a word at a time, as a run is short (a memcpy of it would be a call through an import stub)
     for (uint32_t i = 0; i < count; i++) words[i] = values[i];
-    device::prepared_parts.words_changed(first, count);   // the parts of a draw that read them (M30w-J)
+    device::prepared_parts.words_changed(first, count);   // the parts of a draw that read them
 }
 
 }  // namespace jet2::calls

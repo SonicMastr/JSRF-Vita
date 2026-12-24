@@ -6,7 +6,7 @@
 //   once a record (spec M30-D17). No locks, and after construction no allocation.
 // - The producer publishes with a release store every publish_every records, and at publish() and wake(). So a record
 //   is seen at the latest once publish_every - 1 more are committed, or at once after publish() or wake(); a producer
-//   that stops for long must call wake(), as before. publish_every 1 publishes every record.
+//   that stops for long must call wake(). publish_every 1 publishes every record.
 // - The consumer publishes what it popped (a padding record counts as one) every kPublishPops records, as soon as it
 //   has popped all it has seen (so before front() finds nothing and before it can sleep), and as soon as it reaches the
 //   position a sleeping producer waits for.

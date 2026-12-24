@@ -59,8 +59,8 @@ public:
 
     bool fourth_core() override { return jet2::cpu3_usable(); }
 
-    // The FPSCR holds the rounding and flush-to-zero modes: the device thread computes with the game thread's, on which
-    // Jet2's device layer used to run.
+    // The FPSCR holds the rounding and flush-to-zero modes: the device thread computes with the game thread's, which is
+    // where Jet2 itself runs its device layer.
     uint32_t float_control() override {
         uint32_t value;
         __asm__ volatile("vmrs %0, fpscr" : "=r"(value));

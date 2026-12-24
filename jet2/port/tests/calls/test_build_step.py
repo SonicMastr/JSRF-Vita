@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The build's steps for the device thread: jet2/port/build/calls_step.py and what compiler.py, flags.py, units.py,
-config.py, vita_build.py and abi_check.py make of it (spec M30-D2; plan M30b task B3). No compiler runs on Jet2's
+config.py, vita_build.py and abi_check.py make of it (spec M30-D2). No compiler runs on Jet2's
 files: the compiler's commands are recorded. The tests that assemble or ask for the flags are skipped without VitaSDK.
 Run through jet2/port/tests/calls/run_py.sh."""
 import contextlib
