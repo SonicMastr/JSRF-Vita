@@ -6,6 +6,13 @@
 #include <limits>
 
 #include "prefetch.h"
+// The runs are tested four at a time where there is NEON (the Vita; on a PC with tests/runs/neon_shim), else one by one.
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#define JET2_RUNS_NEON 1
+#include <arm_neon.h>
+#else
+#define JET2_RUNS_NEON 0
+#endif
 
 namespace jet2::gxm {
 namespace {
@@ -285,6 +292,7 @@ Side side_of(const Planes& planes, const float centre[3], const float half[3]) {
     return Side::kInFront;
 }
 
+#if !JET2_RUNS_NEON
 // Whether every triangle of run `lane` of `group` faces away: for each unit normal n in the cone and point p of the box,
 // n . (eye.xyz - eye.w p) is below -kFacingSine times the longest eye.xyz - eye.w p, and then some for the floats.
 bool faces_away(const RunGroup& group, uint32_t lane, const float eye[4], float eye_size) {
@@ -309,7 +317,106 @@ bool faces_away(const RunGroup& group, uint32_t lane, const float eye[4], float 
     return most - ew * offset < -margin;
 }
 
+#endif
+
+#if JET2_RUNS_NEON
+// ---- four runs at a time --------------------------------------------------------------------------------------------
+// The tests above, lane by lane, over a group's four runs. The planes are used as they are, and the magnitudes of their
+// normals, made once a draw.
+
+struct Planes4 {
+    const Planes& planes;
+    float size[6][3];   // |g.xyz| of w_behind, w_front and the four screen planes
+    explicit Planes4(const Planes& of) : planes(of) {
+        for (int i = 0; i < 6; ++i)
+            for (int k = 0; k < 3; ++k) size[i][k] = std::fabs(plane(i)[k]);
+    }
+    const float* plane(int i) const { return i == 0 ? planes.w_behind : i == 1 ? planes.w_front : planes.screen[i - 2]; }
+};
+
+struct Boxes4 {
+    float32x4_t centre[3], half[3];
+    explicit Boxes4(const RunGroup& group) {
+        for (int k = 0; k < 3; ++k) {
+            centre[k] = vld1q_f32(group.centre[k]);
+            half[k] = vld1q_f32(group.half[k]);
+        }
+    }
+};
+
+// reach() of one plane for the four boxes.
+inline void reach4(const Planes4& planes, int i, const Boxes4& box, float32x4_t& middle, float32x4_t& spread) {
+    const float* const g = planes.plane(i);
+    middle = vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(vdupq_n_f32(g[3]), box.centre[0], g[0]), box.centre[1], g[1]),
+                         box.centre[2], g[2]);
+    spread = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(box.half[0], planes.size[i][0]), box.half[1], planes.size[i][1]),
+                         box.half[2], planes.size[i][2]);
+}
+
+// side_of() for the four: `gone` where kBehind or kOutside, `front` where kInFront or kOutside.
+inline void sides4(const Planes4& planes, const Boxes4& box, uint32x4_t& gone, uint32x4_t& front) {
+    const float32x4_t zero = vdupq_n_f32(0);
+    float32x4_t middle, spread;
+    reach4(planes, 0, box, middle, spread);
+    const uint32x4_t behind = vcltq_f32(vaddq_f32(middle, spread), zero);
+    reach4(planes, 1, box, middle, spread);
+    front = vbicq_u32(vcgtq_f32(vsubq_f32(middle, spread), zero), behind);
+    reach4(planes, 2, box, middle, spread);
+    uint32x4_t outside = vcltq_f32(vaddq_f32(middle, spread), zero);
+    for (int i = 3; i < 6; ++i) {
+        reach4(planes, i, box, middle, spread);
+        outside = vorrq_u32(outside, vcltq_f32(vaddq_f32(middle, spread), zero));
+    }
+    gone = vorrq_u32(behind, vandq_u32(front, outside));
+}
+
+// The square root: the estimate of 1 / sqrt(x), two Newton steps, times x. 0 where x is not above 0; NaN where x is
+// infinite, which every comparison of the caller takes as "may show".
+inline float32x4_t sqrt4(float32x4_t x) {
+    float32x4_t r = vrsqrteq_f32(x);
+    r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(x, r), r));
+    r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(x, r), r));
+    const float32x4_t zero = vdupq_n_f32(0);
+    return vbslq_f32(vcgtq_f32(x, zero), vmulq_f32(x, r), zero);
+}
+
+// faces_away() for the four.
+inline uint32x4_t faces_away4(const RunGroup& group, const Boxes4& box, const float eye[4], float eye_size) {
+    const float ew = eye[3], ew_size = std::fabs(ew);
+    float32x4_t v[3], length2 = vdupq_n_f32(0), along = vdupq_n_f32(0), centre_size = vdupq_n_f32(0);
+    for (int k = 0; k < 3; ++k) {
+        v[k] = vsubq_f32(vdupq_n_f32(eye[k]), vmulq_n_f32(box.centre[k], ew));
+        length2 = vmlaq_f32(length2, v[k], v[k]);
+        along = vmlaq_f32(along, v[k], vld1q_f32(group.axis[k]));
+        centre_size = vaddq_f32(centre_size, vabsq_f32(box.centre[k]));
+    }
+    const float32x4_t length = sqrt4(length2), cos = vld1q_f32(group.cone_cos);
+    // the largest n . v over the cone
+    const float32x4_t across = sqrt4(vsubq_f32(length2, vmulq_f32(along, along)));
+    const float32x4_t beside = vmlaq_f32(vmulq_f32(along, cos), across, vld1q_f32(group.cone_sin));
+    const float32x4_t most = vbslq_f32(vcgeq_f32(along, vmulq_f32(length, cos)), length, beside);
+    const float32x4_t offset = vld1q_f32(ew >= 0 ? group.offset_min : group.offset_max);
+    const float32x4_t radius = vld1q_f32(group.radius);
+    const float32x4_t turn = vmulq_n_f32(vmlaq_n_f32(length, radius, ew_size), kFacingSine);
+    const float32x4_t floats =
+        vmulq_n_f32(vmlaq_n_f32(vdupq_n_f32(eye_size), vaddq_f32(centre_size, radius), ew_size), 4e-6f);
+    const uint32x4_t away = vcltq_f32(vsubq_f32(most, vmulq_n_f32(offset, ew)),
+                                      vsubq_f32(vdupq_n_f32(0), vaddq_f32(turn, floats)));
+    return vandq_u32(away, vcgtq_f32(cos, vdupq_n_f32(-1)));
+}
+
+// Bit n: lane n of the mask.
+inline uint32_t bits4(uint32x4_t mask) {
+    static const uint32_t kBits[4] = {1, 2, 4, 8};
+    const uint32x4_t bits = vandq_u32(mask, vld1q_u32(kBits));
+    const uint32x2_t pairs = vpadd_u32(vget_low_u32(bits), vget_high_u32(bits));
+    return vget_lane_u32(vpadd_u32(pairs, pairs), 0);
+}
+#endif
+
+#if !JET2_RUNS_NEON
 inline void set_bit(uint32_t* mask, uint32_t n) { mask[n / 32] |= 1u << (n % 32); }
+#endif
 
 }  // namespace
 
@@ -324,6 +431,39 @@ bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCou
     }
     const float eye_size = std::fabs(view.eye[0]) + std::fabs(view.eye[1]) + std::fabs(view.eye[2]) +
                            std::fabs(view.eye[3]);
+#if JET2_RUNS_NEON
+    const Planes4 planes4(planes);
+    bool any = false;
+    // the last run's triangles may be fewer than the others'
+    uint32_t last_first, last_end;
+    runs.triangles_of(runs.count - 1, last_first, last_end);
+    const uint32_t short_of = runs.run_triangles - (last_end - last_first);
+    for (uint32_t g = 0; g < (runs.count + 3) / 4; ++g) {
+        const RunGroup& group = runs.groups[g];
+        jet2gxm::prefetch_ahead(&group);
+        const Boxes4 box(group);
+        const uint32_t lanes = runs.count - 4 * g;   // of this group that are runs
+        const uint32_t valid = lanes >= 4 ? 15u : (1u << lanes) - 1;
+        uint32x4_t gone4, front4;
+        sides4(planes4, box, gone4, front4);
+        const uint32_t gone = bits4(gone4) & valid;
+        uint32_t away = 0;
+        if (view.facing != 0 && (bits4(vbicq_u32(front4, gone4)) & valid) != 0)
+            away = bits4(vandq_u32(vbicq_u32(front4, gone4), faces_away4(group, box, view.eye, eye_size))) & valid;
+        const uint32_t drawn = valid & ~(gone | away);
+        mask[g / 8] |= drawn << (4 * (g % 8));
+        any |= drawn != 0;
+        const bool holds_last = lanes <= 4;
+        const auto count = [&](uint32_t which, uint32_t& of_runs, uint32_t& of_triangles) {
+            const uint32_t n = static_cast<uint32_t>(__builtin_popcount(which));
+            of_runs += n;
+            of_triangles += n * runs.run_triangles;
+            if (holds_last && (which >> (lanes - 1) & 1) != 0) of_triangles -= short_of;
+        };
+        count(gone, counts.outside_runs, counts.outside_triangles);
+        count(away, counts.facing_runs, counts.facing_triangles);
+    }
+#else
     bool any = false;
     for (uint32_t k = 0; k < runs.count; ++k) {
         const RunGroup& group = runs.groups[k / 4];
@@ -345,6 +485,7 @@ bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCou
             any = true;
         }
     }
+#endif
     return any;
 }
 
