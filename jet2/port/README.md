@@ -208,6 +208,19 @@ gxm: changes: a frame 1319 draws, as the draw before: programs 800, state 900, v
 
 (The numbers are made up to show the fields.) Counting costs the render thread some time: not for timing runs.
 
+## A mesh is drawn with one call (`JET2_M48_*`)
+
+The game draws each of a stage's meshes (about 1200 a frame) with three calls of Direct3D for its buffers,
+`SetStreamSource`, `SetIndices` and `DrawIndexedVertices`. `CBufferEntryList::DrawEntryRange` makes one call of the port
+instead (`game/mesh_patches.py`, `jet2_draw_mesh` in `calls/entry_points.h`), which keeps what the three look up in the
+buffers' headers (`calls/mesh_records.h`) until a waiting call could have changed them. The vertex shader and the
+transform stay the game's own calls. Each step has a speed switch (on unless `=0`):
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M48_MESH_CALL` | a mesh is drawn with `jet2_draw_mesh`, from a record of its buffers' lookups |
+| `JET2_M48_ONE_RECORD` | `jet2_draw_mesh` writes one record into the call ring (`calls/records.h` `DrawMesh`) for the stream, the indices and the draw, in place of up to three |
+
 ## The speed switches of M49 (`JET2_M49_*`)
 
 The encode thread's work on a draw, done another way with the same records and constant blocks; on by default,

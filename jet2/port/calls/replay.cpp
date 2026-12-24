@@ -65,6 +65,14 @@ void play(const RecordHeader& header) {
         jet2dev_D3DDevice_DrawIndexedVertices(r.type, r.count, r.indices);
         break;
     }
+    case RecordType::kDrawMesh: {
+        const DrawMesh& r = as<DrawMesh>(header);
+        if (r.vertices) jet2dev_D3DDevice_SetStreamSource(0, r.vertices, r.stride);
+        if (r.indices) jet2dev_D3DDevice_SetIndices(r.indices, 0);
+        const PlayedDraw draw(r.caller);
+        jet2dev_D3DDevice_DrawIndexedVertices(r.type, r.count, r.at);
+        break;
+    }
     case RecordType::kDrawVerticesUP: {
         const DrawVerticesUP& r = as<DrawVerticesUP>(header);
         const PlayedDraw draw(r.caller);

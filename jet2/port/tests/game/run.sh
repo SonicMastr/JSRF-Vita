@@ -23,6 +23,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_bone_palette.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_bone_walk.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_material.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_object_walks.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_mesh_draw.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_list.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_collision_far.py"
 

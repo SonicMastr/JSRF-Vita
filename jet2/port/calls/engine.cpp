@@ -37,6 +37,7 @@ ab::Switch same_shader_switch("JET2_M33_SAME_SHADER");
 
 namespace detail {
 EngineState engine;
+std::atomic<uint32_t> buffer_generation{0};
 alignas(32) uint8_t transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 }  // namespace detail
 
@@ -293,6 +294,7 @@ void start(const Options& options, Platform* platform) {
     held_constants = HeldConstants{};
     held_textures = HeldTextures{};
     s_vertex_buffers.clear();
+    buffers_changed();   // what was looked up before is of another run
     s_reads_unnoted = false;
     s_counters = Counters{};
     s_counters.waits.assign(JET2_WAITING_COUNT, 0);
@@ -391,6 +393,7 @@ void forget_recorded() {
     send_constants();
     held_constants.forget();
     recorded_state.forget();
+    buffers_changed();   // the waiting call may free, make or register a buffer, or lock one that turns dynamic
 }
 
 }  // namespace
@@ -512,6 +515,7 @@ void jet2_calls_before_announcement(void) {
 void jet2_calls_program_constants(uint32_t first, uint32_t count) { held_constants.program_rows(first, count); }
 
 void jet2_calls_enter_waiting(uint32_t index) {
+    buffers_changed();   // on any thread: a loading thread may register or make a buffer
     if (!on_game_thread(kJet2WaitingNames[index])) return;
     check_reads();
     sync_point();

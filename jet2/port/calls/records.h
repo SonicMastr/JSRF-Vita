@@ -51,6 +51,7 @@ enum class RecordType : uint16_t {
     kBoostPicture,
     kReleaseSurface,
     kStateRuns,
+    kDrawMesh,
     kRecordTypes   // one past the last
 };
 
@@ -97,6 +98,20 @@ struct DrawIndexedVertices {
     uint32_t type, count;
     const void* indices;   // the game's memory, not copied: the game announces what it rewrites (spec M30-D8)
     void* caller;
+};
+
+// jet2_draw_mesh's calls in one (spec m48, JET2_M48_ONE_RECORD): SetStreamSource(0, vertices, stride) unless vertices is
+// null, SetIndices(indices, 0) unless indices is null, then DrawIndexedVertices(type, count, at). A null one is what the
+// device layer has already.
+struct DrawMesh {
+    static constexpr RecordType kType = RecordType::kDrawMesh;
+    RecordHeader header;
+    uint32_t type, count;
+    const void* at;
+    void* caller;
+    void* vertices;
+    uint32_t stride;
+    void* indices;
 };
 
 // The tail: count * stride bytes of vertices.
@@ -323,7 +338,7 @@ constexpr const char* kRecordNames[] = {
     "SetVertexShader", "SetVertexShaderConstant", "SetShaderConstantMode", "SetLight", "LightEnable", "SetMaterial",
     "SetViewport", "Clear", "Backdrop", "EndScene", "PixelShader", "LockVertexBuffer", "DrawIndexedVerticesUP",
     "BindTargets", "PresentFrame", "FrameFlags", "Ticks", "ShrinkScene", "BoostPicture", "ReleaseSurface",
-    "StateRuns",
+    "StateRuns", "DrawMesh",
 };
 static_assert(sizeof kRecordNames / sizeof kRecordNames[0] == kRecordTypeCount, "a name for every record type");
 
@@ -337,7 +352,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 35, "34 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 36, "35 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -349,7 +364,7 @@ static_assert(sizes_are_multiples_of_four<StateWords, Context, DrawVertices, Dra
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
                                           PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP,
                                           PresentFrame, FrameFlags, Ticks, ShrinkScene, BoostPicture, ReleaseSurface,
-                                          StateRuns>(),
+                                          StateRuns, DrawMesh>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

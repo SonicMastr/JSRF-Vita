@@ -107,8 +107,8 @@ public:
     // hash: the draw's next use hashes it (geometry_due). So a write no call announced is drawn stale for one frame
     // more than when the draw looks itself (two for a draw of the frame's last few hundred), on top of the four uses a
     // change of a single word may take (geometry_sample.h), and a draw from the kept table looks only every second
-    // frame (KeptTable::looks_in). False when the caller has to look itself: no worker, no
-    // room, or a buffer under four bytes. generation: of vertex_base, as read for this use.
+    // frame (KeptTable::looks_in). False when the caller has to look itself: no worker, no room, or a buffer under four
+    // bytes. generation: of vertex_base, as read for this use.
     bool look_later(GeometrySample & samples, const Verify & verify, const Range & vertices, const Range & indices,
                     uintptr_t vertex_base, uint32_t generation) {
         return look_later(samples.words(), samples.next_place(), verify, vertices, indices, vertex_base, generation);
