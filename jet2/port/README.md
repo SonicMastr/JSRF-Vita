@@ -195,3 +195,6 @@ The encode thread's work on a draw, done another way with the same records and c
 | `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
 | `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |
 | `JET2_M49_ANSWERS` | the blur and scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units are filled and looked at for a target in one walk |
+
+`--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
+runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.

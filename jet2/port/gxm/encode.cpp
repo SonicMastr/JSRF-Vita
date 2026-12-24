@@ -2,6 +2,8 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -79,8 +81,44 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 
 }  // namespace
 
+namespace {
+
+bool counting_asked_for() {
+    const char* value = std::getenv("JET2_M49_COUNT");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+}  // namespace
+
+std::string rows_line(const RecorderStats& now, const RecorderStats& before, uint64_t frames) {
+    const auto a_frame = [frames](uint64_t after, uint64_t from) {
+        return static_cast<unsigned>(frames != 0 ? (after - from) / frames : 0);
+    };
+    char line[200];
+    std::snprintf(line, sizeof line,
+                  "gxm: constant rows a frame: %u blocks in %u runs, %u topped up; of %u draws %u read the rows of the "
+                  "draw before, %u had its program",
+                  a_frame(now.vertex_constant_blocks, before.vertex_constant_blocks),
+                  a_frame(now.vertex_block_spans, before.vertex_block_spans),
+                  a_frame(now.vertex_top_ups, before.vertex_top_ups), a_frame(now.draws, before.draws),
+                  a_frame(now.same_rows_draws, before.same_rows_draws),
+                  a_frame(now.same_program_draws, before.same_program_draws));
+    return line;
+}
+
+[[gnu::noinline]] void Recorder::count_rows(const gpu::Draw& d, const DrawInfo& info, bool new_block, bool top_up) {
+    stats_.vertex_top_ups += top_up;
+    if (info.vertex_spans != nullptr) {
+        if (new_block) stats_.vertex_block_spans += info.vertex_spans->count;
+        stats_.same_rows_draws += info.vertex_spans->lines == counted_lines_;
+        counted_lines_ = info.vertex_spans->lines;
+    }
+    stats_.same_program_draws += d.vertexShader == counted_program_;
+    counted_program_ = d.vertexShader;
+}
+
 Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
-    : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
+    : ring_(ring), slots_(slots), staging_(staging), progress_(progress), counting_(counting_asked_for()) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
     assert(ring.max_record_bytes() >= kMaxDrawRecordBytes);
 }
@@ -237,6 +275,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     }
 
     stats_.whole_palette_draws += info.whole_palette;
+    if (counting_) count_rows(d, info, new_vertex_constants != 0, top_up);
     const uint8_t* whole_constants = nullptr;   // the check's second block
     if (new_vertex_constants) {
         if (checked) {

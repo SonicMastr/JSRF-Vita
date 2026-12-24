@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "constant_rows.h"
@@ -32,10 +33,16 @@ struct RecorderStats {
     uint64_t pixel_constant_bytes = 0, pixel_constant_blocks = 0;
     uint64_t stream_bytes = 0, stream_blocks = 0;  // the vertices and indices of draws that bring them
     uint64_t whole_palette_draws = 0;  // DrawInfo::whole_palette
+    // Counted with JET2_M49_COUNT=1 (rows_line): the runs of lines of the new vertex blocks, the blocks topped up, and
+    // of all draws those whose rows lie in the lines of the draw before's, or whose vertex program is the same.
+    uint64_t vertex_block_spans = 0, vertex_top_ups = 0, same_rows_draws = 0, same_program_draws = 0;
     uint64_t slot_overflows = 0;  // extra slots taken by frames that filled theirs
     uint64_t gpu_waits = 0;       // times the device layer's thread waited for the GPU to leave a slot
     uint64_t gpu_wait_ns = 0;
 };
+
+// The log's line for those counts: what `frames` frames between `before` and `now` hold, a frame.
+std::string rows_line(const RecorderStats& now, const RecorderStats& before, uint64_t frames);
 
 // A creation's data on its way to the render thread: copied into a staging block (any thread). `shared`, if not null: the
 // block is given a second owner (Staging::share) and returned in it, for the scan thread; null there where the block
@@ -197,6 +204,8 @@ private:
     const uint8_t* write_checked(uint8_t* to, const gpu::Draw& draw, const RowSet& rows, uint32_t size);
     // Called for every record that can end the render thread's scene (gxm_sink.cpp).
     void scene_may_end() { scene_++; }
+    // The counts of JET2_M49_COUNT for one draw. Out of line: a counting run's alone.
+    void count_rows(const gpu::Draw& draw, const DrawInfo& info, bool new_block, bool top_up);
     // Bytes of the current frame's slot, waiting for the GPU if need be; null if the slots can never hold them.
     uint8_t* allocate(uint32_t bytes, uint32_t alignment);
     void wait_for_gpu(uint32_t frame);
@@ -206,6 +215,9 @@ private:
     Staging& staging_;
     GpuProgress& progress_;
     RecorderStats stats_;
+    const bool counting_;                          // JET2_M49_COUNT=1
+    uint64_t counted_lines_ = 0;                   // of the draw before
+    const gpu::Shader* counted_program_ = nullptr;
     uint32_t frame_ = 0;
     bool slot_begun_ = false;
     bool ended_ = false;  // end_frame recorded, present not yet

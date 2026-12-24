@@ -464,3 +464,34 @@ TEST_CASE("spans: draws recorded from the spans of their rows hold the same byte
     };
     CHECK(counts(spanned) == counts(walked));
 }
+
+TEST_CASE("spans: with JET2_M49_COUNT the recorder counts the runs, the top-ups and the draws like the one before") {
+    setenv("JET2_M49_COUNT", "1", 1);
+    Path path;
+    unsetenv("JET2_M49_COUNT");
+    RowDraw d;
+    const auto reads = [&d](const RowSet& rows, RowSpans& spans) {
+        d.reads(rows);
+        spans = row_spans(rows);
+        d.info.vertex_spans = &spans;
+    };
+    RowSpans spans;
+    reads(rows_of({0, 30}), spans);
+    path.recorder.submit(d.draw, d.info);   // a block of two runs
+    path.recorder.submit(d.draw, d.info);   // the rows of the draw before: nothing to write
+    reads(rows_of({0, 9}), spans);
+    path.recorder.submit(d.draw, d.info);   // topped up
+    d.info.vertex_generation = 6;
+    path.recorder.submit(d.draw, d.info);   // a block of its two runs
+    const jet2::gxm::RecorderStats s = path.recorder.stats();
+    CHECK(s.vertex_constant_blocks == 2);
+    CHECK(s.vertex_block_spans == 4);
+    CHECK(s.vertex_top_ups == 1);
+    CHECK(s.same_rows_draws == 2);
+    CHECK(s.same_program_draws == 3);
+    CHECK(jet2::gxm::rows_line(s, jet2::gxm::RecorderStats(), 1) ==
+          "gxm: constant rows a frame: 2 blocks in 4 runs, 1 topped up; of 4 draws 2 read the rows of the draw before, 3 had its program");
+    Path quiet;
+    quiet.recorder.submit(d.draw, d.info);
+    CHECK(quiet.recorder.stats().vertex_block_spans == 0);
+}
