@@ -22,6 +22,7 @@
 #include "render_platform.h"
 #include "resources.h"
 #include "ring.h"
+#include "scans.h"
 #include "stats.h"
 #include "targets.h"
 #include "textures.h"
@@ -100,6 +101,9 @@ private:
     // Allocates the texture's or target's storage; false with `error`.
     bool allocate_storage(gpu::Texture& texture, std::string& error);
     void release_storage(gpu::Texture& texture);
+    // Writes a scan's results into the object.
+    void publish(gpu::Texture& texture, TextureScan&& scan);
+    void publish(gpu::Geometry& geometry, GeometryScan&& scan);
     // Frees what was released in frames the GPU has finished.
     void retire();
     // Waits for the GPU to finish the frames presented and frees what that allows. False when there is nothing to wait

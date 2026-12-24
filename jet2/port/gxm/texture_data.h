@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "gpu.h"
 
@@ -24,5 +25,7 @@ TextureLevel texture_level(const gpu::TextureDesc& desc, UINT level);
 uint32_t texture_data_bytes(const gpu::TextureDesc& desc);
 // Copies initial (texture_faces * texture_data_levels entries) into a block of texture_data_bytes(desc).
 void pack_texture_data(const gpu::TextureDesc& desc, const gpu::SubData* initial, void* block);
+// The entries of a block packed so, as CreateTexture takes them: `out` is replaced. Null `block`: none.
+void tight_levels(const gpu::TextureDesc& desc, const void* block, std::vector<gpu::SubData>& out);
 
 }  // namespace jet2::gxm

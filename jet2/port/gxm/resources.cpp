@@ -13,17 +13,7 @@ void InlineResourceWorker::convert_texture(gpu::Texture& texture, void* data, St
     if (jet2gxm::StoredTexture* stored = texture.stored) {
         // The staging block is tight, faces first, each with its supplied levels (pack_texture_data): rebuild the
         // SubData array convert_image reads.
-        const uint32_t levels = texture_data_levels(texture.desc);
-        const uint32_t faces = texture_faces(texture.desc);
-        levels_.clear();
-        const auto* at = static_cast<const uint8_t*>(data);
-        for (uint32_t face = 0; data && face < faces; face++) {
-            for (uint32_t level = 0; level < levels; level++) {
-                const TextureLevel layout = texture_level(texture.desc, level);
-                levels_.push_back(gpu::SubData{at, layout.row_bytes, layout.row_bytes * layout.rows});
-                at += layout.bytes();
-            }
-        }
+        tight_levels(texture.desc, data, levels_);
         std::string error;
         const bool converted = jet2gxm::convert_image(stored->plan, data ? levels_.data() : nullptr, stored->data(),
                                                       scratch_, error);

@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -26,6 +27,10 @@
 
 namespace gpu {
 
+// What a scan of an object's data finds (scans.h) is "not known" until it is published, and each "not known" value
+// proves nothing: min_alpha 0 (a lower bound of any alpha), no grid, a min_w of -1 (vertex_input takes it as unknown),
+// a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. Only the device thread writes and
+// reads these fields.
 struct Texture {
     TextureDesc desc;
     // Exactly one of the two, by desc.target.
@@ -59,6 +64,7 @@ struct Shader {
 };
 
 struct Geometry {
+    static constexpr float kNoW = std::numeric_limits<float>::infinity();   // max_w: not known
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
@@ -68,8 +74,10 @@ struct Geometry {
     // (the device thread's).
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
-    float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
-    float max_w[16] = {};                   // and the largest; infinity for a float4 past the stride
+    // the smallest w of each float4 of the vertices; -1: a NaN, or not known
+    float min_w[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // and the largest; infinity for a float4 past the stride, or not known
+    float max_w[16] = {kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW};
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)

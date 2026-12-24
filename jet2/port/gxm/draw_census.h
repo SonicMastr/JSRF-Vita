@@ -59,7 +59,7 @@ struct CensusDraw {
 };
 
 // JET2_GXM_CENSUS=1: one frame in five seconds is counted and described in the log. Off by default: the counts cost the
-// frame, and each texture's creation a look at every texel for zero_first and zero_rest (gpu_gxm.cpp).
+// frame, and each texture's creation a look at every texel for zero_first and zero_rest (scans.cpp).
 bool census_wanted();
 
 class DrawCensus {

@@ -13,6 +13,7 @@
 #include "create_times.h"
 #include "decode.h"
 #include "draw_census.h"
+#include "scans.h"
 
 namespace jet2::gxm {
 
@@ -329,57 +330,6 @@ void GxmDevice::note_use(gpu::Geometry* geometry) {
 
 namespace {
 
-uint8_t min_alpha_of(gpu::Texture& texture, const gpu::SubData* initial) {
-    const gpu::TextureDesc& desc = texture.desc;
-    uint8_t (*scan)(const uint8_t*, uint32_t, uint32_t, uint32_t) = nullptr;
-    switch (desc.format) {
-        case gpu::FORMAT_BGRA8: scan = &min_alpha_bgra8; break;
-        case gpu::FORMAT_BC1: scan = &min_alpha_bc1; break;
-        case gpu::FORMAT_BC2: scan = &min_alpha_bc2; break;
-        case gpu::FORMAT_BC3: scan = &min_alpha_bc3; break;
-        default: return 0;
-    }
-    const uint32_t faces = desc.kind == gpu::KIND_CUBE ? 6 : 1;
-    const uint32_t levels = desc.generateMips ? 1 : desc.levels;   // made levels average the first
-    uint8_t smallest = 255;
-    for (uint32_t face = 0; face < faces; ++face) {
-        for (uint32_t level = 0; level < levels; ++level) {
-            const gpu::SubData& sub = initial[face * levels + level];
-            const uint32_t width = std::max(desc.width >> level, 1u), height = std::max(desc.height >> level, 1u);
-            const uint32_t slices = desc.kind == gpu::KIND_3D ? std::max(desc.depth >> level, 1u) : 1;
-            for (uint32_t z = 0; z < slices; ++z) {
-                const uint8_t* data = static_cast<const uint8_t*>(sub.data) + z * sub.slicePitch;
-                const uint8_t level_min = scan(data, width, height, sub.rowPitch);
-                smallest = std::min(smallest, level_min);
-                if (!census_wanted()) continue;   // the counts below are for its lines alone
-                const uint32_t zero = level_min == 0 ? zero_alpha_texels(desc.format, data, width, height, sub.rowPitch) : 0;
-                (level == 0 ? texture.zero_first : texture.zero_rest) += zero;
-                (level == 0 ? texture.texels_first : texture.texels_rest) += width * height;
-            }
-        }
-    }
-    return smallest;
-}
-
-// The smallest w (up to 1; -1 for a float4 with a NaN) and the largest of each float4 of kept geometry's vertices: what
-// a program that hands one through as its diffuse alpha gives. A float4 past the stride: the largest is infinity, which
-// no proof takes (alpha.h vertex_input).
-void w_bounds(const float* vertices, uint32_t stride, uint32_t count, float (&smallest)[16], float (&largest)[16]) {
-    const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
-    std::fill(std::begin(largest), std::end(largest), std::numeric_limits<float>::infinity());
-    for (uint32_t slot = 0; slot < slots; ++slot) {
-        float lowest = 1, highest = 0;
-        for (uint32_t vertex = 0; vertex < count; ++vertex) {
-            const float w = vertices[static_cast<size_t>(vertex) * floats + 4 * slot + 3];
-            if (w > highest) highest = w;
-            if (w < lowest) lowest = w;
-            else if (w != w) { lowest = -1; break; }
-        }
-        smallest[slot] = lowest;
-        largest[slot] = highest;
-    }
-}
-
 // The float at `offset` bytes of the constants; -1 when they end before it.
 float float_constant(const void* constants, uint32_t bytes, uint32_t offset) {
     float value = -1;
@@ -576,6 +526,31 @@ bool blend_is_off(const gpu::Draw& draw, const DrawInfo& info, AlphaDecision dec
 
 }  // namespace
 
+// ---- publication (scans.h) ----------------------------------------------------------------------------------------
+
+// What a scan found, into the object. What was remembered of its "not known" is forgotten (here alone: an object is
+// published once).
+void GxmDevice::publish(gpu::Texture& texture, TextureScan&& scan) {
+    texture.min_alpha = scan.min_alpha;
+    texture.zero_first = scan.zero_first;
+    texture.texels_first = scan.texels_first;
+    texture.zero_rest = scan.zero_rest;
+    texture.texels_rest = scan.texels_rest;
+    if (scan.grid) scan.grid->serial = ++impl_->grid_serials;
+    texture.alpha_grid = std::move(scan.grid);
+}
+
+void GxmDevice::publish(gpu::Geometry& geometry, GeometryScan&& scan) {
+    std::memcpy(geometry.min_w, scan.min_w, sizeof geometry.min_w);
+    std::memcpy(geometry.max_w, scan.max_w, sizeof geometry.max_w);
+    geometry.zero_w = scan.zero_w;
+    std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry.boxes);
+    geometry.triangle_cells = std::move(scan.triangle_cells);
+    geometry.address_values = std::move(scan.address_values);
+    geometry.row_memo = RowMemo();   // made without the addresses: all of c[]
+    for (RegionMemo& memo : geometry.region_memo) memo = RegionMemo();
+}
+
 // ---- textures, shaders, geometry ----------------------------------------------------------------------------------
 
 gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::SubData* initial) {
@@ -583,24 +558,8 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     auto texture = std::make_unique<gpu::Texture>();
     texture->desc = desc;
     const uint64_t began = create_clock_us();   // the parts of a creation from data, for the log (create_times.h)
-    if (!desc.target && initial) texture->min_alpha = min_alpha_of(*texture, initial);
-    // A grid for a texture with alpha below 255 somewhere (the test's proof and the blend's both look at it) whose every
-    // level is given: the levels the GPU makes itself (generateMips) are not known here, and neither is the level a
-    // sample reads, so the grid holds all of them (region.h fold_alpha_level).
-    if (!desc.target && initial && texture->min_alpha < 255 && desc.kind == gpu::KIND_2D && desc.levels >= 1 &&
-        !desc.generateMips) {
-        auto grid = std::make_unique<AlphaGrid>();
-        bool built = build_alpha_grid(*grid, desc.format, static_cast<const uint8_t*>(initial->data), desc.width,
-                                      desc.height, initial->rowPitch);
-        for (uint32_t level = 1; built && level < desc.levels; ++level)
-            built = fold_alpha_level(*grid, desc.format, static_cast<const uint8_t*>(initial[level].data),
-                                     std::max(desc.width >> level, 1u), std::max(desc.height >> level, 1u),
-                                     initial[level].rowPitch);
-        if (built) {
-            grid->serial = ++i.grid_serials;
-            texture->alpha_grid = std::move(grid);
-        }
-    }
+    TextureScan scan;
+    if (!desc.target && initial) scan = scan_texture(desc, initial, census_wanted());
     const uint64_t scanned = create_clock_us();
     uint64_t staging_began = scanned, staged = scanned;
     std::string error;
@@ -623,6 +582,7 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     }
     gpu::Texture* const handle = texture.get();
     i.live_textures.emplace(handle, std::move(texture));
+    if (!desc.target && initial) publish(*handle, std::move(scan));
     if (!desc.target && initial) {
         CreateTimes& times = create_times();
         times.textures++;
@@ -711,18 +671,9 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     std::string error;
     auto geometry = std::make_unique<gpu::Geometry>();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
-    w_bounds(vertices, stride, vertex_count, geometry->min_w, geometry->max_w);
-    const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
-    for (uint32_t slot = 0; slot < slots; ++slot)
-        if (vertex_input(geometry->min_w[slot], geometry->max_w[slot]) == AlphaInput::kZero)
-            geometry->zero_w |= static_cast<uint16_t>(1u << slot);
-    for (uint32_t slot = 0; slot < slots; ++slot)
-        geometry->boxes[slot] = coordinate_box(vertices + 4 * slot, floats, vertex_count);
+    GeometryScan scan;
     if (geometry->kept)
-        geometry->triangle_cells =
-            triangle_cells(vertices, floats, slots, vertex_count, indices, index_count, geometry->boxes);
-    if (geometry->kept && i.address_wanted != 0)
-        geometry->address_values = address_columns(vertices, stride, vertex_count, i.address_wanted);
+        scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
     if (geometry->kept &&
         !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices, index_count)) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
@@ -736,6 +687,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     }
     gpu::Geometry* const handle = geometry.get();
     i.live_geometry.emplace(handle, std::move(geometry));
+    publish(*handle, std::move(scan));
     return handle;
 }
 
