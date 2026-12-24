@@ -124,6 +124,9 @@ TEST_CASE("the pool specs follow the budget: what the GPU writes is mapped read-
     CHECK(geometry_arena_spec().primary_bytes + kGeometryOverflowSegments * kGeometryOverflowSegmentBytes == (32u << 20));
     CHECK(target_arena_spec().access == MemoryAccess::ReadWrite);
     CHECK(target_arena_spec().max_overflow_segments == kTargetOverflowSegments);
+    CHECK(texture_arena_spec().segments_at_start == 1);
+    CHECK(geometry_arena_spec().segments_at_start == 2);
+    CHECK(target_arena_spec().segments_at_start == 0);
     CHECK(target_arena_spec().primary_kind == MemoryKind::Cdram);
 }
 
@@ -202,6 +205,39 @@ TEST_CASE("an arena says before it maps another block, and only then") {
     REQUIRE(arena.allocate(256u << 10, first, err));
     REQUIRE(arena.allocate(256u << 10, second, err));
     CHECK(mapped_at == std::vector<uint32_t>{1});
+}
+
+TEST_CASE("overflow segments of the start are mapped by init, count as overflow and are used without growing") {
+    FakeMemory memory;
+    ArenaSpec s = spec(256u << 10, 512u << 10, 2);
+    s.segments_at_start = 1;
+    GpuArena arena(memory, s);
+    std::string err;
+    REQUIRE(arena.init(err));
+    CHECK(memory.mapped_total == 2);
+    CHECK(arena.stats().overflow_segments == 1);
+    std::vector<uint32_t> mapped_at;
+    arena.set_before_growth([&] { mapped_at.push_back(memory.mapped_total); });
+    Allocation primary, first, second;
+    REQUIRE(arena.allocate(256u << 10, primary, err));
+    CHECK(primary.segment == 0);   // the first block fills first
+    REQUIRE(arena.allocate(512u << 10, first, err));
+    CHECK(first.segment == 1);
+    CHECK(mapped_at.empty());
+    REQUIRE(arena.allocate(512u << 10, second, err));   // the last segment the cap allows
+    CHECK(mapped_at == std::vector<uint32_t>{2});
+    CHECK_FALSE(arena.allocate(512u << 10, second, err));
+}
+
+TEST_CASE("an arena starts without the overflow segments that memory has no room for") {
+    FakeMemory memory;
+    memory.main_left = 512u << 10;
+    ArenaSpec s = spec(256u << 10, 512u << 10, 3);
+    s.segments_at_start = 2;
+    GpuArena arena(memory, s);
+    std::string err;
+    CHECK(arena.init(err));
+    CHECK(arena.stats().overflow_segments == 1);
 }
 
 TEST_CASE("an arena whose memory is not there says so") {

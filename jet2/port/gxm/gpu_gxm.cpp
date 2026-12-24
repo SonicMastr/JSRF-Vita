@@ -229,8 +229,9 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     if (!i.platform->start(setup)) return false;
     i.started = true;
     for (jet2gxm::GpuArena* arena : {&i.texture_arena, &i.geometry_arena, &i.target_arena})
-        arena->set_before_growth([this, ring = i.ring.get()] {
-            log("gxm: a graphics memory block is added; the render thread is drained first");
+        arena->set_before_growth([this, arena, ring = i.ring.get()] {
+            log(std::string("gxm: a graphics memory block is added to ") + arena->name() +
+                "; the render thread is drained first");
             ring->drain();
         });
     i.logged_at_ns = now_ns();

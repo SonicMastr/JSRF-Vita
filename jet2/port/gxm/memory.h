@@ -89,6 +89,7 @@ constexpr uint32_t kTargetOverflowSegments = 2;
 constexpr uint32_t kTextureArenaBytes = 48u << 20;
 constexpr uint32_t kTextureOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kTextureOverflowSegments = 2;
+constexpr uint32_t kTextureSegmentsAtStart = 1;
 // The kept geometry's first block is in CDRAM, where the GPU reads it faster and slows the CPU less (spike S6,
 // docs/superpowers/notes/2026-10-17-m17-gxm-spikes.md, table (a)); 8 MiB is what the CDRAM budget leaves for it. The
 // overflow segments stay in uncached main memory, and three of them keep the pool at 32 MiB, which Jet2's device.cpp is
@@ -96,6 +97,10 @@ constexpr uint32_t kTextureOverflowSegments = 2;
 constexpr uint32_t kGeometryArenaBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegments = 3;
+// Allocating one of these blocks took 107 ms on the devkit (Razor, sceKernelAllocMemBlock of 8 MiB, 2026-12-23), which
+// is a stall at a change of scene when it happens in play. Those that play is likely to reach are mapped at the start
+// instead; the budget holds them all anyway.
+constexpr uint32_t kGeometrySegmentsAtStart = 2;
 // libgxm writes the context's four rings on the CPU for every draw and scene, so they are in uncached main memory and
 // not in video memory, which the CPU is slow to reach (our GPU checklist, "Placement").
 constexpr MemoryKind kRingMemory = MemoryKind::UncachedMain;
@@ -156,6 +161,7 @@ struct ArenaSpec {
     MemoryKind overflow_kind = MemoryKind::UncachedMain;
     uint32_t segment_bytes = 0;          // the size of an overflow segment; a larger request gets its own size
     uint32_t max_overflow_segments = 0;  // 0: the arena never grows
+    uint32_t segments_at_start = 0;      // how many of them init maps, as far as there is memory
     uint32_t granule = 64;               // allocation unit and alignment, a power of two
     MemoryAccess access = MemoryAccess::Read;
 };
@@ -194,7 +200,7 @@ public:
     GpuArena(const GpuArena&) = delete;
     GpuArena& operator=(const GpuArena&) = delete;
 
-    bool init(std::string& err);   // maps the primary block
+    bool init(std::string& err);   // maps the primary block and the overflow segments of the start
     // Called before allocate maps a further block: mapping is a libgxm call, so the owner waits here until the
     // render thread, which makes all the others, is idle.
     void set_before_growth(std::function<void()> call) { before_growth_ = std::move(call); }
@@ -204,6 +210,7 @@ public:
     void retire(uint32_t completed_serial);
     bool waiting_can_help() const { return !parked_.empty(); }
     const ArenaStats& stats() const { return stats_; }
+    const char* name() const { return spec_.name; }
 
 private:
     struct Segment {

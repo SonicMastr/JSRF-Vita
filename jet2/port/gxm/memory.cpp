@@ -113,12 +113,16 @@ ArenaSpec arena_spec(const char* name, MemoryKind kind, uint32_t bytes, uint32_t
 }  // namespace
 
 ArenaSpec texture_arena_spec() {
-    return arena_spec("gxm-textures", MemoryKind::Cdram, kTextureArenaBytes, kTextureOverflowSegmentBytes,
-                      kTextureOverflowSegments, MemoryAccess::Read, 64);
+    ArenaSpec spec = arena_spec("gxm-textures", MemoryKind::Cdram, kTextureArenaBytes, kTextureOverflowSegmentBytes,
+                                kTextureOverflowSegments, MemoryAccess::Read, 64);
+    spec.segments_at_start = kTextureSegmentsAtStart;
+    return spec;
 }
 ArenaSpec geometry_arena_spec() {
-    return arena_spec("gxm-geometry", MemoryKind::Cdram, kGeometryArenaBytes, kGeometryOverflowSegmentBytes,
-                      kGeometryOverflowSegments, MemoryAccess::Read, 64);
+    ArenaSpec spec = arena_spec("gxm-geometry", MemoryKind::Cdram, kGeometryArenaBytes, kGeometryOverflowSegmentBytes,
+                                kGeometryOverflowSegments, MemoryAccess::Read, 64);
+    spec.segments_at_start = kGeometrySegmentsAtStart;
+    return spec;
 }
 ArenaSpec target_arena_spec() {
     return arena_spec("gxm-targets", MemoryKind::Cdram, kTargetPoolBytes, kTargetOverflowSegmentBytes,
@@ -184,7 +188,12 @@ GpuArena::~GpuArena() {
 }
 
 bool GpuArena::init(std::string& err) {
-    return add_segment(round_to_granule(spec_.primary_bytes, spec_.primary_kind), spec_.primary_kind, err);
+    if (!add_segment(round_to_granule(spec_.primary_bytes, spec_.primary_kind), spec_.primary_kind, err)) return false;
+    std::string no_room;   // not an error: the arena then grows later, or says that it is full
+    while (stats_.overflow_segments < std::min(spec_.segments_at_start, spec_.max_overflow_segments) &&
+           add_segment(round_to_granule(spec_.segment_bytes, spec_.overflow_kind), spec_.overflow_kind, no_room))
+        ++stats_.overflow_segments;
+    return true;
 }
 
 bool GpuArena::add_segment(uint32_t bytes, MemoryKind kind, std::string& err) {
