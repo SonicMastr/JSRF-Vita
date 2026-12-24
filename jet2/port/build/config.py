@@ -8,7 +8,8 @@ PORT = REPO / 'jet2' / 'port'
 # Modules of further host file changes, applied in this order after edits.HOST_EDITS (edits.patch_list_edits).
 PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py',
                PORT / 'audio' / 'sound_patches.py', PORT / 'audio' / 'link_patches.py',
-               PORT / 'audio' / 'listener_patches.py', PORT / 'audio' / 'mixer_patches.py', PORT / 'game' / 'game_patches.py',
+               PORT / 'audio' / 'listener_patches.py', PORT / 'audio' / 'mixer_patches.py',
+               PORT / 'game' / 'game_patches.py', PORT / 'game' / 'maths_patches.py',
                PORT / 'game' / 'cars_patches.py', PORT / 'game' / 'people_patches.py',
                PORT / 'game' / 'bone_patches.py', PORT / 'game' / 'stage_patches.py',
                PORT / 'game' / 'object_patches.py', PORT / 'game' / 'collision_patches.py',

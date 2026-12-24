@@ -174,3 +174,13 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
+
+## The speed switches of M44 (`JET2_M44_*`)
+
+The game thread's small maths, each made another way with the game's values (`game/maths_patches.py`); on by default,
+`--env <NAME>=0` for the game's code. `tests/game/test_m44_maths.py` compares each with the game's.
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
+| `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
