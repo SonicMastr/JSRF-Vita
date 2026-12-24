@@ -44,6 +44,7 @@ private:
     // Whether the current step is done; while it is not, `pad_` is what to hold.
     bool step_done(const Step & step, const Observation & seen);
     bool goto_done(const Step & step, const Observation & seen);
+    bool wander_done(const Step & step, const Observation & seen);
     void steer(const Step & step, const Observation & seen);
     void begin(const Observation & seen);
     void note(const Observation & seen, const char * format, ...);
@@ -60,7 +61,7 @@ private:
     Pad pad_ = {};                   // that pad
     uint32_t passed_ = 0;            // ticks between that pad and the one before
     uint32_t start_ = 0;             // the tick the step began
-    uint32_t away_ = 0;              // goto: the ticks since then without control, which its limit does not count
+    uint32_t away_ = 0;              // goto, wander: the ticks since then without control, which do not count
     int start_chapter_ = 0, start_mission_ = 0;
     bool start_has_mission_ = false;
     // goto: the nearest the player has been, when that was, and what is being tried to get past what stops him: a jump
@@ -73,6 +74,11 @@ private:
     bool going_round_ = false;
     uint32_t round_start_ = 0;
     int rounds_ = 0;
+    // wander: the heading it skates on, and where the player was when the last half second of control began
+    bool headed_ = false;
+    int heading_ = 0;
+    float from_x_ = 0, from_z_ = 0;
+    uint32_t from_tick_ = 0;
 };
 
 }  // namespace route

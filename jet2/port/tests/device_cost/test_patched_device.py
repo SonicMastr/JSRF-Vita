@@ -378,6 +378,37 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(window.count('jet2_calls_wait_played();'), 1)
         self.assertLess(window.index('extern "C" void jet2_calls_wait_played(void);'), window.index(change))
 
+    def test_the_change_tests_read_their_inputs_where_they_lie_first(self):
+        # JET2_M56_INPUTS, read once a draw
+        prepare = function(patched('device.cpp'),
+                           'static bool Prepare(uint16_t attributes, Place place, DrawRecord & r) {')
+        self.assertEqual(prepare.count('jet2::device::quick_inputs.on()'), 1)
+        # the three places that give a stage a scale or a blur each say so (a fourth would have to)
+        self.assertEqual(prepare.count('scales[i][0] = '), 2)
+        self.assertEqual(prepare.count('blur[i][0] = '), 1)
+        self.assertEqual(prepare.count('jet2_scaled = 1;'), 2)
+        self.assertEqual(prepare.count('jet2_scaled |= '), 1)
+        # each test is asked before its inputs are built, and the old one still answers when it cannot
+        self.assertLess(prepare.index('pixel_constants_unchanged(jet2_scaled != 0)'),
+                        prepare.index('pixel_constants(jet2_scales, jet2_quick && !jet2_scaled)'))
+        self.assertLess(prepare.index('geometry_unchanged('),
+                        prepare.index('prepared_parts.geometry(jet2_geometry)'))
+        self.assertLess(prepare.index('vertex_key_unchanged(&last'), prepare.index('GxmKey key = {'))
+
+    def test_a_draws_late_lines_are_asked_for_at_its_start(self):
+        # JET2_M56_ASK: asked before the lookup, for this draw only
+        device = patched('device.cpp')
+        kept = function(device, 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {')
+        self.assertLess(kept.index('if (jet2::device::ask_draw.on()) AskDraw(count, indices, first);'),
+                        kept.index('CurrentLayout()'))
+        ask = function(device, 'static void AskDraw(UINT count, const WORD * indices, UINT first) {')
+        # the memo's place as Prepare finds it: were Prepare's to change, the lines asked for would be others
+        place = 's_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 1023]'
+        self.assertEqual(ask.count(place), 1)
+        self.assertEqual(device.count(place), 2)
+        self.assertIn('s_kept.ask(decltype(s_kept)::set_of_words((uint32_t)indices, (uint32_t)buffer->Data, count, first));',
+                      ask)
+
 
 if __name__ == '__main__':
     unittest.main()

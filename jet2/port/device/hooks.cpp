@@ -75,6 +75,8 @@ ab::Switch half_looks("JET2_M45_LOOKS");
 ab::Switch kept_hot("JET2_M33_TABLE");
 ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
+ab::Switch quick_inputs("JET2_M56_INPUTS");
+ab::Switch ask_draw("JET2_M56_ASK");
 ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
 ab::Switch changed_windows("JET2_M47_DIGEST");
 ab::Switch one_barrier("JET2_M47_BARRIER");

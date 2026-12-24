@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <random>
 #include <string>
 
 #include "doctest.h"
@@ -389,4 +390,82 @@ TEST_CASE("prepare parts: the device line gives the draws prepared and the parts
     CHECK(std::string(line).find("; prepared 600, made again: pixel key 10, pixel constants 20, samplers 30, fixed "
                                  "state 40, geometry 50, vertex data 60") != std::string::npos);
     CHECK(counters.prepare_census.prepared == 0);
+}
+
+// JET2_M56_INPUTS: the change tests that read their inputs where they lie answer as the ones that build them.
+
+namespace {
+
+// A change of the marks, as words written, a part marked or everything changed.
+template <class Both>
+void some_marks(std::mt19937 & random, Both both) {
+    const unsigned roll = random() % 8;
+    if (roll == 0) both([](PreparedParts & p) { p.everything_changed(); });
+    else if (roll == 1) both([](PreparedParts & p) { p.changed(kPartPixelConstants); });
+    else if (roll == 2) both([](PreparedParts & p) { p.changed(kPartGeometry); });
+    else if (roll == 3) {
+        const uint32_t first = random() % 274;
+        both([first](PreparedParts & p) { p.words_changed(first, 1); });
+    }
+}
+
+}  // namespace
+
+TEST_CASE("prepare parts: pixel constants left unbuilt for a default draw answer as building them does") {
+    static const uint32_t kOne = 0x3F800000u;
+    std::mt19937 random(56);
+    PreparedParts quick, plain;
+    unsigned unbuilt = 0;
+    for (int i = 0; i < 20000; i++) {
+        some_marks(random, [&](auto change) { change(quick), change(plain); });
+        const bool scaled = random() % 4 == 0;
+        uint32_t inputs[16] = { kOne, kOne, kOne, kOne, kOne, kOne, kOne, kOne };
+        // a draw that says "scaled" may still have the default words
+        if (scaled && random() % 2) inputs[random() % 16] = random() % 3;
+        const bool use_quick = random() % 6 != 0;   // the switch turns
+        bool made;
+        if (use_quick && quick.pixel_constants_unchanged(scaled)) made = false, unbuilt++;
+        else made = quick.pixel_constants(inputs, use_quick && !scaled);
+        REQUIRE(made == plain.pixel_constants(inputs));
+        REQUIRE(quick.marked() == plain.marked());
+    }
+    CHECK(quick.census.made[kCensusPixelConstants] == plain.census.made[kCensusPixelConstants]);
+    CHECK(unbuilt > 5000);
+}
+
+TEST_CASE("prepare parts: the viewport's inputs read where they lie answer as the array of them does") {
+    std::mt19937 random(57);
+    PreparedParts quick, plain;
+    uint32_t inputs[12] = {};
+    unsigned unbuilt = 0;
+    for (int i = 0; i < 20000; i++) {
+        some_marks(random, [&](auto change) { change(quick), change(plain); });
+        if (random() % 3 == 0) inputs[random() % 12] ^= 1u << (random() % 32);
+        const uint32_t * n = inputs;
+        const bool use_quick = random() % 6 != 0;
+        bool made;
+        if (use_quick && quick.geometry_unchanged(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11]))
+            made = false, unbuilt++;
+        else made = quick.geometry(inputs);
+        REQUIRE(made == plain.geometry(inputs));
+        REQUIRE(quick.marked() == plain.marked());
+    }
+    CHECK(unbuilt > 5000);
+}
+
+TEST_CASE("prepare parts: the vertex constants' key compared from its sources as from the array of it") {
+    std::mt19937 random(58);
+    uint32_t last[22] = {};
+    for (int i = 0; i < 20000; i++) {
+        uint32_t now[12];
+        memcpy(now, last, sizeof now);
+        now[11] = 0;   // the header's sixth word is zero under the screen's serial
+        if (random() % 2) now[random() % 11] ^= 1u << (random() % 32);
+        float reverse[4];
+        memcpy(reverse, &now[7], sizeof reverse);
+        const bool same = memcmp(now, last, sizeof now) == 0;
+        CHECK(vertex_key_unchanged(last, now[0], now[1], now[2], now[3], now[4], now[5], now[6], reverse) == same);
+        memcpy(last, now, sizeof now);
+        if (random() % 16 == 0) last[11] = 1;   // as written by the other way: never equal
+    }
 }

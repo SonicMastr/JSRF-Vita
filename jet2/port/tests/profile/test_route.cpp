@@ -4,7 +4,9 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,7 @@ struct Walker {
     bool wall = false;        // a wall across z = 100 with its end at x = 60: passable only beyond it
     bool ledge = false;       // a ledge across z = 100: passable only in the air, that is after a jump
     bool stuck_hard = false;  // nothing moves him
+    bool boxed = false;       // walls at |x| = 100 and |z| = 100: a step that would cross one is not taken
     int airborne = 0;         // ticks left of the last jump
 
     void step(const route::Pad & pad) {
@@ -46,6 +49,7 @@ struct Walker {
         float next_z = z + 4.0f * std::cos(radians(heading));
         if (wall && x < 60.0f && z < 100.0f && next_z >= 100.0f) next_z = z;   // slides along the wall
         if (ledge && airborne == 0 && z < 100.0f && next_z >= 100.0f) next_z = z;
+        if (boxed && (std::fabs(next_x) > 100.0f || std::fabs(next_z) > 100.0f)) return;
         x = next_x;
         z = next_z;
     }
@@ -554,4 +558,155 @@ TEST_CASE("the new steps refuse what makes no sense") {
         CAPTURE(bad);
         CHECK_FALSE(route::parse_route(std::string(bad) + "\n").error.empty());
     }
+}
+
+// ---- wander: moving about a stage nobody has mapped -----------------------------------------------------------------
+
+TEST_CASE("a wander step is read, with a button to tap") {
+    auto steps = steps_of("wander 1800\nwander 900 tap b 90 limit 100\n");
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].kind == route::Kind::wander);
+    CHECK(steps[0].ticks == 1800);
+    CHECK(steps[0].tap_every == 0);
+    CHECK(steps[1].tap_every == 90);
+    CHECK(steps[1].button.analog == 1);
+    CHECK(steps[1].limit == 100);
+    for (const char * bad : {"wander", "wander 0", "wander -1", "wander 10 tap", "wander 10 tap b",
+                             "wander 10 tap b 6", "wander 10 tap nothing 90", "wander 10 20"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(route::parse_route(std::string(bad) + "\n").error.empty());
+    }
+}
+
+TEST_CASE("wander holds the stick forward for its ticks, then the next step begins") {
+    Log log;
+    route::Runner runner(steps_of("wander 100\nend\n"), Log::add, &log);
+    Walker walker;
+    walker.view_yaw = 0x3000;
+    const uint32_t ticks = walk(runner, walker, 1000);
+    CHECK(ticks == 100);
+    CHECK(route::angle_difference(0x3000, route::angle_of(walker.x, walker.z)) == doctest::Approx(0).epsilon(0.01));
+    CHECK(std::hypot(walker.x, walker.z) == doctest::Approx(400).epsilon(0.02));
+    CHECK(log.has("finished"));
+    CHECK_FALSE(log.has("turning"));
+}
+
+TEST_CASE("wander turns when something holds the player and keeps him moving") {
+    Log log;
+    route::Runner runner(steps_of("wander 1200\n"), Log::add, &log);
+    Walker walker;
+    walker.boxed = true;
+    float moved = 0;
+    int still = 0, longest_still = 0;
+    for (uint32_t tick = 0; tick < 1300; tick++) {
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) break;
+        const float x = walker.x, z = walker.z;
+        walker.step(pad);
+        const float step = std::hypot(walker.x - x, walker.z - z);
+        moved += step;
+        still = step < 0.5f ? still + 1 : 0;
+        longest_still = still > longest_still ? still : longest_still;
+    }
+    CHECK(log.has("turning"));
+    CHECK(moved > 2000);            // of 4800 with nothing in the way
+    CHECK(longest_still < 150);     // never held for long
+}
+
+TEST_CASE("wander turns again every half second while the player cannot move") {
+    Log log;
+    route::Runner runner(steps_of("wander 300\n"), Log::add, &log);
+    Walker walker;
+    walker.stuck_hard = true;
+    std::vector<int> headings;
+    for (uint32_t tick = 0; tick < 300; tick++) {
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) break;
+        const int heading = forward_heading(walker.view_yaw, route::angle_of(pad.lx, pad.ly) & 0xFFFF);
+        if (headings.empty() || std::abs(route::angle_difference(headings.back(), heading)) > 100)
+            headings.push_back(heading);
+    }
+    REQUIRE(headings.size() == 10);   // the first, and one more each 30 ticks
+    for (size_t i = 1; i < headings.size(); i++)
+        CHECK(std::abs(route::angle_difference(headings[i - 1], headings[i])) > 0x3000);
+}
+
+TEST_CASE("wander jumps every four seconds and taps its button") {
+    Log log;
+    route::Runner runner(steps_of("wander 700 tap b 90\n"), Log::add, &log);
+    Walker walker;
+    std::vector<uint32_t> jumps, taps;
+    bool jumping = false, tapping = false;
+    for (uint32_t tick = 0; tick < 800; tick++) {
+        route::Pad pad = {};
+        if (!runner.drive(walker.see(tick), pad)) break;
+        walker.step(pad);
+        if (pad.analog[0] && !jumping) jumps.push_back(tick);
+        if (pad.analog[1] && !tapping) taps.push_back(tick);
+        jumping = pad.analog[0] != 0;
+        tapping = pad.analog[1] != 0;
+    }
+    CHECK(jumps == std::vector<uint32_t>{234, 474});
+    CHECK(taps == std::vector<uint32_t>{0, 90, 180, 270, 360, 450, 540, 630});
+}
+
+TEST_CASE("wander's ticks are those in control: loads and scenes do not count") {
+    Log log;
+    route::Runner runner(steps_of("wander 100\nend\n"), Log::add, &log);
+    Walker walker;
+    uint32_t tick = 0;
+    int given = 0;
+    for (; tick < 2000; tick++) {
+        route::Observation seen = walker.see(tick);
+        const bool loading = tick >= 40 && tick < 640;
+        if (loading) seen.playing = seen.has_position = false;
+        route::Pad pad = {};
+        if (!runner.drive(seen, pad)) break;
+        if (loading) {
+            CHECK(pad.lx == 0);
+            CHECK(pad.ly == 0);
+        } else {
+            given++;
+        }
+        walker.step(pad);
+    }
+    CHECK(tick == 700);
+    CHECK(given == 100);
+    CHECK_FALSE(log.has("gave up"));
+}
+
+TEST_CASE("wander lets the stick go while the camera keeps a yaw, and is the same from run to run") {
+    std::vector<route::Pad> first, second;
+    for (std::vector<route::Pad> * pads : {&first, &second}) {
+        Log log;
+        route::Runner runner(steps_of("wander 600 tap b 90\n"), Log::add, &log);
+        Walker walker;
+        walker.boxed = true;
+        for (uint32_t tick = 0; tick < 600; tick++) {
+            route::Observation seen = walker.see(tick);
+            seen.has_kept_yaw = tick == 50;
+            route::Pad pad = {};
+            if (!runner.drive(seen, pad)) break;
+            if (tick == 50) CHECK((pad.lx == 0 && pad.ly == 0));
+            walker.step(pad);
+            pads->push_back(pad);
+        }
+    }
+    REQUIRE(first.size() == second.size());
+    CHECK(std::memcmp(first.data(), second.data(), first.size() * sizeof(route::Pad)) == 0);
+}
+
+TEST_CASE("the wander route that ships is read") {
+    std::FILE * file = std::fopen(ROUTES "/wander.route", "rb");
+    REQUIRE(file);
+    std::string text;
+    char part[256];
+    for (size_t got; (got = std::fread(part, 1, sizeof part, file)) > 0;) text.append(part, got);
+    std::fclose(file);
+    const std::vector<route::Step> steps = steps_of(text);
+    REQUIRE(steps.size() == 6);
+    CHECK(steps[3].kind == route::Kind::wander);
+    CHECK(steps[3].ticks == 1800);
+    CHECK(steps[4].tap_every == 90);
+    CHECK(steps[5].kind == route::Kind::end);
 }

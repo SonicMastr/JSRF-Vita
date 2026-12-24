@@ -66,6 +66,8 @@ extern ab::Switch digest_memo;    // JET2_M33_PIXELDIGEST: the pixel key memo by
 extern ab::Switch changed_windows;   // JET2_M47_DIGEST: only the windows with a written word are digested again
 extern ab::Switch one_barrier;    // JET2_M47_BARRIER: a kept draw's buffer generations behind one fence
 extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
+extern ab::Switch quick_inputs;   // JET2_M56_INPUTS: Prepare's change tests first read their inputs where they lie
+extern ab::Switch ask_draw;       // JET2_M56_ASK: the lines a draw reads late are asked for at its start
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times

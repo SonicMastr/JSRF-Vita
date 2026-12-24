@@ -17,6 +17,10 @@ constexpr uint32_t STUCK_TICKS = 180;    // three seconds no nearer: something i
 constexpr float NEARER = 2.0f;           // by less than this the player has not moved nearer
 constexpr uint32_t BACK_OFF_TICKS = 30;  // the way round: back off, then go aside with a jump
 constexpr uint32_t ROUND_TICKS = 75;
+constexpr uint32_t WANDER_LOOK = 30;     // wander: half a second, after which the player must have moved
+constexpr float WANDER_MOVED = 8.0f;     // by this much, level with the floor: a skater goes far further
+constexpr int WANDER_TURN = 0x5800;      // else turn this far (124 degrees: the turns do not retrace a square)
+constexpr uint32_t JUMP_PERIOD = 240;    // and jump every four seconds
 
 float distance(const Step & step, const Observation & seen) {
     return std::hypot(step.x - seen.x, step.z - seen.z);
@@ -65,6 +69,7 @@ void Runner::begin(const Observation & seen) {
     tracking_ = false;
     going_round_ = false;
     hopped_ = false;
+    headed_ = false;
     rounds_ = 0;
     note(seen, "step %d (line %d: %s) begun", static_cast<int>(at_) + 1, step.line, step.text.c_str());
 }
@@ -135,6 +140,40 @@ bool Runner::goto_done(const Step & step, const Observation & seen) {
     return false;
 }
 
+bool Runner::wander_done(const Step & step, const Observation & seen) {
+    if (!in_control(seen) || !seen.has_camera) {
+        tracking_ = false;   // what has not moved has not been held
+        if (seen.tick != start_) away_ += passed_;
+        return false;
+    }
+    const uint32_t played = seen.tick - start_ - away_;
+    if (played >= step.ticks) return true;
+    if (!headed_) {
+        headed_ = true;
+        heading_ = seen.view_yaw & 0xFFFF;   // forward, as the camera has it
+    }
+    if (!tracking_) {
+        tracking_ = true;
+        from_x_ = seen.x;
+        from_z_ = seen.z;
+        from_tick_ = seen.tick;
+    } else if (seen.tick - from_tick_ >= WANDER_LOOK) {
+        if (std::hypot(seen.x - from_x_, seen.z - from_z_) < WANDER_MOVED) {
+            heading_ = (heading_ + WANDER_TURN) & 0xFFFF;
+            note(seen, "held: turning to %d", heading_);
+        }
+        from_x_ = seen.x;
+        from_z_ = seen.z;
+        from_tick_ = seen.tick;
+    }
+    if (played % LOG_PERIOD == 0) note(seen, "wandering, %u of %u ticks, heading %d", played, step.ticks, heading_);
+    if (seen.has_kept_yaw) return false;   // the stick is let go for this tick, which ends the kept yaw
+    if (played % JUMP_PERIOD >= JUMP_PERIOD - PRESS_TICKS) pad_.analog[0] = 255;
+    if (step.tap_every != 0 && played % step.tap_every < PRESS_TICKS) hold(step.button, pad_);
+    stick_at(pad_angle_for(heading_, seen.view_yaw), pad_);
+    return false;
+}
+
 bool Runner::step_done(const Step & step, const Observation & seen) {
     const uint32_t elapsed = seen.tick - start_;
     switch (step.kind) {
@@ -154,6 +193,8 @@ bool Runner::step_done(const Step & step, const Observation & seen) {
         return false;
     case Kind::go_to:
         return goto_done(step, seen);
+    case Kind::wander:
+        return wander_done(step, seen);
     case Kind::cans:
         return requests_.cans && requests_.cans(requests_.context, step.count);
     case Kind::place: {
