@@ -117,5 +117,8 @@ void place_current_thread(Role role);
 Role role_of(HANDLE thread);
 // What the log calls the thread; "" for a handle that names none.
 const char* name_of(HANDLE thread);
+// Whether the mods folder (its name ends with a backslash) holds anything but the folders Jet2 keeps there itself
+// (graffiti, music, skins).
+bool has_mods(const wchar_t* folder);
 
 }  // namespace jet2

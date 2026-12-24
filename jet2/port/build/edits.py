@@ -148,11 +148,17 @@ HOST_EDITS = [
      '\tconst SDL_WindowFlags api = 0;   // no Vulkan here (SDL makes no window that asks for it): GXM draws by itself\n'
      '#else\n\tconst SDL_WindowFlags api = SDL_WINDOW_VULKAN;\n#endif\n', 1, 'a plain window: the renderer is GXM'),
     # --- start-up: ~2000 disc files were listed (40 s on a memory card) to place mods when there are none ---
+    ('files.cpp', '#include <windows.h>\n',
+     '#include <windows.h>\n'
+     '#ifdef __vita__\n'
+     '#include <jet2_platform.h>\n'
+     '#endif\n', 1, 'has_mods'),
     ('files.cpp', '\t\tListFiles(DataFolder() + L"Media\\\\", L"media\\\\", disc);\n',
      '#ifdef __vita__\n'
-     '\t\tif (GetFileAttributesW(ModsFolder().substr(0, ModsFolder().size() - 1).c_str()) != INVALID_FILE_ATTRIBUTES)\n'
+     '\t\tif (jet2::has_mods(ModsFolder().c_str()))\n'
      '#endif\n'
-     '\t\tListFiles(DataFolder() + L"Media\\\\", L"media\\\\", disc);\n', 1, 'no mods, no listing of the disc'),
+     '\t\tListFiles(DataFolder() + L"Media\\\\", L"media\\\\", disc);\n', 1,
+     'no mods, no listing of the disc: the graffiti folder, which Jet2 makes by itself, is not one'),
     # --- the cache is on the card whatever the save folder is (it was probed on the PC, 130 ms a file) ---
     ('files.cpp', '\t\tstd::wstring base = getenv("JSRF_SAVE") ? SaveFolder() + L"cache" : ExecutableFolder() + L"cache";\n',
      '#ifdef __vita__\n'

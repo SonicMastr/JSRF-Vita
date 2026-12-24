@@ -305,3 +305,24 @@ TEST_CASE("a closed file leaves no lock behind") {
     }
     CHECK(jet2::os::live_mutexes() == before);
 }
+
+// Jet2 makes mods\graffiti by itself in the first single-player game. Listing the disc for it took 40 seconds of every
+// later start on the console.
+TEST_CASE("the folders Jet2 keeps in mods are not mods") {
+    TempTree tree;
+    const wchar_t* const mods = L"T:\\mods\\";
+    CHECK_FALSE(jet2::has_mods(mods));  // no folder at all
+    tree.make("save/mods");
+    CHECK_FALSE(jet2::has_mods(mods));
+    tree.make("save/mods/graffiti");
+    tree.write("save/mods/graffiti/tag.dat", "x");
+    tree.make("save/mods/Music");
+    tree.make("save/mods/skins");
+    tree.make("save/mods/__MACOSX");
+    tree.write("save/mods/.DS_Store", "x");
+    CHECK_FALSE(jet2::has_mods(mods));
+
+    SUBCASE("a loose file is one") { tree.write("save/mods/beat.dat", "x"); }
+    SUBCASE("a folder is one") { tree.make("save/mods/graffiti pack"); }
+    CHECK(jet2::has_mods(mods));
+}
