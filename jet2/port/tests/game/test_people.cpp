@@ -285,11 +285,10 @@ namespace patched {
 #include "patched.inc"
 }
 
-// The table's person for an element, or null: only the patched side has a table.
-static Jet2Person<original::CScatterEffect_MAYBE> * person_of(original::CEffectList *, unsigned) { return nullptr; }
-static Jet2Person<patched::CScatterEffect_MAYBE> * person_of(patched::CEffectList * list, unsigned at) {
-    auto * table = reinterpret_cast<Jet2People<patched::CScatterEffect_MAYBE> *>(list->unused_0x48);
-    return table != nullptr ? &table->people[at] : nullptr;
+// The list's table, or null: only the patched side has one.
+static Jet2People<original::CScatterEffect_MAYBE> * table_of(original::CEffectList *) { return nullptr; }
+static Jet2People<patched::CScatterEffect_MAYBE> * table_of(patched::CEffectList * list) {
+    return reinterpret_cast<Jet2People<patched::CScatterEffect_MAYBE> *>(list->unused_0x48);
 }
 
 static unsigned g_behind;   // times the table was ahead of its element after a walk
@@ -298,14 +297,14 @@ static unsigned g_behind;   // times the table was ahead of its element after a 
 // fields that are behind are filled with nonsense.
 template <class List>
 static void settle(List * list) {
+    auto * const table = table_of(list);
     unsigned at = 0;
     for (auto * element = list->first; element != nullptr; element = element->next, at++) {
-        auto * person = person_of(list, at);
-        const bool behind = person != nullptr && person->behind;
+        const bool behind = table != nullptr && table->ahead[at] != 0;
         note(element->id);
-        note(behind ? person->flags : element->flags);
-        note(bits(behind ? person->cameraDistance : element->cameraDistance));
-        note((uint32_t)(behind ? person->visibility : element->visibility));
+        note(behind ? table->flags[at] : element->flags);
+        note(bits(behind ? table->distance[at] : element->cameraDistance));
+        note((uint32_t)(behind ? table->ahead[at] >> 1 : element->visibility));
         note(bits(element->position.x));
         note(bits(element->position.z));
         note(element->state);

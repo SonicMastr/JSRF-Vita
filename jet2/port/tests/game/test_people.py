@@ -53,7 +53,8 @@ def main():
         (out / 'original.inc').write_bytes('\n\n'.join(original).encode('latin-1'))
         (out / 'patched.inc').write_bytes('\n\n'.join(patched).encode('latin-1'))
         subprocess.run(['g++', '-std=c++17', '-O1', '-g', '-w', '-fsanitize=address,undefined',
-                        '-fno-sanitize-recover=all', '-I', str(out), str(TESTS / 'test_people.cpp'), '-o',
+                        '-fno-sanitize-recover=all', '-I', str(TESTS / 'neon_shim'), '-I', str(out),
+                        str(TESTS / 'test_people.cpp'), '-o',
                         str(out / 'people')], check=True)
         return subprocess.run([str(out / 'people')]).returncode
 
