@@ -28,7 +28,7 @@ RENAMED_GAME_FUNCTIONS = ['HostCurrentDrawAction', 'HostDrawActionObject']
 # two parts and the values that cross between them (spec M30-D18, D19). They are no entry of the game's.
 ADDED_BY_EDITS = ['jet2_SetTransform_game', 'jet2dev_set_pixel_shader', 'jet2dev_single_stream',
                   'jet2dev_bind_targets', 'jet2dev_bound_targets', 'jet2game_bar', 'jet2dev_present',
-                  'jet2dev_frame_flags', 'jet2game_frame_flags', 'jet2game_tick_rate_pending']
+                  'jet2dev_frame_flags', 'jet2game_frame_flags', 'jet2game_tick_rate_pending', 'jet2game_take_parent']
 
 
 def _functions(kind, reason, *names):
@@ -49,7 +49,8 @@ _RECORDED = _functions(
     'D3DDevice_DrawVerticesUP', 'D3DDevice_End', 'D3DDevice_LightEnable', 'D3DDevice_SetIndices', 'D3DDevice_SetLight',
     'D3DDevice_SetMaterial', 'D3DDevice_SetShaderConstantMode', 'D3DDevice_SetStreamSource', 'D3DDevice_SetTexture',
     'D3DDevice_SetTransform', 'D3DDevice_SetVertexData2f', 'D3DDevice_SetVertexData4f', 'D3DDevice_SetVertexShader',
-    'D3DDevice_SetVertexShaderConstant', 'D3DDevice_SetViewport', 'HostBackdrop', 'HostEndScene')
+    'D3DDevice_SetVertexShaderConstant', 'D3DDevice_SetViewport', 'HostBackdrop', 'HostEndScene',
+    'HostShrinkScene')
 
 # ---- answered on the game thread -----------------------------------------------------------------------------------
 
@@ -68,11 +69,11 @@ _WAITING = (
                'D3DDevice_DeletePixelShader', 'D3DDevice_DeleteVertexShader', 'D3DResource_Register',
                'D3D_AllocContiguousMemory', 'D3D_FreeContiguousMemory') +
     _functions('waiting', 'It gives the game memory to write that an unplayed draw may still read.',
-               'D3DSurface_LockRect', 'D3DTexture_GetSurfaceLevel', 'D3DTexture_LockRect', 'D3DVolumeTexture_LockBox') +
+               'D3DSurface_LockRect', 'D3DTexture_LockRect', 'D3DVolumeTexture_LockBox') +
     _functions('waiting', 'It reads or changes what the device layer has bound, so every earlier call is played first.',
                'D3DDevice_CopyRects', 'D3DDevice_GetTexture2') +
     _functions('waiting', 'It runs the renderer or answers from it, so the device thread must have played everything.',
-               'D3DDevice_Reset', 'Direct3D_CreateDevice', 'HostGraphicsShowing', 'HostShrinkScene') +
+               'D3DDevice_Reset', 'Direct3D_CreateDevice', 'HostGraphicsShowing') +
     _functions('waiting', 'The game calls it nowhere: a wait is exact for it and it needs no record.',
                'D3DDevice_DrawIndexedVerticesUP') +
     _functions('waiting', 'It writes a header that an unplayed draw may name, at load time.',
@@ -121,6 +122,8 @@ _DIRECT = (
                'D3DResource_GetType', 'D3DSurface_GetDesc', 'D3DTexture_GetLevelDesc') +
     _functions('direct', 'It counts a reference, which only the game thread changes (spec M30-D14).',
                'D3DResource_AddRef') +
+    _functions('direct', 'It makes a header of its own from the texture\'s and counts a reference (spec M30-D14).',
+               'D3DTexture_GetSurfaceLevel') +
     _functions('direct', 'It counts a reference to a surface that only CreateDevice and Reset set (spec M30-D14).',
                'D3DDevice_GetBackBuffer', 'D3DDevice_GetDepthStencilSurface') +
     _functions('direct', 'It answers a constant or does nothing: no state the device thread uses.',

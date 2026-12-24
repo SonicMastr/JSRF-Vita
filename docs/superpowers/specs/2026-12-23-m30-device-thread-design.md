@@ -59,9 +59,9 @@ not in the table, so a new Jet2 version cannot add an unclassified one.
 | Class | What the game's call does | Which |
 |---|---|---|
 | direct | runs Jet2's function as today, on the caller's thread | only an entry that is hot on the game thread or is called from other threads, and that touches no state the device thread uses. The stores into the game's own state arrays (the 29 `STATE_SETTER`s, `SetRenderState_Simple`, the four `SetTextureState_*`); `SetPixelShader` and `SetPixelShaderConstant` (D5); header arithmetic that only reads (`D3DSurface_GetDesc`, `D3DTexture_GetLevelDesc`, `D3DResource_GetType`); constants (`Direct3DCreate8`, the caps and mode queries, tiles, gamma, `D3DDevice_AddRef`, `D3DDevice_Release`, `GetRasterStatus`); the clock and entries other threads call (`BlockUntilVerticalBlank`, `SetVerticalBlankCallback`, `HostGameSeconds`, `HostTicks`, `HostFast`, `HostTraceOn`, `HostLogAddressSpace`); the game thread's own state (`HostFrameNumber`, `HostHudAway`); two that read only mod files (`HostTitleOnlineDrawn`, `HostModGraffiti`); and the settings entries of `host/window.cpp` that only store a value `Present` or `HostSkipDraw` reads on the game thread (`HostApplyDisplaySettings`, `HostRemakeTargets`, `HostSetTickRate`, `HostPendingTickRate`, `HostHdrPeak`, `HostHdrShown`), with `HostTextureMission` (an atomic flag) |
-| recorded | copies its arguments into the call ring and returns; the device thread calls Jet2's function | the hot calls of a frame: `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `Begin`, `SetVertexData2f`, `SetVertexData4f`, `End`, `SetTransform`, `SetTexture`, `SetStreamSource`, `SetIndices`, `SetVertexShader`, `SetVertexShaderConstant`, `SetShaderConstantMode`, `SetLight`, `LightEnable`, `SetMaterial`, `SetViewport`, `Clear`, `HostBackdrop`, `HostEndScene` |
+| recorded | copies its arguments into the call ring and returns; the device thread calls Jet2's function | the hot calls of a frame: `DrawVertices`, `DrawIndexedVertices`, `DrawVerticesUP`, `Begin`, `SetVertexData2f`, `SetVertexData4f`, `End`, `SetTransform`, `SetTexture`, `SetStreamSource`, `SetIndices`, `SetVertexShader`, `SetVertexShaderConstant`, `SetShaderConstantMode`, `SetLight`, `LightEnable`, `SetMaterial`, `SetViewport`, `Clear`, `HostBackdrop`, `HostEndScene`; `HostShrinkScene` since D24 |
 | game | answered on the game thread from a copy the entry points keep | `GetTransform`: the matrices `SetTransform` was given, identity after the device's initial state. Jet2's device layer stores them unchanged, so the copy is the same value |
-| waiting | waits until the device thread has played everything recorded, then runs Jet2's function on the game thread | everything else: creates, `D3DResource_AddRef`, `D3DResource_Release`, `Register`, contiguous memory, every lock, `GetSurfaceLevel`, `GetBackBuffer`, `GetDepthStencilSurface`, `GetTexture2`, `SetRenderTarget`, `CopyRects`, `Swap`, `Reset`, `CreateDevice`, shader create and delete, `DrawIndexedVerticesUP` (no caller), `HostHudBar`, `HostWindowBar`, `HostShrinkScene`, `HostGraphicsShowing`; `HostSkipDraw` (once a tick, when the ring is empty in Phase 1: it moves the tick count); the three `XGSet...Header` (they write a header that an unplayed draw may name; load time); and the settings entries that reach the renderer or write what a draw reads (`HostSetVSync`, `HostMaxSamples`, `HostHdrChanged`, `HostHdrPeakChanged`) |
+| waiting | waits until the device thread has played everything recorded, then runs Jet2's function on the game thread | everything else: creates, `D3DResource_AddRef`, `D3DResource_Release`, `Register`, contiguous memory, every lock, `GetSurfaceLevel` (direct since D24), `GetBackBuffer`, `GetDepthStencilSurface`, `GetTexture2`, `SetRenderTarget`, `CopyRects`, `Swap`, `Reset`, `CreateDevice`, shader create and delete, `DrawIndexedVerticesUP` (no caller), `HostHudBar`, `HostWindowBar`, `HostGraphicsShowing`; `HostSkipDraw` (once a tick, when the ring is empty in Phase 1: it moves the tick count); the three `XGSet...Header` (they write a header that an unplayed draw may name; load time); and the settings entries that reach the renderer or write what a draw reads (`HostSetVSync`, `HostMaxSamples`, `HostHdrChanged`, `HostHdrPeakChanged`) |
 
 A waiting entry is for the game thread. One called from another thread is logged once as an error and runs as it
 does today (the survey found none). Symbols that are not entries at all (data such as `g_burstRequested`, and the
@@ -528,3 +528,24 @@ Risks: a static that both parts touch and this section does not name (the review
 call tree reads against the survey's table B.7); and latency: with three stages each a frame ahead (game, device,
 renderer) a button press reaches the screen later than today. `queued to shown` and a new `recorded to shown`
 figure show it; if it is felt, the renderer's own frame in flight is the one to give up.
+
+## 13. The boost (2026-12-24)
+
+### D24. A frame of a boost waits for nothing
+
+A boost draws the scene into a texture, lays it over the screen twice and shrinks it into a small picture. Jet2's calls
+for it were eight waits a frame. None is left:
+
+- `HostShrinkScene` is recorded. It names two textures the game keeps while a stage runs, and Jet2's function reads
+  nothing of the game's. The drawing itself is at the end of the frame (`device_patches.py` `BOOST`): one scene of the
+  small picture after the game's last draw, where it used to end the screen's scene and make another load its colour
+  and depth again. The picture is blurred as it is made (`device/shrink_shader.h`), so the ripple reads it once where
+  it read it 17 times for each pixel of the screen.
+- `D3DTexture_GetSurfaceLevel` is direct. It makes a header of its own from the texture's and counts one reference,
+  which only the game thread does (D14).
+- The last reference to such a header, dropped when `SetRenderTarget` replaces it, is recorded (`ReleaseSurface`). The
+  game thread first takes the texture from the header and drops the texture's reference itself, so the device thread
+  changes no count. This holds only for a header without memory of its own whose texture has another reference
+  (`jet2game_take_parent`); every other last release waits as D14 says.
+- The quad of the ripple keeps its buffers and is written in place (`game_patches.py`), so it is a dynamic buffer
+  (D13). Its two buffers were freed and made again every frame.

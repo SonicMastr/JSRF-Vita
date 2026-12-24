@@ -33,6 +33,7 @@ void jet2dev_D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, 
                              uint32_t stencil);
 void jet2dev_HostBackdrop(int on);
 void jet2dev_HostEndScene(void);
+void jet2dev_HostShrinkScene(void* from, void* to);
 
 // the device layer's arrays, defined in device_state.cpp (its files are compiled with the renames)
 extern uint32_t jet2dev_RenderState[146];
@@ -58,6 +59,7 @@ int jet2dev_single_stream(uint32_t handle);                        // whether th
 void jet2dev_bind_targets(void* colour, void* depth);              // the replay's half of SetRenderTarget
 void jet2dev_bound_targets(void** colour, void** depth);
 float jet2game_bar(const void* colour, int hud);                   // the bars' answer for a colour target
+void* jet2game_take_parent(void* surface);                         // the texture of a level's last reference
 
 // Swap and HostSkipDraw, split entries (spec M30 section 12).
 void jet2dev_D3DDevice_Swap(uint32_t flags);

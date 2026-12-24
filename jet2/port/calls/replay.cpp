@@ -177,6 +177,14 @@ void play(const RecordHeader& header) {
     case RecordType::kTicks:
         play_ticks(as<Ticks>(header).ticks);
         break;
+    case RecordType::kShrinkScene: {
+        const ShrinkScene& r = as<ShrinkScene>(header);
+        jet2dev_HostShrinkScene(r.from, r.to);
+        break;
+    }
+    case RecordType::kReleaseSurface:
+        jet2dev_D3DResource_Release(as<ReleaseSurface>(header).surface);
+        break;
     default:
         assert(!"a record of an unknown type");
     }

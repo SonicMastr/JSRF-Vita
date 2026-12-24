@@ -56,6 +56,8 @@ const std::vector<const void*>& destroyed();
 void set_bound_targets(void* colour, void* depth);
 // Jet2's SetRenderTarget binds nothing while set: an answer check mode is to notice.
 void set_render_target_ignored(bool ignored);
+// `surface` is a level of `texture`, which has other references: what jet2game_take_parent answers and takes.
+void set_level(void* surface, void* texture);
 // What Jet2's HostWindowBar and HostHudBar answer, and what jet2game_bar answers (its target is in game_calls()).
 void set_bars(float jet2s, float games);
 

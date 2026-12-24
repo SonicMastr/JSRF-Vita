@@ -89,6 +89,8 @@ std::vector<const void*> s_destroyed;
 void* s_colour = nullptr;   // the fake device layer's bound targets
 void* s_depth = nullptr;
 bool s_render_target_ignored = false;
+void* s_level = nullptr;           // a surface that is a level of a texture, and that texture
+void* s_level_texture = nullptr;
 float s_jet2_bar = 0, s_game_bar = 0;
 int s_skip_draw_answer = 0;
 
@@ -208,6 +210,7 @@ void reset() {
     s_destroyed.clear();
     s_colour = s_depth = nullptr;
     s_render_target_ignored = false;
+    s_level = s_level_texture = nullptr;
     s_jet2_bar = s_game_bar = 0;
     s_skip_draw_answer = 0;
     hold_present(false);
@@ -263,6 +266,10 @@ void set_bound_targets(void* colour, void* depth) {
     s_depth = depth;
 }
 void set_render_target_ignored(bool ignored) { s_render_target_ignored = ignored; }
+void set_level(void* surface, void* texture) {
+    s_level = surface;
+    s_level_texture = texture;
+}
 void set_bars(float jet2s, float games) {
     s_jet2_bar = jet2s;
     s_game_bar = games;
@@ -412,6 +419,7 @@ void jet2dev_D3DDevice_Clear(uint32_t count, const void* rects, uint32_t flags, 
 }
 void jet2dev_HostBackdrop(int on) { note("HostBackdrop", {uint32_t(on)}); }
 void jet2dev_HostEndScene(void) { note("HostEndScene", {}); }
+void jet2dev_HostShrinkScene(void* from, void* to) { note("HostShrinkScene", {value_of(from), value_of(to)}); }
 void jet2dev_set_pixel_shader(const void* definition) {
     note("set_pixel_shader", {value_of(definition)});
 }
@@ -489,6 +497,12 @@ void jet2dev_bind_targets(void* colour, void* depth) {
 void jet2dev_bound_targets(void** colour, void** depth) {
     *colour = s_colour;
     *depth = s_depth;
+}
+// The parent of the one surface the test named, once.
+void* jet2game_take_parent(void* surface) {
+    if (!surface || surface != s_level) return nullptr;
+    s_level = nullptr;
+    return s_level_texture;
 }
 // The game thread calls it, so it is logged on the game's side.
 float jet2game_bar(const void* colour, int hud) {

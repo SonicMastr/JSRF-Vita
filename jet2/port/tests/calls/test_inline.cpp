@@ -147,6 +147,11 @@ TEST_CASE("inline: every recorded entry reaches the device layer once with its a
         HostEndScene();
         check_one_call("HostEndScene");
     }
+    SUBCASE("HostShrinkScene") {
+        int from = 0, to = 0;   // named, never read
+        HostShrinkScene(&from, &to);
+        check_one_call("HostShrinkScene " + hex_text(&from) + " " + hex_text(&to));
+    }
 }
 
 TEST_CASE("inline: a state word written between two draws reaches the device layer for the second") {

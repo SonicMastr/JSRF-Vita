@@ -42,6 +42,7 @@ SIGNATURES = [
     'DWORD stencil) {',
     'extern "C" void HostBackdrop(int on) {',
     'extern "C" void HostEndScene(void) {',
+    'extern "C" void HostShrinkScene(void * from, void * to) {',
     # the split entries, and the direct one the SetRenderTarget half calls (spec M30-D13 to D15)
     'void __stdcall D3DVertexBuffer_Lock(XResource * buffer, UINT offset, UINT, BYTE ** data, DWORD) {',
     'ULONG __stdcall D3DResource_Release(XResource * r) {',
@@ -320,6 +321,21 @@ class PatchedCalls(unittest.TestCase):
         start = self.text.index('void __stdcall D3DDevice_SetRenderTarget(')
         self.assertTrue(start < self.text.index('void jet2dev_bind_targets(') <
                         self.text.index('void __stdcall D3DDevice_SetViewport('))
+
+    def test_a_levels_texture_is_taken_only_when_the_header_is_all_there_is_to_delete(self):
+        take = self.body('void * jet2game_take_parent(void * surface) {')
+        # the type first: a header the game made itself has no fields of the host's
+        self.assertLess(take.index('XCOMMON_CREATED'), take.index('host->magic'))
+        self.assertIn('if (host->magic != XHOST_MAGIC || host->memory || !host->parent) return nullptr;', take)
+        self.assertIn('if ((host->parent->Common & XCOMMON_REFCOUNT) < 2) return nullptr;', take)
+        # Jet2's release of a surface with neither memory nor parent touches the textures bound and the header
+        release = self.body('ULONG __stdcall D3DResource_Release(XResource * r) {')
+        self.assertIn('if (host->memory) {', release)
+        self.assertIn('if (parent) D3DResource_Release(parent);', release)
+        # in the extern "C" block of Release
+        self.assertTrue(self.text.index('ULONG __stdcall D3DResource_Release(') <
+                        self.text.index('void * jet2game_take_parent(') <
+                        self.text.index('DWORD __stdcall D3DResource_GetType('))
 
     def test_reset_sizes_tells_the_engine_the_bound_targets(self):
         reset = self.body('static void ResetSizes(')

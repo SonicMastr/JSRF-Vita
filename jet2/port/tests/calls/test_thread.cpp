@@ -555,6 +555,38 @@ TEST_CASE("thread: an old target that only the device held is released after the
     CHECK(last_call().on_game_thread);
 }
 
+TEST_CASE("thread: the last reference to a level of a texture is dropped without a wait, and played in order") {
+    Engine engine(Mode::Thread);
+    Resource a{1, 0x1000, 0}, level{1, 0x2000, 0}, depth{2, 0x3000, 0}, texture{3, 0x2000, 0};
+    bound_targets(level, depth);
+    fake::set_level(&level, &texture);
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        D3DDevice_SetRenderTarget(&a, &depth);
+    }));
+    CHECK(waits_of(JET2_WAITING_D3DDevice_SetRenderTarget) == 0);
+    CHECK(texture.common == 2);   // the level's reference went at once
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(fake::destroyed() == std::vector<const void*>{&level});
+    CHECK(call_before_last(0) == "D3DResource_Release " + fake::hex_text(&level));
+    CHECK(call_before_last(1) == pair_text("bind_targets", &a, &depth));
+    CHECK_FALSE(last_call().on_game_thread);
+}
+
+TEST_CASE("thread: the boost's small picture is asked for without a wait") {
+    Engine engine(Mode::Thread);
+    Resource from{1, 0x1000, 0}, to{1, 0x2000, 0};
+    CHECK(returns_while_held([&] {
+        D3DDevice_DrawVertices(4, 0, 0);
+        HostShrinkScene(&from, &to);
+    }));
+    fake::hold_draws(false);
+    jet2::calls::stop();
+    CHECK(call_before_last(0) == pair_text("HostShrinkScene", &from, &to));
+    CHECK_FALSE(last_call().on_game_thread);
+}
+
 TEST_CASE("thread: a null colour keeps the bound one, and an unchanged pair changes no count") {
     Engine engine(Mode::Thread);
     Resource a{2, 0x1000, 0}, depth{2, 0x3000, 0}, other{1, 0x4000, 0};

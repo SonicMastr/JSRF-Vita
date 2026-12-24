@@ -49,11 +49,19 @@ void forget_resource(const void* resource, uint32_t memory) {
 }
 
 // Drops the device's reference to a target that SetRenderTarget replaced, once the new pair is recorded. With others
-// left it is a subtraction; the last one destroys the surface, so it waits for the device thread and is Jet2's.
+// left it is a subtraction. The last one destroys the surface. A level of a texture that has other references is a
+// header alone, which every change of target to a texture makes: the game thread drops the texture's reference, and the
+// device thread deletes the header after the records that name it. Any other surface owns memory that an unplayed draw
+// may use, so its release waits for the device thread and is Jet2's.
 void drop_replaced_target(void* old) {
     if (!old) return;
     if (resource_references(old) > 1) {
         drop_reference(old);
+        return;
+    }
+    if (void* const texture = jet2game_take_parent(old)) {
+        drop_reference(texture);
+        if (!recorded(ReleaseSurface{{}, old})) jet2dev_D3DResource_Release(old);
         return;
     }
     jet2_calls_enter_waiting(JET2_WAITING_D3DDevice_SetRenderTarget);
