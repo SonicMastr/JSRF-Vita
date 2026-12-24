@@ -240,8 +240,28 @@ namespace patched {
 PICKUP_RUN(original)
 PICKUP_RUN(patched)
 
+// The asks of the other walks read the slot array and the order only within their lengths (ASan), and ask for nothing
+// past the end or for a free slot.
+static int test_asks() {
+    std::vector<int *> slots(7, nullptr);
+    std::vector<int> order(7);
+    static int element[64];
+    for (int i = 0; i < 7; i++) {
+        order[i] = 6 - i;
+        if (i % 2 == 0) slots[i] = element;
+    }
+    const unsigned long before = g_asks;
+    for (int at = 0; at < 20; at++) {
+        jet2_ask_slot<0>(slots.data(), at, 7);
+        jet2_ask_sorted<0>(slots.data(), order.data(), at, 7);
+        jet2_ask_element<0>(element, at, 5u);
+    }
+    return g_asks - before == 4 + 4 + 5 ? 0 : 1;
+}
+
 int main() {
-    int failures = 0;
+    int failures = test_asks();
+    if (failures != 0) printf("the asks' bounds are wrong\n");
     unsigned long compared = 0, without = 0, with = 0;
     for (unsigned seed = 1; seed <= 600; seed++) {
         const int mode = (int)(seed % 3);   // the switch off, on, turning

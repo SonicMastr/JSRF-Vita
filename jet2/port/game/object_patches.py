@@ -58,3 +58,45 @@ GAME_EDITS = [
      f'{MARK}\n'
      + PLACED + '\t\t\t\tif (this->allocatedPickups[i].type == 5 && this->allocatedPickups[i].drawn) {\n', 1, UNSEEN),
 ]
+
+# --- CParticleSystem: particles of 0x88 bytes, each a heap block of its own, behind an array of slots ---
+# Every walk over them waits for each particle's first line. The asks only read the slot array and the order, both
+# within their lengths.
+PARTICLES = 'JSRF/Effect/CParticleSystem.cpp'
+WHOLE = '0, 32, 64, 96, 128, 135'   # every line of a particle wherever it starts
+PARTICLE_ON = f'\tconst bool jet2On = jet2_m33_particles_on() != 0;{MARK}\n'
+ORDERED = ('\t\t\tint index = this->sortOrder[s];\n'
+           '\t\t\tParticle * p = this->particles[index];\n')
+
+GAME_EDITS += [
+    (PARTICLES, 'void CParticleSystem::AgeParticles() {\n',
+     f'#include "{WALKS}"   // jet2/port/game: the walks ask ahead\nvoid CParticleSystem::AgeParticles() {{\n'
+     + PARTICLE_ON, 1, ASKS),
+    (PARTICLES,
+     '\t\tfor (int i = 0; i < (int)this->params.count; i++) {\n'
+     '\t\t\tParticle * particle = this->particles[i];\n\t\t\tif (particle) {\n\t\t\t\tparticle->age++;\n',
+     '\t\tfor (int i = 0; i < (int)this->params.count; i++) {\n'
+     f'\t\t\tif (jet2On) jet2_ask_slot<44, 52>(this->particles, i + 4, (int)this->params.count);{MARK}\n'
+     '\t\t\tParticle * particle = this->particles[i];\n\t\t\tif (particle) {\n\t\t\t\tparticle->age++;\n', 1, ASKS),
+    # CollectVisible reads each particle's position alone
+    (PARTICLES,
+     '\tthis->sortCount = 0;\n\tfor (int i = 0; i < (int)this->params.count; i++) {\n',
+     '\tthis->sortCount = 0;\n'
+     + PARTICLE_ON +
+     '\tfor (int i = 0; i < (int)this->params.count; i++) {\n'
+     f'\t\tif (jet2On) jet2_ask_slot<0, 8>(this->particles, i + 6, (int)this->params.count);{MARK}\n', 1, ASKS),
+    # the step
+    (PARTICLES,
+     '\tfor (int i = 0; i < this->params.count; i++) {\n\t\tParticle * p = this->particles[i];\n'
+     '\t\tif (p == NULL) {\n',
+     PARTICLE_ON +
+     '\tfor (int i = 0; i < this->params.count; i++) {\n'
+     f'\t\tif (jet2On) jet2_ask_slot<{WHOLE}>(this->particles, i + 3, this->params.count);{MARK}\n'
+     '\t\tParticle * p = this->particles[i];\n\t\tif (p == NULL) {\n', 1, ASKS),
+    # the four draws, along the sorted order
+    (PARTICLES, ORDERED,
+     f'\t\t\tif (jet2On) jet2_ask_sorted<{WHOLE}>(this->particles, this->sortOrder, s + 2, this->sortCount);'
+     f'{MARK}\n' + ORDERED, 4, ASKS),
+]
+GAME_EDITS += [(PARTICLES, f'void CParticleSystem::DrawKind{kind}() {{\n',
+                f'void CParticleSystem::DrawKind{kind}() {{\n' + PARTICLE_ON, 1, ASKS) for kind in range(4)]

@@ -29,3 +29,10 @@ template <unsigned... Lines, class Element>
 __attribute__((always_inline)) inline void jet2_ask_slot(Element * const * slots, int at, int count) {
     if (at < count) jet2_ask<Lines...>(slots[at]);
 }
+
+// The same for the object `at` places into an order of slot numbers (a system's particles, far to near).
+template <unsigned... Lines, class Element>
+__attribute__((always_inline)) inline void jet2_ask_sorted(Element * const * slots, const int * order, int at,
+                                                           int count) {
+    if (at < count) jet2_ask<Lines...>(slots[order[at]]);
+}

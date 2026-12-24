@@ -4,6 +4,8 @@
 
 namespace {
 jet2::ab::Switch s_pickups("JET2_M33_PICKUPS");       // the pickups' walks ask ahead; unseen ones skip their matrix
+jet2::ab::Switch s_particles("JET2_M33_PARTICLES");   // the particles' walks ask ahead
 }
 
 extern "C" int jet2_m33_pickups_on(void) { return s_pickups.on(); }
+extern "C" int jet2_m33_particles_on(void) { return s_particles.on(); }
