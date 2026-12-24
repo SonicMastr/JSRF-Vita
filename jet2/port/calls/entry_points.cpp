@@ -152,12 +152,19 @@ __attribute__((noinline)) void say_two_draws() {
     if (said) return;
     said = true;
     const uint32_t* rs = D3D__RenderState;
-    char line[192];
-    snprintf(line, sizeof line,
-             "calls: a boost keeps its two draws: blend 0x%x 0x%x 0x%x, alpha test %u, fog %u mode %u from 0x%08x, "
-             "depth %u",
-             unsigned(rs[62]), unsigned(rs[63]), unsigned(rs[74]), unsigned(rs[60]), unsigned(rs[82]),
-             unsigned(rs[83]), unsigned(rs[84]), unsigned(rs[124]));
+    char line[400];
+    int at = snprintf(line, sizeof line,
+                      "calls: a boost keeps its two draws: blend 0x%x 0x%x 0x%x, alpha test %u 0x%x %u, "
+                      "fog %u mode %u from 0x%08x to 0x%08x, depth %u 0x%x, stencil %u",
+                      unsigned(rs[62]), unsigned(rs[63]), unsigned(rs[74]), unsigned(rs[60]), unsigned(rs[58]),
+                      unsigned(rs[61]), unsigned(rs[82]), unsigned(rs[83]), unsigned(rs[84]), unsigned(rs[85]),
+                      unsigned(rs[124]), unsigned(rs[57]), unsigned(rs[125]));
+    for (unsigned stage = 0; stage < 3; stage++) {
+        const uint32_t* s = D3D__TextureState[stage];
+        at += snprintf(line + at, sizeof line - at, "; stage %u: colour %u (%x %x %x) alpha %u (%x %x %x) %u %u", stage,
+                       unsigned(s[12]), unsigned(s[13]), unsigned(s[14]), unsigned(s[15]), unsigned(s[16]),
+                       unsigned(s[17]), unsigned(s[18]), unsigned(s[19]), unsigned(s[21]), unsigned(s[28]));
+    }
     log_line(line);
 }
 

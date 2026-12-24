@@ -175,8 +175,11 @@ TEST_CASE("inline: the boost's question reads the game's own state arrays, and i
     CHECK(fake::device_calls().empty());
     // the refusal was said once, with the state it read
     CHECK(engine.platform.lines() == std::vector<std::string>{
-                                        "calls: a boost keeps its two draws: blend 0x0 0x0 0x0, alpha test 0, "
-                                        "fog 0 mode 0 from 0x00000000, depth 0"});
+                                        "calls: a boost keeps its two draws: blend 0x0 0x0 0x0, alpha test 0 0x0 0, "
+                                        "fog 0 mode 0 from 0x00000000 to 0x00000000, depth 0 0x0, stencil 0; "
+                                        "stage 0: colour 0 (0 0 0) alpha 0 (0 0 0) 0 0; "
+                                        "stage 1: colour 0 (0 0 0) alpha 0 (0 0 0) 0 0; "
+                                        "stage 2: colour 0 (0 0 0) alpha 0 (0 0 0) 0 0"});
     CHECK(HostBoostCheck() == 0x010101);
     int bump = 0, ghost = 0, scene = 0;
     const float matrix[4] = {};
