@@ -140,6 +140,7 @@ struct TextureScanned final : ScanResult {
     void apply() override {
         texture->min_alpha = min_alpha;
         texture->alpha_grid = std::move(grid);
+        texture->facts_changed();
     }
 };
 
@@ -154,6 +155,7 @@ struct GeometryScanned final : ScanResult {
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
+        geometry->decision_memo = DecisionMemo();
         geometry->address_values = std::move(scan.address_values);
         geometry->row_memo = RowMemo();   // made without the addresses: all of c[]
     }
@@ -272,6 +274,7 @@ struct GxmDevice::Impl {
     bool started = false;  // the render thread runs
     uint64_t frames = 0, failed_creations = 0;
     Stats logged;          // as of the last stats line
+    DecisionCounts logged_decisions;   // and the decider's, for JET2_M49_COUNT's line
     RecorderStats logged_rows;   // and the recorder's counts, for JET2_M49_COUNT's line
     bool count_rows = false;     // JET2_M49_COUNT=1
     uint64_t logged_at_ns = 0;
@@ -377,6 +380,10 @@ void GxmDevice::read_rows_mode() {
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
 void GxmDevice::start_recording() {
     Impl& i = *impl_;
+    const char* check = std::getenv("JET2_GXM_DECIDER");
+    i.decisions.check = check != nullptr && std::strcmp(check, "check") == 0;
+    i.decisions.count = i.count_rows;
+    if (i.decisions.check) log("gxm: decider check: every draw is decided both ways (JET2_GXM_DECIDER=check)");
     i.decider = std::make_unique<Decider>(i.decisions);
     i.recorder->use_decider(*i.decider);
     const EncodeMode mode = encode_mode();
@@ -967,7 +974,10 @@ void GxmDevice::log_stats() {
         const RecorderStats recorder = i.recorder->stats();   // the recording half is still settled (stats)
         log(rows_line(recorder, i.logged_rows, since.frames).c_str());
         i.logged_rows = recorder;
+        log(counts_line(i.decider->counts(), i.logged_decisions, since.frames));
+        i.logged_decisions = i.decider->counts();
     }
+    if (i.decisions.check) log(check_line(i.decider->counts()));
     i.logged = current;
     i.logged_at_ns = now;
 }

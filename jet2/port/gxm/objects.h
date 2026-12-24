@@ -17,6 +17,7 @@
 
 #include "alpha.h"
 #include "constant_plan.h"
+#include "decider_memo.h"
 #include "draw_census.h"
 #include "geometry.h"
 #include "region.h"
@@ -49,6 +50,10 @@ struct Texture {
     // of a 2D texture with alpha below 255 somewhere and every level given (region.h); null for any other
     std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
     std::unique_ptr<jet2::gxm::TextureFacts> facts;   // the render thread's, for the census; null: not known
+    // Names this texture with its min_alpha and grid for the kept answers (decider_memo.h): no two textures, and no two
+    // contents of one, have the same number. Whoever changes either of them calls facts_changed().
+    uint32_t facts_serial = jet2::gxm::next_facts_serial();
+    void facts_changed() { facts_serial = jet2::gxm::next_facts_serial(); }
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.
@@ -98,6 +103,7 @@ struct alignas(32) Geometry {
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the decisions' (region.h)
+    jet2::gxm::DecisionMemo decision_memo;  // their whole answer for the last sets of inputs (decider_memo.h)
 };
 
 }  // namespace gpu
