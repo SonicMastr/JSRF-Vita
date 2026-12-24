@@ -11,9 +11,10 @@ using jet2::calls::VertexBuffers;
 
 namespace {
 
-// A lock as the entry point makes it: it answers whether the game got its pointer without a wait.
-bool lock(VertexBuffers& buffers, BufferFacts& facts) {
-    if (buffers.lock_is_dynamic(facts)) return true;
+// A lock as the entry point makes it: it answers whether the game got its pointer without a wait. The buffer is one that
+// may share its memory with others, unless own_memory says so.
+bool lock(VertexBuffers& buffers, BufferFacts& facts, bool own_memory = false) {
+    if (buffers.lock_needs_no_wait(facts, own_memory)) return true;
     buffers.locked_after_wait(facts);
     return false;
 }
@@ -30,10 +31,10 @@ BufferFacts* dynamic_buffer(VertexBuffers& buffers, uint32_t data) {
 
 }  // namespace
 
-TEST_CASE("buffers: a new buffer's lock waits") {
+TEST_CASE("buffers: the lock of a new buffer that may share its memory waits") {
     VertexBuffers buffers;
     BufferFacts* facts = buffers.facts(0x1000);
-    CHECK_FALSE(buffers.lock_is_dynamic(*facts));
+    CHECK_FALSE(buffers.lock_needs_no_wait(*facts, false));
 }
 
 TEST_CASE("buffers: a lock after a draw waits once, and the next one does not") {
@@ -41,10 +42,33 @@ TEST_CASE("buffers: a lock after a draw waits once, and the next one does not") 
     BufferFacts* facts = buffers.facts(0x1000);
     CHECK_FALSE(lock(buffers, *facts));
     CHECK_FALSE(buffers.draw_is_copied(*facts));
-    CHECK_FALSE(buffers.lock_is_dynamic(*facts));
+    CHECK_FALSE(buffers.lock_needs_no_wait(*facts, false));
     CHECK_FALSE(facts->dynamic);
     buffers.locked_after_wait(*facts);
-    CHECK(buffers.lock_is_dynamic(*facts));
+    CHECK(buffers.lock_needs_no_wait(*facts, false));
+}
+
+TEST_CASE("buffers: a buffer with memory of its own that no draw has named needs no wait at any lock") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    for (int i = 0; i < 3; i++) {
+        buffers.next_frame();
+        CHECK(lock(buffers, *facts, true));
+        CHECK(facts->locked_frame == buffers.frame());
+    }
+    CHECK_FALSE(facts->dynamic);
+    // its first draw is by reference, so the lock after it waits, once
+    CHECK_FALSE(buffers.draw_is_copied(*facts));
+    CHECK_FALSE(lock(buffers, *facts, true));
+    CHECK(lock(buffers, *facts, true));
+    CHECK(facts->dynamic);
+}
+
+TEST_CASE("buffers: a buffer with memory of its own that a higher stream named waits at every lock") {
+    VertexBuffers buffers;
+    BufferFacts* facts = buffers.facts(0x1000);
+    buffers.bound_above_stream_0(*facts);
+    for (int i = 0; i < 2; i++) CHECK_FALSE(lock(buffers, *facts, true));
 }
 
 TEST_CASE("buffers: a buffer that is never drawn never becomes dynamic") {

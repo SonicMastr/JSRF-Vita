@@ -18,9 +18,9 @@ void VertexBuffers::clear() {
     frame_ = 0;
 }
 
-bool VertexBuffers::lock_is_dynamic(BufferFacts& facts) {
+bool VertexBuffers::lock_needs_no_wait(BufferFacts& facts, bool own_memory) {
     facts.locked_frame = frame_;
-    return facts.dynamic;
+    return facts.dynamic || (own_memory && !facts.drawn && !facts.shared);
 }
 
 void VertexBuffers::locked_after_wait(BufferFacts& facts) {

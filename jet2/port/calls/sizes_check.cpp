@@ -19,4 +19,5 @@ static_assert(sizeof(D3D__TextureState) == calls::kTextureStateWords * sizeof(ui
 static_assert(offsetof(XResource, Common) == calls::kResourceCommonOffset, "XResource::Common");
 static_assert(offsetof(XResource, Data) == calls::kResourceDataOffset, "XResource::Data");
 static_assert(XCOMMON_REFCOUNT == calls::kCommonRefcountMask, "XCOMMON_REFCOUNT");
+static_assert(XCOMMON_CREATED == calls::kCommonCreated, "XCOMMON_CREATED");
 static_assert(sizeof(void*) != 4 || sizeof(XResource) == 12, "XResource is three words on the Vita");

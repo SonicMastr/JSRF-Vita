@@ -33,9 +33,12 @@ public:
     void next_frame() { frame_++; }
     uint32_t frame() const { return frame_; }
 
-    // At a lock: true when the game gets its pointer without a wait (the buffer is dynamic). Otherwise the caller
-    // waits, then calls locked_after_wait().
-    bool lock_is_dynamic(BufferFacts& facts);
+    // At a lock: true when the game gets its pointer without a wait. Either the buffer is dynamic, or it owns its memory
+    // and no recorded draw has named it, so nothing that is still to be played reads what the game is about to write (an
+    // effect that locks its buffer every frame and has no vertices to draw). Memory that several headers may share
+    // (own_memory false) can be read through another of them. When false, the caller waits, then calls
+    // locked_after_wait().
+    bool lock_needs_no_wait(BufferFacts& facts, bool own_memory);
     void locked_after_wait(BufferFacts& facts);   // drawn and not shared: dynamic from now on
 
     // At a draw from this buffer as stream 0: true when the draw carries its bytes. A dynamic buffer idle for

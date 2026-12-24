@@ -22,11 +22,17 @@ namespace {
 // ---- reference counts (spec M30-D14) --------------------------------------------------------------------------------
 
 // The count in an XResource's Common (Jet2 host/xd3d.h XCOMMON_REFCOUNT; sizes.h). Only the game thread changes it.
-uint32_t resource_references(const void* resource) {
+uint32_t resource_common(const void* resource) {
     uint32_t common;
     memcpy(&common, static_cast<const uint8_t*>(resource) + kResourceCommonOffset, sizeof common);
-    return common & kCommonRefcountMask;
+    return common;
 }
+
+uint32_t resource_references(const void* resource) { return resource_common(resource) & kCommonRefcountMask; }
+
+// Whether a vertex buffer's memory is its own: CreateVertexBuffer's is. A header the game filled in names a part of
+// memory that other headers may name too.
+bool owns_its_memory(const void* buffer) { return (resource_common(buffer) & kCommonCreated) != 0; }
 
 // Takes one reference off a resource that has others left, which is all Jet2's Release does then. Answers the new
 // count.
@@ -83,15 +89,15 @@ float bar(const char* name, int hud, float (*jet2s)()) {
 
 extern "C" {
 
-// Spec M30-D13. A buffer the game writes again after drawing from it is dynamic: the answer of Jet2's function is the
-// buffer's Data plus the offset, so the game gets it at once. The replay makes the call for the device layer's note
-// that this memory is written, in call order.
+// Spec M30-D13. A buffer the game writes again after drawing from it is dynamic, and one no draw has named is read by
+// nobody: the answer of Jet2's function is the buffer's Data plus the offset, so the game gets it at once. The replay
+// makes the call for the device layer's note that this memory is written, in call order.
 void D3DVertexBuffer_Lock(void* buffer, uint32_t offset, uint32_t flags_a, uint8_t** data, uint32_t flags_b) {
     if (!on_game_thread("D3DVertexBuffer_Lock") || mode() == Mode::Inline)
         return jet2dev_D3DVertexBuffer_Lock(buffer, offset, flags_a, data, flags_b);
     const uint32_t memory = resource_data(buffer);
     BufferFacts& facts = *vertex_buffers().facts(memory);
-    if (!vertex_buffers().lock_is_dynamic(facts)) {
+    if (!vertex_buffers().lock_needs_no_wait(facts, owns_its_memory(buffer))) {
         jet2_calls_enter_waiting(JET2_WAITING_D3DVertexBuffer_Lock);
         jet2dev_D3DVertexBuffer_Lock(buffer, offset, flags_a, data, flags_b);
         vertex_buffers().locked_after_wait(facts);

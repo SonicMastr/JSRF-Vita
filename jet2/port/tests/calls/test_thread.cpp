@@ -298,7 +298,7 @@ std::vector<uint8_t> bytes_at(const uint8_t* from, size_t count) { return std::v
 
 }  // namespace
 
-TEST_CASE("thread: a vertex buffer's first lock waits and answers its data plus the offset") {
+TEST_CASE("thread: the first lock of a buffer with a header alone waits and answers its data plus the offset") {
     Engine engine(Mode::Thread);
     LowMemory memory;
     Resource buffer{1, memory.address(), 0};
@@ -311,6 +311,33 @@ TEST_CASE("thread: a vertex buffer's first lock waits and answers its data plus 
     REQUIRE(fake::device_calls().size() == 2);   // the texture was played before the lock
     CHECK(last_call().text == "D3DVertexBuffer_Lock " + fake::hex_text(&buffer) + " 0x10");
     CHECK(last_call().on_game_thread);
+}
+
+TEST_CASE("thread: the lock of a created buffer that no draw has named does not wait, and the replay locks it") {
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{0x01000001, memory.address(), 0};   // XCOMMON_CREATED: the memory is this buffer's alone
+    uint8_t* data = nullptr;
+    CHECK(returns_while_held([&] {
+        D3DDevice_SetStreamSource(0, &buffer, kDynamicStride);
+        D3DDevice_DrawVertices(4, 0, 0);   // no vertices: the draw reads nothing. The device thread is held here
+        D3DVertexBuffer_Lock(&buffer, 24, 0, &data, 0);
+    }));
+    CHECK(data == memory.bytes() + 24);
+    CHECK(lock_waits() == 0);
+    CHECK(jet2::calls::counters().dynamic_locks == 1);
+    fake::hold_draws(false);
+    D3DDevice_DrawVertices(4, 0, 3);   // by reference: the next lock waits until it is played
+    CHECK(jet2::calls::counters().copied_draws == 0);
+    D3DVertexBuffer_Lock(&buffer, 0, 0, &data, 0);
+    CHECK(lock_waits() == 1);
+    jet2::calls::stop();
+    const std::vector<fake::Call>& calls = fake::device_calls();
+    REQUIRE(calls.size() == 5);
+    CHECK(calls[2].text == "D3DVertexBuffer_Lock " + fake::hex_text(&buffer) + " 0x18");
+    CHECK_FALSE(calls[2].on_game_thread);
+    CHECK(calls[3].text == "D3DDevice_DrawVertices 0x4 0x0 0x3");
+    CHECK(calls[4].on_game_thread);
 }
 
 TEST_CASE("thread: a buffer written again after a draw waits once more, then no more, and the replay locks it") {

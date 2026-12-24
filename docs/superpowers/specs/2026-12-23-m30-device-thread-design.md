@@ -393,6 +393,10 @@ locks wait as today.
 
 - `D3DVertexBuffer_Lock` of a buffer that is not dynamic waits as before and runs Jet2's function. If the buffer was
   drawn and is not shared, it is dynamic from then on.
+- The lock of a buffer that `CreateVertexBuffer` made (its memory is its own), that no recorded draw has named and that
+  is not shared does not wait either, and is recorded like a dynamic one's: no record that is still to be played reads
+  that memory. Added 2026-12-24: during a boost an effect locked a buffer every frame and then drew no vertices from it,
+  so it never counted as drawn and waited up to 3 ms a frame.
 - `D3DVertexBuffer_Lock` of a dynamic buffer does not wait. The pointer is the header's `Data` plus the offset, which
   is all Jet2's function answers. The call is recorded and replayed (its answer thrown away), so the device layer's
   generation of that memory moves in call order as it does today.
