@@ -1,4 +1,4 @@
-"""The walks over stage objects and pickups place an object with the matrix in registers (place_walks.h,
+"""The walks over stage objects and pickups place and test an object with the matrix in registers (place_walks.h,
 engine/MatrixStack.cpp). Each edit keeps the game's own statements beside the port's call, behind a switch: the draws
 are the same either way."""
 from pathlib import Path
@@ -10,6 +10,8 @@ BOUNCING = 'JSRF/Actor/CBouncingStageObjects.cpp'
 FALLING = 'JSRF/Stage/FallingStageObjectsExec.cpp'
 MOTION = 'JSRF/Stage/CMotionStageObjects.cpp'
 PLAYER = 'JSRF/Player/CPlayer.cpp'
+HELPERS = 'JSRF/Stage/StageObjectHelpers.cpp'
+MESH_DRAW = 'JSRF/Mission/ProgressMeshDraw.cpp'
 
 
 def host_edits():
@@ -118,6 +120,49 @@ PICKUP_PORT = ['const float jet2_scale[3] = {this->allocatedPickups[i].scale, th
                '                             this->allocatedPickups[i].scale};',
                'jet2_push_placed(&this->allocatedPickups[i].position.x, 0, 0, 0, 0, jet2_scale, 0);']
 
+# A pickup of the first pass that GetFadeInView would turn down is passed by before anything is placed: nothing but the
+# matrix, the fade and the draw lies between the push and the pop.
+PICKUP_PASSED = lines(5, 'continue;') + lines(4, '}') + lines(4, 'PushMatrix();')
+PICKUP_PASSED_NEW = (lines(5, 'continue;') + lines(4, '}')
+                     + lines(4, 'if (jet2_m50_cull_on()) {   // [jet2/port/game] out of view: nothing to place')
+                     + lines(5, 'float jet2_z;',
+                             'if (!jet2_translated_visible(&this->allocatedPickups[i].position.x, 5.0f, &jet2_z) ||',
+                             '    jet2_z > 500.0f * DrawScale()) {',
+                             '\tcontinue;',
+                             '}')
+                     + lines(4, '}')
+                     + lines(4, 'PushMatrix();'))
+
+# ---- the sphere tests
+MODEL_TEST = ['TransformVertex(&sphere.x, &sphere.x);',
+              '*out = sphere.z;',
+              'if (g_pMGameGLInterface->SphereVisibility(&sphere)) {']
+MODEL_TEST_NEW = (lines(1, 'BOOL jet2_seen;')
+                  + both_ways('jet2_m50_cull_on', 1,
+                              ['jet2_seen = jet2_transformed_visible(&sphere.x, out) != 0;'],
+                              ['TransformVertex(&sphere.x, &sphere.x);',
+                               '*out = sphere.z;',
+                               'jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;'])
+                  + lines(1, 'if (jet2_seen) {'))
+
+MESH_PLACED = ['PushMatrix();',
+               'SetTranslateTransformedCoord(mesh->nodeMatrix.m);',
+               'TransformVertex(&sphere.x, &mesh->sphere.x);',
+               'if (flags & 0x80) {',
+               '\tD3DVECTOR radius;',
+               '\tradius.x = 0.0f;',
+               '\tradius.y = 0.0f;',
+               '\tradius.z = sphere.w;',
+               '\tTransformNormal(&radius.x, &radius.x);',
+               '\tsphere.w = vNorm(&radius);',
+               '}',
+               'PopMatrix();']
+MESH_ASKED = 'const BOOL jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;'
+MESH_NEW = (lines(2, 'BOOL jet2_seen;')
+            + both_ways('jet2_m50_cull_on', 2,
+                        ['jet2_seen = jet2_node_visible(mesh->nodeMatrix.m, &mesh->sphere.x, sphere.w, flags & 0x80) != 0;'],
+                        MESH_PLACED + [MESH_ASKED.replace('const BOOL ', '')]))
+
 GAME_EDITS = [
     include(STAGE_SET, 'void CStageObjectSet::DrawListDefault(unsigned phase) {\n', 'the set\'s draw places in registers'),
     placed(STAGE_SET, 5, *stage_chain(False), 1, 'phase 0 places an item with one call'),
@@ -145,6 +190,13 @@ GAME_EDITS = [
              'phase 1 places an object'),
 
     include(PLAYER, 'void PickupList::DrawListDefault(unsigned phase) {\n', 'the pickups\' draw places in registers'),
+    (PLAYER, PICKUP_PASSED, PICKUP_PASSED_NEW, 1, 'a pickup out of view is passed by before its matrix'),
     placed(PLAYER, 4, PICKUP_CHAIN, PICKUP_PORT, 2, 'both phases place a pickup with one call'),
 
+    include(HELPERS, 'int TestModelVisible(Progress * model, float * out) {\n', 'the model test in registers'),
+    (HELPERS, lines(1, *MODEL_TEST), MODEL_TEST_NEW, 1, 'a model\'s sphere is transformed and tested in registers'),
+
+    include(MESH_DRAW, 'BOOL IsMeshVisible(DWORD flags, ProgressMesh * mesh) {\n', 'the mesh test in registers'),
+    (MESH_DRAW, lines(2, *MESH_PLACED) + lines(2, MESH_ASKED), MESH_NEW, 1,
+     'a mesh\'s sphere is placed, transformed and tested with no matrix written'),
 ]

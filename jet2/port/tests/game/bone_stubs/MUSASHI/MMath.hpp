@@ -6,3 +6,4 @@
 struct D3DVECTOR {
     float x, y, z;
 };
+float __fastcall vNorm(D3DVECTOR * v);

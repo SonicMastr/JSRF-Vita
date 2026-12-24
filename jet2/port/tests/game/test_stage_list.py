@@ -15,6 +15,7 @@ PATCHES = runpy.run_path(str(TESTS / 'test_game_patches.py'), run_name='stage_li
 shadow_text, function_text = PATCHES['shadow_text'], PATCHES['function_text']
 LIST = runpy.run_path(str(PORT / 'game' / 'stage_list_patches.py'))
 EDITS = LIST['GAME_EDITS']
+LATER = runpy.run_path(str(TESTS.parents[1] / 'game' / 'place_patches.py'))['GAME_EDITS']
 
 SORTED = 'JSRF/Mission/TalkTriggers.cpp'
 STAGE = 'JSRF/Files/StageBin.cpp'
@@ -34,8 +35,8 @@ WANTED = [
 ]
 
 
-def without_edits(rel, text):
-    for name, old, new, count, why in reversed(EDITS):
+def without_edits(rel, text, edits=None):
+    for name, old, new, count, why in reversed(EDITS if edits is None else edits):
         if name == rel:
             found = text.count(new)
             assert found == count, f'{rel}: {found} of the {count} places of an edit'
@@ -55,7 +56,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='jet2-stage-list-', dir=cache()) as folder:   # deleted at the end
         out = Path(folder)
         for rel, signatures, stem in WANTED:
-            patched = shadow_text(rel)
+            # place_patches.py's edits come after and change what these brought in: test_place.py covers them
+            patched = without_edits(rel, shadow_text(rel), LATER)
             plain = without_edits(rel, patched)
             for label, text in (('original', plain), ('patched', patched)):
                 functions = '\n\n'.join(function_text(text, signature) for signature in signatures)

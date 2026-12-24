@@ -1,4 +1,4 @@
-"""The walks over stage objects and pickups with their matrices in registers (jet2/port/game
+"""The walks over stage objects and pickups with their matrices and sphere tests in registers (jet2/port/game
 place_walks.h, place_patches.py), beside the game's statements: writes what the patched game has at every such place
 into .inc files, and builds and runs test_place.cpp on them and jet2/port/engine/MatrixStack.cpp with NEON paths over
 the shim. The texts are Jet2's, so they are written into a temporary folder under $HOME/.cache, never inside the
@@ -72,6 +72,19 @@ def main():
                 places_inc.write(f'void place{n}() {{\n{whole}}}\n'.encode('latin-1'))
         names = ', '.join(f'&Walk::place{n}' for n in range(len(written)))
         (out / 'table.inc').write_bytes(f'void (Walk::*const kPlaces[])() = {{{names}}};\n'.encode('latin-1'))
+        for name, rel, signature in [('model.inc', PLACE['HELPERS'], 'int TestModelVisible('),
+                                     ('mesh.inc', PLACE['MESH_DRAW'], 'BOOL IsMeshVisible(')]:
+            (out / name).write_bytes(function_text(shadow_text(rel), signature).encode('latin-1'))
+        player = shadow_text(PLACE['PLAYER'])
+        (out / 'fade.inc').write_bytes(function_text(player, 'int CActBase::GetFadeInView(').encode('latin-1'))
+        draw = function_text(player, 'void PickupList::DrawListDefault(')
+        start = draw.index('if (jet2_m50_cull_on()) {')
+        start = draw.rfind('\n', 0, start) + 1
+        end = draw.index('if (jet2_m50_place_on()', start)
+        (out / 'passed.inc').write_bytes(draw[start:draw.rfind('\n', 0, end) + 1].encode('latin-1'))
+        # the pickup's matrix, as the game's statements have it
+        (out / 'pickup.inc').write_bytes(''.join(s + '\n' for s in PLACE['PICKUP_CHAIN']).encode('latin-1'))
+
         # -U__x86_64__: the NEON paths, over the shim; -fpermissive: uintptr_t is then 32 bits (in a function not run)
         flags = ['-std=c++17', '-O2', '-ffp-contract=off', '-DJET2_ENGINE_TEST', '-D__fastcall=', '-U__x86_64__',
                  '-fpermissive',
