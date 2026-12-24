@@ -1,8 +1,10 @@
 // The gpu::Device of the GXM renderer, driven with hand-made calls through the real ring into a recording Sink.
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -799,4 +801,204 @@ TEST_CASE("device: the boot log says where the geometry pool is") {
     Harness h;
     const auto& lines = log_lines();
     CHECK(std::find(lines.begin(), lines.end(), "gxm memory: gxm-geometry cdram 8388608") != lines.end());
+}
+
+// ---- draws whose every fragment fails the alpha test (alpha.h every_fragment_fails) ----------------------------------
+
+namespace {
+
+using jet2::gxm::AlphaDecision;
+
+// A stencil shadow volume of kept geometry as the game draws one: a position and a colour a vertex, no texture, blend
+// ZERO/ONE, depth tested and not written, the stencil written, alpha test a > 0.
+struct VolumeScene : Scene {
+    explicit VolumeScene(Harness& harness, const char* pixel_source = kShadowSource,
+                         const std::vector<float>& alphas = {0, 0, 0})
+        : Scene(harness) {
+        draw.vertexShader = harness.device->CreateShader(gpu::STAGE_VERTEX, kColourSource, 1 | 1u << 3);
+        draw.pixelShader = harness.device->CreateShader(gpu::STAGE_PIXEL, pixel_source, 0);
+        draw.textures[0] = nullptr;
+        draw.state.blendEnable = 1;
+        draw.state.blendOp = gpu::OP_ADD;
+        draw.state.srcColour = draw.state.srcAlpha = gpu::BLEND_ZERO;
+        draw.state.dstColour = draw.state.dstAlpha = gpu::BLEND_ONE;
+        draw.state.depthEnable = 1;
+        draw.state.stencilEnable = 1;
+        draw.state.stencilWrite = 0xFF;
+        draw.vertexConstantsGeneration = draw.pixelConstantsGeneration = 2;   // constants of its own
+        set_pixel_constant(320, 0);   // alphaReference.x
+        use_alphas(alphas);
+    }
+    void set_pixel_constant(size_t offset, float value) {
+        std::memcpy(constants_p.data() + offset, &value, sizeof value);
+        ++draw.pixelConstantsGeneration;
+    }
+    // Kept geometry, one vertex an alpha: a position, a colour of that alpha and `more` float4s of w 1.
+    void use_alphas(const std::vector<float>& alphas, uint32_t more = 0) {
+        std::vector<float> corners;
+        std::vector<uint32_t> list;
+        for (uint32_t i = 0; i < alphas.size(); ++i) {
+            corners.insert(corners.end(), {static_cast<float>(i), 0, 0, 1, 0, 0, 0, alphas[i]});
+            for (uint32_t m = 0; m < more; ++m) corners.insert(corners.end(), {0, 0, 0, 1});
+            list.push_back(i);
+        }
+        const uint32_t count = static_cast<uint32_t>(list.size()), stride = 16 * (2 + more);
+        draw.geometry = harness.device->CreateGeometry(corners.data(), stride, count, list.data(), count);
+        draw.vertices = nullptr;
+        draw.indices = nullptr;
+        draw.stride = stride;
+        draw.vertexCount = count;
+        draw.indexCount = count;
+    }
+};
+
+// The decision the sink is given with `draw`; -1 when it is given no draw.
+int decision_of(Harness& h, const gpu::Draw& draw) {
+    h.drain();
+    h.render.clear();
+    h.device->Submit(draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    return draws.empty() ? -1 : draws[0].alpha;
+}
+constexpr int kLeftOut = -1;
+int decided(AlphaDecision d) { return static_cast<int>(d); }
+
+struct DiscardSwitch {
+    explicit DiscardSwitch(const char* value) { setenv("JET2_GXM_DISCARD", value, 1); }
+    ~DiscardSwitch() { unsetenv("JET2_GXM_DISCARD"); }
+};
+
+}  // namespace
+
+TEST_CASE("device: a shadow volume of vertex alpha 0 is not submitted, and the draws around it are as without it") {
+    Harness h;
+    Scene plain(h);
+    VolumeScene volume(h);
+    h.drain();
+    h.render.clear();
+    h.device->Submit(plain.draw);
+    h.device->Submit(volume.draw);
+    h.device->Submit(plain.draw);
+    h.frame();
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    // the third draw takes the first's constant blocks: the volume left what the recorder last wrote as it was
+    CHECK(draws[1].vertex_constants_at == draws[0].vertex_constants_at);
+    CHECK(draws[1].pixel_constants_at == draws[0].pixel_constants_at);
+    CHECK(h.device->stats().draws == 2);
+    CHECK(h.render.left_out_draws == 1);
+    CHECK(h.render.left_out_indices == 3);
+    h.frame();   // the count is a frame's
+    h.drain();
+    CHECK(h.render.left_out_draws == 1);
+}
+
+TEST_CASE("device: a volume that may draw something is drawn as before") {
+    Harness h;
+    VolumeScene s(h);
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    s.use_alphas({1, 1, 1});   // the alpha cannot be 0: the program without the test, and the sink turns it off
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedOpaque));
+    CHECK_FALSE(h.render.named("draw")[0].blend_off);
+    s.use_alphas({0, 0, 1.0f / 255});   // one vertex of 1/255
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptVertex));
+    s.use_alphas({0, std::numeric_limits<float>::quiet_NaN(), 0});
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptVertex));
+    s.use_alphas({0, std::numeric_limits<float>::infinity(), 0});
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptVertex));
+    s.use_alphas({-0.0f, 0, -0.0f});
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    s.use_alphas({0});   // one vertex
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    // the game's constants end before the reference: nothing says it is 0
+    s.draw.pixelConstantBytes = 320;
+    ++s.draw.pixelConstantsGeneration;
+    CHECK(decision_of(h, s.draw) != kLeftOut);
+    s.draw.pixelConstantBytes = 528;
+    // vertices of the draw's own are not examined
+    s.draw.geometry = nullptr;
+    s.vertices = {0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0};
+    s.draw.vertices = s.vertices.data();
+    s.draw.indices = s.indices.data();
+    s.draw.stride = 32;
+    s.draw.vertexCount = s.draw.indexCount = 3;
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptUnkept));
+}
+
+TEST_CASE("device: the geometry's largest w is found over each float4") {
+    Harness h;
+    VolumeScene s(h);
+    s.draw.vertexShader = h.device->CreateShader(gpu::STAGE_VERTEX, kColourSource, 1 | 1u << 3 | 1u << 9);
+    s.use_alphas({0, 0, 0}, 1);   // the colour is not the last float4, whose w is 1
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    s.use_alphas({0, 0, 0.5f}, 1);
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptVertex));
+}
+
+TEST_CASE("device: a bank miss is drawn, since its fallback is not the game's program") {
+    Harness h;
+    VolumeScene s(h);
+    const std::string missing = std::string(kColourSource) + "\n";
+    s.draw.vertexShader = h.device->CreateShader(gpu::STAGE_VERTEX, missing.c_str(), 1 | 1u << 3);
+    CHECK(decision_of(h, s.draw) != kLeftOut);
+}
+
+TEST_CASE("device: the vertex colour's alpha from the constants and the texture factor's prove a volume away too") {
+    Harness h;
+    VolumeScene s(h);
+    // the material's diffuse alpha, at byte 844 of the vertex constants
+    s.draw.vertexShader = h.device->CreateShader(gpu::STAGE_VERTEX, kMaterialSource, 1);
+    s.constants_v.assign(848, 0);
+    s.draw.vertexConstants = s.constants_v.data();
+    s.draw.vertexConstantBytes = 848;
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    const float one = 1;
+    std::memcpy(s.constants_v.data() + 844, &one, sizeof one);
+    ++s.draw.vertexConstantsGeneration;
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedOpaque));
+    // textureFactor.a, at byte 316 of the pixel constants, is what the alpha is of another program
+    s.draw.pixelShader = h.device->CreateShader(gpu::STAGE_PIXEL, kFactorSource, 0);
+    s.set_pixel_constant(316, 0);
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    s.set_pixel_constant(316, 1.0f / 255);
+    CHECK(decision_of(h, s.draw) != kLeftOut);
+}
+
+TEST_CASE("device: a textured draw is left out only for a texture whose alpha is known to be finite") {
+    Harness h;
+    VolumeScene s(h, kTexturedShadowSource);
+    s.draw.textures[0] = s.texture;
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+    Scene other(h);
+    s.draw.textures[0] = other.colour;   // a target: its content is not known
+    CHECK(decision_of(h, s.draw) != kLeftOut);
+    s.draw.textures[0] = nullptr;        // the white stand-in
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+}
+
+TEST_CASE("device: with JET2_GXM_DISCARD=check the volume is recorded, for the second drawing of a shot") {
+    const DiscardSwitch check("check");
+    Harness h;
+    Scene plain(h);
+    VolumeScene volume(h);
+    h.drain();
+    h.render.clear();
+    h.device->Submit(plain.draw);
+    h.device->Submit(volume.draw);
+    h.device->Submit(plain.draw);
+    h.frame();
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 3);
+    CHECK(draws[1].alpha == decided(AlphaDecision::kDrawsNothing));
+    CHECK(h.render.left_out_draws == 0);
+}
+
+TEST_CASE("device: with JET2_GXM_DISCARD=keep the volume is drawn with the game's test") {
+    const DiscardSwitch keep("keep");
+    Harness h;
+    VolumeScene s(h);
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptSwitch));
 }

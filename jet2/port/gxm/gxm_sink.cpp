@@ -616,7 +616,17 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
     census_.add(seen);
 }
 
+void GxmSink::left_out(uint32_t draws, uint32_t indices) {
+    if (census_frame_) census_.left_out(draws, indices);
+}
+
 void GxmSink::draw(const SinkDraw& draw) {
+    // A draw that draws nothing (alpha.h) is recorded only for the check of the alpha rules, whose second drawing draws
+    // it with the test kept: the first, as every other frame, makes no call for it.
+    if (static_cast<AlphaDecision>(draw.alpha) == AlphaDecision::kDrawsNothing && !keep_alpha_test_) {
+        left_out(1, draw.index_count);
+        return;
+    }
     if (draw_records_++ % kTimedDraw != 0) {
         submit(draw, false);
         return;

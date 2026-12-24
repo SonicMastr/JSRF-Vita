@@ -83,6 +83,8 @@ public:
                                  const uint32_t* indices, uint32_t index_count, void* block) = 0;
     virtual void release_geometry(gpu::Geometry* geometry) = 0;
     virtual void draw(const SinkDraw& draw) = 0;
+    // The draws of the frame about to end that the device left out, for the census (AlphaDecision::kDrawsNothing).
+    virtual void left_out(uint32_t draws, uint32_t indices) { (void)draws, (void)indices; }
     // `frame` counts Presents from 0, as FrameSlots::begin's: the GPU's end of this frame frees its slot.
     virtual void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) = 0;
     virtual void present(uint32_t frame) = 0;

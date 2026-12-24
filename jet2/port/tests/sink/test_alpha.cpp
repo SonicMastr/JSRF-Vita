@@ -414,3 +414,110 @@ TEST_CASE("alpha: an output that is exactly 1") {
     b.vertex = 1;
     CHECK_FALSE(alpha_is_one(AlphaFormula(), b));
 }
+
+// ---- the proof that every fragment fails the test --------------------------------------------------------------------
+
+namespace {
+// A formula of the vertex colour^`vertex`, the factor^`factor` and texture 0^`texture`.
+AlphaFormula made_of(uint8_t vertex, uint8_t factor = 0, uint8_t texture = 0, bool keeps_equal = false) {
+    AlphaFormula f;
+    f.known = true;
+    f.vertex = vertex;
+    f.factor = factor;
+    f.texture[0] = texture;
+    f.keeps_equal = keeps_equal;
+    return f;
+}
+AlphaInputs inputs(AlphaInput vertex, AlphaInput factor = AlphaInput::kUnknown,
+                   AlphaInput texture = AlphaInput::kUnknown) {
+    AlphaInputs i;
+    i.vertex = vertex;
+    i.factor = factor;
+    i.texture[0] = texture;
+    return i;
+}
+constexpr AlphaInput kZero = AlphaInput::kZero, kFinite = AlphaInput::kFinite, kUnknown = AlphaInput::kUnknown;
+const float kNan = std::numeric_limits<float>::quiet_NaN(), kInf = std::numeric_limits<float>::infinity();
+}  // namespace
+
+TEST_CASE("alpha: an input of exactly 0 makes every fragment fail a > r, and a >= r for r of 1 or more") {
+    CHECK(every_fragment_fails(made_of(1), inputs(kZero), 0));       // a > 0
+    CHECK(every_fragment_fails(made_of(1), inputs(kZero), 255));     // a > r
+    CHECK_FALSE(every_fragment_fails(made_of(1, 0, 0, true), inputs(kZero), 0));   // a >= 0 keeps alpha 0
+    CHECK(every_fragment_fails(made_of(1, 0, 0, true), inputs(kZero), 1));         // a >= 1
+    CHECK(every_fragment_fails(made_of(1, 0, 0, true), inputs(kZero), 128));
+    CHECK(every_fragment_fails(made_of(2), inputs(kZero), 0));       // vertex^2
+    // a reference that says nothing
+    CHECK_FALSE(every_fragment_fails(made_of(1), inputs(kZero), kNan));
+    CHECK_FALSE(every_fragment_fails(made_of(1), inputs(kZero), -1));
+    // the vertex colour is not 0 everywhere
+    CHECK_FALSE(every_fragment_fails(made_of(1), inputs(kFinite), 0));
+    CHECK_FALSE(every_fragment_fails(made_of(1), inputs(kUnknown), 0));
+    // a formula without the vertex colour: nothing of it is looked at
+    CHECK_FALSE(every_fragment_fails(made_of(0, 1), inputs(kZero, kFinite), 0));
+    CHECK(every_fragment_fails(made_of(0, 1), inputs(kUnknown, kZero), 0));
+    // no input at all: the alpha is 1
+    CHECK_FALSE(every_fragment_fails(made_of(0), inputs(kZero, kZero, kZero), 0));
+    AlphaFormula unknown = made_of(1);
+    unknown.known = false;
+    CHECK_FALSE(every_fragment_fails(unknown, inputs(kZero), 0));
+}
+
+TEST_CASE("alpha: a product with a texture and the factor fails only where one is 0 and the others are finite") {
+    const AlphaFormula all = made_of(1, 1, 1);
+    CHECK(every_fragment_fails(all, inputs(kZero, kFinite, kFinite), 0));
+    CHECK(every_fragment_fails(all, inputs(kFinite, kZero, kFinite), 0));
+    CHECK_FALSE(every_fragment_fails(all, inputs(kFinite, kFinite, kFinite), 0));
+    // an input that may be anything, a target's texels or a NaN among them, times 0 need not be 0
+    CHECK_FALSE(every_fragment_fails(all, inputs(kZero, kFinite, kUnknown), 0));
+    CHECK_FALSE(every_fragment_fails(all, inputs(kZero, kUnknown, kFinite), 0));
+    CHECK_FALSE(every_fragment_fails(all, inputs(kUnknown, kZero, kFinite), 0));
+    // every unit the formula multiplies counts
+    AlphaFormula two = made_of(1, 0, 1);
+    two.texture[1] = 1;
+    AlphaInputs both = inputs(kZero, kUnknown, kFinite);
+    CHECK_FALSE(every_fragment_fails(two, both, 0));
+    both.texture[1] = kFinite;
+    CHECK(every_fragment_fails(two, both, 0));
+}
+
+TEST_CASE("alpha: what a constant and a vertex colour are to the proof") {
+    CHECK(alpha_input(0.0f) == kZero);
+    CHECK(alpha_input(-0.0f) == kZero);
+    CHECK(alpha_input(1.0f / 255) == kFinite);
+    CHECK(alpha_input(1.0f) == kFinite);
+    CHECK(alpha_input(kNan) == kUnknown);
+    CHECK(alpha_input(kInf) == kUnknown);
+    CHECK(alpha_input(-1.0f / 255) == kUnknown);
+    // kept geometry: the smallest and the largest w of all the vertices; a smallest of -1 marks a NaN
+    CHECK(vertex_input(0, 0) == kZero);
+    CHECK(vertex_input(-0.0f, 0) == kZero);
+    CHECK(vertex_input(0, 1.0f / 255) == kFinite);   // one vertex at 1/255
+    CHECK(vertex_input(1, 1) == kFinite);
+    CHECK(vertex_input(-1, 0) == kUnknown);
+    CHECK(vertex_input(0, kInf) == kUnknown);
+    CHECK(vertex_input(0, kNan) == kUnknown);
+}
+
+TEST_CASE("alpha: the vertex colour's from the vertex constants") {
+    const float constants[] = {0.0f, 0.5f, -0.0f, kNan, 1e-30f, -1.0f, kInf};
+    const auto at = [&](VertexAlpha::Kind kind, int offset, int factor = 0) {
+        const VertexAlpha from{kind, 0, static_cast<uint16_t>(4 * offset), static_cast<uint16_t>(4 * factor)};
+        return constant_vertex_input(from, constants, sizeof constants);
+    };
+    CHECK(at(VertexAlpha::kConstant, 0) == kZero);
+    CHECK(at(VertexAlpha::kConstant, 2) == kZero);   // -0.0
+    CHECK(at(VertexAlpha::kConstant, 1) == kFinite);
+    CHECK(at(VertexAlpha::kConstant, 3) == kUnknown);
+    CHECK(at(VertexAlpha::kConstant, 5) == kUnknown);
+    CHECK(at(VertexAlpha::kConstant, 6) == kUnknown);
+    CHECK(at(VertexAlpha::kConstant, 7) == kUnknown);   // past the bytes
+    CHECK(at(VertexAlpha::kOne, 0) == kFinite);
+    CHECK(at(VertexAlpha::kAttribute, 0) == kUnknown);
+    CHECK(at(VertexAlpha::kUnknown, 0) == kUnknown);
+    CHECK(at(VertexAlpha::kProduct, 0, 1) == kZero);
+    CHECK(at(VertexAlpha::kProduct, 1, 0) == kZero);
+    CHECK(at(VertexAlpha::kProduct, 0, 3) == kUnknown);   // 0 times a NaN
+    CHECK(at(VertexAlpha::kProduct, 1, 1) == kFinite);
+    CHECK(at(VertexAlpha::kProduct, 4, 4) == kFinite);    // rounds to 0 here, but neither is 0
+}

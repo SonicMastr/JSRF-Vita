@@ -260,3 +260,32 @@ TEST_CASE("census: the texture with the most indices kept for its alpha is descr
               "keeps a > 0/255; scale 1 0.5"));
     CHECK(has("gxm census   grid row  1: ff ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff"));
 }
+
+TEST_CASE("census: draws left out for drawing nothing are in the alpha test line and in no other total") {
+    DrawCensus census;
+    CensusDraw opaque;
+    opaque.program = 0x11;
+    opaque.indices = 30;
+    census.add(opaque);
+    census.left_out(2, 24000);
+    std::vector<std::string> lines;
+    const auto keep = [](void* context, const char* line) {
+        static_cast<std::vector<std::string>*>(context)->push_back(line);
+    };
+    census.report(keep, &lines, 3);
+    REQUIRE(lines.size() >= 2);
+    CHECK(lines[0].rfind("gxm census of frame 3: 1 draws: opaque 1,", 0) == 0);
+    CHECK(lines[1] ==
+          "gxm census alpha test (draws/indices): no test 1/30, draws nothing 2/24000, blended and kept: depth write 0, "
+          "blend factors 0; triangle cells held by 0 geometries, 0 bytes");
+    // a frame of nothing but draws left out is reported too, and the next one starts again
+    lines.clear();
+    census.left_out(1, 6);
+    census.report(keep, &lines, 4);
+    REQUIRE_FALSE(lines.empty());
+    CHECK(lines[0].rfind("gxm census of frame 4: 0 draws:", 0) == 0);
+    CHECK(lines[1].rfind("gxm census alpha test (draws/indices): draws nothing 1/6,", 0) == 0);
+    lines.clear();
+    census.report(keep, &lines, 5);
+    CHECK(lines.empty());
+}

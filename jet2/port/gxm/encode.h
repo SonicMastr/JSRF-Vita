@@ -81,6 +81,11 @@ public:
     // next is still being read.
     bool submit(const gpu::Draw& draw, const DrawInfo& info);
     bool submit(const gpu::Draw& draw) { return submit(draw, DrawInfo(draw)); }
+    // A draw of `indices` indices that was not submitted because it draws nothing: counted into the frame's end record.
+    void leave_out(uint32_t indices) {
+        ++left_out_draws_;
+        left_out_indices_ += indices;
+    }
     void end_frame(gpu::Texture* back, UINT width, UINT height);
     // Ends the frame; waits while the render thread is still on the frame before.
     void present();
@@ -126,6 +131,7 @@ private:
     uint32_t frame_ = 0;
     bool slot_begun_ = false;
     bool ended_ = false;  // end_frame recorded, present not yet
+    uint32_t left_out_draws_ = 0, left_out_indices_ = 0;   // since the last end_frame (leave_out)
     LastConstants last_vertex_constants_, last_pixel_constants_;
 };
 

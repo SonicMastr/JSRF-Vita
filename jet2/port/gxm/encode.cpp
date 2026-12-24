@@ -341,6 +341,9 @@ void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
     r->back.set(back);
     r->width = width;
     r->height = height;
+    r->left_out_draws = left_out_draws_;
+    r->left_out_indices = left_out_indices_;
+    left_out_draws_ = left_out_indices_ = 0;
     ring_.commit();
     ring_.wake();  // the rest of the frame goes to the GPU now, not when the next batch is full
     ended_ = true;

@@ -164,7 +164,7 @@ namespace {
 const char* const kDecisionNames[] = {"no test", "removed proven", "removed blend", "removed region",
                                       "removed triangles", "kept by switch", "kept other discard", "kept no variant",
                                       "kept formula", "kept texture alpha", "kept region", "kept vertex alpha",
-                                      "kept unkept vertex alpha", "kept factor"};
+                                      "kept unkept vertex alpha", "kept factor", "draws nothing"};
 static_assert(sizeof kDecisionNames / sizeof *kDecisionNames == static_cast<size_t>(AlphaDecision::kCount), "");
 }  // namespace
 
@@ -210,7 +210,8 @@ void DrawCensus::report_kept(void (*log)(void* context, const char* line), void*
 }
 
 void DrawCensus::report(void (*log)(void* context, const char* line), void* context, uint32_t frame) {
-    if (log != nullptr && draws_ != 0) {
+    // a frame of nothing but draws left out is reported too
+    if (log != nullptr && (draws_ != 0 || decisions_[static_cast<int>(AlphaDecision::kDrawsNothing)] != 0)) {
         char line[640];
         std::snprintf(line, sizeof line,
                       "gxm census of frame %u: %u draws: opaque %u, opaque with discard %u, blended %u, blended with "
