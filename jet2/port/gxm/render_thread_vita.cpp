@@ -120,6 +120,8 @@ void RenderThread::run() {
     config.presented = &presented;
     config.shot_folder = std::getenv("JET2_SHOT_DIR");
     config.census = census_wanted();
+    const char* const changes = std::getenv("JET2_GXM_CHANGES");
+    config.changes = changes != nullptr && std::strcmp(changes, "1") == 0;
     // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
     SemaWake vertex_wake, fragment_wake;
     std::string wake_error;

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstring>
 
+#include "../profile/ab_switch.h"
+
 // The sleeping protocol, the same in both directions. The sleeper stores "asleep", then looks at the other side's
 // position again; the waker stores the position, then looks at "asleep". All four accesses are sequentially consistent,
 // so at least one of the two sees the other: no wake-up is lost. (Fences would do the same, but ThreadSanitizer does
@@ -12,6 +14,10 @@
 namespace jet2::gxm {
 
 namespace {
+
+// M41: pop() takes the size front() read of its record, and does not read the header again after the record was used:
+// by then the producer may have written the next records into the same line. Off: it reads the header.
+jet2::ab::Switch kept_size("JET2_M41_RING");
 
 // Whether position `position` has reached `target`, positions wrapping at 2^32.
 bool reached(uint32_t position, uint32_t target) { return static_cast<int32_t>(position - target) >= 0; }
@@ -109,14 +115,21 @@ const RecordHeader* Ring::front() {
             if (read_ == head_seen_) return nullptr;
         }
         const auto* header = reinterpret_cast<const RecordHeader*>(memory_ + (read_ & mask_));
-        if (header->type != kPaddingType) return header;
+        if (header->type != kPaddingType) {
+            front_bytes_ = header->size;
+            return header;
+        }
         advance(header->size);
     }
 }
 
 void Ring::pop() {
-    const auto* header = reinterpret_cast<const RecordHeader*>(memory_ + (read_ & mask_));
-    advance(header->size);
+    // 0: no front() since the last pop (the tests pop several records after one), so the header says.
+    const uint32_t bytes = front_bytes_ != 0 && kept_size.on()
+                               ? front_bytes_
+                               : reinterpret_cast<const RecordHeader*>(memory_ + (read_ & mask_))->size;
+    front_bytes_ = 0;
+    advance(bytes);
 }
 
 void Ring::advance(uint32_t bytes) {
