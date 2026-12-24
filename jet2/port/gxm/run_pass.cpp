@@ -64,6 +64,7 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     if (mode_ != RunsMode::kCount && !draw_runs.on()) return;
     const jet2gxm::GeometryPlan& plan = geometry->kept->plan;
     const auto untested = [this, &plan](Untested why) {
+        if (!runs_counted(mode_)) return;
         ++untested_[static_cast<int>(why)];
         untested_vertices_[static_cast<int>(why)] += plan.vertex_count;
     };
@@ -112,6 +113,14 @@ void RunPass::held(size_t bytes, bool added) {
 
 bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) {
     if (mode_ == RunsMode::kOff || frames == 0) return false;
+    if (!runs_counted(mode_)) {
+        const uint32_t meshes = meshes_.load(std::memory_order_relaxed);
+        if (meshes == 0) return false;
+        line = "gxm: runs: " + std::to_string(meshes) + " meshes hold " +
+               std::to_string(bytes_.load(std::memory_order_relaxed)) +
+               " bytes of runs (JET2_GXM_RUNS=count says what is left out)";
+        return true;
+    }
     enum { kDraws, kLeftWhole, kCutMeshes, kTriangles, kOutside, kRunsLooked, kRanges, kDrawnIndices, kIndices,
            kVertices, kVerticesLeft, kUs, kUntestedDraws, kUntestedVertices };
     const std::atomic<uint32_t>* const counts[kCounts] = {
@@ -162,14 +171,16 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     const auto add = [](std::atomic<uint32_t>& to, uint64_t n) {
         to.fetch_add(static_cast<uint32_t>(n), std::memory_order_relaxed);
     };
-    const auto untested = [this, &add, &draw] {
+    const bool counting = runs_counted(mode_);
+    const auto untested = [this, &add, &draw, counting] {
+        if (!counting) return;
         add(tally_.untested, 1);
         add(tally_.untested_vertices, draw.plan->vertex_count);
     };
     if (draw.box->order == CellOrder::kNone || draw.order != draw.box->order) return untested();
     if (!(draw.viewport[2] > 0) || !(draw.viewport[3] > 0) || draw.width == 0 || draw.height == 0) return untested();
     // every 16th test is timed, and counted as 16: the clock costs about what a small mesh's test does
-    const bool timed = tests_++ % 16 == 0;
+    const bool timed = counting && tests_++ % 16 == 0;
     const auto began = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 
     // what the draw can write: the scissor, widened to whole tiles (state.cpp set_scissor), within the target
@@ -209,6 +220,9 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
         add(tally_.us, 16 * static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(took).count()));
     }
 
+    if (drawing) request.count = count;
+    if (!counting) return;
+
     add(tally_.draws, 1);
     add(tally_.whole, side == MeshSide::kOut || count == 0);
     add(tally_.cut, side == MeshSide::kCut);
@@ -221,9 +235,7 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     for (uint32_t i = 0; count != kDrawWhole && i < count; ++i) drawn += out[i].count;
     add(tally_.drawn_indices, drawn);
     add(tally_.vertices, draw.plan->vertex_count);
-    if (drawing) {
-        request.count = count;
-    } else if (count != kDrawWhole && !draw.runs->indices.empty()) {
+    if (!drawing && count != kDrawWhole && !draw.runs->indices.empty()) {
         add(tally_.vertices_left, vertices_left_out(*draw.runs, out, count, scratch_));
     }
 }

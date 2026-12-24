@@ -2039,11 +2039,9 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     CHECK_FALSE(draws[3].cut);
     const std::string line = s.runs_line();
     CAPTURE(line);
-    // two tested draws of four; their 1536 indices, 384 submitted
-    CHECK(line.find("a frame 2 draws with runs (2 kept without, 1 left out whole, 1 cut by the view's edge), "
-                    "512 triangles, 384 out of view; indices 384 of 1536") != std::string::npos);
-    CHECK(line.find("without runs: program 1 (162 vertices), lines 1 (162), one run 0 (0), other 0 (0)") !=
-          std::string::npos);
+    // drawing counts nothing and reads no clock: that is "count" and "check"
+    CHECK(line.find("gxm: runs: 1 meshes hold") == 0);
+    CHECK(line.find("draws with runs") == std::string::npos);
 }
 
 TEST_CASE("device: the ranges are the same decided inline and on the encode thread") {

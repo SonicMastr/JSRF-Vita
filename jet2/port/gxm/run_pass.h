@@ -71,6 +71,9 @@ enum class Untested : uint8_t {
 };
 constexpr int kUntested = static_cast<int>(Untested::kCount_);
 
+// Whether the mode counts what the requests came to (and reads the clock): drawing does neither.
+inline bool runs_counted(RunsMode mode) { return mode == RunsMode::kCount || mode == RunsMode::kCheck; }
+
 // What the requests came to, since the start: written where the draws are decided, read by the device layer's thread. 32 bits, which
 // wrap (an 8-byte atomic needs a library the port does not link).
 struct RunTally {
@@ -107,7 +110,8 @@ public:
     // its creation, before any record names it.
     void held(size_t bytes, bool added);
 
-    // What the draws since the last report came to, over `frames` frames; false when there is nothing to say. The device
+    // What the draws since the last report came to, over `frames` frames (drawing: only how many meshes hold runs);
+    // false when there is nothing to say. The device
     // layer's thread calls it once the recording half has settled (GxmDevice::stats).
     bool report(uint64_t frames, const RunTally& tally, std::string& line);
 
