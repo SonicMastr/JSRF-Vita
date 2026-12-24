@@ -53,6 +53,11 @@ class HostEdits(unittest.TestCase):
                         .startswith('#ifdef __vita__\n\treturn false;'))
         self.assertIn('#ifdef __vita__\nbool HostMouseLook() { return false; }', texts['window.cpp'])
 
+    def test_the_hints_on_the_screen_never_name_a_key_on_the_vita(self):
+        text = self.patched()['input.cpp']
+        self.assertTrue(self.body(text, 'extern "C" const char * HostKeyHint(int control)')
+                        .startswith('#ifdef __vita__\n\treturn nullptr;'))
+
     def test_the_input_log_is_off_unless_asked_for_on_the_vita(self):
         text = self.patched()['inputlog.cpp']
         self.assertIn('#ifdef __vita__\n\t\tif (env && atoi(env) != 0) StartLog();', text)
