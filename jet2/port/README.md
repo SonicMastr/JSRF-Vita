@@ -78,3 +78,30 @@ With `--device-timing 1` the device line ends with the draws prepared and how of
 (The numbers are made up to show the fields. `samplers` counts stages, so it can exceed the draws.) A part is made
 again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
 attributes into the vertex header's buffer.
+
+## The scans of new textures and meshes (`JET2_GXM_SCANS`)
+
+A new texture's texels and a new mesh's vertices are scanned for facts that only make their draws cheaper: draws
+without the alpha test or without blending, fewer constant rows, shadow volumes left out (`gxm/scans.h`). By default a
+thread of low priority does the scans after the creation, on the cores that are idle when a scene is cut to, so the cut
+does not wait for them. A draw made before its object's results have arrived (a frame or more later) is drawn with the
+same picture, only without the saving. Set it with `--env JET2_GXM_SCANS=<value>`.
+
+| Value | What happens |
+|---|---|
+| `worker` (default) | the scan thread scans; a creation past 8 MB of data waiting to be scanned is scanned at once |
+| `inline` | every creation is scanned at once, on the thread that creates: the reference |
+
+Any other value means `worker`. The boot log says which is in effect. Each second with creations the log has, as they
+apply:
+
+```
+gxm: textures created 52 in 25.0 ms: unswizzle and convert 9.0, alpha scan and grid 0.0, staging copy 12.0, rest 4.0
+gxm: geometry created 210 in 8.0 ms: scans 0.0, staging copy 5.0, rest 3.0
+gxm: scans on the worker: 262 jobs, 5600000 bytes, 130.0 ms, at most 9 frames to publication, 0 scanned at once
+```
+
+(The numbers are made up to show the fields.) The times of the first two lines are the creating thread's. The third is
+the scan thread's work whose results arrived in that second: `frames to publication` is the longest wait from a
+creation to its results reaching the object, and `scanned at once` counts creations the creating thread had to scan
+itself because 8 MB were already waiting; if it is often not 0, the limit is too small for the scene.
