@@ -159,6 +159,31 @@ struct PrepareCensus {
     }
 };
 
+// A word read by a load into a core register. The change tests that read their inputs where they lie
+// (JET2_M56_INPUTS) are made of these: the arrays the other tests build are copied with NEON and compared in core
+// registers (CPU capture m3317-street: the two tests below 0.65 ms a frame, the vertex key's copy beside them).
+// volatile: else clang takes a float it has loaded already out of its NEON register, lane by lane.
+typedef uint32_t __attribute__((may_alias)) AliasedWord;
+__attribute__((always_inline)) inline uint32_t core_word(const void * at) {
+    return *static_cast<const volatile AliasedWord *>(at);
+}
+
+// Whether the vertex constants' key (Prepare's GxmKey: six words of state, then the header by the screen's serial and
+// the reversed depth, then a zero) is the one in last. Its twelve words are read where they lie.
+__attribute__((always_inline)) inline bool vertex_key_unchanged(const void * last, uint32_t state, uint32_t bytes,
+                                                               uint32_t mode, uint32_t fixed0, uint32_t ambient,
+                                                               uint32_t programmed, uint32_t serial,
+                                                               const void * reverse) {
+    const uint8_t * l = static_cast<const uint8_t *>(last), * r = static_cast<const uint8_t *>(reverse);
+    const uint32_t differs = (core_word(l) ^ state) | (core_word(l + 4) ^ bytes) | (core_word(l + 8) ^ mode) |
+                             (core_word(l + 12) ^ fixed0) | (core_word(l + 16) ^ ambient) |
+                             (core_word(l + 20) ^ programmed) | (core_word(l + 24) ^ serial) |
+                             (core_word(l + 28) ^ core_word(r)) | (core_word(l + 32) ^ core_word(r + 4)) |
+                             (core_word(l + 36) ^ core_word(r + 8)) | (core_word(l + 40) ^ core_word(r + 12)) |
+                             core_word(l + 44);
+    return differs == 0;
+}
+
 // What the parts of the draw before were made from. One thread's. Each function answers "make it again?" and takes
 // the answer as done: the part's mark is cleared and the inputs given are kept.
 class PreparedParts {
@@ -202,9 +227,17 @@ public:
     bool pixel_key(const uint32_t (&inputs)[6]) { return stale(kPartPixelKey, kCensusPixelKey, inputs, key_); }
     void pixel_key_failed() { dirty_ |= kPartPixelKey; }
 
-    // inputs: the textures' coordinate scales and blur steps.
-    bool pixel_constants(const uint32_t (&inputs)[16]) {
+    // inputs: the textures' coordinate scales and blur steps. plain: they are the defaults, every scale 1 and every
+    // blur 0.
+    bool pixel_constants(const uint32_t (&inputs)[16], bool plain = false) {
+        scales_plain_ = plain;
         return stale(kPartPixelConstants, kCensusPixelConstants, inputs, scales_);
+    }
+
+    // True when pixel_constants would answer no, known without the inputs: a draw of no scaled and no blurred texture
+    // (scaled false) after a part made from the defaults and not marked since. Most draws.
+    bool pixel_constants_unchanged(bool scaled) const {
+        return !scaled && scales_plain_ && !(dirty_ & kPartPixelConstants);
     }
 
     bool fixed_state(uint32_t inputs) {
@@ -223,6 +256,19 @@ public:
         if (!stale(kPartGeometry, kCensusGeometry, inputs, geometry_)) return false;
         geometry_serial_++;
         return true;
+    }
+
+    // True when geometry() would answer no for these twelve words, read where they lie: no array is built.
+    __attribute__((always_inline)) bool geometry_unchanged(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3,
+                                                           uint32_t w4, uint32_t w5, uint32_t w6, uint32_t w7,
+                                                           uint32_t w8, uint32_t w9, uint32_t w10,
+                                                           uint32_t w11) const {
+        if (dirty_ & kPartGeometry) return false;
+        const uint32_t * l = geometry_;
+        return !((core_word(l) ^ w0) | (core_word(l + 1) ^ w1) | (core_word(l + 2) ^ w2) | (core_word(l + 3) ^ w3) |
+                 (core_word(l + 4) ^ w4) | (core_word(l + 5) ^ w5) | (core_word(l + 6) ^ w6) |
+                 (core_word(l + 7) ^ w7) | (core_word(l + 8) ^ w8) | (core_word(l + 9) ^ w9) |
+                 (core_word(l + 10) ^ w10) | (core_word(l + 11) ^ w11));
     }
 
     // The header is kept in a buffer for each kind of vertex shader. True when this one is behind the geometry.
@@ -283,6 +329,7 @@ private:
     uint32_t samplers_[4][1] = {};
     uint32_t geometry_[12] = {};
     uint32_t scales_[16] = {};
+    bool scales_plain_ = false;   // scales_ holds the defaults
 };
 
 // The device thread's one instance: Prepare and the writers of its inputs.

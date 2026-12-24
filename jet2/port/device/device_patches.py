@@ -899,6 +899,15 @@ PARTS = [
            '\tstatic VertexHeader jet2_screen;\n'
            '\tuint32_t jet2_geometry[12];\n'
            '\tstatic_assert(sizeof s_viewport == 6 * 4, "[jet2/port] the viewport\'s six words");\n'
+           '\t// [jet2/port] (JET2_M56_INPUTS) the twelve words are first compared where they lie: a draw placed as the\n'
+           '\t// one before builds no array of them\n'
+           '\tconst bool jet2_same = jet2_quick && jet2::device::prepared_parts.geometry_unchanged(\n'
+           '\t\t(uint32_t)(uintptr_t)b.colour, s_targetEpoch, (uint32_t)place, jet2::device::core_word(&s_viewport.X),\n'
+           '\t\tjet2::device::core_word(&s_viewport.Y), jet2::device::core_word(&s_viewport.Width),\n'
+           '\t\tjet2::device::core_word(&s_viewport.Height), jet2::device::core_word(&s_viewport.MinZ),\n'
+           '\t\tjet2::device::core_word(&s_viewport.MaxZ), jet2::device::core_word(&s_wideScale),\n'
+           '\t\tjet2::device::core_word(&s_placeMove), (uint32_t)s_renderTarget->Data);\n'
+           '\tif (!jet2_same) {\n'
            '\tjet2_geometry[0] = (uint32_t)(uintptr_t)b.colour;\n'
            '\tjet2_geometry[1] = s_targetEpoch;\n'
            '\tjet2_geometry[2] = place;\n'
@@ -906,7 +915,8 @@ PARTS = [
            '\tmemcpy(&jet2_geometry[9], &s_wideScale, 4);\n'
            '\tmemcpy(&jet2_geometry[10], &s_placeMove, 4);\n'
            '\tjet2_geometry[11] = (uint32_t)s_renderTarget->Data;\n'
-           '\tif (jet2::device::prepared_parts.geometry(jet2_geometry)) {\n', 'its inputs'),
+           '\t}\n'
+           '\tif (!jet2_same && jet2::device::prepared_parts.geometry(jet2_geometry)) {\n', 'its inputs'),
     ('device.cpp', '\n\tVertexShaderObject * object = CurrentProgramObject();\n\tbool programmed = object && '
      '!object->program.empty();\n\tbool transformed = !object && (s_vertexHandle & 0xE) == 4;\n\n\tVertexHeader & head '
      '= programmed ? s_programConstants.head : s_fixedConstants.head;\n',
@@ -947,12 +957,23 @@ PARTS = [
     before('device.cpp', '\tstatic struct PixelInputs {\n',
            '\t// [jet2/port] their inputs are read again only when a state word of theirs or a texture\'s scale or blur '
            'changed\n'
+           '\t// (JET2_M56_INPUTS: a draw of no scaled and no blurred texture after another is known so without them)\n'
+           '\tif (!(jet2_quick && jet2::device::prepared_parts.pixel_constants_unchanged(jet2_scaled != 0))) {\n'
            '\tuint32_t jet2_scales[16];\n'
            '\tstatic_assert(sizeof scales == 32 && sizeof blur == 32, "[jet2/port] sixteen floats");\n'
            '\tmemcpy(jet2_scales, scales, 32);\n'
            '\tmemcpy(jet2_scales + 8, blur, 32);\n'
-           '\tif (jet2::device::prepared_parts.pixel_constants(jet2_scales)) {\n', 'the part'),
-    before('device.cpp', '\td.pixelConstants = &s_pixelConstants;\n', '\t}\n', 'its end'),
+           '\tif (jet2::device::prepared_parts.pixel_constants(jet2_scales, jet2_quick && !jet2_scaled)) {\n', 'the part'),
+    before('device.cpp', '\td.pixelConstants = &s_pixelConstants;\n', '\t}\n\t}\n', 'its end'),
+    # whether any stage has a scale or a blur other than the default, at the three places that give one
+    after('device.cpp', 'float scales[4][2] = { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 1, 1 } };\n',
+          '\tuint32_t jet2_scaled = 0;   // [jet2/port] non-zero: a stage\'s scale or blur is not the default\n'
+          '\tconst bool jet2_quick = jet2::device::quick_inputs.on();\n', 'whether a stage is scaled'),
+    before('device.cpp', 'scales[i][0] = 1.0f / info.width;', 'jet2_scaled = 1;\n\t\t\t\t\t\t', 'a linear target'),
+    before('device.cpp', 'blur[i][0] = 1.0f / target->hostWidth;', 'jet2_scaled = 1;\n\t\t\t\t\t\t\t', 'a blurred one'),
+    after('device.cpp', 'scales[i][1] = memo.host.scaleV;\n',
+          '\t\t\tjet2_scaled |= (jet2::device::core_word(&memo.host.scaleU) ^ 0x3F800000u) |\n'
+          '\t\t\t               (jet2::device::core_word(&memo.host.scaleV) ^ 0x3F800000u);\n', 'a linear texture'),
     # each stage's sampler, and the fixed state
     ('device.cpp', 'if (views[i]) d.samplers[i] = SamplerOf(i, smooth[i], hd[i]);',
      'if (views[i] && jet2::device::prepared_parts.sampler(i, (uint32_t)smooth[i] | (uint32_t)hd[i] << 1 |\n'
@@ -1085,8 +1106,6 @@ PREPARE_FAST = [
           '\tstatic uint32_t jet2_screenSerial;\n', 'their serial'),
     ('device.cpp', 'memcpy(key.head, &head, sizeof key.head);',
      '// [jet2/port] by the serial and the reversed depth alone: the other fields are the screen\'s, copied above\n'
-     '\t\tstatic bool jet2_bySerialLast;\n'
-     '\t\tconst bool jet2_bySerial = jet2::device::prepare_fast.on();\n'
      '\t\tif (jet2_bySerial) {\n'
      '\t\t\tmemcpy(&key.head[0], &jet2_screenSerial, 4);\n'
      '\t\t\tmemcpy(&key.head[1], head.reverse, sizeof head.reverse);\n'
@@ -1098,6 +1117,16 @@ PREPARE_FAST = [
      '\t\t\t: jet2::device::words_differ(&key, &last, jet2_bySerial ? 48 : sizeof key))) {\n'
      '\t\t\tjet2_bySerialLast = jet2_bySerial;\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;', 1,
      'and compared as such'),
+    # (JET2_M56_INPUTS: the twelve words are first compared where they lie; the key is made when one differs)
+    before('device.cpp', 'GxmKey key = { s_gxmState, d.vertexConstantBytes, s_constantMode, fixed[0], rs[RS_AMBIENT], '
+           'programmed, {} };',
+           '// [jet2/port] by the screen\'s serial? and (JET2_M56_INPUTS) the twelve words first compared where they lie\n'
+           '\t\tstatic bool jet2_bySerialLast;\n'
+           '\t\tconst bool jet2_bySerial = jet2::device::prepare_fast.on();\n'
+           '\t\tif (!(jet2_quick && jet2_bySerial && jet2_bySerialLast && jet2::device::vertex_key_unchanged(&last,\n'
+           '\t\t      s_gxmState, d.vertexConstantBytes, s_constantMode, fixed[0], rs[RS_AMBIENT], programmed,\n'
+           '\t\t      jet2_screenSerial, head.reverse))) {\n\t\t', 'the key left unmade'),
+    before('device.cpp', 'd.vertexConstantsGeneration = s_gxmVertexGeneration;\n', '}\n\t\t', 'its end'),
     # the stride of a fetched vertex: four floats an attribute
     ('device.cpp', 'UINT indexCount) {\n\tUINT width = 0;\n\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n',
      'UINT indexCount) {\n\tUINT width = 0;\n'
@@ -1153,6 +1182,42 @@ PACKETS = [
            '\t\t}\n', 'the programmed block'),
 ]
 AFTER_GXM += PACKETS
+
+# JET2_M56_ASK: what this draw's Prepare reads and the cache is unlikely to hold is asked for at the start of the draw,
+# while its kept entry is looked up: each stage's texture header and memo entry, the program's object and the set of the
+# kept table. Hints only, and only for the draw being made.
+ASK_DRAW = '''// [jet2/port] JET2_M56_ASK: the lines this draw reads late, asked for at its start. Nothing is read
+// that the draw would not read, and nothing of a later draw.
+static void AskDraw(UINT count, const WORD * indices, UINT first) {
+\tfor (int i = 0; i < 4; i++) {
+\t\tconst XPixelContainer * t = s_textures[i];
+\t\tif (!t) continue;
+\t\t__builtin_prefetch(&t->Data);
+\t\t__builtin_prefetch(&t->Size);
+\t\t// Prepare's texture memo, at the place Prepare looks (52 bytes: up to three lines)
+\t\tconst TextureMemo & memo = s_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 1023];
+\t\t__builtin_prefetch(&memo.texture);
+\t\t__builtin_prefetch(&memo.found);
+\t\t__builtin_prefetch(&memo.host.hd);
+\t}
+\tif (const VertexShaderObject * object = CurrentProgramObject()) {
+\t\t__builtin_prefetch(&object->program);
+\t\t__builtin_prefetch(&object->constantCount);
+\t\t__builtin_prefetch(&object->shaderCount);
+\t}
+\tconst XResource * buffer = s_streams[0].buffer;
+\tif (buffer && s_keptOn)
+\t\ts_kept.ask(decltype(s_kept)::set_of_words((uint32_t)indices, (uint32_t)buffer->Data, count, first));
+}
+
+'''
+ASK = [
+    before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n', ASK_DRAW,
+           'the lines a draw reads late'),
+    after('device.cpp', 's_watching = nullptr;\n\tif (Dumping() || jet2::device::address_check.on) return false;',
+          '\n\tif (jet2::device::ask_draw.on()) AskDraw(count, indices, first);', 'asked at the start of the draw'),
+]
+AFTER_GXM += ASK
 
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +

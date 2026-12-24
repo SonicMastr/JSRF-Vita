@@ -231,6 +231,41 @@ The game thread's small maths, each made another way with the game's values (`ga
 | `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
 | `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
 
+## The object walks' matrices and sphere tests (`JET2_M50_*`)
+
+A stage object or pickup is placed with a push, a translation, up to three turns, a scale and a store, each a call that
+loads the rows the one before has just stored. `jet2_push_placed` (`engine/MatrixStack.cpp`) does the same steps on
+registers and writes once; `jet2_billboard_bone` does the same for a billboard mesh's matrix without moving the stack
+(`game/place_patches.py`). On by default, `--env JET2_M50_PLACE=0` for the game's calls. `tests/game/test_place.py`
+runs every patched place both ways.
+
+The sphere tests after them read a sphere NEON has just written, and finish with several transfers to the core.
+`JET2_M50_CULL` (on by default) tests in registers and gives the core one word: `IsMeshVisible` and `TestModelVisible`
+without writing a matrix, `CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw
+would turn down is passed by before its matrix is made. The same test holds each answer to the game's and the NEON
+sphere test to the scalar one.
+
+## A particle system's quads are one draw (`JET2_M52_BATCH`)
+
+The game draws a system of mesh particles with one mesh draw a particle (168 quads in 12 systems at 99th Street).
+`CParticleSystem::DrawKind3` now takes the particles of a system whose mesh is one quad (drawing mode 4, one node, one
+part of two triangles) into one draw of up to 21 particles (`game/particle_batch.h`, `game/particle_batch_game.h`):
+the same corners in the same order, each particle's matrix in the constants the game's skinning uses, and its alpha in
+the vertex. Any other system takes the game's path. On by default; `--env JET2_M52_BATCH=0` for the game's draws, or
+`JET2_AB=JET2_M52_BATCH` to alternate in one run.
+
+The draw needs four vertex programs in the shader bank: the game's progress programs of draw mode 4
+(`g_progressProgram04`, `14`, `24`, `34`), changed to take the colour from the vertex (`tools/jet2shaders/extract.py`
+lists them for the bank). A bank without them draws the particles as the game does, and the log says so:
+
+```
+m52: a particle program is NOT in the shader bank (attributes 3f)
+m52: a particle system takes the game's path: no program in the shader bank
+```
+
+With them the first line reads `is in the shader bank`, once for each of the four a stage uses. A system the batch
+does not take for another reason logs its own `takes the game's path:` line, once a reason.
+
 ## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
 
 Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
@@ -276,7 +311,26 @@ The encode thread's work on a draw, done another way with the same records and c
 | `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
 | `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |
 | `JET2_M49_ANSWERS` | the blur and scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units are filled and looked at for a target in one walk |
-| `JET2_M49_PACKET_ASK` | the lines of a draw's packet are asked for at once, as the encode thread takes it from the ring |
 
 `--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
 runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.
+
+## The decider's answers kept with the mesh (`JET2_M55_KEPT_ANSWERS`)
+
+Whether a draw keeps its alpha test, is drawn without blending or is left out is decided on the encode thread
+(`gxm/decider.h`). A kept mesh remembers the answer for its last two sets of inputs (`gxm/decider_memo.h`): programs,
+textures and what is known of their alpha, sampler modes, the state the decisions read, the pixel and vertex alpha facts.
+A draw with the same inputs takes the answer. On by default, `=0` off, `JET2_AB=JET2_M55_KEPT_ANSWERS` in turns. A draw
+with a border sampler is always decided.
+
+`JET2_GXM_DECIDER=check` decides every draw both ways and logs a line a second; anything but 0 is a fault:
+
+```
+gxm: decider check: 0 of 512340 kept answers differ, since the start
+```
+
+`JET2_M49_COUNT=1` also logs what the answers could be taken from (the numbers are made up to show the fields):
+
+```
+gxm: decider: a frame 1270.0 draws of kept meshes, 1200.0 with the inputs of their mesh's last, 1250.0 answered from the mesh, 0.0 with a border sampler; meshes with 1, 2, 3-4, 5+ sets of inputs: 900.0 20.0 1.0 0.0
+```

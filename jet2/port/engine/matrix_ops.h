@@ -19,6 +19,13 @@ inline Row add(Row a, Row b) { return _mm_add_ps(a, b); }
 inline Row sub(Row a, Row b) { return _mm_sub_ps(a, b); }
 inline float lane0(Row row) { return _mm_cvtss_f32(row); }
 inline Row with_lane0(Row row, float value) { return _mm_move_ss(row, _mm_set_ss(value)); }
+inline Row with_lane3(Row row, float value) {
+    float lanes[4];
+    _mm_storeu_ps(lanes, row);
+    lanes[3] = value;
+    return _mm_loadu_ps(lanes);
+}
+inline void store_lane2(float * out, Row row) { _mm_store_ss(out, _mm_shuffle_ps(row, row, _MM_SHUFFLE(2, 2, 2, 2))); }
 // SHUFPS 0E4h, 0E1h or 0C6h: lanes 0 and N change places.
 template <int N> inline Row swap_with_lane0(Row row) {
     return _mm_shuffle_ps(row, row, _MM_SHUFFLE(3, N == 2 ? 0 : 2, N == 1 ? 0 : 1, N));
@@ -33,6 +40,8 @@ inline Row add(Row a, Row b) { return vaddq_f32(a, b); }
 inline Row sub(Row a, Row b) { return vsubq_f32(a, b); }
 inline float lane0(Row row) { return vgetq_lane_f32(row, 0); }
 inline Row with_lane0(Row row, float value) { return vsetq_lane_f32(value, row, 0); }
+inline Row with_lane3(Row row, float value) { return vsetq_lane_f32(value, row, 3); }
+inline void store_lane2(float * out, Row row) { vst1q_lane_f32(out, row, 2); }
 template <int N> inline Row swap_with_lane0(Row row) {
     const float first = vgetq_lane_f32(row, 0);
     const float other = vgetq_lane_f32(row, N);

@@ -9,6 +9,12 @@
 
 #define FASTCALL __attribute__((fastcall))
 
+// What the port's own sphere tests in engine/MatrixStack.cpp take from other units (no assembly has a twin of them).
+float g_someMin;
+float g_someMax;
+float g_viewVolume[4][2];
+float __fastcall vNorm(D3DVECTOR *) { return 0.0f; }
+
 extern "C" {
 void orig_IdentityMatrix();
 void FASTCALL orig_LoadMatrix(float * m);

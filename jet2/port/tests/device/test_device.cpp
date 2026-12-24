@@ -1420,6 +1420,31 @@ TEST_CASE("device: a cut-out keeps its alpha test until its scans are published,
     CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
 }
 
+// The decider keeps its answer with the mesh (decider_memo.h): a publication that changes what the answer was made of
+// must be seen, of the texture alone and of the mesh alone.
+TEST_CASE("device: a mesh's kept answer does not outlive the publication of its texture's scan") {
+    HandHarness h;
+    CutoutScene s(h);
+    h.publish();
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
+    s.draw.textures[0] = s.make_holed(3, 3);   // another texture, its scan waiting
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));
+    h.publish();
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
+}
+
+TEST_CASE("device: a mesh's kept answer does not outlive the publication of its own scan") {
+    HandHarness h;
+    CutoutScene s(h);
+    h.publish();
+    s.use_triangles({0.1f, 0.1f, 0.3f, 0.1f, 0.1f, 0.3f});   // another mesh, its scan waiting
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));
+    h.publish();
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
+}
+
 TEST_CASE("device: a blended draw keeps blending until its texture's alpha is published") {
     HandHarness h;
     CutoutScene s(h);
