@@ -1,8 +1,9 @@
 """The port's edits of Jet2's host/sound.cpp (build/config.py PATCH_LISTS): the effects processor is the port's engine
 (audio/gp_engine.h) with a direct path around it while its effects are idle (audio/effects_path.h), the mixer thread
 calls the port's hooks (audio/sound_port.h), its busiest float loops are vector ones (audio/mixer_math.h), and a voice
-keeps its decoded ADPCM block and pitch step while they stay the same (audio/voice_cache.h). Applied after the edits of
-build/edits.py, on the build's copy of the file."""
+keeps its decoded ADPCM block and pitch step while they stay the same (audio/voice_cache.h), and the resampler's
+kernel fits the first level cache (audio/resampler.h). Applied after the edits of build/edits.py, on the build's copy
+of the file."""
 
 FILE = 'sound.cpp'
 
@@ -14,6 +15,7 @@ def host_edits():
          '#include "../audio/sound_port.h"\n'
          '#include "../audio/mixer_math.h"\n'
          '#include "../audio/voice_cache.h"\n'
+         '#include "../audio/resampler.h"\n'
          'using Dsp56300 = jet2audio::GpEngine;   // the same public surface as host/dsp56300.h\n', 1,
          "the port's effects engine"),
         (FILE, '\tbool muted = getenv("JSRF_MUTE") && atoi(getenv("JSRF_MUTE"));\n',
@@ -85,6 +87,19 @@ def host_edits():
          '\tif (!b.decodedFrom.still(b.data, b.bytes, b.block, b.channels)) b.block = -1;\n'
          '\tdouble step = b.pitchStep.of(b.pitchRegister);\n', 1,
          'no decode of the same bytes and no pow of the same register'),
+        # the resampler's kernel in the first level cache (audio/resampler.h)
+        (FILE, 'constexpr int SINC_PHASES = 512, HISTORY = 512;',
+         'constexpr int SINC_PHASES = jet2audio::RESAMPLER_PHASES, HISTORY = 512;', 1, 'fewer phases of the kernel'),
+        (FILE, 'constexpr int KERNEL_TAPS = 64;\nconstexpr double KERNEL_BETA = 8.0, KERNEL_CUTOFF = 0.91;\n',
+         'constexpr int KERNEL_TAPS = jet2audio::RESAMPLER_TAPS;   // [jet2/port/audio] resampler.h says why not 64\n'
+         'constexpr double KERNEL_BETA = jet2audio::RESAMPLER_BETA, KERNEL_CUTOFF = jet2audio::RESAMPLER_CUTOFF;\n', 1,
+         'a shorter kernel'),
+        (FILE, '\tk.half = (int)ceil(KERNEL_TAPS / 2 * stretch);\n',
+         '\tk.half = jet2audio::ResamplerHalf(KERNEL_TAPS, stretch);\n', 1, 'whole vectors of taps'),
+        (FILE, 'float Attenuation(WORD value) { return value >= 0xFFF ? 0.0f : powf(10.0f, value / (64.0f * -20.0f)); }\n',
+         'float Attenuation(WORD value) {\n'
+         '\tstatic jet2audio::Attenuations gains;   // [jet2/port/audio] no powf for a register that has not changed\n'
+         '\treturn gains.of(value);\n}\n', 1, 'no powf of the same register'),
     ]
 
 
