@@ -124,7 +124,23 @@ bool parse_step(Words & words, Step & step) {
             step.high = words.number();
             if (step.low > step.high) return false;
         }
+        if (words.take("tap")) {
+            if (!button_named(words.next(), step.button)) return false;
+            step.tap_every = words.count();
+            if (step.tap_every <= PRESS_TICKS) return false;   // the button must come up between two presses
+        }
         step.limit = GOTO_LIMIT;
+    } else if (verb == "cans") {
+        step.kind = Kind::cans;
+        step.count = static_cast<int>(words.count());
+        step.limit = WAIT_LIMIT;
+    } else if (verb == "place") {
+        step.kind = Kind::place;
+        step.x = words.number();
+        step.y = words.number();
+        step.z = words.number();
+        step.angle = static_cast<int>(words.count());
+        step.limit = WAIT_LIMIT;
     } else if (verb == "end") {
         step.kind = Kind::end;
     } else {

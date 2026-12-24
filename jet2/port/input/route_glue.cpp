@@ -15,7 +15,10 @@
 
 bool HostPlaying();                                  // host/start.cpp: a camera up and no menu
 unsigned long HostTicks();                           // host/device.cpp: the ticks of the game's logic so far
-extern "C" int HostPlayerState(float * f, int * i);  // src/JSRF/Player/CPlayer.cpp: the first player
+// src/JSRF/Player/CPlayer.cpp: the first player; each is 0 while there is none
+extern "C" int HostPlayerState(float * f, int * i);
+extern "C" int HostPlayerCans(int count);
+extern "C" int HostPlayerPlace(const float * at, int angle);
 // Added to the game's own files by input_patches.py: the mission that runs, and the first player's camera.
 extern "C" int HostRouteMission(int * chapter, int * mission);
 extern "C" int HostRouteCamera(int * view_yaw, int * has_kept_yaw);
@@ -23,6 +26,8 @@ extern "C" int HostRouteCamera(int * view_yaw, int * has_kept_yaw);
 namespace {
 
 void log_line(void *, const char * line) { HostLog("%s", line); }
+bool give_cans(void *, int count) { return HostPlayerCans(count) != 0; }
+bool place_player(void *, const float * at, int angle) { return HostPlayerPlace(at, angle) != 0; }
 
 bool read_file(const char * path, std::string & text) {
     std::FILE * file = std::fopen(path, "rb");
@@ -47,7 +52,8 @@ std::unique_ptr<route::Runner> load() {
         return nullptr;
     }
     HostLog("route: %d steps from %s", static_cast<int>(route.steps.size()), path);
-    return std::make_unique<route::Runner>(std::move(route.steps), log_line, nullptr);
+    return std::make_unique<route::Runner>(std::move(route.steps), log_line, nullptr,
+                                           route::Requests{give_cans, place_player, nullptr});
 }
 
 route::Observation look() {
