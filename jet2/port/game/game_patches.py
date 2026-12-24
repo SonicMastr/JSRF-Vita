@@ -219,6 +219,23 @@ WALK_EDITS = [
 GAME_EDITS += WALK_EDITS
 
 
+# The cars' track search (track_segment.h): the segment found before is looked at first, and the answer is the
+# search's. The samples of FindTrackSegment in the m31c capture are waits for the table's points.
+TRACK_INCLUDE = (f'#include "{(Path(__file__).resolve().parent / "track_segment.h").as_posix()}"'
+                 '   // jet2/port/game: the search remembered\n')
+CARS = 'JSRF/Actor/CCarGroup.cpp'
+GAME_EDITS += [
+    (CARS, 'int CCarGroup::FindTrackSegment(', TRACK_INCLUDE + 'int CCarGroup::FindTrackSegment(', 1,
+     'the search remembered'),
+    (CARS, 'int segment = this->FindTrackSegment(table, distance, 0, track->entryCount - 1);',
+     'int segment = jet2_track_segment(this, table, distance, track->entryCount - 1);   // [jet2/port/game]', 1,
+     'the segment found before is looked at first'),
+    (CARS, 'CarTrackPoint * source = this->points[i];\n',
+     'CarTrackPoint * source = this->points[i];\n\t\t\tjet2_track_register(source, this->tracks[i]->entryCount);\n', 1,
+     'the table of a new car group: are its distances in order'),
+]
+
+
 # Late ticks (jet2/port/device/late_ticks.h). A draw marks what it drew; the next tick's steps read the marks (stage
 # objects and pickups take part in that tick's collisions only if drawn) and clear them for the next draw. A late tick
 # is not drawn, so its steps must leave the marks as the last drawn tick left them. Every site where a step clears or
