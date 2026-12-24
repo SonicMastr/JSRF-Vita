@@ -145,3 +145,11 @@ GAME_EDITS += [
      '\tself->SegmentBounds(&pieceBounds, &path->nodes[k - 1].pos, &path->nodes[k].pos);\n', 1, ASKS),
 ]
 
+# CollectObjectTriangles walks a model's 12-byte triangles in order, as RunQueries walks the stage's (game_patches.py
+# asks there); the object models' walk did not ask
+GAME_EDITS += [
+    (COLLISIONS, '\t\t\t\tObjectModelTriangle * triangle = &model->triangles[i];\n',
+     '\t\t\t\tObjectModelTriangle * triangle = &model->triangles[i];\n'
+     f'\t\t\t\tif (jet2_m33_objects_on()) jet2_ask_element<0>(model->triangles, i + 8, model->triangleCnt);{MARK}\n', 1, ASKS),
+]
+
