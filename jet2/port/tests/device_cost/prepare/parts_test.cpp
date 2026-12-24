@@ -42,6 +42,10 @@ bool HostGetTexture(const XPixelContainer * t, HostTexture & out) {
 	return true;
 }
 
+// the GXM renderer's (gxm/gpu_gxm.h), which the patched Watch calls around CreateGeometry
+extern "C" void jet2_gxm_vertex_types(const unsigned char *, unsigned) {}
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) { return float4_bytes; }
+
 extern "C" void * HostDrawActionObject(void) { return nullptr; }
 extern "C" int HostCurrentDrawAction(void ** vtable) { *vtable = nullptr; return 0; }
 
