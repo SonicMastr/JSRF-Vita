@@ -90,6 +90,12 @@ bool file_truncate(int file, uint64_t bytes) {
 
 bool file_sync(int file) { return sceIoSyncByFd(file, 0) >= 0; }
 
+bool file_gone(int file) {
+    constexpr int kNoDevice = (int)0x80010013;  // SCE_ERROR_ERRNO_ENODEV
+    SceIoStat status{};
+    return sceIoGetstatByFd(file, &status) == kNoDevice;
+}
+
 bool path_info(const char* path, FileInfo& info) {
     SceIoStat status{};
     if (sceIoGetstat(path, &status) < 0) return false;

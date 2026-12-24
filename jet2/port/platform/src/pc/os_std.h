@@ -11,4 +11,7 @@ void set_memory_headroom(size_t bytes);
 // Every file read and write first sleeps this long (overlapped I/O tests).
 void set_io_delay(unsigned us);
 
+// What a suspend does on the Vita: every file open now fails each call from here on, but for file_close (file_gone).
+void lose_open_files();
+
 }  // namespace jet2::os

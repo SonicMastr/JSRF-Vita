@@ -6,9 +6,11 @@
 
 #include <stdio.h>
 
+#include <memory>
 #include <string>
 
 #include "log.h"
+#include "open_file.h"
 #include "os.h"
 #include "os_files.h"
 #include "threads.h"
@@ -25,7 +27,7 @@ struct Log {
     os::Signal* work = os::signal_create();
     std::string pending;
     bool writer_started = false;
-    int file = -1;
+    std::unique_ptr<OpenFile> file;
     uint64_t offset = 0;
 };
 
@@ -36,13 +38,13 @@ Log& state() {
 
 // Moves what is pending to the file; file_mutex is held.
 void write_pending(Log& log) {
-    if (log.file < 0) return;
+    if (!log.file) return;
     std::string lines;
     os::mutex_lock(log.pending_mutex);
     lines.swap(log.pending);
     os::mutex_unlock(log.pending_mutex);
     if (lines.empty()) return;
-    const long long written = os::file_write(log.file, lines.data(), lines.size(), log.offset);
+    const long long written = log.file->write(lines.data(), lines.size(), log.offset);
     if (written > 0) log.offset += (uint64_t)written;
 }
 
@@ -77,8 +79,7 @@ void log_open(const char* path) {
     os::FileError error;
     const int file = os::file_open(path, os::kFileWrite | os::kFileCreate | os::kFileTruncate, &error);
     os::mutex_lock(log.file_mutex);
-    if (log.file >= 0) os::file_close(log.file);
-    log.file = file;
+    log.file.reset(file >= 0 ? new OpenFile(file, path, os::kFileWrite) : nullptr);
     log.offset = 0;
     write_pending(log);
     os::mutex_unlock(log.file_mutex);
@@ -93,7 +94,7 @@ void log_open(const char* path) {
 bool log_is_open() {
     Log& log = state();
     os::mutex_lock(log.file_mutex);
-    const bool open = log.file >= 0;
+    const bool open = log.file != nullptr;
     os::mutex_unlock(log.file_mutex);
     return open;
 }
@@ -118,11 +119,8 @@ void log_close() {
     Log& log = state();
     os::mutex_lock(log.file_mutex);
     write_pending(log);
-    if (log.file >= 0) {
-        os::file_sync(log.file);
-        os::file_close(log.file);
-    }
-    log.file = -1;
+    if (log.file) log.file->sync();
+    log.file.reset();
     os::mutex_unlock(log.file_mutex);
 }
 
