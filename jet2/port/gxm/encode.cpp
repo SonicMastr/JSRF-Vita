@@ -36,6 +36,9 @@ jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
 // registers, and asks for the record's lines in the ring before it works out what goes into them.
 jet2::ab::Switch quick_record("JET2_M49_RECORD");
 
+// A check of the row copies has failed (check_row_copies): written at start-up, before the recording thread begins.
+bool row_copies_failed = false;
+
 // Whether `words` 32-bit words are the same, without a call of memcmp.
 template <uint32_t Words>
 bool same_words(const void* a, const void* b) {
@@ -220,7 +223,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     // lines were clipped to its own rows): then the set is walked for it, as with the switch off.
     const uint32_t block_rows = vertex_size / kRowBytes;
     const RowSpans* spans = nullptr;
-    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && from_row_spans.on() &&
+    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && row_spans_usable() && from_row_spans.on() &&
         (vertex_constants == nullptr || held_.all || (held_.by_lines && held_.block_rows == block_rows)))
         spans = info.vertex_spans;
     // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
@@ -703,6 +706,50 @@ void Recorder::shutdown() {
     write<ShutdownRecord>(RecordType::Shutdown);
     ring_.commit();
     ring_.drain();
+}
+
+bool row_spans_usable() { return !row_copies_failed; }
+
+RowCheck check_row_copies(const RowCopies& copies) {
+    // The block is 64 rows: less than a program's largest, so that the check is short (some 300 KB written in all), and
+    // more than the seven lines of the longest run.
+    constexpr uint32_t kRows = 64, kBytes = kRows * kRowBytes, kGuard = 64;
+    struct Case {
+        uint64_t lines;
+        uint32_t block_rows, game_bytes;
+    };
+    constexpr Case kCases[] = {
+        {0x4, kRows, kBytes},                 // one line
+        {0x1, kRows, kBytes},                 // runs of 1,
+        {0x6, kRows, kBytes},                 // 2,
+        {0x38, kRows, kBytes},                // 3
+        {0x7F, kRows, kBytes},                // and 7 lines
+        {0xFEED, kRows, kBytes},              // runs with gaps
+        {0xFFFF, 34, kBytes},                 // clipped by the block's size inside a line
+        {0xFEED, 20, kBytes},                 // and between two lines
+        {0xFFFF, kRows, 10 * kRowBytes + 8},  // the game's bytes end inside a row and a line
+    };
+    alignas(16) uint8_t source[kBytes + 16];
+    alignas(kLineBytes) uint8_t wanted[kGuard + kBytes + kGuard], got[sizeof wanted];
+    for (uint32_t i = 0; i < sizeof source; i++) source[i] = static_cast<uint8_t>(i * 7 + 1);
+    RowCheck check;
+    for (const Case& c : kCases) {
+        for (uint32_t offset = 0; offset < 16; offset += 4) {
+            const uint8_t* const from = source + offset;
+            std::memset(wanted, 0xCD, sizeof wanted);
+            write_rows(wanted + kGuard, from, c.game_bytes, rows_of_lines(c.lines) & RowSet::first(c.block_rows));
+            const RowSpans spans = row_spans(rows_of_lines(c.lines));
+            for (const bool by_spans : {true, false}) {
+                std::memset(got, 0xCD, sizeof got);
+                if (by_spans) copies.spans(got + kGuard, from, c.game_bytes, spans, c.block_rows);
+                else copies.lines(got + kGuard, from, c.game_bytes, c.lines, c.block_rows);
+                ++check.cases;
+                check.failures += std::memcmp(got, wanted, sizeof got) != 0;
+            }
+        }
+    }
+    row_copies_failed = check.failures != 0;
+    return check;
 }
 
 }  // namespace jet2::gxm

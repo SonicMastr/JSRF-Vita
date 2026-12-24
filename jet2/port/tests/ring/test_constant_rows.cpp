@@ -495,3 +495,41 @@ TEST_CASE("spans: with JET2_M49_COUNT the recorder counts the runs, the top-ups 
     quiet.recorder.submit(d.draw, d.info);
     CHECK(quiet.recorder.stats().vertex_block_spans == 0);
 }
+
+// ---- the check of the two copies at start-up (encode.h check_row_copies) ----------------------------------------------
+
+namespace {
+
+// A copy that also changes the byte before the block, and one that changes a byte of the block.
+uint32_t spans_past_the_block(uint8_t* to, const void* from, uint32_t bytes, const RowSpans& spans, uint32_t rows) {
+    const uint32_t written = write_spans(to, from, bytes, spans, rows);
+    to[-1] ^= 1;
+    return written;
+}
+uint32_t lines_with_a_wrong_byte(uint8_t* to, const void* from, uint32_t bytes, uint64_t lines, uint32_t rows) {
+    const uint32_t written = write_lines(to, from, bytes, lines, rows);
+    to[3] ^= 0x80;
+    return written;
+}
+
+}  // namespace
+
+TEST_CASE("spans: the start-up check compares both copies with the walk, guards included") {
+    const jet2::gxm::RowCheck good = jet2::gxm::check_row_copies();
+    CHECK(good.cases == 72);   // nine sets of lines, four source offsets, two copies
+    CHECK(good.failures == 0);
+    CHECK(jet2::gxm::row_spans_usable());
+
+    jet2::gxm::RowCopies bad;
+    bad.spans = spans_past_the_block;
+    CHECK(jet2::gxm::check_row_copies(bad).failures == 36);
+    CHECK_FALSE(jet2::gxm::row_spans_usable());   // the Recorder walks the rows from here on
+
+    bad = jet2::gxm::RowCopies();
+    bad.lines = lines_with_a_wrong_byte;
+    CHECK(jet2::gxm::check_row_copies(bad).failures == 36);
+    CHECK_FALSE(jet2::gxm::row_spans_usable());
+
+    CHECK(jet2::gxm::check_row_copies().failures == 0);
+    CHECK(jet2::gxm::row_spans_usable());
+}

@@ -97,6 +97,21 @@ struct DrawInfo {
     const gpu::Sampler* samplers[4] = {};       // for each texture that is set; valid during submit
 };
 
+// The two row copies of JET2_M49_ROW_SPANS (constant_rows.h) against write_rows of the same whole lines, in cached
+// memory with guard bytes on both sides. Their loop is the Vita's assembly (copy_lines), which no PC test runs and which
+// JET2_GXM_ROWS=check does not reach (a checked draw is written row by row), so a boot runs this once and logs it
+// (gpu_gxm.cpp), before any draw is recorded. After a failure the Recorder walks the rows, as with the switch off, until
+// a check passes. The copies are arguments for the tests.
+struct RowCopies {
+    uint32_t (*spans)(uint8_t*, const void*, uint32_t, const RowSpans&, uint32_t) = write_spans;
+    uint32_t (*lines)(uint8_t*, const void*, uint32_t, uint64_t, uint32_t) = write_lines;
+};
+struct RowCheck {
+    uint32_t cases = 0, failures = 0;
+};
+RowCheck check_row_copies(const RowCopies& copies = RowCopies());
+bool row_spans_usable();   // no check has failed since the last that passed
+
 class Recorder {
 public:
     // `progress` is the render thread's report of finished frames, which frees the slots for reuse.
