@@ -97,7 +97,6 @@ ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
 ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
 ab::Switch scalar_compare("JET2_M33_SCALAR");
-ab::Switch texture_ahead("JET2_M33_TEXAHEAD");
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;
