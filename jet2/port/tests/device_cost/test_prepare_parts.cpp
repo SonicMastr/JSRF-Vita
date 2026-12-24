@@ -114,6 +114,7 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
     };
     const struct { RecordType type; const char * name; Reach reach; } kRecords[] = {
         {RecordType::kStateWords, "state words", kWords},
+        {RecordType::kStateRuns, "state runs", kWords},              // and textures, which are read for every draw
         {RecordType::kContext, "context", kEveryDraw},               // the overlays' action
         {RecordType::kDrawVertices, "draw vertices", kCompared},     // DrawPlaced's temporary fog: noFog
         {RecordType::kDrawIndexedVertices, "draw indexed", kCompared},
