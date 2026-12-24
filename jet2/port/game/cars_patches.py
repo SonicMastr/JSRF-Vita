@@ -57,4 +57,25 @@ CONTACT_EDITS = [
      '\t\t\t\tif (this->velocity.z * result->normal.x - this->velocity.x * result->normal.z < 0.0f) {\n', 1, CONTACT),
 ]
 
-GAME_EDITS = list(CONTACT_EDITS)
+# --- CSysColiManager::TransformModel (engine/GameLoops.cpp) ----------------------------------------------------------
+# Every posed collision model (the cars', 80 a tick) read the matrix, the model's fields and its vertex list again for
+# every vertex, moved a lane from NEON to the integer side to store it, and read the vertices back for their bounds.
+# One NEON routine transforms them and takes their bounds; the same operations in the same order, the same bits.
+COLLISION = 'JSRF/Stage/CSysColiManager.cpp'
+POSE_LOOP = ('\t\tfor (UINT i = 0; i < model->vertexCnt; i++) {\n'
+             '\t\t\tTransformVertex(&model->vertices[model->frame][i].x, &model->source[i].x);\n'
+             '\t\t}\n'
+             '\t\tthis->PointsBounds(&model->bounds, model->vertices[model->frame], model->vertexCnt);\n')
+POSED = 'the posed vertices and their bounds in one NEON loop'
+
+POSE_EDITS = [
+    (COLLISION, 'void CSysColiManager::TransformModel(ObjectCollisionModel * model) {\n',
+     'void jet2_pose_vertices(float * out, const float * source, uint32_t count, const float * matrix, '
+     'float * out_min,\n                        float * out_max);\n'
+     'void CSysColiManager::TransformModel(ObjectCollisionModel * model) {\n', 1, POSED),
+    (COLLISION, POSE_LOOP,
+     '\t\tjet2_pose_vertices(&model->vertices[model->frame]->x, &model->source->x, model->vertexCnt, '
+     'GetCurrentMatrixPointer(),\n\t\t                   &model->bounds.min.x, &model->bounds.max.x);\n', 1, POSED),
+]
+
+GAME_EDITS = CONTACT_EDITS + POSE_EDITS

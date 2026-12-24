@@ -57,4 +57,38 @@ void jet2_points_bounds(float * out_min, float * out_max, const float * points, 
     store_point(out_max, highest);
 }
 
+// CSysColiManager::TransformModel (0x0001B3A0): `count` points of three floats through `matrix` into `out`, and their
+// bounds. A point is (x * row0 + row3) + (y * row1 + z * row2), the pairing of MatrixStack.cpp's transform_point
+// (TransformVertex, 0x001BAB20), with the same operand order, and the bounds select as jet2_points_bounds does over the
+// points written; no points leave both untouched. The game's loop read the matrix, the model's fields and the vertex
+// list again for every point, moved one lane to the integer side to store it (which stalls a Cortex-A9), and then read
+// the points back for their bounds; here the matrix stays in registers and every value leaves NEON by a store.
+void jet2_pose_vertices(float * out, const float * source, uint32_t count, const float * matrix, float * out_min,
+                        float * out_max) {
+    if (count == 0) return;
+    const float32x4_t row0 = vld1q_f32(matrix);
+    const float32x4_t row1 = vld1q_f32(matrix + 4);
+    const float32x4_t row2 = vld1q_f32(matrix + 8);
+    const float32x4_t row3 = vld1q_f32(matrix + 12);
+    const auto pose = [&](const float * point) {
+        const float32x4_t xr = vmulq_f32(vld1q_dup_f32(point), row0);
+        const float32x4_t yr = vmulq_f32(vld1q_dup_f32(point + 1), row1);
+        const float32x4_t zr = vmulq_f32(vld1q_dup_f32(point + 2), row2);
+        return vaddq_f32(vaddq_f32(xr, row3), vaddq_f32(yr, zr));
+    };
+    float32x4_t point = pose(source);
+    store_point(out, point);
+    float32x4_t lowest = point;
+    float32x4_t highest = point;
+    for (uint32_t i = 1; i < count; i++) {
+        __builtin_prefetch(source + 3 * i + 24);   // the source points come in order: three lines ahead
+        point = pose(source + 3 * i);
+        store_point(out + 3 * i, point);
+        lowest = vbslq_f32(vcgeq_f32(point, lowest), lowest, point);
+        highest = vbslq_f32(vcgeq_f32(point, highest), point, highest);
+    }
+    store_point(out_min, lowest);
+    store_point(out_max, highest);
+}
+
 #endif

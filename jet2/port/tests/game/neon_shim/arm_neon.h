@@ -26,6 +26,19 @@ inline void vst1q_u8(uint8_t * p, uint8x16_t v) { memcpy(p, v.lane, 16); }
 inline float32x4_t vreinterpretq_f32_u8(uint8x16_t v) { float32x4_t r; memcpy(r.lane, v.lane, 16); return r; }
 inline uint8x16_t vreinterpretq_u8_f32(float32x4_t v) { uint8x16_t r; memcpy(r.lane, v.lane, 16); return r; }
 
+inline float32x4_t vld1q_f32(const float * p) { return { { p[0], p[1], p[2], p[3] } }; }
+inline float32x4_t vld1q_dup_f32(const float * p) { return { { p[0], p[0], p[0], p[0] } }; }
+inline float32x4_t vmulq_f32(float32x4_t a, float32x4_t b) {
+    float32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = a.lane[i] * b.lane[i];
+    return r;
+}
+inline float32x4_t vaddq_f32(float32x4_t a, float32x4_t b) {
+    float32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = a.lane[i] + b.lane[i];
+    return r;
+}
+
 inline float32x4x2_t vtrnq_f32(float32x4_t a, float32x4_t b) {
     return { { { { a.lane[0], b.lane[0], a.lane[2], b.lane[2] } }, { { a.lane[1], b.lane[1], a.lane[3], b.lane[3] } } } };
 }

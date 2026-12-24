@@ -215,11 +215,6 @@ WALK_EDITS = [
      '\t\tjet2_ask<0, 44>(node->child);    // and the nodes (position to next, 0x30 bytes)\n'
      '\t\tjet2_ask<0, 44>(node->next);\n'
      '\t\tPushMatrix();\n', 1, ASKS),
-    # A model's vertices: two cache lines ahead of the one being posed.
-    ('JSRF/Stage/CSysColiManager.cpp',
-     '\t\t\tTransformVertex(&model->vertices[model->frame][i].x, &model->source[i].x);\n',
-     '\t\t\tjet2_ask<96>(&model->source[i]);\n'
-     '\t\t\tTransformVertex(&model->vertices[model->frame][i].x, &model->source[i].x);\n', 1, ASKS),
     # The queries' walk of the stage's collision models (0x70 bytes) and their triangles (8 bytes), arrays both.
     ('JSRF/Stage/CSysColiManager.cpp',
      'void CSysColiManager::RunQueries() {\n',

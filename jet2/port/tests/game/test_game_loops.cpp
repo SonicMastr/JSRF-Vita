@@ -52,6 +52,54 @@ TEST_CASE("the NEON point bounds are the scalar loop's, bit for bit") {
     }
 }
 
+namespace {
+
+// TransformModel's loop as the game has it: TransformVertex (MatrixStack.cpp's transform_point, one lane at a time)
+// for every point, then PointsBounds over the points written.
+void scalar_pose(float * out, const float * source, uint32_t count, const float * m, float * low, float * high) {
+    for (uint32_t i = 0; i < count; i++)
+        for (int axis = 0; axis < 3; axis++) {
+            const float x = source[3 * i], y = source[3 * i + 1], z = source[3 * i + 2];
+            out[3 * i + axis] = (x * m[axis] + m[12 + axis]) + (y * m[4 + axis] + z * m[8 + axis]);
+        }
+    if (count > 0) scalar_bounds(low, high, out, count);
+}
+
+// NEON gives the default NaN (ARM's Advanced SIMD always does), a PC the payload of one of the operands.
+void one_nan(float * values, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (values[i] != values[i]) values[i] = NAN;
+}
+
+}  // namespace
+
+void jet2_pose_vertices(float * out, const float * source, uint32_t count, const float * matrix, float * out_min,
+                        float * out_max);
+
+TEST_CASE("the NEON posing is the loop's of TransformVertex and PointsBounds, bit for bit") {
+    uint32_t seed = 7;
+    for (int trial = 0; trial < 20000; trial++) {
+        float source[3 * 9 + 1], matrix[16];
+        const uint32_t count = next(seed) % 10;
+        for (float & p : source) p = value(seed);
+        for (float & m : matrix) m = value(seed) * (next(seed) % 4 == 0 ? 0.1f : 1.0f);
+        float out[3 * 9 + 1], out_neon[3 * 9 + 1], low[4], high[4], low_neon[4], high_neon[4];
+        for (int i = 0; i < 3 * 9 + 1; i++) out[i] = out_neon[i] = 1234.5f;   // nothing past the last point is written
+        for (int i = 0; i < 4; i++) low[i] = low_neon[i] = high[i] = high_neon[i] = -99.0f;   // nor a fourth bound
+        scalar_pose(out, source, count, matrix, low, high);
+        jet2_pose_vertices(out_neon, source, count, matrix, low_neon, high_neon);
+        one_nan(out, 3 * 9 + 1);
+        one_nan(out_neon, 3 * 9 + 1);
+        one_nan(low, 4);
+        one_nan(low_neon, 4);
+        one_nan(high, 4);
+        one_nan(high_neon, 4);
+        REQUIRE(memcmp(out, out_neon, sizeof out) == 0);
+        REQUIRE(memcmp(low, low_neon, sizeof low) == 0);
+        REQUIRE(memcmp(high, high_neon, sizeof high) == 0);
+    }
+}
+
 TEST_CASE("the NEON transposed copy transposes, also onto its source") {
     float in[16], out[16], expected[16];
     for (int i = 0; i < 16; i++) in[i] = (float)i + 0.5f;

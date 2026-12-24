@@ -15,6 +15,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_game_patches.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_walk_order.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_track_segment.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_car_contact.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_pose_model.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -U__x86_64__ -I "$tests_dir/neon_shim" -c \
