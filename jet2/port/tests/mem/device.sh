@@ -30,7 +30,7 @@ flags+=(-std=gnu++20 -include stdlib.h -DDOCTEST_CONFIG_NO_POSIX_SIGNALS -DDOCTE
 
 objects=()
 for source in "$tests_dir/device_main.cpp" "$tests_dir"/neon_*.cpp \
-              "$gxm"/{textures_convert_neon,textures_convert,texture_formats,alpha_rows_neon,alpha_rows,xbox_texels_neon,xbox_texels}.cpp; do
+              "$gxm"/{textures_convert_neon,textures_convert,texture_formats,alpha_rows_neon,alpha_rows,xbox_texels_neon,xbox_texels,vertex_layout_neon,vertex_layout}.cpp; do
     object="$out/$(basename "$source" .cpp).o"
     clang++ "${flags[@]}" -c "$source" -o "$object"
     objects+=("$object")

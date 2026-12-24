@@ -34,7 +34,7 @@ includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/b
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
     frame_slots bank programs resources stats alpha alpha_rows draw_census region create_times \
-    constant_plan scans scan_queue gpu_gxm; do
+    constant_plan scans scan_queue gpu_gxm vertex_layout vertex_layout_neon; do
     sources+=("$gxm/$name.cpp")
 done
 sources+=("$repo/jet2/port/profile/ab_switch.cpp")

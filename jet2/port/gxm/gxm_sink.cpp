@@ -393,6 +393,7 @@ bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
         out.indices = kept.indices();
         out.index_count = kept.plan.index_count;
         out.stride = kept.plan.stride;
+        out.layout = kept.plan.layout;
         out.index32 = !kept.plan.index16;
     } else {
         out.vertices = draw.vertices;
@@ -495,6 +496,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     }
     setup.target = colour != nullptr ? colour->format : gpu::FORMAT_BGRA8;
     setup.stride = static_cast<uint16_t>(stream.stride);
+    setup.layout = stream.layout;
     setup.index32 = stream.index32;
     setup.without_blur = draw.without_blur;
     setup.without_scale = draw.without_scale;

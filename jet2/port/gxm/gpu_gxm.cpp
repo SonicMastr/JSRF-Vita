@@ -60,6 +60,46 @@ uint64_t now_ns() {
 
 GxmDevice* g_live_device = nullptr;  // for jet2_gxm_log_stats
 
+// What device.cpp's Watch hands over for the CreateGeometry that follows it, and what that one then got
+// (jet2_gxm_vertex_types, jet2_gxm_geometry_bytes). All on the thread that creates.
+struct HandedTypes {
+    unsigned char types[jet2gxm::kVertexAttributes] = {};
+    unsigned attributes = 0;   // 0: nothing handed over
+};
+HandedTypes g_handed;
+unsigned g_made_bytes = 0;
+
+// The kept meshes and what they take of the geometry arena, for the log.
+struct KeptMeshes {
+    uint32_t meshes = 0;
+    uint64_t bytes = 0, float4_bytes = 0, cdram_bytes = 0;
+
+    void add(const jet2gxm::KeptGeometry& geometry, bool made) {
+        const jet2gxm::GeometryPlan& plan = geometry.plan;
+        const uint32_t granule = jet2gxm::geometry_arena_spec().granule;
+        // what the same mesh would take with its vertices as float4s
+        const uint64_t as_float4s =
+            (uint64_t{plan.source_stride} * plan.vertex_count + plan.index_bytes + granule - 1) / granule * granule;
+        const uint32_t in_cdram = geometry.in_cdram ? geometry.memory.bytes : 0;
+        if (made) {
+            ++meshes;
+            bytes += geometry.memory.bytes;
+            float4_bytes += as_float4s;
+            cdram_bytes += in_cdram;
+        } else {
+            --meshes;
+            bytes -= geometry.memory.bytes;
+            float4_bytes -= as_float4s;
+            cdram_bytes -= in_cdram;
+        }
+    }
+    std::string line() const {
+        return "gxm: kept meshes " + std::to_string(meshes) + ", " + std::to_string(bytes) + " bytes (" +
+               std::to_string(float4_bytes) + " as float4s), " + std::to_string(cdram_bytes) + " in CDRAM, " +
+               std::to_string(bytes - cdram_bytes) + " in main memory";
+    }
+};
+
 // M33a: a draw does not note the frame its textures, targets and geometry are read in. Only the memory of released
 // objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
 // (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
@@ -132,6 +172,10 @@ struct GxmDevice::Impl {
 
     jet2gxm::GpuArena texture_arena, geometry_arena, target_arena;
     jet2gxm::TextureStore textures;
+    // The layouts of the meshes stored in the game's formats (JET2_GXM_PACK); they outlive the geometry.
+    jet2gxm::VertexLayouts layouts;
+    bool pack = true;
+    KeptMeshes kept_meshes;
     jet2gxm::GeometryStore geometry;
     jet2gxm::TargetPool targets;
 
@@ -254,6 +298,15 @@ void GxmDevice::read_rows_mode() {
                                           : "gxm: constants: only the rows a draw reads are written");
 }
 
+// JET2_GXM_PACK: how the vertices of kept meshes are stored (README).
+void GxmDevice::read_pack_mode() {
+    Impl& i = *impl_;
+    const char* pack = std::getenv("JET2_GXM_PACK");
+    i.pack = !(pack != nullptr && std::strcmp(pack, "0") == 0);
+    log(i.pack ? "gxm: kept meshes are stored in the game's vertex formats"
+               : "gxm: kept meshes are stored as float4s (JET2_GXM_PACK=0)");
+}
+
 // JET2_GXM_SCANS: where new textures and meshes are scanned (README).
 void GxmDevice::start_scans() {
     Impl& i = *impl_;
@@ -276,6 +329,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.census = i.options.census || census_wanted();
     if (!load_bank()) return false;
     read_rows_mode();
+    read_pack_mode();
 
     i.consumer_wake = i.platform->make_wake_signal("jet2 ring records");
     i.producer_wake = i.platform->make_wake_signal("jet2 ring room");
@@ -808,7 +862,14 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     std::string error;
     const uint64_t began = create_clock_us();
     auto geometry = std::make_unique<gpu::Geometry>();
-    geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
+    // the types handed over for these vertices; they are one mesh's
+    const jet2gxm::VertexLayout* layout = nullptr;
+    if (i.pack && g_handed.attributes != 0 &&
+        stride == vertex_stride(static_cast<uint16_t>(g_handed.attributes)))
+        layout = i.layouts.intern(static_cast<uint16_t>(g_handed.attributes), g_handed.types);
+    g_handed.attributes = 0;
+    g_made_bytes = 0;
+    geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error, layout);
     // as a texture: by the scan thread from the staging block (vertices, then indices) while there is room
     const uint32_t bytes = stride * vertex_count + index_count * 4;
     const bool deferred = geometry->kept && i.scans && i.scans->has_room(bytes);
@@ -830,6 +891,8 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
         return nullptr;  // device.cpp draws without it
     }
     gpu::Geometry* const handle = geometry.get();
+    g_made_bytes = handle->kept->memory.bytes;
+    i.kept_meshes.add(*handle->kept, true);
     i.live_geometry.emplace(handle, std::move(geometry));
     if (block) {
         std::unique_ptr<ScanJob> job = scan_job(block, bytes);
@@ -863,6 +926,7 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
         i.cells_bytes -= cells_bytes_of(*geometry);
     }
     note_use(geometry);
+    i.kept_meshes.add(*geometry->kept, false);
     i.geometry.release(geometry->kept);
     const auto found = i.live_geometry.find(geometry);
     i.dead_geometry.emplace_back(i.recorder->release_frame(), std::move(found->second));
@@ -1054,6 +1118,7 @@ void GxmDevice::log_stats() {
     if (create_times().report(created, sizeof created)) log(created);
     if (i.geometry_times.report(created, sizeof created)) log(created);
     if (i.scan_times.report(created, sizeof created)) log(created);
+    if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
     log(stats_line(current - i.logged, now - i.logged_at_ns));
     i.logged = current;
@@ -1061,6 +1126,17 @@ void GxmDevice::log_stats() {
 }
 
 }  // namespace jet2::gxm
+
+extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes) {
+    std::memcpy(jet2::gxm::g_handed.types, types, sizeof jet2::gxm::g_handed.types);
+    jet2::gxm::g_handed.attributes = attributes & 0xFFFFu;
+}
+
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) {
+    const unsigned made = jet2::gxm::g_made_bytes;
+    jet2::gxm::g_made_bytes = 0;
+    return made != 0 ? made : float4_bytes;
+}
 
 extern "C" void jet2_gxm_log_stats(void) {
     if (jet2::gxm::g_live_device) jet2::gxm::g_live_device->log_stats();

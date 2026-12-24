@@ -207,6 +207,7 @@ public:
     void release(const Allocation& allocation, uint32_t serial);
     void retire(uint32_t completed_serial);
     bool waiting_can_help() const { return !parked_.empty(); }
+    MemoryKind kind_of(const Allocation& allocation) const { return segments_[allocation.segment].block.kind; }
     const ArenaStats& stats() const { return stats_; }
     const char* name() const { return spec_.name; }
 
