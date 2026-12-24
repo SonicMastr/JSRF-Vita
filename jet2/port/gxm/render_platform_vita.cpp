@@ -4,6 +4,7 @@
 #include <string>
 
 #include <jet2_platform.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include "context_vita.h"
 #include "errors.h"
@@ -18,6 +19,12 @@ namespace jet2::gxm {
 namespace {
 
 void log_line(void*, const char* line) { HostLog("%s", line); }
+
+// sceKernelStartThread copied the queue's address to the new thread's stack.
+int scan_main(SceSize, void* argument) {
+    (*static_cast<ScanQueue**>(argument))->run();
+    return 0;
+}
 
 class VitaRenderPlatform final : public RenderPlatform {
 public:
@@ -54,9 +61,32 @@ public:
 
     void join() override { thread_.join(); }
 
+    // The placement table's scan role: below every thread with a deadline, on the cores that idle at a cut. It sleeps
+    // on the queue's event flag while nothing new is made.
+    bool start_scan_thread(ScanQueue& queue) override {
+        const jet2::Placement placement = jet2::placement_for(jet2::Role::Scan, jet2::cpu3_usable());
+        scan_thread_ = sceKernelCreateThread("gxm-scan", &scan_main, placement.priority, placement.stack_bytes, 0,
+                                             static_cast<int>(placement.cpu_mask), nullptr);
+        if (!note_result("sceKernelCreateThread", scan_thread_)) return false;
+        ScanQueue* self = &queue;
+        if (note_result("sceKernelStartThread", sceKernelStartThread(scan_thread_, sizeof self, &self))) return true;
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(scan_thread_));
+        scan_thread_ = -1;
+        return false;
+    }
+
+    void join_scan_thread() override {
+        if (scan_thread_ < 0) return;
+        int status = 0;
+        note_result("sceKernelWaitThreadEnd", sceKernelWaitThreadEnd(scan_thread_, &status, nullptr));
+        note_result("sceKernelDeleteThread", sceKernelDeleteThread(scan_thread_));
+        scan_thread_ = -1;
+    }
+
 private:
     VitaContext context_;   // destroyed after the thread has ended
     RenderThread thread_;
+    SceUID scan_thread_ = -1;
 };
 
 }  // namespace
