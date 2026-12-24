@@ -44,14 +44,15 @@ attributes into the vertex header's buffer.
 The renderer turns each draw into a record for the render thread: the textures it samples, whether it can do without its
 alpha test or blending or draws nothing at all (`gxm/alpha.h`, `region.h`, `decider.h`), a place in the frame's memory
 for its vertices and constants, and the record itself (`gxm/backend.h`). By default a thread of its own does that, on
-the fourth core below the mixer. The device thread hands it a small packet a draw with only what changed since the draw
+whichever core has time: mostly the fourth, or the second and third while the system uses that one (every core but the
+game's). The device thread hands it a small packet a draw with only what changed since the draw
 before, the vertex constants as the rows written (`gxm/packets.h`). Without that core (no CapUnlocker) the device thread
 records the draws itself. Every value gives the same picture. Set it with `--env JET2_GXM_ENCODE=<value>`, read once at
 start; the boot log says which is in effect.
 
 | Value | What happens |
 |---|---|
-| `thread` (default) | the encode thread records the draws, on the fourth core; inline when it cannot start |
+| `thread` (default) | the encode thread records the draws; inline when it cannot start |
 | `inline` | the device thread records each draw as it comes |
 | `check` | as `thread`, with every draw also sent whole and compared with what the changes made; a difference is logged |
 
@@ -59,6 +60,19 @@ With the encode thread, the log's counters are preceded by `gxm: encode packets:
 many draws differed).
 
 The record path's speed switches are with the others of M33, further down.
+
+## Who has each core (`JET2_CORE_LOAD`)
+
+`--env JET2_CORE_LOAD=1` logs a line for each core once a second: its idle time, each of the port's threads that ran on
+it, and `other`, which is the system's threads and those the port does not name; `most` is the worst tenth of the second.
+
+    core 3: 1011 ms: idle 104, other 252 (most 29 of 100), encode 508, vblank 3, sound mixer 116
+
+The fourth core is the system's own and only lent (CapUnlocker). Every thread of the port that may run there has a name in
+the report, so its `other` is not the port's. In two runs of 100 s that was 230 to 340 ms of a normal second, 270 to 590 in
+six slow ones, and 825 to 890 for 35 s on end, with one to six frames a second while the encode thread was pinned there.
+What the system did in that time is not known. So nothing a frame waits for may be pinned there. `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from
+that second of the run on, to see what the game does then.
 
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
 

@@ -50,9 +50,12 @@ constexpr Placement kRoles[] = {
     // In the common queue, so that it may name more than one core and the scheduler moves it to the idle one.
     /* Scan         */ {"scan", kCpu0 | kCpu3, 170, 128 * kKiB, true},
     // The renderer's recording of the device thread's calls, the draws' decisions with them (gxm/backend.h), from a
-    // ring of its own (gxm/packets.h): below the mixer and the vblank, which it must never delay, and above the scans.
-    // Only with the fourth core (gxm/render_platform_vita.cpp).
-    /* Encode       */ {"encode", kCpu3, 96, 64 * kKiB, true},
+    // ring of its own (gxm/packets.h). Every frame waits for it, so it may not depend on the fourth core alone, where
+    // the most time is left: that is the system's own, whose threads run above ours and took nine tenths of it for 35 s
+    // of a run (JET2_CORE_LOAD, 2026-12-24: one to six frames a second with this thread pinned there). In the common queue the
+    // scheduler moves it to a core that is free, the device thread's among them while that waits for it. First of that
+    // queue, and below every thread that has a core of its own. Only with the fourth core (render_platform_vita.cpp).
+    /* Encode       */ {"encode", kCpu1 | kCpu2 | kCpu3, 128, 64 * kKiB, true},
     // The stage's sorted list (game/stage_list.h): a job a camera a frame that the game thread waits for, on the
     // renderer's core with the device thread on. Above the renderer, so the job does not wait for it, and below CRI
     // and the display queue, which run for moments.
@@ -86,7 +89,7 @@ constexpr unsigned kDeviceThreadCores[] = {
     /* Graffiti     */ kOffGameCpu,
     /* LogWriter    */ kOffGameCpu,
     /* Scan         */ kCpu0 | kCpu3,
-    /* Encode       */ kCpu3,
+    /* Encode       */ kCpu1 | kCpu2 | kCpu3,
     /* StageList    */ kCpu2,
     /* Unknown      */ kOffGameCpu,
 };
