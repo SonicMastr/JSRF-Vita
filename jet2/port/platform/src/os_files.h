@@ -35,6 +35,10 @@ long long file_read(int file, void* out, size_t bytes, uint64_t offset);
 long long file_write(int file, const void* in, size_t bytes, uint64_t offset);
 bool file_info(int file, FileInfo& info);
 bool file_sync(int file);
+// After a call on the file failed: whether the system closed it. The Vita does that to every file open below ux0: when
+// the console is suspended (the PS button, sleep): each call then fails with ENODEV, 0x80010013, but for the close
+// (SDK, "Programming Startup Guide", file descriptors and ux0:). open_file.h opens such a file again.
+bool file_gone(int file);
 
 bool path_info(const char* path, FileInfo& info);
 bool make_directory(const char* path, FileError* error);

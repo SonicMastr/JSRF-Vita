@@ -88,9 +88,8 @@ void run(Request& request) {
     char* at = static_cast<char*>(request.buffer);
     while (moved < request.bytes) {
         const long long step =
-            request.write
-                ? os::file_write(request.file->descriptor, at + moved, request.bytes - moved, request.offset + moved)
-                : os::file_read(request.file->descriptor, at + moved, request.bytes - moved, request.offset + moved);
+            request.write ? request.file->data.write(at + moved, request.bytes - moved, request.offset + moved)
+                          : request.file->data.read(at + moved, request.bytes - moved, request.offset + moved);
         if (step < 0) failed = true;
         if (step <= 0) break;
         moved += (DWORD)step;

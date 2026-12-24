@@ -9,26 +9,27 @@
 
 namespace jet2 {
 
-File::File(int descriptor, std::string where, DWORD flags)
+File::File(int descriptor, std::string where, unsigned open_flags, DWORD flags)
     : Object(Kind::File),
-      descriptor(descriptor),
+      data(descriptor, where, open_flags),
       path(std::move(where)),
       overlapped((flags & FILE_FLAG_OVERLAPPED) != 0),
       delete_on_close((flags & FILE_FLAG_DELETE_ON_CLOSE) != 0),
       position_mutex(os::mutex_create()) {}
 
 File::~File() {
-    os::file_close(descriptor);
+    data.close();
     if (delete_on_close) {
         os::FileError error;
         os::remove_file(path.c_str(), &error);
         forget_listings();
     }
+    os::mutex_destroy(position_mutex);
 }
 
-uint64_t file_bytes(const File& file) {
+uint64_t file_bytes(File& file) {
     os::FileInfo info;
-    return os::file_info(file.descriptor, info) ? info.bytes : 0;
+    return file.data.info(info) ? info.bytes : 0;
 }
 
 DWORD win32_error(os::FileError error) {
@@ -69,8 +70,7 @@ BOOL transfer(File& file, void* buffer, DWORD bytes, DWORD* done, OVERLAPPED* at
     if (done) *done = 0;
     os::mutex_lock(file.position_mutex);
     const uint64_t offset = at ? ((uint64_t)at->OffsetHigh << 32 | at->Offset) : file.position;
-    const long long moved = write ? os::file_write(file.descriptor, buffer, bytes, offset)
-                                  : os::file_read(file.descriptor, buffer, bytes, offset);
+    const long long moved = write ? file.data.write(buffer, bytes, offset) : file.data.read(buffer, bytes, offset);
     if (moved >= 0) file.position = offset + (uint64_t)moved;
     os::mutex_unlock(file.position_mutex);
 
@@ -150,7 +150,7 @@ HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES
     }
     if (!exists) jet2::forget_listings();
     const bool said_exists = exists && (creation == CREATE_ALWAYS || creation == OPEN_ALWAYS);
-    HANDLE handle = jet2::open_handle(new File(descriptor, path, flags));
+    HANDLE handle = jet2::open_handle(new File(descriptor, path, open, flags));
     SetLastError(said_exists ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
     return handle;
 }
@@ -204,7 +204,7 @@ DWORD GetFileSize(HANDLE handle, DWORD* high) {
 BOOL FlushFileBuffers(HANDLE handle) {
     jet2::Ref<File> file = file_of(handle);
     if (!file) return FALSE;
-    os::file_sync(file->descriptor);
+    file->data.sync();
     return TRUE;
 }
 

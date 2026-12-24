@@ -26,7 +26,17 @@ struct Signal {
     unsigned count = 0;
 };
 
-Mutex* mutex_create() { return new Mutex; }
+std::atomic<int> g_live_mutexes{0};
+int live_mutexes() { return g_live_mutexes; }
+
+Mutex* mutex_create() {
+    ++g_live_mutexes;
+    return new Mutex;
+}
+void mutex_destroy(Mutex* mutex) {
+    --g_live_mutexes;
+    delete mutex;
+}
 void mutex_lock(Mutex* mutex) { mutex->mutex.lock(); }
 void mutex_unlock(Mutex* mutex) { mutex->mutex.unlock(); }
 
