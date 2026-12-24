@@ -1,4 +1,4 @@
-// The stage's sorted list made by a job (game/stage_list.h, spec M35) against the game's own code, over random stages,
+// The stage's sorted list made by a job (game/stage_list.h, M35) against the game's own code, over random stages,
 // matrices and regions. The game's functions are compiled from its text twice, without the edits of
 // game/stage_list_patches.py (original_*.inc) and with them (patched_*.inc), written by test_stage_list.py into a folder
 // outside the repository. The job runs on a thread of its own through the port's hand-over (game/stage_list_worker.h),

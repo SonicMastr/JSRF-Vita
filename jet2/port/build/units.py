@@ -56,7 +56,7 @@ PORT_LEFT_OUT = {
 def port_units():
     """This port's own host-side files: the offline stubs, the renderer, the entry point, the device layer's change tracking,
     the sound engine, the route player (input), the per-class timers, the frame digest, the call split (spec M30) and
-    the stage's list job (game, spec M35)."""
+    the stage's list job (game, M35)."""
     return sorted(p for folder in ('stubs', 'gxm', 'host', 'device', 'audio', 'input', 'profile', 'digest', 'calls', 'game')
                   for p in (config.PORT / folder).glob('*.cpp')
                   if p.relative_to(config.PORT).as_posix() not in PORT_LEFT_OUT)

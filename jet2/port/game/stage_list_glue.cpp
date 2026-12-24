@@ -1,4 +1,4 @@
-// The port's side of the stage's list job (stage_list_glue.h, spec M35): its thread on core 2 (role StageList,
+// The port's side of the stage's list job (stage_list_glue.h, M35): its thread on core 2 (role StageList,
 // platform/src/placement.cpp), its switches and its line in the log. Without the fourth core (no CapUnlocker) there is
 // no thread and the job runs on the game thread, where the old code would have run.
 #include <psp2/kernel/processmgr.h>

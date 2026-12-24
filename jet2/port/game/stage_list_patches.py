@@ -1,4 +1,4 @@
-"""The stage's sorted list is made by a job on another core (spec M35, game/stage_list.h): config.PATCH_LISTS. The
+"""The stage's sorted list is made by a job on another core (M35, game/stage_list.h): config.PATCH_LISTS. The
 camera's draw passes start and end the job, StageBin::ListSorted takes its list, and a stage whose models change or go
 ends it first."""
 from pathlib import Path
@@ -36,7 +36,7 @@ def host_edits():
 
 GAME_EDITS = [
     (SORTED, LIST_FUNCTION,
-     f'#include "{HEADER}"   // [jet2/port/game] the list made on another core (spec M35)\n' + LIST_FUNCTION,
+     f'#include "{HEADER}"   // [jet2/port/game] the list made on another core (M35)\n' + LIST_FUNCTION,
      1, 'the list job reads the stage as this unit does'),
     (SORTED, LIST_END,
      LIST_END.replace('\treturn nearest;\n',
@@ -66,7 +66,7 @@ GAME_EDITS = [
      1, 'the product of the view and the object\'s matrix, made by the job'),
     (STAGE, DRAWN, DRAWN + '\t\t\tjet2_list_draw_done();   // [jet2/port/game]\n', 1, 'the mesh answers are this object\'s only'),
     (MESH_DRAW, VISIBLE,
-     f'#include "{KNOWN}"   // [jet2/port/game] the answers made on another core (spec M35)\n'
+     f'#include "{KNOWN}"   // [jet2/port/game] the answers made on another core (M35)\n'
      + VISIBLE +
      '\t\tconst Jet2MeshAnswer * jet2_answer = jet2_known_mesh(mesh, 2);   // [jet2/port/game] the job\'s\n'
      '\t\tif (jet2_answer != NULL && jet2_known_meshes.flags != flags) jet2_answer = NULL;\n'

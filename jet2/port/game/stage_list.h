@@ -1,4 +1,4 @@
-// The stage's sorted list, made by a job on another core (spec M35). Included by the game's unit of
+// The stage's sorted list, made by a job on another core (M35). Included by the game's unit of
 // StageBin::ListSorted (JSRF/Mission/TalkTriggers.cpp, game/stage_list_patches.py), after its includes: it reads the
 // game's own types and calls the game's fmin.
 //

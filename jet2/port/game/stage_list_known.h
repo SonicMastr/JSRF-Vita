@@ -1,6 +1,6 @@
 // What the stage's list job (stage_list.h) worked out about the meshes of the sorted object being drawn, asked by the
 // mesh functions in the place of their frustum tests (IsMeshVisible, DrawMesh4). StageBin::DrawSorted sets it around
-// each object's Progress::Draw, and nobody else does, so every other caller tests as before (spec M35).
+// each object's Progress::Draw, and nobody else does, so every other caller tests as before (M35).
 #pragma once
 
 #include <stdint.h>
