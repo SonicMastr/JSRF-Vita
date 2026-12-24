@@ -17,6 +17,7 @@
 #include <arm_neon.h>
 #endif
 
+#include "pixel_windows.h"
 #include "prepare_parts.h"
 
 namespace jet2::device {
@@ -165,24 +166,6 @@ struct PixelDigest {
 };
 
 namespace pixel_digest {
-// Four consecutive words at first, of which those with a 1 in used are the key's: the rest are masked out.
-struct Window {
-    uint16_t first;
-    uint32_t used[4];
-};
-constexpr uint32_t kAll = ~0u;
-inline constexpr Window kRenderWindows[] = {
-    { 0, { kAll, kAll, kAll, kAll } },   { 4, { kAll, kAll, kAll, kAll } },   { 8, { kAll, kAll, 0, 0 } },
-    { 26, { kAll, kAll, kAll, kAll } },  { 30, { kAll, kAll, kAll, kAll } },  { 34, { kAll, kAll, kAll, kAll } },
-    { 38, { kAll, kAll, kAll, kAll } },  { 45, { kAll, kAll, kAll, kAll } },  { 49, { kAll, kAll, kAll, kAll } },
-    { 53, { kAll, 0, kAll, kAll } },     { 58, { kAll, 0, kAll, 0 } },        { 82, { kAll, kAll, 0, 0 } },
-    { 93, { kAll, 0, 0, 0 } },           { 117, { kAll, 0, 0, 0 } },
-};
-// Of each stage's words.
-inline constexpr Window kStageWindows[] = {
-    { 11, { kAll, kAll, kAll, kAll } }, { 15, { kAll, kAll, kAll, kAll } }, { 19, { kAll, kAll, kAll, 0 } },
-};
-
 // The windows name exactly the words of PixelKeyMemo's ranges.
 constexpr bool windows_match() {
     bool named[146] = {}, wanted[146] = {};
@@ -215,11 +198,6 @@ __attribute__((always_inline)) inline Lanes load(const uint32_t * from) {
     return lanes;
 }
 
-// Two windows of inputs, the render windows and three of each stage.
-constexpr unsigned kRenderCount = sizeof kRenderWindows / sizeof *kRenderWindows;
-constexpr unsigned kStageCount = sizeof kStageWindows / sizeof *kStageWindows;
-constexpr unsigned kWindows = 2 + kRenderCount + 4 * kStageCount;
-
 // The keys: splitmix64 from a fixed seed, so that every run and every build has the same.
 struct Keys {
     uint32_t of[kWindows][4];
@@ -238,6 +216,43 @@ constexpr Keys make_keys() {
     return keys;
 }
 inline constexpr Keys kKeys = make_keys();
+
+// One window's share of the sum: its words, masked, each with its key added, multiplied in pairs to 64 bits.
+__attribute__((always_inline)) inline Sums product_of(Lanes value, unsigned window) {
+    value += load(kKeys.of[window]);
+    Half low, high;
+    memcpy(&low, &value, sizeof low);
+    memcpy(&high, reinterpret_cast<const char *>(&value) + sizeof low, sizeof high);
+    return __builtin_convertvector(low, Sums) * __builtin_convertvector(high, Sums);
+}
+
+// Where a window's words are: in the key's inputs (0), the render words (1) or the stage words (2), at this word.
+struct WindowPlace {
+    uint32_t used[4];
+    uint16_t at;
+    uint8_t source;
+};
+struct WindowPlaces {
+    WindowPlace of[kWindows];
+};
+constexpr WindowPlaces make_places() {
+    WindowPlaces places{};
+    for (unsigned w = 0; w < kFirstRender; w++) places.of[w] = { { kAll, kAll, kAll, kAll }, uint16_t(w * 4), 0 };
+    for (unsigned w = 0; w < kRenderCount; w++) {
+        const Window & window = kRenderWindows[w];
+        places.of[kFirstRender + w] = { { window.used[0], window.used[1], window.used[2], window.used[3] },
+                                        window.first, 1 };
+    }
+    for (unsigned stage = 0; stage < 4; stage++)
+        for (unsigned w = 0; w < kStageCount; w++) {
+            const Window & window = kStageWindows[w];
+            places.of[kFirstStage + stage * kStageCount + w] = {
+                { window.used[0], window.used[1], window.used[2], window.used[3] },
+                uint16_t(stage * kStateStageWords + window.first), 2 };
+        }
+    return places;
+}
+inline constexpr WindowPlaces kPlaces = make_places();
 }  // namespace pixel_digest
 
 inline PixelDigest pixel_key_digest(const uint32_t * render, const uint32_t * stages,
@@ -247,13 +262,7 @@ inline PixelDigest pixel_key_digest(const uint32_t * render, const uint32_t * st
     const uint32_t tail[4] = { inputs[4], inputs[5], 0, 0 };
     Sums sums = { 0, 0 };
     unsigned at = 0;
-    const auto add = [&](Lanes value) {
-        value += load(kKeys.of[at++]);
-        Half low, high;
-        memcpy(&low, &value, sizeof low);
-        memcpy(&high, reinterpret_cast<const char *>(&value) + sizeof low, sizeof high);
-        sums += __builtin_convertvector(low, Sums) * __builtin_convertvector(high, Sums);
-    };
+    const auto add = [&](Lanes value) { sums += product_of(value, at++); };
     add(load(inputs));
     add(load(tail));
     for (const Window & window : kRenderWindows) add(load(render + window.first) & load(window.used));
@@ -264,6 +273,46 @@ inline PixelDigest pixel_key_digest(const uint32_t * render, const uint32_t * st
     memcpy(digest.lane, &sums, sizeof digest.lane);
     return digest;
 }
+
+// pixel_key_digest, where the state differs from the one digested last only in the words of the windows in changed
+// and in the inputs: each window's share of the sum is kept, so a write of a word or two costs one or two windows and
+// not the 28 (JET2_M47_DIGEST). The shares are added mod 2^64, so a share can be taken out and a new one put in, and
+// the answer is pixel_key_digest's own. changed must hold every window a word was written in since the last call
+// (PreparedParts::take_key_windows).
+class PixelKeyDigester {
+public:
+    PixelDigest of(const uint32_t * render, const uint32_t * stages,
+                   const uint32_t (&inputs)[PixelKeyMemo::kInputs], uint32_t changed) {
+        using namespace pixel_digest;
+        uint32_t other = 0;
+        for (unsigned i = 0; i < PixelKeyMemo::kInputs; i++) {
+            other |= inputs[i] ^ inputs_[i];
+            inputs_[i] = inputs[i];
+        }
+        // Under --no-fog DrawPlaced writes D3D__RenderState[RS_FOGENABLE] as 0 around Prepare and puts it back, telling
+        // no one: that bit is one of the inputs, so their change is the time to read the word again
+        if (other) changed |= ((1u << kFirstRender) - 1) | kWordWindows[word::kFogEnable];
+        if (!primed_) changed = kAllWindows;
+        primed_ = true;
+        const uint32_t * const sources[3] = { inputs_, render, stages };
+        for (; changed; changed &= changed - 1) {
+            const unsigned window = __builtin_ctz(changed);
+            const WindowPlace & place = kPlaces.of[window];
+            const Sums share = product_of(load(sources[place.source] + place.at) & load(place.used), window);
+            sums_ += share - shares_[window];
+            shares_[window] = share;
+        }
+        PixelDigest digest;
+        memcpy(digest.lane, &sums_, sizeof digest.lane);
+        return digest;
+    }
+
+private:
+    pixel_digest::Sums shares_[pixel_digest::kWindows] = {};
+    pixel_digest::Sums sums_ = {};
+    uint32_t inputs_[8] = {};   // the two input windows: the six inputs and two zeros
+    bool primed_ = false;
+};
 
 class PixelDigestMemo {
 public:

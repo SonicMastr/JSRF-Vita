@@ -139,3 +139,68 @@ TEST_CASE("the states put by their digests are found by them, and alternating on
         CHECK(memo.find(db) == &shader_b);
     }
 }
+
+// JET2_M47_DIGEST: the digest made again only for the windows written since the last one.
+
+TEST_CASE("the digest made window by window is the full one, whatever was written and however often it is asked") {
+    using jet2::device::pixel_key_digest;
+    jet2::device::PreparedParts parts;
+    jet2::device::PixelKeyDigester digester;
+    State s = state_of(5);
+    uint32_t seed = 12345;
+    const auto roll = [&seed](uint32_t n) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % n;
+    };
+    for (int step = 0; step < 20000; step++) {
+        const int writes = int(roll(4));   // none, or a few runs between two digests
+        for (int write = 0; write < writes; write++) {
+            const uint32_t first = roll(274), most = roll(8) == 0 ? 40u : 3u;
+            uint32_t count = 1 + roll(most);
+            if (first + count > 274) count = 274 - first;
+            for (uint32_t i = first; i < first + count; i++)
+                (i < 146 ? s.render[i] : s.stages[i - 146]) = roll(5);
+            parts.words_changed(first, count);
+        }
+        if (roll(9) == 0) s.inputs[roll(6)] = roll(3);
+        if (roll(5) == 0) continue;   // a draw that is not digested leaves the marks for the next
+        const auto made = digester.of(s.render, s.stages, s.inputs, parts.take_key_windows());
+        REQUIRE_MESSAGE(made == pixel_key_digest(s.render, s.stages, s.inputs), step);
+    }
+}
+
+TEST_CASE("the digest reads again only the windows it is given, and every word of the key lies in one") {
+    using jet2::device::pixel_key_digest;
+    jet2::device::PixelKeyDigester digester;
+    State s = state_of(6);
+    const auto before = digester.of(s.render, s.stages, s.inputs, 0);   // the first one reads them all
+    CHECK(before == pixel_key_digest(s.render, s.stages, s.inputs));
+    s.render[word::kAlphaTestEnable] ^= 1;
+    CHECK(digester.of(s.render, s.stages, s.inputs, 0) == before);   // not told: the window's share is kept
+    const uint32_t told = jet2::device::kWordWindows[word::kAlphaTestEnable];
+    CHECK(__builtin_popcount(told) == 1);
+    CHECK(digester.of(s.render, s.stages, s.inputs, told) == pixel_key_digest(s.render, s.stages, s.inputs));
+    for (const PixelKeyMemo::Range & range : PixelKeyMemo::kRender)
+        for (unsigned at = range.first; at < unsigned(range.first) + range.count; at++)
+            CHECK_MESSAGE(jet2::device::kWordWindows[at] != 0, at);
+    for (unsigned stage = 0; stage < 4; stage++)
+        for (unsigned at = PixelKeyMemo::kStage.first; at < PixelKeyMemo::kStage.first + PixelKeyMemo::kStage.count; at++)
+            CHECK_MESSAGE(jet2::device::kWordWindows[146 + stage * 32 + at] != 0, (stage << 8 | at));
+    // a constant of the combiners is of no window
+    CHECK(jet2::device::kWordWindows[word::kPsConstant0] == 0);
+}
+
+TEST_CASE("a change of the key's inputs reads the fog word again, which DrawPlaced forces with no notice") {
+    using jet2::device::pixel_key_digest;
+    jet2::device::PixelKeyDigester digester;
+    State s = state_of(7);
+    s.render[word::kFogEnable] = 1;
+    s.inputs[5] = 0;
+    CHECK(digester.of(s.render, s.stages, s.inputs, 0) == pixel_key_digest(s.render, s.stages, s.inputs));
+    s.inputs[5] = 2;   // --no-fog
+    s.render[word::kFogEnable] = 0;
+    CHECK(digester.of(s.render, s.stages, s.inputs, 0) == pixel_key_digest(s.render, s.stages, s.inputs));
+    s.inputs[5] = 0;
+    s.render[word::kFogEnable] = 1;
+    CHECK(digester.of(s.render, s.stages, s.inputs, 0) == pixel_key_digest(s.render, s.stages, s.inputs));
+}
