@@ -14,6 +14,8 @@ import sqlite3
 import subprocess
 from razor_self import runtime_symbols
 
+CORES = 4   # the Vita's four: the fourth is the application's with CapUnlocker
+
 
 def integer(value):
     if type(value) is not int:
@@ -58,7 +60,7 @@ def marker_schedules(db, threads, pid, duration):
         if idle not in (0,1):
             raise ValueError('invalid marker scheduler idle flag')
         start,stop=max(0,start),min(duration,stop)
-        if core<3 and integer(thread['ProcessId'])==pid and not idle and stop>start:
+        if integer(thread['ProcessId'])==pid and not idle and stop>start:
             schedules[key].append((start,stop))
     return {key:merged_intervals(spans) for key,spans in schedules.items()}
 
@@ -183,12 +185,13 @@ def marker_markdown(markers):
 
 
 def scheduler_report(db, pid, duration, rate):
-    """Union clipped ThreadBar intervals on Vita application cores 0-2.
+    """Union clipped ThreadBar intervals on Vita cores 0-3 (3 is open to the application with CapUnlocker;
+    the port runs its sound mixer there).
 
     Razor v3.600 Appendix B: bars are scheduler intervals, separate from
     nested function timings. Missing bars cannot establish zero utilization.
     """
-    empty = {'available': False, 'cores': [], 'threads': [], 'ignored_core_bars': 0}
+    empty = {'available': False, 'cores': [], 'threads': []}
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ThreadBar'").fetchone():
         return {**empty, 'reason': 'ThreadBar data is absent'}
     bars = db.execute('SELECT * FROM ThreadBar').fetchall()
@@ -207,15 +210,12 @@ def scheduler_report(db, pid, duration, rate):
     recorded = defaultdict(list)
     per_thread = defaultdict(lambda: defaultdict(list))
     priorities = defaultdict(set)
-    ignored = observed = 0
+    observed = 0
     for row in bars:
         key, core = integer(row['ProcessThreadId']), integer(row['CpuCoreId'])
         start, stop = integer(row['Start']), integer(row['Stop'])
         if key not in threads or core < 0 or core > 3 or stop < start:
             raise ValueError('invalid scheduler interval, core or thread reference')
-        if core == 3:
-            ignored += 1
-            continue
         clipped = (max(0, start), min(duration, stop))
         if clipped[1] <= clipped[0]:
             continue
@@ -232,20 +232,19 @@ def scheduler_report(db, pid, duration, rate):
             if 'StartThreadIncidentPriority' in row.keys() and row['StartThreadIncidentPriority'] is not None:
                 priorities[key].add(integer(row['StartThreadIncidentPriority']))
     if not observed:
-        return {**empty, 'ignored_core_bars': ignored,
-                'reason': 'No application-core intervals inside the capture'}
+        return {**empty, 'reason': 'No application-core intervals inside the capture'}
     scheduled = []
     for key, thread in threads.items():
         if integer(thread['ProcessId']) != pid or thread['IsKernelIdle']:
             continue
-        ticks = {str(core): union_ticks(per_thread[key][core]) for core in range(3)}
+        ticks = {str(core): union_ticks(per_thread[key][core]) for core in range(CORES)}
         total = sum(ticks.values())
         scheduled.append({'name': thread['ThreadName'] or 'unnamed', 'thread_id': integer(thread['ThreadId']),
                           'core_ms': {core: 1000 * value / rate for core, value in ticks.items()},
                           'scheduled_ms': 1000 * total / rate, 'wall_percent': 100 * total / duration,
                           'observed_priorities': sorted(priorities[key])})
     cores = []
-    for core in range(3):
+    for core in range(CORES):
         covered = union_ticks(recorded[core])
         idle_ticks = union_ticks(idle[core])
         busy_ticks = union_ticks(nonidle[core])
@@ -259,7 +258,7 @@ def scheduler_report(db, pid, duration, rate):
                       'recorded_coverage_percent': 100 * covered / duration,
                       'unrecorded_percent': 100 * (duration-covered) / duration,
                       'idle_nonidle_overlap_percent': 100 * overlap / duration})
-    return {'available': True, 'ignored_core_bars': ignored, 'observed_application_bars': observed,
+    return {'available': True, 'observed_application_bars': observed,
             'cores': cores,
             'threads': sorted(scheduled, key=lambda row: (-row['scheduled_ms'], row['thread_id'])),
             'limits': ['Scheduler occupancy describes recorded intervals; missing events can undercount it.',
@@ -279,14 +278,15 @@ def scheduler_markdown(scheduler):
                      f"{core['recorded_idle_occupancy_percent']:.2f}% | "
                      f"{core['unrecorded_percent']:.2f}% | "
                      f"{core['idle_nonidle_overlap_percent']:.2f}% |")
-    lines += ['', '| Application thread (ID) | Core 0 ms | Core 1 ms | Core 2 ms | Observed priorities |',
-              '|---|---:|---:|---:|---|']
+    lines += ['', '| Application thread (ID) | Core 0 ms | Core 1 ms | Core 2 ms | Core 3 ms | Observed priorities |',
+              '|---|---:|---:|---:|---:|---|']
     for thread in scheduler['threads'][:15]:
         name = thread['name'].replace('|', '\\|').replace('\n', ' ')
         name += f" ({thread['thread_id']})"
         times = thread['core_ms']
         priorities = ', '.join(map(str, thread['observed_priorities'])) or 'unavailable'
-        lines.append(f"| {name} | {times['0']:.3f} | {times['1']:.3f} | {times['2']:.3f} | {priorities} |")
+        lines.append(f"| {name} | {times['0']:.3f} | {times['1']:.3f} | {times['2']:.3f} | {times['3']:.3f} | "
+                     f"{priorities} |")
     return lines + [''] + scheduler['limits']
 
 

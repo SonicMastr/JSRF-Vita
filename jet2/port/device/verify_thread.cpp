@@ -23,7 +23,8 @@ bool start_verify_thread(Verifier & verifier) {
     // a count of one is enough: run() takes every job there is
     s_wake = CreateSemaphoreA(nullptr, 0, 1, nullptr);
     if (!s_wake) return false;
-    // Worker: CPU2, priority 140 in the common queue, below every per-core thread (platform placement.cpp)
+    // Worker: CPU2 (or the fourth core too, with the device thread), priority 140 in the common queue, below every
+    // per-core thread (platform placement.cpp)
     jet2::set_next_thread_role(jet2::Role::Worker);
     const HANDLE thread = CreateThread(nullptr, 64 * 1024, verify_thread, &verifier, 0, nullptr);
     if (!thread) return false;

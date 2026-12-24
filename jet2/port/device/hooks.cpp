@@ -49,7 +49,7 @@ void load_options() {
         tracker.verifier = &verifier;
         tracker.wake = wake_verify_thread;
     }
-    HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");
+    HostLog("device: turns verified on %s", tracker.verifier ? "the worker" : "the device layer's thread");
     const char * renderer = getenv("JET2_RENDERER");   // host/renderer.cpp: anything but "gxm" is the null one
     address_check.on = options.check_address && (!renderer || strcmp(renderer, "gxm"));
     if (options.check_address)

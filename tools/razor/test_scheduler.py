@@ -23,24 +23,28 @@ class SchedulerTests(unittest.TestCase):
         report = self.report()
         scheduler = report['scheduler']
         self.assertTrue(scheduler['available'])
-        self.assertEqual([c['game_occupancy_percent'] for c in scheduler['cores']], [40, 10, 0])
-        self.assertEqual([c['recorded_nonidle_occupancy_percent'] for c in scheduler['cores']], [100, 10, 0])
+        self.assertEqual([c['game_occupancy_percent'] for c in scheduler['cores']], [40, 10, 0, 0])
+        self.assertEqual([c['recorded_nonidle_occupancy_percent'] for c in scheduler['cores']], [100, 10, 0, 0])
         thread = scheduler['threads'][0]
-        self.assertEqual(thread['core_ms'], {'0': 40, '1': 10, '2': 0})
+        self.assertEqual(thread['core_ms'], {'0': 40, '1': 10, '2': 0, '3': 0})
         self.assertEqual(thread['scheduled_ms'], 50)
         self.assertIn('Application core', markdown(report))
         self.assertIn('render (99)', markdown(report))
 
-    def test_duplicate_intervals_idle_threads_and_reserved_core_do_not_inflate_occupancy(self):
+    def test_duplicate_intervals_and_idle_threads_do_not_inflate_occupancy_and_core_3_is_reported(self):
         report = self.report('''
             INSERT INTO Thread VALUES(3, 8, 89, 'idle', 1);
             INSERT INTO ThreadBar VALUES(1, 0, 0, 40), (1, 3, 0, 100), (3, 2, 0, 100);
         ''')
         scheduler = report['scheduler']
-        self.assertEqual(scheduler['ignored_core_bars'], 1)
-        self.assertEqual([c['game_occupancy_percent'] for c in scheduler['cores']], [40, 10, 0])
-        self.assertEqual([c['recorded_nonidle_occupancy_percent'] for c in scheduler['cores']], [100, 10, 0])
-        self.assertEqual(scheduler['threads'][0]['scheduled_ms'], 50)
+        # the port runs its sound mixer on core 3 (CapUnlocker): its bars are a fourth core's, not left out
+        self.assertEqual([c['core'] for c in scheduler['cores']], [0, 1, 2, 3])
+        self.assertEqual([c['game_occupancy_percent'] for c in scheduler['cores']], [40, 10, 0, 100])
+        self.assertEqual([c['recorded_nonidle_occupancy_percent'] for c in scheduler['cores']], [100, 10, 0, 100])
+        self.assertEqual(scheduler['threads'][0]['core_ms'], {'0': 40, '1': 10, '2': 0, '3': 100})
+        self.assertEqual(scheduler['threads'][0]['scheduled_ms'], 150)
+        self.assertIn('Core 3 ms', markdown(self.report(
+            'INSERT INTO ThreadBar VALUES(1, 3, 0, 100)')))
 
     def test_missing_or_empty_bars_are_unknown_rather_than_zero_utilization(self):
         for mutation in ('DELETE FROM ThreadBar', 'DROP TABLE ThreadBar'):
@@ -57,10 +61,10 @@ class SchedulerTests(unittest.TestCase):
                 (3,2,-10,110);
         ''')
         cores = report['scheduler']['cores']
-        self.assertEqual([c['recorded_idle_occupancy_percent'] for c in cores], [0,60,100])
-        self.assertEqual([c['recorded_coverage_percent'] for c in cores], [100,70,100])
-        self.assertEqual([c['unrecorded_percent'] for c in cores], [0,30,0])
-        self.assertEqual([c['idle_nonidle_overlap_percent'] for c in cores], [0,0,0])
+        self.assertEqual([c['recorded_idle_occupancy_percent'] for c in cores], [0,60,100,0])
+        self.assertEqual([c['recorded_coverage_percent'] for c in cores], [100,70,100,0])
+        self.assertEqual([c['unrecorded_percent'] for c in cores], [0,30,0,100])
+        self.assertEqual([c['idle_nonidle_overlap_percent'] for c in cores], [0,0,0,0])
         self.assertIn('Recorded idle', markdown(report))
 
     def test_conflicting_idle_and_active_bars_are_reported_without_inflating_coverage(self):

@@ -322,8 +322,8 @@ PLACE_FROM_FIRST_VERTEX = (
 
 # PlaceOf's vertex program reads the game's constant table with c58 and c59 set for the viewport. They are written in
 # place and put back (temporary_rows.h) instead of in a copy of all 192 registers made for every such draw. Only the
-# game thread touches s_constants, and RunVertexProgram only reads it. These come after DRAW_PATH, one of whose edits
-# is anchored on the line the first of these replaces.
+# device layer's thread touches s_constants, and RunVertexProgram only reads it. These come after DRAW_PATH, one of
+# whose edits is anchored on the line the first of these replaces.
 # A title draw's kept geometry is drawn when its first vertex alone says where it goes (PlaceFromFirstVertex), which
 # saves building it again every frame.
 PLACEMENT = [

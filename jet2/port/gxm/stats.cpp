@@ -40,6 +40,7 @@ std::string stats_line(const Stats& d, uint64_t elapsed_ns) {
     std::snprintf(line, sizeof line,
                   "gxm: %u frames in %.1f s; per frame %.1f draws, %.1f KB to slots (vertex constants %.1f KB in %.1f "
                   "blocks, pixel constants %.1f KB in %.1f, vertices and indices %.1f KB in %.1f; vertex rows %.1f a block, "
+                  // "game thread" is the device layer's thread here; scripts read the line, so the words stay
                   "%.1f draws with the whole palette), game thread waited: "
                   "for a frame slot %.2f ms, for the render thread %.2f ms; slot overflows %u, dropped draws %u, "
                   "failed creations %u, shaders %u found %u missing",

@@ -251,6 +251,19 @@ struct Watched {
 
 }  // namespace
 
+TEST_CASE("a suspect that is never used again does not keep later ones from being heard") {
+    Suspects suspects;
+    std::vector<int> keys(Suspects::SIZE + 2);
+    for (unsigned at = 0; at < Suspects::SIZE; at++) suspects.add(&keys[at]);
+    CHECK(suspects.take(&keys[1]));   // taken from the middle: the others keep their order
+    suspects.add(&keys[Suspects::SIZE]);
+    suspects.add(&keys[Suspects::SIZE + 1]);
+    CHECK(suspects.take(&keys[Suspects::SIZE]));
+    CHECK(suspects.take(&keys[Suspects::SIZE + 1]));
+    CHECK_FALSE(suspects.take(&keys[0]));   // the oldest made room
+    CHECK(suspects.take(&keys[2]));
+}
+
 TEST_CASE("with a worker a texture's turn hashes nothing here, and a change it finds is confirmed here") {
     s_log.clear();
     static Verifier verifier;

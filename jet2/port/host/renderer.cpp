@@ -7,7 +7,9 @@
 #include <string.h>
 
 #include "../calls/device_side.h"
+#include "../device/boost_shader.h"
 #include "../digest/digest_device.h"
+#include "../gxm/bank_holds.h"
 #include "gpu.h"
 #include "host.h"
 
@@ -44,5 +46,10 @@ gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height)
 	fclose(file);
 	gpu::Device * device = gpu::CreateGxmDevice(window, width, height);
 	if (!device) HostFatal("the GXM renderer did not start: the lines above say why");
+	// The boost's one draw needs the port's own programs, which a bank built for another version lacks. Asked before
+	// the digest is in front, so that it numbers the game's shaders as before; both, so that both are in the miss file.
+	const bool vertex = jet2::gxm::bank_holds(*device, gpu::STAGE_VERTEX, jet2::device::kBoostPictureVertex);
+	const bool pixel = jet2::gxm::bank_holds(*device, gpu::STAGE_PIXEL, jet2::device::kBoostPicturePixel);
+	jet2_calls_boost_programs(vertex && pixel);
 	return with_digest(device);
 }

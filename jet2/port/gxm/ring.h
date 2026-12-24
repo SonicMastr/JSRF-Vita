@@ -1,5 +1,7 @@
-// A single-producer, single-consumer ring of variable-length records: the hand-off from the game thread (CPU0) to the
-// thread that calls libgxm (CPU1). Design: renderer-design.md section 5.
+// A single-producer, single-consumer ring of variable-length records: the hand-off from one thread to another. The call
+// engine's goes from the game thread to the device thread (calls/), the renderer's from the device layer's thread
+// (gpu_gxm.h) to the render thread, which calls libgxm. Their cores are the placement table's
+// (platform/src/placement.cpp). Design: renderer-design.md section 5.
 //
 // - A record is never split: what does not fit before the end of the memory is skipped with a padding record.
 // - Each side publishes its position in groups, so that the other core's copy of it is taken away once a group and not
