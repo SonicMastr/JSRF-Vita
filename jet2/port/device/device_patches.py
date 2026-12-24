@@ -11,6 +11,11 @@ JET2_COMMIT = '837fa76'
 
 HOOKS = (Path(__file__).resolve().parent / 'hooks.h').as_posix()
 INCLUDE = f'#include "{HOOKS}"   // jet2/port/device\n'
+# The renderer's routines that host/textures.cpp's creation calls.
+GXM = Path(__file__).resolve().parents[1] / 'gxm'
+TEXTURE_INCLUDES = (f'#include <memory>\n'
+                    f'#include "{(GXM / "create_times.h").as_posix()}"   // [jet2/port/gxm]\n'
+                    f'#include "{(GXM / "xbox_texels.h").as_posix()}"   // [jet2/port/gxm]\n')
 
 DRAWS = ('void __stdcall D3DDevice_DrawVertices(DWORD type, UINT first, UINT count) {\n',
          'void __stdcall D3DDevice_DrawVerticesUP(DWORD type, UINT count, const BYTE * data, UINT stride) {\n',
@@ -63,6 +68,29 @@ TEXTURES = [
            'info.width, info.height, info.format);\n\t\t\t'
            'if (entry.texture && hash != entry.hash) g_textureEpoch++;   // no TextureMemo keeps the one released\n'
            '\t\t\t', 'a change no call announced is logged and demotes it'),
+    # Creating a texture is what the game waits for at a scene's first draw. Its parts are timed (gxm/create_times.h),
+    # and a swizzled level of the common formats is converted in one pass into memory that nothing zeroes first
+    # (gxm/xbox_texels.h), where Jet2 unswizzles into one zeroed buffer and converts into another.
+    after('textures.cpp', '#include "skin.h"\n' + INCLUDE, TEXTURE_INCLUDES, 'the creation times and the conversion'),
+    after('textures.cpp', 'static bool Create(const XTextureInfo & info, const uint8_t * data, CacheEntry & entry) {\n',
+          '\tconst uint64_t jet2_began = jet2::gxm::create_clock_us();   // [jet2/port/gxm] the creation log\n',
+          'the unswizzle and convert are timed'),
+    after('textures.cpp', 'std::vector<std::vector<uint8_t>> storage;\n',
+          '\tstd::vector<std::unique_ptr<uint32_t[]>> converted;   // [jet2/port/gxm] levels converted in one pass\n',
+          'the levels converted by our routine, kept until the texture is made'),
+    ('textures.cpp', '\t\t\t} else {\n\t\t\t\tstd::vector<uint8_t> linear;\n',
+     '\t\t\t} else if (!info.linear && depth == 1 && jet2gxm::xbox_swizzled_convertible(info.format, width, height)) {\n'
+     '\t\t\t\t// [jet2/port/gxm] one pass, the same pixels, into memory that is not zeroed first: each is written\n'
+     '\t\t\t\tconverted.emplace_back(new uint32_t[(size_t)width * height]);\n'
+     '\t\t\t\tjet2gxm::convert_xbox_swizzled(info.format, source, width, height, converted.back().get());\n'
+     '\t\t\t\tsub.data = converted.back().get();\n'
+     '\t\t\t\tsub.rowPitch = width * 4;\n'
+     '\t\t\t\tsub.slicePitch = width * height * 4;\n'
+     '\t\t\t} else {\n'
+     '\t\t\t\tstd::vector<uint8_t> linear;\n', 1, 'swizzled levels converted in one pass'),
+    before('textures.cpp', 'entry.texture = g_gpu->CreateTexture(desc, initial.data());',
+           'jet2::gxm::create_times().convert_us += jet2::gxm::create_clock_us() - jet2_began;   // [jet2/port/gxm]\n\t',
+           'the time before the texture is made'),
 ]
 
 # Prepare asks HostGetTexture only when its memo of a texture is out of date: without a new one each frame, a texture

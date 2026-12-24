@@ -44,12 +44,13 @@ ar rcs "$out/libgxm_pure.a" "${objects[@]}"
 g++ "${flags[@]}" "$tests_dir"/test_*.cpp "$out/libgxm_pure.a" -o "$out/tests"
 "$out/tests"
 
-# The NEON conversion built against a small software model of its intrinsics (tests/mem/neon_shim). This checks the
+# The NEON loops built against a small software model of their intrinsics (tests/mem/neon_shim). This checks the
 # index arithmetic of the NEON form on the PC. It is not a check of the real intrinsics on ARM.
 if [ -f "$gxm/textures_convert_neon.cpp" ]; then
     g++ "${flags[@]}" -DJET2GXM_NEON_SHIM -I "$tests_dir/neon_shim" "$tests_dir/test_main.cpp" \
-        "$tests_dir/neon_equivalence.cpp" "$gxm/textures_convert_neon.cpp" "$gxm/textures_convert.cpp" \
-        "$gxm/texture_formats.cpp" \
+        "$tests_dir/neon_equivalence.cpp" "$tests_dir/neon_alpha_texels.cpp" \
+        "$gxm/textures_convert_neon.cpp" "$gxm/textures_convert.cpp" "$gxm/texture_formats.cpp" \
+        "$gxm/alpha_rows_neon.cpp" "$gxm/alpha_rows.cpp" "$gxm/xbox_texels_neon.cpp" "$gxm/xbox_texels.cpp" \
         -o "$out/neon_tests"
     "$out/neon_tests"
 fi

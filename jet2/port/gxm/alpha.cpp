@@ -1,5 +1,7 @@
 #include "alpha.h"
 
+#include "alpha_rows.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -433,11 +435,8 @@ bool every_fragment_fails(const AlphaFormula& formula, const AlphaInputs& inputs
 
 uint8_t min_alpha_bgra8(const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch) {
     uint8_t smallest = 255;
-    for (uint32_t y = 0; y < height && smallest != 0; ++y) {
-        const uint8_t* row = data + static_cast<size_t>(y) * row_pitch;
-        for (uint32_t x = 0; x < width; ++x)
-            if (row[4 * x + 3] < smallest) smallest = row[4 * x + 3];
-    }
+    for (uint32_t y = 0; y < height && smallest != 0; ++y)
+        smallest = std::min(smallest, rows::smallest_alpha_bgra8(data + static_cast<size_t>(y) * row_pitch, width));
     return smallest;
 }
 
@@ -458,21 +457,99 @@ uint8_t smallest_of_blocks(const uint8_t* blocks, uint32_t width, uint32_t heigh
     return smallest;
 }
 
+// The number of set bits, for words with few: the Cortex-A9 has no instruction for it.
+uint32_t set_bits(uint32_t word) {
+    uint32_t count = 0;
+    for (; word != 0; word &= word - 1) ++count;
+    return count;
+}
+
+// Bit 2i for each texel i of a BC1 block that is transparent: index 3 of a block of three colours.
+uint32_t transparent_bc1(const uint8_t* b) {
+    if ((b[0] | b[1] << 8) > (b[2] | b[3] << 8)) return 0;
+    uint32_t indices;
+    std::memcpy(&indices, b + 4, 4);
+    return indices & indices >> 1 & 0x55555555u;
+}
+
+// Bit 4i for each nibble i of a word that is 0.
+uint32_t zero_nibbles(uint32_t word) {
+    word |= word >> 1;
+    word |= word >> 2;
+    return ~word & 0x11111111u;
+}
+
+// The indices that four 3-bit indices of a 12 bit value are, bit n for index n.
+struct IndexTable {
+    uint8_t used[4096];
+    constexpr IndexTable() : used() {
+        for (uint32_t v = 0; v < 4096; ++v)
+            used[v] = static_cast<uint8_t>(1 << (v & 7) | 1 << (v >> 3 & 7) | 1 << (v >> 6 & 7) | 1 << (v >> 9));
+    }
+};
+constexpr IndexTable kIndices;
+
+// The indices that the 16 texels of a BC3 block use.
+uint32_t used_indices_bc3(const uint8_t* b) {
+    uint32_t low, high = b[6] | b[7] << 8;
+    std::memcpy(&low, b + 2, 4);
+    return kIndices.used[low & 0xFFF] | kIndices.used[low >> 12 & 0xFFF] | kIndices.used[(low >> 24 | high << 8) & 0xFFF] |
+           kIndices.used[high >> 4];
+}
+
+// The texels of alpha 0 of the first `in_x` columns and `in_y` rows of a block.
+uint32_t zeros_of_bc1(const uint8_t* b, uint32_t in_x, uint32_t in_y) {
+    const uint32_t columns = 0x01010101u * (0x55u >> (8 - 2 * in_x));
+    const uint32_t lines = in_y >= 4 ? ~0u : (1u << (8 * in_y)) - 1;
+    return set_bits(transparent_bc1(b) & columns & lines);
+}
+
+uint32_t zeros_of_bc2(const uint8_t* b, uint32_t in_x, uint32_t in_y) {
+    uint32_t words[2];
+    std::memcpy(words, b, sizeof words);
+    const uint32_t columns = 0x00010001u * (0x1111u >> (16 - 4 * in_x));   // two rows of four nibbles a word
+    uint32_t zero = 0;
+    for (uint32_t half = 0; half < 2 && in_y > 2 * half; ++half) {
+        const uint32_t lines = in_y - 2 * half >= 2 ? ~0u : 0xFFFFu;
+        zero += set_bits(zero_nibbles(words[half]) & columns & lines);
+    }
+    return zero;
+}
+
+uint32_t zeros_of_bc3(const uint8_t* b, uint32_t in_x, uint32_t in_y) {
+    const uint32_t a0 = b[0], a1 = b[1];
+    // the indices the census counts as 0: an endpoint of 0, and in six value mode index 6 and, with both endpoints 0,
+    // the values between them (not the eight value mode's values that only truncate to 0)
+    uint32_t zero_index = (a0 == 0 ? 1u : 0) | (a1 == 0 ? 2u : 0);
+    if (a0 <= a1) zero_index |= 1u << 6 | (a0 == 0 && a1 == 0 ? 0x3Cu : 0);
+    if ((used_indices_bc3(b) & zero_index) == 0) return 0;
+    uint32_t zero = 0;
+    for (uint32_t y = 0; y < in_y; ++y) {
+        // four 3-bit indices a row of texels: 12 bits, and the four rows are 48
+        const uint8_t* at = b + 2 + (y / 2) * 3;
+        const uint32_t pair = at[0] | at[1] << 8 | static_cast<uint32_t>(at[2]) << 16;
+        const uint32_t line = pair >> (12 * (y % 2));
+        for (uint32_t x = 0; x < in_x; ++x) zero += zero_index >> (line >> (3 * x) & 7) & 1;
+    }
+    return zero;
+}
+
 }  // namespace
 
 // Three-colour mode (colour0 <= colour1) has index 3 = transparent black.
 uint8_t min_alpha_bc1(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
     return smallest_of_blocks(blocks, width, height, row_pitch, 8, [](const uint8_t* b) -> uint8_t {
-        if ((b[0] | b[1] << 8) > (b[2] | b[3] << 8)) return 255;
-        uint32_t indices;
-        std::memcpy(&indices, b + 4, 4);
-        return (indices & indices >> 1 & 0x55555555u) != 0 ? 0 : 255;
+        return transparent_bc1(b) != 0 ? 0 : 255;
     });
 }
 
-// Four bits of alpha a texel.
+// Four bits of alpha a texel: a nibble of 0 is found in a word at once, and a word of nibbles of 15 left.
 uint8_t min_alpha_bc2(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
-    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) {
+    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) -> uint8_t {
+        uint32_t words[2];
+        std::memcpy(words, b, sizeof words);
+        if ((words[0] & words[1]) == 0xFFFFFFFFu) return 255;
+        if ((zero_nibbles(words[0]) | zero_nibbles(words[1])) != 0) return 0;
         uint8_t smallest = 15;
         for (int i = 0; i < 8; ++i) {
             if ((b[i] & 15) < smallest) smallest = b[i] & 15;
@@ -482,23 +559,28 @@ uint8_t min_alpha_bc2(const uint8_t* blocks, uint32_t width, uint32_t height, ui
     });
 }
 
-// Two endpoints and a 3-bit index a texel: eight values when a0 > a1, else six with 0 and 255.
+// Two endpoints and a 3-bit index a texel: eight values when a0 > a1, else six with 0 and 255. The values fall in
+// order, so the smallest of those used is that of the first used one in the order, and only it is worked out.
 uint8_t min_alpha_bc3(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
-    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) {
-        const int a0 = b[0], a1 = b[1];
-        uint64_t indices = 0;
-        std::memcpy(&indices, b + 2, 6);
-        int smallest = 255;
-        for (int i = 0; i < 16; ++i) {
-            const int n = static_cast<int>(indices >> (3 * i)) & 7;
-            int value;
-            if (n == 0) value = a0;
-            else if (n == 1) value = a1;
-            else if (a0 > a1) value = ((8 - n) * a0 + (n - 1) * a1) / 7;
-            else value = n == 6 ? 0 : n == 7 ? 255 : ((6 - n) * a0 + (n - 1) * a1) / 5;
-            if (value < smallest) smallest = value;
+    return smallest_of_blocks(blocks, width, height, row_pitch, 16, [](const uint8_t* b) -> uint8_t {
+        const uint32_t a0 = b[0], a1 = b[1], used = used_indices_bc3(b);
+        if (a0 > a1) {
+            // in order: 1 (a1), 7, 6, ... 2, 0 (a0)
+            if (used & 2) return static_cast<uint8_t>(a1);
+            const uint32_t between = used & 0xFC;
+            if (between == 0) return static_cast<uint8_t>(a0);
+            const uint32_t n = 31 - static_cast<uint32_t>(__builtin_clz(between));
+            return static_cast<uint8_t>(((8 - n) * a0 + (n - 1) * a1) / 7);
         }
-        return static_cast<uint8_t>(smallest);
+        // in order: 6 (0), 0 (a0), 2, ... 5, 1 (a1), 7 (255)
+        if (used & 1 << 6) return 0;
+        if (used & 1) return static_cast<uint8_t>(a0);
+        const uint32_t between = used & 0x3C;
+        if (between != 0) {
+            const uint32_t n = static_cast<uint32_t>(__builtin_ctz(between));
+            return static_cast<uint8_t>(((6 - n) * a0 + (n - 1) * a1) / 5);
+        }
+        return static_cast<uint8_t>(used & 2 ? a1 : 255);
     });
 }
 
@@ -546,7 +628,7 @@ uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t wid
     uint32_t zero = 0;
     if (format == gpu::FORMAT_BGRA8) {
         for (uint32_t y = 0; y < height; ++y)
-            for (uint32_t x = 0; x < width; ++x) zero += data[static_cast<size_t>(y) * row_pitch + 4 * x + 3] == 0;
+            zero += rows::zero_alphas_bgra8(data + static_cast<size_t>(y) * row_pitch, width);
         return zero;
     }
     const uint32_t block_bytes = format == gpu::FORMAT_BC1 ? 8 : 16;
@@ -554,23 +636,10 @@ uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t wid
         const uint8_t* row = data + static_cast<size_t>(y / 4) * row_pitch;
         for (uint32_t x = 0; x < width; x += 4) {
             const uint8_t* b = row + static_cast<size_t>(x / 4) * block_bytes;
-            for (uint32_t i = 0; i < 16; ++i) {
-                if (x + i % 4 >= width || y + i / 4 >= height) continue;
-                if (format == gpu::FORMAT_BC1) {
-                    if ((b[0] | b[1] << 8) <= (b[2] | b[3] << 8)) zero += (b[4 + i / 4] >> (2 * (i % 4)) & 3) == 3;
-                } else if (format == gpu::FORMAT_BC2) {
-                    zero += (b[i / 2] >> (4 * (i % 2)) & 15) == 0;
-                } else {
-                    uint64_t indices = 0;
-                    std::memcpy(&indices, b + 2, 6);
-                    const int n = static_cast<int>(indices >> (3 * i)) & 7, a0 = b[0], a1 = b[1];
-                    const bool is_zero = n == 0 ? a0 == 0
-                                         : n == 1 ? a1 == 0
-                                         : a0 > a1 ? false
-                                                   : n == 6 || (n < 6 && a0 == 0 && a1 == 0);
-                    zero += is_zero;
-                }
-            }
+            const uint32_t in_x = std::min(width - x, 4u), in_y = std::min(height - y, 4u);
+            zero += format == gpu::FORMAT_BC1   ? zeros_of_bc1(b, in_x, in_y)
+                    : format == gpu::FORMAT_BC2 ? zeros_of_bc2(b, in_x, in_y)
+                                                : zeros_of_bc3(b, in_x, in_y);
         }
     }
     return zero;

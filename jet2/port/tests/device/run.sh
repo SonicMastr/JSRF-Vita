@@ -33,7 +33,8 @@ includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/b
     -isystem "$patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
-    frame_slots bank programs resources stats alpha draw_census region copy_bench gpu_gxm; do
+    frame_slots bank programs resources stats alpha alpha_rows draw_census region copy_bench create_times \
+    gpu_gxm; do
     sources+=("$gxm/$name.cpp")
 done
 # the device layer's view cull, whose answers the device carries (jet2/port/device/view_cull.h)

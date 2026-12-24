@@ -36,7 +36,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" -I "$doctest" "$tests_dir"
 if [ -f "$JET2/host/gpu.h" ]; then
     g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$port_dir/gxm" -I "$doctest" -isystem "$JET2/host" \
         -isystem "$JET2/host/posix" "$tests_dir/region_cost.cpp" "$port_dir/gxm/region.cpp" "$port_dir/gxm/alpha.cpp" \
-        -o "$out/region_cost"
+        "$port_dir/gxm/alpha_rows.cpp" -o "$out/region_cost"
     "$out/region_cost"
 else
     echo "SKIP: $JET2/host/gpu.h not found; the region proof's cost is not measured"
@@ -54,6 +54,19 @@ if [ -f "$JET2/host/shaders.cpp" ]; then
     "$reference/compare_with_jet2"
 else
     echo "SKIP: $JET2/host/shaders.cpp not found; the position program is not compared with Jet2's run"
+fi
+
+if [ -f "$JET2/host/textures.cpp" ]; then
+    # Jet2's unswizzle and convert beside gxm/xbox_texels.cpp, which the edit list puts in their place, on levels made
+    # by chance. Its text is taken from the clone, and compiled, outside the repository, as above.
+    reference="${XDG_CACHE_HOME:-$HOME/.cache}/jet2-device-cost-tests/$(printf %s "$port_dir" | sha1sum | cut -c1-12)"
+    python3 "$tests_dir/reference/extract_convert.py" "$JET2" "$reference/convert.cpp"
+    g++ -std=c++17 -O2 -w -c "$reference/convert.cpp" -o "$reference/convert.o"
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$port_dir/gxm" "$tests_dir/reference/compare_convert.cpp" \
+        "$port_dir/gxm/xbox_texels.cpp" "$reference/convert.o" -o "$reference/compare_convert"
+    "$reference/compare_convert"
+else
+    echo "SKIP: $JET2/host/textures.cpp not found; the texel conversion is not compared with Jet2's"
 fi
 
 if [ -f "$JET2/host/device.cpp" ]; then

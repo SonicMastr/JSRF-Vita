@@ -623,6 +623,36 @@ TEST_CASE("device: a creation that finds the memory full waits for releases to c
     CHECK(h.device->CreateTexture(target_desc(4096, 1024, gpu::FORMAT_BGRA8), nullptr) != nullptr);
 }
 
+// What the creations cost by part: a line each second that made a texture from data, and none in a second without.
+TEST_CASE("device: texture creations are timed by part, and a second without any says nothing") {
+    Harness h;
+    jet2_gxm_log_stats();   // the device's own stand-in textures
+    log_lines().clear();
+    const std::vector<uint8_t> texels(64 * 64 * 4, 100);
+    gpu::TextureDesc desc;
+    desc.width = desc.height = 64;
+    const gpu::SubData data{texels.data(), 64 * 4, 64 * 64 * 4};
+    gpu::Texture* const texture = h.device->CreateTexture(desc, &data);
+    REQUIRE(texture != nullptr);
+    h.frame();
+    jet2_gxm_log_stats();
+    std::vector<std::string> created;
+    for (const std::string& line : log_lines())
+        if (line.find("gxm: textures created ") == 0) created.push_back(line);
+    REQUIRE(created.size() == 1);
+    CHECK(created[0].find("created 1 in ") != std::string::npos);
+    CHECK(created[0].find(" ms: unswizzle and convert ") != std::string::npos);
+    CHECK(created[0].find(", alpha scan and grid ") != std::string::npos);
+    CHECK(created[0].find(", staging copy ") != std::string::npos);
+    CHECK(created[0].find(", rest ") != std::string::npos);
+    log_lines().clear();
+    h.frame();
+    jet2_gxm_log_stats();
+    REQUIRE_FALSE(log_lines().empty());   // the counters' line still comes
+    for (const std::string& line : log_lines()) CHECK(line.find("textures created") == std::string::npos);
+    h.device->Release(texture);
+}
+
 TEST_CASE("device: the counters are logged in one line") {
     Harness h;
     Scene s(h);
