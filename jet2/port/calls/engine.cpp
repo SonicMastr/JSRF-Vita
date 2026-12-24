@@ -37,6 +37,7 @@ ab::Switch same_shader_switch("JET2_M33_SAME_SHADER");
 
 namespace detail {
 EngineState engine;
+std::atomic<uint32_t> buffer_generation{0};
 alignas(32) uint8_t transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 }  // namespace detail
 
@@ -71,7 +72,6 @@ VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
 ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
 ab::Switch s_write_compare("JET2_M38_WRITE_COMPARE");   // marks_only_changes (state_marks.h)
-ab::Switch s_count_in_flush("JET2_M38_SYNC");           // the runs counted as they are made
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -125,16 +125,8 @@ void flush_state_words() {
         uint32_t run_count = 0;
         uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
                                             !s_word_marks.on(), &run_count);
-        // the log line's counts, from the flush itself or from a second walk of its runs (JET2_M38_SYNC=0)
-        if (s_count_in_flush.on()) {
-            s_counters.state_words += used - run_count;
-            s_counters.state_word_runs += run_count;
-        } else {
-            for (uint32_t at = 0; at < used; at += 1 + (runs[at] >> 16)) {
-                s_counters.state_words += runs[at] >> 16;
-                s_counters.state_word_runs++;
-            }
-        }
+        s_counters.state_words += used - run_count;   // the log line's counts, from the flush itself
+        s_counters.state_word_runs += run_count;
         if (held_textures.pending()) used = append_textures(runs, used);
         if (used) send_state_runs(runs, used);
     } else {
@@ -302,6 +294,7 @@ void start(const Options& options, Platform* platform) {
     held_constants = HeldConstants{};
     held_textures = HeldTextures{};
     s_vertex_buffers.clear();
+    buffers_changed();   // what was looked up before is of another run
     s_reads_unnoted = false;
     s_counters = Counters{};
     s_counters.waits.assign(JET2_WAITING_COUNT, 0);
@@ -400,6 +393,7 @@ void forget_recorded() {
     send_constants();
     held_constants.forget();
     recorded_state.forget();
+    buffers_changed();   // the waiting call may free, make or register a buffer, or lock one that turns dynamic
 }
 
 }  // namespace
@@ -521,6 +515,7 @@ void jet2_calls_before_announcement(void) {
 void jet2_calls_program_constants(uint32_t first, uint32_t count) { held_constants.program_rows(first, count); }
 
 void jet2_calls_enter_waiting(uint32_t index) {
+    buffers_changed();   // on any thread: a loading thread may register or make a buffer
     if (!on_game_thread(kJet2WaitingNames[index])) return;
     check_reads();
     sync_point();

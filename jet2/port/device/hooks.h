@@ -63,6 +63,8 @@ extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in
 extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
 extern ab::Switch scalar_compare; // JET2_M33_SCALAR: small compares in core registers, no NEON-to-core move
 extern ab::Switch digest_memo;    // JET2_M33_PIXELDIGEST: the pixel key memo by a digest of the words
+extern ab::Switch changed_windows;   // JET2_M47_DIGEST: only the windows with a written word are digested again
+extern ab::Switch one_barrier;    // JET2_M47_BARRIER: a kept draw's buffer generations behind one fence
 extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)

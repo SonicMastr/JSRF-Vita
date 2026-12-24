@@ -148,6 +148,33 @@ TEST_CASE("a generation is asked for again after any announced write, and for an
     CHECK(memo.of(generations, announced, A) == generations.of(A));
 }
 
+TEST_CASE("the generations of a draw's two buffers asked together are each one's own") {
+    static jet2::device::Generations generations;
+    std::atomic<uint32_t> announced{0};
+    jet2::device::GenerationMemo indices, vertices;
+    constexpr uintptr_t I = 0x83000010, A = 0x81000000, B = 0x82000040;
+    const auto both = [&](bool indexed, uintptr_t vertex) {
+        return jet2::device::BufferGenerations::of(generations, announced, indices, indexed, I, vertices, vertex);
+    };
+    CHECK(both(true, A).index == generations.of(I));
+    CHECK(both(true, A).vertex == generations.of(A));
+    CHECK(both(false, B).index == 1);
+    CHECK(both(false, B).vertex == generations.of(B));
+    for (const uintptr_t written : { I, B }) {
+        const uint32_t before = generations.of(written);
+        generations.written(written);
+        announced.fetch_add(1);
+        const jet2::device::BufferGenerations now = both(true, B);
+        CHECK(now.index == generations.of(I));
+        CHECK(now.vertex == generations.of(B));
+        CHECK((written == I ? now.index : now.vertex) != before);
+    }
+    generations.everything_written();
+    announced.fetch_add(1);
+    CHECK(both(true, B).index == generations.of(I));
+    CHECK(both(true, B).vertex == generations.of(B));
+}
+
 TEST_CASE("a turn told ahead is the one the schedule takes") {
     jet2::device::Schedule schedule(8, 64);
     jet2::device::Verify verify;
