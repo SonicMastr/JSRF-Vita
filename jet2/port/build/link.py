@@ -19,6 +19,10 @@ SDK_LIBRARIES = ['SDL3', 'SceGxm_stub', 'SceDisplay_stub', 'SceCtrl_stub', 'SceT
 WIDE_FUNCTIONS = ['wcslen', 'wcscpy', 'wcsncpy', 'wcscat', 'wcscmp', 'wcsncmp', 'wcsstr', 'wcschr', 'wcsrchr',
                   '_wcsicmp', 'swprintf', 'vswprintf', '_snwprintf', 'wcstol', 'wcstoul']
 
+# The functions whose calls go to a __wrap_ function of the program: the heap is host/crt.cpp's, as in Jet2's link, and
+# the pthread library's wait is platform/src/vita/pthread_wait_vita.cpp's.
+WRAPPED = ('malloc', 'free', 'calloc', 'realloc', 'pte_osSemaphoreCancellablePend')
+
 
 # The game's calls that go to an adapter of the port's (host/abi.cpp): the two sides lay their arguments out
 # differently. build/abi_check.py finds them.
@@ -197,7 +201,7 @@ def attempt(build, paths, game_objects, host_objects):
                # as Jet2's link: the program's malloc and free are host/crt.cpp's. The first definition of a name is the
                # one linked (the host's objects come first): duplicates.txt. The device layer's entries do not rely on
                # it: their names are defined once, by jet2/port/calls, and calls_step.check finds a missed rename
-               '-Wl,--allow-multiple-definition', *[f'-Wl,--wrap={n}' for n in ('malloc', 'free', 'calloc', 'realloc')],
+               '-Wl,--allow-multiple-definition', *[f'-Wl,--wrap={n}' for n in WRAPPED],
                '-o', elf, f'@{response}', script,
                '-Wl,--start-group', *[f'-l{n}' for n in SDK_LIBRARIES], '-lstdc++', '-Wl,--end-group',
                '-Wl,--whole-archive', '-lpthread', '-Wl,--no-whole-archive']
