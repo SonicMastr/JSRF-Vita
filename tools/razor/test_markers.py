@@ -82,9 +82,10 @@ class MarkerTests(unittest.TestCase):
         scope=report['scopes'][0]
         overlap=scope['recorded_scheduled_overlap']
         self.assertTrue(overlap['available'])
-        self.assertEqual(overlap['sum_call_ms'],60)
-        self.assertEqual(overlap['union_ms'],40)
-        self.assertEqual(overlap['mean_call_ms'],30)
+        # the bar on core 3 counts: the union of the thread's bars covers both calls
+        self.assertEqual(overlap['sum_call_ms'],110)
+        self.assertEqual(overlap['union_ms'],80)
+        self.assertEqual(overlap['mean_call_ms'],55)
         self.assertIn('recorded scheduled', '\n'.join(marker_markdown(report)).lower())
 
     def test_missing_owner_schedule_is_unknown_and_parallel_owners_are_separate(self):
