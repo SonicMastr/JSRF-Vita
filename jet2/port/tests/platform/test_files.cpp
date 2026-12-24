@@ -1,6 +1,8 @@
 // Paths (drive letters, case), files, directories and find-first.
 #include <windows.h>
 
+#include <sys/stat.h>
+
 #include <set>
 #include <string>
 #include <vector>
@@ -237,6 +239,32 @@ TEST_CASE("find lists what matches, without dot entries") {
     CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
     CHECK(FindFirstFileW(L"U:\\nothing\\*", &data) == INVALID_HANDLE_VALUE);
     CHECK(GetLastError() == ERROR_PATH_NOT_FOUND);
+}
+
+// CRI asks for the size of each sound it opens this way, while the game waits (Jet2 src/CRI/wxci.c, wxci_filesize_lower).
+TEST_CASE("find looks a name without wildcards up and does not read its folder") {
+    TempTree tree;
+    tree.make("save/g");
+    tree.write("save/g/voice.adx", "12345");
+    const std::string folder = tree.path("save/g");
+    REQUIRE(chmod(folder.c_str(), 0311) == 0);   // its files can be reached, but it cannot be listed
+    WIN32_FIND_DATAW data;
+    const HANDLE find = FindFirstFileW(L"U:\\g\\voice.adx", &data);
+    const HANDLE none = FindFirstFileW(L"U:\\g\\none.adx", &data);
+    const DWORD none_error = GetLastError();
+    chmod(folder.c_str(), 0755);
+    REQUIRE(find != INVALID_HANDLE_VALUE);
+    CHECK(none == INVALID_HANDLE_VALUE);
+    CHECK(none_error == ERROR_FILE_NOT_FOUND);
+
+    const HANDLE again = FindFirstFileW(L"U:\\g\\voice.adx", &data);
+    CHECK(std::wstring(data.cFileName) == L"voice.adx");
+    CHECK(data.nFileSizeLow == 5);
+    CHECK(FindNextFileW(again, &data) == FALSE);
+    CHECK(FindFirstFileW(L"U:\\nothing\\voice.adx", &data) == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_PATH_NOT_FOUND);
+    FindClose(find);
+    FindClose(again);
 }
 
 TEST_CASE("file attributes with size and times") {

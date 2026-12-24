@@ -71,6 +71,32 @@ BOOL report(os::FileError error) {
     return FALSE;
 }
 
+void add_entry(Find& find, const std::string& name, const os::FileInfo& info) {
+    WIN32_FIND_DATAW entry{};
+    fill(entry, info);
+    const std::wstring wide = jet2::to_wide(name.c_str());
+    std::copy_n(wide.data(), std::min<size_t>(wide.size(), MAX_PATH - 1), entry.cFileName);
+    find.entries.push_back(entry);
+}
+
+// What FindFirstFileW does for a name without wildcards: at most one entry, looked up and not searched for. CRI asks
+// for the size of a sound this way while the game waits (Jet2 src/CRI/wxci.c, wxci_filesize_lower), and listing the
+// folder of Professor K's 243 voices for it took 50 ms each time (Razor, 2026-12-23).
+HANDLE find_one(const std::string& path, WIN32_FIND_DATAW* data) {
+    const std::string where = jet2::find_path(path);
+    os::FileInfo info;
+    if (!os::path_info(where.c_str(), info)) {
+        const size_t slash = where.find_last_of('/');
+        const bool folder_there = slash == std::string::npos || os::path_info(where.substr(0, slash).c_str(), info);
+        SetLastError(folder_there ? ERROR_FILE_NOT_FOUND : ERROR_PATH_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    Find* find = new Find;
+    add_entry(*find, where.substr(where.find_last_of("/:") + 1), info);
+    *data = find->entries[find->next++];
+    return jet2::open_handle(find);
+}
+
 BOOL changed() {
     jet2::forget_listings();
     return TRUE;
@@ -173,6 +199,7 @@ HANDLE FindFirstFileW(const wchar_t* pattern, WIN32_FIND_DATAW* data) {
     std::replace(text.begin(), text.end(), '\\', '/');
     const size_t slash = text.find_last_of("/:");
     std::string mask = slash == std::string::npos ? text : text.substr(slash + 1);
+    if (!mask.empty() && mask.find_first_of("*?") == std::string::npos) return find_one(text, data);
     if (mask == "*.*") mask = "*";
     const std::string folder =
         jet2::find_path(slash == std::string::npos ? std::string() : text.substr(0, slash + (text[slash] == ':')));
@@ -189,11 +216,7 @@ HANDLE FindFirstFileW(const wchar_t* pattern, WIN32_FIND_DATAW* data) {
         if (!matches(mask.c_str(), name.c_str())) continue;
         const std::string where = folder.back() == ':' ? folder + name : folder + "/" + name;
         if (!os::path_info(where.c_str(), info)) continue;
-        WIN32_FIND_DATAW entry{};
-        fill(entry, info);
-        const std::wstring wide = jet2::to_wide(name.c_str());
-        std::copy_n(wide.data(), std::min<size_t>(wide.size(), MAX_PATH - 1), entry.cFileName);
-        find->entries.push_back(entry);
+        add_entry(*find, name, info);
     }
     if (find->entries.empty()) {
         jet2::release(find);
