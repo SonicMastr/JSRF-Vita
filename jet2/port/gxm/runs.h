@@ -43,9 +43,11 @@ struct RunSettings {
     bool keep_indices = false;            // for the count of the vertices only left out runs use
 };
 
-// Four runs, side by side, so that four are tested at once.
+// Eight runs, side by side, so that four are tested at once and a run costs 6 bytes of memory. A run's box is in steps
+// of 1/255 of the mesh's box (MeshRuns::origin, step), rounded outwards: low <= every position <= high.
+constexpr uint32_t kRunsPerGroup = 8;
 struct RunGroup {
-    float centre[3][4], half[3][4];   // the box of the run's positions
+    uint8_t low[3][kRunsPerGroup], high[3][kRunsPerGroup];   // x, y, z
 };
 
 struct MeshRuns {
@@ -54,10 +56,19 @@ struct MeshRuns {
     uint32_t triangles = 0;       // of the mesh; a strip's degenerate ones included
     uint32_t count = 0;           // of runs
     float centre[3] = {}, half[3] = {};   // of the whole mesh
-    std::vector<RunGroup> groups;         // (count + 3) / 4
+    float origin[3] = {}, step[3] = {};   // a run's box: from origin + step * low to origin + step * high
+    std::vector<RunGroup> groups;         // (count + 7) / 8
     std::vector<uint32_t> indices;        // RunSettings::keep_indices
 
     size_t bytes() const { return sizeof *this + groups.size() * sizeof(RunGroup) + indices.size() * 4; }
+    // The box of run `run`, from its record.
+    void box_of(uint32_t run, double low[3], double high[3]) const {
+        const RunGroup& group = groups[run / kRunsPerGroup];
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = origin[axis] + double(step[axis]) * group.low[axis][run % kRunsPerGroup];
+            high[axis] = origin[axis] + double(step[axis]) * group.high[axis][run % kRunsPerGroup];
+        }
+    }
     // The triangles of run `run`: [first, last).
     void triangles_of(uint32_t run, uint32_t& first, uint32_t& last) const;
     // The indices a draw of the triangles [first, last) takes.

@@ -248,6 +248,38 @@ void trial(Random& random, Tally& tally, uint8_t real) {
 
 }  // namespace
 
+TEST_CASE("runs: a run's box is six bytes, holds its triangles' corners and is at most a step larger on a side") {
+    CHECK(sizeof(RunGroup) == 6 * kRunsPerGroup);
+    Random random(5);
+    for (int i = 0; i < 300; ++i) {
+        const Mesh mesh = random_mesh(random, random.chance(0.4f));
+        const std::unique_ptr<MeshRuns> runs = mesh.runs(8u << random.below(3));
+        if (!runs) continue;
+        for (uint32_t k = 0; k < runs->count; ++k) {
+            double low[3], high[3];
+            runs->box_of(k, low, high);
+            float least[3] = {1e30f, 1e30f, 1e30f}, most[3] = {-1e30f, -1e30f, -1e30f};
+            uint32_t first, last;
+            runs->triangles_of(k, first, last);
+            for (uint32_t t = first; t < last; ++t) {
+                uint32_t c[3];
+                mesh.corners(t, c);
+                for (const uint32_t at : c)
+                    for (int axis = 0; axis < 3; ++axis) {
+                        least[axis] = std::min(least[axis], mesh.vertices[at * 4 + axis]);
+                        most[axis] = std::max(most[axis], mesh.vertices[at * 4 + axis]);
+                    }
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                REQUIRE(low[axis] <= least[axis]);
+                REQUIRE(high[axis] >= most[axis]);
+                REQUIRE(low[axis] >= least[axis] - runs->step[axis] * 1.001);
+                REQUIRE(high[axis] <= most[axis] + runs->step[axis] * 1.001);
+            }
+        }
+    }
+}
+
 TEST_CASE("runs: every triangle of a run left out draws no pixel, for random meshes, cameras and cull modes") {
     Random random(1234);
     Tally tally;
@@ -377,7 +409,7 @@ TEST_CASE("runs: a long mesh gets longer runs, never more than kMaxRuns") {
     CHECK(runs->count <= kMaxRuns);
     CHECK(runs->run_triangles == 32);
     CHECK(runs->count == (80000 + 31) / 32);
-    CHECK(runs->groups.size() == (runs->count + 3) / 4);
+    CHECK(runs->groups.size() == (runs->count + kRunsPerGroup - 1) / kRunsPerGroup);
 }
 
 TEST_CASE("runs: the ranges drawn in order are the mesh less the runs left out") {

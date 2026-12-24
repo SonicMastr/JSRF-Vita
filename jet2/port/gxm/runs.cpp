@@ -87,27 +87,41 @@ std::unique_ptr<MeshRuns> build_runs(const float* vertices, uint32_t stride_floa
     runs->run_triangles = size;
     runs->triangles = triangles;
     runs->count = (triangles + size - 1) / size;
-    runs->groups.resize((runs->count + 3) / 4);
+    runs->groups.resize((runs->count + kRunsPerGroup - 1) / kRunsPerGroup);
     std::memset(runs->groups.data(), 0, runs->groups.size() * sizeof(RunGroup));
     Box mesh;
+    std::vector<Box> boxes(runs->count);
     for (uint32_t k = 0; k < runs->count; ++k) {
         uint32_t first, last;
         runs->triangles_of(k, first, last);
-        Box run;
+        Box& run = boxes[k];
         for (uint32_t t = first; t < last; ++t) {
             const uint32_t at = strip ? t : t * 3;
             for (uint32_t corner = 0; corner < 3; ++corner) run.add(position(indices[at + corner]));
         }
         mesh.add(run.low);
         mesh.add(run.high);
-        float centre[3], half[3];
-        run.store(centre, half);
-        for (int axis = 0; axis < 3; ++axis) {
-            runs->groups[k / 4].centre[axis][k % 4] = centre[axis];
-            runs->groups[k / 4].half[axis][k % 4] = half[axis];
-        }
     }
     mesh.store(runs->centre, runs->half);
+    // The runs' boxes in steps of the mesh's, rounded outwards. The positions are floats, so the mesh's low is one.
+    for (int axis = 0; axis < 3; ++axis) {
+        const double low = (&mesh.low.x)[axis], high = (&mesh.high.x)[axis];
+        runs->origin[axis] = static_cast<float>(low);
+        runs->step[axis] = up((high - low) / 255.0);
+        const double origin = runs->origin[axis], step = runs->step[axis];
+        for (uint32_t k = 0; k < runs->count; ++k) {
+            const Box& run = boxes[k];
+            uint32_t from = 0, to = 0;   // a flat mesh: every position is the origin
+            if (step > 0) {
+                from = static_cast<uint32_t>(std::clamp(std::floor(((&run.low.x)[axis] - origin) / step), 0.0, 255.0));
+                to = static_cast<uint32_t>(std::clamp(std::ceil(((&run.high.x)[axis] - origin) / step), 0.0, 255.0));
+                while (from > 0 && origin + step * from > (&run.low.x)[axis]) --from;
+                while (to < 255 && origin + step * to < (&run.high.x)[axis]) ++to;
+            }
+            runs->groups[k / kRunsPerGroup].low[axis][k % kRunsPerGroup] = static_cast<uint8_t>(from);
+            runs->groups[k / kRunsPerGroup].high[axis][k % kRunsPerGroup] = static_cast<uint8_t>(to);
+        }
+    }
     if (settings.keep_indices) runs->indices.assign(indices, indices + index_count);
     return runs;
 }
@@ -160,6 +174,21 @@ Planes planes_of(const MeshRuns& runs, const RunView& view) {
     return planes;
 }
 
+// The planes for the runs' records: a box of low and high steps has its centre at origin + step * (low + high) / 2 and
+// its half sizes step * (high - low) / 2, so these planes take low + high and high - low for centre and half. Their
+// own rounding is far inside the margins, which are taken of the same terms.
+Planes in_steps(const Planes& planes, const MeshRuns& runs) {
+    const auto of = [&runs](const float g[4], float out[4]) {
+        for (int k = 0; k < 3; ++k) out[k] = 0.5f * g[k] * runs.step[k];
+        out[3] = g[0] * runs.origin[0] + g[1] * runs.origin[1] + g[2] * runs.origin[2] + g[3];
+    };
+    Planes out;
+    for (int i = 0; i < 4; ++i) of(planes.screen[i], out.screen[i]);
+    of(planes.w_front, out.w_front);
+    of(planes.w_behind, out.w_behind);
+    return out;
+}
+
 // dot(g, (centre, 1)) and the most it can differ from that within the box.
 inline void reach(const float g[4], const float centre[3], const float half[3], float& middle, float& spread) {
     middle = g[0] * centre[0] + g[1] * centre[1] + g[2] * centre[2] + g[3];
@@ -197,15 +226,22 @@ struct Planes4 {
     const float* plane(int i) const { return i == 0 ? planes.w_behind : i == 1 ? planes.w_front : planes.screen[i - 2]; }
 };
 
+// Four of a group's runs: low + high and high - low of each (in_steps).
 struct Boxes4 {
     float32x4_t centre[3], half[3];
-    explicit Boxes4(const RunGroup& group) {
-        for (int k = 0; k < 3; ++k) {
-            centre[k] = vld1q_f32(group.centre[k]);
-            half[k] = vld1q_f32(group.half[k]);
-        }
-    }
 };
+
+// The eight runs of a group: its first four into out[0], the others into out[1].
+inline void boxes_of(const RunGroup& group, Boxes4 (&out)[2]) {
+    for (int k = 0; k < 3; ++k) {
+        const uint8x8_t low = vld1_u8(group.low[k]), high = vld1_u8(group.high[k]);
+        const uint16x8_t sum = vaddl_u8(low, high), difference = vsubl_u8(high, low);
+        out[0].centre[k] = vcvtq_f32_u32(vmovl_u16(vget_low_u16(sum)));
+        out[1].centre[k] = vcvtq_f32_u32(vmovl_u16(vget_high_u16(sum)));
+        out[0].half[k] = vcvtq_f32_u32(vmovl_u16(vget_low_u16(difference)));
+        out[1].half[k] = vcvtq_f32_u32(vmovl_u16(vget_high_u16(difference)));
+    }
+}
 
 // reach() of one plane for the four boxes.
 inline void reach4(const Planes4& planes, int i, const Boxes4& box, float32x4_t& middle, float32x4_t& spread) {
@@ -242,10 +278,6 @@ inline uint32_t bits4(uint32x4_t mask) {
 }
 #endif
 
-#if !JET2_RUNS_NEON
-inline void set_bit(uint32_t* mask, uint32_t n) { mask[n / 32] |= 1u << (n % 32); }
-#endif
-
 }  // namespace
 
 bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts) {
@@ -257,53 +289,44 @@ bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCou
         counts.outside_triangles += runs.triangles;
         return false;
     }
-#if JET2_RUNS_NEON
-    const Planes4 planes4(planes);
+    const Planes steps = in_steps(planes, runs);
     bool any = false;
     // the last run's triangles may be fewer than the others'
     uint32_t last_first, last_end;
     runs.triangles_of(runs.count - 1, last_first, last_end);
     const uint32_t short_of = runs.run_triangles - (last_end - last_first);
-    for (uint32_t g = 0; g < (runs.count + 3) / 4; ++g) {
+#if JET2_RUNS_NEON
+    const Planes4 planes4(steps);
+#endif
+    for (uint32_t g = 0; g < runs.groups.size(); ++g) {
         const RunGroup& group = runs.groups[g];
         jet2gxm::prefetch_ahead(&group);
-        const Boxes4 box(group);
-        const uint32_t lanes = runs.count - 4 * g;   // of this group that are runs
-        const uint32_t valid = lanes >= 4 ? 15u : (1u << lanes) - 1;
-        const uint32x4_t gone4 = sides4(planes4, box);
-        const uint32_t gone = bits4(gone4) & valid;
-        const uint32_t drawn = valid & ~gone;
-        mask[g / 8] |= drawn << (4 * (g % 8));
-        any |= drawn != 0;
-        const bool holds_last = lanes <= 4;
-        const auto count = [&](uint32_t which, uint32_t& of_runs, uint32_t& of_triangles) {
-            const uint32_t n = static_cast<uint32_t>(__builtin_popcount(which));
-            of_runs += n;
-            of_triangles += n * runs.run_triangles;
-            if (holds_last && (which >> (lanes - 1) & 1) != 0) of_triangles -= short_of;
-        };
-        count(gone, counts.outside_runs, counts.outside_triangles);
-    }
+        const uint32_t lanes = runs.count - kRunsPerGroup * g;   // of this group that are runs
+        const uint32_t valid = lanes >= kRunsPerGroup ? 0xffu : (1u << lanes) - 1;
+        uint32_t gone = 0;
+#if JET2_RUNS_NEON
+        Boxes4 boxes[2];
+        boxes_of(group, boxes);
+        gone = (bits4(sides4(planes4, boxes[0])) | bits4(sides4(planes4, boxes[1])) << 4) & valid;
 #else
-    bool any = false;
-    for (uint32_t k = 0; k < runs.count; ++k) {
-        const RunGroup& group = runs.groups[k / 4];
-        const uint32_t lane = k % 4;
-        if (lane == 0) jet2gxm::prefetch_ahead(&group);
-        const float centre[3] = {group.centre[0][lane], group.centre[1][lane], group.centre[2][lane]};
-        const float half[3] = {group.half[0][lane], group.half[1][lane], group.half[2][lane]};
-        const Side side = side_of(planes, centre, half);
-        uint32_t first, last;
-        runs.triangles_of(k, first, last);
-        if (side == Side::kBehind || side == Side::kOutside) {
-            ++counts.outside_runs;
-            counts.outside_triangles += last - first;
-        } else {
-            set_bit(mask, k);
-            any = true;
+        for (uint32_t lane = 0; lane < kRunsPerGroup && lane < lanes; ++lane) {
+            float centre[3], half[3];
+            for (int k = 0; k < 3; ++k) {
+                centre[k] = static_cast<float>(group.low[k][lane] + group.high[k][lane]);
+                half[k] = static_cast<float>(group.high[k][lane] - group.low[k][lane]);
+            }
+            const Side side = side_of(steps, centre, half);
+            if (side == Side::kBehind || side == Side::kOutside) gone |= 1u << lane;
         }
-    }
 #endif
+        const uint32_t drawn = valid & ~gone;
+        mask[g / 4] |= drawn << (kRunsPerGroup * (g % 4));
+        any |= drawn != 0;
+        const uint32_t n = static_cast<uint32_t>(__builtin_popcount(gone));
+        counts.outside_runs += n;
+        counts.outside_triangles += n * runs.run_triangles;
+        if (lanes <= kRunsPerGroup && (gone >> (lanes - 1) & 1) != 0) counts.outside_triangles -= short_of;
+    }
     return any;
 }
 

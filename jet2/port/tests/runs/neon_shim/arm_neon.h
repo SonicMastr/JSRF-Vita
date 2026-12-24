@@ -9,6 +9,9 @@
 struct float32x4_t { float v[4]; };
 struct uint32x4_t { uint32_t v[4]; };
 struct uint32x2_t { uint32_t v[2]; };
+struct uint8x8_t { uint8_t v[8]; };
+struct uint16x8_t { uint16_t v[8]; };
+struct uint16x4_t { uint16_t v[4]; };
 
 template <class R, class F>
 inline R neon_lanes(F of) {
@@ -27,7 +30,6 @@ inline float32x4_t vmulq_n_f32(float32x4_t a, float b) { return neon_lanes<float
 // VMLA/VMLS on NEON are not fused.
 inline float32x4_t vmlaq_f32(float32x4_t a, float32x4_t b, float32x4_t c) { return vaddq_f32(a, vmulq_f32(b, c)); }
 inline float32x4_t vmlaq_n_f32(float32x4_t a, float32x4_t b, float c) { return vaddq_f32(a, vmulq_n_f32(b, c)); }
-inline float32x4_t vabsq_f32(float32x4_t a) { return neon_lanes<float32x4_t>([&](int i) { return std::fabs(a.v[i]); }); }
 inline uint32x4_t vcltq_f32(float32x4_t a, float32x4_t b) { return neon_lanes<uint32x4_t>([&](int i) { return a.v[i] < b.v[i] ? ~0u : 0u; }); }
 inline uint32x4_t vcgtq_f32(float32x4_t a, float32x4_t b) { return neon_lanes<uint32x4_t>([&](int i) { return a.v[i] > b.v[i] ? ~0u : 0u; }); }
 inline uint32x4_t vcgeq_f32(float32x4_t a, float32x4_t b) { return neon_lanes<uint32x4_t>([&](int i) { return a.v[i] >= b.v[i] ? ~0u : 0u; }); }
@@ -45,9 +47,21 @@ inline float32x4_t vbslq_f32(uint32x4_t mask, float32x4_t a, float32x4_t b) {
         return f;
     });
 }
-// VRSQRTE and VRSQRTS: the reciprocal square root estimate and its Newton step (3 - a b) / 2.
-inline float32x4_t vrsqrteq_f32(float32x4_t a) { return neon_lanes<float32x4_t>([&](int i) { return 1.0f / std::sqrt(a.v[i]); }); }
-inline float32x4_t vrsqrtsq_f32(float32x4_t a, float32x4_t b) { return neon_lanes<float32x4_t>([&](int i) { return (3.0f - a.v[i] * b.v[i]) * 0.5f; }); }
+inline uint8x8_t vld1_u8(const uint8_t* p) { uint8x8_t r; std::memcpy(r.v, p, 8); return r; }
+inline uint16x8_t vaddl_u8(uint8x8_t a, uint8x8_t b) {
+    uint16x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = static_cast<uint16_t>(a.v[i] + b.v[i]);
+    return r;
+}
+inline uint16x8_t vsubl_u8(uint8x8_t a, uint8x8_t b) {
+    uint16x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = static_cast<uint16_t>(a.v[i] - b.v[i]);   // modulo, as the instruction
+    return r;
+}
+inline uint16x4_t vget_low_u16(uint16x8_t a) { return uint16x4_t{{a.v[0], a.v[1], a.v[2], a.v[3]}}; }
+inline uint16x4_t vget_high_u16(uint16x8_t a) { return uint16x4_t{{a.v[4], a.v[5], a.v[6], a.v[7]}}; }
+inline uint32x4_t vmovl_u16(uint16x4_t a) { return uint32x4_t{{a.v[0], a.v[1], a.v[2], a.v[3]}}; }
+inline float32x4_t vcvtq_f32_u32(uint32x4_t a) { return neon_lanes<float32x4_t>([&](int i) { return static_cast<float>(a.v[i]); }); }
 inline uint32x2_t vget_low_u32(uint32x4_t a) { return uint32x2_t{{a.v[0], a.v[1]}}; }
 inline uint32x2_t vget_high_u32(uint32x4_t a) { return uint32x2_t{{a.v[2], a.v[3]}}; }
 inline uint32x2_t vpadd_u32(uint32x2_t a, uint32x2_t b) { return uint32x2_t{{a.v[0] + a.v[1], b.v[0] + b.v[1]}}; }
