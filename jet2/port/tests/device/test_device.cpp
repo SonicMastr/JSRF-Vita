@@ -1356,6 +1356,24 @@ TEST_CASE("device: a cut-out keeps its alpha test until its scans are published,
     CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
 }
 
+TEST_CASE("device: a blended draw keeps blending until its texture's alpha is published") {
+    HandHarness h;
+    CutoutScene s(h);
+    s.draw.textures[0] = s.make_corner(255);
+    s.draw.state.blendEnable = 1;
+    s.draw.state.blendOp = gpu::OP_ADD;
+    s.draw.state.srcColour = s.draw.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    s.draw.state.dstColour = s.draw.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    h.device->Submit(s.draw);
+    h.publish();
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK_FALSE(draws[0].blend_off);
+    CHECK(draws[1].blend_off);
+}
+
 TEST_CASE("device: rows remembered before the addresses are known are forgotten at publication") {
     HandHarness h;
     RowScene s(h);
