@@ -4,7 +4,10 @@ in all of the game's code that names the arrays. The tests read the user's Jet2 
 and write nothing. Run through jet2/port/tests/calls/run_py.sh."""
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -58,6 +61,30 @@ class ThePatchOfTheHeader(unittest.TestCase):
         self.assertIn('#ifdef __cplusplus\n#include', text)
         for included in re.findall(r'#include "([^"]+)"', text):
             self.assertTrue(Path(included).is_file(), included)
+
+    @unittest.skipUnless(shutil.which('g++'), 'no g++')
+    def test_the_games_uses_compile(self):
+        """The header declares the arrays inside an extern "C" block, and its inline setters are in it too."""
+        header = ('typedef unsigned long DWORD;\nenum STATE { FIRST, FOG = 90, D3DRS_MAX = 146, D3DTSS_MAXSTAGES = 4, '
+                  'D3DTSS_MAX = 32 };\n#define D3DEXTERN extern "C"\nextern "C" {\n' + patch_xdk.d3d8(self.TEXT) +
+                  'static inline void Set(STATE state, DWORD value) { D3D__RenderState[state] = value; }\n'
+                  'static inline void Get(STATE state, DWORD * value) { *value = D3D__RenderState[state]; }\n}\n')
+        uses = ('#include <string.h>\n'
+                'void uses(DWORD stage, int type, STATE state, float size, const DWORD * words) {\n'
+                '\tSet(state, 1);\n\tDWORD old;\n\tGet(state, &old);\n'
+                '\tD3D__RenderState[57] = 0x203;\n\tD3D__RenderState[0x52 + stage] = old;\n'
+                '\tD3D__TextureState[stage][type] = true ? 2 : 1;\n'
+                '\tD3D__TextureState[3][FIRST] = D3D__TextureState[0][FIRST];\n'
+                '\tD3D__RenderState[FOG] = *(DWORD *)&size;\n'
+                '\t*(float *)&D3D__RenderState[FOG] = 1.0f;\n'
+                '\tmemcpy(&D3D__RenderState[FOG], words, 4 * sizeof(DWORD));\n'
+                '\tDWORD kept = D3D__TextureState[0][FIRST];\n\tD3D__TextureState[0][FIRST] = kept;\n}\n')
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'uses.cpp'
+            source.write_text(header + uses, encoding='utf-8', newline='\n')
+            done = subprocess.run(['g++', '-std=gnu++17', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-strict-aliasing',
+                                   '-fsyntax-only', str(source)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[:2000])
 
     def test_another_header_stops_the_build(self):
         with self.assertRaises(SystemExit):

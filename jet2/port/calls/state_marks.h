@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 
+extern "C++" {   // d3d8.h, whose copy includes this, declares the arrays inside an extern "C" block
 namespace jet2::calls {
 
 constexpr uint32_t kRenderStateWords = 146, kTextureStateWords = 128, kStateWords = 274;
@@ -101,3 +102,4 @@ MarkedTextureStates<Word> marked_texture_states(Word (&stages)[kStages][32]) {
 }
 
 }  // namespace jet2::calls
+}  // extern "C++"
