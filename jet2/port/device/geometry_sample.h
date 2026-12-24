@@ -38,6 +38,17 @@ public:
         }
     }
 
+    // Reads every place of both buffers. False when a word is not what take() read.
+    bool same_at_every_place(const void * vertices, size_t vertex_bytes, const void * indices,
+                             size_t index_bytes) const {
+        uint32_t differs = 0;
+        for (unsigned which = 0; which < kPlaces; which++) {
+            differs |= word(vertices, vertex_bytes, which) ^ vertex_[which];
+            if (indices) differs |= word(indices, index_bytes, which) ^ index_[which];
+        }
+        return !differs;
+    }
+
     // Reads the next place of each buffer. False when a word there is not what take() read.
     bool same_at_next_place(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes) {
         const unsigned which = next_++ % kPlaces;

@@ -108,6 +108,27 @@ MEMO = [
     after('device.cpp', 'memo.targetEpoch = s_targetEpoch;', '\n\t\t\tmemo.frame = jet2::device::frame();', "the memo's frame"),
 ]
 
+# Watch, the draw of a geometry not kept yet. Jet2 hashes it in three frames and keeps it in the third (fourth here, as
+# the first only saw that it was written); each of those frames converts all its vertices again, so the frames after a
+# change of scene took 120 ms and 67 ms with no texture to make. The writes are announced here (generations.h), so the
+# frame after one in which nothing was written is enough: the sampled words are compared, in case a write was not, and
+# the hash is made once, for the verification.
+KEEP_AT_SECOND_FRAME = """if (jet2::device::tracker.geometry_written_since(indexWritten, vertexWritten, e.indexWritten, e.vertexWritten)) {
+		// [jet2/port] written since the last draw (or never drawn): it cannot be kept this frame
+		if (e.seen) Changed(e);
+		e.samples.take(vertices, vertexBytes, indices, indexBytes);
+		e.seenFrame = s_drawFrame;
+		return;
+	}
+	if (e.seenFrame == s_drawFrame || !s_keepRoom) return;
+	if (!e.samples.same_at_every_place(vertices, vertexBytes, indices, indexBytes)) {
+		jet2::device::tracker.geometry_changed(false, s_streams[0].buffer->Data, stride, count, vertexCount, jet2::device::draw_caller);
+		Changed(e);
+		return;
+	}
+	jet2::device::tracker.geometry_hashed(indices ? indexBytes : 0, vertexBytes);
+	"""
+
 GEOMETRY = [
     after('device.cpp', '#include "png.h"\n', INCLUDE, 'the hooks'),
     ('device.cpp', 'HostWatchGeneration(indices, indexBytes)',
@@ -143,11 +164,20 @@ GEOMETRY = [
     after('device.cpp', 'e.topology = (uint8_t)topology;', '\n\tjet2::device::tracker.geometry_started(e.verify);',
           'hashed just now'),
     before('device.cpp', 'uint64_t indexHash = indices ? HashBytes(',
-           '// a buffer written since the last draw is not hashed: it cannot be kept this time\n\t'
-           'if (jet2::device::tracker.geometry_written_since(indexWritten, vertexWritten, e.indexWritten, '
-           'e.vertexWritten)) {\n\t\tif (e.seen) Changed(e);\n\t\treturn;\n\t}\n\t'
-           'jet2::device::tracker.geometry_hashed(indices ? indexBytes : 0, vertexBytes);\n\t',
-           'a streamed draw costs no hashing'),
+           KEEP_AT_SECOND_FRAME, 'a streamed draw costs no hashing, and one left alone is kept at its second frame'),
+    ('device.cpp',
+     '\tif (e.seen && indexHash == e.indexHash && vertexHash == e.vertexHash) {\n'
+     '\t\tif (e.seenFrame != s_drawFrame && e.stable < 255) e.stable++;\n'
+     '\t} else {\n'
+     '\t\tif (e.seen) Changed(e);\n'
+     '\t\te.indexHash = indexHash;\n'
+     '\t\te.vertexHash = vertexHash;\n'
+     '\t\te.seen = e.retry <= s_drawFrame;\n'
+     '\t}\n'
+     '\te.seenFrame = s_drawFrame;\n'
+     '\tif (e.stable < 2 || !s_keepRoom) return;\n',
+     '\te.indexHash = indexHash;\n\te.vertexHash = vertexHash;\n\te.seen = true;\n', 1,
+     'the hashes are what the verification compares with (verify.h)'),
     after('device.cpp', 'static uint64_t HashBytes(const void * data, size_t bytes) {\n',
           '\treturn jet2::device::timed_hash(data, bytes);\n', '32-bit NEON lanes instead of 64-bit multiplies'),
     before('device.cpp', 'uint64_t h = Mix(k.indices ^ Mix(k.vertices));',

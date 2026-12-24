@@ -77,6 +77,30 @@ TEST_CASE("a buffer rewritten whole is seen at the very next use, whichever plac
     }
 }
 
+TEST_CASE("a look at every place sees any one sampled word change, and takes no turn") {
+    std::vector<uint8_t> vertices = bytes_of(960, 3), indices = bytes_of(180, 7);
+    GeometrySample sample;
+    sample.take(vertices.data(), vertices.size(), indices.data(), indices.size());
+    const auto same = [&] {
+        return sample.same_at_every_place(vertices.data(), vertices.size(), indices.data(), indices.size());
+    };
+    CHECK(same());
+    for (std::vector<uint8_t> * buffer : {&vertices, &indices})
+        for (unsigned which = 0; which < GeometrySample::kPlaces; which++) {
+            uint8_t & byte = (*buffer)[GeometrySample::place(buffer->size(), which) + 1];
+            byte ^= 0x10;
+            CHECK_FALSE(same());
+            byte ^= 0x10;
+        }
+    CHECK(same());
+    CHECK(same_in_four(sample, vertices, &indices) == 4);
+
+    sample.take(vertices.data(), vertices.size(), nullptr, 0);
+    CHECK(sample.same_at_every_place(vertices.data(), vertices.size(), nullptr, 0));
+    vertices[0] ^= 1;
+    CHECK_FALSE(sample.same_at_every_place(vertices.data(), vertices.size(), nullptr, 0));
+}
+
 TEST_CASE("a draw without indices samples its vertices alone") {
     std::vector<uint8_t> vertices = bytes_of(96, 5);
     GeometrySample sample;

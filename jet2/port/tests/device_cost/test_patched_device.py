@@ -204,6 +204,20 @@ class PatchedDevice(unittest.TestCase):
         self.assertTrue(kept < read < made)
         self.assertIn('static int jet2_distance = -1;', distance)
 
+    def test_a_geometry_left_alone_is_kept_at_its_second_frame_and_hashed_once(self):
+        watch = function(patched('device.cpp'), 'static void Watch(')
+        written = watch.index('if (jet2::device::tracker.geometry_written_since(')
+        sampled = watch.index('\t\te.samples.take(vertices, vertexBytes, indices, indexBytes);\n'
+                              '\t\te.seenFrame = s_drawFrame;\n\t\treturn;\n')
+        waits = watch.index('if (e.seenFrame == s_drawFrame || !s_keepRoom) return;')
+        compared = watch.index('if (!e.samples.same_at_every_place(')
+        hashed = watch.index('uint64_t indexHash = indices ? HashBytes(')
+        made = watch.index('g_gpu->CreateGeometry(')
+        self.assertTrue(written < sampled < waits < compared < hashed < made)
+        self.assertNotIn('e.stable', watch)
+        # nothing between the hash and the geometry waits for another frame
+        self.assertNotIn('return', watch[hashed:made])
+
     def test_a_kept_draw_wholly_outside_the_picture_is_left_out_or_marked(self):
         device = patched('device.cpp')
         kept = function(device, 'static bool DrawKept(')
