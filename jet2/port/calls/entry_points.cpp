@@ -6,12 +6,10 @@
 #include "entry_points.h"
 
 #include <string.h>
-#ifdef __ARM_NEON
-#include <arm_neon.h>
-#endif
 
 #include <vector>
 
+#include "bone_transpose.h"
 #include "buffers.h"
 #include "device_layer.h"
 #include "dynamic_draws.h"
@@ -144,22 +142,6 @@ void draw_dynamic_indexed(uint32_t type, uint32_t count, const void* indices, vo
         commit_record();
     }
     count_copied_draw(uint64_t(count) * sizeof(uint16_t) + vertex_bytes);
-}
-
-// The first `registers` registers of a row of bone matrices, each transposed: register r of a bone is column r of its
-// matrix, as CVertexShader::SetShaderConstant's mode 2 sends it. Loads and stores only, so every bit is kept.
-void transpose_bones(float* out, const float* matrices, uint32_t registers) {
-#ifdef __ARM_NEON
-    for (; registers >= 4; registers -= 4, matrices += 16, out += 16) {
-        const float32x4x4_t columns = vld4q_f32(matrices);   // val[j]: every fourth float, so column j
-        vst1q_f32(out, columns.val[0]);
-        vst1q_f32(out + 4, columns.val[1]);
-        vst1q_f32(out + 8, columns.val[2]);
-        vst1q_f32(out + 12, columns.val[3]);
-    }
-#endif
-    for (uint32_t i = 0; i < registers * 4; i++)   // the whole palette on a PC, the rows of a cut last bone on the Vita
-        memcpy(out + i, matrices + (i / 16) * 16 + (i % 4) * 4 + (i % 16) / 4, sizeof(float));
 }
 
 // jet2_SetBonePalette() where there is no record to fill in place: off the game thread, in inline and check mode, and
