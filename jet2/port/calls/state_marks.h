@@ -26,9 +26,6 @@ struct StateMarks {
     // everything, until the first flush; the render states' last mark has bits past the array, which a flush passes over
     uint32_t render[kRenderMarks] = {~0u, ~0u, ~0u, ~0u, ~0u};
     uint32_t texture[kTextureMarks] = {~0u, ~0u, ~0u, ~0u};
-    // A write of the value a word holds leaves no mark (spec M33): what differs from what the device layer holds was
-    // marked when it came to differ. Set, every write marks (JET2_M33_MARK_CHANGES=0, engine.cpp).
-    uint32_t every_write = 0;
     static StateMarks none() { return StateMarks{{}, {}}; }
 };
 extern StateMarks state_marks;   // state_words.cpp
@@ -48,10 +45,8 @@ public:
     MarkedWord(const MarkedWord&) = default;
     operator Word() const { return *word_; }
     MarkedWord& operator=(Word value) {
-        if (*word_ != value || state_marks.every_write) {
-            marks_[index_ / kMarkBits] |= 1u << (index_ % kMarkBits);
-            *word_ = value;
-        }
+        marks_[index_ / kMarkBits] |= 1u << (index_ % kMarkBits);
+        *word_ = value;
         return *this;
     }
     MarkedWord& operator=(const MarkedWord& other) { return *this = static_cast<Word>(other); }

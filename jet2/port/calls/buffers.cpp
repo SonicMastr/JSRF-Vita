@@ -2,13 +2,16 @@
 
 namespace jet2::calls {
 
+ab::Switch facts_table_switch("JET2_M33_FACTS_TABLE");
+
 void VertexBuffers::bound_above_stream_0(BufferFacts& facts) {
     facts.shared = true;
     facts.dynamic = false;
 }
 
 void VertexBuffers::forget(uint32_t data) {
-    recent_.forget(slot_of(data));
+    recent_.forget(slot_of(data, kRecentBits));   // whichever table was asked, or both in turn
+    recent_.forget(slot_of(data, kSmallBits));
     by_data_.erase(data);
 }
 
