@@ -24,8 +24,6 @@ constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1)
 // Draws are published in the ring's groups (Ring::commit), not one by one: the release store of the head waits for the
 // writes to the uncached slot memory to finish (a barrier).
 jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
-// The constant rows are copied a line (four rows) at a time (constant_rows.h copy_lines).
-jet2::ab::Switch rows_by_lines("JET2_M33_GXM_ROWCOPY");
 // A draw record leaves out what is the same as the draw before (records.h DrawRecord).
 jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
 
@@ -106,7 +104,7 @@ void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* con
     for (uint32_t at = 0; at < size; at += 4) std::memcpy(to + at, &kNaN, 4);
     const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
     stats_.vertex_constant_bytes +=
-        kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows, rows_by_lines.on()) + aligned(size);
+        kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows) + aligned(size);
     uint8_t* whole = to + whole_lines(size);
     LastConstants nothing;
     write_constants(nothing, whole, d.vertexConstants, d.vertexConstantBytes, 0, size);
@@ -214,7 +212,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
             const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
             const RowSet rows = info.vertex_rows->whole_lines() & RowSet::first(vertex_size / kRowBytes);
             stats_.vertex_constant_bytes +=
-                kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows, rows_by_lines.on());
+                kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows);
             last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
             held_ = HeldRows{rows, false, scene_};
         } else {
@@ -228,8 +226,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     } else if (top_up) {
         const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
         stats_.vertex_constant_bytes +=
-            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking,
-                                   rows_by_lines.on());
+            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking);
         held_.rows |= lacking;
     }
     if (new_pixel_constants) {

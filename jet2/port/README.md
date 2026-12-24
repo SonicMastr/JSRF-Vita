@@ -58,7 +58,6 @@ The record path's savings have switches, on by default (`--env <name>=0`, or `JE
 |---|---|
 | `JET2_M33_GXM_NOTE_USE` | a draw does not note the frame its textures and geometry are read in (a release does) |
 | `JET2_M33_GXM_PUBLISH` | draws reach the render thread in groups of 8, a new target's at once |
-| `JET2_M33_GXM_ROWCOPY` | vertex constant rows are copied a line at a time |
 | `JET2_M33_GXM_RECORD` | a draw record holds only what differs from the draw before |
 
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
