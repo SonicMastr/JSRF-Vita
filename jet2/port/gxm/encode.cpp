@@ -2,9 +2,12 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
+#include "../device/compare.h"
 #include "../profile/ab_switch.h"
 #include "texture_data.h"
 
@@ -26,6 +29,15 @@ constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1)
 jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
 // A draw record leaves out what is the same as the draw before (records.h DrawRecord).
 jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
+// The vertex constants' rows are written from the runs of lines their maker made once (DrawInfo::vertex_spans), and the
+// block's lines are kept in one word; else the rows are walked bit by bit each draw (constant_rows.h).
+jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
+// A draw record's writer does not compare a part whose generation it has seen (DrawInfo), compares the others in core
+// registers, and asks for the record's lines in the ring before it works out what goes into them.
+jet2::ab::Switch quick_record("JET2_M49_RECORD");
+
+// A check of the row copies has failed (check_row_copies): written at start-up, before the recording thread begins.
+bool row_copies_failed = false;
 
 // Whether `words` 32-bit words are the same, without a call of memcmp.
 template <uint32_t Words>
@@ -35,6 +47,13 @@ bool same_words(const void* a, const void* b) {
     std::memcpy(y, b, sizeof y);
     for (uint32_t i = 0; i < Words; i++) difference |= x[i] ^ y[i];
     return difference == 0;
+}
+
+// Whether `words` words differ. In core registers, or as same_words, which clang makes a NEON compare of: the answer's
+// move to a core register then waits for the NEON pipeline (device/compare.h).
+template <uint32_t Words>
+__attribute__((always_inline)) inline bool differ(const void* a, const void* b, bool in_core) {
+    return in_core ? jet2::device::words_differ_few<Words>(a, b) : !same_words<Words>(a, b);
 }
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
@@ -65,8 +84,44 @@ void write_lines32(uint8_t* to, const uint32_t* strip, uint32_t count) {
 
 }  // namespace
 
+namespace {
+
+bool counting_asked_for() {
+    const char* value = std::getenv("JET2_M49_COUNT");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+}  // namespace
+
+std::string rows_line(const RecorderStats& now, const RecorderStats& before, uint64_t frames) {
+    const auto a_frame = [frames](uint64_t after, uint64_t from) {
+        return static_cast<unsigned>(frames != 0 ? (after - from) / frames : 0);
+    };
+    char line[200];
+    std::snprintf(line, sizeof line,
+                  "gxm: constant rows a frame: %u blocks in %u runs, %u topped up; of %u draws %u read the rows of the "
+                  "draw before, %u had its program",
+                  a_frame(now.vertex_constant_blocks, before.vertex_constant_blocks),
+                  a_frame(now.vertex_block_spans, before.vertex_block_spans),
+                  a_frame(now.vertex_top_ups, before.vertex_top_ups), a_frame(now.draws, before.draws),
+                  a_frame(now.same_rows_draws, before.same_rows_draws),
+                  a_frame(now.same_program_draws, before.same_program_draws));
+    return line;
+}
+
+[[gnu::noinline]] void Recorder::count_rows(const gpu::Draw& d, const DrawInfo& info, bool new_block, bool top_up) {
+    stats_.vertex_top_ups += top_up;
+    if (info.vertex_spans != nullptr) {
+        if (new_block) stats_.vertex_block_spans += info.vertex_spans->count;
+        stats_.same_rows_draws += info.vertex_spans->lines == counted_lines_;
+        counted_lines_ = info.vertex_spans->lines;
+    }
+    stats_.same_program_draws += d.vertexShader == counted_program_;
+    counted_program_ = d.vertexShader;
+}
+
 Recorder::Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress)
-    : ring_(ring), slots_(slots), staging_(staging), progress_(progress) {
+    : ring_(ring), slots_(slots), staging_(staging), progress_(progress), counting_(counting_asked_for()) {
     assert(ring.max_record_bytes() >= sizeof(ClearColourRecord) + kMaxClearRects * sizeof(RECT));
     assert(ring.max_record_bytes() >= kMaxDrawRecordBytes);
 }
@@ -164,18 +219,38 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     assert(vertex_size <= 0xFFFF && pixel_size <= 0xFFFF);
     const bool checked = info.check_rows && info.vertex_rows != nullptr && by_rows(vertex_size);
     if (checked) vertex_constants = nullptr;   // two blocks of its own
+    // The draw's rows from its spans, unless the block it would reuse was written from a set, or has another size (its
+    // lines were clipped to its own rows): then the set is walked for it, as with the switch off.
+    const uint32_t block_rows = vertex_size / kRowBytes;
+    const RowSpans* spans = nullptr;
+    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && row_spans_usable() && from_row_spans.on() &&
+        (vertex_constants == nullptr || held_.all || (held_.by_lines && held_.block_rows == block_rows)))
+        spans = info.vertex_spans;
     // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
     // else the draw takes a block of its own. A row once written stays as it is. A block is written by whole lines of
     // the GPU's cache: libgxm splits a scene into several jobs when a ring buffer runs short (Graphics Internals
     // Guide, "Ring-buffer sizing"), and a line an earlier job read may still be cached, so no row is ever added to it.
     RowSet lacking;
+    uint64_t lacking_lines = 0;   // of `spans`
     bool top_up = false;
     if (vertex_constants != nullptr && !held_.all) {
-        lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(vertex_size / kRowBytes)).without(held_.rows);
-        if (!lacking.empty()) {
-            lacking = lacking.whole_lines() & RowSet::first(vertex_size / kRowBytes);
-            if (held_.scene == scene_) top_up = true;
-            else vertex_constants = nullptr;
+        if (spans != nullptr) {
+            lacking_lines = spans->lines & first_lines(block_rows) & ~held_.lines;
+            if (lacking_lines != 0) {
+                if (held_.scene == scene_) top_up = true;
+                else vertex_constants = nullptr;
+            }
+        } else {
+            if (held_.by_lines) {
+                held_.rows = rows_of_lines(held_.lines) & RowSet::first(held_.block_rows);
+                held_.by_lines = false;
+            }
+            lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(block_rows)).without(held_.rows);
+            if (!lacking.empty()) {
+                lacking = lacking.whole_lines() & RowSet::first(block_rows);
+                if (held_.scene == scene_) top_up = true;
+                else vertex_constants = nullptr;
+            }
         }
     }
 
@@ -203,10 +278,23 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     }
 
     stats_.whole_palette_draws += info.whole_palette;
+    if (counting_) count_rows(d, info, new_vertex_constants != 0, top_up);
     const uint8_t* whole_constants = nullptr;   // the check's second block
     if (new_vertex_constants) {
         if (checked) {
             whole_constants = write_checked(block, d, *info.vertex_rows, vertex_size);
+        } else if (spans != nullptr) {
+            const uint64_t lines = spans->lines & first_lines(block_rows);
+            assert(lines == spans->lines);   // no row past the program's buffer
+            const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_spans(block, d.vertexConstants, game_bytes, *spans, block_rows);
+            last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
+            held_.all = false;
+            held_.scene = scene_;
+            held_.by_lines = true;
+            held_.lines = lines;
+            held_.block_rows = block_rows;
         } else if (info.vertex_rows != nullptr && by_rows(vertex_size)) {
             assert(info.vertex_rows->without(RowSet::first(vertex_size / kRowBytes)).empty());
             const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
@@ -215,6 +303,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
                 kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows);
             last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
             held_ = HeldRows{rows, false, scene_};
+            held_.block_rows = block_rows;
         } else {
             write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
                             info.vertex_generation, vertex_size);
@@ -225,9 +314,15 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         block += new_vertex_constants;
     } else if (top_up) {
         const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
-        stats_.vertex_constant_bytes +=
-            kRowBytes * write_rows(const_cast<uint8_t*>(vertex_constants), d.vertexConstants, game_bytes, lacking);
-        held_.rows |= lacking;
+        uint8_t* const to = const_cast<uint8_t*>(vertex_constants);
+        if (spans != nullptr) {
+            stats_.vertex_constant_bytes +=
+                kRowBytes * write_lines(to, d.vertexConstants, game_bytes, lacking_lines, block_rows);
+            held_.lines |= lacking_lines;
+        } else {
+            stats_.vertex_constant_bytes += kRowBytes * write_rows(to, d.vertexConstants, game_bytes, lacking);
+            held_.rows |= lacking;
+        }
     }
     if (new_pixel_constants) {
         facts_stale_ = true;
@@ -288,6 +383,12 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     gpu::State state = d.state;
     if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
     const bool compare = sent_any_ && record_as_before.on();
+    const bool quick = quick_record.on();
+    if (quick) ring_.expect_write();
+    // What the generations say is already in sent_.
+    const auto sent_already = [quick](uint32_t generation, uint32_t sent) {
+        return quick && generation != 0 && generation == sent;
+    };
     uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
     // Without a byte of them the decisions read nothing of them, as when there are none.
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
@@ -295,18 +396,26 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (completer_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
     if (info.runs != nullptr) parts |= kDrawRuns;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
-    if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
-        parts |= kDrawView;
     static_assert(sizeof(gpu::State) % 4 == 0 && sizeof(RECT) % 4 == 0 && sizeof(gpu::Sampler) % 4 == 0, "");
-    if (!compare || !same_words<sizeof state / 4>(&state, &sent_.state)) parts |= kDrawState;
-    if (!compare || !same_words<4>(d.blendFactor, sent_.blend_factor)) parts |= kDrawBlend;
+    if (!compare || (!sent_already(info.view_generation, sent_view_generation_) &&
+                     (differ<4>(d.viewport, sent_.view.viewport, quick) ||
+                      differ<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor, quick))))
+        parts |= kDrawView;
+    const bool same_state = compare && sent_already(info.state_generation, sent_state_generation_);
+    // the topology is not the generation's: the draw's own, and a strip's is changed here
+    if (!compare || (same_state ? state.topology != sent_.state.topology
+                                : differ<sizeof state / 4>(&state, &sent_.state, quick)))
+        parts |= kDrawState;
+    if (!compare || (!same_state && differ<4>(d.blendFactor, sent_.blend_factor, quick))) parts |= kDrawBlend;
     uint32_t mask = 0, samplers = 0;
     uint32_t bytes = sizeof(DrawRecord);
     for (uint32_t i = 0; i < 4; i++) {
         if (!info.textures[i]) continue;
         mask |= 1u << i;
         bytes += sizeof(RecordPtr<gpu::Texture>);
-        if (!compare || !(sent_samplers_ >> i & 1) || !same_words<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i])) {
+        if (!compare || !(sent_samplers_ >> i & 1) ||
+            (!sent_already(info.sampler_generation[i], sent_sampler_generation_[i]) &&
+             differ<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i], quick))) {
             samplers |= 1u << i;
             bytes += sizeof(gpu::Sampler);
         }
@@ -399,6 +508,11 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawRuns) part(info.runs, list_bytes(*info.runs));   // with its ranges, which follow it
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
+    // sent_ holds this draw's parts now, sent or found the same, with the switch either way.
+    sent_view_generation_ = info.view_generation;
+    sent_state_generation_ = info.state_generation;
+    for (uint32_t i = 0; i < 4; i++)
+        if (mask >> i & 1) sent_sampler_generation_[i] = info.sampler_generation[i];
     stats_.draw_record_bytes += bytes;
     return &r->header;
 }
@@ -595,6 +709,50 @@ void Recorder::shutdown() {
     write<ShutdownRecord>(RecordType::Shutdown);
     ring_.commit();
     ring_.drain();
+}
+
+bool row_spans_usable() { return !row_copies_failed; }
+
+RowCheck check_row_copies(const RowCopies& copies) {
+    // The block is 64 rows: less than a program's largest, so that the check is short (some 300 KB written in all), and
+    // more than the seven lines of the longest run.
+    constexpr uint32_t kRows = 64, kBytes = kRows * kRowBytes, kGuard = 64;
+    struct Case {
+        uint64_t lines;
+        uint32_t block_rows, game_bytes;
+    };
+    constexpr Case kCases[] = {
+        {0x4, kRows, kBytes},                 // one line
+        {0x1, kRows, kBytes},                 // runs of 1,
+        {0x6, kRows, kBytes},                 // 2,
+        {0x38, kRows, kBytes},                // 3
+        {0x7F, kRows, kBytes},                // and 7 lines
+        {0xFEED, kRows, kBytes},              // runs with gaps
+        {0xFFFF, 34, kBytes},                 // clipped by the block's size inside a line
+        {0xFEED, 20, kBytes},                 // and between two lines
+        {0xFFFF, kRows, 10 * kRowBytes + 8},  // the game's bytes end inside a row and a line
+    };
+    alignas(16) uint8_t source[kBytes + 16];
+    alignas(kLineBytes) uint8_t wanted[kGuard + kBytes + kGuard], got[sizeof wanted];
+    for (uint32_t i = 0; i < sizeof source; i++) source[i] = static_cast<uint8_t>(i * 7 + 1);
+    RowCheck check;
+    for (const Case& c : kCases) {
+        for (uint32_t offset = 0; offset < 16; offset += 4) {
+            const uint8_t* const from = source + offset;
+            std::memset(wanted, 0xCD, sizeof wanted);
+            write_rows(wanted + kGuard, from, c.game_bytes, rows_of_lines(c.lines) & RowSet::first(c.block_rows));
+            const RowSpans spans = row_spans(rows_of_lines(c.lines));
+            for (const bool by_spans : {true, false}) {
+                std::memset(got, 0xCD, sizeof got);
+                if (by_spans) copies.spans(got + kGuard, from, c.game_bytes, spans, c.block_rows);
+                else copies.lines(got + kGuard, from, c.game_bytes, c.lines, c.block_rows);
+                ++check.cases;
+                check.failures += std::memcmp(got, wanted, sizeof got) != 0;
+            }
+        }
+    }
+    row_copies_failed = check.failures != 0;
+    return check;
 }
 
 }  // namespace jet2::gxm

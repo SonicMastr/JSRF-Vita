@@ -118,6 +118,9 @@ private:
     Staging& staging_;
     void (*log_)(const char* line);
     gpu::Draw draw_{};
+    // The player numbers the parts of draw_ itself, a new number for each it takes from a packet: the generations the
+    // Backend reads (encode.h DrawInfo).
+    uint32_t part_generation_ = 0;
     std::vector<uint8_t> block_, other_, pixel_;   // the constants as the player holds them
     std::atomic<uint32_t> differing_{0};
 };

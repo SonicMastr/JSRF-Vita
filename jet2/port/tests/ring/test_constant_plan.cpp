@@ -337,3 +337,18 @@ TEST_CASE("plan: write_rows copies exactly the rows of the set, zero past the ga
     CHECK(write_rows(reinterpret_cast<uint8_t*>(slot), source.data(), 64 * 16, RowSet::first(64)) == 64);
     CHECK(std::memcmp(slot, source.data(), sizeof slot) == 0);
 }
+
+TEST_CASE("plan: the claim's spans are made with the claim") {
+    for (const std::string& source :
+         {skinned_source(), program(1, load_address("v0.xyzw") + palette_read(96)),
+          program(0, "")}) {
+        const ConstantPlan plan = constant_plan(source, 1);
+        CHECK(plan.claim_spans.lines == jet2::gxm::row_spans(plan.claim).lines);
+        CHECK(plan.claim_spans.count == jet2::gxm::row_spans(plan.claim).count);
+        for (uint32_t i = 0; i < plan.claim_spans.count; i++) {
+            CHECK(plan.claim_spans.span[i].first == jet2::gxm::row_spans(plan.claim).span[i].first);
+            CHECK(plan.claim_spans.span[i].lines == jet2::gxm::row_spans(plan.claim).span[i].lines);
+        }
+    }
+    CHECK(constant_plan(skinned_source(), kSkinned).claim_spans.lines != 0);
+}

@@ -91,6 +91,12 @@ public:
         reserved_ = bytes;
         return memory_ + offset;
     }
+    // Asks for the two lines the next record will be written to (PLDW), ahead of the reserve(): for a producer that works
+    // out a record before it writes it. The consumer had those lines last, so the first store would wait for them.
+    void expect_write() const {
+        __builtin_prefetch(memory_ + (head_local_ & mask_), 1);
+        __builtin_prefetch(memory_ + ((head_local_ + 32) & mask_), 1);
+    }
     // The consumer sees the record when its group is published (above).
     __attribute__((always_inline)) void commit() {
         head_local_ += reserved_;

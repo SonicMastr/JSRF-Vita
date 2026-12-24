@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../profile/ab_switch.h"
 
 namespace jet2::gxm {
 
@@ -75,6 +76,17 @@ struct ReadRequest {
 };
 
 constexpr uint32_t padded(uint32_t bytes) { return (bytes + 3) & ~3u; }
+
+// The lines of a draw's packet are asked for at once, not one after another as the player walks it: the device thread's
+// core wrote them last. Only the packet being played.
+jet2::ab::Switch ask_packet("JET2_M49_PACKET_ASK");
+
+void ask_for(const RecordHeader& packet) {
+    constexpr uint32_t kMost = 768, kLine = 32;   // most draws' packets; a Cortex-A9 line
+    const auto* const at = reinterpret_cast<const uint8_t*>(&packet);
+    const uint32_t bytes = packet.size < kMost ? packet.size : kMost;
+    for (uint32_t offset = kLine; offset < bytes; offset += kLine) __builtin_prefetch(at + offset);
+}
 
 // A packet's bytes, written front to back; every part begins on a word.
 struct Out {
@@ -486,18 +498,29 @@ void PacketPlayer::draw(const uint8_t* at) {
         const ViewPart view = in.value<ViewPart>();
         std::memcpy(draw_.viewport, view.viewport, sizeof draw_.viewport);
         draw_.scissor = view.scissor;
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.viewGeneration = ++part_generation_;
+#endif
     }
     if (parts & kPackState) {
         const StatePart state = in.value<StatePart>();
         draw_.state = state.state;
         std::memcpy(draw_.blendFactor, state.blend_factor, sizeof draw_.blendFactor);
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.stateGeneration = ++part_generation_;
+#endif
     }
     draw_.state.topology = static_cast<decltype(draw_.state.topology)>(head.topology);
     draw_.stencilRef = head.stencil_ref;
     for (uint32_t i = 0; i < 4; i++)
         draw_.textures[i] = head.texture_mask >> i & 1 ? in.value<gpu::Texture*>() : nullptr;
-    for (uint32_t i = 0; i < 4; i++)
-        if (head.sampler_mask >> i & 1) draw_.samplers[i] = in.value<gpu::Sampler>();
+    for (uint32_t i = 0; i < 4; i++) {
+        if (!(head.sampler_mask >> i & 1)) continue;
+        draw_.samplers[i] = in.value<gpu::Sampler>();
+#ifdef JET2_GPU_PART_GENERATIONS
+        draw_.samplerGeneration[i] = ++part_generation_;
+#endif
+    }
 
     if (parts & kPackRows) {
         struct Run {
@@ -597,6 +620,7 @@ void PacketPlayer::play(const RecordHeader& packet) {
     In in{at};
     switch (static_cast<PacketType>(packet.type)) {
     case PacketType::Draw:
+        if (ask_packet.on()) ask_for(packet);
         draw(at);
         break;
     case PacketType::Texture: {

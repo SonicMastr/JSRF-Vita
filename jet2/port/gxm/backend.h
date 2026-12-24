@@ -18,6 +18,7 @@
 #include "gpu.h"
 #include "objects.h"
 #include "run_pass.h"
+#include "scale_masks.h"
 
 namespace jet2::gxm {
 
@@ -120,8 +121,13 @@ public:
 
 private:
     void fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const;
+    // fill_sampled_units, and DrawInfo::samples_target, in one look at each texture.
+    void sample_units(const gpu::Shader& pixel, DrawInfo& info) const;
 
     const BackendSetup setup_;
+    // The masks of the pixel constants of the generation and size last asked for (M49, JET2_M49_ANSWERS).
+    ScaleMasks masks_;
+    uint32_t masks_generation_ = 0, masks_bytes_ = 0;
 };
 
 }  // namespace jet2::gxm
