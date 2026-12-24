@@ -10,6 +10,7 @@
 
 #include "bank_image.h"
 #include "doctest.h"
+#include "scale_masks.h"
 #include "programs.h"
 
 using namespace jet2::gxm;
@@ -544,6 +545,37 @@ TEST_CASE("a cube unit's scale is not read") {
     std::vector<float> constants = unscaled_constants();
     constants[336 / 4 + 4 * 1] = 0.0f;
     CHECK(scale_is_one(f.bank, f.pixel, constants.data(), constants.size() * 4));
+}
+
+// M49: the answers from the constants' masks (scale_masks.h) are those of the walk over the stages.
+TEST_CASE("the masks of the pixel constants answer as blur_is_off and scale_is_one do") {
+    uint32_t random = 2463534242u;
+    const auto below = [&random](uint32_t n) {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        return random % n;
+    };
+    const float values[] = {0.0f, -0.0f, 1.0f, 0.5f, 1.0f / 0.0f, 0.0f / 0.0f};
+    for (int samplers = 0; samplers < 16; samplers++) {
+        CAPTURE(samplers);
+        std::vector<Program> programs = programs_with_noscale();
+        programs[1].samplers = static_cast<uint8_t>(samplers);
+        programs[1].cubes = static_cast<uint8_t>(samplers & 0x6 & below(8));
+        Fixture f{programs};
+        const jet2::gxm::BankProgram full = f.bank.at(static_cast<uint32_t>(f.pixel.full));
+        for (int turn = 0; turn < 200; turn++) {
+            std::vector<float> constants = unscaled_constants();
+            for (uint32_t n = below(5); n != 0; n--) constants[336 / 4 + below(16)] = values[below(6)];
+            const size_t bytes = below(8) == 0 ? 336 + below(65) : constants.size() * 4;
+            const jet2::gxm::ScaleMasks masks = jet2::gxm::scale_masks(constants.data(), bytes);
+            CHECK(jet2::gxm::blur_is_off(masks, full.samplers) ==
+                  blur_is_off(f.bank, f.pixel, constants.data(), bytes));
+            CHECK(jet2::gxm::scale_is_one(masks, full.samplers, full.cubes) ==
+                  scale_is_one(f.bank, f.pixel, constants.data(), bytes));
+        }
+    }
+    CHECK_FALSE(jet2::gxm::blur_is_off(jet2::gxm::scale_masks(nullptr, 0), 0));
 }
 
 TEST_CASE("a draw without blur whose scale is one takes the program without the scale, with and without the test") {

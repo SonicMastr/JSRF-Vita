@@ -720,6 +720,11 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         }
     }
     if (stage == gpu::STAGE_PIXEL) {
+        if (shader->ref.full >= 0) {
+            const BankProgram full = i.bank.at(static_cast<uint32_t>(shader->ref.full));
+            shader->full_samplers = full.samplers;
+            shader->full_cubes = full.cubes;
+        }
         shader->discard = discard_facts(source);
         shader->formula = alpha_formula(source);
     } else {
