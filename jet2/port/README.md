@@ -153,6 +153,8 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
 | `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
 | `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
+| `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
+| `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
@@ -166,7 +168,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
 | `JET2_M38_WRITE_COMPARE` | game | a write of a state word marks it only when it changes it (`calls/state_marks.h`) |
 | `JET2_M38_TRANSFORM` | game | `SetTransform` compares the matrix inline (`calls/recorded_state.h`) |
-| `JET2_M38_SYNC` | game | the state runs are counted as the flush makes them |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
@@ -184,6 +185,28 @@ The game thread's small maths, each made another way with the game's values (`ga
 |---|---|
 | `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
 | `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
+
+## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
+
+Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
+made of the same values as the last draw's; the calls libgxm gets are the same either way (`tests/sink`). Each step has
+a speed switch (on unless `=0`):
+
+| Switch | What it keeps |
+|---|---|
+| `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
+| `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
+| `JET2_M41_GEOMETRY` | a draw of a kept mesh takes its counts and addresses from the line of the mesh's handle that it reads anyway, not from a second line behind it (`gxm/geometry.h` `GeometryWords`) |
+| `JET2_M41_RING` | the ring's consumer steps past a record by the size it read when it took it, not by the record's header read again after the draw (`gxm/ring.cpp`) |
+
+`JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
+once a second (`gxm/draw_changes.h`):
+
+```
+gxm: changes: a frame 1319 draws, as the draw before: programs 800, state 900, viewport 1300, scissor 1300, targets 1300, textures 500, samplers 1100, constants 300, mesh 100; all but constants and mesh 400
+```
+
+(The numbers are made up to show the fields.) Counting costs the render thread some time: not for timing runs.
 
 ## The speed switches of M49 (`JET2_M49_*`)
 
