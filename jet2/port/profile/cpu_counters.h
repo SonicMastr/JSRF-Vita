@@ -1,6 +1,7 @@
 // What each busy thread's cycles went to, from the Cortex-A9's own event counters (env JET2_CPU_COUNTERS=1 or 2): one
-// line a second for the game thread, the Direct3D device thread and the render thread. A sampling profile says where the
-// time is spent; this says why: "waiting for code" are the cycles the instruction cache kept the core waiting, "waiting
+// line a second for the game thread, the Direct3D device thread and the render thread. On the devkit only the device
+// thread's counters have moved so far; the other two lines say 0 (2026-12-23, cause unknown). A sampling profile says
+// where the time is spent; this says why: "waiting for code" are the cycles the instruction cache kept the core waiting, "waiting
 // for data" those of the data cache. Two builds with the same functions can differ in these alone, by where the linker
 // put the code and the data.
 //

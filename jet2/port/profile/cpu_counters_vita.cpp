@@ -1,5 +1,6 @@
 // The event counters of cpu_counters.h on the Vita, through libperf. The first of the threads starts them for the whole
-// process (a thread that starts only its own counted nothing but on the device thread); each thread reads its own.
+// process; each thread reads its own. Only the device thread's have counted on the devkit, both this way and with each
+// thread starting its own.
 #include <stdlib.h>
 
 #include <psp2/kernel/processmgr.h>
