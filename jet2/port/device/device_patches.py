@@ -305,13 +305,10 @@ DRAW_HOT = (
     '\tGeometryEntry * e = s_kept.full(slot);\n'
     '\tstatic jet2::device::GenerationMemo indexGeneration, vertexGeneration;\n'
     '\tconst uintptr_t vertexBase = key.vertices;\n'
-    '\t// with s_keptSince the copy holds Generations::since\'s word for the bases, one line each in place of two\n'
-    '\tconst uint32_t indexWritten = !indices ? 1 : s_keptSince\n'
-    '\t\t? jet2::device::tracker.generations.since((uintptr_t)D3D__IndexData)\n'
-    '\t\t: indexGeneration.of(jet2::device::tracker.generations, jet2::device::tracker.announced, '
-    '(uintptr_t)D3D__IndexData);\n'
-    '\tconst uint32_t vertexWritten = s_keptSince ? jet2::device::tracker.generations.since(vertexBase)\n'
-    '\t\t: vertexGeneration.of(jet2::device::tracker.generations, jet2::device::tracker.announced, vertexBase);\n'
+    '\tconst uint32_t indexWritten = indices ? indexGeneration.of(jet2::device::tracker.generations, '
+    'jet2::device::tracker.announced, (uintptr_t)D3D__IndexData) : 1;\n'
+    '\tconst uint32_t vertexWritten = vertexGeneration.of(jet2::device::tracker.generations, '
+    'jet2::device::tracker.announced, vertexBase);\n'
     '\tif (indexWritten != hot.index_written || vertexWritten != hot.vertex_written ||\n'
     '\t    (int32_t)(jet2::device::tracker.schedule.frame() - hot.turn) >= 0 ||\n'
     '\t    jet2::device::tracker.suspected(e->verify)) return -1;\n'
@@ -321,7 +318,7 @@ DRAW_HOT = (
     '\tconst bool looks = !jet2::device::half_looks.on() || '
     's_kept.looks_in(slot, jet2::device::tracker.schedule.frame());\n'
     '\tif (looks && !(jet2::device::sample_later.on() && jet2::device::tracker.look_later(words, hot.next_place, e->verify, '
-    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten, s_keptSince)) &&\n'
+    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten)) &&\n'
     '\t    !jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)) {\n'
     '\t\t// the long way looks at the same place, and hashes\n'
     '\t\te->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));\n'
@@ -337,19 +334,9 @@ DRAW_HOT = (
     '\treturn 1;\n'
     '}\n\n'
     '// The copy of an entry that is kept and was never rewritten; one of over 64K vertices or indices is not copied.\n'
-    'static void KeepHot(const GeometryKey & key, GeometryEntry & e, bool indexed) {\n'
+    'static void KeepHot(const GeometryKey & key, GeometryEntry & e) {\n'
     '\tif (e.changes || e.vertexCount > 0xFFFF || e.indexCount > 0xFFFF || e.low > 0xFFFF) return;\n'
-    '\tuint32_t indexWritten = e.indexWritten, vertexWritten = e.vertexWritten;\n'
-    '\tif (s_keptSince) {\n'
-    '\t\t// asked before the generations are compared, so that a write in between shows in one or the other\n'
-    '\t\tconst uint32_t indexSince = indexed ? jet2::device::tracker.generations.since((uintptr_t)D3D__IndexData) : 1;\n'
-    '\t\tconst uint32_t vertexSince = jet2::device::tracker.generations.since(key.vertices);\n'
-    '\t\tif ((indexed && jet2::device::generation((uintptr_t)D3D__IndexData) != e.indexWritten) ||\n'
-    '\t\t    jet2::device::generation(key.vertices) != e.vertexWritten) return;   // written since: no copy\n'
-    '\t\tindexWritten = indexSince;\n'
-    '\t\tvertexWritten = vertexSince;\n'
-    '\t}\n'
-    '\tjet2::device::KeptHot hot = { e.geometry, indexWritten, vertexWritten,\n'
+    '\tjet2::device::KeptHot hot = { e.geometry, e.indexWritten, e.vertexWritten,\n'
     '\t\tjet2::device::tracker.schedule.next_turn(e.verify), s_drawFrame, (uint16_t)e.vertexCount, '
     '(uint16_t)e.indexCount,\n'
     '\t\t(uint16_t)e.low, e.attributes, e.topology, 0 };   // fill takes the place from the sample\n'
@@ -359,19 +346,17 @@ DRAW_HOT = (
 # The hot copies beside the map: s_keptOn follows the switch, and a copy never outlives a change of its entry.
 KEPT_HOT = [
     after('device.cpp', 'static jet2::device::Recent<decltype(s_geometry), 2048> s_recentGeometry;\n',
-          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn, s_keptSince;\n',
+          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn;\n',
           'the copies of the entries a draw reads'),
     before('device.cpp', 's_recentGeometry.forget();   // the sweep erases entries', 's_kept.clear();\n\t',
            'the sweep sees the frames the copies were drawn in, and erases what none points to'),
     before('device.cpp', 'GeometryEntry & e = s_recentGeometry.of(s_geometry, key, GeometryKeyHash()(key));',
            'if (jet2::device::kept_hot.on() != s_keptOn) {\n\t\ts_kept.clear();\n\t\ts_keptOn = !s_keptOn;\n\t}\n'
-           '\tif (jet2::device::kept_since.on() != s_keptSince) {   // what the copies hold changes: none is left\n'
-           '\t\ts_kept.clear();\n\t\ts_keptSince = !s_keptSince;\n\t}\n'
            '\tif (s_keptOn) {\n\t\tconst int hot = DrawHot(key, count, indices, first, stride);\n'
            '\t\tif (hot >= 0) return hot != 0;\n\t\ts_kept.forget(key);   // the long way may change the entry\n\t}\n\t',
            'a kept draw of an unchanged entry'),
     before('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(',
-           'if (s_keptOn) KeepHot(key, e, indices != nullptr);\n\t', 'copied once all is well'),
+           'if (s_keptOn) KeepHot(key, e);\n\t', 'copied once all is well'),
 ]
 
 # The state half of the placement, asked by PlaceOf and by PlaceFromFirstVertex.
@@ -1118,31 +1103,6 @@ AFTER_GXM.append(
      '\t\t                                           : !jet2::device::words_differ(this, &o, sizeof *this);\n'
      '\t}', 1, 'the fixed pipeline\'s key'))
 
-# Prepare's textures loop waits for each bound texture's header (the game's memory) and its entry of the 1024-entry
-# memo. SetTexture is played a few records before the draw, so it asks for both then (JET2_M33_TEXAHEAD); the memo's
-# entries lie on lines of their own, so one is two lines and not three.
-TEXTURE_AHEAD = [
-    before('device.cpp', 'void __stdcall D3DDevice_SetTexture(DWORD stage, XPixelContainer * texture) {',
-           '// [jet2/port] defined with s_textureMemo below\n'
-           'static void jet2_ask_texture(const XPixelContainer * texture);\n', 'the memo\'s lines asked for'),
-    ('device.cpp', 'if (stage < 4) s_textures[stage] = texture;',
-     'if (stage < 4) {\n'
-     '\t\ts_textures[stage] = texture;\n'
-     '\t\tif (texture && jet2::device::texture_ahead.on()) jet2_ask_texture(texture);   // [jet2/port]\n'
-     '\t}', 1, 'the texture asked for ahead'),
-    ('device.cpp', 'struct TextureMemo {', 'struct alignas(32) TextureMemo {   // [jet2/port] two lines an entry', 1,
-     'the memo\'s entries on their own lines'),
-    after('device.cpp', 'static TextureMemo s_textureMemo[1024];\n',
-          '// [jet2/port] the header of the texture and its memo entry, as Prepare will read them: hints only\n'
-          'static void jet2_ask_texture(const XPixelContainer * texture) {\n'
-          '\t__builtin_prefetch(texture);\n'
-          '\tconst TextureMemo & memo = s_textureMemo[((size_t)texture >> 4 ^ (size_t)texture >> 12) & 1023];\n'
-          '\t__builtin_prefetch(&memo.texture);\n'
-          '\t__builtin_prefetch(&memo.host);\n'
-          '}\n', 'the memo\'s lines asked for'),
-]
-AFTER_GXM += TEXTURE_AHEAD
-
 # What the renderer is told of a draw's parts, so that it takes to its encode thread only what changed (gxm/packets.h):
 # a number for the viewport and scissor, for the state and for each sampler where Prepare makes them, and every write of
 # the programmed vertex block marked by its rows. Rows 3 (the reversed depth), 78 and 79 (c58 and c59) are written
@@ -1179,59 +1139,6 @@ PACKETS = [
            '\t\t}\n', 'the programmed block'),
 ]
 AFTER_GXM += PACKETS
-
-# The fixed pipeline's lit block copied every light, the material and the ambient colour into the constants at every lit
-# draw, and its matrices were made again after any change of state. Writes of lights and material, and of transforms,
-# are counted apart: the block stands while its count and the states it reads stand (JET2_M33_FIXED). The setters'
-# lines are the gxm renderer's (GxmSet).
-_COUNTED = ('{\n\t\tconst uint32_t jet2_before = s_gxmState;\n\t\t%s\n'
-            '\t\tif (s_gxmState != jet2_before) s_jet2_%sWrites++;\n\t}')
-FIXED_MEMO = [
-    after('device.cpp', 'static XMaterial s_material;\n',
-          '// [jet2/port] writes of lights and material, and of transforms, counted apart (JET2_M33_FIXED)\n'
-          'static uint32_t s_jet2_lightWrites = 1, s_jet2_transformWrites = 1;\n', 'their counts'),
-    ('device.cpp', 'for (int i = 0; i < 4; i++) s_material.Diffuse[i] = 1;\n\ts_gxmState++;',
-     'for (int i = 0; i < 4; i++) s_material.Diffuse[i] = 1;\n\ts_gxmState++;\n\ts_jet2_lightWrites++;\n'
-     '\ts_jet2_transformWrites++;', 1, 'the initialiser writes both'),
-    ('device.cpp', 's_lightOn[index] = enable != 0;\n\t\ts_gxmState++;',
-     's_lightOn[index] = enable != 0;\n\t\ts_gxmState++;\n\t\ts_jet2_lightWrites++;', 1, 'a light on or off'),
-    ('device.cpp', 'if (index < 32) GxmSet(&s_lights[index], light, sizeof(XLight));',
-     'if (index < 32) ' + _COUNTED % ('GxmSet(&s_lights[index], light, sizeof(XLight));', 'light'), 1,
-     'a light written'),
-    ('device.cpp', 'GxmSet(&s_material, material, sizeof s_material);',
-     _COUNTED % ('GxmSet(&s_material, material, sizeof s_material);', 'light'), 1, 'the material written'),
-    ('device.cpp', 'GxmSet(&s_transforms[state], matrix, sizeof(XMatrix));',
-     _COUNTED % ('GxmSet(&s_transforms[state], matrix, sizeof(XMatrix));', 'transform'), 1, 'a transform written'),
-    ('device.cpp', 'int count = 0;\n\t\t\t\tfor (int i = 0; i < 32 && count < 8; i++) {',
-     '// [jet2/port] the lights, the material and the ambient colour are in vc while none of them was written, with\n'
-     '\t\t\t\t// the two words of fixed they give\n'
-     '\t\t\t\tstatic uint32_t jet2_litWrites, jet2_litAmbient, jet2_litSources, jet2_litBits0, jet2_litBits3;\n'
-     '\t\t\t\tconst uint32_t jet2_sources = (rs[RS_DIFFUSEMATERIALSOURCE] & 3) | (rs[RS_AMBIENTMATERIALSOURCE] & 3) << 2 |\n'
-     '\t\t\t\t                              (rs[RS_SPECULARMATERIALSOURCE] & 3) << 4 | (rs[RS_EMISSIVEMATERIALSOURCE] & 3) << 6;\n'
-     '\t\t\t\tif (jet2::device::fixed_memo.on() && jet2::device::prepared_parts.memos() &&\n'
-     '\t\t\t\t    jet2_litWrites == s_jet2_lightWrites && jet2_litAmbient == rs[RS_AMBIENT] && jet2_litSources == jet2_sources) {\n'
-     '\t\t\t\t\tfixed[0] |= jet2_litBits0;\n'
-     '\t\t\t\t\tfixed[3] |= jet2_litBits3;\n'
-     '\t\t\t\t} else {\n'
-     '\t\t\t\tint count = 0;\n\t\t\t\tfor (int i = 0; i < 32 && count < 8; i++) {', 1, 'the lit block kept'),
-    ('device.cpp', 'Unpack(rs[RS_AMBIENT], vc.ambient);\n\t\t\t\td.vertexConstantBytes = sizeof(FixedConstants);',
-     'Unpack(rs[RS_AMBIENT], vc.ambient);\n'
-     '\t\t\t\tjet2_litWrites = s_jet2_lightWrites;\n'
-     '\t\t\t\tjet2_litAmbient = rs[RS_AMBIENT];\n'
-     '\t\t\t\tjet2_litSources = jet2_sources;\n'
-     '\t\t\t\tjet2_litBits0 = (uint32_t)count << 8;\n'
-     '\t\t\t\tjet2_litBits3 = fixed[3];\n'
-     '\t\t\t\t}\n'
-     '\t\t\t\td.vertexConstantBytes = sizeof(FixedConstants);', 1, 'what was copied'),
-    ('device.cpp', 'if (jet2_matrices != s_gxmState) {\n\t\t\tjet2_matrices = s_gxmState;',
-     'static uint32_t jet2_matricesWritten;\n'
-     '\t\t\tconst bool jet2_memos = jet2::device::prepared_parts.memos();\n'
-     '\t\t\tif (!jet2_memos || (jet2::device::fixed_memo.on() ? jet2_matricesWritten != s_jet2_transformWrites\n'
-     '\t\t\t                                                  : jet2_matrices != s_gxmState)) {\n'
-     '\t\t\tjet2_matrices = s_gxmState;\n'
-     '\t\t\tjet2_matricesWritten = s_jet2_transformWrites;', 1, 'the matrices after a transform was written'),
-]
-AFTER_GXM += FIXED_MEMO
 
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +

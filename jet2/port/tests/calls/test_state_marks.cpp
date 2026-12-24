@@ -175,3 +175,37 @@ TEST_CASE("state marks: a draw's runs are one record, and a record each with JET
     }
     jet2::ab::start([](const char*) {});
 }
+
+TEST_CASE("state marks: with only changes marked, a write of the word's value marks nothing") {
+    raw_render[40] = 3;
+    raw_texture[2][9] = 4;
+    marks_only_changes = true;
+    CHECK(marked_by([] {
+              D3D__RenderState[40] = 3;
+              D3D__TextureState[2][9] = 4;
+          }) == Words{});
+    CHECK(marked_by([] { D3D__RenderState[40] = 5; }) == Words{40});
+    CHECK(raw_render[40] == 5);
+    // there and back is marked: the flush compares with what was sent, and finds nothing
+    CHECK(marked_by([] {
+              D3D__TextureState[2][9] = 6;
+              D3D__TextureState[2][9] = 4;
+          }) == Words{texture_word(2, 9)});
+    CHECK(raw_texture[2][9] == 4);
+    // an address may still be written through anywhere
+    CHECK(marked_by([] { memset(&D3D__RenderState[40], 0, 4); }) == all_render());
+    marks_only_changes = false;
+}
+
+TEST_CASE("state marks: the engine marks only changes, unless JET2_M38_WRITE_COMPARE=0") {
+    {
+        test::Switched off("JET2_M38_WRITE_COMPARE", "0");
+        Engine engine;
+        CHECK_FALSE(marks_only_changes);
+    }
+    {
+        Engine engine;
+        CHECK(marks_only_changes);
+    }
+    CHECK_FALSE(marks_only_changes);   // stopped
+}

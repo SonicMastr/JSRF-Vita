@@ -47,7 +47,6 @@ struct Look {
     uintptr_t base = 0;
     uint32_t generation = 0;
     uint32_t release = 0;           // set by note
-    bool since = false;             // generation is Generations::since's, not of()'s
 };
 
 // The looks of a frame and more, from the device thread to the worker: as Ring, but the producer publishes what it has
@@ -92,7 +91,6 @@ struct Report {
     const void * key;
     uintptr_t base;
     uint32_t generation;
-    bool since = false;   // as Look's
 };
 
 struct VerifierCounts {

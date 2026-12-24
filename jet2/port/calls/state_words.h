@@ -32,16 +32,18 @@ public:
     }
     // What flush() would emit, written one run after the other into `runs` as the word first | count << 16 and then the
     // run's words, for one record of them all (StateRuns, records.h). Answers the words written; `runs` holds kRunWords.
+    // `counted` gets the number of runs, so that the caller need not walk them again to count them (JET2_M38_SYNC).
     uint32_t flush_runs(const uint32_t* render, const uint32_t* texture, StateMarks& marks, uint32_t* runs,
-                        bool by_lines) {
+                        bool by_lines, uint32_t* counted = nullptr) {
         // The mark words with a mark, found first: most draws have one or two, and a loop over all nine with its
         // bookkeeping was a third of the flush (CPU capture m336-street).
         uint32_t marked = 0;
         for (uint32_t i = 0; i < kRenderMarks; i++) marked |= static_cast<uint32_t>(marks.render[i] != 0) << i;
         for (uint32_t i = 0; i < kTextureMarks; i++)
             marked |= static_cast<uint32_t>(marks.texture[i] != 0) << (kRenderMarks + i);
-        uint32_t used = 0;
+        uint32_t used = 0, run_count = 0;
         const auto append = [&](uint32_t first, const uint32_t* values, uint32_t count) {
+            run_count++;
             runs[used++] = first | count << 16;
             for (uint32_t i = 0; i < count; i++) runs[used++] = values[i];
         };
@@ -54,6 +56,7 @@ public:
                      by_lines, append);
             }
         }
+        if (counted) *counted = run_count;
         return used;
     }
     // The shadow is these words now; nothing is emitted.

@@ -166,7 +166,7 @@ class PatchedDevice(unittest.TestCase):
         dropped = kept.index('s_kept.forget(key);')
         self.assertLess(kept.index('tracker.geometry_demoted(buffer->Data)'), kept.index('DrawHot(key,'))
         self.assertLess(dropped, kept.index('GeometryEntry & e = s_recentGeometry.of('))
-        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e, indices != nullptr);'))
+        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e);'))
         # an entry found changed once is never copied, and the sweep that erases entries clears the copies first
         self.assertIn('if (e.changes || ', function(device, 'static void KeepHot('))
         sweep = function(device, 'static void GeometryFrame() {')

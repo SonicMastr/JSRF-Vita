@@ -97,9 +97,6 @@ ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
 ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
 ab::Switch scalar_compare("JET2_M33_SCALAR");
-ab::Switch texture_ahead("JET2_M33_TEXAHEAD");
-ab::Switch kept_since("JET2_M33_ONEGEN");
-ab::Switch fixed_memo("JET2_M33_FIXED");
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;
@@ -230,7 +227,7 @@ void ChangeStateWords() {
 }
 
 void ChangeSomething() {
-	switch (Roll(26)) {
+	switch (Roll(20)) {
 	case 0: case 1: case 2: case 3: case 4: case 5: ChangeStateWords(); break;
 	case 6: {
 		XViewport v = s_viewport;
@@ -281,31 +278,6 @@ void ChangeSomething() {
 		break;
 	}
 	case 19: s_textureMemo[Roll(1024)].frame = 0; break;   // a texture looked up again
-	// the fixed pipeline's lights and material
-	case 20: D3DDevice_LightEnable(Roll(4), Once(2)); break;
-	case 21: case 22: {
-		XLight light{};
-		light.Type = (decltype(light.Type))(1 + Roll(3));
-		for (int i = 0; i < 4; i++) light.Diffuse[i] = SomeFloat(), light.Ambient[i] = SomeFloat();
-		light.Range = SomeFloat();
-		if (Once(2)) D3DDevice_SetLight(Roll(4), &light);
-		else D3DDevice_SetLight(Roll(4), &s_lights[Roll(4)]);   // as it was, or another light's
-		break;
-	}
-	case 23: {
-		XMaterial material{};
-		for (int i = 0; i < 4; i++) material.Diffuse[i] = SomeFloat(), material.Emissive[i] = SomeFloat();
-		material.Power = SomeFloat();
-		D3DDevice_SetMaterial(Once(3) ? &s_material : &material);
-		break;
-	}
-	// the fixed pipeline, lit, with the states its lights' words are made from
-	case 24: case 25:
-		jet2dev_D3DDevice_SetVertexShader(s_handles[6]);
-		D3D__RenderState[RS_LIGHTING] = !Once(4);
-		if (Once(3)) D3D__RenderState[RS_AMBIENT] = StateValue();
-		if (Once(3)) D3D__RenderState[RS_DIFFUSEMATERIALSOURCE] = Roll(3);
-		break;
 	}
 }
 

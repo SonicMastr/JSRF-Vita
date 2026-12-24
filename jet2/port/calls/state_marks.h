@@ -30,6 +30,12 @@ struct StateMarks {
 };
 extern StateMarks state_marks;   // state_words.cpp
 
+// True: a write marks its word only when it changes it (JET2_M38_WRITE_COMPARE). A word that differs from what the
+// device has was given another value since it was last sent, so it is marked either way; most writes before a draw say
+// what the word says already, and each mark left cost the flush a compare (spec M38). The engine sets it; false until
+// then, and again once it has stopped.
+extern bool marks_only_changes;   // state_words.cpp
+
 // An array's marks, all set: what may be written is not known.
 template <uint32_t kMarks>
 inline void mark_all(uint32_t (&marks)[kMarks]) {
@@ -45,6 +51,7 @@ public:
     MarkedWord(const MarkedWord&) = default;
     operator Word() const { return *word_; }
     MarkedWord& operator=(Word value) {
+        if (*word_ == value && marks_only_changes) return *this;
         marks_[index_ / kMarkBits] |= 1u << (index_ % kMarkBits);
         *word_ = value;
         return *this;

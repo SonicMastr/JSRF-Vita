@@ -154,9 +154,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
 | `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
-| `JET2_M33_ONEGEN` | device | a kept draw asks one count of each buffer's writes, not two (`device/generations.h` since) |
-| `JET2_M33_FIXED` | device | the fixed pipeline's lights and material are copied only after a write of one, its matrices made only after a transform |
-| `JET2_M33_TEXAHEAD` | device | `SetTexture` preloads the texture header and its memo entry |
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
 | `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
@@ -167,6 +164,9 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_STATE_WORDS` | game | a write of a state word marks that word, not the eight around it |
 | `JET2_M33_STATE_ONE` | game | the changed state words of a draw go into one record, not one a run |
 | `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
+| `JET2_M38_WRITE_COMPARE` | game | a write of a state word marks it only when it changes it (`calls/state_marks.h`) |
+| `JET2_M38_TRANSFORM` | game | `SetTransform` compares the matrix inline (`calls/recorded_state.h`) |
+| `JET2_M38_SYNC` | game | the state runs are counted as the flush makes them |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |

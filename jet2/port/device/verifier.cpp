@@ -77,7 +77,7 @@ void Verifier::look() {
                 memcpy(&word, look.index, 4);
                 differs |= word != look.index_was;
             }
-            if (differs && !reports_.push({ Resource::Geometry, look.key, look.base, look.generation, look.since }))
+            if (differs && !reports_.push({ Resource::Geometry, look.key, look.base, look.generation }))
                 dropped_.fetch_add(1, std::memory_order_relaxed);
         }
         reading_.store(0, std::memory_order_release);

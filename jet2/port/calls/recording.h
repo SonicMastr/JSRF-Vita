@@ -124,6 +124,7 @@ extern RecordedState recorded_state;
 
 // JET2_M33_SAME_STATE: whether a call that repeats it is left out. Off, it is recorded; what is remembered is the same.
 extern ab::Switch same_state_switch;
+extern ab::Switch compare_words_switch;   // JET2_M38_TRANSFORM: same_matrix_words() (recorded_state.h)
 
 // Read where the call says nothing new: thread mode alone records, and the others make every call.
 inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
@@ -211,7 +212,13 @@ public:
 
 // The game thread's copy of the transforms it gave SetTransform (spec M30-D5).
 void keep_transform(uint32_t state, const void* matrix);
-const void* kept_transform(uint32_t state);   // the copy of `state`'s matrix, or of state 0's where there is none
+namespace detail {
+alignas(32) extern uint8_t transforms[kTransforms][kMatrixBytes];   // engine.cpp
+}
+// The copy of `state`'s matrix, or of state 0's where there is none.
+__attribute__((always_inline)) inline const void* kept_transform(uint32_t state) {
+    return detail::transforms[state < kTransforms ? state : 0];
+}
 void copy_transform(uint32_t state, void* matrix);
 
 }  // namespace jet2::calls
