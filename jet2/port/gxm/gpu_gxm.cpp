@@ -774,6 +774,11 @@ namespace {
     memo.whole = !address_rows(vertex.constants, geometry.address_values, scale, memo.rows);
 }
 
+// Whether JET2_GXM_ROWS=check compares the draws of this frame. Out of line: the check's alone.
+[[gnu::noinline]] bool frame_checked(const std::vector<uint32_t>& checked, uint32_t frame) {
+    return std::find(checked.begin(), checked.end(), frame) != checked.end();
+}
+
 // The rows a draw with a program that reads through a0 reads: those its kept geometry's addresses reach, else all of
 // c[] (the claim already in info).
 void narrow_rows(const gpu::Shader& vertex, const gpu::Draw& draw, DrawInfo& info) {
@@ -835,9 +840,7 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
         info.vertex_rows = &vertex.constants.claim;
         if (vertex.constants.relative) narrow_rows(vertex, draw, info);
     }
-    if (i.rows_mode == RowsMode::kCheck)
-        info.check_rows = std::find(i.checked_frames.begin(), i.checked_frames.end(), i.recorder->frame()) !=
-                          i.checked_frames.end();
+    if (i.rows_mode == RowsMode::kCheck) info.check_rows = frame_checked(i.checked_frames, i.recorder->frame());
 
     note_use(draw.colour);
     note_use(draw.depth);
