@@ -1119,7 +1119,7 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
     const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
     rig.create_geometry(quad, vertices, 4, indices, 6);
     Ranges completer;
-    rig.recorder.use_decider(&completer);
+    rig.recorder.use_decider(completer);
     jet2::gxm::RunRequest request;
     request.room = 2;
     rig.runs = &request;
