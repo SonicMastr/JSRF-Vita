@@ -230,6 +230,16 @@ TEST_CASE("EndFrame draws the picture centred into the display buffer and Presen
     CHECK(fake_gxm::log() == Lines{"queue sync2 sync0 display0+0 vsync=1"});
 }
 
+TEST_CASE("the screen's target holds a frame's scenes also when the first frame shown draws nothing on the back buffer") {
+    // The cache keeps a target's scene count from its first use (RenderTargetCache::get), and the display scene
+    // may be that first use: a later frame draws the back buffer straight into the display buffer in up to four.
+    Rig rig;
+    gpu::Texture back;
+    rig.create_target(back, 960, 544);
+    rig.end_frame(back, 960, 544);
+    CHECK(fake_gxm::target_scenes(960, 544) == GxmSink::kScenesPerTarget);
+}
+
 TEST_CASE("the display buffers take turns, vsync follows SetVSync, and a full screen picture needs no border") {
     Rig rig;
     gpu::Texture back;

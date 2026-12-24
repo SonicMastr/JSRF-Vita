@@ -27,6 +27,9 @@ void advance_time(uint64_t us);
 void name_region(const void* base, size_t bytes, const std::string& name);
 std::string where(const void* pointer);
 
+// The scenes a frame the render target of this size was made for; 0: there is none.
+uint32_t target_scenes(uint32_t width, uint32_t height);
+
 // The notification words the GPU "wrote": notification_wait() completes a frame by writing its value.
 void set_gpu_done(volatile uint32_t* word, uint32_t value);
 

@@ -643,7 +643,8 @@ bool GxmSink::draw_display_scene(TextureEntry* picture, uint32_t width, uint32_t
     Timed timed(current_frame_.scene_us);
     GxmContext* context = config_.context;
     const DisplayBuffer& display = presenter_.drawing();
-    RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, 1);
+    // the back buffer's passes share this target (the same size), and whoever asks first sets its scene count
+    RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, kScenesPerTarget);
     std::string error;
     DepthSurface* depth = spare_depth_.get(kDisplayWidth, kDisplayHeight, error);
     if (target == nullptr || depth == nullptr) {
