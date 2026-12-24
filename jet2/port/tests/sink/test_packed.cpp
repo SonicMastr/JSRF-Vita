@@ -52,7 +52,7 @@ TEST_CASE("a kept mesh stored packed holds the packed bytes and its draw's progr
     gpu::Geometry mesh;
     const uint32_t indices[3] = {0, 1, 2};
     std::string err;
-    mesh.kept = rig.storage.geometry.reserve(48, 3, 3, err, layout);
+    mesh.keep(rig.storage.geometry.reserve(48, 3, 3, err, layout));
     REQUIRE_MESSAGE(mesh.kept != nullptr, err);
     CHECK(rig.recorder.create_geometry(&mesh, kVertices.data(), 48, 3, indices, 3));
     rig.play();

@@ -184,3 +184,24 @@ The game thread's small maths, each made another way with the game's values (`ga
 |---|---|
 | `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
 | `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
+
+## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
+
+Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
+made of the same values as the last draw's; the calls libgxm gets are the same either way (`tests/sink`). Each step has
+a speed switch (on unless `=0`):
+
+| Switch | What it keeps |
+|---|---|
+| `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
+| `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
+| `JET2_M41_GEOMETRY` | a draw of a kept mesh takes its counts and addresses from the line of the mesh's handle that it reads anyway, not from a second line behind it (`gxm/geometry.h` `GeometryWords`) |
+
+`JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
+once a second (`gxm/draw_changes.h`):
+
+```
+gxm: changes: a frame 1319 draws, as the draw before: programs 800, state 900, viewport 1300, scissor 1300, targets 1300, textures 500, samplers 1100, constants 300, mesh 100; all but constants and mesh 400
+```
+
+(The numbers are made up to show the fields.) Counting costs the render thread some time: not for timing runs.
