@@ -2056,6 +2056,40 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     CHECK(line.find("draws with runs") == std::string::npos);
 }
 
+TEST_CASE("device: draws in a row share a view only while nothing it is made of changes") {
+    const Environment mode("JET2_GXM_RUNS", "1");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    s.submit(geometry);                               // 0: the square around x = 0
+    s.draw.scissor = RECT{0, 0, 200, 544};            // left of it
+    s.submit(geometry);                               // 1: nothing
+    s.draw.scissor = RECT{0, 0, 960, 544};
+    s.submit(geometry);                               // 2: it again
+    s.draw.viewport[0] = 900;                         // moved past the right of the target
+    s.submit(geometry);                               // 3: nothing
+    s.draw.viewport[0] = 0;
+    s.submit(geometry);                               // 4
+    const float away[4] = {10000, 0, 0, 0};           // other constants in the same block
+    std::memcpy(s.constants_v.data() + 368, away, sizeof away);
+    s.draw.vertexConstantsGeneration = 8;
+    s.submit(geometry);                               // 5: nothing
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 6);
+    for (const size_t n : {0u, 2u, 4u}) {
+        CAPTURE(n);
+        REQUIRE(draws[n].ranges.size() == 1);
+        CHECK(draws[n].ranges[0].count == 384);
+    }
+    for (const size_t n : {1u, 3u, 5u}) {
+        CAPTURE(n);
+        CHECK(draws[n].cut);
+        CHECK(draws[n].ranges.empty());
+    }
+}
+
 TEST_CASE("device: the ranges are the same decided inline and on the encode thread") {
     const Environment mode("JET2_GXM_RUNS", "1");
     const Environment size("JET2_GXM_RUNS_SIZE", "8");

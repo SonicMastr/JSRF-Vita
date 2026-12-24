@@ -174,6 +174,44 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
 
 RunTester::RunTester(RunsMode mode, uint32_t gap) : mode_(mode), gap_(gap), constants_(kConstantBytes) {}
 
+const RunView* RunTester::view_of(const RunDraw& draw, const RunRequest& request) {
+    const uint8_t* const rows = reinterpret_cast<const uint8_t*>(&request + 1);
+    const size_t bytes = request.rows * kRunRowBytes;
+    if (draw.form == made_of_.form && request.rows == made_of_.rows && draw.width == made_of_.width &&
+        draw.height == made_of_.height && std::memcmp(draw.viewport, made_of_.viewport, sizeof made_of_.viewport) == 0 &&
+        std::memcmp(&draw.scissor, &made_of_.scissor, sizeof made_of_.scissor) == 0 &&
+        std::memcmp(rows, made_of_.constants, bytes) == 0)
+        return view_given_ ? &view_ : nullptr;
+    made_of_.form = draw.form;
+    made_of_.rows = request.rows;
+    made_of_.width = draw.width;
+    made_of_.height = draw.height;
+    std::memcpy(made_of_.viewport, draw.viewport, sizeof made_of_.viewport);
+    made_of_.scissor = draw.scissor;
+    std::memcpy(made_of_.constants, rows, bytes);
+
+    // what the draw can write: the scissor, widened to whole tiles (state.cpp set_scissor), within the target
+    const long width = static_cast<long>(draw.width), height = static_cast<long>(draw.height);
+    const long tile = kTilePixels;
+    const long left = std::clamp<long>(draw.scissor.left, 0, width) / tile * tile;
+    const long top = std::clamp<long>(draw.scissor.top, 0, height) / tile * tile;
+    const long right = std::min<long>((std::clamp<long>(draw.scissor.right, 0, width) + tile - 1) / tile * tile, width);
+    const long bottom =
+        std::min<long>((std::clamp<long>(draw.scissor.bottom, 0, height) + tile - 1) / tile * tile, height);
+    // two pixels more: the GPU rounds screen positions
+    const PixelRect pixels{static_cast<float>(left - 2), static_cast<float>(top - 2), static_cast<float>(right + 2),
+                           static_cast<float>(bottom + 2)};
+
+    const std::vector<uint16_t>& offsets = draw.form->rows;
+    for (uint32_t i = 0; i < request.rows; ++i)
+        std::memcpy(constants_.data() + offsets[i], rows + i * kRunRowBytes, kRunRowBytes);
+    ClipRows clip;
+    view_given_ = clip_rows(*draw.form, constants_.data(), kConstantBytes, clip);
+    if (!view_given_) return nullptr;
+    view_ = run_view(clip, draw.viewport, pixels);
+    return &view_;
+}
+
 void RunTester::test(const RunDraw& draw, RunRequest& request) {
     const auto add = [](std::atomic<uint32_t>& to, uint64_t n) {
         to.fetch_add(static_cast<uint32_t>(n), std::memory_order_relaxed);
@@ -190,37 +228,20 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     const bool timed = counting && tests_++ % 16 == 0;
     const auto began = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 
-    // what the draw can write: the scissor, widened to whole tiles (state.cpp set_scissor), within the target
-    const long width = static_cast<long>(draw.width), height = static_cast<long>(draw.height);
-    const long tile = kTilePixels;
-    const long left = std::clamp<long>(draw.scissor.left, 0, width) / tile * tile;
-    const long top = std::clamp<long>(draw.scissor.top, 0, height) / tile * tile;
-    const long right = std::min<long>((std::clamp<long>(draw.scissor.right, 0, width) + tile - 1) / tile * tile, width);
-    const long bottom =
-        std::min<long>((std::clamp<long>(draw.scissor.bottom, 0, height) + tile - 1) / tile * tile, height);
-    // two pixels more: the GPU rounds screen positions
-    const PixelRect pixels{static_cast<float>(left - 2), static_cast<float>(top - 2), static_cast<float>(right + 2),
-                           static_cast<float>(bottom + 2)};
-
-    const uint8_t* const rows = reinterpret_cast<const uint8_t*>(&request + 1);
-    const std::vector<uint16_t>& offsets = draw.form->rows;
-    for (uint32_t i = 0; i < request.rows; ++i)
-        std::memcpy(constants_.data() + offsets[i], rows + i * kRunRowBytes, kRunRowBytes);
-    ClipRows clip;
-    if (!clip_rows(*draw.form, constants_.data(), kConstantBytes, clip)) return untested();
-    const RunView view = run_view(clip, draw.viewport, pixels);
+    const RunView* const view = view_of(draw, request);
+    if (view == nullptr) return untested();
 
     const bool drawing = mode_ != RunsMode::kCount;
     DrawRange counted[kMaxDrawRanges];
     DrawRange* const out = drawing ? ranges_of(&request) : counted;
     const uint32_t most = drawing ? request.room : kMaxDrawRanges;
     // The whole mesh first, by the box in the geometry: only a mesh the view cuts has its runs looked at.
-    const MeshSide side = mesh_side(*draw.box, view);
+    const MeshSide side = mesh_side(*draw.box, *view);
     RunCounts counts;
     uint32_t count = side == MeshSide::kOut ? 0 : kDrawWhole;
     if (side == MeshSide::kCut) {
         uint32_t mask[kRunWords];
-        count = test_runs(*draw.runs, view, mask, counts) ? run_ranges(*draw.runs, mask, gap_, out, most) : 0;
+        count = test_runs(*draw.runs, *view, mask, counts) ? run_ranges(*draw.runs, mask, gap_, out, most) : 0;
     }
     if (timed) {
         const auto took = std::chrono::steady_clock::now() - began;

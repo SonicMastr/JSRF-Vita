@@ -2,8 +2,9 @@
 // (backend.h: the encode thread, or the device layer's with JET2_GXM_ENCODE=inline), which owns the runs as it owns the
 // alpha facts. Two halves. Where the draw is recorded, one call (RunPass::attach, from Backend::draw) sees whether the
 // draw can be tested and puts the rows of the constants its position depends on into the draw's record. Where the draw
-// is decided (decider.h), the view of those rows is made, the geometry's runs are tested against it (RunTester) and the
-// ranges are written into the record, which the render thread draws.
+// is decided (decider.h), the view of those rows is made (draws in a row share it), the whole mesh is asked first and
+// its runs only when an edge of the view cuts it (RunTester), and the ranges are written into the record, which the
+// render thread draws.
 #pragma once
 
 #include <atomic>
@@ -157,11 +158,25 @@ public:
     const RunTally& tally() const { return tally_; }
 
 private:
+    // The view of the request's rows under the draw's viewport and scissor, or null when they give no clip rows. Draws
+    // in a row mostly share all of it (the stage's meshes have one matrix), so it is worked out once for them.
+    const RunView* view_of(const RunDraw& draw, const RunRequest& request);
+
     const RunsMode mode_;
     const uint32_t gap_;
     RunTally tally_;
     uint32_t tests_ = 0;
     std::vector<uint8_t> constants_;   // the request's rows where the program reads them
+    // What view_ was made of.
+    struct {
+        const PositionForm* form = nullptr;
+        float viewport[4] = {};
+        RECT scissor = {};
+        uint32_t width = 0, height = 0, rows = 0;
+        uint8_t constants[kMaxRunRows * kRunRowBytes] = {};
+    } made_of_;
+    RunView view_{};
+    bool view_given_ = false;   // made_of_ gave clip rows
     std::vector<uint8_t> scratch_;     // vertices_left_out's
 };
 
