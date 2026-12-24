@@ -16,8 +16,8 @@ negative value becomes 0 unsigned. This pass rewrites them in optimized IR, just
 
 Signed conversions to 32 and 64 bits already agree with x86 for every value in range and are left. What still differs:
 a value outside the signed 32-bit range gives 0x80000000 on x86 and the nearest limit here; a NaN gives 0x80000000 on
-x86 and 0 here; and a value the compiler already knows is folded, clamped, before this pass sees the conversion. Any
-other conversion stops the build (UnknownConversion): a compiler or a flag that writes them in another way must not pass
+x86 and 0 here; and a value the compiler already knows is folded, clamped, before this pass sees the conversion (none of
+the game's is, 2026-12-24). Any other conversion stops the build (UnknownConversion): a compiler or a flag that writes them in another way must not pass
 unseen, as the plain fptoui this file once looked for did.
 """
 import re
