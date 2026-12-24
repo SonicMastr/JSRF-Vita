@@ -256,6 +256,87 @@ PLACEMENT = [
      '\tif (place == PLACE_UNKNOWN) return false;', 1, "a title draw's kept geometry is drawn"),
 ]
 
+# The view cull (view_cull.h, task M30o-V): a kept draw wholly outside the picture is left out. CullKept gives the
+# test what Prepare would give the GPU for this draw (test_patched_device.py holds its lines to Prepare's), and does
+# what DrawPlaced does besides the draw when the draw is left out. These come after PLACEMENT, which puts its helper in
+# front of DrawKept too.
+CULL_KEPT = (
+    '// [jet2/port] A kept draw wholly outside the picture (jet2/port/device/view_cull.h): the way back to clip space is\n'
+    "// the one Prepare will set (its wide, shift and half pixel, and the c58 and c59 it gives the GPU). A draw left out\n"
+    '// still marks the scene as drawn to, as DrawPlaced does.\n'
+    'static jet2::device::CullAction CullKept(Place place, const GeometryEntry & e) {\n'
+    '\tusing namespace jet2::device;\n'
+    '\tif (view_cull.mode == CullMode::kOff) return CullAction::kDraw;\n'
+    '\tconst uint64_t began = sampled ? now_us() : 0;\n'
+    '\tconst Bound b = CurrentTargets();\n'
+    '\tVertexShaderObject * object = CurrentProgramObject();\n'
+    '\tCullDraw draw;\n'
+    '\tif (object && !object->program.empty()) draw.program = &object->position;\n'
+    '\tdraw.bounds = &e.bounds;\n'
+    '\tdraw.constants = s_constants;\n'
+    '\tdraw.vertex_data = s_vertexData;\n'
+    '\tdraw.triangles = e.topology == gpu::TOPOLOGY_TRIANGLES || e.topology == gpu::TOPOLOGY_TRIANGLE_STRIP;\n'
+    '\tdraw.whole_picture = place == PLACE_MIDDLE || place == PLACE_STRETCH;\n'
+    '\tfor (int i = 0; i < 4; i++) {\n'
+    '\t\tif (!s_textures[i]) continue;\n'
+    '\t\tauto it = s_colourTargets.find(s_textures[i]->Data);\n'
+    '\t\tif (it != s_colourTargets.end() && it->second == b.colour) draw.feedback = true;\n'
+    '\t}\n'
+    '\tdraw.indices = e.indexCount;\n'
+    '\tfloat wide = (b.colour->wide && place != PLACE_STRETCH) ? s_wideScale : 1.0f;\n'
+    '\tif (b.colour != BackTarget() && s_sceneTargets.count(s_renderTarget->Data) &&\n'
+    '\t    (s_viewport.X != 0 || s_viewport.Y != 0 || s_viewport.Width < b.colour->width || s_viewport.Height < '
+    'b.colour->height))\n'
+    '\t\twide = 1.0f;\n'
+    '\tfloat shift = 0;\n'
+    '\tif (wide < 1.0f && place == PLACE_MIDDLE) shift = s_placeMove * 2.0f / b.colour->width * wide;\n'
+    '\tdraw.map.screen[0] = 2.0f / b.colour->width;\n'
+    '\tdraw.map.screen[1] = 2.0f / b.colour->height;\n'
+    '\tdraw.map.screen[2] = wide;\n'
+    '\tdraw.map.screen[3] = shift;\n'
+    '\tdraw.map.half_pixel[0] = 1.0f / b.colour->hostWidth;\n'
+    '\tdraw.map.half_pixel[1] = 1.0f / b.colour->hostHeight;\n'
+    '\tif (!(s_constantMode & 0x10)) {\n'
+    '\t\tfloat scale[4] = { s_viewport.Width * 0.5f, s_viewport.Height * -0.5f, s_viewport.MaxZ - s_viewport.MinZ, 0 };\n'
+    '\t\tfloat offset[4] = { s_viewport.X + s_viewport.Width * 0.5f, s_viewport.Y + s_viewport.Height * 0.5f, '
+    's_viewport.MinZ, 0 };\n'
+    '\t\tmemcpy(draw.map.row58, scale, 16);\n'
+    '\t\tmemcpy(draw.map.row59, offset, 16);\n'
+    '\t} else {\n'
+    '\t\tmemcpy(draw.map.row58, s_constants[58], 16);\n'
+    '\t\tmemcpy(draw.map.row59, s_constants[59], 16);\n'
+    '\t}\n'
+    '\tconst CullAction action = view_cull.kept_draw(draw);\n'
+    '\tif (began) view_cull.add_time(now_us() - began);\n'
+    '\tif (action == CullAction::kLeaveOut && b.depth && b.colour->texture == BackTarget()->texture) {\n'
+    '\t\tif (s_hdr && !s_hdrSceneDrawn && (!s_menu || s_stage)) s_hdrSceneDrawn = true;\n'
+    '\t\tif (!s_scaleScene && !s_menu) s_scaleScene = true;\n'
+    '\t}\n'
+    '\treturn action;\n'
+    '}\n\n')
+
+VIEW_CULL = [
+    after('device.cpp', 'struct GeometryEntry {\n\tgpu::Geometry * geometry = nullptr;\n',
+          "\tjet2::device::GeometryBounds bounds;   // [jet2/port] its vertices' box (view_cull.h)\n",
+          "a kept geometry's box"),
+    after('device.cpp', 'e.attributes = attributes;',
+          '\n\tjet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);',
+          'made once, from the vertices just kept'),
+    before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n', CULL_KEPT,
+           'the test of a kept draw'),
+    ('device.cpp',
+     'DrawPlaced(place, e.attributes, (gpu::Topology)e.topology, e.geometry, e.vertexCount, e.indexCount);',
+     'const jet2::device::CullAction cull = CullKept(place, e);\n'
+     '\tif (cull == jet2::device::CullAction::kLeaveOut) return true;\n'
+     '\tjet2::device::view_cull.marking = cull == jet2::device::CullAction::kDrawMarked;\n'
+     '\tDrawPlaced(place, e.attributes, (gpu::Topology)e.topology, e.geometry, e.vertexCount, e.indexCount);\n'
+     '\tjet2::device::view_cull.marking = false;', 1, 'a kept draw wholly outside is left out, or marked'),
+    after('device.cpp', 'd.geometry = geometry;',
+          '\n#ifdef JET2_GPU_PROVEN_OUTSIDE   // the GXM renderer\'s mark (gxm/device_patches.py)\n'
+          '\t\td.provenOutside = jet2::device::view_cull.marking;\n'
+          '#endif', 'JET2_CULL=check marks a draw proven outside'),
+]
+
 ADDRESS_HEADER = (Path(__file__).resolve().parent / 'address_check.h').as_posix()
 
 CHECK_ADDRESS_REGISTER = (
@@ -441,7 +522,8 @@ PACING = [
      'a drawn frame holds as many ticks as the option allows'),
 ]
 
-HOST_EDITS = TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + ADDRESS_CHECK + PER_DRAW + PACING + AFTER_GXM
+HOST_EDITS = (TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
+              PACING + AFTER_GXM)
 
 
 def host_edits():

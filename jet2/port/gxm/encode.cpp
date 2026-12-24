@@ -185,6 +185,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     r->without_blur = info.without_blur;
     r->without_scale = info.without_scale;
     r->blend_off_by_region = info.blend_off_by_region;
+    r->proven_outside = info.proven_outside;
     r->alpha = info.alpha;
     r->colour.set(d.colour);
     r->depth.set(d.depth);

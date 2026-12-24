@@ -47,7 +47,7 @@ private:
 const char* skip_name(Skip skip) {
     static const char* const kNames[] = {"no_shader", "no_target",   "no_programs", "points", "scissor",
                                          "no_vertices", "no_geometry", "scratch_full", "empty",
-                                         "measurement"};
+                                         "measurement", "proven_outside"};
     static_assert(sizeof kNames / sizeof kNames[0] == static_cast<int>(Skip::kCount), "a name a reason");
     return kNames[static_cast<int>(skip)];
 }
@@ -458,6 +458,9 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
 }
 
 bool GxmSink::submit(const SinkDraw& draw, bool timed) {
+    // Nothing of it reaches the picture (view_cull.h): the frame check's second drawing draws it, so that comparison
+    // shows whether leaving it out changes a pixel.
+    if (draw.proven_outside && !keep_alpha_test_) return skip(Skip::kProvenOutside);
     TextureEntry* colour = TextureRecords::of(draw.colour);
     TextureEntry* depth = TextureRecords::of(draw.depth);
     if (depth != nullptr && depth->kind != TextureEntry::Kind::Depth) depth = nullptr;

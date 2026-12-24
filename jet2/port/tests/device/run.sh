@@ -29,11 +29,16 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$gxm/check_patches.py" --jet2 "$JET2" --out "
 warnings=(-Wall -Wextra -Werror)
 # -isystem: Jet2's headers are not ours to keep warning-free. The patched copy first; host/posix gives <windows.h>.
 includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/bank" -I"$repo/jet2/port/tests/mem"
+    -I"$repo/jet2/port/device" -I"$repo/jet2/port/tests/device_cost"
     -isystem "$patched" -isystem "$JET2/host" -isystem "$JET2/host/posix")
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
     frame_slots bank programs resources stats alpha draw_census region copy_bench gpu_gxm; do
     sources+=("$gxm/$name.cpp")
+done
+# the device layer's view cull, whose answers the device carries (jet2/port/device/view_cull.h)
+for name in position_program affine_run view_cull; do
+    sources+=("$repo/jet2/port/device/$name.cpp")
 done
 tests=("$here/doctest_main.cpp" "$here/test_device.cpp" "$here/test_copy_bench.cpp")
 

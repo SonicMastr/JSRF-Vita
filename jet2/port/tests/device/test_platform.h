@@ -45,6 +45,7 @@ struct Call {
     bool without_blur = false;
     bool without_scale = false;
     bool blend_off = false, blend_off_by_region = false;
+    bool proven_outside = false;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
     // of creations
     gpu::TextureDesc desc;
@@ -175,6 +176,7 @@ public:
         call.without_scale = d.without_scale;
         call.blend_off = d.blend_off;
         call.blend_off_by_region = d.blend_off_by_region;
+        call.proven_outside = d.proven_outside;
         call.alpha = d.alpha;
         add(std::move(call));
     }

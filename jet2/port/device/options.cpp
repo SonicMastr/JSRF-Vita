@@ -43,6 +43,7 @@ bool apply_option(Options & options, const std::string & name, const std::string
     if (name == "--verify-kept") return apply_verify(options, value);
     if (name == "--verify-longest") return apply_frames(options.verify_longest, value);
     if (name == "--check-address") return apply_switch(options.check_address, value);
+    if (name == "--cull") return parse_cull_mode(value.c_str(), options.cull);
     return false;
 }
 
