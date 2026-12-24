@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
 #include <chrono>
 #include <random>
 #include <thread>
@@ -231,6 +232,10 @@ static void DrawAnimated(Progress *, ProgressMesh *, Motion *, float, int) { abo
 
 // --- the game's text ---
 extern "C" int jet2_list_asks(void) { return 1; }   // game/stage_patches.py's asks
+// How long a static draw waits for the job (stage_list.h's 100 us). The test sets it so that the PC's scheduling
+// decides nothing: long, so that no draw goes on without the job, or zero with a job that is held back.
+static unsigned g_patienceUs = 10000000;
+#define JET2_LIST_STATIC_PATIENCE_US g_patienceUs
 #include "stage_list.h"
 
 // --- the port's side (game/stage_list_glue.cpp), with a std::thread for the worker ---
@@ -244,9 +249,24 @@ static jet2::gxm::CvWakeSignal g_work, g_finished;
 static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
 static unsigned long long g_reportedLines;
 
+static bool g_hold;                      // the job posted next waits on the worker until it is let go
+static std::atomic<bool> g_letGo{false};
+static void (*g_heldRun)(void *);
+static void held_job(void * argument) {
+    while (!g_letGo.load(std::memory_order_acquire)) std::this_thread::yield();
+    g_heldRun(argument);
+}
 extern "C" void jet2_list_post(void (*run)(void *), void * argument) {
-    if (g_threaded) g_handOver.post(run, argument, 0);
-    else run(argument);
+    if (!g_threaded) {
+        run(argument);
+        return;
+    }
+    if (g_hold) {
+        g_heldRun = run;
+        g_letGo.store(false, std::memory_order_relaxed);
+        run = held_job;
+    }
+    g_handOver.post(run, argument, 0);
 }
 extern "C" void jet2_list_publish(unsigned * cell, unsigned value) { __atomic_store_n(cell, value, __ATOMIC_RELEASE); }
 extern "C" unsigned jet2_list_published(const unsigned * cell) { return __atomic_load_n(cell, __ATOMIC_ACQUIRE); }
@@ -643,6 +663,10 @@ int main() {
             const Jet2ListNumbers was = s_jet2Numbers;
             const StageBin * const jobStage = s_jet2Stage;   // of the last list asked for
             const bool expectJob = jobStage != NULL;
+            // sometimes the job does not start before the static draws are over: they go on without it
+            const bool held = g_threaded && expectJob && change != kForget && one_in(8);
+            g_hold = held;
+            g_patienceUs = held ? 0 : 10000000;
             jet2_list_begin(filter);
             CHECK(s_jet2Started == expectJob);
             if (change == kMatrix) g_top[pick(0, 15)] += 0.5f;
@@ -665,14 +689,15 @@ int main() {
                 const std::vector<uint64_t> port = drawn(bin, which, true, start, listed.progresses);
                 CHECK(port == game);
                 const bool uses = wanted && same && (g_statics || g_checking);
-                const bool late = s_jet2Numbers.static_late != before.static_late;   // (a held-up thread)
+                const bool late = s_jet2Numbers.static_late != before.static_late;
+                CHECK(held || !late);
                 staticLate += late;
                 CHECK(late ? s_jet2Static == NULL : (s_jet2Static != NULL) == uses);
                 CHECK((s_jet2Numbers.static_other != before.static_other) ==
                       (wanted && !same && (g_statics || g_checking)));
-                jet2_list_wait();
+                if (!held) jet2_list_wait();
                 unsigned hidden = 0;
-                if (uses && g_skips && !g_checking) {
+                if (!held && uses && g_skips && !g_checking) {
                     for (UINT n = 0; n < s_jet2Job.staticsMade; n++) {
                         const Jet2ListEntry & entry = s_jet2Job.statics[n];
                         if (entry.object->type == (which == kStatic ? 0 : 3)) hidden += entry.hidden;
@@ -682,11 +707,14 @@ int main() {
                 staticSkipped += s_jet2Numbers.static_skipped - before.static_skipped;
                 CHECK(g_answers.size() <= tests);
                 if (uses && !g_checking && (g_answersOn || g_skips)) staticSaved += tests - g_answers.size();
-                else if (!late) CHECK(g_answers.size() == tests);
+                else CHECK(g_answers.size() == tests);
                 CHECK(jet2_known_meshes.count == 0);
                 CHECK(s_jet2Numbers.differ_mesh == before.differ_mesh &&
                       s_jet2Numbers.differ_hidden == before.differ_hidden);
             }
+
+            if (held) g_letGo.store(true, std::memory_order_release);
+            g_hold = false;
 
             clear_draws(listed);
             float nearest = listed.bin.ListSortedOriginal();
@@ -795,7 +823,7 @@ int main() {
     CHECK(skipped > 1000);
     printf("stage list: the static draws made %llu sphere tests less, and left out %llu objects (%llu went on late)\n",
            staticSaved, staticSkipped, staticLate);
-    CHECK(staticLate < frames / 10);
+    CHECK(staticLate > 100);
     CHECK(staticSkipped > 1000 && staticSaved > 10000);
     CHECK(objects > 10000);
     CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);

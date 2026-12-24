@@ -50,6 +50,7 @@ struct ConstantPlan {
     bool zero_address = false;   // a read through a0 comes before the first load of it
     uint32_t rows = 0;           // of the buffer's layout
     RowSet claim;                // the rows named, and with `relative` every row of c[]
+    RowSpans claim_spans;        // of `claim`, made with it
     RowSet fixed;                // the rows named
     uint16_t first_constant = 0; // c[0]'s row
     uint16_t constants = 0;      // c[]'s size
@@ -83,6 +84,7 @@ struct RowMemo {
     uint32_t scale = 0;          // the scale constant's bits
     bool whole = false;          // every row of c[]
     RowSet rows;
+    RowSpans spans;              // of `rows`, made with them
 };
 
 }  // namespace jet2::gxm

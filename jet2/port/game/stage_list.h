@@ -587,7 +587,9 @@ extern "C" void jet2_list_static_begin(void * stagePointer, unsigned type) {
     s_jet2StaticType = type;
 }
 
+#ifndef JET2_LIST_STATIC_PATIENCE_US   // (the tests set it, so that no schedule of theirs decides a result)
 #define JET2_LIST_STATIC_PATIENCE_US 100
+#endif
 
 // Whether the job has made static entry index. The draw waits a little for it: a job's thread that is held up is not
 // slept for, as the rest of the job is far more than the draw's own tests.
