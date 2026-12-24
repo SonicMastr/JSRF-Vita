@@ -16,6 +16,12 @@ GAMMA_RAMP = ('\t\tg_graphicsCOMChild->setGammaRampChannel(GSF(G_CONTRAST_R), GS
               '\t\tg_graphicsCOMChild->commitGammaRamp();\n')
 
 GAME_EDITS = [
+    # The title's menu had a line of Jet2's in its bottom left corner, "Y  Settings", which the disc's has not. The
+    # button still opens the settings; DrawMenuScreen draws them while they are open.
+    ('JSRF/Menu/CTitleScreen.cpp',
+     '\tPauseSettingsOverlay();   // the hint, while the settings are closed\n', '', 1,
+     "no hint of the settings' button on the title"),
+
     # CActMan::IdleSub waits for the next blank with `while (getVblankCount() == this->m_dwFrameCount_MAYBE) {}`. The
     # getter is in another unit: once ThinLTO inlines it, the count is loaded once, C++ lets the empty loop be assumed
     # to end, and the wait is gone (build/check_waits.py finds such waits). The volatile load keeps every turn reading
