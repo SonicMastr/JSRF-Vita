@@ -73,27 +73,9 @@ DWORD GetModuleFileNameW(HMODULE, wchar_t* out, DWORD capacity) {
     return give_path(jet2::to_wide(backslashes(program_path()).c_str()), out, capacity);
 }
 
-DWORD GetTempPathW(DWORD capacity, wchar_t* out) {
-    return give_value(jet2::to_wide(backslashes(jet2::roots().base + "/temp/").c_str()), out, capacity);
-}
-
-DWORD GetEnvironmentVariableA(const char* name, char* out, DWORD capacity) {
-    const char* value = value_of(name);
-    return value ? give_value(std::string(value), out, capacity) : 0;
-}
-
 DWORD GetEnvironmentVariableW(const wchar_t* name, wchar_t* out, DWORD capacity) {
     const char* value = value_of(jet2::to_utf8(name).c_str());
     return value ? give_value(jet2::to_wide(value), out, capacity) : 0;
-}
-
-BOOL SetEnvironmentVariableA(const char* name, const char* value) {
-    const int result = value ? setenv(name, value, 1) : unsetenv(name);
-    return result == 0 ? TRUE : FALSE;
-}
-
-BOOL SetEnvironmentVariableW(const wchar_t* name, const wchar_t* value) {
-    return SetEnvironmentVariableA(jet2::to_utf8(name).c_str(), value ? jet2::to_utf8(value).c_str() : nullptr);
 }
 
 }  // extern "C"

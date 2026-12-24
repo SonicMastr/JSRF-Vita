@@ -82,12 +82,6 @@ bool file_info(int file, FileInfo& info) {
     return true;
 }
 
-bool file_truncate(int file, uint64_t bytes) {
-    SceIoStat status{};
-    status.st_size = (SceOff)bytes;
-    return sceIoChstatByFd(file, &status, SCE_CST_SIZE) >= 0;
-}
-
 bool file_sync(int file) { return sceIoSyncByFd(file, 0) >= 0; }
 
 bool path_info(const char* path, FileInfo& info) {

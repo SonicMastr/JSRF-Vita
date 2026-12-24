@@ -1,5 +1,5 @@
-// The platform layer's own interface, for the port's Vita entry point, renderer and audio: thread placement, and
-// (memory, paths, logging and the stall watch are declared here as they are added).
+// The platform layer's own interface, for the port's Vita entry point, renderer and audio: folders, the log and
+// thread placement.
 #pragma once
 
 #include <stddef.h>
@@ -44,13 +44,6 @@ void install_fatal_handlers();
 // On the Vita the C library's memcpy, memmove and memset are the program's own for small sizes
 // (src/vita/libc_copy_vita.cpp). Checks them against a byte loop and logs the result; call once, after log_open.
 void log_copy_self_check();
-
-// Watches for heartbeat() (once a frame, at presentation): after limit_ms without one, logs the threads and calls the
-// action, which by default traps so that the system writes a core dump.
-void start_stall_watch(unsigned limit_ms);
-void stop_stall_watch();
-void set_stall_action(void (*action)(const char* report));
-void heartbeat();
 
 // What a thread does, which decides where it runs (jet2::placement_for).
 enum class Role {

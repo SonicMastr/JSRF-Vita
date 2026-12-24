@@ -137,7 +137,7 @@ TEST_CASE("the heap calls") {
     CHECK(q != nullptr);  // Windows gives a zero-size block its own address
     HeapFree(heap, 0, q);
     CHECK(HeapFree(heap, 0, nullptr) == TRUE);
-    CHECK(HeapDestroy(HeapCreate(0, 0, 0)) == TRUE);
+    CHECK(HeapDestroy(GetProcessHeap()) == TRUE);
 }
 
 TEST_CASE("the system report and pointer checks") {
@@ -149,10 +149,6 @@ TEST_CASE("the system report and pointer checks") {
     CHECK(IsBadReadPtr(nullptr, 1) == TRUE);
     int x = 0;
     CHECK(IsBadReadPtr(&x, sizeof x) == FALSE);
-    ULONG_PTR count = 1;
-    DWORD granularity = 0;
-    void* page = nullptr;
-    CHECK(GetWriteWatch(0, &x, sizeof x, &page, &count, &granularity) != 0);
 }
 
 TEST_CASE("allocations from several threads do not disturb each other") {

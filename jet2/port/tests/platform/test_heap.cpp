@@ -13,7 +13,6 @@
 extern "C" {
 void HostHoldLow();
 void HostLowThread(LPTHREAD_START_ROUTINE* routine, void** parameter);
-void* HostLowAlloc(void* address, SIZE_T bytes, DWORD type, DWORD protect);
 void* HostLowHeapAlloc(SIZE_T bytes, void** heap);
 bool HostOwns(const void* address);
 extern char* g_image;
@@ -94,12 +93,5 @@ TEST_CASE("Jet2's low-memory calls") {
     void* parameter = nullptr;
     HostLowThread(&routine, &parameter);
     CHECK(routine == nullptr);
-    CHECK(HostLowAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) == nullptr);
-    void* p = HostLowAlloc(nullptr, 100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    REQUIRE(p != nullptr);
-    CHECK(HostLowAlloc(p, 4096, MEM_COMMIT, PAGE_READWRITE) == p);
-    int own = 0;
-    CHECK(HostLowAlloc(&own, 4, MEM_COMMIT, PAGE_READWRITE) == &own);  // committing memory that is there already
-    CHECK(VirtualFree(p, 0, MEM_RELEASE) == TRUE);
     (void)g_image;
 }

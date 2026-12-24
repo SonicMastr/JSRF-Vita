@@ -10,16 +10,10 @@
 #include <map>
 #include <vector>
 
-#include "sync_objects.h"
 #include "wait.h"
 
 namespace jet2 {
 namespace {
-
-std::vector<ThreadObject*>& live_threads() {  // under sync_lock
-    static std::vector<ThreadObject*>* list = new std::vector<ThreadObject*>;
-    return *list;
-}
 
 std::map<const void*, Role>& routines() {  // under sync_lock
     static std::map<const void*, Role>* map = new std::map<const void*, Role>;
@@ -42,14 +36,10 @@ struct Start {
 };
 
 // The thread is over: its handle signals, waiters wake and the reference it held on its object goes.
-void finish(ThreadObject& self, DWORD code) {
-    abandon_mutexes(self);
+void finish(ThreadObject& self) {
     {
         SyncGuard guard;
         self.done = true;
-        self.exit_code = code;
-        std::vector<ThreadObject*>& live = live_threads();
-        live.erase(std::remove(live.begin(), live.end(), &self), live.end());
         wake_waiters(self);
     }
     adopt_current_thread(nullptr);
@@ -65,7 +55,8 @@ void thread_main(void* argument) {
         SyncGuard guard;
         park_while_suspended(*start.thread, guard);
     }
-    finish(*start.thread, start.routine(start.parameter));
+    start.routine(start.parameter);
+    finish(*start.thread);
 }
 
 void log_stack(uint32_t os_id) {
@@ -111,7 +102,6 @@ HANDLE create(Role role, SIZE_T stack, LPTHREAD_START_ROUTINE routine, void* par
     {
         SyncGuard guard;
         thread->id = thread->os_id = os_id;
-        live_threads().push_back(thread);
         if (--thread->suspend_count == 0) os::signal_post(thread->park);
     }
     log_line("thread %u: %s, routine %p, cpu mask 0x%x (the system says 0x%x), priority %d, stack %u%s",
@@ -149,11 +139,6 @@ void place(ThreadObject& thread, Role role) {
 
 HANDLE start_thread(Role role, DWORD (*routine)(void*), void* parameter) {
     return create(role, 0, routine, parameter, 0, nullptr);
-}
-
-void for_each_thread(void (*visit)(const ThreadObject&, void*), void* context) {
-    SyncGuard guard;
-    for (const ThreadObject* thread : live_threads()) visit(*thread, context);
 }
 
 void register_thread_routine(const void* routine, Role role, const char* name) {
@@ -224,17 +209,9 @@ HANDLE KernelCreateThread(SECURITY_ATTRIBUTES*, SIZE_T stack, LPTHREAD_START_ROU
     return jet2::create(role, stack, start, parameter, flags, id);
 }
 
-void ExitThread(DWORD code) {
-    jet2::finish(jet2::current_thread(), code);
+void ExitThread(DWORD) {
+    jet2::finish(jet2::current_thread());
     jet2::os::thread_exit_current();
-}
-
-BOOL GetExitCodeThread(HANDLE handle, DWORD* code) {
-    jet2::Ref<ThreadObject> thread = thread_of(handle);
-    if (!thread || !code) return FALSE;
-    SyncGuard guard;
-    *code = thread->done ? thread->exit_code : STILL_ACTIVE;
-    return TRUE;
 }
 
 DWORD GetThreadId(HANDLE handle) {

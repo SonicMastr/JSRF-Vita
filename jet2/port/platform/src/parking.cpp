@@ -45,7 +45,6 @@ bool park(const void* address, bool (*validate)(const void*), const void* contex
     if (!validate(context)) return true;
     Parked entry{address, &self, false};
     parked().push_back(&entry);
-    self.parked = true;
     const uint64_t deadline = timeout_us == os::kForever ? os::kForever : os::monotonic_us() + timeout_us;
     // A stale post on the park semaphore (from an earlier wake) only makes the loop look again.
     while (!entry.woken) {
@@ -55,7 +54,6 @@ bool park(const void* address, bool (*validate)(const void*), const void* contex
         os::signal_wait(self.park, deadline == os::kForever ? os::kForever : deadline - now);
         guard.lock();
     }
-    self.parked = false;
     if (!entry.woken) {
         std::vector<Parked*>& list = parked();
         list.erase(std::remove(list.begin(), list.end(), &entry), list.end());

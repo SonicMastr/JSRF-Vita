@@ -12,9 +12,8 @@ using test_support::TempTree;
 namespace {
 
 std::string environment(const char* name) {
-    char value[256] = {};
-    const DWORD length = GetEnvironmentVariableA(name, value, sizeof value);
-    return length ? std::string(value, length) : std::string("<unset>");
+    const char* value = getenv(name);
+    return value ? std::string(value) : std::string("<unset>");
 }
 
 }  // namespace
@@ -49,8 +48,8 @@ TEST_CASE("jet2.cfg: one option a line, comments, a byte order mark and CR line 
 
 TEST_CASE("the folders follow jet2.cfg, and Jet2's variables are set only for folders it names") {
     TempTree tree;
-    SetEnvironmentVariableA("JSRF_DATA", nullptr);
-    SetEnvironmentVariableA("JSRF_SAVE", nullptr);
+    unsetenv("JSRF_DATA");
+    unsetenv("JSRF_SAVE");
     jet2::Config config;
     config.base = tree.root;
     jet2::apply_config(config);
@@ -69,18 +68,18 @@ TEST_CASE("the folders follow jet2.cfg, and Jet2's variables are set only for fo
     CHECK(HostNativePath(L"D:\\a") == tree.path("disc/a"));
     CHECK(HostNativePath(L"Z:\\a") == tree.path("cache/a"));   // the base's: never with the saves
     CHECK(environment("JSRF_CACHE") == tree.path("cache"));
-    SetEnvironmentVariableA("JSRF_DATA", nullptr);
-    SetEnvironmentVariableA("JSRF_SAVE", nullptr);
+    unsetenv("JSRF_DATA");
+    unsetenv("JSRF_SAVE");
 }
 
-TEST_CASE("environment variables, narrow and wide") {
-    CHECK(SetEnvironmentVariableA("JET2_X", "value") == TRUE);
-    char tiny[3];
-    CHECK(GetEnvironmentVariableA("JET2_X", tiny, sizeof tiny) == 6);  // the room needed
+TEST_CASE("environment variables, asked for by wide name") {
+    setenv("JET2_X", "value", 1);
+    wchar_t tiny[3];
+    CHECK(GetEnvironmentVariableW(L"JET2_X", tiny, 3) == 6);  // the room needed
     wchar_t wide[16];
     CHECK(GetEnvironmentVariableW(L"JET2_X", wide, 16) == 5);
     CHECK(std::wstring(wide) == L"value");
-    CHECK(SetEnvironmentVariableW(L"JET2_X", nullptr) == TRUE);
+    unsetenv("JET2_X");
     CHECK(GetEnvironmentVariableW(L"JET2_X", wide, 16) == 0);
     CHECK(GetLastError() == ERROR_ENVVAR_NOT_FOUND);
 }
@@ -96,8 +95,6 @@ TEST_CASE("the program's path is in the base folder, with backslashes") {
     CHECK(GetModuleFileNameA(nullptr, narrow, MAX_PATH) == 22);
     CHECK(HostRealExecutable() == "ux0:data/jsrf/jet2.exe");
     CHECK(HostNativePath(wide) == "ux0:data/jsrf/jet2.exe");
-    CHECK(GetTempPathW(MAX_PATH, wide) > 0);
-    CHECK(std::wstring(wide) == L"ux0:data\\jsrf\\temp\\");
     char cut[5];
     CHECK(GetModuleFileNameA(nullptr, cut, sizeof cut) == 5);
     CHECK(std::string(cut) == "ux0:");

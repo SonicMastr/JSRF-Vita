@@ -106,7 +106,7 @@ extern "C" {
 
 void* KernelVirtualAlloc(void* address, SIZE_T size, DWORD type, DWORD protect) {
     if (size == 0 || !(type & (MEM_COMMIT | MEM_RESERVE))) return fail(ERROR_INVALID_PARAMETER);
-    // Jet2's watch.cpp asks for write watching to find changed vertex data; without it, it keeps its own copies.
+    // The Vita has no write watching.
     if (type & MEM_WRITE_WATCH) return fail(ERROR_NOT_SUPPORTED);
     if (!address) return allocate_new(size, type, protect);
     // A given address can only name memory already allocated here: nothing else can be mapped at it.
@@ -192,17 +192,10 @@ SIZE_T VirtualQuery(const void* address, MEMORY_BASIC_INFORMATION* info, SIZE_T 
     return sizeof *info;
 }
 
-// No write watching (see KernelVirtualAlloc): non-zero means failure.
-UINT GetWriteWatch(DWORD, void*, SIZE_T, void**, ULONG_PTR*, DWORD*) {
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return 1;
-}
-
 BOOL IsBadReadPtr(const void* address, UINT_PTR) { return address == nullptr; }
 
 // The process heap is the C library's, so a block may be freed by either side; the game heap (arena.h) is the other.
 HANDLE GetProcessHeap(void) { return (HANDLE)(intptr_t)1; }
-HANDLE HeapCreate(DWORD, SIZE_T, SIZE_T) { return GetProcessHeap(); }
 BOOL HeapDestroy(HANDLE) { return TRUE; }
 
 // Always zeroed, as Jet2's posix layer gives it.

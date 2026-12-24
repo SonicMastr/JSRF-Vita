@@ -34,7 +34,6 @@ void file_close(int file);
 long long file_read(int file, void* out, size_t bytes, uint64_t offset);
 long long file_write(int file, const void* in, size_t bytes, uint64_t offset);
 bool file_info(int file, FileInfo& info);
-bool file_truncate(int file, uint64_t bytes);
 bool file_sync(int file);
 
 bool path_info(const char* path, FileInfo& info);

@@ -43,7 +43,6 @@ TEST_CASE("a critical section excludes and is recursive") {
         LeaveCriticalSection(&section);
     });
     taker.join();
-    DeleteCriticalSection(&section);
 }
 
 TEST_CASE("a zero-filled critical section works without initialisation") {
@@ -78,12 +77,9 @@ TEST_CASE("an SRW lock lets readers share and writers exclude") {
     });
     Sleep(20);
     CHECK_FALSE(writer_in);
-    CHECK(TryAcquireSRWLockExclusive(&lock) == FALSE);
     ReleaseSRWLockShared(&lock);
     writer.join();
     CHECK(writer_in);
-    CHECK(TryAcquireSRWLockExclusive(&lock) == TRUE);
-    ReleaseSRWLockExclusive(&lock);
 }
 
 TEST_CASE("an SRW lock keeps a shared counter consistent") {
@@ -133,37 +129,18 @@ TEST_CASE("a condition variable hands items from producer to consumers") {
     AcquireSRWLockExclusive(&lock);
     finished = true;
     ReleaseSRWLockExclusive(&lock);
-    WakeAllConditionVariable(&ready);
+    for (int c = 0; c < 3; ++c) WakeConditionVariable(&ready);
     for (std::thread& consumer : consumers) consumer.join();
     CHECK(total == 5050);
 }
 
 TEST_CASE("a condition variable wait times out with ERROR_TIMEOUT") {
-    CRITICAL_SECTION section;
-    InitializeCriticalSection(&section);
+    SRWLOCK lock = SRWLOCK_INIT;
     CONDITION_VARIABLE condition = CONDITION_VARIABLE_INIT;
-    EnterCriticalSection(&section);
-    CHECK(SleepConditionVariableCS(&condition, &section, 20) == FALSE);
+    AcquireSRWLockExclusive(&lock);
+    CHECK(SleepConditionVariableSRW(&condition, &lock, 20, 0) == FALSE);
     CHECK(GetLastError() == ERROR_TIMEOUT);
-    LeaveCriticalSection(&section);
-    DeleteCriticalSection(&section);
-}
-
-TEST_CASE("thread-local storage slots are per thread") {
-    const DWORD slot = TlsAlloc();
-    REQUIRE(slot != TLS_OUT_OF_INDEXES);
-    CHECK(TlsSetValue(slot, (void*)5) == TRUE);
-    std::thread other([slot] {
-        CHECK(TlsGetValue(slot) == nullptr);
-        TlsSetValue(slot, (void*)9);
-        CHECK(TlsGetValue(slot) == (void*)9);
-    });
-    other.join();
-    CHECK(TlsGetValue(slot) == (void*)5);
-    CHECK(TlsFree(slot) == TRUE);
-    const DWORD again = TlsAlloc();
-    CHECK(TlsGetValue(again) == nullptr);  // a reused slot starts empty
-    TlsFree(again);
+    ReleaseSRWLockExclusive(&lock);
 }
 
 TEST_CASE("the performance counter runs at its frequency across a sleep") {
@@ -180,28 +157,14 @@ TEST_CASE("the performance counter runs at its frequency across a sleep") {
     CHECK(GetTickCount64() - tick64 >= 29);
 }
 
-TEST_CASE("file times convert to calendar dates") {
-    FILETIME file;
-    const ULONGLONG new_year_2020 = 132223104000000000ull;  // 2020-01-01 00:00:00 UTC, a Wednesday
-    file.dwLowDateTime = (DWORD)new_year_2020;
-    file.dwHighDateTime = (DWORD)(new_year_2020 >> 32);
-    SYSTEMTIME date;
-    REQUIRE(FileTimeToSystemTime(&file, &date) == TRUE);
-    CHECK(date.wYear == 2020);
-    CHECK(date.wMonth == 1);
-    CHECK(date.wDay == 1);
-    CHECK(date.wDayOfWeek == 3);
-    CHECK(date.wHour == 0);
+TEST_CASE("the time of day, as a file time and as a local calendar date") {
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
-    SYSTEMTIME utc;
-    GetSystemTime(&utc);
-    SYSTEMTIME from_file;
-    FileTimeToSystemTime(&now, &from_file);
-    CHECK(from_file.wYear == utc.wYear);
-    CHECK(utc.wYear >= 2024);
+    // FILETIME counts 100 ns units from 1601: this is 2024-01-01 00:00:00 UTC.
+    CHECK(((ULONGLONG)now.dwHighDateTime << 32 | now.dwLowDateTime) >= 133485408000000000ull);
     SYSTEMTIME local;
     GetLocalTime(&local);
+    CHECK(local.wYear >= 2024);
     CHECK(local.wMonth >= 1);
     CHECK(local.wMonth <= 12);
 }

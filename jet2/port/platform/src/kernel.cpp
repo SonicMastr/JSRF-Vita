@@ -106,12 +106,6 @@ bool close_handle(HANDLE handle) {
     return true;
 }
 
-void for_each_object(void (*visit)(Object&, void*), void* context) {
-    TableGuard guard;
-    for (Object* object : table().slots)
-        if (object) visit(*object, context);
-}
-
 }  // namespace jet2
 
 extern "C" {

@@ -1,6 +1,5 @@
-// Events, semaphores, mutexes and waitable timers.
-#include "sync_objects.h"
-
+// Events, semaphores and waitable timers.
+#include "thread_object.h"
 #include "wait.h"
 
 namespace jet2 {
@@ -24,22 +23,6 @@ struct Semaphore : Object {
     const LONG max;
 };
 
-struct Mutex : Object {
-    Mutex() : Object(Kind::Mutex) {}
-    bool signaled_for(const ThreadObject& thread) const override { return owner == 0 || owner == thread.id; }
-    void consume(ThreadObject& thread) override {
-        was_abandoned = left_abandoned;
-        left_abandoned = false;
-        owner = thread.id;
-        ++depth;
-    }
-    bool abandoned() const override { return was_abandoned; }
-    DWORD owner = 0;
-    unsigned depth = 0;
-    bool left_abandoned = false;  // the last owner ended without releasing it
-    bool was_abandoned = false;   // answer for the wait that just took it
-};
-
 struct Timer : Object {
     explicit Timer(bool manual_reset) : Object(Kind::Timer), manual(manual_reset) {}
     bool signaled_for(const ThreadObject&) const override { return os::monotonic_us() >= due; }
@@ -61,22 +44,6 @@ HANDLE make(Object* object) {
 
 }  // namespace
 
-void abandon_mutexes(ThreadObject& thread) {
-    for_each_object(
-        [](Object& object, void* context) {
-            if (object.kind != Kind::Mutex) return;
-            ThreadObject& ended = *static_cast<ThreadObject*>(context);
-            Mutex& mutex = static_cast<Mutex&>(object);
-            SyncGuard guard;
-            if (mutex.owner != ended.id) return;
-            mutex.owner = 0;
-            mutex.depth = 0;
-            mutex.left_abandoned = true;
-            wake_waiters(mutex);
-        },
-        &thread);
-}
-
 }  // namespace jet2
 
 using jet2::Kind;
@@ -85,9 +52,6 @@ using jet2::SyncGuard;
 extern "C" {
 
 HANDLE CreateEventA(SECURITY_ATTRIBUTES*, BOOL manual, BOOL initial, const char*) {
-    return jet2::make(new jet2::Event(manual != FALSE, initial != FALSE));
-}
-HANDLE CreateEventW(SECURITY_ATTRIBUTES*, BOOL manual, BOOL initial, const wchar_t*) {
     return jet2::make(new jet2::Event(manual != FALSE, initial != FALSE));
 }
 
@@ -130,28 +94,6 @@ BOOL ReleaseSemaphore(HANDLE handle, LONG count, LONG* previous) {
     return TRUE;
 }
 
-HANDLE CreateMutexA(SECURITY_ATTRIBUTES*, BOOL initial_owner, const char*) {
-    jet2::Mutex* mutex = new jet2::Mutex;
-    if (initial_owner) mutex->consume(jet2::current_thread());
-    return jet2::make(mutex);
-}
-
-BOOL ReleaseMutex(HANDLE handle) {
-    jet2::Ref<jet2::Mutex> mutex = jet2::handle_as<jet2::Mutex>(handle, Kind::Mutex);
-    if (!mutex) return FALSE;
-    const DWORD self = jet2::current_thread().id;
-    SyncGuard guard;
-    if (mutex->owner != self) {
-        SetLastError(ERROR_NOT_OWNER);
-        return FALSE;
-    }
-    if (--mutex->depth == 0) {
-        mutex->owner = 0;
-        jet2::wake_waiters(*mutex);
-    }
-    return TRUE;
-}
-
 HANDLE CreateWaitableTimerExW(SECURITY_ATTRIBUTES*, const wchar_t*, DWORD flags, DWORD) {
     return jet2::make(new jet2::Timer((flags & CREATE_WAITABLE_TIMER_MANUAL_RESET) != 0));
 }
@@ -177,14 +119,6 @@ BOOL SetWaitableTimer(HANDLE handle, const LARGE_INTEGER* due, LONG period, PTIM
     timer->period = period > 0 ? (uint64_t)period * 1000 : 0;
     // Waiters recompute how long to sleep.
     for (jet2::WaitNode* node : timer->waiters) jet2::wake_node(*node);
-    return TRUE;
-}
-
-BOOL CancelWaitableTimer(HANDLE handle) {
-    jet2::Ref<jet2::Timer> timer = jet2::handle_as<jet2::Timer>(handle, Kind::Timer);
-    if (!timer) return FALSE;
-    SyncGuard guard;
-    timer->due = jet2::os::kForever;
     return TRUE;
 }
 

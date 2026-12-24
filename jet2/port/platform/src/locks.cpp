@@ -108,24 +108,11 @@ BOOL sleep_on(CONDITION_VARIABLE* condition, DWORD milliseconds, Unlock unlock, 
     return woken ? TRUE : FALSE;
 }
 
-void wake(CONDITION_VARIABLE* condition, bool all) {
-    __atomic_add_fetch(cv_word(condition), 1, __ATOMIC_RELEASE);
-    if (all)
-        jet2::unpark_all(cv_word(condition));
-    else
-        jet2::unpark_one(cv_word(condition));
-}
-
 }  // namespace
 
 extern "C" {
 
 void InitializeCriticalSection(CRITICAL_SECTION* section) { memset(section, 0, sizeof *section); }
-
-BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION* section, DWORD) {
-    InitializeCriticalSection(section);
-    return TRUE;
-}
 
 void EnterCriticalSection(CRITICAL_SECTION* section) {
     const HANDLE self = self_tag();
@@ -158,20 +145,7 @@ void LeaveCriticalSection(CRITICAL_SECTION* section) {
     unlock_word(&section->LockCount);
 }
 
-void DeleteCriticalSection(CRITICAL_SECTION* section) { memset(section, 0, sizeof *section); }
-
-void InitializeSRWLock(SRWLOCK* lock) { lock->Ptr = nullptr; }
-
 void AcquireSRWLockExclusive(SRWLOCK* lock) { srw_acquire(srw_word(lock), kWriter | kReaders, kWriter); }
-
-BOOLEAN TryAcquireSRWLockExclusive(SRWLOCK* lock) {
-    Word* word = srw_word(lock);
-    uint32_t value = __atomic_load_n(word, __ATOMIC_RELAXED);
-    while (!(value & (kWriter | kReaders)))
-        if (__atomic_compare_exchange_n(word, &value, value | kWriter, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-            return TRUE;
-    return FALSE;
-}
 
 void ReleaseSRWLockExclusive(SRWLOCK* lock) {
     Word* word = srw_word(lock);
@@ -189,8 +163,6 @@ void ReleaseSRWLockShared(SRWLOCK* lock) {
     }
 }
 
-void InitializeConditionVariable(CONDITION_VARIABLE* condition) { condition->Ptr = nullptr; }
-
 BOOL SleepConditionVariableSRW(CONDITION_VARIABLE* condition, SRWLOCK* lock, DWORD milliseconds, ULONG flags) {
     const bool shared = (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) != 0;
     return sleep_on(
@@ -198,13 +170,10 @@ BOOL SleepConditionVariableSRW(CONDITION_VARIABLE* condition, SRWLOCK* lock, DWO
         [=] { shared ? AcquireSRWLockShared(lock) : AcquireSRWLockExclusive(lock); });
 }
 
-BOOL SleepConditionVariableCS(CONDITION_VARIABLE* condition, CRITICAL_SECTION* section, DWORD milliseconds) {
-    return sleep_on(
-        condition, milliseconds, [=] { LeaveCriticalSection(section); }, [=] { EnterCriticalSection(section); });
+void WakeConditionVariable(CONDITION_VARIABLE* condition) {
+    __atomic_add_fetch(cv_word(condition), 1, __ATOMIC_RELEASE);
+    jet2::unpark_one(cv_word(condition));
 }
-
-void WakeConditionVariable(CONDITION_VARIABLE* condition) { wake(condition, false); }
-void WakeAllConditionVariable(CONDITION_VARIABLE* condition) { wake(condition, true); }
 
 DWORD GetCurrentThreadId(void) { return jet2::current_thread().id; }
 

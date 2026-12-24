@@ -26,18 +26,14 @@ bool try_satisfy(WaitNode& node) {
     if (node.all) {
         for (unsigned i = 0; i < node.count; ++i)
             if (!node.objects[i]->signaled_for(thread)) return false;
-        bool abandoned = false;
-        for (unsigned i = 0; i < node.count; ++i) {
-            node.objects[i]->consume(thread);
-            abandoned |= node.objects[i]->abandoned();
-        }
-        node.result = abandoned ? (int)WAIT_ABANDONED_0 : (int)WAIT_OBJECT_0;
+        for (unsigned i = 0; i < node.count; ++i) node.objects[i]->consume(thread);
+        node.result = (int)WAIT_OBJECT_0;
         return true;
     }
     for (unsigned i = 0; i < node.count; ++i) {
         if (!node.objects[i]->signaled_for(thread)) continue;
         node.objects[i]->consume(thread);
-        node.result = (node.objects[i]->abandoned() ? (int)WAIT_ABANDONED_0 : (int)WAIT_OBJECT_0) + (int)i;
+        node.result = (int)WAIT_OBJECT_0 + (int)i;
         return true;
     }
     return false;
@@ -122,7 +118,6 @@ DWORD wait_for(Object* const* objects, unsigned count, bool all, DWORD milliseco
     if (deadline != os::kForever && deadline <= os::monotonic_us()) return WAIT_TIMEOUT;
 
     register_node(node);
-    self.waiting = &node;
     DWORD result = WAIT_TIMEOUT;
     for (;;) {
         const uint64_t now = os::monotonic_us();
@@ -140,14 +135,12 @@ DWORD wait_for(Object* const* objects, unsigned count, bool all, DWORD milliseco
         }
         if (alertable && !self.apcs.empty()) {
             unregister_node(node);
-            self.waiting = nullptr;
             run_apcs(self, guard);
             return WAIT_IO_COMPLETION;
         }
         if (deadline != os::kForever && os::monotonic_us() >= deadline) break;
     }
     unregister_node(node);
-    self.waiting = nullptr;
     return result;
 }
 
@@ -225,13 +218,6 @@ DWORD SleepEx(DWORD milliseconds, BOOL alertable) {
 }
 
 void Sleep(DWORD milliseconds) { SleepEx(milliseconds, FALSE); }
-
-BOOL SwitchToThread(void) {
-    jet2::trace_call("SwitchToThread", __builtin_return_address(0));
-    jet2::safe_point();
-    jet2::os::sleep_us(0);
-    return TRUE;
-}
 
 void jet2_yield_processor(void) { jet2::os::sleep_us(0); }
 

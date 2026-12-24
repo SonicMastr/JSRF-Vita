@@ -17,7 +17,7 @@ namespace jet2 {
 struct ThreadObject;
 struct WaitNode;
 
-enum class Kind : uint8_t { Event, Semaphore, Mutex, Thread, Timer, File, Find };
+enum class Kind : uint8_t { Event, Semaphore, Thread, Timer, File, Find };
 
 struct Object {
     explicit Object(Kind object_kind) : kind(object_kind) {}
@@ -30,10 +30,8 @@ struct Object {
     // All of these are called under sync_lock.
     virtual bool waitable() const { return true; }
     virtual bool signaled_for(const ThreadObject& thread) const = 0;
-    // A wait by this thread succeeded: take what the object gives (auto reset, one count, ownership).
+    // A wait by this thread succeeded: take what the object gives (auto reset, one count).
     virtual void consume(ThreadObject&) {}
-    // Set by consume when a mutex's owner had ended without releasing it.
-    virtual bool abandoned() const { return false; }
     // When the object may become signalled by itself (a timer); os::kForever otherwise.
     virtual uint64_t next_change_us() const { return os::kForever; }
 };
@@ -71,8 +69,6 @@ HANDLE open_handle(Object* object);
 // GetCurrentThread() and GetCurrentProcess() are accepted (the process has no object).
 Object* ref_handle(HANDLE handle);
 bool close_handle(HANDLE handle);
-// Calls visit for every open handle's object, under the handle table's lock.
-void for_each_object(void (*visit)(Object& object, void* context), void* context);
 
 // A reference held for a scope.
 template <class T>

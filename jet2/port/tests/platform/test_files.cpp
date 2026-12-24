@@ -144,16 +144,15 @@ TEST_CASE("reading and writing move the file pointer, and end of file reads noth
     CHECK(position.QuadPart == 8);
     CHECK(WriteFile(file, "AB", 2, &got, nullptr) == TRUE);
     CHECK(SetFilePointer(file, 4, nullptr, FILE_BEGIN) == 4);
-    CHECK(SetEndOfFile(file) == TRUE);
     CHECK(FlushFileBuffers(file) == TRUE);
     DWORD high = 7;
-    CHECK(GetFileSize(file, &high) == 4);
+    CHECK(GetFileSize(file, &high) == 10);
     CHECK(high == 0);
     LARGE_INTEGER size;
     CHECK(GetFileSizeEx(file, &size) == TRUE);
-    CHECK(size.QuadPart == 4);
+    CHECK(size.QuadPart == 10);
     CloseHandle(file);
-    CHECK(tree.read("save/data") == "0123");
+    CHECK(tree.read("save/data") == "01234567AB");
     CHECK(GetFileSize(file, nullptr) == INVALID_FILE_SIZE);
 }
 
@@ -273,9 +272,9 @@ TEST_CASE("file attributes with size and times") {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     CHECK(GetFileAttributesExW(L"T:\\f", GetFileExInfoStandard, &data) == TRUE);
     CHECK(data.nFileSizeLow == 3);
-    SYSTEMTIME time;
-    CHECK(FileTimeToSystemTime(&data.ftLastWriteTime, &time) == TRUE);
-    CHECK(time.wYear >= 2024);
+    // Written now: after 2024-01-01 00:00:00 UTC as a FILETIME.
+    CHECK(((ULONGLONG)data.ftLastWriteTime.dwHighDateTime << 32 | data.ftLastWriteTime.dwLowDateTime) >=
+          133485408000000000ull);
     CHECK(GetFileAttributesExW(L"T:\\g", GetFileExInfoStandard, &data) == FALSE);
     CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
 }

@@ -94,7 +94,6 @@ bool file_info(int file, FileInfo& info) {
     return true;
 }
 
-bool file_truncate(int file, uint64_t bytes) { return ftruncate(file, (off_t)bytes) == 0; }
 bool file_sync(int file) { return fsync(file) == 0; }
 
 bool path_info(const char* path, FileInfo& info) {

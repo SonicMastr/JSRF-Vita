@@ -1,11 +1,9 @@
-// The log file, the reason written when the process ends on an error, and the stall watch.
+// The log file, and the reason written when the process ends on an error.
 #include <jet2_platform.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <windows.h>
 
-#include <atomic>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -35,16 +33,6 @@ int in_child(Body body) {
 // Not inline in a noexcept function, so that the compiler cannot see the throw goes nowhere.
 __attribute__((noinline)) void throw_uncaught() { throw std::runtime_error("an exception nobody caught"); }
 void call_noexcept(void (*body)()) noexcept { body(); }
-
-std::mutex g_report_mutex;
-std::string g_report;
-std::atomic<int> g_stalls{0};
-
-void note_stall(const char* report) {
-    std::lock_guard<std::mutex> lock(g_report_mutex);
-    g_report = report;
-    ++g_stalls;
-}
 
 }  // namespace
 
@@ -104,38 +92,4 @@ TEST_CASE("a fatal error with no log open writes its reason to platform.log in t
     jet2::log_close();
     CHECK(in_child([] { jet2::fatal("nobody opened the log"); }) == 3);
     CHECK(tree.read("platform.log").find("fatal: nobody opened the log") != std::string::npos);
-}
-
-TEST_CASE("the stall watch reports once when the frames stop, with the threads") {
-    g_stalls = 0;
-    jet2::set_stall_action(note_stall);
-    jet2::start_stall_watch(100);
-    HANDLE never = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    HANDLE waiter = CreateThread(
-        nullptr, 0,
-        [](void* event) -> DWORD {
-            WaitForSingleObject(event, INFINITE);
-            return 0;
-        },
-        never, 0, nullptr);
-    for (int i = 0; i < 40; ++i) {
-        jet2::heartbeat();
-        Sleep(10);
-    }
-    CHECK(g_stalls == 0);
-    for (int i = 0; i < 300 && g_stalls == 0; ++i) Sleep(10);
-    CHECK(g_stalls == 1);
-    Sleep(300);
-    CHECK(g_stalls == 1);
-    {
-        std::lock_guard<std::mutex> lock(g_report_mutex);
-        CAPTURE(g_report);
-        CHECK(g_report.find("no frame") != std::string::npos);
-        CHECK(g_report.find("waiting") != std::string::npos);
-    }
-    jet2::stop_stall_watch();
-    SetEvent(never);
-    WaitForSingleObject(waiter, 5000);
-    CloseHandle(waiter);
-    CloseHandle(never);
 }

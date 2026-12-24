@@ -8,7 +8,7 @@
 #include <deque>
 
 #include "parking.h"
-#include "sync_objects.h"
+#include "thread_object.h"
 #include "thread_object.h"
 #include "threads.h"
 #include "wait.h"

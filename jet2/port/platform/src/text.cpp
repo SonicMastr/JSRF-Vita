@@ -108,9 +108,4 @@ int WideCharToMultiByte(UINT, DWORD, const wchar_t* text, int length, char* out,
     return give(jet2::to_utf8(text, count), out, capacity);
 }
 
-int MultiByteToWideChar(UINT, DWORD, const char* text, int length, wchar_t* out, int capacity) {
-    const size_t count = length < 0 ? strlen(text) + 1 : (size_t)length;
-    return give(jet2::to_wide(text, count), out, capacity);
-}
-
 }  // extern "C"

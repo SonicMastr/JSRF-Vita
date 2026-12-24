@@ -208,14 +208,4 @@ BOOL FlushFileBuffers(HANDLE handle) {
     return TRUE;
 }
 
-BOOL SetEndOfFile(HANDLE handle) {
-    jet2::Ref<File> file = file_of(handle);
-    if (!file) return FALSE;
-    os::mutex_lock(file->position_mutex);
-    const bool cut = os::file_truncate(file->descriptor, file->position);
-    os::mutex_unlock(file->position_mutex);
-    if (!cut) SetLastError(ERROR_ACCESS_DENIED);
-    return cut ? TRUE : FALSE;
-}
-
 }  // extern "C"

@@ -1,4 +1,4 @@
-// Calls no other test reaches: cancelling a timer, the cycle counts and TerminateProcess.
+// Calls no other test reaches: the cycle counts and TerminateProcess.
 #include <sys/wait.h>
 #include <unistd.h>
 #include <windows.h>
@@ -6,16 +6,6 @@
 #include "doctest.h"
 
 extern "C" unsigned long long jet2_rdtsc(void);  // as the port's intrin.h declares it
-
-TEST_CASE("a cancelled timer does not fire") {
-    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_MANUAL_RESET, TIMER_ALL_ACCESS);
-    LARGE_INTEGER due;
-    due.QuadPart = -20 * 10000;  // 20 ms
-    REQUIRE(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) == TRUE);
-    CHECK(CancelWaitableTimer(timer) == TRUE);
-    CHECK(WaitForSingleObject(timer, 60) == WAIT_TIMEOUT);
-    CloseHandle(timer);
-}
 
 TEST_CASE("a thread's cycles grow with its work, in __rdtsc's unit") {
     ULONG64 before = 0, after = 0;

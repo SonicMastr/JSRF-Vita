@@ -49,7 +49,7 @@ TEST_CASE("an auto-reset event is consumed by one successful wait") {
 }
 
 TEST_CASE("a manual-reset event stays signalled until it is reset") {
-    HANDLE event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    HANDLE event = CreateEventA(nullptr, TRUE, TRUE, nullptr);
     CHECK(WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
     CHECK(WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
     ResetEvent(event);
@@ -168,26 +168,6 @@ TEST_CASE("a released semaphore wakes as many waiters as counts") {
     Sleep(30);
     CHECK(waiters.released == 2);
     ReleaseSemaphore(semaphore, 1, nullptr);
-}
-
-TEST_CASE("a mutex is recursive and owned") {
-    HANDLE mutex = CreateMutexA(nullptr, TRUE, nullptr);
-    CHECK(WaitForSingleObject(mutex, 0) == WAIT_OBJECT_0);
-    std::thread other([mutex] {
-        CHECK(WaitForSingleObject(mutex, 0) == WAIT_TIMEOUT);
-        CHECK(ReleaseMutex(mutex) == FALSE);
-        CHECK(GetLastError() == ERROR_NOT_OWNER);
-    });
-    other.join();
-    CHECK(ReleaseMutex(mutex) == TRUE);
-    CHECK(ReleaseMutex(mutex) == TRUE);
-    CHECK(ReleaseMutex(mutex) == FALSE);
-    std::thread taker([mutex] {
-        CHECK(WaitForSingleObject(mutex, 1000) == WAIT_OBJECT_0);
-        CHECK(ReleaseMutex(mutex) == TRUE);
-    });
-    taker.join();
-    CloseHandle(mutex);
 }
 
 TEST_CASE("a synchronisation timer fires once after its relative due time") {

@@ -38,12 +38,6 @@ void join(HANDLE thread) {
     CloseHandle(thread);
 }
 
-DWORD exit_code(HANDLE thread) {
-    DWORD code = 0;
-    CHECK(GetExitCodeThread(thread, &code) == TRUE);
-    return code;
-}
-
 }  // namespace
 
 // The game's thread routines, by the names the platform finds them under (src/game_threads.cpp).
@@ -59,20 +53,8 @@ TEST_CASE("a thread runs with its parameter, and its handle signals when it ends
     CHECK(id != 0);
     CHECK(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
     CHECK(g_ran == 7);
-    CHECK(exit_code(thread) == 42);
     CHECK(GetThreadId(thread) == id);
     CloseHandle(thread);
-}
-
-TEST_CASE("a running thread's exit code is STILL_ACTIVE") {
-    HANDLE release = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    HANDLE thread = CreateThread(nullptr, 0, wait_on, release, 0, nullptr);
-    Sleep(10);
-    CHECK(exit_code(thread) == STILL_ACTIVE);
-    CHECK(WaitForSingleObject(thread, 0) == WAIT_TIMEOUT);
-    SetEvent(release);
-    join(thread);
-    CloseHandle(release);
 }
 
 TEST_CASE("a thread learns its own id") {
@@ -83,10 +65,9 @@ TEST_CASE("a thread learns its own id") {
     CHECK(seen != GetCurrentThreadId());
 }
 
-TEST_CASE("ExitThread ends the thread with its code") {
+TEST_CASE("ExitThread ends the thread") {
     HANDLE thread = CreateThread(nullptr, 0, leave_early, nullptr, 0, nullptr);
     CHECK(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
-    CHECK(exit_code(thread) == 0xf0000001u);
     CloseHandle(thread);
 }
 
@@ -227,28 +208,14 @@ TEST_CASE("waiting for a thread or an event, as CThread does") {
     CloseHandle(done);
 }
 
-TEST_CASE("a mutex left by an ended thread is abandoned") {
-    static HANDLE mutex;
-    mutex = CreateMutexA(nullptr, FALSE, nullptr);
-    HANDLE thread = CreateThread(
-        nullptr, 0,
-        [](void*) -> DWORD {
-            WaitForSingleObject(mutex, INFINITE);
-            return 0;
-        },
-        nullptr, 0, nullptr);
-    join(thread);
-    CHECK(WaitForSingleObject(mutex, 100) == WAIT_ABANDONED_0);
-    CHECK(ReleaseMutex(mutex) == TRUE);
-    CHECK(WaitForSingleObject(mutex, 100) == WAIT_OBJECT_0);
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-}
-
 namespace {
 std::atomic<DWORD> g_apc_thread{0};
+std::atomic<DWORD> g_sleep_result{0};
 void note_thread(ULONG_PTR) { g_apc_thread = GetCurrentThreadId(); }
-DWORD sleep_alertably(void*) { return SleepEx(5000, TRUE); }
+DWORD sleep_alertably(void*) {
+    g_sleep_result = SleepEx(5000, TRUE);
+    return 0;
+}
 }  // namespace
 
 TEST_CASE("an APC queued to another thread runs there") {
@@ -258,7 +225,7 @@ TEST_CASE("an APC queued to another thread runs there") {
     CHECK(QueueUserAPC(note_thread, thread, 0) != 0);
     CHECK(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
     CHECK(g_apc_thread == id);
-    CHECK(exit_code(thread) == WAIT_IO_COMPLETION);
+    CHECK(g_sleep_result == WAIT_IO_COMPLETION);
     CloseHandle(thread);
 }
 
@@ -336,8 +303,6 @@ TEST_CASE("the calling thread can be placed") {
 
 TEST_CASE("thread functions refuse other handles") {
     HANDLE event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-    DWORD code = 0;
-    CHECK(GetExitCodeThread(event, &code) == FALSE);
     CHECK(SuspendThread(event) == (DWORD)-1);
     CHECK(ResumeThread(nullptr) == (DWORD)-1);
     CHECK(GetThreadPriority(event) == THREAD_PRIORITY_ERROR_RETURN);

@@ -23,11 +23,8 @@ struct ThreadObject : Object {
     // under sync_lock
     int suspend_count = 0;
     bool done = false;
-    DWORD exit_code = STILL_ACTIVE;
     std::deque<std::function<void()>> apcs;
     int pending_io = 0;  // ReadFileEx requests whose completion APC is still to be queued
-    WaitNode* waiting = nullptr;
-    bool parked = false;  // blocked on a lock or an overlapped result (parking.cpp)
 
     // set before the thread is visible to others, or only by itself
     DWORD id = 0;
