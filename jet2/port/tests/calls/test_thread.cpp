@@ -48,6 +48,10 @@ struct ScriptMemory {
     uint32_t light[26], material[17], viewport[6];
     int32_t rects[3][4];
     int vtables[3], objects[3];
+    // the constants of the call before, which the game often says again
+    float said[96 * 4];
+    int32_t first;
+    uint32_t registers;
 };
 ScriptMemory s_memory;
 
@@ -90,11 +94,18 @@ void script_call(std::mt19937& random) {
     // the engine reads a bound buffer's header (spec M30-D13), so these are resources
     case 9: D3DDevice_SetStreamSource(random() % 4, random() % 5 ? &memory.buffers[a % 4] : nullptr, 4 * b); break;
     case 10: D3DDevice_SetIndices(random() % 5 ? &memory.buffers[a % 4] : nullptr, b); break;
-    case 11: D3DDevice_SetVertexShader(random()); break;
+    case 11: D3DDevice_SetVertexShader(random() % 2 ? random() : 0x100 + a % 2); break;
     case 12: {
-        const int32_t first = static_cast<int32_t>(random() % 220) - 110;
-        fill(random, memory.constants, sizeof memory.constants);
-        D3DDevice_SetVertexShaderConstant(first, memory.constants, random() % 97);
+        // every third time the registers and the values of the time before, sometimes with one row changed
+        if (random() % 3 || !memory.registers) {
+            memory.first = static_cast<int32_t>(random() % 220) - 110;
+            memory.registers = random() % 97;
+            fill(random, memory.said, sizeof memory.said);
+        } else if (random() % 2) {
+            fill(random, memory.said + 4 * (random() % memory.registers), 16);
+        }
+        memcpy(memory.constants, memory.said, sizeof memory.said);
+        D3DDevice_SetVertexShaderConstant(memory.first, memory.constants, memory.registers);
         fill(random, memory.constants, sizeof memory.constants);
         break;
     }
@@ -178,7 +189,8 @@ void check_same(const std::vector<std::string>& one, const std::vector<std::stri
 }
 
 // The calls that only store (calls/recorded_state.h) taken out of the device layer's log, and what they had stored put
-// behind every other line: what each of those found bound.
+// behind every other line: what each of those found bound. The constants' calls, whose rows are held back until a draw
+// (held_constants.h), are taken out too: each draw's line says what the registers held.
 std::vector<std::string> what_each_call_found(const std::vector<std::string>& lines) {
     std::map<std::string, std::string> bound;
     std::vector<std::string> found;
@@ -187,11 +199,12 @@ std::vector<std::string> what_each_call_found(const std::vector<std::string>& li
         const std::string name = said.substr(0, said.find(' '));
         const bool by_index = name == "D3DDevice_SetTexture" || name == "D3DDevice_SetStreamSource" ||
                               name == "D3DDevice_SetTransform";
-        if (by_index || name == "D3DDevice_SetIndices") {
+        if (by_index || name == "D3DDevice_SetIndices" || name == "D3DDevice_SetVertexShader") {
             const std::string key = by_index ? said.substr(0, said.find(' ', name.size() + 1)) : name;
             bound[key] = said;
             continue;
         }
+        if (name == "D3DDevice_SetVertexShaderConstant") continue;
         std::string with = line;
         for (const auto& entry : bound) with += " & " + entry.second;
         found.push_back(with);
@@ -208,9 +221,10 @@ std::vector<std::string> without_no_op_halves(const std::vector<std::string>& li
     return left;
 }
 
-// The script with JET2_M33_SAME_STATE as given, "0" or "1".
+// The script with JET2_M33_SAME_STATE and JET2_M33_CONSTANTS as given, "0" or "1".
 Run run_with_repeats_left_out(const char* left_out, Mode mode, uint32_t calls) {
     const test::Environment switched("JET2_M33_SAME_STATE", left_out);
+    const test::Environment held("JET2_M33_CONSTANTS", left_out);
     jet2::ab::start([](const char*) {});
     return run_in(mode, calls);
 }
