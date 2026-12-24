@@ -141,19 +141,10 @@ void GxmSink::create_geometry(gpu::Geometry* geometry, const float*, uint32_t, u
                               void* block) {
     Timed timed(current_frame_.upload_us);
     worker_.write_geometry(*geometry, block, staging_);
-    if (!geometry->triangle_cells.empty()) {
-        ++cells_held_;
-        cells_held_bytes_ += static_cast<uint32_t>(geometry->triangle_cells.size() * sizeof(TriangleCells));
-    }
 }
 
 // Its memory is the device's, freed after the frames that read it: the object is whole until this returns (objects.h).
-void GxmSink::release_geometry(gpu::Geometry* geometry) {
-    if (!geometry->triangle_cells.empty()) {
-        --cells_held_;
-        cells_held_bytes_ -= static_cast<uint32_t>(geometry->triangle_cells.size() * sizeof(TriangleCells));
-    }
-}
+void GxmSink::release_geometry(gpu::Geometry*) {}
 
 void GxmSink::wait_converted(TextureEntry& entry) {
     if (entry.kind != TextureEntry::Kind::Sampled || entry.converted) return;
@@ -580,15 +571,16 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
     seen.vertex_trimmed = vertex_trimmed;
     for (int unit = 0; unit < 4; ++unit) {
         const gpu::Texture* texture = draw.textures[unit];
-        if (texture == nullptr || pixel.formula.texture[unit] == 0 || texture->min_alpha != 0) continue;
+        if (texture == nullptr || pixel.formula.texture[unit] == 0) continue;
+        const TextureFacts* const facts = texture->facts.get();   // null: not scanned (yet)
+        if (facts != nullptr && facts->min_alpha != 0) continue;
         seen.texture = texture;
         seen.unit = static_cast<uint32_t>(unit);
         seen.coordinate = draw.vertex_shader->coordinates[unit];
         seen.plain = (pixel.formula.plain >> unit & 1) != 0;
-        // A target's content changes under the game thread and it has no grid: only a texture's grid is read here.
-        if (!texture->desc.target && texture->alpha_grid) {
+        if (facts != nullptr && facts->has_grid != 0) {
             seen.has_grid = true;
-            seen.grid = *texture->alpha_grid;
+            seen.grid = facts->grid;
         }
         // PixelConstants.textureScale (Jet2 shaders.cpp), four float4 at byte 336
         constexpr uint32_t kTextureScale = 336;
@@ -602,10 +594,12 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
         seen.height = texture->desc.height;
         seen.levels = texture->desc.levels;
         seen.format = texture->desc.format;
-        seen.zero_first = texture->zero_first;
-        seen.texels_first = texture->texels_first;
-        seen.zero_rest = texture->zero_rest;
-        seen.texels_rest = texture->texels_rest;
+        if (facts != nullptr) {
+            seen.zero_first = facts->zero_first;
+            seen.texels_first = facts->texels_first;
+            seen.zero_rest = facts->zero_rest;
+            seen.texels_rest = facts->texels_rest;
+        }
         break;
     }
     // The vertex constants c[98] and c[99]: Jet2's shaders.cpp puts c[] after 20 float4 of its own (VertexHeader).
@@ -625,6 +619,10 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
 
 void GxmSink::left_out(uint32_t draws, uint32_t indices) {
     if (census_frame_) census_.left_out(draws, indices);
+}
+
+void GxmSink::texture_scanned(gpu::Texture* texture, const TextureFacts& facts) {
+    texture->facts = std::make_unique<TextureFacts>(facts);
 }
 
 void GxmSink::draw(const SinkDraw& draw) {

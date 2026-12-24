@@ -328,6 +328,13 @@ bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, U
     return true;
 }
 
+void Recorder::texture_scanned(gpu::Texture* texture, const TextureFacts& facts) {
+    auto* r = write<TextureScannedRecord>(RecordType::TextureScanned);
+    r->texture.set(texture);
+    r->facts = facts;
+    ring_.commit();
+}
+
 void Recorder::release_texture(gpu::Texture* texture) {
     if (!texture) return;
     scene_may_end();
@@ -416,6 +423,8 @@ void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
     r->height = height;
     r->left_out_draws = left_out_draws_;
     r->left_out_indices = left_out_indices_;
+    r->cells_meshes = cells_meshes_;
+    r->cells_bytes = cells_bytes_;
     left_out_draws_ = left_out_indices_ = 0;
     ring_.commit();
     ring_.wake();  // the rest of the frame goes to the GPU now, not when the next batch is full

@@ -11,6 +11,7 @@
 #include "gpu.h"
 #include "records.h"
 #include "ring.h"
+#include "texture_facts.h"
 
 namespace jet2::gxm {
 
@@ -90,6 +91,11 @@ public:
     virtual void draw(const SinkDraw& draw) = 0;
     // The draws of the frame about to end that the device left out, for the census (AlphaDecision::kDrawsNothing).
     virtual void left_out(uint32_t draws, uint32_t indices) { (void)draws, (void)indices; }
+    // What a texture's scan found, for the census; recorded only while the census is wanted.
+    virtual void texture_scanned(gpu::Texture* texture, const TextureFacts& facts) { (void)texture, (void)facts; }
+    // The kept meshes that hold triangle cells (region.h) and the bytes of their cells, at the frame's end, for the
+    // census.
+    virtual void cells_held(uint32_t meshes, uint32_t bytes) { (void)meshes, (void)bytes; }
     // `frame` counts Presents from 0, as FrameSlots::begin's: the GPU's end of this frame frees its slot.
     virtual void end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uint32_t frame) = 0;
     virtual void present(uint32_t frame) = 0;

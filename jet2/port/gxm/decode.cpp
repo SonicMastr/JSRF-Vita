@@ -114,6 +114,11 @@ void Player::play(const RecordHeader* header) {
             sink_.create_texture(r.texture.get(), r.desc, r.data.get());
             break;
         }
+        case RecordType::TextureScanned: {
+            const auto& r = as<TextureScannedRecord>(header);
+            sink_.texture_scanned(r.texture.get(), r.facts);
+            break;
+        }
         case RecordType::ReleaseTexture:
             sink_.release_texture(as<ReleaseTextureRecord>(header).texture.get());
             break;
@@ -139,6 +144,7 @@ void Player::play(const RecordHeader* header) {
         case RecordType::EndFrame: {
             const auto& r = as<EndFrameRecord>(header);
             sink_.left_out(r.left_out_draws, r.left_out_indices);
+            sink_.cells_held(r.cells_meshes, r.cells_bytes);
             sink_.end_frame(r.back.get(), r.width, r.height, frame_);
             break;
         }

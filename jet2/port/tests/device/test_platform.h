@@ -51,6 +51,7 @@ struct Call {
     // of creations
     gpu::TextureDesc desc;
     std::vector<uint8_t> data;
+    jet2::gxm::TextureFacts facts;   // of texture_scanned
 };
 
 // What the render thread was given to work with, and what it saw.
@@ -66,6 +67,7 @@ struct Render {
     jet2::gxm::ScanQueue* scans = nullptr;   // the device's, while it has a scan thread
     uint32_t width = 0, height = 0;
     uint32_t left_out_draws = 0, left_out_indices = 0;   // Sink::left_out, over all frames
+    uint32_t cells_meshes = 0, cells_bytes = 0;           // Sink::cells_held, of the last frame
 
     std::vector<std::string> ops() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -184,6 +186,17 @@ public:
         call.proven_outside = d.proven_outside;
         call.alpha = d.alpha;
         add(std::move(call));
+    }
+    void texture_scanned(gpu::Texture* texture, const jet2::gxm::TextureFacts& facts) override {
+        Call call = make("texture_scanned");
+        call.texture = texture;
+        call.facts = facts;
+        add(std::move(call));
+    }
+    void cells_held(uint32_t meshes, uint32_t bytes) override {
+        std::lock_guard<std::mutex> lock(render_.mutex);
+        render_.cells_meshes = meshes;
+        render_.cells_bytes = bytes;
     }
     void left_out(uint32_t draws, uint32_t indices) override {
         std::lock_guard<std::mutex> lock(render_.mutex);
@@ -423,7 +436,7 @@ inline void keep_log(const char* line) { log_lines().push_back(line); }
 struct Harness {
     explicit Harness(uint32_t slot_bytes = 1u << 20, const std::string& folder = JET2_TEST_FOLDER,
                      const std::string& reference = std::string(), Scans scans = Scans::kNone,
-                     uint64_t scan_limit_bytes = 8u << 20) {
+                     uint64_t scan_limit_bytes = 8u << 20, bool census = false) {
         jet2::gxm::GxmOptions options;
         options.bank_path = write_bank((folder + "/test.jet2gxm").c_str());
         options.reference_bank_path = reference;
@@ -434,6 +447,7 @@ struct Harness {
         options.log = keep_log;
         options.stats_interval_ns = 0;
         options.scan_limit_bytes = scan_limit_bytes;
+        options.census = census;
         log_lines().clear();
         device = jet2::gxm::make_gxm_device(std::make_unique<TestPlatform>(render, memory, scans), options, 960, 544);
     }

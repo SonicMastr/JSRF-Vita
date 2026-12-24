@@ -23,6 +23,7 @@
 #include "gpu.h"
 #include "programs.h"
 #include "targets.h"
+#include "texture_facts.h"
 #include "textures.h"
 
 namespace jet2::gxm {
@@ -34,7 +35,7 @@ namespace gpu {
 // What a scan of an object's data finds (scans.h) is "not known" until it is published, and each "not known" value
 // proves nothing: min_alpha 0 (a lower bound of any alpha), no grid, a min_w of -1 (vertex_input takes it as unknown),
 // a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. Only the device thread writes and
-// reads these fields.
+// reads these fields: the render thread's census is given them in records (texture_facts.h).
 struct Texture {
     TextureDesc desc;
     jet2::gxm::ScanJob* scan = nullptr;       // its scan under way (the device thread's); null: none
@@ -43,10 +44,9 @@ struct Texture {
     jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
     void* render = nullptr;                    // the render thread's
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
-    // for the census: texels of alpha 0 and all texels, of the first level and of the others
-    uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
     // of a 2D texture with alpha below 255 somewhere and every level given (region.h); null for any other
     std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
+    std::unique_ptr<jet2::gxm::TextureFacts> facts;   // the render thread's, for the census; null: not known
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.

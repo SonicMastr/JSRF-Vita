@@ -119,6 +119,8 @@ struct GxmDevice::Impl {
     std::unique_ptr<WakeSignal> scan_wake;
     std::unique_ptr<ScanQueue> scans;
     ScanTimes scan_times;
+    // The kept meshes that hold triangle cells, and the bytes of their cells, for the census.
+    uint32_t cells_meshes = 0, cells_bytes = 0;
     GeometryTimes geometry_times;
     bool census = false;   // the census lines are wanted (GxmOptions::census, JET2_GXM_CENSUS)
 
@@ -619,6 +621,10 @@ void GxmDevice::publish_scans() {
 
 namespace {
 
+uint32_t cells_bytes_of(const gpu::Geometry& geometry) {
+    return static_cast<uint32_t>(geometry.triangle_cells.size() * sizeof(TriangleCells));
+}
+
 // The object is released or written over: what its scan finds is for nothing now.
 void cancel_scan(gpu::Texture& texture) {
     if (!texture.scan) return;
@@ -636,13 +642,19 @@ void cancel_scan(gpu::Geometry& geometry) {
 // What a scan found, into the object. What was remembered of its "not known" is forgotten (here alone: an object is
 // published once).
 void GxmDevice::publish(gpu::Texture& texture, TextureScan&& scan) {
+    Impl& i = *impl_;
     texture.min_alpha = scan.min_alpha;
-    texture.zero_first = scan.zero_first;
-    texture.texels_first = scan.texels_first;
-    texture.zero_rest = scan.zero_rest;
-    texture.texels_rest = scan.texels_rest;
-    if (scan.grid) scan.grid->serial = ++impl_->grid_serials;
+    if (scan.grid) scan.grid->serial = ++i.grid_serials;
     texture.alpha_grid = std::move(scan.grid);
+    if (i.census) {
+        TextureFacts facts{scan.min_alpha,   0, scan.zero_first, scan.texels_first,
+                           scan.zero_rest, scan.texels_rest};
+        if (texture.alpha_grid) {
+            facts.has_grid = 1;
+            facts.grid = *texture.alpha_grid;
+        }
+        i.recorder->texture_scanned(&texture, facts);
+    }
 }
 
 void GxmDevice::publish(gpu::Geometry& geometry, GeometryScan&& scan) {
@@ -651,6 +663,10 @@ void GxmDevice::publish(gpu::Geometry& geometry, GeometryScan&& scan) {
     geometry.zero_w = scan.zero_w;
     std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry.boxes);
     geometry.triangle_cells = std::move(scan.triangle_cells);
+    if (!geometry.triangle_cells.empty()) {
+        impl_->cells_meshes++;
+        impl_->cells_bytes += cells_bytes_of(geometry);
+    }
     geometry.address_values = std::move(scan.address_values);
     geometry.row_memo = RowMemo();   // made without the addresses: all of c[]
     for (RegionMemo& memo : geometry.region_memo) memo = RegionMemo();
@@ -844,6 +860,10 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
     Impl& i = *impl_;
     i.recorder->release_geometry(geometry);
     cancel_scan(*geometry);
+    if (!geometry->triangle_cells.empty()) {
+        i.cells_meshes--;
+        i.cells_bytes -= cells_bytes_of(*geometry);
+    }
     note_use(geometry);
     i.geometry.release(geometry->kept);
     const auto found = i.live_geometry.find(geometry);
@@ -986,6 +1006,7 @@ bool GxmDevice::Read(gpu::Texture* texture, std::vector<uint8_t>& pixels, UINT& 
 
 void GxmDevice::EndFrame(gpu::Texture* back, UINT width, UINT height) {
     note_use(back);
+    impl_->recorder->set_cells_held(impl_->cells_meshes, impl_->cells_bytes);
     impl_->recorder->end_frame(back, width, height);
 }
 

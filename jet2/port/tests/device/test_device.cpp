@@ -1214,8 +1214,8 @@ namespace {
 
 // A device whose scans the test runs by hand.
 struct HandHarness : Harness {
-    explicit HandHarness(uint64_t limit_bytes = 8u << 20)
-        : Harness(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand, limit_bytes) {}
+    explicit HandHarness(uint64_t limit_bytes = 8u << 20, bool census = false)
+        : Harness(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand, limit_bytes, census) {}
     // Runs every waiting scan and ends the frame, at which the results reach the objects.
     void publish() {
         scan();
@@ -1283,10 +1283,6 @@ Made make_all(Harness& h) {
 
 void check_same(const gpu::Texture& a, const gpu::Texture& b) {
     CHECK(a.min_alpha == b.min_alpha);
-    CHECK(a.zero_first == b.zero_first);
-    CHECK(a.texels_first == b.texels_first);
-    CHECK(a.zero_rest == b.zero_rest);
-    CHECK(a.texels_rest == b.texels_rest);
     REQUIRE((a.alpha_grid != nullptr) == (b.alpha_grid != nullptr));
     if (a.alpha_grid) {
         CHECK(std::memcmp(a.alpha_grid->smallest, b.alpha_grid->smallest, sizeof a.alpha_grid->smallest) == 0);
@@ -1477,6 +1473,72 @@ TEST_CASE("device: meshes and the worker's scans are timed, and a second without
     CHECK(lines("gxm: scans on the worker: ").empty());
     h.device->Release(at_once);
     h.device->Release(mesh);
+}
+
+TEST_CASE("device: the census is given what a texture's scan found once it is published, and only when wanted") {
+    for (const bool census : {false, true}) {
+        CAPTURE(census);
+        HandHarness h(8u << 20, census);
+        h.drain();
+        h.render.clear();   // the stand-in textures' facts
+        Scene s(h);
+        gpu::Texture* const released = s.make_texture(0x40);
+        std::vector<uint8_t> texels(64, 0x40);
+        texels[3] = 0;
+        const gpu::SubData data{texels.data(), 16, 64};
+        gpu::TextureDesc desc;
+        desc.width = desc.height = 4;
+        gpu::Texture* const holed = h.device->CreateTexture(desc, &data);
+        h.scan();
+        h.device->Release(released);
+        h.drain();
+        CHECK(h.render.named("texture_scanned").empty());
+        h.frame();
+        h.drain();
+        h.frame();   // the records of a publication follow its frame's
+        h.drain();
+        const auto told = h.render.named("texture_scanned");
+        if (!census) {
+            CHECK(told.empty());
+            continue;
+        }
+        const auto facts = [&](gpu::Texture* texture) {
+            for (const Call& call : told)
+                if (call.texture == texture) return call.facts;
+            FAIL("no facts for the texture");
+            return jet2::gxm::TextureFacts();
+        };
+        CHECK(told.size() == 2);   // the scene's and the holed one: none for the released
+        CHECK(facts(s.texture).min_alpha == 0x40);
+        CHECK(facts(s.texture).has_grid == 1);
+        CHECK(facts(holed).min_alpha == 0);
+        CHECK(facts(holed).zero_first == 1);
+        CHECK(facts(holed).texels_first == 16);
+        CHECK(std::memcmp(facts(holed).grid.smallest, holed->alpha_grid->smallest, sizeof facts(holed).grid.smallest) == 0);
+    }
+}
+
+TEST_CASE("device: the census counts the meshes that hold cells, from their publication to their release") {
+    HandHarness h;
+    // two triangles on both sides of the middle: cells that say more than the box of their coordinates
+    const float corners[48] = {0, 0, 7, 1, 0.1f, 0.1f, 0, 1, 1, 0, 7, 1, 0.2f, 0.1f, 0, 1, 2, 0, 7, 1, 0.1f, 0.2f, 0, 1,
+                               3, 0, 7, 1, 0.8f, 0.8f, 0, 1, 4, 0, 7, 1, 0.9f, 0.8f, 0, 1, 5, 0, 7, 1, 0.8f, 0.9f, 0, 1};
+    const uint32_t list[6] = {0, 1, 2, 3, 4, 5};
+    gpu::Geometry* const mesh = h.device->CreateGeometry(corners, 32, 6, list, 6);
+    const auto counted = [&] {
+        h.frame();
+        h.drain();
+        return std::make_pair(h.render.cells_meshes, h.render.cells_bytes);
+    };
+    CHECK(counted() == std::make_pair(0u, 0u));
+    h.scan();
+    counted();   // published at this frame's end
+    const auto held = counted();
+    CHECK(held.first == 1);
+    CHECK(held.second == mesh->triangle_cells.size() * sizeof(jet2::gxm::TriangleCells));
+    CHECK(held.second > 0);
+    h.device->Release(mesh);
+    CHECK(counted() == std::make_pair(0u, 0u));
 }
 
 TEST_CASE("device: creations, draws, releases and copies while the scan thread runs") {

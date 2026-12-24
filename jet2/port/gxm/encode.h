@@ -95,6 +95,13 @@ public:
     bool submit(const gpu::Draw& draw, const DrawInfo& info);
     bool submit(const gpu::Draw& draw) { return submit(draw, DrawInfo(draw)); }
     // A draw of `indices` indices that was not submitted because it draws nothing: counted into the frame's end record.
+    // What a texture's scan found, for the census (after its creation's record, before its release's).
+    void texture_scanned(gpu::Texture* texture, const TextureFacts& facts);
+    // The counts of Sink::cells_held, for the next end_frame.
+    void set_cells_held(uint32_t meshes, uint32_t bytes) {
+        cells_meshes_ = meshes;
+        cells_bytes_ = bytes;
+    }
     void leave_out(uint32_t indices) {
         ++left_out_draws_;
         left_out_indices_ += indices;
@@ -157,6 +164,7 @@ private:
     bool slot_begun_ = false;
     bool ended_ = false;  // end_frame recorded, present not yet
     uint32_t left_out_draws_ = 0, left_out_indices_ = 0;   // since the last end_frame (leave_out)
+    uint32_t cells_meshes_ = 0, cells_bytes_ = 0;          // set_cells_held
     LastConstants last_vertex_constants_, last_pixel_constants_;
     // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
     // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the

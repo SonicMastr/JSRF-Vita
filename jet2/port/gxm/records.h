@@ -48,6 +48,7 @@
 
 #include "gpu.h"
 #include "ring.h"
+#include "texture_facts.h"
 
 namespace jet2::gxm {
 
@@ -68,6 +69,7 @@ enum class RecordType : uint16_t {
     Present,
     SetVSync,
     Shutdown,
+    TextureScanned,
 };
 
 // A pointer kept as words, so that records stay 4-byte aligned on a 64-bit PC. One word on the Vita.
@@ -218,6 +220,15 @@ struct EndFrameRecord {
     uint32_t width, height;
     // the frame's draws the device did not record, since they draw nothing (alpha.h), for the census
     uint32_t left_out_draws, left_out_indices;
+    // the kept meshes holding triangle cells (region.h) and the bytes of their cells, for the census
+    uint32_t cells_meshes, cells_bytes;
+};
+
+// What a texture's scan found (texture_facts.h), for the census; recorded only while it is wanted.
+struct TextureScannedRecord {
+    RecordHeader header;
+    RecordPtr<gpu::Texture> texture;
+    TextureFacts facts;
 };
 
 // gpu.h Present (:131; sceGxmDisplayQueueAddEntry, Graphics Internals Guide 3.8). Ends the frame.
@@ -243,6 +254,7 @@ static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTexture> && kIsRecord<Clear
 static_assert(kIsRecord<ClearDepthRecord> && kIsRecord<CopyRecord> && kIsRecord<ReadRecord>, "");
 static_assert(kIsRecord<CreateTextureRecord> && kIsRecord<ReleaseTextureRecord> && kIsRecord<CreateShaderRecord>, "");
 static_assert(kIsRecord<ReleaseShaderRecord> && kIsRecord<CreateGeometryRecord> && kIsRecord<ReleaseGeometryRecord>, "");
+static_assert(kIsRecord<TextureScannedRecord>, "");
 static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord<SetVSyncRecord> &&
                   kIsRecord<ShutdownRecord>,
               "");
