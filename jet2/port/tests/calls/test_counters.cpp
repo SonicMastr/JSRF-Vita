@@ -67,12 +67,16 @@ struct ReleaseLater {
 TEST_CASE("counters: records, bytes, state words and runs, contexts, waiting calls by name") {
     const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
-    for (const bool one : {true, false}) {   // the runs of a draw's state words as one record, or a record each
-        CAPTURE(one);
+    uint32_t value = 6;
+    // the runs of a draw's state words as one record, or a record each; counted by the flush or by a walk of its runs
+    for (const int way : {0, 1, 2}) {
+        const bool one = way != 1;
+        CAPTURE(way);
         const test::Environment switched("JET2_M33_STATE_ONE", one ? "1" : "0");
+        const test::Environment counting("JET2_M38_SYNC", way == 2 ? "0" : "1");
         jet2::ab::start([](const char*) {});
         Engine engine(Mode::Thread);
-        const uint32_t value = one ? 7u : 8u;   // no word holds it: a word written with its own value is not sent
+        value++;   // no word holds it: a word written with its own value is not sent
         D3D__RenderState[0] = D3D__RenderState[1] = D3D__RenderState[2] = D3D__RenderState[3] = value;
         D3D__RenderState[50] = value;
         D3D__TextureState[1][2] = value;

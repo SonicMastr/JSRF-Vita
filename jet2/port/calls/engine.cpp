@@ -71,6 +71,7 @@ VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
 ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
 ab::Switch s_write_compare("JET2_M38_WRITE_COMPARE");   // marks_only_changes (state_marks.h)
+ab::Switch s_count_in_flush("JET2_M38_SYNC");           // the runs counted as they are made
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -93,11 +94,6 @@ __attribute__((always_inline)) inline void send_state_words(uint32_t first, cons
 
 // The runs of one flush as one record, or into the device's arrays where calls are made at once.
 void send_state_runs(const uint32_t* runs, uint32_t used) {
-    for (uint32_t at = 0; at < used; at += 1 + (runs[at] >> 16)) {
-        if ((runs[at] & 0xFFFF) >= kStateWords) continue;   // a texture
-        s_counters.state_words += runs[at] >> 16;
-        s_counters.state_word_runs++;
-    }
     if (recorded_words(StateRuns{{}}, runs, used)) return;
     apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
 }
@@ -126,8 +122,19 @@ void send_textures() {
 void flush_state_words() {
     if (s_one_record.on()) {
         uint32_t runs[kRunWords + HeldTextures::kStages * (1 + kPointerWords)];
+        uint32_t run_count = 0;
         uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
-                                            !s_word_marks.on());
+                                            !s_word_marks.on(), &run_count);
+        // the log line's counts, from the flush itself or from a second walk of its runs (JET2_M38_SYNC=0)
+        if (s_count_in_flush.on()) {
+            s_counters.state_words += used - run_count;
+            s_counters.state_word_runs += run_count;
+        } else {
+            for (uint32_t at = 0; at < used; at += 1 + (runs[at] >> 16)) {
+                s_counters.state_words += runs[at] >> 16;
+                s_counters.state_word_runs++;
+            }
+        }
         if (held_textures.pending()) used = append_textures(runs, used);
         if (used) send_state_runs(runs, used);
     } else {
