@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import calls_step
 import config
 import flags
+import patch_xdk
 import units
 
 
@@ -33,6 +34,10 @@ def shared_digest(paths):
         for path in sorted(folder.rglob('*.h')):
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
+    # the XDK copy's d3d8.h includes these of calls/ (patch_xdk.d3d8), and closure() does not follow -idirafter
+    for name in patch_xdk.MARK_HEADERS:
+        digest.update(name.encode())
+        digest.update((config.PORT / 'calls' / name).read_bytes())
     digest.update((config.PORT / 'build' / 'x86_float_casts.py').read_bytes())
     if config.SAMPLE_PROFILE:   # the flag names the file; a new profile at the same place compiles everything again
         digest.update(config.SAMPLE_PROFILE.read_bytes())

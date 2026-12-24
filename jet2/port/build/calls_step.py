@@ -41,8 +41,9 @@ def forced_header(paths, source):
 
 def key_bytes(paths, source):
     """What a host or port unit's key holds besides its quoted includes, so that a change builds it again: calls/'s
-    headers and the generated names, and the renames for the device layer (-include is no include the closure sees). The
-    game's and the platform's units see none of them."""
+    headers and the generated names, and the renames for the device layer (-include is no include the closure sees).
+    The game's units see two of them through the XDK's d3d8.h, which compiler.shared_digest hashes for every unit; the
+    platform's units see none."""
     port_unit = config.PORT in source.parents and config.PORT / 'platform' not in source.parents
     if not (port_unit or is_host_unit(paths, source)):
         return b''
