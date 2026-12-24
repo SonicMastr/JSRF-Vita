@@ -1,6 +1,7 @@
-// The NEON intrinsics that jet2/port's engine/GameLoops.cpp, engine/engine.h, calls/bone_transpose.h and game/people.h
-// use, lane by lane in portable C++, so that the loops can be compared with scalar code on a PC. (NEON's flush of
-// denormals to zero is not reproduced: positions are never that small.)
+// The NEON intrinsics that jet2/port's engine/GameLoops.cpp, engine/engine.h, calls/bone_transpose.h, game/people.h
+// and game/collision_far.h use, lane by lane in portable C++, so that the loops can be compared with scalar code on a
+// PC. (NEON's flush of denormals to zero is reproduced only for collision_far.h's compares and minima: elsewhere
+// positions are never that small.)
 #pragma once
 
 #include <math.h>
@@ -130,6 +131,41 @@ inline uint8x8_t vorr_u8(uint8x8_t a, uint8x8_t b) {
     return a;
 }
 inline void vst1_u8(uint8_t * p, uint8x8_t v) { memcpy(p, v.lane, 8); }
+
+// collision_far.h's. NEON compares and takes minima with denormals flushed to zero (their sign kept), and VMIN and
+// VMAX give a NaN when either side is one; VCGT is false for a NaN.
+struct uint32x2_t { uint32_t lane[2]; };
+inline float flushed(float x) { return x != 0 && fabsf(x) < 1.17549435e-38f ? copysignf(0.0f, x) : x; }
+inline float32x4_t vminq_f32(float32x4_t a, float32x4_t b) {
+    float32x4_t r;
+    for (int i = 0; i < 4; i++) {
+        const float x = flushed(a.lane[i]), y = flushed(b.lane[i]);
+        r.lane[i] = isnan(x) || isnan(y) ? NAN : (y < x || (y == x && signbit(y)) ? y : x);
+    }
+    return r;
+}
+inline float32x4_t vmaxq_f32(float32x4_t a, float32x4_t b) {
+    float32x4_t r;
+    for (int i = 0; i < 4; i++) {
+        const float x = flushed(a.lane[i]), y = flushed(b.lane[i]);
+        r.lane[i] = isnan(x) || isnan(y) ? NAN : (y > x || (y == x && !signbit(y)) ? y : x);
+    }
+    return r;
+}
+inline uint32x4_t vcgtq_f32(float32x4_t a, float32x4_t b) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = flushed(a.lane[i]) > flushed(b.lane[i]) ? 0xFFFFFFFFu : 0;
+    return r;
+}
+inline float32x2_t vld1_dup_f32(const float * p) { return { { p[0], p[0] } }; }
+inline float32x4_t vsetq_lane_f32(float x, float32x4_t v, int i) { v.lane[i] = x; return v; }
+inline uint32x2_t vget_low_u32(uint32x4_t v) { return { { v.lane[0], v.lane[1] } }; }
+inline uint32x2_t vget_high_u32(uint32x4_t v) { return { { v.lane[2], v.lane[3] } }; }
+inline uint32x2_t vorr_u32(uint32x2_t a, uint32x2_t b) { return { { a.lane[0] | b.lane[0], a.lane[1] | b.lane[1] } }; }
+inline uint32x2_t vpmax_u32(uint32x2_t a, uint32x2_t b) {
+    return { { a.lane[0] > a.lane[1] ? a.lane[0] : a.lane[1], b.lane[0] > b.lane[1] ? b.lane[0] : b.lane[1] } };
+}
+inline uint32_t vget_lane_u32(uint32x2_t v, int i) { return v.lane[i]; }
 
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
