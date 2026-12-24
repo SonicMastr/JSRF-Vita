@@ -189,10 +189,11 @@ a look at its runs, so only a mesh that an edge of the view cuts costs more than
 drawn: the test for them found 2.6 % of the triangles at Skyscraper and was most of the data and the time.
 Only draws whose vertex program makes its position linearly from
 ATTR0 (`gxm/position_form.h`: the transforming fixed pipeline and NV2A programs without relative addressing) are tested.
-All of it is the recording half's (`JET2_GXM_ENCODE`: the encode thread by default): it puts what the test needs into
-the draw's record, tests the mesh where it makes the other decisions and writes the index ranges there. Draws in a row
-with the same program, matrix, viewport and scissor share one view. The render thread draws a range at a time (a draw
-with nothing to show is not drawn at all); the device thread does nothing a draw for it.
+All of it is the recording half's (`JET2_GXM_ENCODE`: the encode thread by default): it tests the draw's runs
+where the draw is recorded and writes the index ranges into the draw's record when not all of the mesh is to be drawn.
+The runs of all meshes lie side by side in memory of their own, 64 KB at a time (`gxm/run_pass.h`), a mesh's found from
+the line of its handle that the test reads first. Draws in a row with the same program, matrix, viewport and scissor
+share one view. The render thread draws a range at a time (a draw with nothing to show is not drawn at all).
 Set it with `--env JET2_GXM_RUNS=<value>`.
 
 | Value | What happens |
@@ -200,11 +201,12 @@ Set it with `--env JET2_GXM_RUNS=<value>`.
 | unset (default) | no runs are made; every draw is whole |
 | `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
 | `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
+| `auto` | as `1` while the GPU's vertex job is what costs: the runs are tested while the mean of the last 30 frames' vertex jobs is above 15 ms, and not again below 11 ms; while off, a draw costs one look at a flag. The picture is the same either way |
 | `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
 
 `JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 32, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw
-rather takes along than start another range (default 48). With `1` the log says once a second how many meshes hold runs
-and their bytes. With `count` and `check` it says, per frame:
+rather takes along than start another range (default 48). With `1` or `auto` the log says once a second how many meshes hold runs
+and their bytes (with `auto`, also in how many frames they were tested and the vertex job). With `count` and `check` it says, per frame:
 
 ```
 gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole, 110 cut by the view's edge), 160000 triangles, 43000 out of view; indices 300000 of 430000, vertices only left out use 72000 of 250000; 1800 runs tested, 480 ranges, 150 views made, test 0.60 ms; without runs: program 100 (20000 vertices), lines 0 (0), one run 690 (15000), other 10 (900); 397 meshes hold 40000 bytes of runs
