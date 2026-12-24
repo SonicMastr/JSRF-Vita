@@ -196,6 +196,8 @@ void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
     const uint32_t registers = count <= left / 4 ? count * 4 : left;   // what the calls of the loop would reach
     if (registers == 0) return;
     if (on_game_thread("jet2_SetBonePalette")) {
+        // a record of its own: what was pending on these registers is overwritten by it
+        held_constants.passed(static_cast<uint32_t>(first + kConstantRegisterBias), registers);
         const SetVertexShaderConstant record{{}, first, registers};
         uint8_t* tail = reserve_record(record.kType, &record, sizeof record, uint64_t(registers) * kRegisterBytes);
         if (tail) {
@@ -373,6 +375,11 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
 void D3DDevice_SetVertexShader(uint32_t handle) {
     if (!on_game_thread("D3DDevice_SetVertexShader")) return jet2dev_D3DDevice_SetVertexShader(handle);
     game_copies().vertex_shader = handle;
+    // a program with constants of its own writes them as it is selected: after what is pending, and over what was held
+    if ((handle & 1) && held_constants.any_program_rows()) {
+        send_constants();
+        held_constants.program_selected();
+    }
     if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }
@@ -384,6 +391,9 @@ void D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t
     if (index < -kConstantRegisterBias || index >= kConstantRegisters - kConstantRegisterBias) return;
     const uint32_t registers_left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - index);
     if (count > registers_left) count = registers_left;
+    const uint32_t row = static_cast<uint32_t>(index + kConstantRegisterBias);
+    if (holds_constants()) return held_constants.write(row, data, count);   // recorded before the next draw
+    held_constants.passed(row, count);
     if (recorded(SetVertexShaderConstant{{}, index, count}, data, uint64_t(count) * kRegisterBytes)) return;
     jet2dev_D3DDevice_SetVertexShaderConstant(index, data, count);
 }
