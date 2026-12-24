@@ -283,7 +283,7 @@ TEST_CASE("ring: a sleeping consumer is woken once per batch of records, and by 
             if (popped < 9) f.ring.sleep();
         }
     });
-    REQUIRE(eventually([&] { return f.consumer.waits.load() >= 1; }));
+    REQUIRE(eventually([&] { return f.consumer.waits.load() == 1; }));
     for (uint32_t n = 0; n < 7; n++) write_record(f.ring, n, 16);
     settle();
     CHECK(f.consumer.posts.load() == 0);
@@ -302,7 +302,7 @@ TEST_CASE("ring: a consumer told to stop leaves its sleep with no record") {
     Fixture f(4096, 8);
     std::atomic<bool> stop{false};
     std::thread consumer([&] { f.ring.sleep(&stop); });
-    REQUIRE(eventually([&] { return f.consumer.waits.load() >= 1; }));
+    REQUIRE(eventually([&] { return f.consumer.waits.load() == 1; }));
     stop = true;
     f.ring.wake_consumer();
     consumer.join();
@@ -473,115 +473,6 @@ TEST_CASE("ring: two threads on a ring smaller than a group of pops, publishing 
             else if (event == 3) f.ring.drain();
         }
         f.ring.drain();
-        consumer.join();
-        CHECK(wrong == 0);
-    }
-}
-
-TEST_CASE("ring: with a stage, a record reaches the consumer only past it, and as the stage left it") {
-    Fixture f(1024, 16, 4);
-    CountingSignal stage;
-    f.ring.add_stage(stage);
-    write_record(f.ring, 0, 16);
-    CHECK(f.ring.stage_front() == nullptr);
-    write_record(f.ring, 1, 16);
-    f.ring.publish();
-    CHECK(f.ring.front() == nullptr);
-    RecordHeader* first = f.ring.stage_front();
-    REQUIRE(first != nullptr);
-    first->type = 100;   // as the stage may
-    f.ring.stage_pass();
-    CHECK(f.ring.front() == nullptr);   // neither its group full nor all the stage saw passed
-    REQUIRE(f.ring.stage_front() != nullptr);
-    f.ring.stage_pass();                // all it saw
-    REQUIRE(f.ring.front() != nullptr);
-    CHECK(f.ring.front()->type == 100);
-    f.ring.pop();
-    CHECK(record_is(f.ring.front(), 1, 16));
-    f.ring.pop();
-    CHECK(f.consumer.posts.load() == 0);
-    CHECK(f.ring.drained());
-}
-
-TEST_CASE("ring: the producer's wake() wakes the stage, and the stage wakes the consumer before it sleeps") {
-    Fixture f(1024, 32, 8);
-    CountingSignal stage;
-    f.ring.add_stage(stage);
-    std::atomic<uint32_t> popped{0};
-    std::thread consumer([&] {
-        while (popped.load() < 2) {
-            if (f.ring.front() == nullptr) {
-                f.ring.sleep();
-                continue;
-            }
-            f.ring.pop();
-            popped++;
-        }
-    });
-    std::thread staging([&] {
-        for (uint32_t n = 0; n < 2; n++) {
-            while (f.ring.stage_front() == nullptr) f.ring.stage_sleep();
-            f.ring.stage_pass();
-        }
-        f.ring.stage_flush();
-    });
-    REQUIRE(eventually([&] { return stage.waits.load() >= 1; }));
-    REQUIRE(eventually([&] { return f.consumer.waits.load() >= 1; }));
-    write_record(f.ring, 0, 16);
-    write_record(f.ring, 1, 16);
-    f.ring.drain();   // wakes the stage, which wakes the consumer
-    staging.join();
-    consumer.join();
-    CHECK(popped.load() == 2);
-    CHECK(stage.posts.load() >= 1);
-}
-
-TEST_CASE("ring: three threads, a stage that changes every record, with frames and drains, at every rate") {
-    const char* asked = std::getenv("RING_STRESS_RECORDS");
-    const uint32_t records = asked ? static_cast<uint32_t>(std::atoi(asked)) / 10 : 20000;
-    for (const uint32_t publish_every : {1u, 3u, 8u, 64u}) {
-        CAPTURE(publish_every);
-        Fixture f(256, 5, publish_every);
-        CountingSignal stage;
-        f.ring.add_stage(stage);
-        const auto size_of = [](std::minstd_rand& random) { return 8u + 4u * (random() % 8u); };
-        uint32_t wrong = 0;
-        std::thread staging([&] {
-            std::minstd_rand events(9);
-            for (uint32_t n = 0; n < records; n++) {
-                RecordHeader* record;
-                while ((record = f.ring.stage_front()) == nullptr) f.ring.stage_sleep();
-                uint32_t word;
-                std::memcpy(&word, record + 1, 4);
-                word ^= 0x5A5A5A5Au;
-                std::memcpy(record + 1, &word, 4);
-                f.ring.stage_pass();
-                if (events() % 1024 == 0) std::this_thread::yield();
-            }
-            f.ring.stage_flush();
-        });
-        std::thread consumer([&] {
-            std::minstd_rand random(7);
-            for (uint32_t n = 0; n < records; n++) {
-                while (f.ring.front() == nullptr) f.ring.sleep();
-                const uint32_t bytes = size_of(random);
-                uint32_t word;
-                std::memcpy(&word, f.ring.front() + 1, 4);
-                if (f.ring.front()->size != bytes || word != ((n * 2654435761u + 4) ^ 0x5A5A5A5Au)) wrong++;
-                f.ring.pop();
-            }
-        });
-        std::minstd_rand random(7), events(8);
-        for (uint32_t n = 0; n < records; n++) {
-            write_record(f.ring, n, size_of(random));
-            const uint32_t event = events() % 64;
-            if (event == 0) f.ring.publish();
-            else if (event == 1) f.ring.wake();
-            else if (event == 2) f.ring.end_frame();
-            else if (event == 3) f.ring.drain();
-        }
-        f.ring.drain();
-        staging.join();
         consumer.join();
         CHECK(wrong == 0);
     }

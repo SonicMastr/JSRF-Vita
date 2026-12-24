@@ -53,8 +53,8 @@ public:
     }
     // Waits for it, after queue.stop().
     virtual void join_scan_thread() {}
-    // Starts a thread that runs `main(argument)` beside the mixer and below it: the draws' decisions (decider.h). False:
-    // none, and the device thread makes them as it records.
+    // Starts a thread that runs `main(argument)` beside the mixer and below it: the renderer's recording half
+    // (backend.h). False: none, and the device layer's thread records its draws itself.
     virtual bool start_encode_thread(void (*main)(void*), void* argument) {
         (void)main, (void)argument;
         return false;

@@ -49,9 +49,9 @@ constexpr Placement kRoles[] = {
     // the game thread waits for the device thread, so it may take core 0, and the fourth core; it sleeps otherwise.
     // In the common queue, so that it may name more than one core and the scheduler moves it to the idle one.
     /* Scan         */ {"scan", kCpu0 | kCpu3, 170, 128 * kKiB, true},
-    // The renderer's decisions on the draws' records (gxm/decider.h), a stage between the device thread and the
-    // renderer: below the mixer and the vblank, which it must never delay, and above the scans. Only with the fourth
-    // core (gxm/render_platform_vita.cpp).
+    // The renderer's recording of the device thread's calls, the draws' decisions with them (gxm/backend.h), from a
+    // ring of its own (gxm/packets.h): below the mixer and the vblank, which it must never delay, and above the scans.
+    // Only with the fourth core (gxm/render_platform_vita.cpp).
     /* Encode       */ {"encode", kCpu3, 96, 64 * kKiB, true},
     /* Unknown      */ {"thread", kOffGameCpu, 160, 256 * kKiB, false},
 };

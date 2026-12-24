@@ -39,18 +39,24 @@ With `--device-timing 1` the device line ends with the draws prepared and how of
 again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
 attributes into the vertex header's buffer.
 
-## The draws' decisions (`JET2_GXM_ENCODE`)
+## The encode thread (`JET2_GXM_ENCODE`)
 
-Whether a draw can do without its alpha test or blending, or draws nothing at all, is worked out from its textures,
-constants and vertices (`gxm/alpha.h`, `region.h`, `decider.h`). By default a thread of its own does that, on the
-fourth core below the mixer, between the device thread that records a draw and the render thread that plays it. Without
-that core (no CapUnlocker) the device thread does it itself. Both give the same picture. Set it with
-`--env JET2_GXM_ENCODE=<value>`, read once at start; the boot log says which is in effect.
+The renderer turns each draw into a record for the render thread: the textures it samples, whether it can do without its
+alpha test or blending or draws nothing at all (`gxm/alpha.h`, `region.h`, `decider.h`), a place in the frame's memory
+for its vertices and constants, and the record itself (`gxm/backend.h`). By default a thread of its own does that, on
+the fourth core below the mixer. The device thread hands it a small packet a draw with only what changed since the draw
+before, the vertex constants as the rows written (`gxm/packets.h`). Without that core (no CapUnlocker) the device thread
+records the draws itself. Every value gives the same picture. Set it with `--env JET2_GXM_ENCODE=<value>`, read once at
+start; the boot log says which is in effect.
 
 | Value | What happens |
 |---|---|
-| `thread` (default) | the encode thread decides, on the fourth core; inline when it cannot start |
-| `inline` | the device thread decides each draw as it records it |
+| `thread` (default) | the encode thread records the draws, on the fourth core; inline when it cannot start |
+| `inline` | the device thread records each draw as it comes |
+| `check` | as `thread`, with every draw also sent whole and compared with what the changes made; a difference is logged |
+
+With the encode thread, the log's counters are preceded by `gxm: encode packets: N bytes a draw` (and in `check`, how
+many draws differed).
 
 The record path's speed switches are with the others of M33, further down.
 

@@ -95,7 +95,7 @@ public:
     }
 
     // The placement table's encode role: the fourth core, below the mixer and the vblank there. Without that core the
-    // device thread makes the decisions itself (decider.h): core 2 is the renderer's.
+    // device thread records the draws itself (backend.h): core 2 is the renderer's.
     bool start_encode_thread(void (*main)(void*), void* argument) override {
         if (!jet2::cpu3_usable()) return false;
         const jet2::Placement placement = jet2::placement_for(jet2::Role::Encode, true);
