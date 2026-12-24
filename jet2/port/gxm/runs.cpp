@@ -303,6 +303,19 @@ struct Eye2 {
     float32x2_t one, low[3], high[3];
 };
 
+// The 8 bytes of a run's record. On the Vita said in the instruction itself: of vld1_u8, with the halves converted
+// apart, clang makes two core loads and a round trip through the stack, and a NEON load straight after a core store
+// waits for it.
+inline uint8x8_t load_record(const uint8_t* at) {
+#if defined(__arm__)
+    uint8x8_t bytes;
+    __asm__("vld1.8 {%P0}, [%1]" : "=w"(bytes) : "r"(at), "m"(*reinterpret_cast<const uint8_t(*)[8]>(at)));
+    return bytes;
+#else
+    return vld1_u8(at);
+#endif
+}
+
 // Bit n of `gone` (words of 32) for run n that shows nothing. `gone` is zeroed by the caller.
 template <bool kInFront>
 void test_boxes(const RunSet& runs, const RunView& view, const MeshTest& mesh, uint32_t* gone) {
@@ -340,7 +353,7 @@ void test_boxes(const RunSet& runs, const RunView& view, const MeshTest& mesh, u
         uint32x2_t bits = vdup_n_u32(0), weight = vdup_n_u32(1);
         for (uint32_t j = 0; j < n; ++j, at += sizeof(RunBytes)) {
             __builtin_prefetch(at + 2 * jet2gxm::kCacheLine);
-            const uint16x8_t bytes = vmovl_u8(vld1_u8(at));   // low x y z, high x y z, two of the next
+            const uint16x8_t bytes = vmovl_u8(load_record(at));   // low x y z, high x y z, two of the next
             const float32x4_t first = vcvtq_f32_u32(vmovl_u16(vget_low_u16(bytes)));    // low x y z, high x
             const float32x4_t second = vcvtq_f32_u32(vmovl_u16(vget_high_u16(bytes)));  // high y z
             const float32x2_t low_xy = vget_low_f32(first), low_z_high_x = vget_high_f32(first),
@@ -390,6 +403,9 @@ bool test_runs(const RunSet& runs, const RunView& view, const MeshTest& mesh, ui
     bool any = false;
     const uint32_t last = runs.count - 1;
     const bool last_gone = (mask[last / 32] >> (last % 32) & 1) != 0;
+#if defined(__clang__)
+#pragma clang loop vectorize(disable)   // a few words: in core registers, without the way to the NEON unit and back
+#endif
     for (uint32_t word = 0; word < words; ++word) {
         const uint32_t lanes = runs.count - word * 32;
         const uint32_t valid = lanes >= 32 ? ~0u : (1u << lanes) - 1;
