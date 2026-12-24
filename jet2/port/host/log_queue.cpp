@@ -27,6 +27,7 @@ std::mutex g_write_mutex;   // held while writing, so that two flushes keep the 
 std::vector<Line> g_lines;
 std::vector<Line> g_writing;   // the one being written, under g_write_mutex
 unsigned g_dropped;
+bool g_file_lost;   // under g_write_mutex: see write_all
 
 void write_all() {
 	std::lock_guard<std::mutex> writing(g_write_mutex);
@@ -38,9 +39,19 @@ void write_all() {
 		g_dropped = 0;
 	}
 	if (g_writing.empty()) return;
-	for (const Line & line : g_writing) fprintf(line.file, "%s\n", line.text.c_str());
-	if (dropped) fprintf(g_writing.back().file, "(%u lines dropped: the log could not keep up)\n", dropped);
-	fflush(g_writing.back().file);
+	FILE * file = g_writing.back().file;
+	if (!g_file_lost) {
+		for (const Line & line : g_writing) fprintf(line.file, "%s\n", line.text.c_str());
+		if (dropped) fprintf(file, "(%u lines dropped: the log could not keep up)\n", dropped);
+		if (fflush(file) || ferror(file)) {
+			// A suspend closes every file under ux0:, and a FILE cannot be opened again behind the game's back.
+			// platform.log's can (platform/src/open_file.h), so the lines go on there, these included.
+			g_file_lost = true;
+			jet2::log_line("jet2.log cannot be written any more (closed by a suspend?): its lines follow here");
+		}
+	}
+	if (g_file_lost)
+		for (const Line & line : g_writing) jet2::log_line("%s", line.text.c_str());
 	g_writing.clear();
 }
 
