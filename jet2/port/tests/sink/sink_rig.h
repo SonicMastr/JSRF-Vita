@@ -410,7 +410,7 @@ struct Rig {
 
     gpu::Shader vertex_shader, pixel_shader, cut_shader;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision of the next submit
-    const jet2::gxm::RunRequest* runs = nullptr;   // of the next submit (with a completer that fills it)
+    const jet2::gxm::RunList* runs = nullptr;       // of the next submit (run_pass.h)
     bool blend_off_by_region = false;   // and whether only the region it reads turned its blending off
     uint32_t generation = 0;   // of the constants (encode.h DrawInfo); 0: unknown, so each draw brings new blocks
     float vertex_constants[16] = {1, 2, 3, 4};

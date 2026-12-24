@@ -293,7 +293,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
     if (completer_ && given && facts_stale_) parts |= kDrawPixelFacts;
     if (completer_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
-    if (completer_ && info.runs != nullptr) parts |= kDrawRuns;
+    if (info.runs != nullptr) parts |= kDrawRuns;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
     if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
         parts |= kDrawView;
@@ -318,7 +318,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawWholeConstants) bytes += sizeof(RecordPtr<const uint8_t>);
     if (parts & kDrawPixelFacts) bytes += sizeof(PixelFacts);
     if (parts & kDrawVertexAlpha) bytes += sizeof(VertexAlphaFacts);
-    if (parts & kDrawRuns) bytes += request_bytes(*info.runs) + info.runs->room * sizeof(DrawRange);
+    if (parts & kDrawRuns) bytes += list_bytes(*info.runs);
 
     // Written front to back, in the order of its lines.
     DrawRecord* r = write<DrawRecord>(RecordType::Draw, bytes);
@@ -396,11 +396,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
         facts_stale_ = false;
     }
     if (parts & kDrawVertexAlpha) part(&info.vertex_alpha, sizeof info.vertex_alpha);
-    if (parts & kDrawRuns) {
-        part(info.runs, request_bytes(*info.runs));   // with its rows, which follow it
-        std::memset(at, 0, info.runs->room * sizeof(DrawRange));   // the decisions write the ranges here
-        at += info.runs->room * sizeof(DrawRange);
-    }
+    if (parts & kDrawRuns) part(info.runs, list_bytes(*info.runs));   // with its ranges, which follow it
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
     stats_.draw_record_bytes += bytes;

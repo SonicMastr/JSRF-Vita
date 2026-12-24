@@ -1093,23 +1093,10 @@ TEST_CASE("the census counts what was left out in the alpha test line and in no 
 
 namespace {
 
-// What the decisions do with a draw's runs (decider.h), by hand: the request gets `ranges` or, with `whole`, stays.
-struct Ranges final : jet2::gxm::RecordCompleter {
-    std::vector<jet2::gxm::DrawRange> ranges;
-    bool whole = false;
-    void complete(jet2::gxm::RecordHeader* header) override {
-        using namespace jet2::gxm;
-        if (static_cast<RecordType>(header->type) != RecordType::Draw) return;
-        DrawRecord& record = *reinterpret_cast<DrawRecord*>(header);
-        DrawParts parts;
-        DrawFound found;
-        read_draw_record(record, parts, found);
-        if (found.runs == nullptr || whole) return;
-        auto* request = reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
-        REQUIRE(ranges.size() <= request->room);
-        request->count = static_cast<uint32_t>(ranges.size());
-        if (!ranges.empty()) std::memcpy(ranges_of(request), ranges.data(), ranges.size() * sizeof(DrawRange));
-    }
+// What RunPass gives a draw whose mesh is not drawn whole (run_pass.h), by hand.
+struct Ranges {
+    jet2::gxm::RunList head;
+    jet2::gxm::DrawRange ranges[2];
 };
 
 }  // namespace
@@ -1121,11 +1108,8 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
     float vertices[32] = {};
     const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
     rig.create_geometry(quad, vertices, 4, indices, 6);
-    Ranges completer;
-    rig.recorder.use_decider(completer);
-    jet2::gxm::RunRequest request;
-    request.room = 2;
-    rig.runs = &request;
+    Ranges list{{2}, {{0, 3}, {3, 3}}};
+    rig.runs = &list.head;
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
     d.geometry = &quad;
     d.vertices = nullptr;
@@ -1133,7 +1117,6 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
     d.indexCount = 0;
     d.stride = 0;
 
-    completer.ranges = {{0, 3}, {3, 3}};
     fake_gxm::clear_log();
     rig.submit(d);
     Lines draws = fake_gxm::lines("draw");
@@ -1141,13 +1124,13 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
     CHECK(draws[0].rfind("draw prim=00000000 u16 gxm-geometry+128 n=3", 0) == 0);
     CHECK(draws[1].rfind("draw prim=00000000 u16 gxm-geometry+134 n=3", 0) == 0);
 
-    completer.ranges.clear();   // nothing of it may show: no call for it at all
+    list.head.count = 0;   // nothing of it may show: no call for it at all
     fake_gxm::clear_log();
     rig.submit(d);
     CHECK(fake_gxm::lines("draw").empty());
     CHECK(fake_gxm::lines("vprog").empty());
 
-    completer.whole = true;   // not tested: the whole mesh
+    rig.runs = nullptr;   // not tested, or nothing to leave out: the whole mesh
     fake_gxm::clear_log();
     rig.submit(d);
     draws = fake_gxm::lines("draw");
@@ -1155,7 +1138,7 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
     CHECK(draws[0].rfind("draw prim=00000000 u16 gxm-geometry+128 n=6", 0) == 0);
 
     // the check's second drawing takes whole meshes, those with nothing to show too
-    completer.whole = false;
+    rig.runs = &list.head;
     rig.sink->use_whole_meshes(true);
     fake_gxm::clear_log();
     rig.submit(d);

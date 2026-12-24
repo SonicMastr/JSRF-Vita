@@ -276,7 +276,6 @@ struct GxmDevice::Impl {
     // JET2_GXM_ROWS (constant_plan.h): which rows of a vertex program's constants a draw writes.
     RowsMode rows_mode = RowsMode::kMesh;
     RunPass runs;   // JET2_GXM_RUNS
-    std::unique_ptr<RunTester> run_tester;   // the decisions' half, while the mode is on
     std::vector<uint32_t> checked_frames;   // of kCheck: JET2_SHOT_FRAMES
     uint64_t address_wanted = 0;   // ConstantPlan::columns of every vertex shader so far
 
@@ -381,10 +380,6 @@ void GxmDevice::read_rows_mode() {
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
 void GxmDevice::start_recording() {
     Impl& i = *impl_;
-    if (i.runs.mode() != RunsMode::kOff) {
-        i.run_tester = std::make_unique<RunTester>(i.runs.mode(), i.runs.gap());
-        i.decisions.runs = i.run_tester.get();
-    }
     i.decider = std::make_unique<Decider>(i.decisions);
     i.recorder->use_decider(*i.decider);
     const EncodeMode mode = encode_mode();
@@ -975,7 +970,7 @@ void GxmDevice::log_stats() {
     if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
     std::string runs;
-    if (i.run_tester && i.runs.report(current.frames - i.logged.frames, i.run_tester->tally(), runs)) log(runs);
+    if (i.runs.report(current.frames - i.logged.frames, runs)) log(runs);
     const Stats since = current - i.logged;
     if (i.encoding && since.draws != 0) {
         const uint64_t bytes = i.writer->draw_packet_bytes();

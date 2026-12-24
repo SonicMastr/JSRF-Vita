@@ -67,11 +67,9 @@ void Player::draw(const DrawRecord& r) {
     d.ranges = nullptr;
     d.range_count = 0;
     if (found.runs != nullptr) {
-        const auto* request = reinterpret_cast<const RunRequest*>(found.runs);
-        if (request->count != kDrawWhole) {
-            d.ranges = ranges_of(request);
-            d.range_count = request->count;
-        }
+        const auto* list = reinterpret_cast<const RunList*>(found.runs);
+        d.ranges = ranges_of(list);
+        d.range_count = list->count;
     }
     sink_.draw(d);
 }
