@@ -1,3 +1,4 @@
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,39 @@ TEST_CASE("scene times: two waiters stamp each scene and the report has a line a
     CHECK(lines[0].find("gxm scene 0 (x2): 640x480 colour format 0, depth D24S8 load 0 store 1") == 0);
     CHECK(lines[0].find("4 draws") != std::string::npos);
     CHECK(lines[1].find("gxm scene 1 (x2)") == 0);
+}
+
+TEST_CASE("scene times: the mean of a frame's vertex jobs is published every 30 frames") {
+    volatile uint32_t words[SceneTimes::kWords];
+    jet2::gxm::CvWakeSignal vertex_wake, fragment_wake;
+    SceneTimes times(words, vertex_wake, fragment_wake);
+    std::atomic<uint32_t> published{0};
+    times.publish_vertex_job(&published);
+    times.stop();   // a waiter's body stamps what has been submitted and returns
+    const auto scene = [&times](uint32_t place, uint64_t vertex_us) {
+        Notification vertex{}, fragment{};
+        REQUIRE(times.prepare(vertex, fragment));
+        times.submitted(SceneInfo{}, place);
+        fake_gxm::advance_time(vertex_us);
+        times.wait_stage(SceneTimes::kVertex);
+        times.wait_stage(SceneTimes::kFragment);
+    };
+    // two scenes a frame; a frame is complete once the next one's first scene is seen
+    for (uint32_t frame = 0; frame < SceneTimes::kMeanFrames; ++frame) {
+        scene(0, 14000);
+        scene(1, 2000);
+    }
+    CHECK(published.load() == 0);
+    scene(0, 500);
+    scene(1, 0);   // its prepare collects the frame's first scene
+    CHECK(published.load() >= 16000);
+    CHECK(published.load() < 16100);
+    // the next 30 are a mean of their own
+    scene(1, 0);
+    for (uint32_t frame = 0; frame < SceneTimes::kMeanFrames; ++frame) scene(0, 4000);
+    scene(1, 0);
+    CHECK(published.load() >= 3800);   // 500 of the first of them, 4000 of the others
+    CHECK(published.load() < 4000);
 }
 
 TEST_CASE("scene times: with every job waiting a scene goes untimed") {

@@ -33,7 +33,8 @@ enum class RunsMode : uint8_t {
     kDraw,    // the ranges that may show something are drawn
     kCheck,   // as kDraw, and a shot frame (JET2_SHOT_FRAMES) is drawn a second time whole, for comparing
 };
-// JET2_GXM_RUNS: "count", "1" and "check"; unset, "0" or anything else is off.
+// JET2_GXM_RUNS: "count", "1", "auto" (kDraw, while the GPU's vertex job is heavy) and "check"; unset, "0" or anything
+// else is off.
 RunsMode runs_mode_named(const char* value);
 
 // A draw record's count while it is drawn whole (records.h kDrawRuns).
@@ -61,6 +62,11 @@ inline DrawRange* ranges_of(RunRequest* request) {
 inline const DrawRange* ranges_of(const RunRequest* request) {
     return reinterpret_cast<const DrawRange*>(reinterpret_cast<const uint8_t*>(request) + request_bytes(*request));
 }
+
+// JET2_GXM_RUNS=auto: the runs are tested only while the GPU's vertex job is what costs, by its mean over frames
+// (scene_times.h): on above the first, off below the second. With them on the job is about a fifth shorter (15.5 ms of
+// 19.2 at Skyscraper), so the limits are far enough apart not to chase each other.
+constexpr uint32_t kRunsOnVertexUs = 15000, kRunsOffVertexUs = 11000;
 
 // Why a draw of kept geometry is not tested.
 enum class Untested : uint8_t {
@@ -104,6 +110,10 @@ public:
     // `attributes` of its vertices, of which ATTR0 must be the first (the position). No runs otherwise.
     RunSettings settings(uint32_t topology, uint32_t attributes) const;
 
+    // Where the render side writes the mean of the frames' vertex jobs.
+    std::atomic<uint32_t>* vertex_job_us() { return &vertex_job_us_; }
+    // Once a frame, on the recording thread: whether the next frame's draws are tested.
+    void frame();
     // Called for every draw before it is recorded: gives `info.runs` a request when the draw's runs are to be tested.
     // The request lasts until the next call.
     void attach(const gpu::Draw& draw, DrawInfo& info);
@@ -123,6 +133,11 @@ private:
     void count_untested(const gpu::Geometry& geometry, CellOrder order, const PositionForm* form);
 
     RunsMode mode_ = RunsMode::kOff;
+    bool auto_ = false;      // JET2_GXM_RUNS=auto
+    bool testing_ = false;   // the draws are tested now: all attach looks at while they are not
+    std::atomic<uint32_t> vertex_job_us_{0};
+    uint32_t frames_ = 0, testing_frames_ = 0;             // of frame(), with auto_
+    uint32_t last_frames_ = 0, last_testing_frames_ = 0;   // as of the last report
     uint32_t run_triangles_ = kDefaultRunTriangles;
     uint32_t gap_ = kDefaultRunGap;
     struct {

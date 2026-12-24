@@ -62,6 +62,7 @@ struct Render {
     std::atomic<bool> complete_on_present{true};
     std::atomic<bool> hold_present{false};  // the render thread waits inside present() while this stands
     jet2::gxm::GpuProgress* progress = nullptr;
+    std::atomic<uint32_t>* vertex_job_us = nullptr;   // what the render side publishes, set by hand (scene_times.h)
     jet2::gxm::ResourceWorker* worker = nullptr;
     jet2::gxm::Staging* staging = nullptr;
     const jet2::gxm::Bank* bank = nullptr;
@@ -251,6 +252,7 @@ public:
     }
     bool start(const jet2::gxm::RenderThreadSetup& setup) override {
         render_.progress = &setup.progress;
+        render_.vertex_job_us = setup.vertex_job_us;
         render_.worker = &setup.worker;
         render_.staging = &setup.staging;
         render_.bank = &setup.bank;

@@ -489,7 +489,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
                                   i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr,
-                                  i.lookups.get()};
+                                  i.lookups.get(), i.runs.vertex_job_us()};
     if (!i.platform->start(setup)) return false;
     i.started = true;
     start_scans();   // after the stand-in textures, which are scanned at once

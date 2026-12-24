@@ -6,6 +6,7 @@
 // loads the shader bank, and calls start() once.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -33,6 +34,8 @@ struct RenderThreadSetup {
     uint32_t width, height;           // of the window's picture (CreateVulkan's arguments)
     const Bank* reference_bank;       // the frame compare's second programs (JET2_REFERENCE_BANK), or null
     LookupLog* lookups;               // where the program cache asks for the vertex programs the bank lacks
+    // Where the mean of the frames' vertex jobs is written, for the recording half (scene_times.h publish_vertex_job).
+    std::atomic<uint32_t>* vertex_job_us = nullptr;
 };
 
 class RenderPlatform {

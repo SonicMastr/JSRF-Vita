@@ -129,6 +129,7 @@ void RenderThread::run() {
     SceUID waiters[SceneTimes::kStages] = {-1, -1};
     if (vertex_wake.create("gxm-time-vertex", wake_error) && fragment_wake.create("gxm-time-fragment", wake_error)) {
         times = std::make_unique<SceneTimes>(config.notification_words + kFirstTimeWord, vertex_wake, fragment_wake);
+        times->publish_vertex_job(setup_->vertex_job_us);
         start_waiter(waiters[SceneTimes::kVertex], "gxm-time-vertex", *times, SceneTimes::kVertex);
         start_waiter(waiters[SceneTimes::kFragment], "gxm-time-fragment", *times, SceneTimes::kFragment);
     } else if (args_.log != nullptr) {

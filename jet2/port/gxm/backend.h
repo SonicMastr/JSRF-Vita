@@ -108,6 +108,7 @@ public:
     }
     void end_frame(gpu::Texture* back, UINT width, UINT height, uint32_t cells_meshes,
                    uint32_t cells_bytes) override {
+        setup_.runs.frame();
         setup_.recorder.set_cells_held(cells_meshes, cells_bytes);
         setup_.recorder.end_frame(back, width, height);
     }

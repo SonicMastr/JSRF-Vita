@@ -64,6 +64,12 @@ public:
     void wait_stage(Stage stage);
     void stop();
 
+    // The mean, in microseconds, of the vertex jobs of a frame's scenes, over every kMeanFrames frames, is written to
+    // `mean_us` (relaxed) once those frames are collected: the recording half reads it (run_pass.h). Before the first
+    // submitted().
+    static constexpr uint32_t kMeanFrames = 30;
+    void publish_vertex_job(std::atomic<uint32_t>* mean_us) { vertex_job_ = mean_us; }
+
     // Writes the lines of the scenes finished since the last call, one for each place in the frame.
     void report(void (*log)(void* context, const char* line), void* context);
 
@@ -94,6 +100,10 @@ private:
     uint32_t serial_ = 0;                          // of the notifications' values
     uint64_t previous_us_[kStages] = {};
     uint64_t shared_took_us_ = 0;                  // the fragment waiter's: the shared scene before, submit to end
+    std::atomic<uint32_t>* vertex_job_ = nullptr;   // publish_vertex_job
+    uint64_t mean_us_ = 0;                          // the vertex jobs of the frames since the last published mean
+    uint32_t mean_frames_ = 0;                      // of them that are complete
+    bool mean_begun_ = false;                       // a frame's first scene has been seen
     Sum sums_[kPlaces];
     uint32_t untimed_ = 0;
 };

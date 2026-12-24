@@ -82,9 +82,21 @@ void SceneTimes::collect() {
         const Job& job = jobs_[reported_ % kJobs];
         Sum& sum = sums_[job.place];
         ++sum.scenes;
+        // A frame's first scene completes the frame before it.
+        if (job.place == 0) {
+            if (mean_begun_ && ++mean_frames_ == kMeanFrames) {
+                if (vertex_job_ != nullptr)
+                    vertex_job_->store(static_cast<uint32_t>(mean_us_ / kMeanFrames), std::memory_order_relaxed);
+                mean_us_ = 0;
+                mean_frames_ = 0;
+            }
+            mean_begun_ = true;
+        }
         for (int stage = 0; stage < kStages; ++stage) {
             const uint64_t from = std::max(job.submit_us, previous_us_[stage]);
-            sum.gpu_us[stage] += job.done_us[stage] > from ? job.done_us[stage] - from : 0;
+            const uint64_t took = job.done_us[stage] > from ? job.done_us[stage] - from : 0;
+            sum.gpu_us[stage] += took;
+            if (stage == kVertex) mean_us_ += took;
             sum.latency_us[stage] += job.done_us[stage] - job.submit_us;
             previous_us_[stage] = job.done_us[stage];
         }

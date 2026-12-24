@@ -27,12 +27,14 @@ constexpr uint32_t kConstantBytes = 4096;   // past every program's block: a hea
 RunsMode runs_mode_named(const char* value) {
     if (value == nullptr) return RunsMode::kOff;
     if (std::strcmp(value, "count") == 0) return RunsMode::kCount;
-    if (std::strcmp(value, "1") == 0) return RunsMode::kDraw;
+    if (std::strcmp(value, "1") == 0 || std::strcmp(value, "auto") == 0) return RunsMode::kDraw;
     return std::strcmp(value, "check") == 0 ? RunsMode::kCheck : RunsMode::kOff;
 }
 
 void RunPass::configure(const char* mode, const char* size, const char* gap) {
     mode_ = runs_mode_named(mode);
+    auto_ = mode != nullptr && std::strcmp(mode, "auto") == 0;
+    testing_ = mode_ != RunsMode::kOff && !auto_;
     const long asked = size != nullptr ? std::strtol(size, nullptr, 10) : 0;
     run_triangles_ = asked > 0 ? std::clamp(static_cast<uint32_t>(asked), kMinRunTriangles, kMaxRunTriangles) & ~1u
                                : kDefaultRunTriangles;
@@ -43,6 +45,10 @@ std::string RunPass::mode_line() const {
     if (mode_ == RunsMode::kOff) return "gxm: kept meshes are drawn whole";
     const std::string runs = "gxm: runs of " + std::to_string(run_triangles_) + " triangles of kept meshes";
     if (mode_ == RunsMode::kCount) return runs + " are tested and counted; the draws are unchanged (JET2_GXM_RUNS=count)";
+    if (auto_)
+        return runs + " that show nothing are left out while the GPU's vertex job takes over " +
+               std::to_string(kRunsOnVertexUs / 1000) + " ms, until it takes under " +
+               std::to_string(kRunsOffVertexUs / 1000) + " (JET2_GXM_RUNS=auto)";
     return runs + " that show nothing are left out (JET2_GXM_RUNS=" + (mode_ == RunsMode::kCheck ? "check)" : "1)") +
            (mode_ == RunsMode::kCheck ? "; shot frames are drawn twice, again whole" : "");
 }
@@ -58,9 +64,19 @@ RunSettings RunPass::settings(uint32_t topology, uint32_t attributes) const {
     return settings;
 }
 
+void RunPass::frame() {
+    if (!auto_) return;
+    const uint32_t us = vertex_job_us_.load(std::memory_order_relaxed);
+    if (us > kRunsOnVertexUs) testing_ = true;
+    else if (us < kRunsOffVertexUs) testing_ = false;
+    ++frames_;
+    testing_frames_ += testing_;
+}
+
 void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
+    if (!testing_) return;   // no mode, or auto while the GPU's vertex job is light
     const gpu::Geometry* const geometry = draw.geometry;
-    if (mode_ == RunsMode::kOff || geometry == nullptr) return;
+    if (geometry == nullptr) return;
     if (mode_ != RunsMode::kCount && !draw_runs.on()) return;
     // A draw that will not be tested is refused at once, from what every draw reads of its objects: the geometry's
     // box says whether it has runs and of which triangles (none: a mesh of one run, too).
@@ -126,6 +142,17 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
         line = "gxm: runs: " + std::to_string(meshes) + " meshes hold " +
                std::to_string(bytes_.load(std::memory_order_relaxed)) +
                " bytes of runs (JET2_GXM_RUNS=count says what is left out)";
+        if (auto_) {
+            char state[128];
+            const uint32_t us = vertex_job_us_.load(std::memory_order_relaxed);
+            std::snprintf(state, sizeof state, "; auto: tested in %u of %u frames, the vertex job %u.%u ms",
+                          static_cast<unsigned>(testing_frames_ - last_testing_frames_),
+                          static_cast<unsigned>(frames_ - last_frames_), static_cast<unsigned>(us / 1000),
+                          static_cast<unsigned>(us % 1000 / 100));
+            line += state;
+            last_frames_ = frames_;
+            last_testing_frames_ = testing_frames_;
+        }
         return true;
     }
     enum { kDraws, kLeftWhole, kCutMeshes, kTriangles, kOutside, kRunsLooked, kRanges, kDrawnIndices, kIndices,

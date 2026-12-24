@@ -2057,6 +2057,45 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     CHECK(line.find("draws with runs") == std::string::npos);
 }
 
+TEST_CASE("device: JET2_GXM_RUNS=auto tests the runs only while the GPU's vertex job is heavy") {
+    const Environment mode("JET2_GXM_RUNS", "auto");
+    const Environment size("JET2_GXM_RUNS_SIZE", "8");
+    Harness h;
+    RunScene s(h);
+    gpu::Geometry* geometry = s.create();
+    REQUIRE(geometry->runs != nullptr);   // made whether or not they are tested
+    REQUIRE(h.render.vertex_job_us != nullptr);
+    // a frame of one draw, after the render side has published `us` as the vertex job's mean
+    std::vector<bool> expected;
+    const auto frame = [&](uint32_t us, bool tested) {
+        h.render.vertex_job_us->store(us);
+        h.frame();   // the recording half looks once a frame
+        s.submit(geometry);
+        h.drain();
+        expected.push_back(tested);
+    };
+    s.submit(geometry);   // nothing is known of the GPU yet
+    h.drain();
+    expected.push_back(false);
+    frame(15000, false);   // not over 15 ms
+    frame(19200, true);    // over it
+    frame(12000, true);    // between the two: as before
+    frame(11000, true);    // not under 11 ms
+    frame(10900, false);   // under it
+    frame(14000, false);   // between the two: as before
+    frame(15500, true);
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == expected.size());
+    for (size_t n = 0; n < expected.size(); ++n) {
+        CAPTURE(n);
+        CHECK(draws[n].cut == expected[n]);
+    }
+    const std::string line = s.runs_line();
+    CAPTURE(line);
+    CHECK(line.find("gxm: runs: 1 meshes hold") == 0);
+    CHECK(line.find("; auto: tested in 5 of 8 frames, the vertex job 15.5 ms") != std::string::npos);
+}
+
 TEST_CASE("device: draws in a row share a view only while nothing it is made of changes") {
     const Environment mode("JET2_GXM_RUNS", "1");
     const Environment size("JET2_GXM_RUNS_SIZE", "8");
