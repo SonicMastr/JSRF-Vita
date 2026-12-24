@@ -23,7 +23,7 @@ Options options;
 Verifier verifier;   // constant-initialised: a release may come before any constructor runs
 
 // The configuration file, then the environment over it. platform_main.cpp reads the same file and prints that these
-// two are not its own.
+// options are not its own.
 void load_options() {
     jet2::Config config;
     if (jet2::read_config(CONFIG, config))
@@ -33,13 +33,10 @@ void load_options() {
     if (const char * value = getenv("JET2_VERIFY_LONGEST")) apply_option(options, "--verify-longest", value);
     if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
     if (const char * value = getenv("JET2_CHECK_ADDRESS")) apply_option(options, "--check-address", value);
-    if (const char * value = getenv("JET2_CULL")) apply_option(options, "--cull", value);
     if (const char * value = getenv("JET2_PREPARE")) apply_option(options, "--prepare", value);
     timing = options.timing;
     prepared_parts.mode = options.prepare;   // the first frame's draws were made by parts
     HostLog("device: prepare %s", prepare_mode_name(options.prepare));
-    view_cull.mode = options.cull;
-    HostLog("device: cull %s", cull_mode_name(view_cull.mode));
     frame_dumps = getenv("JSRF_DUMP") != nullptr;
     tracker.schedule.set_interval(options.verify_interval);
     tracker.schedule.set_longest(options.verify_longest);
@@ -71,7 +68,6 @@ void log_clock_cost() {
 void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
-ViewCull view_cull;
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;
@@ -112,8 +108,6 @@ void frame_end() {
     prepared_parts.census = PrepareCensus();
     if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
         HostLog("%s", line);
-    // whatever the timing: the counts say what leaving the draws out would save (view_cull.h)
-    if (view_cull.mode != CullMode::kOff && view_cull.end_frame(now_us(), line, sizeof line)) HostLog("%s", line);
     static char check[200];
     if (address_check.on && address_check.line(now_us(), check, sizeof check)) HostLog("%s", check);
     if (prepared_parts.check_line(now_us(), check, sizeof check)) HostLog("%s", check);

@@ -6,6 +6,7 @@
 
 #include <thread>
 
+#include "pass_type.h"
 #include "sink_rig.h"
 
 using namespace jet2::gxm;
@@ -717,52 +718,11 @@ TEST_CASE("a program that can discard keeps running; without its alpha test it n
     CHECK(fake_gxm::lines("fragment_enable").empty());
 }
 
-TEST_CASE("the measurement switch leaves out the draws of one pass type and counts them") {
-    Rig rig;
-    MainTargets main(rig);
-    rig.sink->skip_pass(PassType::kBlended);
-    gpu::Draw d = rig.draw(&main.colour, &main.depth);
-    rig.submit(d);                    // opaque: drawn
-    d.state.blendEnable = 1;
-    rig.submit(d);                    // blended: left out
-    d.pixelShader = &rig.cut_shader;
-    rig.submit(d);                    // blended, and its program can discard: another pass type, drawn
-    CHECK(fake_gxm::lines("draw ").size() == 2);
-    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kMeasurement)] == 1);
-    CHECK(std::string(skip_name(Skip::kMeasurement)) == "measurement");
-
+TEST_CASE("the pass type of a draw is its blending and whether its fragment program can discard") {
     CHECK(pass_type(false, false) == PassType::kOpaque);
     CHECK(pass_type(false, true) == PassType::kOpaqueDiscard);
     CHECK(pass_type(true, false) == PassType::kBlended);
     CHECK(pass_type(true, true) == PassType::kBlendedDiscard);
-    CHECK(pass_type_named("opaque") == PassType::kOpaque);
-    CHECK(pass_type_named("opaque-discard") == PassType::kOpaqueDiscard);
-    CHECK(pass_type_named("blended") == PassType::kBlended);
-    CHECK(pass_type_named("blended-discard") == PassType::kBlendedDiscard);
-    CHECK(pass_type_named("all") == PassType::kCount);     // nothing is left out
-    CHECK(pass_type_named(nullptr) == PassType::kCount);
-}
-
-TEST_CASE("a draw the view cull proved outside is left out of the frame check's first drawing only") {
-    Rig rig;
-    MainTargets main(rig);
-    const gpu::Draw d = rig.draw(&main.colour, &main.depth);
-    rig.submit(d);
-    CHECK(fake_gxm::lines("draw ").size() == 1);
-    rig.proven_outside = true;
-    fake_gxm::clear_log();
-    rig.submit(d);
-    CHECK(fake_gxm::lines("draw ").empty());
-    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kProvenOutside)] == 1);
-    CHECK(std::string(skip_name(Skip::kProvenOutside)) == "proven_outside");
-    rig.sink->keep_alpha_test(true);   // the drawing without the proofs
-    rig.submit(d);
-    CHECK(fake_gxm::lines("draw ").size() == 1);
-    CHECK(rig.sink->stats().skipped[static_cast<int>(Skip::kProvenOutside)] == 1);
-    rig.sink->keep_alpha_test(false);
-    fake_gxm::clear_log();
-    rig.submit(d);
-    CHECK(fake_gxm::lines("draw ").empty());
 }
 
 TEST_CASE("the frame check's second drawing runs every fragment program") {
@@ -1068,7 +1028,7 @@ TEST_CASE("the frame check's second drawing draws what the first left out, with 
     CHECK(fake_gxm::log().empty());
 }
 
-TEST_CASE("a shadow volume that may draw something is drawn without test or fragment program, as before") {
+TEST_CASE("a shadow volume that may draw something is drawn without test or fragment program") {
     Rig rig;
     MainTargets main(rig);
     Triangle triangle(rig);

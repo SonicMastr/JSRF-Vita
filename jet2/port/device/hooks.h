@@ -38,7 +38,6 @@
 #include "target_map.h"
 #include "temporary_rows.h"
 #include "tracker.h"
-#include "view_cull.h"
 
 // For the game's sources, which know nothing of the rest.
 extern "C" void jet2_memory_written(const void * memory);
@@ -52,7 +51,6 @@ void jet2_phase_tick(void);
 namespace jet2::device {
 
 extern Tracker tracker;
-extern ViewCull view_cull;   // --cull (view_cull.h)
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times

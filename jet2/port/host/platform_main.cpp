@@ -28,8 +28,8 @@
 //                        -reference; build_bank.py --reference)
 //                        --env JET2_GXM_ROWS=check each is also drawn with every vertex constant row written (-rows,
 //                        -whole), its first drawing with the rows the draw does not read set to NaN
-//                        --env JET2_GXM_ROWS=mesh|program|all: which rows of a vertex program's constants a draw writes
-//                        (GXM renderer; mesh, the default: those it reads with its geometry; program: a palette whole)
+//                        --env JET2_GXM_ROWS=mesh|all: which rows of a vertex program's constants a draw writes
+//                        (GXM renderer; mesh, the default: those it reads with its geometry)
 //                        --env JET2_GXM_SCANS=worker|inline: the thread that scans new textures and meshes (README.md)
 //   --shot-dir <folder>  where (a host0: folder reaches the PC)
 //   --console 1          keep echoing the log to the debug console after start-up (slow)

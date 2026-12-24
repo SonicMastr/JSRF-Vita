@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "draw_census.h"
-#include "pass_type.h"
 #include "scene_times.h"
 #include "decode.h"
 #include "frame_memory.h"
@@ -35,7 +34,6 @@ struct SinkConfig {
     void* log_context = nullptr;
     void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
     const char* shot_folder = nullptr;             // where write_shot puts its files (a host0: folder reaches the PC)
-    bool never_store_depth = false;                // JET2_GXM_DEPTH_STORE=never (scenes.h never_store)
     bool census = false;                           // JET2_GXM_CENSUS=1 (draw_census.h census_wanted)
 };
 
@@ -61,8 +59,6 @@ enum class Skip : uint8_t {
     kNoGeometry,    // kept geometry with an index naming a missing vertex
     kScratchFull,   // the frame's scratch memory is used up
     kEmpty,         // nothing to draw
-    kMeasurement,   // its pass type is left out (JET2_GXM_SKIP_PASS)
-    kProvenOutside, // nothing of it can reach the picture (view_cull.h, JET2_CULL=check)
     kCount
 };
 const char* skip_name(Skip skip);
@@ -131,9 +127,6 @@ public:
     void set_vsync(bool on) override;
     void keep_alpha_test(bool keep) override;
     void use_whole_constants(bool use) override;
-    // JET2_GXM_SKIP_PASS, a measurement of what each pass type costs the GPU: the draws of one are left out, and
-    // counted as skipped. kCount leaves nothing out.
-    void skip_pass(PassType pass) { skipped_pass_ = pass; }
     void use_reference_programs(bool use) override;
     void write_shot(uint32_t frame, const char* name) override;
     void shutdown() override;
@@ -209,7 +202,6 @@ private:
     uint32_t scene_place_ = 0;
     bool keep_alpha_test_ = false;
     bool whole_constants_ = false;   // the row check's second drawing (SinkDraw::vertex_constants_whole)
-    PassType skipped_pass_ = PassType::kCount;
     bool reference_programs_ = false;  // the frame compare's second drawing (ShotCompare)
     // of that drawing: its draws, and those that took another program than the first drawing's
     uint32_t reference_draws_ = 0, reference_draws_changed_ = 0;

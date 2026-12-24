@@ -10,16 +10,11 @@
 //                                (JET2_CHECK_ADDRESS; address_check.h)
 //   --prepare parts|full|check   make again only the parts of a draw whose state changed (the default), every part, or
 //                                both and compare (JET2_PREPARE; prepare_parts.h)
-//   --cull on|off|count|check    leave out a kept draw that lies wholly outside the picture (JET2_CULL; view_cull.h):
-//                                off (default): it leaves out too few draws to pay (jet2/port/README.md); count only
-//                                counts what would be left out; check draws it, marked, so the frame compare's proven
-//                                pass shows what leaving it out changes
 #pragma once
 
 #include <string>
 
 #include "prepare_parts.h"
-#include "view_cull.h"
 
 namespace jet2::device {
 
@@ -30,7 +25,6 @@ struct Options {
     unsigned verify_longest = 256;
     bool verify_thread = true;
     bool check_address = false;
-    CullMode cull = CullMode::kOff;
     PrepareMode prepare = PrepareMode::kParts;
 };
 

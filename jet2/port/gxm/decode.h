@@ -53,7 +53,6 @@ struct SinkDraw {
     bool without_scale;   // DrawSetup::without_scale
     bool blend_off;   // DrawRecord::blend_off
     bool blend_off_by_region;   // DrawRecord::blend_off_by_region
-    bool proven_outside;   // DrawRecord::proven_outside
     uint8_t alpha;   // jet2::gxm::AlphaDecision (alpha.h)
 };
 

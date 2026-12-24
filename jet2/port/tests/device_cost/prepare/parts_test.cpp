@@ -1,4 +1,4 @@
-// The patched host/device.cpp's Prepare on the PC, parts against full (task M30w-J). This file includes the patched
+// The patched host/device.cpp's Prepare on the PC, parts against full. This file includes the patched
 // device.cpp that write_patched.py writes outside the repository, so it can set its statics and call PrepareDraw; a
 // fake GPU and a few stand-ins fill what Prepare reaches outside that file. run.sh builds and runs it.
 //
@@ -55,7 +55,6 @@ bool HostWatchFree(void *) { return false; }
 namespace jet2::device {
 static void test_log(const char * line) { HostLog("%s", line); }
 Tracker tracker(&test_log);
-ViewCull view_cull;
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;

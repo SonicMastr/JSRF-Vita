@@ -12,7 +12,6 @@
 namespace jet2::gxm {
 namespace {
 
-constexpr uint32_t kUniformAlignment = 16;
 constexpr uint32_t kWhite2d = 1, kWhiteCube = 2;   // identities of the sink's own textures
 constexpr uint32_t kDisplayIdentity = 4;           // 4 to 6: the display buffers as textures
 
@@ -46,8 +45,7 @@ private:
 
 const char* skip_name(Skip skip) {
     static const char* const kNames[] = {"no_shader", "no_target",   "no_programs", "points", "scissor",
-                                         "no_vertices", "no_geometry", "scratch_full", "empty",
-                                         "measurement", "proven_outside"};
+                                         "no_vertices", "no_geometry", "scratch_full", "empty"};
     static_assert(sizeof kNames / sizeof kNames[0] == static_cast<int>(Skip::kCount), "a name a reason");
     return kNames[static_cast<int>(skip)];
 }
@@ -84,7 +82,6 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
       quads_(config.context, services.bank, services.programs, memory_, state_, bindings_),
       presenter_(config.display) {
     times_ = services.times;
-    scenes_.never_store(config.never_store_depth);
 }
 
 bool GxmSink::init(std::string& err) {
@@ -449,9 +446,6 @@ void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, 
 }
 
 bool GxmSink::submit(const SinkDraw& draw, bool timed) {
-    // Nothing of it reaches the picture (view_cull.h): the frame check's second drawing draws it, so that comparison
-    // shows whether leaving it out changes a pixel.
-    if (draw.proven_outside && !keep_alpha_test_) return skip(Skip::kProvenOutside);
     TextureEntry* colour = TextureRecords::of(draw.colour);
     TextureEntry* depth = TextureRecords::of(draw.depth);
     if (depth != nullptr && depth->kind != TextureEntry::Kind::Depth) depth = nullptr;
@@ -510,9 +504,6 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.whole_vertex = reference_programs_;
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return skip(Skip::kNoPrograms);
-    if (skipped_pass_ != PassType::kCount &&
-        pass_type(setup.state->blendEnable != 0, programs.fragment_discards_or_writes_depth) == skipped_pass_)
-        return skip(Skip::kMeasurement);
     if (reference_programs_) count_reference_draw(setup, programs, draw);
 
     state_.apply(context, *setup.state, depth != nullptr, draw.stencil_ref, stats_.gaps);

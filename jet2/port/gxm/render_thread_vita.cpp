@@ -119,10 +119,6 @@ void RenderThread::run() {
     config.presented = &presented;
     config.shot_folder = std::getenv("JET2_SHOT_DIR");
     config.census = census_wanted();
-    const char* depth_store = std::getenv("JET2_GXM_DEPTH_STORE");
-    config.never_store_depth = depth_store != nullptr && std::strcmp(depth_store, "never") == 0;
-    if (config.never_store_depth && args_.log != nullptr)
-        args_.log(args_.log_context, "gxm: depth buffers are never stored (JET2_GXM_DEPTH_STORE=never, a measurement)");
     // The scenes' times: two threads on CPU2 that sleep until the GPU reaches a notification.
     SemaWake vertex_wake, fragment_wake;
     std::string wake_error;
@@ -138,10 +134,6 @@ void RenderThread::run() {
     const auto sink = std::make_unique<GxmSink>(config, SinkServices{setup_->memory, setup_->staging, setup_->worker,
                                                                      setup_->bank, *programs, setup_->progress,
                                                                      times.get()});
-    const char* skipped_pass = std::getenv("JET2_GXM_SKIP_PASS");
-    sink->skip_pass(pass_type_named(skipped_pass));
-    if (pass_type_named(skipped_pass) != PassType::kCount && args_.log != nullptr)
-        args_.log(args_.log_context, "gxm: the draws of one pass type are left out (JET2_GXM_SKIP_PASS, a measurement)");
     log_stack(args_);
     initialized_ = sink->init(error_);
     note_result("sceKernelSignalSema", sceKernelSignalSema(ready_, 1));

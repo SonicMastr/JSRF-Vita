@@ -93,22 +93,6 @@ TEST_CASE("a scene without a depth buffer neither loads nor stores") {
     CHECK(!start.store);
 }
 
-TEST_CASE("the measurement switch: no scene stores its depth buffer, and a later scene still loads") {
-    Scenes scenes;
-    scenes.never_store(true);
-    SurfaceState colour, depth;
-    CHECK(!scenes.clear_depth(&depth, true, true, 0.0f, 0));
-    const SceneStart first = scenes.begin(&colour, &depth);
-    CHECK(!first.load);
-    CHECK(!first.store);
-    scenes.end();
-
-    // The load is kept, so that only the stores' cost leaves the measurement; what it reads is stale.
-    const SceneStart second = scenes.begin(&colour, &depth);
-    CHECK(second.load);
-    CHECK(!second.store);
-}
-
 TEST_CASE("scenes are counted per frame") {
     Scenes scenes;
     SurfaceState a, b;

@@ -114,7 +114,6 @@ struct CapturedDraw {
     uint8_t stencil_ref;
     bool without_blur;
     bool without_scale;
-    bool proven_outside;
 };
 
 // One call of the Sink, other than a draw.
@@ -232,7 +231,6 @@ public:
         c.stencil_ref = d.stencil_ref;
         c.without_blur = d.without_blur;
         c.without_scale = d.without_scale;
-        c.proven_outside = d.proven_outside;
         if (keep_draws) draws.push_back(std::move(c));
         if (on_draw) on_draw(keep_draws ? draws.back() : c);
         if (keep_draws) add("draw");

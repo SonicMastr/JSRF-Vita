@@ -24,7 +24,6 @@ namespace jet2::gxm {
 // JET2_GXM_ROWS.
 enum class RowsMode : uint8_t {
     kMesh,     // the rows the program names, and for a read through a0 those this geometry's addresses reach
-    kProgram,  // for a read through a0, every row of c[]
     kAll,      // every row of the buffer
     kCheck,    // as mesh, and in a shot frame a second block with every row, the first with the others NaN
 };

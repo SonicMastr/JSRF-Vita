@@ -46,17 +46,13 @@ _VERTEX_GENERATION = """	// [gxm] the vertex constants' generation: it stands wh
 """
 
 DEVICE_PATCHES = [
-    # --- gpu.h: the two numbers and the mark, at the end of gpu::Draw, and macros that say they are there ---
+    # --- gpu.h: the two numbers at the end of gpu::Draw, and a macro that says they are there ---
     ('gpu.h', '\tUINT indexCount;\n};\n',
      '\tUINT indexCount;\n'
      '\t// [gxm] name the content of the constants above: the same non-zero number, the same bytes (0: unknown)\n'
      '\tuint32_t vertexConstantsGeneration, pixelConstantsGeneration;\n'
-     '\t// [gxm] the view cull (jet2/port/device/view_cull.h): nothing of this draw can reach the picture. The frame\n'
-     "\t// compare's proven pass leaves such a draw out\n"
-     '\tbool provenOutside;\n'
      '};\n'
-     '#define JET2_GPU_CONSTANT_GENERATIONS 1\n'
-     '#define JET2_GPU_PROVEN_OUTSIDE 1\n'),
+     '#define JET2_GPU_CONSTANT_GENERATIONS 1\n'),
     # device.cpp includes xd3d.h, which includes gpu.h from its own folder: without a copy of xd3d.h beside the patched
     # gpu.h it would bring in the clone's gpu.h as well. The edit only makes the build copy the file.
     ('xd3d.h', '#include "gpu.h"\n',

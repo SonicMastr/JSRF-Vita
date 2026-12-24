@@ -10,9 +10,7 @@
 #include <thread>
 
 #include "doctest.h"
-#include "program_words.h"
 #include "test_platform.h"
-#include "view_cull.h"
 
 #ifndef JET2_GPU_CONSTANT_GENERATIONS
 #error "build against the patched gpu.h (run.sh puts it first on the include path)"
@@ -236,58 +234,6 @@ TEST_CASE("device: a draw with new constants records its handles and copies its 
     CHECK(d.pixel_constants == constants_p);
 }
 
-// The view cull's answer, applied as the patched DrawKept applies it (jet2/port/device/device_patches.py).
-TEST_CASE("device: a kept draw wholly outside the picture is left out, marked or drawn as --cull says") {
-    using namespace jet2::device;
-    Harness h;
-    Scene s(h);
-    // r12 = v0 and the XDK's screen-space end, in a 640x480 picture whose way back to clip space is the identity
-    std::vector<uint32_t> words;
-    program_words::Instruction position;
-    position.mac = program_words::kMov;
-    position.a = program_words::input();
-    position.temp = 12;
-    position.mac_mask = program_words::kAll;
-    program_words::append(words, position);
-    program_words::append_screen_end(words);
-    PositionProgram program;
-    program.build(words.data(), static_cast<uint32_t>(words.size() / 4));
-    const float vertices[12] = {2, 0, 0, 1, 3, 0, 0, 1, 2, 0.5f, 0, 1};   // right of the picture
-    GeometryBounds bounds;
-    bound_geometry(bounds, vertices, 3, 1);
-    float constants[192][4] = {}, vertex_data[16][4] = {};
-    CullDraw cull_draw;
-    cull_draw.program = &program;
-    cull_draw.bounds = &bounds;
-    cull_draw.constants = constants;
-    cull_draw.vertex_data = vertex_data;
-    const float screen[4] = {2.0f / 640, 2.0f / 480, 1, 0};
-    const float row58[4] = {320, -240, 1, 0}, row59[4] = {320, 240, 0, 0};
-    std::memcpy(cull_draw.map.screen, screen, sizeof screen);
-    std::memcpy(cull_draw.map.row58, row58, sizeof row58);
-    std::memcpy(cull_draw.map.row59, row59, sizeof row59);
-    cull_draw.triangles = cull_draw.whole_picture = true;
-    REQUIRE(judge_draw(cull_draw) == CullVerdict::kRight);
-
-    ViewCull cull;
-    for (CullMode mode : {CullMode::kOff, CullMode::kCount, CullMode::kOn, CullMode::kCheck}) {
-        CAPTURE(cull_mode_name(mode));
-        cull.mode = mode;
-        h.drain();
-        h.render.clear();
-        const CullAction action = cull.kept_draw(cull_draw);
-        if (action != CullAction::kLeaveOut) {
-            s.draw.provenOutside = action == CullAction::kDrawMarked;
-            h.device->Submit(s.draw);
-            s.draw.provenOutside = false;
-        }
-        h.drain();
-        const auto draws = h.render.named("draw");
-        REQUIRE(draws.size() == (mode == CullMode::kOn ? 0u : 1u));
-        if (!draws.empty()) CHECK(draws[0].proven_outside == (mode == CullMode::kCheck));
-    }
-}
-
 TEST_CASE("device: constants of an unchanged generation are not copied again") {
     Harness h;
     Scene s(h);
@@ -462,19 +408,14 @@ TEST_CASE("device: another scale constant gives the same geometry other rows") {
     CHECK(s.written(h.render.named("draw").at(1).vertex_constants) == lines_of(rows_read({0, 6, 12})));
 }
 
-TEST_CASE("device: JET2_GXM_ROWS=program writes every row of c[] for a relative read, =all the whole buffer") {
-    for (const char* mode : {"program", "all"}) {
-        CAPTURE(mode);
-        const Environment rows("JET2_GXM_ROWS", mode);
-        Harness h;
-        RowScene s(h);
-        h.device->Submit(s.draw);
-        h.drain();
-        const std::vector<uint32_t> written = s.written(h.render.named("draw").at(0).vertex_constants);
-        if (std::string(mode) == "program") CHECK(written == lines_of(every_row_of_c()));
-        else CHECK(written.size() == kRows);
-        CHECK(h.device->stats().whole_palette_draws == (std::string(mode) == "program" ? 1 : 0));
-    }
+TEST_CASE("device: JET2_GXM_ROWS=all writes the whole buffer") {
+    const Environment rows("JET2_GXM_ROWS", "all");
+    Harness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(s.written(h.render.named("draw").at(0).vertex_constants).size() == kRows);
+    CHECK(h.device->stats().whole_palette_draws == 0);
 }
 
 TEST_CASE("device: with JET2_GXM_ROWS=check a shot frame's draw has a block of NaN but its rows, and a whole one") {
@@ -1100,7 +1041,7 @@ TEST_CASE("device: a shadow volume of vertex alpha 0 is not submitted, and the d
     CHECK(h.render.left_out_draws == 1);
 }
 
-TEST_CASE("device: a volume that may draw something is drawn as before") {
+TEST_CASE("device: a volume that may draw something is drawn") {
     Harness h;
     VolumeScene s(h);
     CHECK(decision_of(h, s.draw) == kLeftOut);

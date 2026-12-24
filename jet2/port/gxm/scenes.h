@@ -55,12 +55,6 @@ public:
     bool clear_colour(SurfaceState* target, const float rgba[4]);
     bool clear_depth(SurfaceState* target, bool depth, bool stencil, float z, uint8_t s);
 
-    // JET2_GXM_DEPTH_STORE=never, a measurement of what the stores cost the GPU: no scene stores its depth buffer.
-    // Left to itself the hardware keeps depth and stencil on chip (Graphics Internals Guide 3.2), so every store is
-    // two megabytes of bandwidth at 960x544. A later scene that loads then reads stale values: the picture is right
-    // only while a frame has one scene on each depth buffer.
-    void never_store(bool never) { never_store_ = never; }
-
     uint32_t count() const { return count_; }   // scenes begun this frame
     uint32_t take_count() {
         const uint32_t count = count_;
@@ -73,7 +67,6 @@ private:
     SurfaceState* colour_ = nullptr;
     SurfaceState* depth_ = nullptr;
     uint32_t count_ = 0;
-    bool never_store_ = false;
 };
 
 }  // namespace jet2::gxm

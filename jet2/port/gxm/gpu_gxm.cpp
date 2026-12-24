@@ -11,7 +11,6 @@
 #include <unordered_map>
 #include <utility>
 
-#include "copy_bench.h"
 #include "create_times.h"
 #include "decode.h"
 #include "draw_census.h"
@@ -242,8 +241,6 @@ void GxmDevice::read_rows_mode() {
     i.rows_mode = rows_mode_named(rows);
     if (i.rows_mode == RowsMode::kCheck) i.checked_frames = frames_named(std::getenv("JET2_SHOT_FRAMES"));
     log(i.rows_mode == RowsMode::kAll       ? "gxm: every row of a program's constants is written (JET2_GXM_ROWS=all)"
-        : i.rows_mode == RowsMode::kProgram ? "gxm: constants: the rows a program names, all of c[] for a relative read "
-                                              "(JET2_GXM_ROWS=program)"
         : i.rows_mode == RowsMode::kCheck && i.checked_frames.empty()
             ? "gxm: constant row check (JET2_GXM_ROWS=check), but no shot frames: nothing is checked"
         : i.rows_mode == RowsMode::kCheck ? "gxm: constant row check: shot frames are drawn twice"
@@ -293,11 +290,6 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
         log("gxm: " + error);
         return false;
     }
-    // JET2_COPY_BENCH=1: what a copy into the slots costs beside one into cached memory (copy_bench.h). Here, while
-    // nothing is in the slots yet.
-    const char* bench = std::getenv("JET2_COPY_BENCH");
-    if (bench != nullptr && bench[0] == '1')
-        log(CopyBench::line(CopyBench::run(i.slot_block.base, slot_block_bytes)));
     // Where each pool's first block is, in the boot log.
     for (const jet2gxm::ArenaSpec& spec :
          {jet2gxm::texture_arena_spec(), jet2gxm::geometry_arena_spec(), jet2gxm::target_arena_spec()})
@@ -793,9 +785,8 @@ void GxmDevice::plan_constants(gpu::Shader& shader, const std::string& source, u
     Impl& i = *impl_;
     ConstantPlan plan = constant_plan(source, attributes);
     if (shader.ref.fallback || shader.reference.fallback || plan.rows * kRowBytes > shader.buffer_bytes) return;
-    if (i.rows_mode == RowsMode::kProgram) plan.narrow = false;
     if (plan.narrow) i.address_wanted |= plan.columns;
-    else if (plan.relative && i.rows_mode != RowsMode::kProgram) {
+    else if (plan.relative) {
         char line[112];
         std::snprintf(line, sizeof line, "gxm: shader %016llx reads all of c[]: its a0 is not plainly a vertex input",
                       static_cast<unsigned long long>(shader.ref.hash));
@@ -956,9 +947,6 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     bool by_region = false;
     info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test, by_region);
     info.blend_off_by_region = by_region;
-#ifdef JET2_GPU_PROVEN_OUTSIDE
-    info.proven_outside = draw.provenOutside;
-#endif
     const gpu::Shader& vertex = *draw.vertexShader;
     if (vertex.constants.known) {
         info.vertex_rows = &vertex.constants.claim;

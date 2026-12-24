@@ -109,11 +109,10 @@ struct DrawRecord {
     // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur), and of
     // that one the variant without the texture scale (scale_is_one). The game thread decides both, from the constants
     // while they are still in cached memory. blend_off (below) was proven only by the region the draw can read
-    // (region.h), which the census counts. proven_outside: nothing of the draw can reach the picture
-    // (jet2/port/device/view_cull.h), and the frame check's first drawing leaves it out. Bit-fields: the record is
+    // (region.h), which the census counts. Bit-fields: the record is
     // 132 bytes on the Vita with no spare byte. whole_constants: the row check (encode.h DrawInfo::check_rows), and
     // after the textures a RecordPtr<const uint8_t> to a second vertex block with every row.
-    uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1, proven_outside : 1, whole_constants : 1;
+    uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1, whole_constants : 1;
     RecordPtr<gpu::Texture> colour, depth;
     RecordPtr<gpu::Shader> vertex_shader, pixel_shader;
     RecordPtr<gpu::Geometry> geometry;  // or null: vertices and indices below

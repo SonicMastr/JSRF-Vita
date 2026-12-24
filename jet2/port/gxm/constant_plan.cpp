@@ -414,7 +414,6 @@ private:
 
 RowsMode rows_mode_named(const char* name) {
     if (name == nullptr) return RowsMode::kMesh;
-    if (std::strcmp(name, "program") == 0) return RowsMode::kProgram;
     if (std::strcmp(name, "all") == 0) return RowsMode::kAll;
     if (std::strcmp(name, "check") == 0) return RowsMode::kCheck;
     return RowsMode::kMesh;

@@ -307,7 +307,6 @@ TEST_CASE("plan: the modes of JET2_GXM_ROWS") {
     CHECK(rows_mode_named(nullptr) == RowsMode::kMesh);
     CHECK(rows_mode_named("") == RowsMode::kMesh);
     CHECK(rows_mode_named("mesh") == RowsMode::kMesh);
-    CHECK(rows_mode_named("program") == RowsMode::kProgram);
     CHECK(rows_mode_named("all") == RowsMode::kAll);
     CHECK(rows_mode_named("check") == RowsMode::kCheck);
     CHECK(rows_mode_named("nonsense") == RowsMode::kMesh);
