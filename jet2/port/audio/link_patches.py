@@ -17,7 +17,7 @@ mixer": it takes the mix lock as well (MixerStopped), which the mixer holds whil
     SetMaxDistance, SetMode, SetPosition,
     SetVelocity, Set*Factor, SetI3DL2Source
     the listener's Set*, SetI3DL2Listener,     game lock; a commit leaves every voice's order at once
-    CommitDeferredSettings
+    CommitDeferredSettings                     (listener_patches.py has it walk the 3D sounds that play alone)
     GetStatus                                  no lock, as before; the mixer's published end (Playing)
     GetCurrentPosition                         game lock; the mixer's published cursor and end (Cursor, Playing)
     SetEffectData, GetEffectData               game lock, then the effects processor's (it is not a voice)

@@ -3,6 +3,7 @@
 #include "mixer_math.h"
 #include "voice_cache.h"
 #include "voice_link.h"
+#include "listener_marks.h"
 
 double UseVoiceCache(const uint8_t * data, uint32_t bytes, long long block, long pitch_register) {
 	jet2audio::DecodedFrom from;
@@ -48,4 +49,9 @@ long long LinkRead(const LinkedBuffer & b) { return jet2audio::Playing(b) ? jet2
 void LinkCalls(LinkedBuffer & b) {
 	jet2audio::Played(b, true);
 	jet2audio::Sought(b);
+}
+
+uint32_t UseListenerMarks(jet2audio::ListenerMarks & marks, uint32_t mask, uint32_t & seen) {
+	marks.commit(mask);
+	return marks.since(seen);
 }
