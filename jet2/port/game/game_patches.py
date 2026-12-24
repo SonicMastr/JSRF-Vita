@@ -209,9 +209,8 @@ WALK_EDITS = [
      '\t\t\t\tjet2_draw_sort.ask(jet2Sorted++);\n', 5, ASKS),
     (ACTION, '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n',
      '\t\tfor (lpAct = jet2Walk.first(this); lpAct != NULL; lpAct = jet2Walk.next(lpAct)) {\n', 5, TABLE),
-    (ACT_MAN, 'void CActMan::drawMany(eACTFLAG flagFilterAll, BOOL bTranslated) {\n',
-     TABLE_INCLUDE + 'void CActMan::drawMany(eACTFLAG flagFilterAll, BOOL bTranslated) {\n'
-     '\tJet2DrawTableScope jet2Table(this->m_lpDrawRoot);   // [jet2/port/game]\n', 1, TABLE),
+    (ACT_MAN, 'void CActMan::drawSub() {\n',
+     'void CActMan::drawSub() {\n\tJet2DrawTableScope jet2Table;   // [jet2/port/game]\n', 1, TABLE),
     (ACT_MAN, 'void CActMan::InsertDrawList(CActBase * lpAct) {\n',
      TABLE_INCLUDE + 'void CActMan::InsertDrawList(CActBase * lpAct) {\n'
      '\tjet2_draw_table.changed();   // [jet2/port/game]\n', 1, TABLE),

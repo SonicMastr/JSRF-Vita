@@ -149,11 +149,13 @@ static unsigned roll(unsigned sides) { return g_random() % sides; }
 WALK_WORLD(original)
 WALK_WORLD(patched)
 
-// What the edits put around the passes of CActMan::drawMany; the game's own text has nothing there.
-struct NoTable { explicit NoTable(void *) {} };
+// What the edits put into CActMan::drawSub, around the passes of all cameras and the plain draw list behind them; the
+// game's own text has nothing there.
+struct NoTable { NoTable() {} };
 typedef NoTable Table_original;
 typedef Jet2DrawTableScope Table_patched;
-static unsigned long g_passes, g_passesTabled;   // of the cameras' passes, those that read a table
+static unsigned long g_passes, g_passesTabled;   // of a frame's passes, those that read a table
+static unsigned long g_fills;                    // the walks along the whole list that filled it
 
 namespace original {
 #include "original.inc"
@@ -190,21 +192,25 @@ namespace patched {
             space::g_drawList = list;                                                                    \
             space::link();                                                                               \
             const space::eACTFLAG none = space::eACTFLAG_NONE;                                           \
+            {                                                                                            \
+            Table_##space table;                                                                         \
+            const unsigned tabled = jet2_draw_table.used;                                                \
+            const unsigned filled = jet2_draw_table.fills;                                               \
             for (int camera = 0; camera < 2; camera++) {                                                 \
-                Table_##space table(list[0]);                                                            \
                 /* drawn in list order, then sorted; no action has the fourth pass's flag */             \
                 const int passes[5][2] = {{7, 4}, {0x11, 4}, {2, 0}, {0x20, 0}, {0x14, 1}};              \
-                const unsigned tabled = jet2_draw_table.used;                                            \
                 for (const int (&pass)[2] : passes) {                                                    \
                     list[0]->drawManyDefault((space::eACTFLAG)pass[0], 0, 1,                             \
                                              camera ? (space::eACTFLAG)2 : none, 1 + camera,             \
                                              (space::eACTFLAG)pass[1], (space::eACTFLAG)2);              \
                 }                                                                                        \
-                g_passesTabled += jet2_draw_table.used - tabled;                                         \
-                g_passes += 5;                                                                          \
             }                                                                                            \
-            /* and outside of the passes, where no table is */                                           \
+            /* and the plain draw list, behind the cameras */                                            \
             list[0]->drawManyDefault((space::eACTFLAG)1, 0, 1, none, 3, none, none);                     \
+            g_passesTabled += jet2_draw_table.used - tabled;                                             \
+            g_passes += 11;                                                                              \
+            g_fills += jet2_draw_table.fills - filled;                                                   \
+            }                                                                                            \
             g_change = false;                                                                            \
             /* and sorted by depth, as CActMan::sortDrawList does */                                 \
             for (size_t i = 0; i < list.size(); i++) {                                               \
@@ -247,7 +253,7 @@ int main() {
         const bool change = seed % 4 != 0;
         const std::vector<int> expected = actions_original(seed, change, 8);
         const unsigned long before = g_asks;
-        g_passes = g_passesTabled = 0;
+        g_passes = g_passesTabled = g_fills = 0;
         const std::vector<int> got = actions_patched(seed, change, 8);
         walked += expected.size();
         if (expected != got) {
@@ -260,6 +266,10 @@ int main() {
         }
         if (g_passesTabled != g_passes) {   // also after an action joined or left the list during a pass
             printf("%lu of %lu patched draw passes took a table (seed %u)\n", g_passesTabled, g_passes, seed);
+            failures++;
+        }
+        if (!change && g_fills != 8) {   // one filling a frame while the list stays as it is
+            printf("the table was filled %lu times in 8 frames (seed %u)\n", g_fills, seed);
             failures++;
         }
     }
