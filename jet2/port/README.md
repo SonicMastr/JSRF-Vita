@@ -199,6 +199,10 @@ without writing a matrix, `CMGameGL::SphereVisibility` with `engine/view_volume_
 would turn down is passed by before its matrix is made. The same test holds each answer to the game's and the NEON
 sphere test to the scalar one.
 
+`JET2_M50_ASK` (on by default) makes the stage set's step and draw walks and the falling objects' draw ask the cache for
+lines of the object four places on (`game/place_patches.py`), as the other walks over these arrays do. The test checks
+that these edits only add asks.
+
 ## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
 
 Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is

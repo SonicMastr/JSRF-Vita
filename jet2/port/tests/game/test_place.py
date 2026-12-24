@@ -33,6 +33,19 @@ def without_edits(rel, text):
     return text
 
 
+def only_adds_asks(rel, old, new):
+    """The edit's new text is its old text with whole lines added, each an ask or what an ask needs."""
+    kept = iter(old.splitlines())
+    next_kept = next(kept, None)
+    for line in new.splitlines():
+        if line == next_kept:
+            next_kept = next(kept, None)
+        else:
+            assert line.strip().startswith(('#include "', 'const bool jet2Asks = jet2_m50_ask_on()',
+                                            'if (jet2Asks) jet2_ask<')), f'{rel}: an edit adds more than asks: {line}'
+    assert next_kept is None, f'{rel}: an edit loses a line: {next_kept}'
+
+
 def blocks(function, switch):
     """Each `if (switch()) {...} else {...}` of a function, whole, with the game's statements dedented once."""
     found = []
@@ -56,6 +69,9 @@ def main():
         return 0
     cache = Path.home() / '.cache'
     cache.mkdir(exist_ok=True)
+    for rel, old, new, count, why in PLACE['ASK_EDITS']:
+        assert shadow_text(rel).count(new.split('\n')[-2]) >= 1, f'{rel}: the ask is there'
+        only_adds_asks(rel, old, new)
     with tempfile.TemporaryDirectory(prefix='jet2-game-place-', dir=cache) as folder:   # deleted at the end
         out = Path(folder)
         written = []
