@@ -3,7 +3,7 @@
 The Vita has one pad and no keyboard or mouse. A tick reads the pad with one SceCtrl peek (vita_pad.h) in place of
 SDL's gamepad layer, which is then never started, so SDL's event pump polls no joystick either. Ports 1 to 3 are
 empty without a call and there is no rumble. The keys and the mouse look, which the game thread asked SDL about many
-times a tick, answer "nothing" at once.
+times a tick, answer "nothing" at once. The hints on the screen name the pad's buttons, never a key.
 
 The input log (a recording of the pad to ux0:data/jsrf/logs, with fflush on the game thread once a second) is off
 unless --env JSRF_INPUTLOG=1 asks for it.
@@ -70,6 +70,9 @@ def host_edits():
         first('pads.cpp', 'bool Connected(int port)', 'return port == 0;', 'one pad'),
         first('pads.cpp', 'bool Rumble(int port, WORD left, WORD right)', 'return port == 0;', 'no rumble motors'),
         first('sdlwindow.cpp', 'bool HostKeyDown(int key)', 'return false;', 'no keyboard or mouse buttons'),
+        # null is "the player is on a pad": the game then draws its own button pictures. Jet2 says so only after the
+        # first press (s_keysLast starts true), so the first menus named keys the Vita does not have.
+        first('input.cpp', 'extern "C" const char * HostKeyHint(int control)', 'return nullptr;', 'no keys in the hints'),
         ('window.cpp', 'bool HostMouseLook() { return g_options.mouseLook && g_options.freeLook; }\n',
          '#ifdef __vita__\nbool HostMouseLook() { return false; }   // jet2/port/input: no mouse\n#else\n'
          'bool HostMouseLook() { return g_options.mouseLook && g_options.freeLook; }\n#endif\n', 1, 'no mouse'),
