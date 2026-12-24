@@ -130,6 +130,11 @@ def array_walk(rel, start, lines, before=''):
             + f'\t\tjet2_ask<{lines}>(this->objects + i + 4);   // [jet2/port/game] ask ahead\n', 1, ASKS)
 
 
+MESH_DRAW = 'JSRF/Mission/ProgressMeshDraw.cpp'
+PARTS_LOOP = ('\tPushMatrix();\n\tSetTranslateTransformedCoord(mesh->nodeMatrix.m);\n'
+              '\tfor (UINT i = 0; i < mesh->partCount; i++, part++) {\n')
+PARTS_BODY = '\t\tBOOL visible = TRUE;\n'
+
 WALK_EDITS = [
     # The two walks of the action tree recurse; the call for the root (CActRoot, the one action without a parent)
     # restarts the count.
@@ -137,14 +142,14 @@ WALK_EDITS = [
      'void CActBase::recursiveExec0Default() {\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n',
      WALK_INCLUDE + TABLE_INCLUDE + SORT_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
-     '\tif (this->m_lpParent == NULL) jet2_exec0_walk.start();   // [jet2/port/game] ask ahead\n'
+     '\tif (this->m_lpParent == NULL) jet2_exec0_walk.start(), jet2_child0_walk.start();   // [jet2/port/game] ask ahead\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n'
      '\t\tjet2_exec0_walk.meet(lpAct);\n', 1, ASKS),
     (ACTION,
      'void CActBase::recursiveExec1Default() {\n\tCActBase* lpAct = this;\n\twhile (lpAct) {\n'
      '\t\tCActBase* lpSibling = lpAct->m_lpSiblingNext;\n',
      'void CActBase::recursiveExec1Default() {\n'
-     '\tif (this->m_lpParent == NULL) jet2_exec1_walk.start();   // [jet2/port/game] ask ahead\n'
+     '\tif (this->m_lpParent == NULL) jet2_exec1_walk.start(), jet2_child1_walk.start();   // [jet2/port/game] ask ahead\n'
      '\tCActBase* lpAct = this;\n\twhile (lpAct) {\n'
      '\t\tCActBase* lpSibling = lpAct->m_lpSiblingNext;\n'
      '\t\tjet2_exec1_walk.meet(lpAct);\n', 1, ASKS),
@@ -188,6 +193,10 @@ WALK_EDITS = [
      'CollisionModel * model = &group->models[m];\n',
      'CollisionModel * model = &group->models[m];\n\t\t\t\t\t\tjet2_ask<0>(model + 3);\n', 1, ASKS),
     ('JSRF/Stage/CSysColiManager.cpp',
+     '\t\t\t\t\t\t\tTransformVertices(&this->transform, model->vertexCnt);\n',
+     '\t\t\t\t\t\t\tjet2_ask<0, 32, 64>(model->triangles);   // [jet2/port/game] ask ahead\n'
+     '\t\t\t\t\t\t\tTransformVertices(&this->transform, model->vertexCnt);\n', 1, ASKS),
+    ('JSRF/Stage/CSysColiManager.cpp',
      'CollisionTriangle * triangle = &model->triangles[t];\n',
      'CollisionTriangle * triangle = &model->triangles[t];\n\t\t\t\t\t\t\t\tjet2_ask<96>(triangle);\n', 1, ASKS),
     # ProgressMesh (0x6C bytes): entry 0, nodeMatrix 0x14..0x53, child 0x64, sibling 0x68.
@@ -215,6 +224,22 @@ WALK_EDITS = [
                'void CFallingStageObjects::Exec1Default() {\n\tvoid * found;\n', '0, 20, 100'),
     array_walk('JSRF/Stage/FallingStageObjectsExec.cpp',
                'void CFallingStageObjects::DrawListDefault(unsigned phase) {\n', '136'),
+    # Mesh function 4 reads a line of each part (ProgressMeshPart, 32 bytes) and the part's sphere behind a pointer: the
+    # first two parts while the mesh's own sphere is tested, then two parts ahead and the next part's sphere.
+    (MESH_DRAW, 'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {\n\tD3DVECTOR4 sphere;\n',
+     WALK_INCLUDE + 'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {\n'
+     '\tjet2_ask<0, 32>(mesh->parts);   // [jet2/port/game] ask ahead\n\tD3DVECTOR4 sphere;\n', 1, ASKS),
+    (MESH_DRAW, PARTS_LOOP + PARTS_BODY,
+     PARTS_LOOP + '\t\tjet2_ask<64>(part);   // [jet2/port/game] ask ahead\n'
+     '\t\tif (i + 1 < mesh->partCount) jet2_ask<0>(part[1].partSphere);\n' + PARTS_BODY, 1, ASKS),
+    # The stage's child objects, an action each: their steps read the state (76, asked for by the walk of the tree) and
+    # the parent's id at the object's end (512).
+    ('JSRF/Stage/CStageChildObject.cpp', 'void CStageChildObject::Exec0Default() {\n',
+     WALK_INCLUDE + 'void CStageChildObject::Exec0Default() {\n'
+     '\tjet2_child0_walk.meet(this);   // [jet2/port/game] ask ahead\n', 1, ASKS),
+    ('JSRF/Stage/CStageChildObject.cpp', 'void CStageChildObject::Exec1Default() {\n',
+     'void CStageChildObject::Exec1Default() {\n'
+     '\tjet2_child1_walk.meet(this);   // [jet2/port/game] ask ahead\n', 1, ASKS),
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      'void CBouncingStageObjects::Exec0Default() {\n',
      WALK_INCLUDE + 'void CBouncingStageObjects::Exec0Default() {\n', 1, ASKS),

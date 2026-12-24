@@ -56,7 +56,11 @@ __attribute__((always_inline)) inline void jet2_ask(const void * object) {
 
 // The walks that use it, with the offsets each reads.
 // CActBase (Action.hpp): vtable 0, m_ActFlag 4, m_dwDrawChildMask 12, m_lpChild 40, m_lpSiblingNext 48,
-// m_lpDrawNext 52. The draw list is walked once a camera, into draw_table.h's table.
+// m_lpDrawNext 52. The draw list is walked once a camera, into draw_table.h's table. A class's own fields begin at 68,
+// so its step usually reads the line of 76 first.
 inline Jet2Trail<2048, 6, 4, 12, 52> jet2_draw_walk;
-inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec0_walk;
-inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec1_walk;
+inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48, 76>> jet2_exec0_walk;
+inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48, 76>> jet2_exec1_walk;
+// CStageChildObject: the last field its steps read, parent (512). The root of the tree restarts these too.
+inline Jet2TreeWalk<Jet2Trail<1024, 2, 512>> jet2_child0_walk;
+inline Jet2TreeWalk<Jet2Trail<1024, 2, 512>> jet2_child1_walk;

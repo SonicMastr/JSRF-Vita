@@ -235,6 +235,42 @@ class StageObjectArrays(unittest.TestCase):
                     self.assertRegex(first, r'^\t\tjet2_ask<[0-9, ]+>\(this->objects \+ i \+ 4\);')
 
 
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class StageChildren(unittest.TestCase):
+    """The stage's child objects keep a trail of their own, which the root of the action tree restarts."""
+
+    def test_each_step_meets_its_trail_and_the_root_restarts_it(self):
+        children = shadow_text('JSRF/Stage/CStageChildObject.cpp')
+        tree = shadow_text('JSRF/Event/Action.cpp')
+        for step in ('0', '1'):
+            with self.subTest(step=step):
+                body = function_text(children, f'void CStageChildObject::Exec{step}Default() {{')
+                self.assertIn(f'jet2_child{step}_walk.meet(this);', body.splitlines()[1])
+                root = function_text(tree, f'void CActBase::recursiveExec{step}Default() {{').splitlines()[1]
+                self.assertIn('if (this->m_lpParent == NULL)', root)
+                self.assertIn(f'jet2_exec{step}_walk.start(), jet2_child{step}_walk.start();', root)
+
+
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class StageTriangles(unittest.TestCase):
+    def test_a_models_triangles_are_asked_for_before_its_vertices_are_transformed(self):
+        body = function_text(shadow_text('JSRF/Stage/CSysColiManager.cpp'), 'void CSysColiManager::RunQueries() {')
+        ask = body.index('jet2_ask<0, 32, 64>(model->triangles);')
+        self.assertLess(ask, body.index('TransformVertices(&this->transform, model->vertexCnt);'))
+
+
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class MeshParts(unittest.TestCase):
+    def test_a_mesh_asks_for_its_parts_before_it_reads_them(self):
+        body = function_text(shadow_text('JSRF/Mission/ProgressMeshDraw.cpp'),
+                             'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {')
+        self.assertLess(body.index('jet2_ask<0, 32>(mesh->parts);'), body.index('TransformVertex(&sphere.x, &sphere.x);'))
+        loop = body.split('for (UINT i = 0; i < mesh->partCount; i++, part++) {\n', 1)[1].splitlines()
+        self.assertIn('jet2_ask<64>(part);', loop[0])
+        # the next part's sphere: only while there is a next part
+        self.assertIn('if (i + 1 < mesh->partCount) jet2_ask<0>(part[1].partSphere);', loop[1])
+
+
 class TheGameStopsItself(unittest.TestCase):
     """CActMan::Fatal leaves the game asleep for good behind a message about the disc: the log has to say so."""
 
