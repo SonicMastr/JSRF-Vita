@@ -592,6 +592,230 @@ TARGET_MAPS = [
      'nor in the map of the scene\'s targets'),
 ]
 
+# Prepare makes again only the parts of a draw whose state changed (task M30w-J; prepare_parts.h holds the parts, the
+# state words each reads and the rule). The record of the draws (DrawPlaced's static one) and the two constant buffers
+# keep what a part not made again made before.
+PARTS_PIXEL_SHADER = (
+    '\t// [jet2/port] The shader of every key seen, found by a hash of its words where the last key is not it: a frame\n'
+    '\t// alternates between few keys, and a known one then costs no division, no walk of the map and no copy of its 192\n'
+    '\t// bytes. A node of the map stays where it is and none is erased, so the pointers stand. The lines below are not\n'
+    '\t// reached.\n'
+    '\tstatic const std::pair<const PixelKey, gpu::Shader *> * known[64], * latest;\n'
+    '\tif (latest && !jet2::device::words_differ(key, latest->first.words, sizeof latest->first.words)) return latest->second;\n'
+    '\tconst std::pair<const PixelKey, gpu::Shader *> * & slot = known[jet2::device::hash_bytes(key, sizeof(PixelKey)) & 63];\n'
+    '\tif (!slot || jet2::device::words_differ(key, slot->first.words, sizeof slot->first.words)) {\n'
+    '\t\tPixelKey k;\n'
+    '\t\tmemcpy(k.words, key, sizeof k.words);\n'
+    '\t\tauto it = found.find(k);\n'
+    '\t\tif (it == found.end()) {\n'
+    '\t\t\tgpu::Shader * shader = PixelShaderFor(key);\n'
+    '\t\t\tif (!shader) return nullptr;\n'
+    '\t\t\tit = found.emplace(k, shader).first;\n'
+    '\t\t}\n'
+    '\t\tslot = &*it;\n'
+    '\t}\n'
+    '\tlatest = slot;\n'
+    '\treturn slot->second;\n'
+)
+
+PARTS_FIXED_SHADER = (
+    '\t// [jet2/port] The keys asked before the last are kept by their hash, so that fixed-function draws alternating\n'
+    '\t// between a few cost no walk of the map and no division (the map stays, for every other key)\n'
+    '\tstatic std::pair<FixedKey, gpu::Shader *> known[16];\n'
+    '\tif (lastShader) known[FixedKeyHash()(last) & 15] = { last, lastShader };\n'
+    '\tconst std::pair<FixedKey, gpu::Shader *> & slot = known[FixedKeyHash()(k) & 15];\n'
+    '\tif (slot.second && slot.first == k) {\n'
+    '\t\tlast = k;\n'
+    '\t\treturn lastShader = slot.second;\n'
+    '\t}\n'
+)
+
+# The numbers prepare_parts.h reads the state words by, against Jet2's own.
+PARTS_ASSERTS = (
+    '// [jet2/port] prepare_parts.h names the state words by number: they are these\n'
+    'namespace jet2::device::word {\n'
+    + ''.join(f'static_assert({ours} == {theirs});\n' for ours, theirs in (
+        ('kPsAlphaInputs0', 'RS_PSALPHAINPUTS0'), ('kPsFinalAbcd', 'RS_PSFINALABCD'), ('kPsFinalEfg', 'RS_PSFINALEFG'),
+        ('kPsConstant0', 'RS_PSCONSTANT0'), ('kPsAlphaOutputs0', 'RS_PSALPHAOUTPUTS0'),
+        ('kPsRgbInputs0', 'RS_PSRGBINPUTS0'), ('kPsFinalConstant0', 'RS_PSFINALCONSTANT0'),
+        ('kPsFinalConstant1', 'RS_PSFINALCONSTANT1'), ('kPsRgbOutputs0', 'RS_PSRGBOUTPUTS0'),
+        ('kPsCombinerCount', 'RS_PSCOMBINERCOUNT'), ('kPsDotMapping', 'RS_PSDOTMAPPING'),
+        ('kPsInputTexture', 'RS_PSINPUTTEXTURE'), ('kZFunc', 'RS_ZFUNC'), ('kAlphaFunc', 'RS_ALPHAFUNC'),
+        ('kAlphaBlendEnable', 'RS_ALPHABLENDENABLE'), ('kAlphaTestEnable', 'RS_ALPHATESTENABLE'),
+        ('kAlphaRef', 'RS_ALPHAREF'), ('kSrcBlend', 'RS_SRCBLEND'), ('kDestBlend', 'RS_DESTBLEND'),
+        ('kZWriteEnable', 'RS_ZWRITEENABLE'), ('kColorWriteEnable', 'RS_COLORWRITEENABLE'),
+        ('kStencilZFail', 'RS_STENCILZFAIL'), ('kStencilPass', 'RS_STENCILPASS'), ('kStencilFunc', 'RS_STENCILFUNC'),
+        ('kStencilRef', 'RS_STENCILREF'), ('kStencilMask', 'RS_STENCILMASK'),
+        ('kStencilWriteMask', 'RS_STENCILWRITEMASK'), ('kBlendOp', 'RS_BLENDOP'), ('kBlendColor', 'RS_BLENDCOLOR'),
+        ('kFogEnable', 'RS_FOGENABLE'), ('kFogTableMode', 'RS_FOGTABLEMODE'), ('kFogStart', 'RS_FOGSTART'),
+        ('kFogEnd', 'RS_FOGEND'), ('kFogDensity', 'RS_FOGDENSITY'), ('kRangeFogEnable', 'RS_RANGEFOGENABLE'),
+        ('kLighting', 'RS_LIGHTING'), ('kSpecularEnable', 'RS_SPECULARENABLE'), ('kLocalViewer', 'RS_LOCALVIEWER'),
+        ('kColorVertex', 'RS_COLORVERTEX'), ('kSpecularMaterialSource', 'RS_SPECULARMATERIALSOURCE'),
+        ('kEmissiveMaterialSource', 'RS_EMISSIVEMATERIALSOURCE'), ('kAmbient', 'RS_AMBIENT'),
+        ('kPsTextureModes', 'RS_PSTEXTUREMODES'), ('kFogColor', 'RS_FOGCOLOR'), ('kFillMode', 'RS_FILLMODE'),
+        ('kNormalizeNormals', 'RS_NORMALIZENORMALS'), ('kZEnable', 'RS_ZENABLE'),
+        ('kStencilEnable', 'RS_STENCILENABLE'), ('kStencilFail', 'RS_STENCILFAIL'), ('kCullMode', 'RS_CULLMODE'),
+        ('kTextureFactor', 'RS_TEXTUREFACTOR'), ('kZBias', 'RS_ZBIAS'), ('kAddressU', 'TSS_ADDRESSU'),
+        ('kMipMapLodBias', 'TSS_MIPMAPLODBIAS'), ('kMaxAnisotropy', 'TSS_MAXANISOTROPY'),
+        ('kAlphaKill', 'TSS_ALPHAKILL'), ('kColorOp', 'TSS_COLOROP'), ('kResultArg', 'TSS_RESULTARG'),
+        ('kTextureTransformFlags', 'TSS_TEXTURETRANSFORMFLAGS'), ('kBumpEnvMat00', 'TSS_BUMPENVMAT00'),
+        ('kBumpEnvLOffset', 'TSS_BUMPENVLOFFSET'), ('kTexCoordIndex', 'TSS_TEXCOORDINDEX'),
+        ('kBorderColor', 'TSS_BORDERCOLOR')))
+    + '}\nstatic_assert(jet2::device::kPreparedRenderWords == RS_MAX);\n\n'
+)
+
+# How DrawPlaced asks: the mode (parts, full, check), and check mode's two runs and their comparison.
+PARTS_DRAW = """// [jet2/port] JET2_PREPARE=check: the draw made by parts, then with every part made again, and the two compared (the
+// full one is what is drawn)
+__attribute__((noinline)) static bool PrepareChecked(uint16_t attributes, Place place, DrawRecord & r) {
+	jet2::device::PreparedParts & parts = jet2::device::prepared_parts;
+	if (parts.check_frame != jet2::device::frame()) parts.check_frame = jet2::device::frame(), parts.check_draw = 0;
+	const uint32_t draw = parts.check_draw++;
+	const bool made = Prepare(attributes, place, r);
+	static DrawRecord byParts;
+	static uint8_t vertexByParts[std::max(sizeof(ProgramConstants), sizeof(FixedConstants))];
+	static PixelConstants pixelByParts;
+	if (made) {
+		byParts = r;
+		memcpy(vertexByParts, r.draw.vertexConstants, r.draw.vertexConstantBytes);
+		pixelByParts = s_pixelConstants;
+	}
+	const jet2::device::PrepareCensus census = parts.census;
+	parts.everything_changed();
+	const bool full = Prepare(attributes, place, r);
+	parts.census = census;
+	if (!full) return false;
+	int byte = -1;
+	const char * field = made ? jet2::device::prepared_difference(byParts, r) : "failed by parts";
+	if (!field) {
+		byte = jet2::device::first_differing_byte(vertexByParts, r.draw.vertexConstants, r.draw.vertexConstantBytes);
+		if (byte >= 0) field = "vertex constants byte";
+	}
+	if (!field) {
+		byte = jet2::device::first_differing_byte(&pixelByParts, r.draw.pixelConstants, r.draw.pixelConstantBytes);
+		if (byte >= 0) field = "pixel constants byte";
+	}
+	parts.compared++;
+	if (field && parts.differing++ < 8)
+		HostLog("device: prepare check differs, frame %u draw %u: %s %d", parts.check_frame, draw, field, byte);
+	return true;
+}
+
+static bool PrepareDraw(uint16_t attributes, Place place, DrawRecord & r) {
+	jet2::device::PreparedParts & parts = jet2::device::prepared_parts;
+	parts.prepared_a_draw();
+	if (parts.mode != jet2::device::PrepareMode::kParts) {
+		if (parts.mode == jet2::device::PrepareMode::kCheck) return PrepareChecked(attributes, place, r);
+		parts.everything_changed();
+	}
+	return Prepare(attributes, place, r);
+}
+
+"""
+
+PARTS_MARK_SCENE = '\tjet2::device::prepared_parts.changed(jet2::device::kPartGeometry);   // [jet2/port] a scene target\n'
+PARTS_MARK_DEFAULTS = 'jet2::device::prepared_parts.changed(jet2::device::kPartDefaults);'
+
+PARTS = [
+    before('device.cpp', 'static bool Prepare(uint16_t attributes, Place place, DrawRecord & r) {\n', PARTS_ASSERTS,
+           'the numbers of the state words'),
+    # the viewport, the scissor and the header's screen fields: made again when what they are made from changed
+    before('device.cpp', '\td.viewport[0] = d.viewport[1] = 0;\n',
+           '\t// [jet2/port] The viewport, the scissor and the header\'s screen fields are made again only when what they\n'
+           '\t// are made from changed (jet2/port/device/prepare_parts.h); else the record and jet2_screen keep them\n'
+           '\tstatic VertexHeader jet2_screen;\n'
+           '\tuint32_t jet2_geometry[12];\n'
+           '\tstatic_assert(sizeof s_viewport == 6 * 4, "[jet2/port] the viewport\'s six words");\n'
+           '\tjet2_geometry[0] = (uint32_t)(uintptr_t)b.colour;\n'
+           '\tjet2_geometry[1] = s_targetEpoch;\n'
+           '\tjet2_geometry[2] = place;\n'
+           '\tmemcpy(&jet2_geometry[3], &s_viewport, sizeof s_viewport);\n'
+           '\tmemcpy(&jet2_geometry[9], &s_wideScale, 4);\n'
+           '\tmemcpy(&jet2_geometry[10], &s_placeMove, 4);\n'
+           '\tjet2_geometry[11] = (uint32_t)s_renderTarget->Data;\n'
+           '\tif (jet2::device::prepared_parts.geometry(jet2_geometry)) {\n', 'its inputs'),
+    ('device.cpp', '\n\tVertexShaderObject * object = CurrentProgramObject();\n\tbool programmed = object && '
+     '!object->program.empty();\n\tbool transformed = !object && (s_vertexHandle & 0xE) == 4;\n\n\tVertexHeader & head '
+     '= programmed ? s_programConstants.head : s_fixedConstants.head;\n',
+     '\tVertexHeader & head = jet2_screen;\n', 1, 'the header of the geometry, kept'),
+    after('device.cpp', '\thead.depthRange[3] = 1.0f / b.colour->hostHeight;\n',
+          '\t}\n'
+          '\tVertexShaderObject * object = CurrentProgramObject();\n'
+          '\tbool programmed = object && !object->program.empty();\n'
+          '\tbool transformed = !object && (s_vertexHandle & 0xE) == 4;\n\n'
+          '\tVertexHeader & head = programmed ? s_programConstants.head : s_fixedConstants.head;\n'
+          '\tstatic_assert(offsetof(VertexHeader, reverse) == 48, "[jet2/port] screen, screenView, depthRange");\n'
+          '\tif (jet2::device::prepared_parts.copy_screen(programmed)) memcpy(&head, &jet2_screen, offsetof(VertexHeader, reverse));\n',
+          'the shader now, and its copy of the header'),
+    ('device.cpp', 'memcpy(head.defaults, s_vertexData, sizeof head.defaults);',
+     'if (jet2::device::prepared_parts.copy_defaults(programmed))\n\t\tmemcpy(head.defaults, s_vertexData, sizeof head.defaults);',
+     1, 'copied when the vertex data changed'),
+    after('device.cpp', 'if (lastShader && k == last) return lastShader;\n', PARTS_FIXED_SHADER,
+          'the fixed pipeline\'s shader of a key asked before'),
+    # the pixel key and its shader
+    after('device.cpp', 'static PixelKey last;\n\tstatic gpu::Shader * lastShader;\n', PARTS_PIXEL_SHADER,
+          'the lookup of a key that changed'),
+    ('device.cpp', 'MakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n\tgpu::Shader * pixel = '
+     'PixelShader(pixelKey);\n\tif (!pixel) return false;\n',
+     'static gpu::Shader * jet2_pixel;\n'
+     '\tconst uint32_t jet2_keyInputs[6] = { s_pixelShader != nullptr, (uint32_t)dimensions[0], (uint32_t)dimensions[1],\n'
+     '\t                                     (uint32_t)dimensions[2], (uint32_t)dimensions[3],\n'
+     '\t                                     (uint32_t)g_hostHdr | (uint32_t)g_options.noFog << 1 };\n'
+     '\tif (jet2::device::prepared_parts.pixel_key(jet2_keyInputs)) {\n'
+     '\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
+     '\t\tjet2_pixel = PixelShader(pixelKey);\n'
+     '\t\tif (!jet2_pixel) {\n'
+     '\t\t\tjet2::device::prepared_parts.pixel_key_failed();\n'
+     '\t\t\treturn false;\n'
+     '\t\t}\n'
+     '\t}\n'
+     '\tgpu::Shader * pixel = jet2_pixel;\n', 1, 'made again when the words or these inputs changed'),
+    # the pixel constants: the comparison of their inputs only when one of them may have changed
+    before('device.cpp', '\tstatic struct PixelInputs {\n',
+           '\t// [jet2/port] their inputs are read again only when a state word of theirs or a texture\'s scale or blur '
+           'changed\n'
+           '\tuint32_t jet2_scales[16];\n'
+           '\tstatic_assert(sizeof scales == 32 && sizeof blur == 32, "[jet2/port] sixteen floats");\n'
+           '\tmemcpy(jet2_scales, scales, 32);\n'
+           '\tmemcpy(jet2_scales + 8, blur, 32);\n'
+           '\tif (jet2::device::prepared_parts.pixel_constants(jet2_scales)) {\n', 'the part'),
+    before('device.cpp', '\td.pixelConstants = &s_pixelConstants;\n', '\t}\n', 'its end'),
+    # each stage's sampler, and the fixed state
+    ('device.cpp', 'if (views[i]) d.samplers[i] = SamplerOf(i, smooth[i], hd[i]);',
+     'if (views[i] && jet2::device::prepared_parts.sampler(i, (uint32_t)smooth[i] | (uint32_t)hd[i] << 1 |\n'
+     '\t\t                                                       (uint32_t)g_options.anisotropy << 2))\n'
+     '\t\t\td.samplers[i] = SamplerOf(i, smooth[i], hd[i]);', 1, 'a sampler'),
+    ('device.cpp', 'FixedState(b.depth != nullptr, programmed, d);',
+     'if (jet2::device::prepared_parts.fixed_state((uint32_t)(b.depth != nullptr) | (uint32_t)programmed << 1 |\n'
+     '\t                                              (uint32_t)s_backdrop << 2))\n'
+     '\t\tFixedState(b.depth != nullptr, programmed, d);\n'
+     '\telse\n'
+     '\t\td.state.topology = {};   // as FixedState leaves it', 1, 'the fixed state'),
+    # DrawPlaced asks by the mode
+    before('device.cpp', 'static void DrawPlaced(Place place, uint16_t attributes, gpu::Topology topology, '
+           'gpu::Geometry * geometry, UINT vertexCount,\n', PARTS_DRAW, 'parts, full or check'),
+    ('device.cpp', 'bool prepared = Prepare(attributes, passes[i], r);',
+     'bool prepared = PrepareDraw(attributes, passes[i], r);', 1, 'the draw'),
+    ('device.cpp', 'prepared = Prepare(attributes, passes[i], r);\n',
+     'prepared = PrepareDraw(attributes, passes[i], r);\n', 1, 'the draw again, at the picture\'s size'),
+    # the inputs that no comparison sees, marked where they are written
+    after('device.cpp', 's_sceneTargets.erase(t->Data);\n', PARTS_MARK_SCENE, 'a new texture'),
+    after('device.cpp', 's_sceneTargets.erase((size_t)host->memory);\n', PARTS_MARK_SCENE, 'a texture let go'),
+    after('device.cpp', 'if (usage & 1) s_sceneTargets[(*out)->Data] = true;   // D3DUSAGE_RENDERTARGET\n', PARTS_MARK_SCENE,
+          'a render target made'),
+    after('device.cpp', 'for (int i = 0; i < 4; i++) s_vertexData[3][i] = 1;\n', '\t' + PARTS_MARK_DEFAULTS + '\n',
+          'the first vertex data'),
+    after('device.cpp', 'v[0] = a; v[1] = b; v[2] = c; v[3] = d;\n', '\t' + PARTS_MARK_DEFAULTS + '\n',
+          'SetVertexData'),
+    before('device.cpp', 'if (!(attributes & 1 << 3)) GxmSet(s_vertexData[3], white, 16);',
+           'const uint32_t jet2_before = s_gxmState;\n\t', 'SetVertexShader writes the fixed pipeline\'s colours'),
+    after('device.cpp', 'if (!(attributes & 1 << 8)) GxmSet(s_vertexData[8], black, 16);',
+          '\n\tif (s_gxmState != jet2_before) ' + PARTS_MARK_DEFAULTS, 'and marks them when they changed'),
+]
+
+# They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
+AFTER_GXM += PARTS
+
 HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
               PACING + AFTER_GXM)
 

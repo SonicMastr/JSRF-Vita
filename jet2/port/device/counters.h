@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "prepare_parts.h"
+
 namespace jet2::device {
 
 constexpr uint32_t SAMPLE_EVERY = 16;   // a power of two
@@ -22,6 +24,7 @@ struct Counters {
     uint32_t sampled_draws = 0;
     uint64_t draw_us = 0, prepare_us = 0, fetch_us = 0;   // of the sampled draws, without hashing and creation
     uint64_t hash_us = 0, create_us = 0;                  // all of them
+    PrepareCensus prepare_census;                         // the draws prepared and the parts made again
 
     // Call once a frame with the time in microseconds. True when a second has gone by: line then holds the report of
     // the frames since the last one, and the counts start again.

@@ -8,6 +8,8 @@
 //                                (JET2_VERIFY_THREAD); "all" always verifies on the game thread
 //   --check-address 1|0          with the null renderer, count the draws that read constants below c96 through a0
 //                                (JET2_CHECK_ADDRESS; address_check.h)
+//   --prepare parts|full|check   make again only the parts of a draw whose state changed (the default), every part, or
+//                                both and compare (JET2_PREPARE; prepare_parts.h)
 //   --cull on|off|count|check    leave out a kept draw that lies wholly outside the picture (JET2_CULL; view_cull.h):
 //                                off (default): it leaves out too few draws to pay (jet2/port/README.md); count only
 //                                counts what would be left out; check draws it, marked, so the frame compare's proven
@@ -16,6 +18,7 @@
 
 #include <string>
 
+#include "prepare_parts.h"
 #include "view_cull.h"
 
 namespace jet2::device {
@@ -28,6 +31,7 @@ struct Options {
     bool verify_thread = true;
     bool check_address = false;
     CullMode cull = CullMode::kOff;
+    PrepareMode prepare = PrepareMode::kParts;
 };
 
 // False when the name is not one of these options or the value is not one of its values (options is then unchanged).

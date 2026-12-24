@@ -105,6 +105,14 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(writes, ['GxmSet(s_constants[first], from, bytes);',
                                   'viewportRows.write(s_constants + 58, scale, offset);'])
 
+    def test_every_draw_is_prepared_by_the_mode_the_option_names(self):
+        # prepare/run.sh runs the patched Prepare itself; here: nothing goes past PrepareDraw
+        device = patched('device.cpp')
+        placed = function(device, 'static void DrawPlaced(')
+        self.assertEqual(placed.count('PrepareDraw(attributes, passes[i], r)'), 2)
+        self.assertNotIn('= Prepare(', placed)
+        self.assertEqual(device.count('Prepare(attributes, place, r)'), 3)   # PrepareChecked's two, PrepareDraw's one
+
     def test_a_kept_draw_reads_one_sampled_place_of_each_buffer_at_a_use(self):
         device = patched('device.cpp')
         kept = function(device, 'static bool DrawKept(')

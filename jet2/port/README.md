@@ -44,3 +44,37 @@ unknown 0.0, not finite 0.0; test 3.00 us a draw, 0.75 ms a frame
   on an input that changes from vertex to vertex besides the position), `unknown` (it depends on an operation that is
   not linear), `not finite`.
 - `test`: the time of one test, measured on the sampled draws of `--device-timing 1` (else 0).
+
+## A draw is prepared by parts (`--prepare`, `JET2_PREPARE`)
+
+For every draw the device thread's `Prepare` makes what the renderer gets: viewport, scissor, the vertex program's
+header, the pixel key and its shader, the pixel constants, the samplers and the fixed state. It keeps from the draw
+before every part whose inputs did not change (`device/prepare_parts.h` has the parts, the state words each reads and
+the rule). The option is set as `--cull` is: `--prepare` in `jet2.cfg` or `--env JET2_PREPARE=<value>`, and it is read at
+the first frame's end, so the first frame is prepared by parts whatever it says.
+
+| Value | What happens |
+|---|---|
+| `parts` (default) | only the parts marked, or whose other inputs differ, are made again |
+| `full` | every part is made for every draw, as before the change: the reference |
+| `check` | every draw is made by parts and then in full, the two compared field by field and constant byte by byte, and the full one drawn. Slower than `full` |
+
+The log says the mode once (`device: prepare parts`). In `check` it then says, once a second:
+
+```
+device: prepare check since the start: 36250 compared, 0 differing
+```
+
+and, for the first 8 draws that differ, `device: prepare check differs, frame 812 draw 41: samplers -1` (the field of
+the draw record, or `vertex constants byte` / `pixel constants byte` and the first byte that differs; `failed by parts`
+where the parts gave no draw and the full path did). The frame counts from the start, the draw from the frame's first.
+
+With `--device-timing 1` the device line ends with the draws prepared and how often each part was made again, per frame:
+
+```
+...; prepared 630, made again: pixel key 41, pixel constants 38, samplers 260, fixed state 55, geometry 12, vertex data 3
+```
+
+(The numbers are made up to show the fields. `samplers` counts stages, so it can exceed the draws.) A part is made
+again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
+attributes into the vertex header's buffer.
