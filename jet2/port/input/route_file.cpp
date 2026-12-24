@@ -80,6 +80,14 @@ bool read_mission(Words & words, Step & step) {
     return step.mission < 100;   // the last two digits, as the disc names its mission files
 }
 
+// The `tap <button> <every ticks>` of a step that moves, if the line has one.
+bool read_tap(Words & words, Step & step) {
+    if (!words.take("tap")) return true;
+    if (!button_named(words.next(), step.button)) return false;
+    step.tap_every = words.count();
+    return step.tap_every > PRESS_TICKS;   // the button must come up between two presses
+}
+
 // Reads the line's words into `step`; false when they make no step.
 bool parse_step(Words & words, Step & step) {
     const std::string verb = words.next();
@@ -124,11 +132,7 @@ bool parse_step(Words & words, Step & step) {
             step.high = words.number();
             if (step.low > step.high) return false;
         }
-        if (words.take("tap")) {
-            if (!button_named(words.next(), step.button)) return false;
-            step.tap_every = words.count();
-            if (step.tap_every <= PRESS_TICKS) return false;   // the button must come up between two presses
-        }
+        if (!read_tap(words, step)) return false;
         step.limit = GOTO_LIMIT;
     } else if (verb == "cans") {
         step.kind = Kind::cans;
@@ -141,6 +145,11 @@ bool parse_step(Words & words, Step & step) {
         step.z = words.number();
         step.angle = static_cast<int>(words.count());
         step.limit = WAIT_LIMIT;
+    } else if (verb == "wander") {
+        step.kind = Kind::wander;
+        step.ticks = words.count();
+        if (step.ticks == 0 || !read_tap(words, step)) return false;
+        step.limit = step.ticks + WAIT_LIMIT;   // for a game that never gives control
     } else if (verb == "end") {
         step.kind = Kind::end;
     } else {

@@ -26,6 +26,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$profile" -I "$doctest" "$tests_dir
 # The route player's portable parts (input/route_*): the file, the steering, the step machine.
 input="$tests_dir/../../input"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$input" -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
+    -DROUTES="\"$input/../routes\"" \
     "$tests_dir/test_route.cpp" "$input/route_file.cpp" "$input/route_steer.cpp" "$input/route_run.cpp" -o "$out/route"
 "$out/route"
 

@@ -1,0 +1,9 @@
+# Moves the player about whatever stage the game starts in, to measure a stage in motion without a map of it.
+# Run with --env JSRF_START=<chapter>,<mission>,<character> and --env JET2_ROUTE=<this file> (grammar:
+# jet2/port/input/route_file.h). Half a minute skating, then a quarter of a minute boosting.
+playing limit 12000
+pause 120
+cans 99
+wander 1800
+wander 900 tap b 90
+end
