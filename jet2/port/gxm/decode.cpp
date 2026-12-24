@@ -29,22 +29,43 @@ std::vector<uint32_t> frames_named(const char* list) {
 }
 
 void Player::draw(const DrawRecord& r) {
+    const auto* at = reinterpret_cast<const uint8_t*>(&r + 1);
+    const auto part = [&at](void* to, uint32_t size) {
+        std::memcpy(to, at, size);
+        at += size;
+    };
+    // what the record holds changes what the player keeps (records.h); the rest is as the draw before left it
+    if (r.parts & kDrawTargets) {
+        DrawTargets targets;
+        part(&targets, sizeof targets);
+        state_.colour = targets.colour.get();
+        state_.depth = targets.depth.get();
+    }
+    if (r.parts & kDrawView) part(&state_.view, sizeof state_.view);
+    if (r.parts & kDrawState) part(&state_.state, sizeof state_.state);
+    if (r.parts & kDrawBlend) part(state_.blend_factor, sizeof state_.blend_factor);
     SinkDraw d;
-    d.colour = r.colour.get();
-    d.depth = r.depth.get();
-    const auto* texture = std::launder(reinterpret_cast<const DrawTexture*>(&r + 1));
     for (uint32_t i = 0; i < 4; i++) {
         if (r.texture_mask & (1u << i)) {
-            d.textures[i] = texture->texture.get();
-            d.samplers[i] = &texture->sampler;
-            texture++;
+            RecordPtr<gpu::Texture> texture;
+            part(&texture, sizeof texture);
+            d.textures[i] = texture.get();
+            d.samplers[i] = &state_.samplers[i];
         } else {
             d.textures[i] = nullptr;
             d.samplers[i] = nullptr;
         }
     }
-    d.vertex_constants_whole =
-        r.whole_constants ? std::launder(reinterpret_cast<const RecordPtr<const uint8_t>*>(texture))->get() : nullptr;
+    for (uint32_t i = 0; i < 4; i++)
+        if (r.sampler_mask & (1u << i)) part(&state_.samplers[i], sizeof state_.samplers[i]);
+    d.vertex_constants_whole = nullptr;
+    if (r.parts & kDrawWholeConstants) {
+        RecordPtr<const uint8_t> whole;
+        part(&whole, sizeof whole);
+        d.vertex_constants_whole = whole.get();
+    }
+    d.colour = state_.colour;
+    d.depth = state_.depth;
     d.vertex_shader = r.vertex_shader.get();
     d.pixel_shader = r.pixel_shader.get();
     d.geometry = r.geometry.get();
@@ -58,10 +79,10 @@ void Player::draw(const DrawRecord& r) {
     d.vertex_constant_bytes = r.vertex_constant_bytes;
     d.pixel_constants = r.pixel_constants.get();
     d.pixel_constant_bytes = r.pixel_constant_bytes;
-    d.viewport = r.viewport;
-    d.scissor = &r.scissor;
-    d.state = &r.state;
-    d.blend_factor = r.blend_factor;
+    d.viewport = state_.view.viewport;
+    d.scissor = &state_.view.scissor;
+    d.state = &state_.state;
+    d.blend_factor = state_.blend_factor;
     d.stencil_ref = r.stencil_ref;
     d.without_blur = r.without_blur != 0;
     d.without_scale = r.without_scale != 0;
@@ -175,6 +196,7 @@ void Player::shoot(const RecordHeader* end_frame) {
         if (programs) sink_.use_reference_programs(true);
         if (alpha) sink_.keep_alpha_test(true);
         sink_.use_whole_constants(true);
+        state_ = shot_start_;   // the first of these records left out what the draw before the frame had
         for (const auto& record : replay_) play(reinterpret_cast<const RecordHeader*>(record.get()));
         play(end_frame);
         sink_.write_shot(frame_, programs ? "reference" : alpha ? "keep" : "whole");
@@ -195,6 +217,7 @@ bool Player::step() {
     if (!shots_.empty() && shooting()) {
         if (compare_ != ShotCompare::kNone && (type == RecordType::Draw || type == RecordType::ClearColour ||
                                                type == RecordType::ClearDepth || type == RecordType::Copy)) {
+            if (replay_.empty()) shot_start_ = state_;
             replay_.push_back(copy_of(header));
         } else if (type == RecordType::ReleaseTexture || type == RecordType::ReleaseShader ||
                    type == RecordType::ReleaseGeometry) {
