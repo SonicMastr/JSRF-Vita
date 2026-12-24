@@ -335,7 +335,8 @@ void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
     if (!on_game_thread("D3DDevice_SetStreamSource"))
         return jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
     // a repeat leaves the game thread's copy as it is, and needs no look at the buffer's facts
-    if (recorded_state.stream(stream, buffer, stride) && leaves_repeats_out()) return;
+    const uint32_t data = stream != 0 && buffer && mode() == Mode::Thread ? resource_data(buffer) : 0;
+    if (recorded_state.stream(stream, buffer, data, stride) && leaves_repeats_out()) return;
     keep_stream_source(stream, buffer, stride);
     if (recorded(SetStreamSource{{}, stream, buffer, stride})) return;
     jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);

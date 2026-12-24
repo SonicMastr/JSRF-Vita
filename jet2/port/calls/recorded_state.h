@@ -34,12 +34,15 @@ public:
         textures_[stage] = texture;
         return false;
     }
-    bool stream(uint32_t stream, const void* buffer, uint32_t stride) {
+    // `data` is the buffer's memory above stream 0, where the game thread marks it as read by reference (buffers.h),
+    // and 0 at stream 0, whose draws look it up themselves: the header is not read for them.
+    bool stream(uint32_t stream, const void* buffer, uint32_t data, uint32_t stride) {
         if (stream >= kStreams) return false;
         Stream& at = streams_[stream];
-        if ((streams_known_ & 1u << stream) && at.buffer == buffer && at.stride == stride) return true;
+        if ((streams_known_ & 1u << stream) && at.buffer == buffer && at.data == data && at.stride == stride)
+            return true;
         streams_known_ |= 1u << stream;
-        at = {buffer, stride};
+        at = {buffer, data, stride};
         return false;
     }
     // `data` is the index buffer's memory, which the device layer reads from the header when it plays the call.
@@ -85,7 +88,7 @@ private:
 
     struct Stream {
         const void* buffer;
-        uint32_t stride;
+        uint32_t data, stride;
     };
     uint32_t textures_known_ = 0, streams_known_ = 0, transforms_known_ = 0;
     bool indices_known_ = false;

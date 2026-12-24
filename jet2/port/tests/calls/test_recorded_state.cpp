@@ -82,6 +82,18 @@ TEST_CASE("left out: the index buffer's memory is part of what SetIndices says")
     CHECK(D3D__IndexData == reinterpret_cast<uint32_t*>(memory.bytes() + 64));
 }
 
+TEST_CASE("left out: above stream 0, the buffer's memory is part of what SetStreamSource says") {
+    // a buffer bound there is marked as read by reference (buffers.h), which a changed Data needs again
+    Engine engine(Mode::Thread);
+    LowMemory memory;
+    Resource buffer{1, memory.address(), 0};
+    D3DDevice_SetStreamSource(1, &buffer, 16);
+    buffer.data = memory.address() + 64;
+    D3DDevice_SetStreamSource(1, &buffer, 16);
+    D3DDevice_SetStreamSource(1, &buffer, 16);
+    CHECK(played("D3DDevice_SetStreamSource ") == 2);
+}
+
 TEST_CASE("left out: the projection is recorded every time") {
     Engine engine(Mode::Thread);
     const Matrix projection = numbered_matrix(3);
