@@ -39,6 +39,28 @@ With `--device-timing 1` the device line ends with the draws prepared and how of
 again for a changed input, never less often than the input changed; `vertex data` counts the copies of the constant
 attributes into the vertex header's buffer.
 
+## The draws' decisions (`JET2_GXM_ENCODE`)
+
+Whether a draw can do without its alpha test or blending, or draws nothing at all, is worked out from its textures,
+constants and vertices (`gxm/alpha.h`, `region.h`, `decider.h`). By default a thread of its own does that, on the
+fourth core below the mixer, between the device thread that records a draw and the render thread that plays it. Without
+that core (no CapUnlocker) the device thread does it itself. Both give the same picture. Set it with
+`--env JET2_GXM_ENCODE=<value>`, read once at start; the boot log says which is in effect.
+
+| Value | What happens |
+|---|---|
+| `thread` (default) | the encode thread decides, on the fourth core; inline when it cannot start |
+| `inline` | the device thread decides each draw as it records it |
+
+The record path's savings have switches, on by default (`--env <name>=0`, or `JET2_AB=<name>`, `profile/ab_switch.h`):
+
+| Switch | What it does |
+|---|---|
+| `JET2_M33_GXM_NOTE_USE` | a draw does not note the frame its textures and geometry are read in (a release does) |
+| `JET2_M33_GXM_PUBLISH` | draws reach the render thread in groups of 8, a new target's at once |
+| `JET2_M33_GXM_ROWCOPY` | vertex constant rows are copied a line at a time |
+| `JET2_M33_GXM_RECORD` | a draw record holds only what differs from the draw before |
+
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)
 
 A new texture's texels and a new mesh's vertices are scanned for facts that only make their draws cheaper: draws

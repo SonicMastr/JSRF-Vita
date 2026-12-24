@@ -70,6 +70,7 @@ enum class RecordType : uint16_t {
     SetVSync,
     Shutdown,
     TextureScanned,
+    Scanned,
 };
 
 // A pointer kept as words, so that records stay 4-byte aligned on a 64-bit PC. One word on the Vita.
@@ -107,6 +108,13 @@ struct ReadResult {
 //   sampler_mask bit i      samplers of the stages with a texture, lowest first; a stage with a texture and no bit keeps
 //                           the sampler last sent for it
 //   kDrawWholeConstants     the row check's second vertex block with every row (encode.h DrawInfo::check_rows)
+//   kDrawPixelFacts         of the pixel constants, what the decisions read     PixelFacts
+//   kDrawVertexAlpha        of the vertex constants, what they read             VertexAlphaFacts
+//
+// The last two are only for the decisions (decider.h), which the record's writer makes no part of: the pixel facts with
+// the first record that reads a new pixel block with the game's constants, the vertex alpha with every draw whose
+// program takes it from the constants. The decisions then change alpha, blend_off, blend_off_by_region and left_out
+// in the record, in place, before the render thread may read it.
 //
 // "samplers of the stages with a texture: the others' are not looked at" (:72).
 // Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
@@ -126,6 +134,9 @@ struct DrawRecord {
     // while they are still in cached memory. blend_off (below) was proven only by the region the draw can read
     // (region.h), which the census counts.
     uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1;
+    // left_out: the draw changes nothing, so the render thread does not play it (alpha.h kDrawsNothing); only what it
+    // changes in the player's kept parts is taken. pixel_constants_given: the game gave pixel constants.
+    uint8_t left_out : 1, pixel_constants_given : 1;
     uint8_t alpha;  // jet2::gxm::AlphaDecision (alpha.h), made by the device
     // Blending copies the source for this draw (alpha 1 everywhere, alpha.h): draw it opaque.
     uint8_t blend_off;
@@ -144,7 +155,24 @@ struct DrawRecord {
 };
 
 // DrawRecord::parts.
-constexpr uint8_t kDrawTargets = 1, kDrawView = 2, kDrawState = 4, kDrawBlend = 8, kDrawWholeConstants = 16;
+constexpr uint8_t kDrawTargets = 1, kDrawView = 2, kDrawState = 4, kDrawBlend = 8, kDrawWholeConstants = 16,
+                  kDrawPixelFacts = 32, kDrawVertexAlpha = 64;
+
+// PixelConstants (Jet2 shaders.cpp): the bytes of textureFactor.a, alphaReference.x and textureScale[0].
+constexpr uint32_t kTextureFactorAlphaBytes = 316, kAlphaReferenceBytes = 320, kTextureScaleBytes = 336;
+
+// What the decisions read of the game's pixel constants: each float as it is, or -1 where the constants end before it.
+struct PixelFacts {
+    uint32_t bytes;       // the game's pixelConstantBytes
+    float factor;         // textureFactor.a
+    float reference;      // alphaReference.x
+    float scale[4][3];    // textureScale[stage].xyz
+};
+// Of a vertex program that takes its diffuse alpha from the constants (alpha.h constant_vertex_alpha and _input).
+struct VertexAlphaFacts {
+    float alpha;
+    uint32_t input;   // jet2::gxm::AlphaInput
+};
 
 struct DrawTargets {
     RecordPtr<gpu::Texture> colour, depth;
@@ -167,7 +195,77 @@ struct DrawParts {
 constexpr uint32_t kMaxDrawRecordBytes = sizeof(DrawRecord) + sizeof(DrawTargets) + sizeof(DrawView) +
                                          sizeof(gpu::State) + 4 * sizeof(float) +
                                          4 * sizeof(RecordPtr<gpu::Texture>) + 4 * sizeof(gpu::Sampler) +
-                                         sizeof(RecordPtr<const uint8_t>);
+                                         sizeof(RecordPtr<const uint8_t>) + sizeof(PixelFacts) +
+                                         sizeof(VertexAlphaFacts);
+
+// What a draw record holds besides what it changes in the kept parts.
+struct DrawFound {
+    gpu::Texture* textures[4];
+    const uint8_t* whole_constants;   // or null
+    const uint8_t* pixel_facts;       // where the record holds a PixelFacts (copy it out: 4-byte aligned), or null
+    bool has_vertex_alpha;
+    VertexAlphaFacts vertex_alpha;    // when has_vertex_alpha
+};
+
+// Reads a draw record: what it holds of the kept parts goes into `kept`, the rest into `found`.
+inline void read_draw_record(const DrawRecord& r, DrawParts& kept, DrawFound& found) {
+    const auto* at = reinterpret_cast<const uint8_t*>(&r + 1);
+    const auto part = [&at](void* to, uint32_t size) {
+        std::memcpy(to, at, size);
+        at += size;
+    };
+    if (r.parts & kDrawTargets) {
+        DrawTargets targets;
+        part(&targets, sizeof targets);
+        kept.colour = targets.colour.get();
+        kept.depth = targets.depth.get();
+    }
+    if (r.parts & kDrawView) part(&kept.view, sizeof kept.view);
+    if (r.parts & kDrawState) part(&kept.state, sizeof kept.state);
+    if (r.parts & kDrawBlend) part(kept.blend_factor, sizeof kept.blend_factor);
+    for (uint32_t i = 0; i < 4; i++) {
+        found.textures[i] = nullptr;
+        if (!(r.texture_mask & (1u << i))) continue;
+        RecordPtr<gpu::Texture> texture;
+        part(&texture, sizeof texture);
+        found.textures[i] = texture.get();
+    }
+    for (uint32_t i = 0; i < 4; i++)
+        if (r.sampler_mask & (1u << i)) part(&kept.samplers[i], sizeof kept.samplers[i]);
+    found.whole_constants = nullptr;
+    if (r.parts & kDrawWholeConstants) {
+        RecordPtr<const uint8_t> whole;
+        part(&whole, sizeof whole);
+        found.whole_constants = whole.get();
+    }
+    found.pixel_facts = nullptr;
+    if (r.parts & kDrawPixelFacts) {
+        found.pixel_facts = at;
+        at += sizeof(PixelFacts);
+    }
+    found.has_vertex_alpha = (r.parts & kDrawVertexAlpha) != 0;
+    if (found.has_vertex_alpha) part(&found.vertex_alpha, sizeof found.vertex_alpha);
+}
+
+// What a scan of a texture or mesh found, on its way into the object's alpha facts (decider.h): applied in the order of
+// the records, then deleted.
+struct ScanResult {
+    virtual ~ScanResult() = default;
+    virtual void apply() = 0;
+};
+struct ScannedRecord {
+    RecordHeader header;
+    RecordPtr<ScanResult> result;
+};
+
+// Completes the records that need it, in place, before the render thread may read them (decider.h).
+class RecordCompleter {
+public:
+    virtual void complete(RecordHeader* record) = 0;
+
+protected:
+    ~RecordCompleter() = default;
+};
 
 // gpu.h ClearColour (:99). `all` when rects was null; otherwise `count` RECTs follow. Longer lists are several records.
 struct ClearColourRecord {
@@ -280,7 +378,8 @@ struct ShutdownRecord {
 template <class Record>
 constexpr bool kIsRecord = std::is_trivially_copyable<Record>::value && alignof(Record) <= 4 && sizeof(Record) % 4 == 0;
 static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTargets> && kIsRecord<DrawView> && kIsRecord<gpu::State> &&
-                  kIsRecord<gpu::Sampler> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>,
+                  kIsRecord<gpu::Sampler> && kIsRecord<PixelFacts> && kIsRecord<VertexAlphaFacts> &&
+                  kIsRecord<ScannedRecord> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>,
               "");
 static_assert(kIsRecord<ClearDepthRecord> && kIsRecord<CopyRecord> && kIsRecord<ReadRecord>, "");
 static_assert(kIsRecord<CreateTextureRecord> && kIsRecord<ReleaseTextureRecord> && kIsRecord<CreateShaderRecord>, "");
@@ -292,6 +391,6 @@ static_assert(kIsRecord<EndFrameRecord> && kIsRecord<PresentRecord> && kIsRecord
 // gpu.h compares these as bytes: copied as they are.
 static_assert(sizeof(gpu::State) == 24 && sizeof(gpu::Sampler) == 32, "gpu.h's State and Sampler have changed");
 // On the Vita (32-bit pointers) a draw's head is 56 bytes, and a draw like the one before with one texture is 60.
-static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 56 && kMaxDrawRecordBytes == 284), "");
+static_assert(sizeof(void*) != 4 || (sizeof(DrawRecord) == 56 && kMaxDrawRecordBytes == 352), "");
 
 }  // namespace jet2::gxm

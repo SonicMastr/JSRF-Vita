@@ -233,6 +233,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         held_.rows |= lacking;
     }
     if (new_pixel_constants) {
+        facts_stale_ = true;
         write_constants(last_pixel_constants_, block, d.pixelConstants, d.pixelConstantBytes, info.pixel_generation,
                         pixel_size);
         pixel_constants = block;
@@ -253,9 +254,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         indices = block;
     }
 
-    write_draw(d, info, DrawValues{index32, strip, index_count, vertex_size, pixel_size, vertices, indices,
-                                   vertex_constants, pixel_constants, whole_constants});
-    ring_.commit();
+    finish(write_draw(d, info, DrawValues{index32, strip, index_count, vertex_size, pixel_size, vertices, indices,
+                                          vertex_constants, pixel_constants, whole_constants}));
     // Published one by one, the render thread sees a draw at once. In groups, it sees at once the draw of a new target,
     // which is what ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry
     // at a scene's end. The rest it sees with its group, every eight records (ring.h, a few draws later), and all of
@@ -265,12 +265,37 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     return true;
 }
 
+namespace {
+
+// What the decisions read of the pixel constants (records.h PixelFacts).
+PixelFacts pixel_facts(const void* constants, uint32_t bytes) {
+    const auto at = [&](uint32_t offset) {
+        float value = -1;
+        if (offset + sizeof value <= bytes)
+            std::memcpy(&value, static_cast<const uint8_t*>(constants) + offset, sizeof value);
+        return value;
+    };
+    PixelFacts facts;
+    facts.bytes = bytes;
+    facts.factor = at(kTextureFactorAlphaBytes);
+    facts.reference = at(kAlphaReferenceBytes);
+    for (uint32_t stage = 0; stage < 4; stage++)
+        for (uint32_t i = 0; i < 3; i++) facts.scale[stage][i] = at(kTextureScaleBytes + 16 * stage + 4 * i);
+    return facts;
+}
+
+}  // namespace
+
 // The draw's record: the head, and the parts that are not as the draw before left them (records.h).
-void Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawValues& v) {
+RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawValues& v) {
     gpu::State state = d.state;
     if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
     const bool compare = sent_any_ && record_as_before.on();
     uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
+    // Without a byte of them the decisions read nothing of them, as when there are none.
+    const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
+    if (decides_ && given && facts_stale_) parts |= kDrawPixelFacts;
+    if (decides_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
     if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
         parts |= kDrawView;
@@ -293,6 +318,8 @@ void Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawVa
     if (parts & kDrawState) bytes += sizeof state;
     if (parts & kDrawBlend) bytes += sizeof sent_.blend_factor;
     if (parts & kDrawWholeConstants) bytes += sizeof(RecordPtr<const uint8_t>);
+    if (parts & kDrawPixelFacts) bytes += sizeof(PixelFacts);
+    if (parts & kDrawVertexAlpha) bytes += sizeof(VertexAlphaFacts);
 
     // Written front to back, in the order of its lines.
     DrawRecord* r = write<DrawRecord>(RecordType::Draw, bytes);
@@ -304,6 +331,8 @@ void Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawVa
     r->without_blur = info.without_blur;
     r->without_scale = info.without_scale;
     r->blend_off_by_region = info.blend_off_by_region;
+    r->left_out = 0;
+    r->pixel_constants_given = given;
     r->alpha = info.alpha;
     r->blend_off = info.blend_off;
     r->vertex_shader.set(d.vertexShader);
@@ -362,9 +391,16 @@ void Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawVa
         whole.set(v.whole_constants);
         part(&whole, sizeof whole);
     }
+    if (parts & kDrawPixelFacts) {
+        const PixelFacts facts = pixel_facts(d.pixelConstants, d.pixelConstantBytes);
+        part(&facts, sizeof facts);
+        facts_stale_ = false;
+    }
+    if (parts & kDrawVertexAlpha) part(&info.vertex_alpha, sizeof info.vertex_alpha);
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
     stats_.draw_record_bytes += bytes;
+    return &r->header;
 }
 
 bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
@@ -473,7 +509,14 @@ void Recorder::copy(gpu::Texture* to, gpu::Texture* from) {
     auto* r = write<CopyRecord>(RecordType::Copy);
     r->to.set(to);
     r->from.set(from);
-    ring_.commit();
+    finish(&r->header);
+}
+
+void Recorder::scanned(ScanResult* result) {
+    assert(decides_);
+    auto* r = write<ScannedRecord>(RecordType::Scanned);
+    r->result.set(result);
+    finish(&r->header);
 }
 
 bool Recorder::read(gpu::Texture* texture, std::vector<uint8_t>& pixels, UINT& width, UINT& height) {
@@ -509,7 +552,7 @@ void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
     r->cells_meshes = cells_meshes_;
     r->cells_bytes = cells_bytes_;
     left_out_draws_ = left_out_indices_ = 0;
-    ring_.commit();
+    finish(&r->header);
     ring_.wake();  // the rest of the frame goes to the GPU now, not when the next batch is full
     ended_ = true;
 }

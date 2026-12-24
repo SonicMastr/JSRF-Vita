@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -1030,9 +1031,9 @@ TEST_CASE("device: a shadow volume of vertex alpha 0 is not submitted, and the d
     h.drain();
     const auto draws = h.render.named("draw");
     REQUIRE(draws.size() == 2);
-    // the third draw takes the first's constant blocks: the volume left what the recorder last wrote as it was
-    CHECK(draws[1].vertex_constants_at == draws[0].vertex_constants_at);
-    CHECK(draws[1].pixel_constants_at == draws[0].pixel_constants_at);
+    // the third draw reads the first's constants again (the volume between them brought its own)
+    CHECK(draws[1].vertex_constants == draws[0].vertex_constants);
+    CHECK(draws[1].pixel_constants == draws[0].pixel_constants);
     CHECK(h.device->stats().draws == 2);
     CHECK(h.render.left_out_draws == 1);
     CHECK(h.render.left_out_indices == 3);
@@ -1521,4 +1522,146 @@ TEST_CASE("device: creations, draws, releases and copies while the scan thread r
     CHECK(last->min_alpha == 0);
     // the end comes with scans waiting
     for (uint32_t n = 0; n < 20; ++n) s.make_corner(128);
+}
+
+// ---- the encode thread (decider.h) --------------------------------------------------------------------------------
+
+namespace {
+
+// The calls the render thread was given, in words: every value byte for byte, every object by the order of its creation
+// (the two devices' objects have addresses of their own, and a freed one may be taken again), and no slot address.
+std::string in_words(Harness& h) {
+    std::map<const void*, size_t> objects;
+    size_t made = 0;
+    const auto object = [&objects, &made](const void* at) -> std::string {
+        if (at == nullptr) return "-";
+        const auto found = objects.emplace(at, made);
+        if (found.second) ++made;
+        return std::to_string(found.first->second);
+    };
+    const auto bytes = [](const void* at, size_t size) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string text = std::to_string(size) + ":";
+        for (size_t i = 0; i < size; ++i) {
+            const uint8_t b = static_cast<const uint8_t*>(at)[i];
+            text += kHex[b >> 4], text += kHex[b & 15];
+        }
+        return text;
+    };
+    std::lock_guard<std::mutex> lock(h.render.mutex);
+    std::string words;
+    for (const Call& c : h.render.calls) {
+        if (c.op.rfind("create_", 0) == 0)   // a new object, at whatever address
+            objects.erase(c.op == "create_texture" ? static_cast<const void*>(c.texture)
+                          : c.op == "create_shader" ? static_cast<const void*>(c.shader)
+                                                    : static_cast<const void*>(c.geometry));
+        words += c.op;
+        for (const void* at : {static_cast<const void*>(c.texture), static_cast<const void*>(c.source),
+                               static_cast<const void*>(c.shader), static_cast<const void*>(c.geometry),
+                               static_cast<const void*>(c.colour), static_cast<const void*>(c.depth),
+                               static_cast<const void*>(c.vertex_shader), static_cast<const void*>(c.pixel_shader)})
+            words += " " + object(at);
+        for (int i = 0; i < 4; ++i) {
+            words += " " + object(c.textures[i]);
+            if (c.textures[i]) words += " " + bytes(&c.samplers[i], sizeof c.samplers[i]);
+        }
+        words += " " + bytes(c.vertex_constants.data(), c.vertex_constants.size());
+        words += " " + bytes(c.pixel_constants.data(), c.pixel_constants.size());
+        words += " " + bytes(c.vertices.data(), c.vertices.size());
+        words += " " + bytes(c.indices.data(), c.indices.size() * 4);
+        words += " " + bytes(c.data.data(), c.data.size());
+        words += " " + std::to_string(c.stride) + " " + std::to_string(c.index_count) + " " + std::to_string(c.frame);
+        words += " " + std::to_string(c.without_blur) + std::to_string(c.without_scale) + std::to_string(c.blend_off) +
+                 std::to_string(c.blend_off_by_region) + " " + std::to_string(c.alpha);
+        if (c.op == "texture_scanned")
+            words += " " + std::to_string(c.facts.min_alpha) + " " + std::to_string(c.facts.has_grid) +
+                     (c.facts.has_grid ? " " + bytes(c.facts.grid.smallest, sizeof c.facts.grid.smallest) : std::string());
+        words += "\n";
+    }
+    words += "left out " + std::to_string(h.render.left_out_draws) + " " + std::to_string(h.render.left_out_indices);
+    words += " cells " + std::to_string(h.render.cells_meshes) + " " + std::to_string(h.render.cells_bytes);
+    words += " draws " + std::to_string(h.device->stats().draws) + "\n";
+    return words;
+}
+
+// Draws of every decision, their state changed in every way, with scans, copies, releases, creations and frames between.
+// `pace`: the device thread waits for the render thread after every `pace`-th step (0: never, so that the encode thread
+// runs behind it).
+std::string play_script(const char* mode, uint32_t pace) {
+    setenv("JET2_GXM_ENCODE", mode, 1);
+    Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand, 8u << 20, true);
+    unsetenv("JET2_GXM_ENCODE");
+    CutoutScene cutout(h);
+    SurroundedScene surrounded(h);
+    VolumeScene volume(h);
+    Scene plain(h);
+    gpu::Texture* copied = cutout.make_holed(0, 0);
+    gpu::Texture* const target = h.device->CreateTexture(target_desc(64, 64, gpu::FORMAT_BGRA8), nullptr);
+    uint32_t steps = 0;
+    const auto step = [&] {
+        if (pace != 0 && ++steps % pace == 0) h.drain();
+    };
+    const auto draw = [&](gpu::Draw& d) {
+        h.device->Submit(d);
+        step();
+    };
+    for (uint32_t n = 0; n < 60; ++n) {
+        draw(cutout.draw);
+        draw(volume.draw);
+        draw(plain.draw);
+        draw(surrounded.draw);
+        cutout.draw.textures[0] = n % 3 == 0 ? copied : cutout.make_holed(n % 4, n % 3);
+        cutout.draw.samplers[0].address[0] = n % 5 == 0 ? gpu::ADDRESS_WRAP : gpu::ADDRESS_CLAMP;
+        draw(cutout.draw);
+        plain.draw.state.blendEnable = n % 2;
+        plain.draw.state.srcColour = plain.draw.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+        plain.draw.state.dstColour = plain.draw.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+        plain.draw.viewport[2] = 100.0f + static_cast<float>(n % 7);
+        plain.draw.scissor.right = 100 + static_cast<int>(n % 5);
+        draw(plain.draw);
+        if (n % 7 == 0) volume.set_pixel_constant(316, n % 14 == 0 ? 0.0f : 0.5f);
+        if (n % 11 == 0) volume.use_alphas(n % 22 == 0 ? std::vector<float>{0, 0, 0} : std::vector<float>{0, 1, 0});
+        if (n % 4 == 0) {
+            h.device->Copy(target, plain.colour);
+            step();
+        }
+        if (n % 9 == 0) {
+            gpu::Texture* const released = copied;
+            h.device->Release(released);
+            copied = cutout.make_holed(1, 1);
+            if (cutout.draw.textures[0] == released) cutout.draw.textures[0] = copied;   // as the game: not drawn again
+            step();
+        }
+        if (n % 6 == 0) h.scan();
+        if (n % 2 == 0) {
+            h.frame(plain.colour);
+            step();
+        }
+    }
+    h.scan();
+    h.frame();
+    draw(cutout.draw);
+    draw(volume.draw);
+    h.frame();
+    h.drain();
+    return in_words(h);
+}
+
+}  // namespace
+
+TEST_CASE("device: the render thread is given the same calls, byte for byte, inline and on the encode thread") {
+    const std::string inline_calls = play_script("inline", 0);
+    CHECK(inline_calls.find(" " + std::to_string(static_cast<int>(AlphaDecision::kRemovedRegion)) + "\n") !=
+          std::string::npos);
+    CHECK(inline_calls.find("left out 0 ") == std::string::npos);
+    for (const uint32_t pace : {0u, 1u, 3u}) {
+        CAPTURE(pace);
+        const std::string threaded = play_script("thread", pace);
+        const bool logged = std::any_of(log_lines().begin(), log_lines().end(), [](const std::string& line) {
+            return line.find("encode thread (JET2_GXM_ENCODE=thread)") != std::string::npos;
+        });
+        CHECK(logged);
+        REQUIRE(threaded.size() == inline_calls.size());
+        CHECK(threaded == inline_calls);
+    }
 }

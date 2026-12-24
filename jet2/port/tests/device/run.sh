@@ -34,7 +34,7 @@ includes=(-I"$gxm" -I"$repo/external/doctest/doctest" -I"$repo/jet2/port/tests/b
 sources=()
 for name in ring encode decode texture_data texture_formats textures textures_convert geometry targets memory \
     frame_slots bank programs resources stats alpha alpha_rows draw_census region create_times \
-    constant_plan scans scan_queue gpu_gxm; do
+    constant_plan scans scan_queue decider gpu_gxm; do
     sources+=("$gxm/$name.cpp")
 done
 sources+=("$repo/jet2/port/profile/ab_switch.cpp")
@@ -44,6 +44,8 @@ echo "== optimised"
 g++ -std=c++17 -O2 "${warnings[@]}" -pthread "${includes[@]}" "-DJET2_TEST_FOLDER=\"$out\"" "${tests[@]}" \
     "${sources[@]}" -o "$out/device_tests"
 "$out/device_tests"
+# the draws' decisions on the device thread (the run above has them on the encode thread)
+JET2_GXM_ENCODE=inline "$out/device_tests"
 
 echo "== ThreadSanitizer"
 g++ -std=c++17 -O1 -g -fsanitize=thread "${warnings[@]}" -pthread "${includes[@]}" "-DJET2_TEST_FOLDER=\"$out\"" \

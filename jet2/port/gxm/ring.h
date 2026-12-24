@@ -16,6 +16,12 @@
 // - A full ring makes the producer wait; so does ending a frame while the consumer is still on the frame before.
 // Positions count bytes since the start and wrap at 2^32; only their differences are used.
 //
+// A stage (add_stage; M33a) is a third thread between the two: a record the producer publishes is first the stage's, which
+// reads it and may change it in place, and the consumer sees it once the stage has passed it (staged_). The producer's
+// wake() wakes the stage instead of the consumer. The stage publishes what it passed every publish_every records and
+// whenever it has passed all it saw, wakes the consumer every wake_every records, and flushes (publishes and wakes)
+// before it sleeps, so that (a) to (c) below still hold: a sleeping producer's records reach the consumer.
+//
 // Why neither side sleeps for ever, and drained() is never early (spec M30-D17). The sleeping protocol itself is
 // described in ring.cpp.
 // (a) A producer sleeps for a position no later than what the wake() before its sleep published. The consumer gets
@@ -102,7 +108,7 @@ public:
         since_publish_ = 0;
         head_.store(head_local_, std::memory_order_release);
     }
-    void wake();       // publishes, and wakes the consumer if it sleeps
+    void wake();       // publishes, and wakes the consumer (with a stage, the stage) if it sleeps
     void end_frame();  // after the frame's last record: wake, then wait until the consumer finished the frame before
     void drain();      // waits until the consumer has popped every record
     bool drained() const;   // true when it has, so drain() would not wait (spec M30-D7)
@@ -115,6 +121,23 @@ public:
     void pop();                   // done with front()'s record: its bytes may be written again
     void sleep(const std::atomic<bool>* stop = nullptr);   // until there is a record or `stop` is set
 
+    // ---- the stage's thread ----
+
+    // Before any thread uses the ring. `stage_wake`: what the stage sleeps on.
+    void add_stage(WakeSignal& stage_wake) {
+        stage_wake_ = &stage_wake;
+        consumer_head_ = &staged_;
+    }
+    RecordHeader* stage_front();   // the oldest record not passed, or null
+    void stage_pass();             // done with stage_front()'s record: the consumer may have it
+    void stage_flush();            // the consumer has every record passed, and is woken if it sleeps
+    void stage_sleep(const std::atomic<bool>* stop = nullptr);   // flushes, then sleeps until a record or `stop`
+    void remove_stage() {          // add_stage undone, before any other thread uses the ring
+        stage_wake_ = nullptr;
+        consumer_head_ = &head_;
+    }
+    void wake_stage() { stage_wake_->post(); }   // any thread: after setting the flag stage_sleep() looks at
+
 private:
     // reserve() for a record that needs a padding record before it, a new look at the consumer's position, or a wait.
     __attribute__((noinline, cold)) void* reserve_slow(uint32_t bytes);
@@ -122,11 +145,14 @@ private:
     void advance(uint32_t bytes);             // the consumer is done with `bytes` at read_: a record, or padding
     bool producer_waits_for_read() const;     // a hint for advance()
     void publish_popped();                    // tail_ = read_, and the producer is woken if that is its position
+    void wake_if_asleep(std::atomic<bool>& asleep, WakeSignal& signal);
 
     uint8_t* const memory_;
     const uint32_t capacity_, mask_, wake_every_, publish_every_;
     WakeSignal& consumer_wake_;
     WakeSignal& producer_wake_;
+    WakeSignal* stage_wake_ = nullptr;   // add_stage
+    const std::atomic<uint32_t>* consumer_head_ = &head_;   // the end of what the consumer may pop
 
     // Each side's words on their own lines, so that one side's writes do not evict the other's (Cortex-A9: 32 bytes).
     alignas(64) std::atomic<uint32_t> head_{0};  // written by the producer: the end of what is published
@@ -142,6 +168,13 @@ private:
     uint32_t since_publish_ = 0;           // records committed since the last publish
     uint32_t frame_end_ = 0;               // head_ at the last end_frame()
     RingStats stats_;
+
+    alignas(64) std::atomic<uint32_t> staged_{0};   // written by the stage: the end of what it passed
+    alignas(64) std::atomic<bool> stage_asleep_{false};
+
+    alignas(64) uint32_t stage_read_ = 0;   // the stage's own
+    uint32_t stage_head_seen_ = 0;          // head_ as the stage last read it
+    uint32_t stage_since_publish_ = 0, stage_since_wake_ = 0;   // records passed since each
 
     alignas(64) uint32_t read_ = 0;  // the consumer's own
     uint32_t head_seen_ = 0;         // head_ as the consumer last read it

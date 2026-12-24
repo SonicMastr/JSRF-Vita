@@ -117,6 +117,19 @@ TEST_CASE("the scan thread is below every thread with a deadline, on the cores t
     jet2::set_device_thread(false);
 }
 
+// The encode thread (gxm/decider.h) runs only on the fourth core, where nothing it does may delay the mixer.
+TEST_CASE("the encode thread shares the fourth core below the mixer and the vblank, above the scans") {
+    for (bool device_thread : {false, true}) {
+        jet2::set_device_thread(device_thread);
+        const Placement encode = jet2::placement_for(Role::Encode, true);
+        CHECK(encode.cpu_mask == kCpu3);
+        CHECK(encode.priority > jet2::placement_for(Role::Mixer, true).priority);
+        CHECK(encode.priority > jet2::placement_for(Role::VBlank, true).priority);
+        CHECK(encode.priority < jet2::placement_for(Role::Scan, true).priority);
+    }
+    jet2::set_device_thread(false);
+}
+
 TEST_CASE("without the fourth core nothing names it, and only mixer, vblank and the scan thread move") {
     for (Role role : all_roles()) {
         const Placement with = jet2::placement_for(role, true);
@@ -174,6 +187,7 @@ constexpr Row kToday[] = {
     {Role::IoWorker, kCpu2, kCpu2, 112},     {Role::Worker, kCpu2, kCpu2, 140},
     {Role::Graffiti, kOffGame, kOffGame, 180}, {Role::LogWriter, kOffGame, kOffGame, 185},
     {Role::Scan, kCpu0 | kCpu3, kCpu0 | kCpu2, 170},
+    {Role::Encode, kCpu3, kCpu2, 96},
     {Role::Unknown, kOffGame, kOffGame, 160},
 };
 static_assert(sizeof kToday / sizeof kToday[0] == (size_t)Role::Count, "a row for every role");
@@ -230,7 +244,10 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         if (role != Role::Game && role != Role::Device && (p.cpu_mask & (kCpu0 | kCpu1))) CHECK(p.priority >= 128);
         // The mixer can be busy for 0.1 s and more without a pause, and there is no time slicing: nothing that has to
         // keep up with it may wait under it on its core. CRI feeds the music's 0.37 s buffer, the file threads feed CRI.
-        if (role != Role::VBlank && role != Role::Mixer && role != Role::Watchdog && p.priority < 128)
+        // The one exception is the encode thread (M33a): the fourth core is the only one with time left, and it waits
+        // under the mixer at worst as long as the device thread would take to do its work itself (JET2_GXM_ENCODE).
+        if (role != Role::VBlank && role != Role::Mixer && role != Role::Watchdog && role != Role::Encode &&
+            p.priority < 128)
             CHECK(p.cpu_mask != kCpu3);
     }
 

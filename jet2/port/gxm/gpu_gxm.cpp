@@ -13,6 +13,7 @@
 
 #include "../profile/ab_switch.h"
 #include "create_times.h"
+#include "decider.h"
 #include "decode.h"
 #include "draw_census.h"
 #include "scans.h"
@@ -64,6 +65,51 @@ GxmDevice* g_live_device = nullptr;  // for jet2_gxm_log_stats
 // objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
 // (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
 jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
+
+// M33a: whether the draws' decisions are made on a thread of their own (decider.h), read once at start.
+bool wants_encode_thread() {
+    const char* value = std::getenv("JET2_GXM_ENCODE");
+    return value == nullptr || std::strcmp(value, "inline") != 0;
+}
+
+// The encode thread's: what it works with, set before it starts.
+struct EncodeThread {
+    Ring* ring = nullptr;
+    Decider* decider = nullptr;
+    uint32_t float_control = 0;   // the device thread's (scan_queue.h): the decisions compare floats as it would
+    std::atomic<bool> stop{false};
+};
+
+void encode_main(void* argument) {
+    EncodeThread& thread = *static_cast<EncodeThread*>(argument);
+    set_float_control(thread.float_control);
+    decide_on_stage(*thread.ring, *thread.decider, thread.stop);
+}
+
+// What a scan of a texture found for the decisions.
+struct TextureScanned final : ScanResult {
+    gpu::Texture* texture = nullptr;
+    uint8_t min_alpha = 0;
+    std::unique_ptr<AlphaGrid> grid;
+    void apply() override {
+        texture->min_alpha = min_alpha;
+        texture->alpha_grid = std::move(grid);
+    }
+};
+
+// And of a mesh. What was remembered of its "not known" is forgotten (here alone: an object is published once).
+struct GeometryScanned final : ScanResult {
+    gpu::Geometry* geometry = nullptr;
+    GeometryScan scan;
+    void apply() override {
+        std::memcpy(geometry->min_w, scan.min_w, sizeof geometry->min_w);
+        std::memcpy(geometry->max_w, scan.max_w, sizeof geometry->max_w);
+        geometry->zero_w = scan.zero_w;
+        std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
+        geometry->triangle_cells = std::move(scan.triangle_cells);
+        for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
+    }
+};
 
 }  // namespace
 
@@ -119,6 +165,11 @@ struct GxmDevice::Impl {
     HeapStaging staging;
     InlineResourceWorker worker;
     std::unique_ptr<Recorder> recorder;
+    // The draws' decisions (decider.h): on the encode thread while it runs, else by this thread as it records.
+    std::unique_ptr<Decider> decider;
+    std::unique_ptr<WakeSignal> encode_wake;
+    EncodeThread encode;
+    bool encoding = false;   // the encode thread runs
 
     // The scans of new textures and meshes on a thread of their own (scan_queue.h); null: the device thread scans at
     // creation. After staging, whose blocks the queue releases.
@@ -150,11 +201,7 @@ struct GxmDevice::Impl {
 
     // What a sampled unit gets when the game has bound nothing the program can sample.
     gpu::Texture* white_2d = nullptr;
-    // JET2_GXM_DISCARD=keep: every program keeps the game's alpha test, for comparing on the device
-    bool keep_alpha_test = false;
-    // JET2_GXM_DISCARD=check: draws that draw nothing are recorded too, and the sink leaves them out itself (alpha.h)
-    bool record_left_out = false;
-    BlendedTest blended_test = BlendedTest::kRules;   // JET2_GXM_DISCARD=keep-blended or drop-blended (alpha.h)
+    Decider::Options decisions;   // JET2_GXM_DISCARD
     gpu::Texture* white_cube = nullptr;
     gpu::Sampler stand_in_sampler{};
 
@@ -179,6 +226,12 @@ GxmDevice::~GxmDevice() {
     if (i.started) {
         i.recorder->shutdown();  // the sink waits for the GPU: after this nothing reads the memory
         i.platform->join();
+    }
+    // the encode thread has passed every record the render thread played
+    if (i.encoding) {
+        i.encode.stop.store(true, std::memory_order_seq_cst);
+        i.ring->wake_stage();
+        i.platform->join_encode_thread();
     }
     // after the render thread, which releases its share of the blocks first; the queue releases those never scanned
     if (i.scans) {
@@ -229,14 +282,14 @@ bool GxmDevice::make_stand_in_textures() {
     for (uint8_t& address : i.stand_in_sampler.address) address = gpu::ADDRESS_CLAMP;
     i.stand_in_sampler.maxAnisotropy = 1;
     const char* discard = std::getenv("JET2_GXM_DISCARD");
-    i.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
-    i.record_left_out = discard != nullptr && std::strcmp(discard, "check") == 0;
-    i.blended_test = blended_test_named(discard);
-    log(discard != nullptr && std::strcmp(discard, "check") == 0 ? "gxm: alpha test check: shot frames are drawn twice"
-        : i.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
-        : i.blended_test == BlendedTest::kKeep
+    i.decisions.keep_alpha_test = discard != nullptr && std::strcmp(discard, "keep") == 0;
+    i.decisions.record_left_out = discard != nullptr && std::strcmp(discard, "check") == 0;
+    i.decisions.blended_test = blended_test_named(discard);
+    log(i.decisions.record_left_out ? "gxm: alpha test check: shot frames are drawn twice"
+        : i.decisions.keep_alpha_test ? "gxm: alpha test kept in every program (JET2_GXM_DISCARD=keep)"
+        : i.decisions.blended_test == BlendedTest::kKeep
             ? "gxm: alpha test kept in every blended draw (JET2_GXM_DISCARD=keep-blended)"
-        : i.blended_test == BlendedTest::kDrop
+        : i.decisions.blended_test == BlendedTest::kDrop
             ? "gxm: alpha test dropped from every blended draw: NOT the game's picture (JET2_GXM_DISCARD=drop-blended)"
             : "gxm: alpha test removed from draws where it cannot fail");
     return i.white_2d && i.white_cube;
@@ -252,6 +305,26 @@ void GxmDevice::read_rows_mode() {
             ? "gxm: constant row check (JET2_GXM_ROWS=check), but no shot frames: nothing is checked"
         : i.rows_mode == RowsMode::kCheck ? "gxm: constant row check: shot frames are drawn twice"
                                           : "gxm: constants: only the rows a draw reads are written");
+}
+
+// JET2_GXM_ENCODE: where the draws' decisions are made (decider.h).
+void GxmDevice::start_decisions() {
+    Impl& i = *impl_;
+    i.decider = std::make_unique<Decider>(i.decisions);
+    const bool wanted = wants_encode_thread();
+    if (wanted) i.encode_wake = i.platform->make_wake_signal("jet2 encode");
+    if (i.encode_wake) {
+        i.ring->add_stage(*i.encode_wake);
+        i.encode.ring = i.ring.get();
+        i.encode.decider = i.decider.get();
+        i.encode.float_control = float_control();
+        i.encoding = i.platform->start_encode_thread(&encode_main, &i.encode);
+        if (!i.encoding) i.ring->remove_stage();
+    }
+    i.recorder->use_decider(i.encoding ? nullptr : i.decider.get());
+    log(i.encoding ? "gxm: draws are decided on the encode thread (JET2_GXM_ENCODE=thread)"
+        : !wanted  ? "gxm: draws are decided as they are recorded (JET2_GXM_ENCODE=inline)"
+                   : "gxm: no encode thread: draws are decided as they are recorded");
 }
 
 // JET2_GXM_SCANS: where new textures and meshes are scanned (README).
@@ -305,6 +378,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
+    start_decisions();   // the stage before the render thread looks at the ring
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
                                   i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr,
@@ -387,206 +461,6 @@ void GxmDevice::note_use(gpu::Geometry* geometry) {
     if (geometry) impl_->geometry.note_use(*geometry->kept, impl_->recorder->release_frame());
 }
 
-// ---- the alpha test (alpha.h) -------------------------------------------------------------------------------------
-
-namespace {
-
-// The float at `offset` bytes of the constants; -1 when they end before it.
-float float_constant(const void* constants, uint32_t bytes, uint32_t offset) {
-    float value = -1;
-    if (constants != nullptr && offset + sizeof value <= bytes)
-        std::memcpy(&value, static_cast<const uint8_t*>(constants) + offset, sizeof value);
-    return value;
-}
-
-float constant_alpha(const void* constants, uint32_t bytes, uint32_t offset) {
-    const float value = float_constant(constants, bytes, offset);
-    return value > 1 ? 1 : value;
-}
-
-// PixelConstants (Jet2 shaders.cpp): textureFactor.a and alphaReference.x
-constexpr uint32_t kTextureFactorAlpha = 316, kAlphaReference = 320, kTextureScale = 336;
-
-// The smallest alpha of the inputs `formula` multiplies, for this draw. `unkept`: the vertex colour is in vertices of
-// the draw's own, which are not examined.
-AlphaBounds alpha_bounds(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula, bool& unkept) {
-    AlphaBounds bounds;
-    unkept = false;
-    for (int unit = 0; unit < 4; ++unit) {
-        const gpu::Texture* texture = info.textures[unit];
-        if (formula.texture[unit] == 0 || texture == nullptr || texture->desc.target) continue;
-        float smallest = texture->min_alpha / 255.0f;
-        const gpu::Sampler* sampler = info.samplers[unit];
-        if (sampler != nullptr && (sampler->address[0] == gpu::ADDRESS_BORDER ||
-                                   sampler->address[1] == gpu::ADDRESS_BORDER ||
-                                   sampler->address[2] == gpu::ADDRESS_BORDER))
-            smallest = std::min(smallest, sampler->border[3]);
-        bounds.texture[unit] = smallest;
-    }
-    if (formula.factor != 0)
-        bounds.factor = constant_alpha(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha);
-    if (formula.vertex == 0) return bounds;
-    const VertexAlpha& from = draw.vertexShader->vertex_alpha;
-    if (from.kind == VertexAlpha::kAttribute) {
-        unkept = draw.geometry == nullptr;
-        const uint16_t mask = draw.vertexShader->ref.mask;
-        if (!unkept && (mask >> from.attribute & 1))
-            bounds.vertex = draw.geometry->min_w[attribute_offset(mask, from.attribute) / kVertexVectorBytes];
-    } else {
-        bounds.vertex = constant_vertex_alpha(from, draw.vertexConstants, draw.vertexConstantBytes);
-    }
-    return bounds;
-}
-
-// The draw's inputs as the proof that every fragment fails the test sees them (alpha.h). A game texture's texels are of
-// 8 bits, so finite, as is its border colour, a D3DCOLOR; a target's content is not known. The vertices of the draw's own
-// are not examined.
-AlphaInputs alpha_inputs(const gpu::Draw& draw, const DrawInfo& info) {
-    AlphaInputs inputs;
-    for (int unit = 0; unit < 4; ++unit) {
-        const gpu::Texture* texture = info.textures[unit];
-        if (texture != nullptr && !texture->desc.target) inputs.texture[unit] = AlphaInput::kFinite;
-    }
-    inputs.factor = alpha_input(float_constant(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha));
-    const VertexAlpha& from = draw.vertexShader->vertex_alpha;
-    const uint16_t mask = draw.vertexShader->ref.mask;
-    if (from.kind != VertexAlpha::kAttribute) {
-        inputs.vertex = constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes);
-    } else if (draw.geometry != nullptr && (mask >> from.attribute & 1)) {
-        const uint32_t slot = attribute_offset(mask, from.attribute) / kVertexVectorBytes;
-        inputs.vertex = vertex_input(draw.geometry->min_w[slot], draw.geometry->max_w[slot]);
-    }
-    return inputs;
-}
-
-// Whether an input that the formula multiplies may be exactly 0 everywhere. Without one no draw can be proven to draw
-// nothing, and nearly every draw is without one: this is all that they pay for the proof.
-inline bool may_have_zero_input(const gpu::Draw& draw, const AlphaFormula& formula) {
-    if (formula.factor != 0 && float_constant(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha) == 0)
-        return true;
-    if (formula.vertex == 0) return false;
-    const VertexAlpha& from = draw.vertexShader->vertex_alpha;
-    if (from.kind == VertexAlpha::kAttribute) return draw.geometry != nullptr && draw.geometry->zero_w != 0;
-    return constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes) == AlphaInput::kZero;
-}
-
-// Out of line: it runs for a few draws a frame, and the code of the others' path stays short for the instruction cache.
-[[gnu::noinline]] bool draws_nothing(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula,
-                                     float reference) {
-    return every_fragment_fails(formula, alpha_inputs(draw, info), reference);
-}
-
-// The triangles a draw makes of its kept geometry's indices (region.h): the sink draws them all, in this topology.
-CellOrder cell_order(const gpu::State& state) {
-    if (state.wireframe) return CellOrder::kNone;   // the edges of a triangle of no area are drawn too
-    if (state.topology == gpu::TOPOLOGY_TRIANGLES) return CellOrder::kList;
-    return state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP ? CellOrder::kStrip : CellOrder::kNone;
-}
-
-// Replaces the smallest alpha of each texture whose grid and coordinate box are both known by that of the texels the draw
-// can read (region.h): in `by_box` as the box of its coordinates bounds them, in `by_triangles` as its triangles do too,
-// which is never less. False when there was no such texture.
-bool bound_by_region(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula, AlphaBounds& by_box,
-                     AlphaBounds& by_triangles) {
-    if (draw.geometry == nullptr) return false;
-    bool bounded = false;
-    const uint16_t mask = draw.vertexShader->ref.mask;
-    for (int unit = 0; unit < 4; ++unit) {
-        const gpu::Texture* texture = info.textures[unit];
-        const gpu::Sampler* sampler = info.samplers[unit];
-        const int attribute = draw.vertexShader->coordinates[unit];
-        if (formula.texture[unit] == 0 || (formula.plain >> unit & 1) == 0 || texture == nullptr ||
-            !texture->alpha_grid || sampler == nullptr || attribute < 0 || (mask >> attribute & 1) == 0 ||
-            draw.pixelConstants == nullptr || draw.pixelConstantBytes < kTextureScale + 16u * (unit + 1))
-            continue;
-        // the blur's taps reach past the box, unless the program drawn has none. An anisotropic sampler needs no rule of
-        // its own: the sink draws it as bilinear (state.cpp sampler_words, "anisotropic filtering is linear
-        // filtering"), so a sample reads the two texels a side around its coordinate, at whichever level; the grid
-        // holds every level's texels with a texel of that level as the margin (region.h fold_alpha_level).
-        const float* scale = reinterpret_cast<const float*>(static_cast<const uint8_t*>(draw.pixelConstants) +
-                                                            kTextureScale + 16 * unit);
-        if (!info.without_blur && scale[2] != 0) continue;
-        const auto repeats = [](uint8_t mode) { return mode == gpu::ADDRESS_WRAP; };
-        const auto clamps = [](uint8_t mode) { return mode == gpu::ADDRESS_CLAMP; };
-        const uint8_t u = sampler->address[0], v = sampler->address[1];
-        if ((!repeats(u) && !clamps(u)) || (!repeats(v) && !clamps(v))) continue;
-        const uint32_t slot = attribute_offset(mask, static_cast<uint8_t>(attribute)) / kVertexVectorBytes;
-        const CoordinateBox& box = draw.geometry->boxes[slot];
-        if (!box.known || !(scale[0] >= 0) || !(scale[1] >= 0)) continue;
-        const RegionBounds smallest = remembered_min_alpha(
-            draw.geometry->region_memo[unit], *texture->alpha_grid, texture->desc.width, texture->desc.height, box, slot,
-            scale[0], scale[1], repeats(u), repeats(v), draw.geometry->triangle_cells, cell_order(draw.state));
-        by_box.texture[unit] = smallest.box / 255.0f;
-        by_triangles.texture[unit] = smallest.triangles / 255.0f;
-        bounded = true;
-    }
-    return bounded;
-}
-
-AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool keep, BlendedTest blended_test) {
-    const gpu::Shader& pixel = *draw.pixelShader;
-    if (pixel.discard.bits == 0) return AlphaDecision::kNoTest;
-    if (keep) return AlphaDecision::kKeptSwitch;
-    if (draw.state.blendEnable && blended_test == BlendedTest::kKeep) return AlphaDecision::kKeptSwitch;
-    if (pixel.discard.bits != kAlphaTest) return AlphaDecision::kKeptOtherDiscard;
-    const AlphaFormula& formula = pixel.formula;
-    const bool has_reference = draw.pixelConstants != nullptr && draw.pixelConstantBytes >= kAlphaReference + 4;
-    const float reference = has_reference ? float_constant(draw.pixelConstants, draw.pixelConstantBytes, kAlphaReference)
-                                          : 255.0f;
-    // First: a draw that draws nothing needs no program without the test. Not with a fallback of the bank's, which is
-    // not the game's program, nor where the reference is past the game's constants (the program reads 0 there, which
-    // keeps an alpha of 0 with a >= r).
-    if (has_reference && !pixel.ref.fallback && !draw.vertexShader->ref.fallback &&
-        may_have_zero_input(draw, formula) && draws_nothing(draw, info, formula, reference))
-        return AlphaDecision::kDrawsNothing;
-    if (pixel.ref.notest < 0) return AlphaDecision::kKeptNoVariant;
-    // the measurement that is not the game's picture (alpha.h): the test goes even where it decides a depth write
-    if (draw.state.blendEnable && blended_test == BlendedTest::kDrop && pixel.discard.greater && reference == 0)
-        return AlphaDecision::kRemovedBlend;
-    // a blended draw of a > 0 that writes no depth: what the test drops would have changed nothing
-    if (pixel.discard.greater && reference == 0 &&
-        zero_alpha(draw.state, draw.depth != nullptr) == ZeroAlpha::kChangesNothing)
-        return AlphaDecision::kRemovedBlend;
-    if (!formula.known) return AlphaDecision::kKeptFormula;
-    bool unkept = false;
-    AlphaBounds bounds = alpha_bounds(draw, info, formula, unkept);
-    AlphaDecision decision = prove_alpha_test(formula, bounds, static_cast<uint32_t>(reference));
-    AlphaBounds by_triangles = bounds;
-    if (decision == AlphaDecision::kKeptTexture && bound_by_region(draw, info, formula, bounds, by_triangles)) {
-        decision = prove_alpha_test(formula, bounds, static_cast<uint32_t>(reference));
-        if (decision == AlphaDecision::kRemovedOpaque) return AlphaDecision::kRemovedRegion;
-        if (decision == AlphaDecision::kKeptTexture) {
-            decision = prove_alpha_test(formula, by_triangles, static_cast<uint32_t>(reference));
-            if (decision == AlphaDecision::kRemovedOpaque) return AlphaDecision::kRemovedTriangles;
-            if (decision == AlphaDecision::kKeptTexture) return AlphaDecision::kKeptRegion;
-        }
-    }
-    return decision == AlphaDecision::kKeptVertex && unkept ? AlphaDecision::kKeptUnkept : decision;
-}
-
-// Whether a blended draw can be drawn without blending: its blend copies the source at alpha 1, every fragment's alpha
-// is 1, and no discard is left to make it punch-through anyway. `by_region`: the whole textures do not show the alpha to
-// be 1, the region the draw can read does (region.h).
-bool blend_is_off(const gpu::Draw& draw, const DrawInfo& info, AlphaDecision decision, bool keep, bool& by_region) {
-    by_region = false;
-    if (keep || !blend_copies_at_alpha_one(draw.state)) return false;
-    if (decision != AlphaDecision::kNoTest && !removes_test(decision)) return false;
-    const AlphaFormula& formula = draw.pixelShader->formula;
-    if (!formula.known) return false;
-    bool unkept = false;
-    AlphaBounds bounds = alpha_bounds(draw, info, formula, unkept);
-    if (alpha_is_one(formula, bounds)) return true;
-    // The grid holds the smallest alpha of each cell over every level, with the levels' margins. So where the cells that
-    // the draw's coordinates can read are all 255, every texel that any sample of the draw can touch is 255, and a
-    // filtered sample of such texels is 1: what the whole-texture rule assumes too. The triangles' bound is never below
-    // the box's, so it alone decides.
-    AlphaBounds by_box = bounds;
-    by_region = bound_by_region(draw, info, formula, by_box, bounds) && alpha_is_one(formula, bounds);
-    return by_region;
-}
-
-}  // namespace
-
 // ---- publication (scans.h, scan_queue.h) --------------------------------------------------------------------------
 
 std::unique_ptr<ScanJob> GxmDevice::scan_job(void* block, uint32_t bytes) const {
@@ -607,22 +481,19 @@ void GxmDevice::publish_scans() {
         times.bytes += job->bytes;
         times.us += job->us;
         times.most_frames = std::max(times.most_frames, static_cast<uint32_t>(i.frames) - job->created_frame);
-        // neither: released, or written over, since (cancel_scan)
+        // neither: released, or written over, since (cancel_scan). Earlier draws read the object as it was: the
+        // decisions take the result at its place among the records.
         if (job->texture) {
             job->texture->scan = nullptr;
-            publish(*job->texture, std::move(job->texture_scan));
+            i.recorder->scanned(publish(*job->texture, std::move(job->texture_scan)).release());
         } else if (job->geometry) {
             job->geometry->scan = nullptr;
-            publish(*job->geometry, std::move(job->geometry_scan));
+            i.recorder->scanned(publish(*job->geometry, std::move(job->geometry_scan)).release());
         }
     }
 }
 
 namespace {
-
-uint32_t cells_bytes_of(const gpu::Geometry& geometry) {
-    return static_cast<uint32_t>(geometry.triangle_cells.size() * sizeof(TriangleCells));
-}
 
 // The object is released or written over: what its scan finds is for nothing now.
 void cancel_scan(gpu::Texture& texture) {
@@ -638,37 +509,39 @@ void cancel_scan(gpu::Geometry& geometry) {
 
 }  // namespace
 
-// What a scan found, into the object. What was remembered of its "not known" is forgotten (here alone: an object is
-// published once).
-void GxmDevice::publish(gpu::Texture& texture, TextureScan&& scan) {
+// What the device thread keeps of a scan goes in here; what the decisions read is returned, to be applied in the order
+// of the records (decider.h).
+std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Texture& texture, TextureScan&& scan) {
     Impl& i = *impl_;
-    texture.min_alpha = scan.min_alpha;
     if (scan.grid) scan.grid->serial = ++i.grid_serials;
-    texture.alpha_grid = std::move(scan.grid);
     if (i.census) {
         TextureFacts facts{scan.min_alpha,   0, scan.zero_first, scan.texels_first,
                            scan.zero_rest, scan.texels_rest};
-        if (texture.alpha_grid) {
+        if (scan.grid) {
             facts.has_grid = 1;
-            facts.grid = *texture.alpha_grid;
+            facts.grid = *scan.grid;
         }
         i.recorder->texture_scanned(&texture, facts);
     }
+    auto result = std::make_unique<TextureScanned>();
+    result->texture = &texture;
+    result->min_alpha = scan.min_alpha;
+    result->grid = std::move(scan.grid);
+    return result;
 }
 
-void GxmDevice::publish(gpu::Geometry& geometry, GeometryScan&& scan) {
-    std::memcpy(geometry.min_w, scan.min_w, sizeof geometry.min_w);
-    std::memcpy(geometry.max_w, scan.max_w, sizeof geometry.max_w);
-    geometry.zero_w = scan.zero_w;
-    std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry.boxes);
-    geometry.triangle_cells = std::move(scan.triangle_cells);
-    if (!geometry.triangle_cells.empty()) {
+std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Geometry& geometry, GeometryScan&& scan) {
+    geometry.cells_bytes = static_cast<uint32_t>(scan.triangle_cells.size() * sizeof(TriangleCells));
+    if (geometry.cells_bytes != 0) {
         impl_->cells_meshes++;
-        impl_->cells_bytes += cells_bytes_of(geometry);
+        impl_->cells_bytes += geometry.cells_bytes;
     }
     geometry.address_values = std::move(scan.address_values);
     geometry.row_memo = RowMemo();   // made without the addresses: all of c[]
-    for (RegionMemo& memo : geometry.region_memo) memo = RegionMemo();
+    auto result = std::make_unique<GeometryScanned>();
+    result->geometry = &geometry;
+    result->scan = std::move(scan);
+    return result;
 }
 
 // ---- textures, shaders, geometry ----------------------------------------------------------------------------------
@@ -717,7 +590,7 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
         i.scans->push(std::move(job));
     } else if (from_data) {
         if (deferred) scan = scan_texture(desc, initial, i.census);   // the staging cannot share its blocks
-        publish(*handle, std::move(scan));
+        publish(*handle, std::move(scan))->apply();   // no record names it yet
         if (i.scans) i.scan_times.at_once++;
     }
     if (from_data) {
@@ -842,7 +715,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
         i.scans->push(std::move(job));
     } else {
         if (deferred) scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
-        publish(*handle, std::move(scan));
+        publish(*handle, std::move(scan))->apply();
         if (i.scans) i.scan_times.at_once++;
     }
     GeometryTimes& times = i.geometry_times;
@@ -858,9 +731,9 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
     Impl& i = *impl_;
     i.recorder->release_geometry(geometry);
     cancel_scan(*geometry);
-    if (!geometry->triangle_cells.empty()) {
+    if (geometry->cells_bytes != 0) {
         i.cells_meshes--;
-        i.cells_bytes -= cells_bytes_of(*geometry);
+        i.cells_bytes -= geometry->cells_bytes;
     }
     note_use(geometry);
     i.geometry.release(geometry->kept);
@@ -942,19 +815,15 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
     info.without_scale =
         info.without_blur && scale_is_one(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
     if (pixel.samplers) fill_sampled_units(pixel, info);
-    const AlphaDecision decision = decide_alpha(draw, info, i.keep_alpha_test, i.blended_test);
-    // A draw whose every fragment fails the test changes nothing: it is not submitted, only counted for the census
-    // (alpha.h). JET2_GXM_DISCARD=check records it all the same: the sink leaves it out of a shot's first drawing and
-    // draws it in the second, with the test, and the comparison shows on the device that no pixel differs.
-    if (decision == AlphaDecision::kDrawsNothing && !i.record_left_out) {
-        i.recorder->leave_out(draw.indexCount);
-        return;
-    }
-    info.alpha = static_cast<uint8_t>(decision);
-    bool by_region = false;
-    info.blend_off = blend_is_off(draw, info, decision, i.keep_alpha_test, by_region);
-    info.blend_off_by_region = by_region;
     const gpu::Shader& vertex = *draw.vertexShader;
+    // What the decisions need of the vertex constants; the rest of what they read is in the record (decider.h).
+    const VertexAlpha& from = vertex.vertex_alpha;
+    if (from.kind == VertexAlpha::kConstant || from.kind == VertexAlpha::kProduct) {
+        info.vertex_alpha_given = true;
+        info.vertex_alpha.alpha = constant_vertex_alpha(from, draw.vertexConstants, draw.vertexConstantBytes);
+        info.vertex_alpha.input =
+            static_cast<uint32_t>(constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes));
+    }
     if (vertex.constants.known) {
         info.vertex_rows = &vertex.constants.claim;
         if (vertex.constants.relative) narrow_rows(vertex, draw, info);
@@ -983,11 +852,8 @@ void GxmDevice::ClearDepth(gpu::Texture* target, bool depth, bool stencil, float
 }
 
 void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
-    if (to) {
-        cancel_scan(*to);   // a scan under way would bring the old texels' answer back
-        to->min_alpha = 0;
-        to->alpha_grid.reset();
-    }
+    // a scan under way would bring the old texels' answer back; the decisions forget theirs at the copy's record
+    if (to) cancel_scan(*to);
     note_use(to);
     note_use(from);
     impl_->recorder->copy(to, from);
@@ -1024,7 +890,7 @@ Stats GxmDevice::stats() const {
     const RingStats& ring = i.ring->stats();
     Stats stats;
     stats.frames = i.frames;
-    stats.draws = recorder.draws;
+    stats.draws = recorder.draws - i.decider->left_out_draws();
     stats.dropped_draws = recorder.dropped_draws;
     stats.slot_bytes = recorder.slot_bytes;
     stats.vertex_constant_bytes = recorder.vertex_constant_bytes;
