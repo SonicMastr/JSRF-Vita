@@ -144,10 +144,6 @@ const RunView* RunPass::view_of(const gpu::Draw& draw, const PositionForm& form)
     return &view_;
 }
 
-void RunPass::ahead(const gpu::Draw& draw) {
-    if (draw.geometry != nullptr) __builtin_prefetch(&draw.geometry->run_box);
-}
-
 void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     if (!testing_) return;   // no mode, or auto while the GPU's vertex job is light
     const gpu::Geometry* const geometry = draw.geometry;

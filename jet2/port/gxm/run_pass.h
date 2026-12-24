@@ -119,8 +119,8 @@ public:
     std::atomic<uint32_t>* vertex_job_us() { return &vertex_job_us_; }
     // Once a frame, on the recording thread: whether the next frame's draws are tested.
     void frame();
-    // Called where a draw begins to be looked at, before attach: asks for the line of its mesh that attach reads.
-    static void ahead(const gpu::Draw& draw);
+    // Whether the draws are tested now: a draw then asks early for the line of its mesh that attach reads.
+    bool testing() const { return testing_; }
     // Called for every draw before it is recorded: tests the draw's runs and, when not all of the mesh is to be drawn,
     // gives `info.runs` the ranges. They last until the next call.
     void attach(const gpu::Draw& draw, DrawInfo& info);
