@@ -272,6 +272,8 @@ struct GxmDevice::Impl {
     bool started = false;  // the render thread runs
     uint64_t frames = 0, failed_creations = 0;
     Stats logged;          // as of the last stats line
+    RecorderStats logged_rows;   // and the recorder's counts, for JET2_M49_COUNT's line
+    bool count_rows = false;     // JET2_M49_COUNT=1
     uint64_t logged_at_ns = 0;
     uint64_t logged_packet_bytes = 0;
     uint32_t grid_serials = 0;   // numbers each texture's alpha grid (region.h RegionMemo)
@@ -359,12 +361,17 @@ void GxmDevice::read_rows_mode() {
     Impl& i = *impl_;
     const char* rows = std::getenv("JET2_GXM_ROWS");
     i.rows_mode = rows_mode_named(rows);
+    const char* count = std::getenv("JET2_M49_COUNT");
+    i.count_rows = count != nullptr && std::strcmp(count, "1") == 0;
     if (i.rows_mode == RowsMode::kCheck) i.checked_frames = frames_named(std::getenv("JET2_SHOT_FRAMES"));
     log(i.rows_mode == RowsMode::kAll       ? "gxm: every row of a program's constants is written (JET2_GXM_ROWS=all)"
         : i.rows_mode == RowsMode::kCheck && i.checked_frames.empty()
             ? "gxm: constant row check (JET2_GXM_ROWS=check), but no shot frames: nothing is checked"
         : i.rows_mode == RowsMode::kCheck ? "gxm: constant row check: shot frames are drawn twice"
                                           : "gxm: constants: only the rows a draw reads are written");
+    const RowCheck copied = check_row_copies();
+    log("gxm: row copy check: " + std::to_string(copied.cases) + " cases, " + std::to_string(copied.failures) +
+        " failures" + (copied.failures != 0 ? "; JET2_M49_ROW_SPANS is off for this run" : ""));
 }
 
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
@@ -720,6 +727,11 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         }
     }
     if (stage == gpu::STAGE_PIXEL) {
+        if (shader->ref.full >= 0) {
+            const BankProgram full = i.bank.at(static_cast<uint32_t>(shader->ref.full));
+            shader->full_samplers = full.samplers;
+            shader->full_cubes = full.cubes;
+        }
         shader->discard = discard_facts(source);
         shader->formula = alpha_formula(source);
     } else {
@@ -951,6 +963,11 @@ void GxmDevice::log_stats() {
         log(line);
     }
     log(stats_line(since, now - i.logged_at_ns));
+    if (i.count_rows) {
+        const RecorderStats recorder = i.recorder->stats();   // the recording half is still settled (stats)
+        log(rows_line(recorder, i.logged_rows, since.frames).c_str());
+        i.logged_rows = recorder;
+    }
     i.logged = current;
     i.logged_at_ns = now;
 }

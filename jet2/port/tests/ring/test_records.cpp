@@ -214,6 +214,134 @@ TEST_CASE("records: a record leaves out what the draw before left, and the sink 
     }
 }
 
+// M49 (JET2_M49_RECORD): a part whose generation the record writer has seen is not compared again.
+TEST_CASE("records: a part of the generation sent last is not compared; with the switch off it is") {
+    for (const bool quick : {true, false}) {
+        CAPTURE(quick);
+        std::unique_ptr<SwitchOff> off;
+        if (!quick) off = std::make_unique<SwitchOff>("JET2_M49_RECORD");
+        Path path;
+        SampleDraw sample;
+        sample.draw.geometry = &g_geometry;
+        jet2::gxm::DrawInfo info(sample.draw);
+        info.view_generation = 1;
+        info.state_generation = 2;
+        for (int i = 0; i < 4; i++) info.sampler_generation[i] = 3 + i;
+        const gpu::Draw first = sample.draw;
+        path.recorder.submit(sample.draw, info);
+        // changed bytes under the same generations: a broken promise, which only the comparison sees
+        sample.draw.viewport[2] = 100;
+        sample.draw.state.stencilFunc ^= 1;
+        sample.draw.blendFactor[3] = 2;
+        sample.draw.samplers[2].lodBias = 3;
+        path.recorder.submit(sample.draw, info);
+        path.play();
+        REQUIRE(path.sink.draws.size() == 2);
+        const gpu::Draw& want = quick ? first : sample.draw;
+        CHECK(std::memcmp(path.sink.draws[1].viewport, want.viewport, 16) == 0);
+        CHECK(same_bytes(path.sink.draws[1].state, want.state));
+        CHECK(std::memcmp(path.sink.draws[1].blend_factor, want.blendFactor, 16) == 0);
+        CHECK(same_bytes(path.sink.draws[1].samplers[2], want.samplers[2]));
+    }
+}
+
+TEST_CASE("records: the topology is compared whatever the state's generation says") {
+    Path path;
+    SampleDraw sample;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.state_generation = 2;
+    path.recorder.submit(sample.draw, info);
+    sample.draw.state.topology = gpu::TOPOLOGY_LINE_STRIP;   // streamed: recorded as a list of lines
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    CHECK(path.sink.draws.at(1).state.topology == gpu::TOPOLOGY_LINES);
+}
+
+TEST_CASE("records: with generations that change when the bytes do, the records are those of the comparisons") {
+    uint32_t random = 2463534242u;
+    const auto below = [&random](uint32_t n) {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        return random % n;
+    };
+    Path quick, compared;
+    SampleDraw sample;
+    sample.draw.geometry = &g_geometry;
+    gpu::Sampler stand_in{};
+    std::memset(&stand_in, 0x3C, sizeof stand_in);
+    uint32_t generation = 10, view = 1, state = 2, sampler[4] = {3, 4, 5, 6};
+    for (int turn = 0; turn < 4000; turn++) {
+        CAPTURE(turn);
+        gpu::Draw& d = sample.draw;
+        // a few parts change, each with a new generation; now and then a new generation for the same bytes, or none
+        if (below(4) == 0) {
+            d.viewport[below(4)] = static_cast<float>(below(3));
+            view = ++generation;
+        }
+        if (below(6) == 0) {
+            d.scissor.right = static_cast<int>(100 + below(3));
+            view = ++generation;
+        }
+        if (below(4) == 0) {
+            d.state.stencilFunc = static_cast<decltype(d.state.stencilFunc)>(below(3));
+            state = ++generation;
+        }
+        if (below(8) == 0) {
+            d.blendFactor[below(4)] = static_cast<float>(below(3));
+            state = ++generation;
+        }
+        const uint32_t stage = below(4);
+        if (below(3) == 0) {
+            d.samplers[stage].lodBias = static_cast<float>(below(3));
+            sampler[stage] = ++generation;
+        }
+        if (below(10) == 0) view = ++generation;
+        if (below(10) == 0) sampler[stage] = ++generation;
+        if (below(6) == 0) d.textures[below(4)] = below(2) ? &g_textures[2 + below(4)] : nullptr;
+        if (below(9) == 0) d.colour = &g_textures[below(2) * 7];
+        jet2::gxm::DrawInfo info(d);
+        info.view_generation = below(12) == 0 ? 0 : view;
+        info.state_generation = below(12) == 0 ? 0 : state;
+        for (int i = 0; i < 4; i++) info.sampler_generation[i] = below(12) == 0 ? 0 : sampler[i];
+        const uint32_t replaced = below(8);
+        if (replaced < 4) {   // a unit the program samples with nothing it can take
+            info.textures[replaced] = &g_textures[5];
+            info.samplers[replaced] = &stand_in;
+            info.sampler_generation[replaced] = jet2::gxm::kStandInSamplerGeneration;
+        }
+        uint64_t bytes[2];
+        for (int way = 0; way < 2; way++) {
+            std::unique_ptr<SwitchOff> off;
+            if (way == 1) off = std::make_unique<SwitchOff>("JET2_M49_RECORD");
+            Path& path = way ? compared : quick;
+            const uint64_t before = path.recorder.stats().draw_record_bytes;
+            path.recorder.submit(d, info);
+            bytes[way] = path.recorder.stats().draw_record_bytes - before;
+            path.play();
+        }
+        CHECK(bytes[0] == bytes[1]);
+        const CapturedDraw& got = quick.sink.draws.back();
+        const CapturedDraw& want = compared.sink.draws.back();
+        CHECK(got.colour == want.colour);
+        CHECK(std::memcmp(got.viewport, want.viewport, 16) == 0);
+        CHECK(same_bytes(got.scissor, want.scissor));
+        CHECK(same_bytes(got.state, want.state));
+        CHECK(std::memcmp(got.blend_factor, want.blend_factor, 16) == 0);
+        for (int i = 0; i < 4; i++) {
+            CHECK(got.textures[i] == want.textures[i]);
+            if (want.textures[i]) CHECK(same_bytes(got.samplers[i], want.samplers[i]));
+        }
+        if (turn % 50 == 49) {
+            for (Path* path : {&quick, &compared}) {
+                path->recorder.present();
+                path->play();
+                path->sink.draws.clear();
+            }
+        }
+    }
+}
+
 TEST_CASE("records: a draw carries every field, its data copied out of the caller's memory") {
     Path path;
     SampleDraw sample;

@@ -432,6 +432,7 @@ ConstantPlan constant_plan(std::string_view source, uint16_t attributes) {
     plan.rows = rows;
     plan.fixed = found.rows;
     plan.claim = found.rows;
+    plan.claim_spans = row_spans(plan.claim);
     if (found.offsets.empty()) return plan;
 
     const Member* c = member_named(members, "c");
@@ -441,6 +442,7 @@ ConstantPlan constant_plan(std::string_view source, uint16_t attributes) {
     plan.constants = static_cast<uint16_t>(c->count);
     plan.offsets = found.offsets;
     plan.claim.add(c->first, c->count);
+    plan.claim_spans = row_spans(plan.claim);
 
     ConstantPlan narrowed = plan;
     Reader body{tokens, static_cast<size_t>(found.main)};

@@ -60,6 +60,8 @@ struct Shader {
     // many bytes of constants, zero past what the game sends.
     uint16_t buffer_bytes = 0;
     uint8_t samplers = 0, cubes = 0;  // texture units the program samples, and which of those as cube maps
+    // The same of the full program alone, which blur_is_off and scale_is_one read (scale_masks.h).
+    uint8_t full_samplers = 0, full_cubes = 0;
     jet2::gxm::DiscardFacts discard;  // why the pixel program can discard (draw_census.h)
     jet2::gxm::AlphaFormula formula;       // of a pixel program's alpha (alpha.h)
     jet2::gxm::VertexAlpha vertex_alpha;   // of a vertex program's diffuse colour
