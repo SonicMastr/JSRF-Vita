@@ -17,6 +17,7 @@
 #include <cstring>
 #include <new>
 
+#include "../../../profile/core_load.h"
 #include "../os.h"
 
 namespace jet2::os {
@@ -127,6 +128,7 @@ bool thread_start(void (*entry)(void*), void* argument, const ThreadSpec& spec, 
                                              (int)spec.cpu_mask, nullptr);
     if (uid < 0) return false;
     if (id) *id = (uint32_t)uid;
+    jet2::profile::core_load_thread(uid, spec.name);
     Start start{entry, argument};
     // The argument block is copied to the new thread.
     if (sceKernelStartThread(uid, sizeof start, &start) < 0) {
