@@ -12,10 +12,12 @@ out="$repo/build/jet2-game-tests"
 mkdir -p "$out"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_game_patches.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_walk_order.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -U__x86_64__ -I "$tests_dir/neon_shim" -c \
     "$repo/jet2/port/engine/GameLoops.cpp" -o "$out/GameLoops.o"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_walk_ahead.cpp" -o "$out/walk_ahead.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
-    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" -o "$out/tests"
+    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" -o "$out/tests"
 "$out/tests"

@@ -90,6 +90,94 @@ GAME_EDITS = [
 ]
 
 
+# Ask ahead (walk_ahead.h): walking these lists, the game thread of a crowded scene mostly waits for memory (the
+# m31c capture of the Dogenzaka market). Each edit adds a step that asks for the lines of an object met some steps
+# later in the walk's last pass; nothing else of a walk changes.
+WALK_AHEAD = (Path(__file__).resolve().parent / 'walk_ahead.h').as_posix()
+WALK_INCLUDE = f'#include "{WALK_AHEAD}"   // jet2/port/game: the walks ask ahead\n'
+ASKS = 'the walk asks for the lines it reads ahead of time'
+ACTION = 'JSRF/Event/Action.cpp'
+EFFECT_LIST = 'JSRF/Effect/CEffectList.cpp'
+
+
+WALK_EDITS = [
+    # The two walks of the action tree recurse; the call for the root (CActRoot, the one action without a parent)
+    # restarts the count.
+    (ACTION,
+     'void CActBase::recursiveExec0Default() {\n'
+     '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n',
+     WALK_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
+     '\tif (this->m_lpParent == NULL) jet2_exec0_walk.start();   // [jet2/port/game] ask ahead\n'
+     '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n'
+     '\t\tjet2_exec0_walk.meet(lpAct);\n', 1, ASKS),
+    (ACTION,
+     'void CActBase::recursiveExec1Default() {\n\tCActBase* lpAct = this;\n\twhile (lpAct) {\n'
+     '\t\tCActBase* lpSibling = lpAct->m_lpSiblingNext;\n',
+     'void CActBase::recursiveExec1Default() {\n'
+     '\tif (this->m_lpParent == NULL) jet2_exec1_walk.start();   // [jet2/port/game] ask ahead\n'
+     '\tCActBase* lpAct = this;\n\twhile (lpAct) {\n'
+     '\t\tCActBase* lpSibling = lpAct->m_lpSiblingNext;\n'
+     '\t\tjet2_exec1_walk.meet(lpAct);\n', 1, ASKS),
+    # The five drawMany functions (Default and the four other modes) have the same text.
+    (ACTION, '\tCActBase * lpAct;\n\n\tif (flagFilterAny1 & 0x1110) {\n',
+     '\tCActBase * lpAct;\n\tunsigned jet2Step = 0, jet2Sorted = 0;   // [jet2/port/game] ask ahead\n\n'
+     '\tif (flagFilterAny1 & 0x1110) {\n', 5, ASKS),
+    (ACTION, '\t\t\tlpAct = this;\n\t\t\tdo {\n',
+     '\t\t\tlpAct = this;\n\t\t\tdo {\n\t\t\t\tjet2_draw_walk.meet(jet2Step++, lpAct);\n', 5, ASKS),
+    (ACTION, '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n',
+     '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n'
+     '\t\t\t\tjet2_sorted_walk.meet(jet2Sorted++, lpAct);\n', 5, ASKS),
+    (ACTION, '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n',
+     '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n'
+     '\t\t\tjet2_draw_walk.meet(jet2Step++, lpAct);\n', 5, ASKS),
+
+    # CEffectList's five loops. The limit DrawScale gives is read once a walk: an element's step or draw cannot change
+    # the options it comes from, so it is the same float in every turn of the loop.
+    (EFFECT_LIST,
+     'void CEffectList::Exec0Default() {\n\tTICK_EVERY(this);\n'
+     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
+     '\t\tif (element->cameraDistance < 400.0f * DrawScale()) {\n',
+     WALK_INCLUDE + 'void CEffectList::Exec0Default() {\n\tTICK_EVERY(this);\n'
+     '\tauto & walk = jet2_effect_exec0.of(this);   // [jet2/port/game] ask ahead; DrawScale once\n'
+     '\tunsigned step = 0;\n'
+     '\tconst float limit = 400.0f * DrawScale();\n'
+     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
+     '\t\twalk.meet(step++, element);\n'
+     '\t\tif (element->cameraDistance < limit) {\n', 1, ASKS),
+    (EFFECT_LIST,
+     'void CEffectList::Exec1Default() {\n'
+     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
+     '\t\tif (element->cameraDistance <= 400.0f * DrawScale() && ',
+     'void CEffectList::Exec1Default() {\n'
+     '\tauto & walk = jet2_effect_exec1.of(this);   // [jet2/port/game] ask ahead; DrawScale once\n'
+     '\tunsigned step = 0;\n'
+     '\tconst float limit = 400.0f * DrawScale();\n'
+     '\tfor (EffectElement * element = this->first; element != NULL; element = element->next) {\n'
+     '\t\twalk.meet(step++, element);\n'
+     '\t\tif (element->cameraDistance <= limit && ', 1, ASKS),
+    (EFFECT_LIST,
+     '\tfor (element = this->first; element != NULL; element = element->next) {\n\t\tPushMatrix();\n',
+     '\tauto & drawWalk = jet2_effect_draw.of(this);   // [jet2/port/game] ask ahead\n'
+     '\tauto & shadowWalk = jet2_effect_shadow.of(this);\n'
+     '\tunsigned step = 0;\n'
+     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
+     '\t\tdrawWalk.meet(step++, element);\n\t\tPushMatrix();\n', 1, ASKS),
+    (EFFECT_LIST,
+     '\tfor (; element != NULL; element = element->next) {\n',
+     '\tstep = 0;\n\tfor (; element != NULL; element = element->next) {\n\t\tshadowWalk.meet(step++, element);\n', 1, ASKS),
+    (EFFECT_LIST,
+     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
+     '\t\tif ((element->flags & 2) == 0 && element->visibility == 2 && '
+     'element->cameraDistance <= 50.0f * DrawScale()) {\n',
+     '\tconst float close = 50.0f * DrawScale();\n'
+     '\tstep = 0;\n'
+     '\tfor (element = this->first; element != NULL; element = element->next) {\n'
+     '\t\tshadowWalk.meet(step++, element);\n'
+     '\t\tif ((element->flags & 2) == 0 && element->visibility == 2 && element->cameraDistance <= close) {\n', 1, ASKS),
+]
+GAME_EDITS += WALK_EDITS
+
+
 # Late ticks (jet2/port/device/late_ticks.h). A draw marks what it drew; the next tick's steps read the marks (stage
 # objects and pickups take part in that tick's collisions only if drawn) and clear them for the next draw. A late tick
 # is not drawn, so its steps must leave the marks as the last drawn tick left them. Every site where a step clears or
