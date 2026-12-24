@@ -1,0 +1,9 @@
+// The speed switches of the game thread's particle, pickup and stage object walks (game/object_walks.h). The game's
+// units ask through plain functions, because they are compiled with the game's packing.
+#include "ab_switch.h"
+
+namespace {
+jet2::ab::Switch s_pickups("JET2_M33_PICKUPS");       // the pickups' walks ask ahead; unseen ones skip their matrix
+}
+
+extern "C" int jet2_m33_pickups_on(void) { return s_pickups.on(); }
