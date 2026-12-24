@@ -369,6 +369,9 @@ void GxmDevice::read_rows_mode() {
             ? "gxm: constant row check (JET2_GXM_ROWS=check), but no shot frames: nothing is checked"
         : i.rows_mode == RowsMode::kCheck ? "gxm: constant row check: shot frames are drawn twice"
                                           : "gxm: constants: only the rows a draw reads are written");
+    const RowCheck copied = check_row_copies();
+    log("gxm: row copy check: " + std::to_string(copied.cases) + " cases, " + std::to_string(copied.failures) +
+        " failures" + (copied.failures != 0 ? "; JET2_M49_ROW_SPANS is off for this run" : ""));
 }
 
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
