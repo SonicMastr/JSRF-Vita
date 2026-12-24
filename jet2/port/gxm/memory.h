@@ -2,9 +2,6 @@
 // GPU memory for the Jet2 gxm renderer: the pool budget, a sub-allocating arena with deferred free, and the one
 // interface that maps real memory. No libgxm call and no <psp2/...> include here: memory_vita.cpp does the mapping,
 // tests use a fake (jet2/port/tests/mem/fake_memory.h).
-//
-// The extent allocator is copied from our libs/rhi/src/gxm/m17/texture_arena.{h,cpp} (spec M17-D3), and the deferred
-// free follows the same idea.
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -21,7 +18,7 @@ namespace jet2gxm {
 
 // Frames are numbered by the device. The GPU writes the number of each finished frame into a notification word, which
 // is 32 bits wide (SceGxmNotification::value, Graphics guide 3.7; VitaSDK psp2/gxm.h), so numbers wrap and are
-// compared with a signed window (as libs/rhi/src/gxm/m17/slot_ring.h serial_pending).
+// compared with a signed window.
 inline bool serial_reached(uint32_t completed, uint32_t serial) { return uint32_t(completed - serial) < 0x80000000u; }
 // True when a is later than b.
 inline bool serial_after(uint32_t a, uint32_t b) { return a != b && serial_reached(a, b); }
@@ -37,7 +34,7 @@ enum class MemoryKind : uint8_t {
 enum class MemoryAccess : uint8_t { Read, ReadWrite };   // what the GPU may do (SceGxmMemoryAttribFlags)
 
 // Memblock sizes must be whole pages: 256 KiB of CDRAM, 4 KiB of main memory (Graphics guide 3.2). Contiguous memory
-// is handed out in whole MiB: a finding of ours (libs/rhi/src/gxm/m17/budget.h, notes/2026-10-11-m16-gxm-depth-memory.md)
+// is handed out in whole MiB: a finding of ours (notes/2026-10-11-m16-gxm-depth-memory.md)
 // that the guide does not mention.
 constexpr uint32_t granule_of(MemoryKind kind) {
     return kind == MemoryKind::Cdram || kind == MemoryKind::Libgxm ? 256u << 10
@@ -131,8 +128,8 @@ std::string budget_line(const BudgetEntry& entry);
 
 // ---- free extents --------------------------------------------------------------------------------------------------
 
-// Free extents of a byte range: best fit, merge on free. Copied from libs/rhi/src/gxm/m17/texture_arena.{h,cpp}, where
-// the reason for best fit is written out (spec M17-D3): small textures fill small holes and large holes survive.
+// Free extents of a byte range: best fit, merge on free. Best fit (spec M17-D3): small textures fill small holes and
+// large holes survive.
 class ExtentAllocator {
 public:
     explicit ExtentAllocator(uint32_t total_bytes);

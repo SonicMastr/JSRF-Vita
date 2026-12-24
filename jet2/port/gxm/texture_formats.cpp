@@ -37,8 +37,8 @@ void place_swizzled_levels(TexturePlan& plan) {
     plan.face_bytes = offset;
 }
 
-// One linear level, stride 8 texels: the stride sceGxmTextureInitLinear assumes (our M17 finding,
-// libs/rhi/src/gxm/m17/vita/texture_arena_vita.h; the guide only says "implicit stride").
+// One linear level, stride 8 texels: the stride sceGxmTextureInitLinear assumes (our M17 finding;
+// the guide only says "implicit stride").
 void place_linear_level(TexturePlan& plan) {
     LevelPlan level{};
     level.width = plan.width;

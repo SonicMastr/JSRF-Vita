@@ -1,6 +1,6 @@
 // VirtualAlloc, the heap calls and the memory report.
 //
-// The Vita cannot reserve address space without memory behind it (libs/xplat/src/vita/vm.cpp), so a reservation is a
+// The Vita cannot reserve address space without memory behind it, so a reservation is a
 // real allocation: MEM_RESERVE costs what MEM_COMMIT does. The game only ever asks for both together. Commit state and
 // protection are bookkeeping only (user memory blocks cannot change protection); writing to a PAGE_READONLY page
 // works, where Windows would fault.

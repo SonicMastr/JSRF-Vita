@@ -1,5 +1,4 @@
-// jet2.cfg, in the format of the project's other Vita builds (host_common/cli's option file): one "--option value" a
-// line, '#' comments, a UTF-8 byte order mark and CR line ends allowed.
+// jet2.cfg: one "--option value" a line, '#' comments, a UTF-8 byte order mark and CR line ends allowed.
 #include <jet2_platform.h>
 
 #include <stdio.h>

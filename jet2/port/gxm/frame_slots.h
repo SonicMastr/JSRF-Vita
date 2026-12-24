@@ -6,11 +6,11 @@
 // every frame; memory.h's frame-slot budget). Offsets are from the block's start: base() + offset is the pointer.
 //
 // Slots are taken in order. begin_frame(serial) takes the next one; a frame that fills its slot continues into the one
-// after (our M17 slot ring's rule, libs/rhi/src/gxm/m17/slot_ring.h), which costs no memory that would otherwise
-// idle. Overflow policy, so that no draw is dropped silently: a frame that needs a slot the GPU still reads gets
-// nullptr with waiting_can_help() true, and the caller waits for blocking_serial() (sceGxmNotificationWait), calls
-// retire(), and asks again (a stall, counted). A single request larger than a slot, or a frame that has filled every
-// slot, gets nullptr with waiting_can_help() false (counted in stats().refused): the caller must report it.
+// after, which costs no memory that would otherwise idle. Overflow policy, so that no draw is dropped silently: a frame
+// that needs a slot the GPU still reads gets nullptr with waiting_can_help() true, and the caller waits for
+// blocking_serial() (sceGxmNotificationWait), calls retire(), and asks again (a stall, counted). A single request larger
+// than a slot, or a frame that has filled every slot, gets nullptr with waiting_can_help() false (counted in
+// stats().refused): the caller must report it.
 //
 // Threads: one producer calls everything but retire(); retire() may be called from another thread (the one that sees
 // the GPU's notifications).
@@ -33,7 +33,7 @@ struct FrameSlotStats {
 class FrameSlots {
 public:
     static constexpr uint32_t kSlots = 3;
-    // The SGX may read 3 bytes past the last attribute, so a slot's end is never used (M17 slot_ring.h).
+    // The SGX may read 3 bytes past the last attribute, so a slot's end is never used.
     static constexpr uint32_t kGuardBytes = 16;
 
     // `base` is page aligned and holds kSlots * slot_bytes.

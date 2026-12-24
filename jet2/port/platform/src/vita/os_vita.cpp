@@ -95,8 +95,7 @@ bool signal_wait(Signal* signal, uint64_t timeout_us) {
 uint64_t monotonic_us() { return sceKernelGetProcessTimeWide(); }
 
 void sleep_us(uint64_t us) {
-    // There is no yield: a 1 us delay gives up the core. (sceKernelDelayThreadCB(0) is rejected on a devkit:
-    // libs/xplat/src/vita/sleep.cpp.)
+    // There is no yield: a 1 us delay gives up the core. (sceKernelDelayThreadCB(0) is rejected on a devkit.)
     if (us == 0) us = 1;
     while (us > 0) {
         const uint64_t part = std::min(us, kChunkUs);
@@ -125,7 +124,7 @@ bool thread_start(void (*entry)(void*), void* argument, const ThreadSpec& spec, 
     if (uid < 0) return false;
     if (id) *id = (uint32_t)uid;
     Start start{entry, argument};
-    // The argument block is copied to the new thread (as libs/xplat/src/vita/thread_placed.cpp relies on).
+    // The argument block is copied to the new thread.
     if (sceKernelStartThread(uid, sizeof start, &start) < 0) {
         sceKernelDeleteThread(uid);
         return false;
@@ -138,7 +137,7 @@ void thread_exit_current() {
     __builtin_unreachable();
 }
 
-// Thread id 0 names the calling thread (libs/xplat/src/vita/thread_placed.cpp).
+// Thread id 0 names the calling thread.
 void thread_set_priority(uint32_t id, int priority) { sceKernelChangeThreadPriority((SceUID)id, priority); }
 
 void thread_set_cpu_mask(uint32_t id, uint32_t mask) {
@@ -158,8 +157,7 @@ bool thread_stack(uint32_t id, uintptr_t* base, size_t* bytes) {
 
 bool cpu_usable(unsigned cpu) {
     if (cpu > 3) return false;
-    // A dormant thread bound to the core: creation is refused for a core the process may not use
-    // (libs/xplat/src/vita/thread_placed.cpp's probe).
+    // A dormant thread bound to the core: creation is refused for a core the process may not use.
     const SceUID probe = sceKernelCreateThread(
         "jet2 cpu probe", [](SceSize, void*) -> int { return 0; }, kLowestUserPriority, 0x1000, 0,
         (int)(SCE_KERNEL_CPU_MASK_USER_0 << cpu), nullptr);

@@ -14,7 +14,7 @@
 namespace jet2gxm {
 
 // Position of (x, y) in a swizzled width x height (both powers of two) grid: y's bit first, then x's, the rest of the
-// longer side packed (copied from libs/rhi/src/gxm/m17/texture_layout.cpp, itself from the SDK's swizzle.cpp).
+// longer side packed (as the SDK's swizzle.cpp does).
 uint32_t morton_index(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
 // One whole level: `dst` is the level's first byte (plan.level[level].offset), `row_pitch` the source's bytes per row
