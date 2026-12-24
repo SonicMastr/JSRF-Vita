@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "compare.h"
+#include "pixel_windows.h"
 
 namespace jet2::device {
 
@@ -115,6 +116,11 @@ constexpr std::array<uint16_t, kPreparedWords> make_word_parts() {
 }
 
 inline constexpr std::array<uint16_t, kPreparedWords> kWordParts = make_word_parts();
+// and the windows of the pixel key's digest each word lies in (pixel_windows.h)
+static_assert(pixel_digest::kStateWordCount == kPreparedWords &&
+              pixel_digest::kStateRenderWords == kPreparedRenderWords &&
+              pixel_digest::kStateStageWords == kPreparedStageWords);
+inline constexpr auto kWordWindows = pixel_digest::make_word_windows();
 
 enum class PrepareMode : uint8_t { kParts, kFull, kCheck };
 
@@ -173,9 +179,21 @@ public:
 
     // The state words [first, first + count) were written.
     void words_changed(uint32_t first, uint32_t count) {
-        uint32_t parts = 0;
-        for (uint32_t i = 0; i < count; i++) parts |= kWordParts[first + i];
+        uint32_t parts = 0, windows = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            parts |= kWordParts[first + i];
+            windows |= kWordWindows[first + i];
+        }
         dirty_ |= parts;
+        key_windows_ |= windows;
+    }
+
+    // The windows of the pixel key's digest that hold a word written since this was last asked (PixelKeyDigester).
+    // The words alone mark them: everything_changed() makes parts again, the words are as they were.
+    uint32_t take_key_windows() {
+        const uint32_t windows = key_windows_;
+        key_windows_ = 0;
+        return windows;
     }
 
     void prepared_a_draw() { census.prepared++; }
@@ -257,6 +275,7 @@ private:
 
     uint64_t said_us_ = 0;
     uint32_t dirty_ = kAllParts;
+    uint32_t key_windows_ = pixel_digest::kAllWindows;
     uint32_t geometry_serial_ = 0, defaults_serial_ = 0;
     uint32_t screen_held_[2] = {}, defaults_held_[2] = {};
     uint32_t key_[6] = {};

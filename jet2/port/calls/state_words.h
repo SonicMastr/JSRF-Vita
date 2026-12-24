@@ -32,7 +32,7 @@ public:
     }
     // What flush() would emit, written one run after the other into `runs` as the word first | count << 16 and then the
     // run's words, for one record of them all (StateRuns, records.h). Answers the words written; `runs` holds kRunWords.
-    // `counted` gets the number of runs, so that the caller need not walk them again to count them (JET2_M38_SYNC).
+    // `counted` gets the number of runs, so that the caller need not walk them again to count them.
     uint32_t flush_runs(const uint32_t* render, const uint32_t* texture, StateMarks& marks, uint32_t* runs,
                         bool by_lines, uint32_t* counted = nullptr) {
         // The mark words with a mark, found first: most draws have one or two, and a loop over all nine with its

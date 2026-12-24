@@ -76,6 +76,8 @@ ab::Switch kept_hot("JET2_M33_TABLE");
 ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
 ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
+ab::Switch changed_windows("JET2_M47_DIGEST");
+ab::Switch one_barrier("JET2_M47_BARRIER");
 ab::Switch scalar_compare("JET2_M33_SCALAR");
 bool timing = false;
 bool sampled = false;

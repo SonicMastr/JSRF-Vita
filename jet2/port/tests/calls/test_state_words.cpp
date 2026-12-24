@@ -245,7 +245,7 @@ TEST_CASE("state words: the runs of one flush, one after the other, are what flu
         uint32_t runs[kRunWords];
         uint32_t counted = 0;
         const uint32_t used = by_runs.flush_runs(game.render, game.texture, marks, runs, by_lines, &counted);
-        CHECK(counted == run_count);   // the log line's words are then `used` less one a run (JET2_M38_SYNC)
+        CHECK(counted == run_count);   // the log line's words are then `used` less one a run
         CHECK(marks_are_clear(marks));
         CHECK(std::vector<uint32_t>(runs, runs + used) == expected);
         apply_state_runs(runs, used, device.render, device.texture);
