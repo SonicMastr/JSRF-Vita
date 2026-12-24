@@ -68,9 +68,10 @@ it, and `other`, which is the system's threads and those the port does not name;
 
     core 3: 1011 ms: idle 104, other 252 (most 29 of 100), encode 508, vblank 3, sound mixer 116
 
-The fourth core is the system's own and only lent (CapUnlocker). Its threads run there above most of the port's: about a
-quarter of it at rest, and nearly all of it for half a minute at a time, for example while something is installed. So
-nothing a frame waits for may be pinned there. `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from
+The fourth core is the system's own and only lent (CapUnlocker). Every thread of the port that may run there has a name in
+the report, so its `other` is not the port's. In two runs of 100 s that was 230 to 340 ms of a normal second, 270 to 590 in
+six slow ones, and 825 to 890 for 35 s on end, with one to six frames a second while the encode thread was pinned there.
+What the system did in that time is not known. So nothing a frame waits for may be pinned there. `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from
 that second of the run on, to see what the game does then.
 
 ## The scans of new textures and meshes (`JET2_GXM_SCANS`)

@@ -52,7 +52,7 @@ constexpr Placement kRoles[] = {
     // The renderer's recording of the device thread's calls, the draws' decisions with them (gxm/backend.h), from a
     // ring of its own (gxm/packets.h). Every frame waits for it, so it may not depend on the fourth core alone, where
     // the most time is left: that is the system's own, whose threads run above ours and took nine tenths of it for 35 s
-    // of a run (JET2_CORE_LOAD, 2026-12-24: one frame a second with this thread pinned there). In the common queue the
+    // of a run (JET2_CORE_LOAD, 2026-12-24: one to six frames a second with this thread pinned there). In the common queue the
     // scheduler moves it to a core that is free, the device thread's among them while that waits for it. First of that
     // queue, and below every thread that has a core of its own. Only with the fourth core (render_platform_vita.cpp).
     /* Encode       */ {"encode", kCpu1 | kCpu2 | kCpu3, 128, 64 * kKiB, true},

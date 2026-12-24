@@ -118,7 +118,7 @@ TEST_CASE("the scan thread is below every thread with a deadline, on the cores t
 }
 
 // The encode thread (gxm/backend.h): every frame waits for it, and the fourth core is the system's own, whose threads took
-// nine tenths of it for 35 s in a run of 2026-12-24 (one frame a second). So it may run wherever there is time, the core
+// nine tenths of it for 35 s in a run of 2026-12-24 (one to six frames a second). So it may run wherever there is time, the core
 // of the device thread that waits for it among them, and in the common queue, where the scheduler moves it.
 TEST_CASE("the encode thread may use every core but the game's, below each thread that has one, above the workers") {
     for (bool device_thread : {false, true}) {
