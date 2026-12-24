@@ -395,6 +395,20 @@ class PatchedDevice(unittest.TestCase):
                         prepare.index('prepared_parts.geometry(jet2_geometry)'))
         self.assertLess(prepare.index('vertex_key_unchanged(&last'), prepare.index('GxmKey key = {'))
 
+    def test_a_draws_late_lines_are_asked_for_at_its_start(self):
+        # JET2_M56_ASK: asked before the lookup, for this draw only
+        device = patched('device.cpp')
+        kept = function(device, 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {')
+        self.assertLess(kept.index('if (jet2::device::ask_draw.on()) AskDraw(count, indices, first);'),
+                        kept.index('CurrentLayout()'))
+        ask = function(device, 'static void AskDraw(UINT count, const WORD * indices, UINT first) {')
+        # the memo's place as Prepare finds it: were Prepare's to change, the lines asked for would be others
+        place = 's_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 1023]'
+        self.assertEqual(ask.count(place), 1)
+        self.assertEqual(device.count(place), 2)
+        self.assertIn('s_kept.ask(decltype(s_kept)::set_of_words((uint32_t)indices, (uint32_t)buffer->Data, count, first));',
+                      ask)
+
 
 if __name__ == '__main__':
     unittest.main()
