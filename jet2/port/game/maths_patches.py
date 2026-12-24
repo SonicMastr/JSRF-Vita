@@ -21,3 +21,20 @@ GAME_EDITS = [
      f'\tif (jet2_m44_volume_on()) return jet2_inside_volume((const float *)ref, (const float *)volume);{MARK}\n',
      1, 'the volume test without a call for each plane\'s difference and dot product'),
 ]
+
+# --- MarkSeen: Jet2's table of regions in sight, read by the camera's region (seen_index.h) ---
+SEEN = (GAME / 'seen_index.h').as_posix()
+STAGE = 'JSRF/Files/StageBin.cpp'
+MARK_SEEN = 'static void MarkSeen(CStageRegions * regions, UINT r) {\n'
+COUNT_LISTED = ('\tUINT listed = 0;\n'
+                '\tfor (UINT n = 0; n < regions->visuals->count; n++) listed += '
+                '((StageVisual *)regions->visuals->regions.p)[n].visibleCount;\n')
+
+GAME_EDITS += [
+    (STAGE, MARK_SEEN + COUNT_LISTED,
+     f'#include "{SEEN}"{MARK} the seen regions by the camera\'s region\n' + MARK_SEEN + COUNT_LISTED +
+     f'\tif (jet2_m44_seen_on()) {{{MARK} not the whole table\n'
+     '\t\tjet2_mark_seen(s_seen, regions->visuals->count, listed, r, regions->visible);\n'
+     '\t\treturn;\n\t}\n',
+     1, 'the region\'s entries of the seen table, not all 1596'),
+]

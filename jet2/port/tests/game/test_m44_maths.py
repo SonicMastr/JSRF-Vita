@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_game_patches import PORT, function_text, shadow_text
+from test_game_patches import JET2, PORT, function_text, shadow_text
 
 PATCHES = runpy.run_path(str(PORT / 'game' / 'maths_patches.py'))
 
@@ -132,5 +132,93 @@ def check_volume():
                                  'original.inc': original}, VOLUME_HARNESS)
 
 
+# ---- the seen regions ----
+
+SEEN_HARNESS = r'''
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <set>
+typedef unsigned UINT;
+typedef uint32_t DWORD;   // 32 bits on the Vita
+struct StageVisual { UINT visibleCount; };
+struct StageVisuals { UINT count; struct { void * p; } regions; };
+struct CStageRegions { StageVisuals * visuals; DWORD visible[8]; };
+static int s_on;
+extern "C" int jet2_m44_seen_on(void) { return s_on; }
+namespace patched {
+#include "patched.inc"
+}
+namespace original {
+#include "original.inc"
+}
+
+int main() {
+    std::set<std::pair<unsigned, unsigned>> stages;   // (regions, listed) of the table's stages
+    for (const auto & entry : original::s_seen) stages.insert({entry.regions, entry.listed});
+    static StageVisual regions[65536];
+    std::mt19937 random(44);
+    unsigned marked = 0, asked = 0;
+    auto check = [&](unsigned count, unsigned listed, unsigned r) {
+        // the lists' lengths add up to listed
+        unsigned left = listed;
+        for (unsigned n = 0; n < count; n++) {
+            regions[n].visibleCount = n + 1 == count ? left : random() % (left + 1);
+            left -= regions[n].visibleCount;
+        }
+        StageVisuals visuals = {count, {regions}};
+        CStageRegions before = {&visuals, {}};
+        for (DWORD & word : before.visible) word = run_of(random);
+        CStageRegions want = before;
+        original::MarkSeen(&want, r);
+        for (s_on = 0; s_on < 2; s_on++) {
+            CStageRegions got = before;
+            patched::MarkSeen(&got, r);
+            if (memcmp(got.visible, want.visible, sizeof got.visible) != 0) {
+                printf("regions %u, listed %u, r %u, switch %d: other bits\n", count, listed, r, s_on);
+                exit(1);
+            }
+        }
+        asked++;
+        marked += memcmp(want.visible, before.visible, sizeof want.visible) != 0;
+    };
+    for (const auto & stage : stages) {
+        for (unsigned r = 0; r < 70; r++) check(stage.first, stage.second, r);
+        check(stage.first, stage.second, 255);
+        check(stage.first, stage.second, 256);
+        check(stage.first, stage.second, 300);
+        check(stage.first, stage.second + 1, 4);
+        check(stage.first + 1, stage.second, 4);
+    }
+    if (marked < 200) { printf("only %u of %u marked anything\n", marked, asked); return 1; }
+    printf("seen regions: %u asks as the game's, %u of them marking, %zu stages\n", asked, marked, stages.size());
+    return 0;
+}
+'''
+
+
+def check_seen():
+    stage = PATCHES['STAGE']
+
+    def part(text):
+        start = text.index('static const struct { unsigned char regions; unsigned short listed; unsigned char from, seen; } s_seen[]')
+        return text[start:text.index('\nvoid CStageRegions::UpdateVisibleRegions', start)]
+
+    patched, original = part(shadow_text(stage)), part(without_edits(stage))
+    assert 'jet2_mark_seen' in patched and 'jet2' not in original
+    include = f'#include "{PATCHES["SEEN"]}"'
+    table = JET2 / 'src' / 'JSRF' / 'Files' / 'SeenRegions.inc'
+    if not table.is_file():
+        table = JET2 / 'Jet2Decomp' / 'src' / 'JSRF' / 'Files' / 'SeenRegions.inc'
+    text = shadow_text(stage)
+    assert include in text, 'the header is not included'
+    built_and_run('m44-seen', {'SeenRegions.inc': table.read_bytes().decode('latin-1'),
+                               'patched.inc': '#include "seen_index.h"\n' + patched, 'original.inc': original},
+                  SEEN_HARNESS.replace('run_of(random)', 'random() & random() & random()'))
+
+
 if __name__ == '__main__':
     check_volume()
+    check_seen()
