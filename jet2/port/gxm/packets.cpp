@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../profile/ab_switch.h"
 
 namespace jet2::gxm {
 
@@ -76,17 +75,6 @@ struct ReadRequest {
 };
 
 constexpr uint32_t padded(uint32_t bytes) { return (bytes + 3) & ~3u; }
-
-// The lines of a draw's packet are asked for at once, not one after another as the player walks it: the device thread's
-// core wrote them last. Only the packet being played.
-jet2::ab::Switch ask_packet("JET2_M49_PACKET_ASK");
-
-void ask_for(const RecordHeader& packet) {
-    constexpr uint32_t kMost = 768, kLine = 32;   // most draws' packets; a Cortex-A9 line
-    const auto* const at = reinterpret_cast<const uint8_t*>(&packet);
-    const uint32_t bytes = packet.size < kMost ? packet.size : kMost;
-    for (uint32_t offset = kLine; offset < bytes; offset += kLine) __builtin_prefetch(at + offset);
-}
 
 // A packet's bytes, written front to back; every part begins on a word.
 struct Out {
@@ -620,7 +608,6 @@ void PacketPlayer::play(const RecordHeader& packet) {
     In in{at};
     switch (static_cast<PacketType>(packet.type)) {
     case PacketType::Draw:
-        if (ask_packet.on()) ask_for(packet);
         draw(at);
         break;
     case PacketType::Texture: {

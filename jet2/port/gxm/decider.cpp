@@ -1,15 +1,20 @@
 #include "decider.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
+#include "../profile/ab_switch.h"
 #include "objects.h"
 #include "region.h"
 
 namespace jet2::gxm {
 
 namespace {
+
+// A mesh's draw with the inputs of an earlier one takes its answer (decider_memo.h); else every draw is decided.
+jet2::ab::Switch kept_answers("JET2_M55_KEPT_ANSWERS");
 
 // A draw as the decisions see it: what its record says, with what the records before it left out filled in.
 struct DecisionDraw {
@@ -203,7 +208,35 @@ bool blend_is_off(const DecisionDraw& draw, AlphaDecision decision, bool keep, b
     return by_region;
 }
 
+uint32_t option_flags(const Decider::Options& options) {
+    return (options.keep_alpha_test ? 1u << 8 : 0u) | (options.record_left_out ? 1u << 9 : 0u) |
+           static_cast<uint32_t>(options.blended_test) << 10;
+}
+
 }  // namespace
+
+Decider::Decider(const Options& options) : options_(options), option_flags_(option_flags(options)) {}
+
+std::string counts_line(const DecisionCounts& now, const DecisionCounts& before, uint64_t frames) {
+    const auto a_frame = [frames](uint32_t after, uint32_t from) {
+        return frames != 0 ? static_cast<double>(after - from) / static_cast<double>(frames) : 0.0;
+    };
+    char line[240];
+    std::snprintf(line, sizeof line,
+                  "gxm: decider: a frame %.1f draws of kept meshes, %.1f with the inputs of their mesh's last, %.1f "
+                  "answered from the mesh, %.1f with a border sampler; meshes with 1, 2, 3-4, 5+ sets of inputs: "
+                  "%.1f %.1f %.1f %.1f",
+                  a_frame(now.kept, before.kept), a_frame(now.same_as_last, before.same_as_last),
+                  a_frame(now.answered, before.answered), a_frame(now.bordered, before.bordered),
+                  a_frame(now.meshes[0], before.meshes[0]), a_frame(now.meshes[1], before.meshes[1]),
+                  a_frame(now.meshes[2], before.meshes[2]), a_frame(now.meshes[3], before.meshes[3]));
+    return line;
+}
+
+std::string check_line(const DecisionCounts& now) {
+    return "gxm: decider check: " + std::to_string(now.differing) + " of " + std::to_string(now.answered) +
+           " kept answers differ, since the start";
+}
 
 void Decider::complete(RecordHeader* header) {
     switch (static_cast<RecordType>(header->type)) {
@@ -212,9 +245,11 @@ void Decider::complete(RecordHeader* header) {
             break;
         case RecordType::Copy: {
             gpu::Texture* to = std::launder(reinterpret_cast<CopyRecord*>(header))->to.get();
-            if (to) {
+            // a target copied over every frame has nothing known to lose, and keeps its number
+            if (to && (to->min_alpha != 0 || to->alpha_grid)) {
                 to->min_alpha = 0;
                 to->alpha_grid.reset();
+                to->facts_changed();
             }
             break;
         }
@@ -223,6 +258,7 @@ void Decider::complete(RecordHeader* header) {
             r.left_out_draws += left_out_draws_;
             r.left_out_indices += left_out_indices_;
             left_out_draws_ = left_out_indices_ = 0;
+            if (options_.count) count_frame();
             break;
         }
         default:
@@ -230,10 +266,81 @@ void Decider::complete(RecordHeader* header) {
     }
 }
 
+// The draw's record completed: the mesh's kept answer for its inputs, or the decisions'. M54 and whatever else is decided
+// of a draw goes into decide() and DecisionAnswer, and what it reads into DecisionKey (make_key).
 void Decider::draw(DrawRecord& r) {
+    gpu::Geometry* const geometry = r.geometry.get();
+    if (geometry != nullptr) geometry->decision_memo.ask();
     DrawFound found;
     read_draw_record(r, parts_, found);
-    if (found.pixel_facts) std::memcpy(&pixel_, found.pixel_facts, sizeof pixel_);
+    if (found.pixel_facts) take_pixel_facts(found.pixel_facts);
+    const bool keep_answers = kept_answers.on();
+    const bool examine = options_.count || options_.check;
+    DecisionKey key;
+    if (geometry == nullptr || !(keep_answers || examine) || !make_key(r, found, key)) {
+        if (examine && geometry != nullptr) {   // a border sampler
+            ++counts_.kept;
+            ++counts_.bordered;
+        }
+        give(r, decide(r, found));
+        return;
+    }
+    if (examine) {
+        if (options_.count) count_inputs(geometry, key);
+        give(r, examined(r, found, geometry->decision_memo, key, keep_answers));
+        return;
+    }
+    if (const DecisionAnswer* const kept = geometry->decision_memo.find(key)) {
+        give(r, *kept);
+        return;
+    }
+    const DecisionAnswer answer = decide(r, found);
+    geometry->decision_memo.keep(key, answer);
+    give(r, answer);
+}
+
+void Decider::take_pixel_facts(const uint8_t* at) {
+    std::memcpy(&pixel_, at, sizeof pixel_);
+    for (const KnownFacts& known : known_facts_) {
+        if (known.number == 0 || std::memcmp(&known.facts, &pixel_, sizeof pixel_) != 0) continue;
+        pixel_number_ = known.number;
+        return;
+    }
+    pixel_number_ = next_facts_serial();
+    known_facts_[next_known_] = {pixel_, pixel_number_};
+    next_known_ = (next_known_ + 1) % (sizeof known_facts_ / sizeof known_facts_[0]);
+}
+
+bool Decider::make_key(const DrawRecord& r, const DrawFound& found, DecisionKey& key) const {
+    key.vertex = r.vertex_shader.get();
+    key.pixel = r.pixel_shader.get();
+    uint32_t flags = option_flags_ | (parts_.depth != nullptr ? 1u : 0u) | (r.without_blur ? 2u : 0u) |
+                     (r.pixel_constants_given ? 4u : 0u);
+    bool border = false;
+    for (int unit = 0; unit < 4; ++unit) {
+        const gpu::Texture* const texture = found.textures[unit];
+        key.texture[unit] = 0;
+        if (texture == nullptr) continue;
+        key.texture[unit] = texture->facts_serial;
+        const uint8_t* const address = parts_.samplers[unit].address;
+        flags |= (address[0] | address[1] << 2) << (16 + 4 * unit);
+        border |= address[0] == gpu::ADDRESS_BORDER || address[1] == gpu::ADDRESS_BORDER ||
+                  address[2] == gpu::ADDRESS_BORDER;
+    }
+    if (border) return false;
+    state_words(parts_.state, key.state);
+    key.vertex_alpha = 0;
+    if (found.has_vertex_alpha) {
+        flags |= 8u | found.vertex_alpha.input << 4;
+        std::memcpy(&key.vertex_alpha, &found.vertex_alpha.alpha, sizeof key.vertex_alpha);
+    }
+    key.flags = flags;
+    key.pixel_facts = r.pixel_constants_given ? pixel_number_ : 0;
+    return true;
+}
+
+// Every decision of one draw, from the record and the parts kept from those before it.
+DecisionAnswer Decider::decide(const DrawRecord& r, const DrawFound& found) const {
     DecisionDraw d;
     d.pixel = r.pixel_shader.get();
     d.vertex = r.vertex_shader.get();
@@ -255,20 +362,66 @@ void Decider::draw(DrawRecord& r) {
         d.vertex_input = constant_vertex_input(from, nullptr, 0);
     }
     const AlphaDecision decision = decide_alpha(d, options_.keep_alpha_test, options_.blended_test);
+    DecisionAnswer answer{static_cast<uint8_t>(decision), 0, 0, 0};
     // A draw whose every fragment fails the test changes nothing: it is not played, only counted for the census
     // (alpha.h). JET2_GXM_DISCARD=check plays it all the same: the sink leaves it out of a shot's first drawing and
     // draws it in the second, with the test, and the comparison shows on the device that no pixel differs.
     if (decision == AlphaDecision::kDrawsNothing && !options_.record_left_out) {
+        answer.left_out = 1;
+        return answer;
+    }
+    bool by_region = false;
+    answer.blend_off = blend_is_off(d, decision, options_.keep_alpha_test, by_region);
+    answer.by_region = by_region;
+    return answer;
+}
+
+void Decider::give(DrawRecord& r, DecisionAnswer answer) {
+    if (answer.left_out) {
         r.left_out = 1;
         ++left_out_draws_;
         left_out_indices_ += r.index_count;
         left_out_total_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    r.alpha = static_cast<uint8_t>(decision);
-    bool by_region = false;
-    r.blend_off = blend_is_off(d, decision, options_.keep_alpha_test, by_region);
-    r.blend_off_by_region = by_region;
+    r.alpha = answer.alpha;
+    r.blend_off = answer.blend_off;
+    r.blend_off_by_region = answer.by_region;
+}
+
+DecisionAnswer Decider::examined(const DrawRecord& r, const DrawFound& found, DecisionMemo& memo,
+                                 const DecisionKey& key, bool keep_answers) {
+    ++counts_.kept;
+    const DecisionAnswer* const kept = memo.find(key);
+    if (kept && (keep_answers || options_.check)) ++counts_.answered;
+    if (kept && keep_answers && !options_.check) return *kept;
+    const DecisionAnswer answer = decide(r, found);
+    if (kept && options_.check && !(*kept == answer)) ++counts_.differing;
+    if (keep_answers || options_.check) memo.keep(key, answer);
+    return answer;
+}
+
+void Decider::count_inputs(const gpu::Geometry* geometry, const DecisionKey& key) {
+    Seen& seen = seen_[geometry];
+    if (same_inputs(seen.last, key)) ++counts_.same_as_last;
+    seen.last = key;
+    if (seen.frame != frame_) {
+        seen.frame = frame_;
+        seen.inputs.clear();
+        drawn_.push_back(geometry);
+    }
+    for (const DecisionKey& other : seen.inputs)
+        if (same_inputs(other, key)) return;
+    seen.inputs.push_back(key);
+}
+
+void Decider::count_frame() {
+    for (const gpu::Geometry* geometry : drawn_) {
+        const size_t inputs = seen_[geometry].inputs.size();
+        ++counts_.meshes[inputs >= 5 ? 3 : inputs >= 3 ? 2 : inputs - 1];
+    }
+    drawn_.clear();
+    ++frame_;
 }
 
 }  // namespace jet2::gxm

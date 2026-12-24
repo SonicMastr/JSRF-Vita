@@ -249,7 +249,26 @@ The encode thread's work on a draw, done another way with the same records and c
 | `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
 | `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |
 | `JET2_M49_ANSWERS` | the blur and scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units are filled and looked at for a target in one walk |
-| `JET2_M49_PACKET_ASK` | the lines of a draw's packet are asked for at once, as the encode thread takes it from the ring |
 
 `--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
 runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.
+
+## The decider's answers kept with the mesh (`JET2_M55_KEPT_ANSWERS`)
+
+Whether a draw keeps its alpha test, is drawn without blending or is left out is decided on the encode thread
+(`gxm/decider.h`). A kept mesh remembers the answer for its last two sets of inputs (`gxm/decider_memo.h`): programs,
+textures and what is known of their alpha, sampler modes, the state the decisions read, the pixel and vertex alpha facts.
+A draw with the same inputs takes the answer. On by default, `=0` off, `JET2_AB=JET2_M55_KEPT_ANSWERS` in turns. A draw
+with a border sampler is always decided.
+
+`JET2_GXM_DECIDER=check` decides every draw both ways and logs a line a second; anything but 0 is a fault:
+
+```
+gxm: decider check: 0 of 512340 kept answers differ, since the start
+```
+
+`JET2_M49_COUNT=1` also logs what the answers could be taken from (the numbers are made up to show the fields):
+
+```
+gxm: decider: a frame 1270.0 draws of kept meshes, 1200.0 with the inputs of their mesh's last, 1250.0 answered from the mesh, 0.0 with a border sampler; meshes with 1, 2, 3-4, 5+ sets of inputs: 900.0 20.0 1.0 0.0
+```
