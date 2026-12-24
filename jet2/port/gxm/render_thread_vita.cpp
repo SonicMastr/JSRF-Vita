@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "../profile/cpu_counters.h"
 #include "decode.h"
 #include "errors.h"
 #include "gpu_live_vita.h"
@@ -27,10 +28,12 @@ namespace {
 // bottom of a 128 KB stack at the first push (first device run of --renderer gxm).
 constexpr SceSize kStackBytes = 256u << 10;
 
-// Once a frame is queued for display: Razor's capture of one frame and its live metrics, when either was asked for.
+// Once a frame is queued for display: Razor's capture of one frame, its live metrics and this thread's event counters,
+// when any was asked for.
 void presented(uint32_t frame) {
     razor_presented(frame);
     gpu_live_presented(frame);
+    jet2_cpu_counters_frame(JET2_COUNTERS_RENDER);
 }
 
 std::string kernel_error(const char* what, int status) {

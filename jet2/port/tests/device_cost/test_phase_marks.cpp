@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../../calls/recording.h"
+#include "../../profile/cpu_counters.h"
 #include "../../profile/game_hooks.h"
 #include "doctest.h"
 #include "hooks.h"
@@ -23,6 +24,7 @@ uint64_t s_now_us;
 std::vector<std::string> s_lines;
 int s_presented;
 int s_draw_begins, s_draw_ends;
+int s_counted[3];   // the ends of a present, by the thread of cpu_counters.h
 
 }  // namespace
 
@@ -35,6 +37,7 @@ uint64_t now_us() { return s_now_us; }
 void log_line(const char * line) { s_lines.push_back(line); }
 }
 void jet2_actor_times_presented(void) { s_presented++; }
+void jet2_cpu_counters_frame(int thread) { s_counted[thread]++; }
 // What a DrawScope of hooks.h reads that hooks.cpp and the actors' timers define in the port.
 namespace jet2::device {
 Tracker tracker(&log_line);
@@ -90,6 +93,8 @@ TEST_CASE("phase marks: only the game thread's change anything") {
     CHECK(s_lines == std::vector<std::string>{
         "frame phases: 2 frames, 3 ticks, a frame: update 510.0 ms, draw 15.0 ms, present 3.0 ms"});
     CHECK(s_presented == 3);   // the game thread's presents
+    CHECK(s_counted[JET2_COUNTERS_GAME] == 3);
+    CHECK(s_counted[JET2_COUNTERS_DEVICE] == 2);   // its own cycles, which touch none of the game thread's numbers
     jet2::calls::game_stack = {0, 0};
 }
 

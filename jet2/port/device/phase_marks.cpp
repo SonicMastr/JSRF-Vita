@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "../calls/recording.h"
+#include "../profile/cpu_counters.h"
 #include "../profile/game_hooks.h"
 #include "hooks.h"
 
@@ -27,7 +28,10 @@ void jet2_phase_present_begin(void) {
 }
 
 void jet2_phase_present_end(void) {
-    if (!jet2::calls::is_game_thread()) return;
+    const bool game = jet2::calls::is_game_thread();
+    // each thread counts its own cycles, in numbers only it writes (JET2_CPU_COUNTERS)
+    jet2_cpu_counters_frame(game ? JET2_COUNTERS_GAME : JET2_COUNTERS_DEVICE);
+    if (!game) return;
     jet2_actor_times_presented();
     char line[200];
     if (jet2::device::frame_phases && jet2::device::phases.present_end(jet2::device::now_us(), line, sizeof line))
