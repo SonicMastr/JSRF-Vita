@@ -162,3 +162,40 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
+| `JET2_M34_RUNS` | device | with `JET2_GXM_RUNS=1`, only the runs of a kept mesh that may show are drawn |
+
+## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
+
+The GPU's vertex work is the limit in the busiest views: tiling throws most triangles away because they face away or lie
+outside the screen. A kept mesh's triangles, in their order, can be cut into runs of consecutive triangles, each with a
+box of its positions and a cone of its triangles' normals (`gxm/runs.h`). A run is left out of a draw only when it
+provably shows nothing: its box is behind the eye, or in front of it and outside one edge of the pixels the draw can
+write, or in front of it with every triangle facing the culled way. The triangles drawn are the mesh's own, in their own
+order, so depth ties and blending give the same picture. Only draws whose vertex program makes its position linearly from
+ATTR0 (`gxm/position_form.h`: the transforming fixed pipeline and NV2A programs without relative addressing) are tested.
+All of it is the recording half's (`JET2_GXM_ENCODE`: the encode thread by default): it puts what the test needs into
+the draw's record, tests the mesh's runs where it makes the other decisions and writes the index ranges there. The
+render thread draws a range at a time (a draw with nothing to show is not drawn at all); the device thread does nothing
+a draw for it.
+Set it with `--env JET2_GXM_RUNS=<value>`.
+
+| Value | What happens |
+|---|---|
+| unset (default) | no runs are made; every draw is whole |
+| `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
+| `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
+| `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
+
+`JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 32, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw
+rather takes along than start another range (default 48). With the runs on the log has, each second, per frame:
+
+```
+gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole), 160000 triangles, 4000 facing away, 43000 out of view; indices 300000 of 430000, vertices only left out use 72000 of 250000; 5500 runs tested, 480 ranges, test 0.60 ms; without runs: program 100 (20000 vertices), lines 0 (0), one run 690 (15000), other 10 (900); 397 meshes hold 2150000 bytes of runs
+```
+
+(The numbers are made up to show the fields.) `vertices only left out use` is what a draw of the ranges would at least
+save of the vertex work (only `count` computes it; 0 otherwise), and `test` the time of the test itself on the recording
+thread (every 16th draw timed). The counting of vertices is not in that time but slows that thread while counting. With `1`, `indices D of I` is what was submitted of what the tested draws have. `without runs` names the
+kept draws that are not tested and the vertices of their meshes: a vertex program whose position is not linear in ATTR0,
+lines or wireframe, a mesh no longer than one run, and any other (a mesh whose runs could not be made, or drawn as
+another topology than it was made for).

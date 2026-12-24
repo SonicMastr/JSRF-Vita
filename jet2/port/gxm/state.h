@@ -16,6 +16,9 @@
 
 namespace jet2::gxm {
 
+// The tile of the region clip (psp2/gxm.h SCE_GXM_TILE_SIZEX): a scissor clips to whole tiles.
+constexpr uint32_t kTilePixels = 32;
+
 // What gpu.h asks for that libgxm cannot do, or does only approximately. Counted, and named in the frame log.
 enum class Gap : uint8_t {
     kPointList,               // no program writes PSIZE, which points need: the draw is skipped

@@ -142,14 +142,16 @@ void RenderThread::run() {
         Player player(setup_->ring, *sink);
         // --shot-frames; a reference bank (JET2_REFERENCE_BANK) draws each a second time with its programs, without
         // one JET2_GXM_DISCARD=check draws it a second time with the alpha test kept, and without either
-        // JET2_GXM_ROWS=check with every constant row written
+        // JET2_GXM_ROWS=check with every constant row written, or JET2_GXM_RUNS=check with whole meshes
         const char* discard = std::getenv("JET2_GXM_DISCARD");
         const bool check = discard != nullptr && std::strcmp(discard, "check") == 0;
         const bool rows = rows_mode_named(std::getenv("JET2_GXM_ROWS")) == RowsMode::kCheck;
+        const bool runs = runs_mode_named(std::getenv("JET2_GXM_RUNS")) == RunsMode::kCheck;
         player.set_shots(frames_named(std::getenv("JET2_SHOT_FRAMES")),
                          setup_->reference_bank != nullptr ? ShotCompare::kReferencePrograms
                          : check ? ShotCompare::kAlphaRules
                          : rows  ? ShotCompare::kConstantRows
+                         : runs  ? ShotCompare::kRuns
                                  : ShotCompare::kNone);
         g_ring.store(&setup_->ring);
         render_loop(player, setup_->ring, *sink, &nap, nullptr, &g_halt);

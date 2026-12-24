@@ -45,6 +45,7 @@ bool HostGetTexture(const XPixelContainer * t, HostTexture & out) {
 
 // the GXM renderer's (gxm/gpu_gxm.h), which the patched Watch calls around CreateGeometry
 extern "C" void jet2_gxm_vertex_types(const unsigned char *, unsigned) {}
+extern "C" void jet2_gxm_geometry_topology(unsigned, unsigned) {}
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) { return float4_bytes; }
 
 // Its encode thread's copy of the programs' constant block (gxm/packets.h), kept as its writer keeps it: all of the

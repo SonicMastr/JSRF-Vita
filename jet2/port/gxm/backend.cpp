@@ -95,6 +95,7 @@ void Backend::draw(const gpu::Draw& draw) {
 
     for (const gpu::Texture* texture : info.textures)
         if (texture != nullptr) info.samples_target |= texture->desc.target;
+    setup_.runs.attach(draw, info);   // the decisions test the draw's runs (run_pass.h)
     setup_.recorder.submit(draw, info);
 }
 

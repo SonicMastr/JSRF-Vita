@@ -83,7 +83,7 @@ TextureScan scan_texture(const gpu::TextureDesc& desc, const gpu::SubData* initi
 }
 
 GeometryScan scan_geometry(const float* vertices, uint32_t stride, uint32_t vertex_count, const uint32_t* indices,
-                           uint32_t index_count, uint64_t address_wanted) {
+                           uint32_t index_count, uint64_t address_wanted, const RunSettings& runs) {
     GeometryScan scan;
     w_bounds(vertices, stride, vertex_count, scan.min_w, scan.max_w);
     const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
@@ -94,6 +94,7 @@ GeometryScan scan_geometry(const float* vertices, uint32_t stride, uint32_t vert
         scan.boxes[slot] = coordinate_box(vertices + 4 * slot, floats, vertex_count);
     scan.triangle_cells = triangle_cells(vertices, floats, slots, vertex_count, indices, index_count, scan.boxes);
     if (address_wanted != 0) scan.address_values = address_columns(vertices, stride, vertex_count, address_wanted);
+    scan.runs = build_runs(vertices, floats, vertex_count, indices, index_count, runs);
     return scan;
 }
 

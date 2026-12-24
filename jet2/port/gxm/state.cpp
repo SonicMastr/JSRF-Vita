@@ -6,9 +6,6 @@
 namespace jet2::gxm {
 namespace {
 
-// The tile of the region clip (psp2/gxm.h SCE_GXM_TILE_SIZEX).
-constexpr uint32_t kTilePixels = 32;
-
 uint32_t address_word(uint8_t mode, const TextureShapeFacts& texture, Gaps& gaps) {
     if (texture.cube) return value::kAddressClamp;   // a cube map has no coordinate outside its face
     switch (mode) {

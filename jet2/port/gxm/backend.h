@@ -16,6 +16,8 @@
 #include "bank.h"
 #include "encode.h"
 #include "gpu.h"
+#include "objects.h"
+#include "run_pass.h"
 
 namespace jet2::gxm {
 
@@ -65,6 +67,7 @@ struct BackendSetup {
     const gpu::Sampler* stand_in_sampler;
     RowsMode rows_mode;                          // JET2_GXM_ROWS
     const std::vector<uint32_t>& checked_frames;   // of kCheck: JET2_SHOT_FRAMES
+    RunPass& runs;                               // JET2_GXM_RUNS (run_pass.h)
 };
 
 class Backend final : public Calls {
@@ -82,7 +85,10 @@ public:
         setup_.recorder.create_shader(shader, stage, attributes);
     }
     void release(gpu::Texture* texture) override { setup_.recorder.release_texture(texture); }
-    void release(gpu::Geometry* geometry) override { setup_.recorder.release_geometry(geometry); }
+    void release(gpu::Geometry* geometry) override {
+        if (geometry->runs) setup_.runs.held(geometry->runs->bytes(), false);
+        setup_.recorder.release_geometry(geometry);
+    }
     void texture_scanned(gpu::Texture* texture, const TextureFacts& facts) override {
         setup_.recorder.texture_scanned(texture, facts);
     }

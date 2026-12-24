@@ -33,6 +33,7 @@ struct ScanJob {
     bool census = false;            // scan_texture's
     uint32_t stride = 0, vertex_count = 0, index_count = 0;   // a mesh's
     uint64_t address_wanted = 0;
+    RunSettings runs;
     uint32_t float_control = 0;     // the device thread's FPSCR (float_control below)
     uint32_t created_frame = 0;     // for the log
 

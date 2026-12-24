@@ -26,11 +26,13 @@ public:
         bool keep_alpha_test = false;            // JET2_GXM_DISCARD=keep
         bool record_left_out = false;            // JET2_GXM_DISCARD=check: draws that draw nothing are played too
         BlendedTest blended_test = BlendedTest::kRules;
+        RunTester* runs = nullptr;               // of JET2_GXM_RUNS, or null (run_pass.h)
     };
     explicit Decider(const Options& options) : options_(options) {}
 
-    // The record the Recorder wrote, completed in place. Draw: the decisions, or left_out. Copy: the alpha facts of the
-    // target written over. EndFrame: the draws left out this frame. Every other record is left as it is.
+    // The record the Recorder wrote, completed in place. Draw: the decisions, or left_out, and the ranges of its runs.
+    // Copy: the alpha facts of the target written over. EndFrame: the draws left out this frame. Every other record is
+    // left as it is.
     void complete(RecordHeader* record) override;
 
     // The draws left out so far, for the device's counters (any thread).

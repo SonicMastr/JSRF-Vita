@@ -1087,3 +1087,76 @@ TEST_CASE("the census counts what was left out in the alpha test line and in no 
     CHECK_FALSE(next.empty());
     CHECK(next.find("draws nothing") == std::string::npos);
 }
+
+namespace {
+
+// What the decisions do with a draw's runs (decider.h), by hand: the request gets `ranges` or, with `whole`, stays.
+struct Ranges final : jet2::gxm::RecordCompleter {
+    std::vector<jet2::gxm::DrawRange> ranges;
+    bool whole = false;
+    void complete(jet2::gxm::RecordHeader* header) override {
+        using namespace jet2::gxm;
+        if (static_cast<RecordType>(header->type) != RecordType::Draw) return;
+        DrawRecord& record = *reinterpret_cast<DrawRecord*>(header);
+        DrawParts parts;
+        DrawFound found;
+        read_draw_record(record, parts, found);
+        if (found.runs == nullptr || whole) return;
+        auto* request = reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
+        REQUIRE(ranges.size() <= request->room);
+        request->count = static_cast<uint32_t>(ranges.size());
+        if (!ranges.empty()) std::memcpy(ranges_of(request), ranges.data(), ranges.size() * sizeof(DrawRange));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and not at all with none") {
+    Rig rig;
+    MainTargets main(rig);
+    gpu::Geometry quad;
+    float vertices[32] = {};
+    const uint32_t indices[6] = {0, 1, 2, 2, 1, 3};
+    rig.create_geometry(quad, vertices, 4, indices, 6);
+    Ranges completer;
+    rig.recorder.use_decider(&completer);
+    jet2::gxm::RunRequest request;
+    request.room = 2;
+    rig.runs = &request;
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.geometry = &quad;
+    d.vertices = nullptr;
+    d.indices = nullptr;
+    d.indexCount = 0;
+    d.stride = 0;
+
+    completer.ranges = {{0, 3}, {3, 3}};
+    fake_gxm::clear_log();
+    rig.submit(d);
+    Lines draws = fake_gxm::lines("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[0].rfind("draw prim=00000000 u16 gxm-geometry+128 n=3", 0) == 0);
+    CHECK(draws[1].rfind("draw prim=00000000 u16 gxm-geometry+134 n=3", 0) == 0);
+
+    completer.ranges.clear();   // nothing of it may show: no call for it at all
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(fake_gxm::lines("draw").empty());
+    CHECK(fake_gxm::lines("vprog").empty());
+
+    completer.whole = true;   // not tested: the whole mesh
+    fake_gxm::clear_log();
+    rig.submit(d);
+    draws = fake_gxm::lines("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].rfind("draw prim=00000000 u16 gxm-geometry+128 n=6", 0) == 0);
+
+    // the check's second drawing takes whole meshes, those with nothing to show too
+    completer.whole = false;
+    rig.sink->use_whole_meshes(true);
+    fake_gxm::clear_log();
+    rig.submit(d);
+    draws = fake_gxm::lines("draw");
+    REQUIRE(draws.size() == 1);
+    CHECK(draws[0].rfind("draw prim=00000000 u16 gxm-geometry+128 n=6", 0) == 0);
+}

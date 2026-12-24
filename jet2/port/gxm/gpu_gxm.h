@@ -27,6 +27,7 @@
 #include "render_platform.h"
 #include "resources.h"
 #include "ring.h"
+#include "run_pass.h"
 #include "scans.h"
 #include "stats.h"
 #include "targets.h"
@@ -115,6 +116,7 @@ private:
     bool load_bank();
     void read_rows_mode();   // JET2_GXM_ROWS
     void read_pack_mode();   // JET2_GXM_PACK
+    void read_runs_mode();   // JET2_GXM_RUNS
     void start_scans();      // JET2_GXM_SCANS
     void start_recording();  // JET2_GXM_ENCODE
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
@@ -160,6 +162,9 @@ extern "C" void jet2_gxm_log_stats(void);
 // made of the game's types types[n] (16 entries). The mesh is then stored in the game's formats (vertex_layout.h). The
 // patched Watch of device.cpp calls it just before CreateGeometry, on the thread that makes it. No device: nothing.
 extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes);
+// The next CreateGeometry's draws are of this gpu::Topology and its vertices of these attributes, for its runs
+// (run_pass.h). The patched Watch calls it with jet2_gxm_vertex_types. No device: nothing.
+extern "C" void jet2_gxm_geometry_topology(unsigned topology, unsigned attributes);
 // The geometry memory the CreateGeometry just made got, so that device.cpp counts what the arena gave; `float4_bytes`
 // when it made none (another renderer, or it failed). Once a mesh.
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);

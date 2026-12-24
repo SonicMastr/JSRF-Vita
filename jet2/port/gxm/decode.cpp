@@ -64,6 +64,15 @@ void Player::draw(const DrawRecord& r) {
     d.blend_off = r.blend_off != 0;
     d.blend_off_by_region = r.blend_off_by_region != 0;
     d.alpha = r.alpha;
+    d.ranges = nullptr;
+    d.range_count = 0;
+    if (found.runs != nullptr) {
+        const auto* request = reinterpret_cast<const RunRequest*>(found.runs);
+        if (request->count != kDrawWhole) {
+            d.ranges = ranges_of(request);
+            d.range_count = request->count;
+        }
+    }
     sink_.draw(d);
 }
 
@@ -166,10 +175,12 @@ void Player::shoot(const RecordHeader* end_frame) {
     const bool compare = compare_ != ShotCompare::kNone;
     const bool programs = compare_ == ShotCompare::kReferencePrograms;
     const bool alpha = compare_ == ShotCompare::kAlphaRules;
-    sink_.write_shot(frame_, !compare ? "shot" : programs ? "new" : alpha ? "rules" : "rows");
+    const bool runs = compare_ == ShotCompare::kRuns;
+    sink_.write_shot(frame_, !compare ? "shot" : programs ? "new" : alpha ? "rules" : runs ? "cut" : "rows");
     if (compare) {
         if (programs) sink_.use_reference_programs(true);
         if (alpha) sink_.keep_alpha_test(true);
+        if (runs) sink_.use_whole_meshes(true);
         sink_.use_whole_constants(true);
         state_ = shot_start_;   // the first of these records left out what the draw before the frame had
         for (const auto& record : replay_) play(reinterpret_cast<const RecordHeader*>(record.get()));
@@ -177,6 +188,7 @@ void Player::shoot(const RecordHeader* end_frame) {
         sink_.write_shot(frame_, programs ? "reference" : alpha ? "keep" : "whole");
         if (programs) sink_.use_reference_programs(false);
         if (alpha) sink_.keep_alpha_test(false);
+        if (runs) sink_.use_whole_meshes(false);
         sink_.use_whole_constants(false);
     }
     for (const auto& record : releases_) play(reinterpret_cast<const RecordHeader*>(record.get()));

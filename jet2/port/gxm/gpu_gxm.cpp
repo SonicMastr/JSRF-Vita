@@ -70,6 +70,11 @@ struct HandedTypes {
     unsigned attributes = 0;   // 0: nothing handed over
 };
 HandedTypes g_handed;
+// And what its runs are made for (jet2_gxm_geometry_topology).
+struct HandedTopology {
+    uint32_t topology = ~0u, attributes = 0;
+};
+HandedTopology g_handed_topology;
 unsigned g_made_bytes = 0;
 
 // The kept meshes and what they take of the geometry arena, for the log.
@@ -146,6 +151,7 @@ struct TextureScanned final : ScanResult {
 // And of a mesh. What was remembered of its "not known" is forgotten (here alone: an object is published once).
 struct GeometryScanned final : ScanResult {
     gpu::Geometry* geometry = nullptr;
+    RunPass* run_pass = nullptr;   // counts the runs held
     GeometryScan scan;
     void apply() override {
         std::memcpy(geometry->min_w, scan.min_w, sizeof geometry->min_w);
@@ -153,6 +159,8 @@ struct GeometryScanned final : ScanResult {
         geometry->zero_w = scan.zero_w;
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
+        geometry->runs = std::move(scan.runs);
+        if (geometry->runs) run_pass->held(geometry->runs->bytes(), true);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
         geometry->address_values = std::move(scan.address_values);
         geometry->row_memo = RowMemo();   // made without the addresses: all of c[]
@@ -266,6 +274,8 @@ struct GxmDevice::Impl {
 
     // JET2_GXM_ROWS (constant_plan.h): which rows of a vertex program's constants a draw writes.
     RowsMode rows_mode = RowsMode::kMesh;
+    RunPass runs;   // JET2_GXM_RUNS
+    std::unique_ptr<RunTester> run_tester;   // the decisions' half, while the mode is on
     std::vector<uint32_t> checked_frames;   // of kCheck: JET2_SHOT_FRAMES
     uint64_t address_wanted = 0;   // ConstantPlan::columns of every vertex shader so far
 
@@ -370,6 +380,10 @@ void GxmDevice::read_rows_mode() {
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
 void GxmDevice::start_recording() {
     Impl& i = *impl_;
+    if (i.runs.mode() != RunsMode::kOff) {
+        i.run_tester = std::make_unique<RunTester>(i.runs.mode(), i.runs.gap());
+        i.decisions.runs = i.run_tester.get();
+    }
     i.decider = std::make_unique<Decider>(i.decisions);
     i.recorder->use_decider(*i.decider);
     const EncodeMode mode = encode_mode();
@@ -405,6 +419,14 @@ void GxmDevice::read_pack_mode() {
                : "gxm: kept meshes are stored as float4s (JET2_GXM_PACK=0)");
 }
 
+// JET2_GXM_RUNS: whether runs of kept meshes that show nothing are left out (run_pass.h, README).
+void GxmDevice::read_runs_mode() {
+    Impl& i = *impl_;
+    i.runs.configure(std::getenv("JET2_GXM_RUNS"), std::getenv("JET2_GXM_RUNS_SIZE"),
+                     std::getenv("JET2_GXM_RUNS_GAP"));
+    log(i.runs.mode_line());
+}
+
 // JET2_GXM_SCANS: where new textures and meshes are scanned (README).
 void GxmDevice::start_scans() {
     Impl& i = *impl_;
@@ -428,6 +450,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     if (!load_bank()) return false;
     read_rows_mode();
     read_pack_mode();
+    read_runs_mode();
 
     i.consumer_wake = i.platform->make_wake_signal("jet2 ring records");
     i.producer_wake = i.platform->make_wake_signal("jet2 ring room");
@@ -457,7 +480,8 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
     i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.bank, i.white_2d, i.white_cube,
-                                                       &i.stand_in_sampler, i.rows_mode, i.checked_frames});
+                                                       &i.stand_in_sampler, i.rows_mode, i.checked_frames,
+                                                       i.runs});
     i.calls = i.backend.get();
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
     start_recording();
@@ -625,6 +649,7 @@ std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Geometry& geometry, Geometry
     }
     auto result = std::make_unique<GeometryScanned>();
     result->geometry = &geometry;
+    result->run_pass = &impl_->runs;
     result->scan = std::move(scan);
     return result;
 }
@@ -724,6 +749,9 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         shader->formula = alpha_formula(source);
     } else {
         shader->vertex_alpha = vertex_alpha(source);
+        // the claim is read off the source: it holds for the programs compiled from it, not for a fallback
+        if (i.runs.mode() != RunsMode::kOff && !shader->ref.fallback && !shader->reference.fallback)
+            shader->position = position_form(source);
         for (int set = 0; set < 4; ++set)
             shader->coordinates[set] = static_cast<int8_t>(coordinate_attribute(source, set));
     }
@@ -776,13 +804,15 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
         layout = i.layouts.intern(static_cast<uint16_t>(g_handed.attributes), g_handed.types);
     g_handed.attributes = 0;
     g_made_bytes = 0;
+    const RunSettings runs = i.runs.settings(g_handed_topology.topology, g_handed_topology.attributes);
+    g_handed_topology = HandedTopology();
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error, layout);
     // as a texture: by the scan thread from the staging block (vertices, then indices) while there is room
     const uint32_t bytes = stride * vertex_count + index_count * 4;
     const bool deferred = geometry->kept && i.scans && i.scans->has_room(bytes);
     GeometryScan scan;
     if (geometry->kept && !deferred)
-        scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
+        scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted, runs);
     void* block = nullptr;
     const uint64_t scanned = create_clock_us();
     void* const data = geometry->kept ? stage_geometry(i.staging, vertices, stride, vertex_count, indices,
@@ -812,11 +842,13 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
         job->vertex_count = vertex_count;
         job->index_count = index_count;
         job->address_wanted = i.address_wanted;
+        job->runs = runs;
         handle->scan = job.get();
         i.scans->push(std::move(job));
     } else {
-        if (deferred) scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
-        publish(*handle, std::move(scan))->apply();
+        if (deferred)
+            scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted, runs);
+        publish(*handle, std::move(scan))->apply();   // no record names it yet
         if (i.scans) i.scan_times.at_once++;
     }
     GeometryTimes& times = i.geometry_times;
@@ -941,6 +973,8 @@ void GxmDevice::log_stats() {
     if (i.scan_times.report(created, sizeof created)) log(created);
     if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
+    std::string runs;
+    if (i.run_tester && i.runs.report(current.frames - i.logged.frames, i.run_tester->tally(), runs)) log(runs);
     const Stats since = current - i.logged;
     if (i.encoding && since.draws != 0) {
         const uint64_t bytes = i.writer->draw_packet_bytes();
@@ -960,6 +994,10 @@ void GxmDevice::log_stats() {
 extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes) {
     std::memcpy(jet2::gxm::g_handed.types, types, sizeof jet2::gxm::g_handed.types);
     jet2::gxm::g_handed.attributes = attributes & 0xFFFFu;
+}
+
+extern "C" void jet2_gxm_geometry_topology(unsigned topology, unsigned attributes) {
+    jet2::gxm::g_handed_topology = {topology, attributes & 0xFFFFu};
 }
 
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) {

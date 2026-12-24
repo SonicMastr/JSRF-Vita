@@ -13,7 +13,8 @@ generation, a number in gpu::Draw, and the device copies a block only when the n
 
 And for the kept meshes: the renderer stores their vertices in formats close to the game's (vertex_layout.h), so Watch
 tells it the game's type of each attribute before CreateGeometry, and counts in s_geometryBytes what the renderer's
-memory gave (gpu_gxm.h jet2_gxm_vertex_types and jet2_gxm_geometry_bytes).
+memory gave (gpu_gxm.h jet2_gxm_vertex_types and jet2_gxm_geometry_bytes). The mesh's topology goes with them, for
+its runs (jet2_gxm_geometry_topology).
 
 Each entry is (file of host/, text found exactly once, replacement). check_patches.py verifies them against the
 clone at JET2_COMMIT. The entries are applied in order, after the port build's HOST_EDITS of the same files.
@@ -33,6 +34,7 @@ extern "C" void jet2_gxm_constant_rows(unsigned first, unsigned count);
 // [jet2/port/gxm] the renderer's, around CreateGeometry (jet2/port/gxm/gpu_gxm.h); they do nothing without it
 extern "C" void jet2_gxm_vertex_types(const unsigned char * types, unsigned attributes);
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);
+extern "C" void jet2_gxm_geometry_topology(unsigned topology, unsigned attributes);
 static void GxmSet(void * to, const void * from, size_t bytes) {
 	if (memcmp(to, from, bytes)) {
 		memcpy(to, from, bytes);
@@ -112,6 +114,7 @@ DEVICE_PATCHES = [
      '\t\tunsigned char types[16];\n'
      '\t\tfor (int i = 0; i < 16; i++) types[i] = CurrentLayout().slot[i].type;\n'
      '\t\tjet2_gxm_vertex_types(types, attributes);\n'
+     '\t\tjet2_gxm_geometry_topology((unsigned)topology, attributes);   // for the runs (gxm/runs.h)\n'
      '\t}\n'
      '\te.geometry = g_gpu->CreateGeometry('),
     ('device.cpp', '\ts_geometryBytes += bytes;\n\te.bytes = bytes;\n',

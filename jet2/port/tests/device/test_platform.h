@@ -47,6 +47,8 @@ struct Call {
     bool without_scale = false;
     bool blend_off = false, blend_off_by_region = false;
     uint8_t alpha = 0;   // jet2::gxm::AlphaDecision
+    bool cut = false;    // the runs were tested: only `ranges` of the indices are drawn
+    std::vector<jet2::gxm::DrawRange> ranges;
     // of creations
     gpu::TextureDesc desc;
     std::vector<uint8_t> data;
@@ -183,6 +185,8 @@ public:
         call.blend_off = d.blend_off;
         call.blend_off_by_region = d.blend_off_by_region;
         call.alpha = d.alpha;
+        call.cut = d.ranges != nullptr;
+        if (call.cut) call.ranges.assign(d.ranges, d.ranges + d.range_count);
         add(std::move(call));
     }
     void texture_scanned(gpu::Texture* texture, const jet2::gxm::TextureFacts& facts) override {
@@ -359,6 +363,16 @@ constexpr const char* kRowsSource =
     "\t{\n\t\tfloat4 A = (v0.xyzw), B = (Constant(100 + a0).xyzw), C = (v0.xyzw);\n"
     "\t\tfloat4 M = dot(A, B).xxxx;\n\t\tr12.x = M.x;\n\t}\n"
     "\tV2P o;\n\to.position = r12 * screen + depthRange + reverse.z;\n\treturn o;\n}\n";
+// The fixed function pipeline's position, in the shape position_form.h reads.
+constexpr const char* kLinearSource =
+    "cbuffer VSC : register(b0) {\n\tfloat4 screen;\n\tfloat4 screenView;\n\tfloat4 depthRange;\n\tfloat4 reverse;\n"
+    "\tfloat4 defaults[16];\n\trow_major float4x4 worldViewProjection;\n};\n"
+    "V2P main(VIn i) {\n\tfloat4 v0 = i.a0;\n\tfloat4 position = float4(v0.xyz, 1);\n"
+    "\tfloat4 clip = mul(position, worldViewProjection);\n"
+    "\tfloat sx = clip.x * screenView.z * 0.5 + clip.w * (screenView.x + screenView.z * 0.5);\n"
+    "\tfloat sy = -clip.y * screenView.w * 0.5 + clip.w * (screenView.y + screenView.w * 0.5);\n"
+    "\tfloat cx = sx * screen.x - clip.w;\n\tfloat cy = clip.w - sy * screen.y;\n\tfloat z = clip.z;\n"
+    "\to.pos = float4(cx * screen.z + screen.w * clip.w, cy, z, clip.w);\n}\n";
 // A vertex program of `attributes` with a uniform buffer of `buffer_bytes`.
 inline bank_image::Program vertex_program(const char* source, std::vector<uint8_t> attributes, uint16_t buffer_bytes) {
     bank_image::Program p = program(source, 0, 0, buffer_bytes, 0, 0);
@@ -407,6 +421,7 @@ inline std::string write_bank(const char* path) {
         tested_program(kFactorSource, 3, 0),
         tested_program(kTexturedShadowSource, 0, 1),
         tested_program(kTexturedShadowSource, 3, 1),
+        vertex_program(kLinearSource, {0}, 384),
     });
     std::FILE* file = std::fopen(path, "wb");
     std::fwrite(image.data(), 1, image.size(), file);
