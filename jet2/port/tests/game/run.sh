@@ -12,6 +12,7 @@ out="$repo/build/jet2-game-tests"
 mkdir -p "$out"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_game_patches.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_m44_maths.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_walk_order.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_track_segment.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_car_contact.py"
