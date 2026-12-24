@@ -1,7 +1,0 @@
-// M16-D8 bring-up: RHI pre-transformed position and diffuse color.
-void main(float4 position : ATTR0, float4 color : ATTR1,
-          out float4 clip : POSITION, out float4 shade : COLOR0) {
-    clip = position;
-    clip.z = 2.0 * position.z - position.w; // M16-D8: RHI 0..W depth to GXM -W..W.
-    shade = color;
-}

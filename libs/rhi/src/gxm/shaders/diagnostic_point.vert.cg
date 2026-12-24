@@ -1,8 +1,0 @@
-// M16 point entry: ordinary RHI depth, diffuse and raw per-vertex oPts.x.
-void main(float4 position : ATTR0, float4 color : ATTR1, float point_size : ATTR2,
-          out float4 clip : POSITION, out float4 shade : COLOR0, out float size : PSIZE) {
-    clip = position;
-    clip.z = 2.0 * position.z - position.w;
-    shade = color;
-    size = point_size;
-}

@@ -1,8 +1,0 @@
-// M17 synthetic program: the magenta miss fragment (spec M17-D11, D10; plan Task 20).
-//
-// A draw whose fragment key the bank lacks is drawn with this program on the draw's own vertex program, so the missing
-// program is visible on screen and counted instead of hidden. It reads no interpolant, which makes it valid after any
-// vertex program, and writes opaque magenta, (1, 0, 1, 1).
-float4 main() : COLOR0 {
-    return float4(1.0, 0.0, 1.0, 1.0);
-}

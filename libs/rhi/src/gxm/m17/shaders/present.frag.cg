@@ -1,9 +1,0 @@
-// M17 synthetic program: the present scene's fragment program (spec M17-D13, D10; plan Task 20).
-//
-// Samples the back buffer on texture unit 0 at TEXCOORD0 and writes it. The 640x480 back buffer is a linear A8B8G8R8
-// texture whose control words ask for the bilinear filter and clamp addressing (M17-D13), so the filtering and the
-// scaling to 725x544 are the texture unit's and nothing here changes the sample. No blending is enabled for this draw,
-// so the alpha the back buffer holds is stored as is; the display ignores it.
-float4 main(float2 coordinates : TEXCOORD0, uniform sampler2D source : TEXUNIT0) : COLOR0 {
-    return tex2D(source, coordinates);
-}

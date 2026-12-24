@@ -1,8 +1,0 @@
-#pragma once
-namespace rhi::gxm {
-// CMake embeds the same authored Cg included by the fixed shader bank.
-// DIAGNOSTIC ONLY (M17-D9): the software sampler of the M16 diagnostic backend. The M17 bank's programs never include
-// it: filtering, mip selection and addressing come from the texture control words, and NativeCg
-// (gles2/combiner_source.cpp) reads with tex2D or tex2Dbias. Only CombinerDialect::LegacyCg still embeds it.
-inline constexpr char kSamplingCg[] = R"GXM(@JSRF_GXM_SAMPLING_CG@)GXM";
-}
