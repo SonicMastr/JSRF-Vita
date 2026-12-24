@@ -3,7 +3,7 @@
 #include "ab_switch.h"
 
 namespace {
-jet2::ab::Switch s_pickups("JET2_M33_PICKUPS");       // the pickups' walks ask ahead; unseen ones skip their matrix
+jet2::ab::Switch s_pickups("JET2_M33_PICKUPS");       // the pickups' walks ask ahead; phase 1 skips the others' matrices
 jet2::ab::Switch s_particles("JET2_M33_PARTICLES");   // the particles' walks ask ahead
 jet2::ab::Switch s_objects("JET2_M33_OBJECTS");       // the stage objects' and rails' walks ask ahead
 }

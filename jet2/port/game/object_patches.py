@@ -5,11 +5,10 @@ from pathlib import Path
 
 GAME = Path(__file__).resolve().parent
 WALKS = (GAME / 'object_walks.h').as_posix()
-PICKUP_VIEW = (GAME / 'pickup_view.h').as_posix()
 PLAYER = 'JSRF/Player/CPlayer.cpp'
 MARK = '   // [jet2/port/game]'
 ASKS = 'the walk asks for the lines it reads ahead of time'
-UNSEEN = 'a pickup out of view needs no matrix'
+UNSEEN = 'a pickup that phase 1 does not draw needs no matrix'
 
 
 def host_edits():
@@ -44,14 +43,9 @@ GAME_EDITS = [
      '\tfor (UINT i = 0; i < this->count; i++) {\n'
      f'\t\t{PICKUP_ASK}{MARK}\n', 1, ASKS),
     (PLAYER, 'void PickupList::DrawListDefault(unsigned phase) {\n',
-     f'#include "{PICKUP_VIEW}"   // jet2/port/game: the view test before the matrix\n'
      'void PickupList::DrawListDefault(unsigned phase) {\n'
-     f'\tconst bool jet2On = jet2_m33_pickups_on() != 0;{MARK}\n', 1, UNSEEN),
+     f'\tconst bool jet2On = jet2_m33_pickups_on() != 0;{MARK}\n', 1, ASKS),
     (PLAYER, ''.join(SHOWN_LOOP), f'{SHOWN_LOOP[0]}\t\t\t\t{PICKUP_ASK}{MARK}\n{SHOWN_LOOP[1]}', 2, ASKS),
-    # phase 0: the models of cases 0 to 5 all ask GetFadeInView first and do nothing without its yes
-    (PLAYER, PLACED + '\t\t\t\tswitch (this->allocatedPickups[i].type) {\n',
-     f'\t\t\t\tif (jet2On && !jet2_pickup_in_view(&this->allocatedPickups[i].position.x)) continue;{MARK}\n'
-     + PLACED + '\t\t\t\tswitch (this->allocatedPickups[i].type) {\n', 1, UNSEEN),
     # phase 1: only a drawn vs. item does anything between the push and the pop
     (PLAYER, PLACED + '\t\t\t\tif (this->allocatedPickups[i].type == 5 && this->allocatedPickups[i].drawn) {\n',
      '\t\t\t\tif (jet2On && !(this->allocatedPickups[i].type == 5 && this->allocatedPickups[i].drawn)) continue;'

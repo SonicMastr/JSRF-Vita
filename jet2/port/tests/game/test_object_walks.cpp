@@ -1,5 +1,5 @@
-// The pickups' walks with jet2/port/game/object_patches.py's edits (asks ahead, and a pickup that GetFadeInView would
-// refuse needs no matrix) against the walks as the game writes them. The game's own text is compiled twice, without the
+// The pickups' walks with jet2/port/game/object_patches.py's edits (asks ahead, and in phase 1 no matrix for a pickup it
+// does not draw) against the walks as the game writes them. The game's own text is compiled twice, without the
 // edits (original.inc) and with them (patched.inc), written by test_object_walks.py into a folder outside the repository:
 // PickupList's two Exec walks and its draw, and CActBase::GetFadeInView. Everything they call is a stub that writes
 // down what it is given. Both sides run on equal lists with equal random changes, over many ticks and frames; the
@@ -170,7 +170,6 @@ namespace original {
 }
 namespace patched {
 // the test's D3DVECTOR4 and matrix functions; DrawScale and the interface are the space's own
-#include "../../game/pickup_view.h"
 #include "patched.inc"
 }
 
