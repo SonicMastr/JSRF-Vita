@@ -20,26 +20,33 @@ namespace jet2::device {
 // verification's; TEXTURE_VERIFY is a change suspected now, by its sampled words or by the worker.
 enum TextureCheck : int { TEXTURE_UNCHANGED = 0, TEXTURE_WRITTEN = 1, TEXTURE_VERIFY = 2, TEXTURE_TURN = 3 };
 
-// The resources the worker found changed, to be hashed here at their next use. Small: one that finds no room is found
-// again at its next turn.
+// The resources the worker found changed, to be hashed here at their next use. Small: when it is full the oldest is
+// dropped, so that resources that are not used again do not keep later ones out. A dropped one is found again at its
+// next turn.
 class Suspects {
 public:
     static constexpr unsigned SIZE = 32;
 
     void add(const void * key) {
-        if (count_ < SIZE) keys_[count_++] = key;
+        if (count_ == SIZE) drop(0);
+        keys_[count_++] = key;
     }
     // True when key is among them, which it then no longer is.
     bool take(const void * key) {
         for (unsigned at = 0; at < count_; at++)
             if (keys_[at] == key) {
-                keys_[at] = keys_[--count_];
+                drop(at);
                 return true;
             }
         return false;
     }
 
 private:
+    // Keeps the others in the order they came.
+    void drop(unsigned at) {
+        for (--count_; at < count_; at++) keys_[at] = keys_[at + 1];
+    }
+
     const void * keys_[SIZE] = {};
     unsigned count_ = 0;
 };
