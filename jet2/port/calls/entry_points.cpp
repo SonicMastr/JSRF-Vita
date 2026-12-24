@@ -316,12 +316,18 @@ void D3DDevice_Begin(uint32_t type) {
 }
 
 void D3DDevice_SetVertexData2f(int32_t index, float a, float b) {
-    if (on_game_thread("D3DDevice_SetVertexData2f") && recorded(VertexData2f{{}, index, a, b})) return;
+    if (on_game_thread("D3DDevice_SetVertexData2f")) {
+        recorded_state.vertex_data_written();
+        if (recorded(VertexData2f{{}, index, a, b})) return;
+    }
     jet2dev_D3DDevice_SetVertexData2f(index, a, b);
 }
 
 void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d) {
-    if (on_game_thread("D3DDevice_SetVertexData4f") && recorded(VertexData4f{{}, index, a, b, c, d})) return;
+    if (on_game_thread("D3DDevice_SetVertexData4f")) {
+        recorded_state.vertex_data_written();
+        if (recorded(VertexData4f{{}, index, a, b, c, d})) return;
+    }
     jet2dev_D3DDevice_SetVertexData4f(index, a, b, c, d);
 }
 
@@ -378,10 +384,13 @@ void D3DDevice_SetVertexShader(uint32_t handle) {
     if (!on_game_thread("D3DDevice_SetVertexShader")) return jet2dev_D3DDevice_SetVertexShader(handle);
     game_copies().vertex_shader = handle;
     // a program with constants of its own writes them as it is selected: after what is pending, and over what was held
-    if ((handle & 1) && held_constants.any_program_rows()) {
+    const bool loads_constants = (handle & 1) && held_constants.any_program_rows();
+    if (loads_constants) {
         send_constants();
         held_constants.program_selected();
     }
+    // the handle it has already, with no constants to load again: the device layer has nothing to do (recorded_state.h)
+    if (recorded_state.vertex_shader(handle) && !loads_constants && leaves_shader_repeats_out()) return;
     if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }

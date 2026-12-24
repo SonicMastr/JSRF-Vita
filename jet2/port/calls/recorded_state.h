@@ -7,6 +7,9 @@
 //   SetIndices       D3D__IndexData = indices->Data, s_baseVertex = base
 //   SetTransform     s_transforms[state] = matrix, only where the words differ; the projection also counts its writes,
 //                    and widens the game's view volume, so it is never left out
+//   SetVertexShader  s_vertexHandle = handle, the program's own constants into the registers, and for the fixed pipeline
+//                    its default colours into the vertex data: a repeat does nothing unless a program has constants
+//                    (entry_points.cpp) or SetVertexData wrote in between (vertex_data_written)
 // The game calls SetTransform for every range of every mesh (CBufferEntryList::DrawEntryRange's setTransform(6, -1)),
 // and the buffers and indices with each range too.
 //
@@ -61,8 +64,16 @@ public:
         transforms_known_ |= 1u << state;
         return false;
     }
+    bool vertex_shader(uint32_t handle) {
+        if (vertex_shader_known_ && vertex_shader_ == handle) return true;
+        vertex_shader_known_ = true;
+        vertex_shader_ = handle;
+        return false;
+    }
+    void vertex_data_written() { vertex_shader_known_ = false; }
     // Nothing is known any more: the next call of each kind is recorded.
     void forget() {
+        vertex_shader_known_ = false;
         textures_known_ = 0;
         streams_known_ = 0;
         indices_known_ = false;
@@ -96,6 +107,8 @@ private:
     const void* indices_ = nullptr;
     uint32_t index_data_ = 0, base_vertex_ = 0;
     Stream streams_[kStreams] = {};
+    uint32_t vertex_shader_ = 0;
+    bool vertex_shader_known_ = false;
 };
 
 }  // namespace jet2::calls

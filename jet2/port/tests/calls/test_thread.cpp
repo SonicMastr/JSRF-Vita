@@ -220,11 +220,13 @@ std::vector<std::string> without_no_op_halves(const std::vector<std::string>& li
     return left;
 }
 
-// The script with JET2_M33_SAME_STATE, JET2_M33_CONSTANTS and JET2_M33_HELD_TEXTURES as given, "0" or "1".
+// The script with JET2_M33_SAME_STATE, JET2_M33_CONSTANTS, JET2_M33_HELD_TEXTURES and JET2_M33_SAME_SHADER as given,
+// "0" or "1".
 Run run_with_repeats_left_out(const char* left_out, Mode mode, uint32_t calls) {
     const test::Environment switched("JET2_M33_SAME_STATE", left_out);
     const test::Environment held("JET2_M33_CONSTANTS", left_out);
     const test::Environment textures("JET2_M33_HELD_TEXTURES", left_out);
+    const test::Environment shaders("JET2_M33_SAME_SHADER", left_out);
     jet2::ab::start([](const char*) {});
     return run_in(mode, calls);
 }

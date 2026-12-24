@@ -127,6 +127,9 @@ extern ab::Switch same_state_switch;
 
 // Read where the call says nothing new: thread mode alone records, and the others make every call.
 inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
+// JET2_M33_SAME_SHADER: the same for SetVertexShader.
+extern ab::Switch same_shader_switch;
+inline bool leaves_shader_repeats_out() { return detail::engine.mode == Mode::Thread && same_shader_switch.on(); }
 
 // ---- the vertex shader constants (spec M33, held_constants.h) --------------------------------------------------------
 
