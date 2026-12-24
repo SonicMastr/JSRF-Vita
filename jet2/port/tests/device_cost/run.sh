@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and runs the PC tests of the Jet2 device-layer cost code (jet2/port/device: change tracking, verification,
-# hashing, counters, options, the position program), compares the position program with Jet2's own run of a vertex
+# hashing, counters, options, the parts Prepare makes again, the position program), compares the position program with Jet2's own run of a vertex
 # program, then checks that the patch list matches the Jet2 clone. Run in WSL:
 #   bash jet2/port/tests/device_cost/run.sh
 #
@@ -72,6 +72,8 @@ fi
 if [ -f "$JET2/host/device.cpp" ]; then
     python3 "$device/check_patches.py" --jet2 "$JET2"
     JET2="$JET2" PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_patched_device.py"
+    # the patched Prepare itself, run on the PC: by parts against in full, over random draws
+    JET2="$JET2" bash "$tests_dir/prepare/run.sh"
 else
     echo "SKIP: $JET2/host/device.cpp not found; the patch list is not checked"
 fi

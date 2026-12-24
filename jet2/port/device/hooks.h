@@ -32,6 +32,7 @@
 #include "late_ticks.h"
 #include "phases.h"
 #include "placement.h"
+#include "prepare_parts.h"
 #include "position_program.h"
 #include "recent.h"
 #include "target_map.h"
