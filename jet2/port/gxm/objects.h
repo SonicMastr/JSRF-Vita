@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -22,21 +23,30 @@
 #include "gpu.h"
 #include "programs.h"
 #include "targets.h"
+#include "texture_facts.h"
 #include "textures.h"
+
+namespace jet2::gxm {
+struct ScanJob;   // scan_queue.h
+}
 
 namespace gpu {
 
+// What a scan of an object's data finds (scans.h) is "not known" until it is published, and each "not known" value
+// proves nothing: min_alpha 0 (a lower bound of any alpha), no grid, a min_w of -1 (vertex_input takes it as unknown),
+// a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. Only the device thread writes and
+// reads these fields: the render thread's census is given them in records (texture_facts.h).
 struct Texture {
     TextureDesc desc;
+    jet2::gxm::ScanJob* scan = nullptr;       // its scan under way (the device thread's); null: none
     // Exactly one of the two, by desc.target.
     jet2gxm::StoredTexture* stored = nullptr;  // a sampled texture: storage plan and memory (textures.h)
     jet2gxm::Target* target = nullptr;         // a colour target or depth buffer: layout and memory (targets.h)
     void* render = nullptr;                    // the render thread's
     uint8_t min_alpha = 0;                     // of every texel of every level (alpha.h); 0 too where not known
-    // for the census: texels of alpha 0 and all texels, of the first level and of the others
-    uint32_t zero_first = 0, texels_first = 0, zero_rest = 0, texels_rest = 0;
     // of a 2D texture with alpha below 255 somewhere and every level given (region.h); null for any other
     std::unique_ptr<jet2::gxm::AlphaGrid> alpha_grid;
+    std::unique_ptr<jet2::gxm::TextureFacts> facts;   // the render thread's, for the census; null: not known
 };
 
 // gpu.h has no release of shaders, so these live as long as the device.
@@ -59,7 +69,9 @@ struct Shader {
 };
 
 struct Geometry {
+    static constexpr float kNoW = std::numeric_limits<float>::infinity();   // max_w: not known
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
+    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)
@@ -68,8 +80,10 @@ struct Geometry {
     // (the device thread's).
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
-    float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
-    float max_w[16] = {};                   // and the largest; infinity for a float4 past the stride
+    // the smallest w of each float4 of the vertices; -1: a NaN, or not known
+    float min_w[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // and the largest; infinity for a float4 past the stride, or not known
+    float max_w[16] = {kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW};
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)

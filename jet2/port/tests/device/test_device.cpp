@@ -1207,3 +1207,377 @@ TEST_CASE("device: with JET2_GXM_DISCARD=keep the volume is drawn with the game'
     VolumeScene s(h);
     CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptSwitch));
 }
+
+// ---- the scans on their thread (scan_queue.h) -----------------------------------------------------------------------
+
+namespace {
+
+// A device whose scans the test runs by hand.
+struct HandHarness : Harness {
+    explicit HandHarness(uint64_t limit_bytes = 8u << 20, bool census = false)
+        : Harness(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand, limit_bytes, census) {}
+    // Runs every waiting scan and ends the frame, at which the results reach the objects.
+    void publish() {
+        scan();
+        frame();
+        drain();
+    }
+};
+
+// Textures of every format, kind and level count, and meshes with and without cells and address columns: what
+// scans.h computes of each, as the device's objects hold it.
+struct Made {
+    std::vector<gpu::Texture*> textures;
+    std::vector<gpu::Geometry*> meshes;
+};
+Made make_all(Harness& h) {
+    Made made;
+    uint32_t seed = 7;
+    const auto random = [&seed] {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return seed;
+    };
+    h.device->CreateShader(gpu::STAGE_VERTEX, kRowsSource, 1 | 1u << 2);   // wants an address column
+    for (const gpu::Format format : {gpu::FORMAT_BGRA8, gpu::FORMAT_BC1, gpu::FORMAT_BC2, gpu::FORMAT_BC3}) {
+        for (const gpu::Kind kind : {gpu::KIND_2D, gpu::KIND_CUBE}) {
+            for (uint32_t levels = 1; levels <= 3; ++levels) {
+                gpu::TextureDesc desc;
+                desc.format = format;
+                desc.kind = kind;
+                desc.width = desc.height = 64;
+                desc.levels = levels;
+                std::vector<std::vector<uint8_t>> texels;
+                std::vector<gpu::SubData> data;
+                for (uint32_t n = 0; n < jet2::gxm::texture_faces(desc) * levels; ++n) {
+                    const jet2::gxm::TextureLevel level = jet2::gxm::texture_level(desc, n % levels);
+                    std::vector<uint8_t> bytes(level.bytes());
+                    for (uint8_t& byte : bytes) byte = random() % 5 == 0 ? static_cast<uint8_t>(random()) : 0xFF;
+                    texels.push_back(std::move(bytes));
+                    data.push_back(gpu::SubData{texels.back().data(), level.row_bytes, level.row_bytes * level.rows});
+                }
+                made.textures.push_back(h.device->CreateTexture(desc, data.data()));
+                REQUIRE(made.textures.back() != nullptr);
+            }
+        }
+    }
+    const auto mesh = [&](const std::vector<float>& corners, uint32_t stride, const std::vector<uint32_t>& list) {
+        const UINT count = static_cast<UINT>(corners.size() * sizeof(float) / stride);
+        made.meshes.push_back(h.device->CreateGeometry(corners.data(), stride, count, list.data(),
+                                                       static_cast<UINT>(list.size())));
+        REQUIRE(made.meshes.back() != nullptr);
+    };
+    // triangles around a hole of their box: cells that say more than the box
+    mesh({0, 0, 7, 1, 0.1f, 0.1f, 0, 1, 1, 0, 7, 1, 0.2f, 0.1f, 0, 1, 2, 0, 7, 1, 0.1f, 0.2f, 0, 1,
+          3, 0, 7, 1, 0.8f, 0.8f, 0, 1, 4, 0, 7, 1, 0.9f, 0.8f, 0, 1, 5, 0, 7, 1, 0.8f, 0.9f, 0, 1},
+         32, {0, 1, 2, 3, 4, 5});
+    mesh({0, 0, 7, 1, 100, -3, 0, 1, 1, 0, 7, 1, 200, 4, 0, 1, 2, 0, 7, 1, 300, 5, 0, 1}, 32, {0, 1, 2});
+    // a w of 0 and a NaN w, one float4 a vertex
+    mesh({1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0}, 16, {0, 1, 2});
+    mesh({1, 2, 3, std::numeric_limits<float>::quiet_NaN(), 4, 5, 6, 1, 7, 8, 9, 1}, 16, {0, 1, 2});
+    // address columns (the palette program's blend index is the second float4)
+    mesh({0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0}, 32, {0, 1, 2});
+    return made;
+}
+
+void check_same(const gpu::Texture& a, const gpu::Texture& b) {
+    CHECK(a.min_alpha == b.min_alpha);
+    REQUIRE((a.alpha_grid != nullptr) == (b.alpha_grid != nullptr));
+    if (a.alpha_grid) {
+        CHECK(std::memcmp(a.alpha_grid->smallest, b.alpha_grid->smallest, sizeof a.alpha_grid->smallest) == 0);
+        CHECK(a.alpha_grid->serial != 0);
+        CHECK(b.alpha_grid->serial != 0);
+    }
+}
+
+void check_same(const gpu::Geometry& a, const gpu::Geometry& b) {
+    CHECK(std::memcmp(a.min_w, b.min_w, sizeof a.min_w) == 0);
+    CHECK(std::memcmp(a.max_w, b.max_w, sizeof a.max_w) == 0);
+    CHECK(a.zero_w == b.zero_w);
+    for (int slot = 0; slot < 16; ++slot) {
+        const jet2::gxm::CoordinateBox &x = a.boxes[slot], &y = b.boxes[slot];
+        CHECK(x.known == y.known);
+        CHECK(x.two_floats == y.two_floats);
+        if (x.known) CHECK((x.u0 == y.u0 && x.v0 == y.v0 && x.u1 == y.u1 && x.v1 == y.v1));
+    }
+    REQUIRE(a.triangle_cells.size() == b.triangle_cells.size());
+    for (size_t n = 0; n < a.triangle_cells.size(); ++n) {
+        CHECK(a.triangle_cells[n].slot == b.triangle_cells[n].slot);
+        CHECK(a.triangle_cells[n].order == b.triangle_cells[n].order);
+        CHECK(std::memcmp(&a.triangle_cells[n].cells, &b.triangle_cells[n].cells, sizeof(jet2::gxm::CellSet)) == 0);
+    }
+    REQUIRE(a.address_values.size() == b.address_values.size());
+    for (size_t n = 0; n < a.address_values.size(); ++n) {
+        CHECK(a.address_values[n].column == b.address_values[n].column);
+        CHECK(a.address_values[n].values == b.address_values[n].values);
+    }
+}
+
+jet2::gxm::HeapStaging& staging_of(Harness& h) {
+    return *static_cast<jet2::gxm::HeapStaging*>(h.render.staging);
+}
+
+}  // namespace
+
+TEST_CASE("device: what the scan thread finds is what the device finds scanning itself") {
+    Harness inline_scans;
+    HandHarness by_thread;
+    const Made expected = make_all(inline_scans);
+    const Made made = make_all(by_thread);
+    CHECK(made.textures[0]->min_alpha == 0);
+    CHECK(made.textures[0]->alpha_grid == nullptr);
+    CHECK_FALSE(made.meshes[0]->boxes[1].known);
+    by_thread.publish();
+    uint32_t grids = 0, cells = 0, columns = 0;
+    for (size_t n = 0; n < made.textures.size(); ++n) {
+        CAPTURE(n);
+        check_same(*made.textures[n], *expected.textures[n]);
+        grids += made.textures[n]->alpha_grid != nullptr;
+    }
+    for (size_t n = 0; n < made.meshes.size(); ++n) {
+        CAPTURE(n);
+        check_same(*made.meshes[n], *expected.meshes[n]);
+        cells += !made.meshes[n]->triangle_cells.empty();
+        columns += !made.meshes[n]->address_values.empty();
+    }
+    CHECK(grids > 0);
+    CHECK(cells > 0);
+    CHECK(columns > 0);
+}
+
+TEST_CASE("device: a cut-out keeps its alpha test until its scans are published, and is then as with inline scans") {
+    HandHarness h;
+    CutoutScene s(h);
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));
+    CHECK(h.scan() >= 2);
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kKeptTexture));   // no publication before a frame's end
+    h.frame();
+    CHECK(decision_of(h, s.draw) == decided(AlphaDecision::kRemovedRegion));
+}
+
+TEST_CASE("device: a blended draw keeps blending until its texture's alpha is published") {
+    HandHarness h;
+    CutoutScene s(h);
+    s.draw.textures[0] = s.make_corner(255);
+    s.draw.state.blendEnable = 1;
+    s.draw.state.blendOp = gpu::OP_ADD;
+    s.draw.state.srcColour = s.draw.state.srcAlpha = gpu::BLEND_SRC_ALPHA;
+    s.draw.state.dstColour = s.draw.state.dstAlpha = gpu::BLEND_INV_SRC_ALPHA;
+    h.device->Submit(s.draw);
+    h.publish();
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK_FALSE(draws[0].blend_off);
+    CHECK(draws[1].blend_off);
+}
+
+TEST_CASE("device: rows remembered before the addresses are known are forgotten at publication") {
+    HandHarness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    h.publish();
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(s.written(draws[0].vertex_constants) == lines_of(every_row_of_c()));
+    CHECK(s.written(draws[1].vertex_constants) == lines_of(rows_read({0, 3, 6})));   // the addresses times c[96]
+}
+
+TEST_CASE("device: a shadow volume of alpha 0 is drawn until its vertices are scanned, then left out") {
+    HandHarness h;
+    VolumeScene s(h);
+    CHECK(decision_of(h, s.draw) != kLeftOut);
+    h.publish();
+    CHECK(decision_of(h, s.draw) == kLeftOut);
+}
+
+TEST_CASE("device: an object released or copied into before its results are published gets none") {
+    HandHarness h;
+    Scene s(h);
+    h.publish();
+    CHECK(s.texture->min_alpha == 0x40);
+    h.drain();
+    const uint32_t live = staging_of(h).live();
+    const float corners[12] = {0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1};
+    const uint32_t list[3] = {0, 1, 2};
+    // released while queued, and after the scan
+    for (const bool run : {false, true}) {
+        gpu::Texture* const texture = s.make_texture(0x40);
+        gpu::Geometry* const geometry = h.device->CreateGeometry(corners, 16, 3, list, 3);
+        if (run) h.scan();
+        h.device->Release(texture);
+        h.device->Release(geometry);
+    }
+    // copied into while queued, and after the scan
+    gpu::Texture* const queued = s.make_texture(0x40);
+    h.device->Copy(queued, s.colour);
+    gpu::Texture* const run = s.make_texture(0x40);
+    h.scan();
+    h.device->Copy(run, s.colour);
+    h.publish();
+    for (gpu::Texture* texture : {queued, run}) {
+        CHECK(texture->min_alpha == 0);
+        CHECK(texture->alpha_grid == nullptr);
+    }
+    CHECK(staging_of(h).live() == live);
+}
+
+TEST_CASE("device: past the byte limit a creation is scanned at once") {
+    HandHarness h(100);   // one 64-byte block, not two
+    Scene s(h);           // its texture waits
+    gpu::Texture* const second = s.make_texture(0x40);
+    CHECK(second->min_alpha == 0x40);
+    CHECK(s.texture->min_alpha == 0);
+    CHECK(h.scan() == 1);
+    gpu::Texture* const third = s.make_texture(0x40);
+    CHECK(third->min_alpha == 0);
+    h.publish();
+    CHECK(s.texture->min_alpha == 0x40);
+    CHECK(third->min_alpha == 0x40);
+}
+
+TEST_CASE("device: JET2_GXM_SCANS=inline scans at creation, and an unknown value is the worker") {
+    for (const char* value : {"inline", "worker", "bogus"}) {
+        CAPTURE(value);
+        const Environment mode("JET2_GXM_SCANS", value);
+        HandHarness h;
+        const bool inline_scans = std::string(value) == "inline";
+        bool said = false;
+        for (const std::string& line : log_lines())
+            said = said || line.find(inline_scans ? "JET2_GXM_SCANS=inline" : "JET2_GXM_SCANS=worker") !=
+                               std::string::npos;
+        CHECK(said);
+        Scene s(h);
+        CHECK(s.texture->min_alpha == (inline_scans ? 0x40 : 0));
+        CHECK(h.scan() == (inline_scans ? 0u : 1u));
+    }
+}
+
+TEST_CASE("device: meshes and the worker's scans are timed, and a second without creations says nothing") {
+    HandHarness h(100);
+    jet2_gxm_log_stats();
+    h.publish();
+    jet2_gxm_log_stats();
+    log_lines().clear();
+    Scene s(h);   // a texture, waiting
+    gpu::Texture* const at_once = s.make_texture(0x40);
+    const float corners[12] = {0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1};
+    const uint32_t list[3] = {0, 1, 2};
+    gpu::Geometry* const mesh = h.device->CreateGeometry(corners, 16, 3, list, 3);   // 60 bytes: scanned at once
+    h.publish();
+    jet2_gxm_log_stats();
+    const auto lines = [](const char* begins) {
+        std::vector<std::string> found;
+        for (const std::string& line : log_lines())
+            if (line.find(begins) == 0) found.push_back(line);
+        return found;
+    };
+    REQUIRE(lines("gxm: geometry created ").size() == 1);
+    CHECK(lines("gxm: geometry created ")[0].find("created 1 in ") != std::string::npos);
+    CHECK(lines("gxm: geometry created ")[0].find(" ms: scans ") != std::string::npos);
+    CHECK(lines("gxm: geometry created ")[0].find(", staging copy ") != std::string::npos);
+    REQUIRE(lines("gxm: scans on the worker: ").size() == 1);
+    const std::string worker = lines("gxm: scans on the worker: ")[0];
+    CHECK(worker.find("worker: 1 jobs, 64 bytes, ") != std::string::npos);
+    CHECK(worker.find(" at most 1 frames to publication, 2 scanned at once") != std::string::npos);
+    log_lines().clear();
+    h.frame();
+    jet2_gxm_log_stats();
+    CHECK(lines("gxm: geometry created ").empty());
+    CHECK(lines("gxm: scans on the worker: ").empty());
+    h.device->Release(at_once);
+    h.device->Release(mesh);
+}
+
+TEST_CASE("device: the census is given what a texture's scan found once it is published, and only when wanted") {
+    for (const bool census : {false, true}) {
+        CAPTURE(census);
+        HandHarness h(8u << 20, census);
+        h.drain();
+        h.render.clear();   // the stand-in textures' facts
+        Scene s(h);
+        gpu::Texture* const released = s.make_texture(0x40);
+        std::vector<uint8_t> texels(64, 0x40);
+        texels[3] = 0;
+        const gpu::SubData data{texels.data(), 16, 64};
+        gpu::TextureDesc desc;
+        desc.width = desc.height = 4;
+        gpu::Texture* const holed = h.device->CreateTexture(desc, &data);
+        h.scan();
+        h.device->Release(released);
+        h.drain();
+        CHECK(h.render.named("texture_scanned").empty());
+        h.frame();
+        h.drain();
+        h.frame();   // the records of a publication follow its frame's
+        h.drain();
+        const auto told = h.render.named("texture_scanned");
+        if (!census) {
+            CHECK(told.empty());
+            continue;
+        }
+        const auto facts = [&](gpu::Texture* texture) {
+            for (const Call& call : told)
+                if (call.texture == texture) return call.facts;
+            FAIL("no facts for the texture");
+            return jet2::gxm::TextureFacts();
+        };
+        CHECK(told.size() == 2);   // the scene's and the holed one: none for the released
+        CHECK(facts(s.texture).min_alpha == 0x40);
+        CHECK(facts(s.texture).has_grid == 1);
+        CHECK(facts(holed).min_alpha == 0);
+        CHECK(facts(holed).zero_first == 1);
+        CHECK(facts(holed).texels_first == 16);
+        CHECK(std::memcmp(facts(holed).grid.smallest, holed->alpha_grid->smallest, sizeof facts(holed).grid.smallest) == 0);
+    }
+}
+
+TEST_CASE("device: the census counts the meshes that hold cells, from their publication to their release") {
+    HandHarness h;
+    // two triangles on both sides of the middle: cells that say more than the box of their coordinates
+    const float corners[48] = {0, 0, 7, 1, 0.1f, 0.1f, 0, 1, 1, 0, 7, 1, 0.2f, 0.1f, 0, 1, 2, 0, 7, 1, 0.1f, 0.2f, 0, 1,
+                               3, 0, 7, 1, 0.8f, 0.8f, 0, 1, 4, 0, 7, 1, 0.9f, 0.8f, 0, 1, 5, 0, 7, 1, 0.8f, 0.9f, 0, 1};
+    const uint32_t list[6] = {0, 1, 2, 3, 4, 5};
+    gpu::Geometry* const mesh = h.device->CreateGeometry(corners, 32, 6, list, 6);
+    const auto counted = [&] {
+        h.frame();
+        h.drain();
+        return std::make_pair(h.render.cells_meshes, h.render.cells_bytes);
+    };
+    CHECK(counted() == std::make_pair(0u, 0u));
+    h.scan();
+    counted();   // published at this frame's end
+    const auto held = counted();
+    CHECK(held.first == 1);
+    CHECK(held.second == mesh->triangle_cells.size() * sizeof(jet2::gxm::TriangleCells));
+    CHECK(held.second > 0);
+    h.device->Release(mesh);
+    CHECK(counted() == std::make_pair(0u, 0u));
+}
+
+TEST_CASE("device: creations, draws, releases and copies while the scan thread runs") {
+    Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kThread);
+    CutoutScene s(h);
+    for (uint32_t n = 0; n < 200; ++n) {
+        gpu::Texture* const texture = s.make_holed(3, 3);
+        gpu::Texture* const corner = s.make_corner(static_cast<uint8_t>(n));
+        s.use_triangles({0.1f, 0.1f, 0.2f, 0.1f, 0.1f, 0.2f, 0.3f, 0.3f, 0.4f, 0.3f, 0.3f, 0.4f});
+        s.draw.textures[0] = n % 2 ? texture : corner;
+        h.device->Submit(s.draw);
+        if (n % 3 == 0) h.device->Copy(corner, s.colour);
+        h.device->Release(corner);
+        if (n % 4 == 0) h.device->Release(texture);
+        if (n % 5 == 0) h.device->Release(s.geometry);
+        if (n % 2 == 0) h.frame();
+    }
+    // every waiting scan ends: the frames publish
+    gpu::Texture* const last = s.make_holed(3, 3);
+    while (last->alpha_grid == nullptr) h.frame();
+    CHECK(last->min_alpha == 0);
+    // the end comes with scans waiting
+    for (uint32_t n = 0; n < 20; ++n) s.make_corner(128);
+}

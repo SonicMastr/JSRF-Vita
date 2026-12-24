@@ -45,6 +45,10 @@ constexpr Placement kRoles[] = {
     /* Worker       */ {"worker", kCpu2, 140, 256 * kKiB, false},
     /* Graffiti     */ {"graffiti", kOffGameCpu, 180, 256 * kKiB, false},
     /* LogWriter    */ {"log writer", kOffGameCpu, 185, 64 * kKiB, true},
+    // The renderer's scans (gxm/scans.h): below every thread with a deadline. It works at a cut to a new scene, when
+    // the game thread waits for the device thread, so it may take core 0, and the fourth core; it sleeps otherwise.
+    // In the common queue, so that it may name more than one core and the scheduler moves it to the idle one.
+    /* Scan         */ {"scan", kCpu0 | kCpu3, 170, 128 * kKiB, true},
     /* Unknown      */ {"thread", kOffGameCpu, 160, 256 * kKiB, false},
 };
 static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
@@ -69,6 +73,7 @@ constexpr unsigned kDeviceThreadCores[] = {
     /* Worker       */ kCpu23,
     /* Graffiti     */ kOffGameCpu,
     /* LogWriter    */ kOffGameCpu,
+    /* Scan         */ kCpu0 | kCpu3,
     /* Unknown      */ kOffGameCpu,
 };
 static_assert(sizeof kDeviceThreadCores / sizeof kDeviceThreadCores[0] == (size_t)Role::Count);
@@ -84,7 +89,7 @@ Placement placement_for(Role role, bool cpu3) {
     if (cpu3 && s_device_thread.load(std::memory_order_relaxed)) placement.cpu_mask = kDeviceThreadCores[(size_t)role];
     // Without CapUnlocker the fourth core's threads share core 2, keeping their priorities, so mixer and vblank still
     // preempt audio decoding and file work there.
-    if (!cpu3 && placement.cpu_mask == kCpu3) placement.cpu_mask = kCpu2;
+    if (!cpu3 && (placement.cpu_mask & kCpu3) != 0) placement.cpu_mask = (placement.cpu_mask & ~kCpu3) | kCpu2;
     return placement;
 }
 

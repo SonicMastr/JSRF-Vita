@@ -453,12 +453,7 @@ TEST_CASE("the census says how many draws only the region they read drew without
 TEST_CASE("the census says how many kept geometries hold triangle cells, and their bytes") {
     Rig rig({}, true);
     MainTargets main(rig);
-    gpu::Geometry held, bare;
-    held.triangle_cells.assign(2, jet2::gxm::TriangleCells{});
-    float vertices[32] = {};
-    const uint32_t indices[3] = {0, 1, 2};
-    rig.create_geometry(held, vertices, 4, indices, 3);
-    rig.create_geometry(bare, vertices, 4, indices, 3);
+    rig.recorder.set_cells_held(1, 68);   // the device's counts (gpu_gxm.cpp), sent with each frame's end
     // the alpha test line of the census of a frame with one draw
     const auto counted = [&] {
         fake_gxm::advance_time(6000000);   // a frame is counted every five seconds: the next one is
@@ -471,9 +466,38 @@ TEST_CASE("the census says how many kept geometries hold triangle cells, and the
         return std::string();
     };
     CHECK(counted().find("; triangle cells held by 1 geometries, 68 bytes") != std::string::npos);
-    rig.recorder.release_geometry(&held);
-    rig.play();
+    rig.recorder.set_cells_held(0, 0);
     CHECK(counted().find("; triangle cells held by 0 geometries, 0 bytes") != std::string::npos);
+}
+
+TEST_CASE("the census describes a texture by what the device told of its scan") {
+    Rig rig({}, true);
+    MainTargets main(rig);
+    jet2::gxm::TextureFacts facts;
+    facts.has_grid = 1;
+    facts.zero_first = 3;
+    facts.texels_first = 16;
+    std::memset(facts.grid.smallest, 0x5A, sizeof facts.grid.smallest);
+    gpu::Texture texture;
+    rig.create_texture(texture, 64, 64);
+    rig.recorder.texture_scanned(&texture, facts);
+    rig.play();
+    fake_gxm::advance_time(6000000);
+    rig.end_frame(main.colour, 640, 480);
+    rig.sink_lines.clear();
+    gpu::Draw d = rig.draw(&main.colour, &main.depth);
+    d.textures[0] = &texture;
+    rig.pixel_shader.formula.texture[0] = 1;
+    rig.alpha = static_cast<uint8_t>(jet2::gxm::AlphaDecision::kKeptTexture);
+    rig.submit(d);
+    rig.end_frame(main.colour, 640, 480);
+    bool described = false, grid = false;
+    for (const std::string& line : rig.sink_lines) {
+        described = described || line.find("alpha 0 texels level 0 3/16 (18.75%)") != std::string::npos;
+        grid = grid || line.rfind("gxm census   grid row  0: 5a 5a 5a", 0) == 0;
+    }
+    CHECK(described);
+    CHECK(grid);
 }
 
 TEST_CASE("a draw the device found free of blur and of scale takes the program without either") {

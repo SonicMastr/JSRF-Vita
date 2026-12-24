@@ -63,10 +63,12 @@ TEST_CASE("game and render submission each have a core at 96 that nothing else c
     }
 }
 
-TEST_CASE("only the game thread may run on core 0: loaders, decoders and the log stay off it") {
+// The scan thread is the one exception: it works at a cut to a new scene only, when the game thread waits for the
+// device thread, and sleeps in a running scene (gxm/scans.h).
+TEST_CASE("only the game thread and the scan thread may run on core 0: loaders, decoders and the log stay off it") {
     for (bool cpu3 : {true, false}) {
         for (Role role : all_roles()) {
-            if (role == Role::Game) continue;
+            if (role == Role::Game || role == Role::Scan) continue;
             const Placement p = jet2::placement_for(role, cpu3);
             CAPTURE(p.name);
             CHECK((p.cpu_mask & kCpu0) == 0);
@@ -92,13 +94,36 @@ TEST_CASE("with the fourth core: mixer and vblank there, audio and file work on 
     CHECK(jet2::placement_for(Role::IoWorker, cpu3).priority == 112);
 }
 
-TEST_CASE("without the fourth core nothing names it, and only mixer and vblank move") {
+TEST_CASE("the scan thread is below every thread with a deadline, on the cores that idle at a cut") {
+    for (bool device_thread : {false, true}) {
+        jet2::set_device_thread(device_thread);
+        const Placement with = jet2::placement_for(Role::Scan, true);
+        CHECK(with.cpu_mask == (kCpu0 | kCpu3));
+        // without CapUnlocker the fourth core's share is core 2's
+        const Placement without = jet2::placement_for(Role::Scan, false);
+        CHECK(without.cpu_mask == (kCpu0 | kCpu2));
+        for (bool cpu3 : {true, false}) {
+            const Placement scan = jet2::placement_for(Role::Scan, cpu3);
+            CHECK(scan.priority >= 128);   // the common queue: it may name more than one core
+            CHECK(scan.fixed_priority);
+            for (Role role : all_roles()) {
+                // the log writer and the picture scans have no deadline
+                if (role == Role::Scan || role == Role::Graffiti || role == Role::LogWriter) continue;
+                CAPTURE(jet2::placement_for(role, cpu3).name);
+                CHECK(jet2::placement_for(role, cpu3).priority < scan.priority);
+            }
+        }
+    }
+    jet2::set_device_thread(false);
+}
+
+TEST_CASE("without the fourth core nothing names it, and only mixer, vblank and the scan thread move") {
     for (Role role : all_roles()) {
         const Placement with = jet2::placement_for(role, true);
         const Placement without = jet2::placement_for(role, false);
         CAPTURE(with.name);
         CHECK((without.cpu_mask & kCpu3) == 0);
-        if (with.cpu_mask != kCpu3) {
+        if (with.cpu_mask != kCpu3 && role != Role::Scan) {
             CHECK(without.cpu_mask == with.cpu_mask);
             CHECK(without.priority == with.priority);
         }
@@ -148,6 +173,7 @@ constexpr Row kToday[] = {
     {Role::Watchdog, kCpu2, kCpu2, 90},      {Role::FileStream, kCpu2, kCpu2, 112},
     {Role::IoWorker, kCpu2, kCpu2, 112},     {Role::Worker, kCpu2, kCpu2, 140},
     {Role::Graffiti, kOffGame, kOffGame, 180}, {Role::LogWriter, kOffGame, kOffGame, 185},
+    {Role::Scan, kCpu0 | kCpu3, kCpu0 | kCpu2, 170},
     {Role::Unknown, kOffGame, kOffGame, 160},
 };
 static_assert(sizeof kToday / sizeof kToday[0] == (size_t)Role::Count, "a row for every role");
@@ -199,7 +225,7 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         CHECK(p.priority >= 64);
         CHECK(p.priority <= 191);
         if (p.priority < 128) CHECK(one_bits(p.cpu_mask) == 1);
-        if (role != Role::Game) CHECK((p.cpu_mask & kCpu0) == 0);
+        if (role != Role::Game && role != Role::Scan) CHECK((p.cpu_mask & kCpu0) == 0);
         // on the game's and the device thread's cores nothing of an individual queue but theirs
         if (role != Role::Game && role != Role::Device && (p.cpu_mask & (kCpu0 | kCpu1))) CHECK(p.priority >= 128);
         // core 2 is the renderer's and the display queue's, which preempts it

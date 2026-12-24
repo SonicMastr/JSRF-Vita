@@ -61,4 +61,17 @@ void pack_texture_data(const gpu::TextureDesc& desc, const gpu::SubData* initial
     }
 }
 
+void tight_levels(const gpu::TextureDesc& desc, const void* block, std::vector<gpu::SubData>& out) {
+    out.clear();
+    if (!block) return;
+    const auto* at = static_cast<const uint8_t*>(block);
+    for (UINT face = 0; face < texture_faces(desc); face++) {
+        for (UINT level = 0; level < texture_data_levels(desc); level++) {
+            const TextureLevel layout = texture_level(desc, level);
+            out.push_back(gpu::SubData{at, layout.row_bytes, layout.row_bytes * layout.rows});
+            at += layout.bytes();
+        }
+    }
+}
+
 }  // namespace jet2::gxm

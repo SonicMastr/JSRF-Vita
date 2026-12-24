@@ -75,7 +75,10 @@ public:
     Recorder(Ring& ring, jet2gxm::FrameSlots& slots, Staging& staging, GpuProgress& progress);
 
     // False (and nothing recorded) when there is no staging memory: the device then fails the creation.
-    bool create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial);
+    // `shared`, if not null: the staging block is given a second owner (Staging::share) and returned in it, for the scan
+    // thread; null there where there is no block or it cannot be shared.
+    bool create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
+                        void** shared = nullptr);
     void release_texture(gpu::Texture* texture);  // null is ignored, as gpu.h's Release (all three)
     void clear_colour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count);
     void clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s);
@@ -85,12 +88,19 @@ public:
     void create_shader(gpu::Shader* shader, gpu::Stage stage, uint16_t attributes);
     void release_shader(gpu::Shader* shader);
     bool create_geometry(gpu::Geometry* geometry, const float* vertices, UINT stride, UINT vertex_count,
-                         const uint32_t* indices, UINT index_count);
+                         const uint32_t* indices, UINT index_count, void** shared = nullptr);
     void release_geometry(gpu::Geometry* geometry);
     // False when the draw was dropped for want of room in the frame's slots. Waits for the GPU when the slot it needs
     // next is still being read.
     bool submit(const gpu::Draw& draw, const DrawInfo& info);
     bool submit(const gpu::Draw& draw) { return submit(draw, DrawInfo(draw)); }
+    // What a texture's scan found, for the census (after its creation's record, before its release's).
+    void texture_scanned(gpu::Texture* texture, const TextureFacts& facts);
+    // The counts of Sink::cells_held, for the next end_frame.
+    void set_cells_held(uint32_t meshes, uint32_t bytes) {
+        cells_meshes_ = meshes;
+        cells_bytes_ = bytes;
+    }
     // A draw of `indices` indices that was not submitted because it draws nothing: counted into the frame's end record.
     void leave_out(uint32_t indices) {
         ++left_out_draws_;
@@ -154,6 +164,7 @@ private:
     bool slot_begun_ = false;
     bool ended_ = false;  // end_frame recorded, present not yet
     uint32_t left_out_draws_ = 0, left_out_indices_ = 0;   // since the last end_frame (leave_out)
+    uint32_t cells_meshes_ = 0, cells_bytes_ = 0;          // set_cells_held
     LastConstants last_vertex_constants_, last_pixel_constants_;
     // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
     // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the

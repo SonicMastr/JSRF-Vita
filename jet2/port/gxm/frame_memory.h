@@ -16,6 +16,12 @@ public:
     virtual void* allocate(uint32_t bytes) = 0;
     // Any thread, once the block has been read.
     virtual void release(void* block) = 0;
+    // Gives a block just allocated a second owner: it is freed when release has been called twice. False: this
+    // allocator cannot, and the block stays with its one owner.
+    virtual bool share(void* block) {
+        (void)block;
+        return false;
+    }
 };
 
 }  // namespace jet2::gxm

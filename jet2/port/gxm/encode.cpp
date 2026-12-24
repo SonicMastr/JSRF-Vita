@@ -284,7 +284,8 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     return true;
 }
 
-bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial) {
+bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
+                              void** shared) {
     void* data = nullptr;
     if (initial) {
         data = staging_.allocate(texture_data_bytes(desc));
@@ -294,6 +295,8 @@ bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& des
         }
         pack_texture_data(desc, initial, data);
     }
+    // before the record: the render thread may release the block as soon as it has it
+    if (shared) *shared = data && staging_.share(data) ? data : nullptr;
     auto* r = write<CreateTextureRecord>(RecordType::CreateTexture);
     r->texture.set(texture);
     r->data.set(static_cast<uint8_t*>(data));
@@ -304,7 +307,7 @@ bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& des
 }
 
 bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, UINT stride, UINT vertex_count,
-                               const uint32_t* indices, UINT index_count) {
+                               const uint32_t* indices, UINT index_count, void** shared) {
     const uint32_t vertex_bytes = stride * vertex_count;
     auto* block = static_cast<uint8_t*>(staging_.allocate(vertex_bytes + index_count * 4));
     if (!block) {
@@ -313,6 +316,7 @@ bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, U
     }
     if (vertex_bytes) std::memcpy(block, vertices, vertex_bytes);
     std::memcpy(block + vertex_bytes, indices, static_cast<size_t>(index_count) * 4);
+    if (shared) *shared = staging_.share(block) ? block : nullptr;
     auto* r = write<CreateGeometryRecord>(RecordType::CreateGeometry);
     r->geometry.set(geometry);
     r->block.set(block);
@@ -322,6 +326,13 @@ bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, U
     ring_.commit();
     ring_.wake();
     return true;
+}
+
+void Recorder::texture_scanned(gpu::Texture* texture, const TextureFacts& facts) {
+    auto* r = write<TextureScannedRecord>(RecordType::TextureScanned);
+    r->texture.set(texture);
+    r->facts = facts;
+    ring_.commit();
 }
 
 void Recorder::release_texture(gpu::Texture* texture) {
@@ -412,6 +423,8 @@ void Recorder::end_frame(gpu::Texture* back, UINT width, UINT height) {
     r->height = height;
     r->left_out_draws = left_out_draws_;
     r->left_out_indices = left_out_indices_;
+    r->cells_meshes = cells_meshes_;
+    r->cells_bytes = cells_bytes_;
     left_out_draws_ = left_out_indices_ = 0;
     ring_.commit();
     ring_.wake();  // the rest of the frame goes to the GPU now, not when the next batch is full
