@@ -23,7 +23,8 @@ inline bool may_stretch(bool textured, bool samples_scene, bool full_view, bool 
 // a fade in it reaches the sides. Any other part of a target does not (character select's second view, in a corner).
 inline bool boost_view(unsigned x, unsigned y, unsigned width, unsigned height, unsigned target_width,
                        unsigned target_height) {
-    return x == 0 && width >= target_width && y * 8 == target_height && height * 4 == target_height * 3;
+    return target_width == target_height && x == 0 && width >= target_width && y * 8 == target_height &&
+           height * 4 == target_height * 3;
 }
 
 // True when the extent [low, high] of the vertices seen so far overlaps [0, width): more vertices only widen it.
