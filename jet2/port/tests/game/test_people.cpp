@@ -88,6 +88,9 @@ static float DrawScale() { return g_drawScale; }
 #define TICK_EVERY(action) do { if (!g_runsThisTick) return; } while (0)
 
 // --- the headers under test ---
+// windows.h's, which the game's units have around it: no name in people.h may be one of these
+#define near
+#define far
 #include "../../game/people.h"
 
 #define PEOPLE_WORLD(space)                                                                                           \

@@ -245,7 +245,7 @@ private:
             __builtin_prefetch(y + i + 24);
             __builtin_prefetch(z + i + 24);
             __builtin_prefetch(flags + i + 24);
-            uint16x4_t near[2];
+            uint16x4_t closer[2];
             for (unsigned half = 0; half < 2; half++) {
                 const unsigned at = i + half * 4;
                 float32x4x2_t sphere = {{limit, limit}};   // every lane is loaded over
@@ -260,9 +260,9 @@ private:
                 vst1q_f32(distance + at, depth);
                 const uint32x4_t old = vld1q_u32(flags + at);
                 vst1q_u32(flags + at, vbslq_u32(vtstq_u32(old, asked), old, vorrq_u32(vbicq_u32(old, seen), asked)));
-                near[half] = vmovn_u32(vcltq_f32(depth, limit));
+                closer[half] = vmovn_u32(vcltq_f32(depth, limit));
             }
-            const uint8x8_t marks = vand_u8(vmovn_u16(vcombine_u16(near[0], near[1])), vdup_n_u8(kNear));
+            const uint8x8_t marks = vand_u8(vmovn_u16(vcombine_u16(closer[0], closer[1])), vdup_n_u8(kNear));
             vst1_u8(ahead + i, vorr_u8(marks, vdup_n_u8(kAhead)));
         }
     }
