@@ -58,6 +58,7 @@ struct Geometry {
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
+    uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)
     void* render = nullptr;                 // the render thread's
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
     float max_w[16] = {};                   // and the largest; infinity for a float4 past the stride

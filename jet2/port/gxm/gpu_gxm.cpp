@@ -424,6 +424,23 @@ AlphaInputs alpha_inputs(const gpu::Draw& draw, const DrawInfo& info) {
     return inputs;
 }
 
+// Whether an input that the formula multiplies may be exactly 0 everywhere. Without one no draw can be proven to draw
+// nothing, and nearly every draw is without one: this is all that they pay for the proof.
+inline bool may_have_zero_input(const gpu::Draw& draw, const AlphaFormula& formula) {
+    if (formula.factor != 0 && float_constant(draw.pixelConstants, draw.pixelConstantBytes, kTextureFactorAlpha) == 0)
+        return true;
+    if (formula.vertex == 0) return false;
+    const VertexAlpha& from = draw.vertexShader->vertex_alpha;
+    if (from.kind == VertexAlpha::kAttribute) return draw.geometry != nullptr && draw.geometry->zero_w != 0;
+    return constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes) == AlphaInput::kZero;
+}
+
+// Out of line: it runs for a few draws a frame, and the code of the others' path stays short for the instruction cache.
+[[gnu::noinline]] bool draws_nothing(const gpu::Draw& draw, const DrawInfo& info, const AlphaFormula& formula,
+                                     float reference) {
+    return every_fragment_fails(formula, alpha_inputs(draw, info), reference);
+}
+
 // The triangles a draw makes of its kept geometry's indices (region.h): the sink draws them all, in this topology.
 CellOrder cell_order(const gpu::State& state) {
     if (state.wireframe) return CellOrder::kNone;   // the edges of a triangle of no area are drawn too
@@ -485,7 +502,7 @@ AlphaDecision decide_alpha(const gpu::Draw& draw, const DrawInfo& info, bool kee
     // not the game's program, nor where the reference is past the game's constants (the program reads 0 there, which
     // keeps an alpha of 0 with a >= r).
     if (has_reference && !pixel.ref.fallback && !draw.vertexShader->ref.fallback &&
-        every_fragment_fails(formula, alpha_inputs(draw, info), reference))
+        may_have_zero_input(draw, formula) && draws_nothing(draw, info, formula, reference))
         return AlphaDecision::kDrawsNothing;
     if (pixel.ref.notest < 0) return AlphaDecision::kKeptNoVariant;
     // the measurement that is not the game's picture (alpha.h): the test goes even where it decides a depth write
@@ -654,6 +671,9 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
     geometry->kept = i.geometry.reserve(stride, vertex_count, index_count, error);
     w_bounds(vertices, stride, vertex_count, geometry->min_w, geometry->max_w);
     const uint32_t floats = stride / sizeof(float), slots = std::min(floats / 4, 16u);
+    for (uint32_t slot = 0; slot < slots; ++slot)
+        if (vertex_input(geometry->min_w[slot], geometry->max_w[slot]) == AlphaInput::kZero)
+            geometry->zero_w |= static_cast<uint16_t>(1u << slot);
     for (uint32_t slot = 0; slot < slots; ++slot)
         geometry->boxes[slot] = coordinate_box(vertices + 4 * slot, floats, vertex_count);
     if (geometry->kept)

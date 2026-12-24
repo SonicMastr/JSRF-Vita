@@ -292,9 +292,8 @@ CULL_KEPT = (
     '// [jet2/port] A kept draw wholly outside the picture (jet2/port/device/view_cull.h): the way back to clip space is\n'
     "// the one Prepare will set (its wide, shift and half pixel, and the c58 and c59 it gives the GPU). A draw left out\n"
     '// still marks the scene as drawn to, as DrawPlaced does.\n'
-    'static jet2::device::CullAction CullKept(Place place, const GeometryEntry & e) {\n'
+    '[[gnu::noinline]] static jet2::device::CullAction CullKept(Place place, const GeometryEntry & e) {\n'
     '\tusing namespace jet2::device;\n'
-    '\tif (view_cull.mode == CullMode::kOff) return CullAction::kDraw;\n'
     '\tconst uint64_t began = sampled ? now_us() : 0;\n'
     '\tconst Bound b = CurrentTargets();\n'
     '\tVertexShaderObject * object = CurrentProgramObject();\n'
@@ -344,7 +343,8 @@ CULL_KEPT = (
     '}\n\n')
 
 VIEW_CULL = [
-    after('device.cpp', 'struct GeometryEntry {\n\tgpu::Geometry * geometry = nullptr;\n',
+    # last in the entry: every kept draw compares the fields before it, which then share their cache lines
+    after('device.cpp', '\tunsigned retry = 0;     // the frame it is looked at again, after changing too often\n',
           "\tjet2::device::GeometryBounds bounds;   // [jet2/port] its vertices' box (view_cull.h)\n",
           "a kept geometry's box"),
     after('device.cpp', 'e.attributes = attributes;',
@@ -354,7 +354,8 @@ VIEW_CULL = [
            'the test of a kept draw'),
     ('device.cpp',
      'DrawPlaced(place, e.attributes, (gpu::Topology)e.topology, e.geometry, e.vertexCount, e.indexCount);',
-     'const jet2::device::CullAction cull = CullKept(place, e);\n'
+     'const jet2::device::CullAction cull = jet2::device::view_cull.mode == jet2::device::CullMode::kOff\n'
+     '\t\t? jet2::device::CullAction::kDraw : CullKept(place, e);   // out of line: off, it is one compare a draw\n'
      '\tif (cull == jet2::device::CullAction::kLeaveOut) return true;\n'
      '\tjet2::device::view_cull.marking = cull == jet2::device::CullAction::kDrawMarked;\n'
      '\tDrawPlaced(place, e.attributes, (gpu::Topology)e.topology, e.geometry, e.vertexCount, e.indexCount);\n'

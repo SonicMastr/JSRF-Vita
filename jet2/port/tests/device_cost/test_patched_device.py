@@ -207,7 +207,10 @@ class PatchedDevice(unittest.TestCase):
     def test_a_kept_draw_wholly_outside_the_picture_is_left_out_or_marked(self):
         device = patched('device.cpp')
         kept = function(device, 'static bool DrawKept(')
-        self.assertIn('jet2::device::kept_draw();\n\tconst jet2::device::CullAction cull = CullKept(place, e);\n'
+        self.assertIn('jet2::device::kept_draw();\n\tconst jet2::device::CullAction cull = '
+                      'jet2::device::view_cull.mode == jet2::device::CullMode::kOff\n'
+                      '\t\t? jet2::device::CullAction::kDraw : CullKept(place, e);   '
+                      '// out of line: off, it is one compare a draw\n'
                       '\tif (cull == jet2::device::CullAction::kLeaveOut) return true;\n'
                       '\tjet2::device::view_cull.marking = cull == jet2::device::CullAction::kDrawMarked;\n'
                       '\tDrawPlaced(place, e.attributes, ', kept)
@@ -217,7 +220,9 @@ class PatchedDevice(unittest.TestCase):
         watch = function(device, 'static void Watch(')
         self.assertIn('jet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);', watch)
         entry = device[device.index('struct GeometryEntry {'):]
-        self.assertIn('jet2::device::GeometryBounds bounds;', entry[:entry.index('\n};\n')])
+        # the entry's last field: what every kept draw compares stays together in the cache
+        fields = [line for line in entry[:entry.index('\n};\n')].split('\n') if line.split('//')[0].strip()]
+        self.assertIn('jet2::device::GeometryBounds bounds;', fields[-1])
 
     def test_the_cull_judges_a_draw_with_what_prepare_gives_the_gpu(self):
         # view_cull.h's proof is about Prepare's way back to clip space: a change there is a change in CullKept
