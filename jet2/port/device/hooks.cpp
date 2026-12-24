@@ -83,6 +83,9 @@ uint32_t draw_number = 0;
 // Already in microseconds: no division, as it is read twice a draw while timing.
 uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
+void FreeUnset::operator()(uint32_t * pixels) const { free_unset(pixels); }
+UnsetPixels unset_pixels(size_t count) { return UnsetPixels(static_cast<uint32_t *>(alloc_unset(count * 4))); }
+
 uint64_t timed_hash(const void * data, size_t bytes) {
     HashScope scope;
     return hash_bytes(data, bytes);

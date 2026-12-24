@@ -38,6 +38,7 @@
 #include "target_map.h"
 #include "temporary_rows.h"
 #include "tracker.h"
+#include "unset_memory.h"
 #include "view_cull.h"
 
 // For the game's sources, which know nothing of the rest.

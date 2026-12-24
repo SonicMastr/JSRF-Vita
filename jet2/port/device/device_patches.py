@@ -76,12 +76,13 @@ TEXTURES = [
           '\tconst uint64_t jet2_began = jet2::gxm::create_clock_us();   // [jet2/port/gxm] the creation log\n',
           'the unswizzle and convert are timed'),
     after('textures.cpp', 'std::vector<std::vector<uint8_t>> storage;\n',
-          '\tstd::vector<std::unique_ptr<uint32_t[]>> converted;   // [jet2/port/gxm] levels converted in one pass\n',
+          '\tstd::vector<jet2::device::UnsetPixels> converted;   // [jet2/port/gxm] levels converted in one pass\n',
           'the levels converted by our routine, kept until the texture is made'),
     ('textures.cpp', '\t\t\t} else {\n\t\t\t\tstd::vector<uint8_t> linear;\n',
      '\t\t\t} else if (!info.linear && depth == 1 && jet2gxm::xbox_swizzled_convertible(info.format, width, height)) {\n'
      '\t\t\t\t// [jet2/port/gxm] one pass, the same pixels, into memory that is not zeroed first: each is written\n'
-     '\t\t\t\tconverted.emplace_back(new uint32_t[(size_t)width * height]);\n'
+     '\t\t\t\tconverted.push_back(jet2::device::unset_pixels((size_t)width * height));\n'
+     '\t\t\t\tif (!converted.back()) return false;\n'
      '\t\t\t\tjet2gxm::convert_xbox_swizzled(info.format, source, width, height, converted.back().get());\n'
      '\t\t\t\tsub.data = converted.back().get();\n'
      '\t\t\t\tsub.rowPitch = width * 4;\n'
@@ -188,6 +189,26 @@ GEOMETRY = [
           '\tjet2::device::written((uintptr_t)memory);\n', 'memory that may be given out again'),
     before('device.cpp', '*data = (BYTE *)buffer->Data + offset;', 'jet2::device::written(buffer->Data);\n\t',
            'the game is about to write the vertex buffer'),
+]
+
+FETCH_LOOPS = 8   # of FetchAttribute, one for each format
+
+FETCH = [
+    # The vertices and indices of a draw are written whole after each resize (FetchAttribute gives every element of its
+    # four floats a value, and Expand every index), and read in step with their source, which is seldom in a cache.
+    ('device.cpp', 'static std::vector<float> s_fetched;', 'static jet2::device::UnsetVector<float> s_fetched;', 1,
+     'the vertices of a draw are not zeroed before they are written'),
+    ('device.cpp', 'static std::vector<uint32_t> s_expanded;', 'static jet2::device::UnsetVector<uint32_t> s_expanded;',
+     1, 'nor its indices'),
+    ('device.cpp', 'static gpu::Topology Expand(DWORD type, UINT count, std::vector<uint32_t> & out, F index) {',
+     'static gpu::Topology Expand(DWORD type, UINT count, jet2::device::UnsetVector<uint32_t> & out, F index) {', 1,
+     'as s_expanded'),
+    after('device.cpp', 'static void FetchAttribute(const BYTE * source, UINT sourceStride, BYTE type, float * out, '
+          'UINT stride, UINT count) {\n', '\tconst UINT ahead = jet2::device::vertex_prefetch(sourceStride);\n',
+          'how far ahead each vertex is asked for'),
+    ('device.cpp', 'i++, source += sourceStride, out += stride)',
+     'i++, source += sourceStride, out += stride, __builtin_prefetch(source + ahead))', FETCH_LOOPS,
+     'every loop of FetchAttribute that reads the vertices asks for them ahead'),
 ]
 
 COUNTERS = [
@@ -816,7 +837,7 @@ PARTS = [
 # They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
 AFTER_GXM += PARTS
 
-HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
+HOST_EDITS = (TARGET_MAPS + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT + VIEW_CULL + ADDRESS_CHECK + PER_DRAW +
               PACING + AFTER_GXM)
 
 
