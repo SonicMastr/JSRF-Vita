@@ -1,7 +1,8 @@
 """Changes of the game's code for its skeletons (spec m31i). Read by build/edits.py as a patch list
 (config.PATCH_LISTS), after game_patches.py.
 
-The results are the game's: the loops over a skeleton's bones send the same constants in one call (bone_palette.h).
+The results are the game's: the walk of a skeleton at its keys makes each bone's matrix with one call of the matrix
+library (bone_walk.h), and the loops over a skeleton's bones send the same constants in one call (bone_palette.h).
 """
 import re
 from pathlib import Path
@@ -60,6 +61,18 @@ def one_call_a_skeleton(text):
 
 def host_edits():
     return []
+
+
+# The game's walk stays, unused, under another name; bone_walk.h defines DrawMeshTreeAtKeys in its place, where
+# BlendAngles and the unit's types are known.
+WALK_SIGNATURE = 'void DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n'
+
+GAME_EDITS = [
+    ('JSRF/Core/KeyframeAnimation.cpp', WALK_SIGNATURE,
+     f'#include "{(HERE / "bone_walk.h").as_posix()}"   // jet2/port/game: a skeleton at its keys, one call a bone\n'
+     'static void jet2_game_DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n',
+     1, "the walk makes each bone's matrix with one call"),
+]
 
 
 GAME_REWRITES = [(one_call_a_skeleton, PALETTE_SITES, "a skeleton's constants are sent in one call")]
