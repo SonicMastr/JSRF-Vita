@@ -421,6 +421,17 @@ TEST_CASE("the census counts the draws whose vertex program was trimmed, and the
     CHECK(census.find("; vertex outputs trimmed 1 draws, 3 vertices") != std::string::npos);
 }
 
+TEST_CASE("no frame is counted without JET2_GXM_CENSUS") {
+    Rig rig({}, false, false);
+    MainTargets main(rig);
+    for (int frame = 0; frame < 3; ++frame) {
+        fake_gxm::advance_time(6000000);
+        rig.submit(rig.draw(&main.colour, &main.depth));
+        rig.end_frame(main.colour, 640, 480);
+    }
+    for (const std::string& line : rig.sink_lines) CHECK(line.rfind("gxm census", 0) != 0);
+}
+
 TEST_CASE("the census says how many draws only the region they read drew without blending") {
     Rig rig({}, true);
     MainTargets main(rig);

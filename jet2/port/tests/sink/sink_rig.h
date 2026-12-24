@@ -194,8 +194,10 @@ inline std::vector<bank_image::Program> game_programs(bool trimmed_vertex) {
 }
 
 struct Rig {
-    // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK).
-    explicit Rig(std::vector<bank_image::Program> reference_programs = {}, bool trimmed_vertex = false)
+    // With `reference_programs`, the cache also reads a reference bank of them (JET2_REFERENCE_BANK). `with_census`:
+    // JET2_GXM_CENSUS=1.
+    explicit Rig(std::vector<bank_image::Program> reference_programs = {}, bool trimmed_vertex = false,
+                 bool with_census = true)
         : image(prepare(game_programs(trimmed_vertex))), storage(memory),
           ring_memory(16384),
           ring(ring_memory.data(), 65536, consumer_wake, producer_wake), progress(gpu_wake),
@@ -215,6 +217,7 @@ struct Rig {
             config.display[i] = {&display_surfaces[i], fake_gxm::sync_object(i), display_pixels[i].data()};
         }
         config.notification_words = words;
+        config.census = with_census;
         config.log = [](void* lines, const char* line) {
             static_cast<std::vector<std::string>*>(lines)->emplace_back(line);
         };

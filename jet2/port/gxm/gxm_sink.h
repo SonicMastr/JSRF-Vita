@@ -36,6 +36,7 @@ struct SinkConfig {
     void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
     const char* shot_folder = nullptr;             // where write_shot puts its files (a host0: folder reaches the PC)
     bool never_store_depth = false;                // JET2_GXM_DEPTH_STORE=never (scenes.h never_store)
+    bool census = false;                           // JET2_GXM_CENSUS=1 (draw_census.h census_wanted)
 };
 
 // The device's side of it (render_platform.h RenderThreadSetup) and this thread's program cache.

@@ -118,6 +118,7 @@ void RenderThread::run() {
     config.log_context = args_.log_context;
     config.presented = &presented;
     config.shot_folder = std::getenv("JET2_SHOT_DIR");
+    config.census = census_wanted();
     const char* depth_store = std::getenv("JET2_GXM_DEPTH_STORE");
     config.never_store_depth = depth_store != nullptr && std::strcmp(depth_store, "never") == 0;
     if (config.never_store_depth && args_.log != nullptr)

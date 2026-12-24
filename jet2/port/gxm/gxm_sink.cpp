@@ -725,7 +725,7 @@ void GxmSink::end_frame(gpu::Texture* back, uint32_t width, uint32_t height, uin
     }
     // the next frame is counted every five seconds, when the census is asked for
     const uint64_t now_us = calls::now_us();
-    census_frame_ = census_wanted() && now_us - census_at_us_ >= 5000000;
+    census_frame_ = config_.census && now_us - census_at_us_ >= 5000000;
     if (census_frame_) census_at_us_ = now_us;
     ended_[word] = frame;
     check(calls::pad_heartbeat(display.surface, display.sync));   // lets Razor find the frame's end
