@@ -24,6 +24,7 @@ struct RecorderStats {
     uint64_t dropped_draws = 0;   // the frame's slots could not hold them
     uint64_t failed_uploads = 0;  // no staging memory for a texture or geometry
     uint64_t slot_bytes = 0;      // taken in the frame slots
+    uint64_t draw_record_bytes = 0;  // of the draws' records in the ring
     // By kind. A block is one draw's new part of that kind; a reused constant block is not one. vertex_constant_bytes
     // is what was written: of a block only the rows its draws read (DrawInfo::vertex_rows), so it can be less than the
     // block; for the other kinds the bytes are the blocks'.
@@ -136,6 +137,13 @@ private:
         uint32_t scene = 0;   // scene_ when the block was taken
     };
 
+    // What submit has worked out of a draw, for its record.
+    struct DrawValues {
+        bool index32, strip;
+        uint32_t index_count, vertex_size, pixel_size;
+        const uint8_t *vertices, *indices, *vertex_constants, *pixel_constants, *whole_constants;
+    };
+    void write_draw(const gpu::Draw& draw, const DrawInfo& info, const DrawValues& values);
     template <class Record>
     Record* write(RecordType type, uint32_t bytes = sizeof(Record));
     // The slot's copy of one stage's constants, if it serves this draw; else null. `size` receives the uniform
@@ -165,6 +173,11 @@ private:
     uint32_t left_out_draws_ = 0, left_out_indices_ = 0;   // since the last end_frame (leave_out)
     uint32_t cells_meshes_ = 0, cells_bytes_ = 0;          // set_cells_held
     LastConstants last_vertex_constants_, last_pixel_constants_;
+    // The parts of the draws' records as the player now holds them (records.h DrawParts); the player keeps them past
+    // any other record and past a frame's end.
+    DrawParts sent_;
+    uint8_t sent_samplers_ = 0;   // the stages whose sampler sent_ holds
+    bool sent_any_ = false;
     // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
     // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the
     // GPU job"). scene_ counts the recorder's own view of the sink's scenes, erring towards more.

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
-#include <vector>
 
 #include "gpu.h"
 #include "records.h"
@@ -140,6 +139,10 @@ private:
     ShotCompare compare_ = ShotCompare::kNone;
     // of the frame being shot: its drawing records, and its releases, held until it has been drawn again
     std::vector<std::unique_ptr<uint64_t[]>> replay_, releases_;
+
+    // The parts of the last draw record, for those that leave them out (records.h DrawParts), and what they were
+    // before the first record kept of a shot frame.
+    DrawParts state_, shot_start_;
 
     Ring& ring_;
     Sink& sink_;
