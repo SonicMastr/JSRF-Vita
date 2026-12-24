@@ -77,6 +77,9 @@ void TransposeMatrix();
 void TranslateX(float a);
 void TranslateY(float a);
 void TranslateZ(float a);
+// The port's own: one bone's matrix from its parent's, the calls above in one.
+void jet2_push_bone(float * out, const float * offset, const float * translation, const int * angles,
+                    const float * scale);
 }
 
 namespace mine = engine_under_test;
@@ -368,6 +371,32 @@ static void test_scales_and_inverse(int trial) {
     compare("InverseMatrix", trial, [] { orig_InverseMatrix(); }, [] { mine::InverseMatrix(); });
 }
 
+// jet2_push_bone is the walk's calls on a skeleton in one (jet2/port/game/bone_walk.h): the same calls of the
+// assembly, each step there or not.
+static void test_bones(int trial) {
+    random_world();
+    float * offset = g_world.arena + next_bits() % 4;
+    float * out = g_world.arena + 64 + next_bits() % 4;
+    float * translation = next_bits() % 4 ? g_world.arena + 128 + next_bits() % 4 : nullptr;
+    float * scale = next_bits() % 4 ? g_world.arena + 192 + next_bits() % 4 : nullptr;
+    int * angles = nullptr;
+    if (next_bits() % 4) {
+        angles = (int *)(g_world.arena + 256);
+        for (int i = 0; i < 3; i++) angles[i] = random_angle();
+    }
+    compare("jet2_push_bone", trial,
+            [=] {
+                orig_PushMatrix();
+                orig_SetTranslateTransformedCoord(offset);
+                if (translation) orig_SetTranslateTransformedCoord(translation);
+                if (angles) orig_RotateCoord(angles, 0);
+                if (scale) orig_ScaleCoord(scale);
+                orig_TranslateTransformed(offset);
+                orig_StoreMatrix(out);
+            },
+            [=] { mine::jet2_push_bone(out, offset, translation, angles, scale); });
+}
+
 int main() {
     for (int i = 0; i < 4096; i++) {
         const double radians = i * (2.0 * 3.14159265358979323846 / 4096.0);
@@ -382,6 +411,7 @@ int main() {
         test_products(trial);
         test_look_at(trial);
         test_scales_and_inverse(trial);
+        test_bones(trial);
     }
     printf("LookAt: %d short and %d long horizontal distances\n", g_look_at_short, g_look_at_long);
     return finish("MatrixStack");

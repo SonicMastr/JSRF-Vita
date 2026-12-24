@@ -241,14 +241,6 @@ WALK_EDITS = [
     ('JSRF/Stage/CSysColiManager.cpp',
      'CollisionTriangle * triangle = &model->triangles[t];\n',
      'CollisionTriangle * triangle = &model->triangles[t];\n\t\t\t\t\t\t\t\tjet2_ask<96>(triangle);\n', 1, ASKS),
-    # ProgressMesh (0x6C bytes): entry 0, nodeMatrix 0x14..0x53, child 0x64, sibling 0x68.
-    ('JSRF/Core/KeyframeAnimation.cpp',
-     'void DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n'
-     '\tfor (; mesh != NULL; mesh = mesh->sibling) {\n',
-     WALK_INCLUDE + 'void DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n'
-     '\tfor (; mesh != NULL; mesh = mesh->sibling) {\n'
-     '\t\tjet2_ask<0, 52, 104>(mesh->child);     // [jet2/port/game] ask ahead\n'
-     '\t\tjet2_ask<0, 52, 104>(mesh->sibling);\n', 1, ASKS),
     # The bouncing stage objects (0x1D0 bytes each) and the falling ones (0x1CC): most of them rest,
     # and a walk reads a few fields of each. Four places ahead, the lines that a resting object's step reads. Bouncing:
     # active 0, region 12, visible 28, the record's flags 72, flags 148, lift 164, radius 240. Falling: flags 0,

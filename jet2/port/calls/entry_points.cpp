@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../device/boost_picture.h"
+#include "bone_transpose.h"
 #include "buffers.h"
 #include "device_layer.h"
 #include "dynamic_draws.h"
@@ -160,9 +161,33 @@ __attribute__((noinline)) void say_two_draws() {
     log_line(line);
 }
 
+// jet2_SetBonePalette() where there is no record to fill in place: off the game thread, in inline and check mode, and
+// with a record too large for the ring.
+__attribute__((noinline)) void send_bone_palette(int32_t first, const float* matrices, uint32_t registers) {
+    float transposed[kConstantRegisters * 4];
+    transpose_bones(transposed, matrices, registers);
+    jet2dev_D3DDevice_SetVertexShaderConstant(first, transposed, registers);
+}
+
 }  // namespace
 
 extern "C" {
+
+void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
+    if (first < -kConstantRegisterBias || first >= kConstantRegisters - kConstantRegisterBias) return;
+    const uint32_t left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - first);
+    const uint32_t registers = count <= left / 4 ? count * 4 : left;   // what the calls of the loop would reach
+    if (registers == 0) return;
+    if (on_game_thread("jet2_SetBonePalette")) {
+        const SetVertexShaderConstant record{{}, first, registers};
+        uint8_t* tail = reserve_record(record.kType, &record, sizeof record, uint64_t(registers) * kRegisterBytes);
+        if (tail) {
+            transpose_bones(reinterpret_cast<float*>(tail), matrices, registers);
+            return commit_record();
+        }
+    }
+    send_bone_palette(first, matrices, registers);
+}
 
 // ---- draws --------------------------------------------------------------------------------------------------------
 // noinline: their return address is the game's call, which the device layer's verifier names in its log.

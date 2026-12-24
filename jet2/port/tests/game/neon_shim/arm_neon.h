@@ -1,6 +1,6 @@
-// The NEON intrinsics jet2/port/engine/GameLoops.cpp and engine.h use, lane by lane in portable C++, so that the loops
-// can be compared with the game's scalar code on a PC. (NEON's flush of denormals to zero is not reproduced: positions
-// are never that small.)
+// The NEON intrinsics jet2/port/engine/GameLoops.cpp, engine.h and calls/bone_transpose.h use, lane by lane in portable
+// C++, so that the loops can be compared with scalar code on a PC. (NEON's flush of denormals to zero is not reproduced:
+// positions are never that small.)
 #pragma once
 
 #include <math.h>
@@ -10,10 +10,18 @@
 struct float32x2_t { float lane[2]; };
 struct float32x4_t { float lane[4]; };
 struct float32x4x2_t { float32x4_t val[2]; };
+struct float32x4x4_t { float32x4_t val[4]; };
 struct uint8x16_t { uint8_t lane[16]; };
 struct uint32x4_t { uint32_t lane[4]; };
 
 inline float32x2_t vld1_f32(const float * p) { return { { p[0], p[1] } }; }
+inline void vst1q_f32(float * p, float32x4_t v) { memcpy(p, v.lane, 16); }
+// VLD4: four registers from sixteen floats, val[j] taking every fourth one from the j-th on.
+inline float32x4x4_t vld4q_f32(const float * p) {
+    float32x4x4_t v;
+    for (int i = 0; i < 16; i++) memcpy(&v.val[i % 4].lane[i / 4], p + i, 4);
+    return v;
+}
 inline float32x2_t vdup_n_f32(float x) { return { { x, x } }; }
 inline float32x2_t vld1_lane_f32(const float * p, float32x2_t v, int i) { v.lane[i] = *p; return v; }
 inline float32x4_t vcombine_f32(float32x2_t a, float32x2_t b) { return { { a.lane[0], a.lane[1], b.lane[0], b.lane[1] } }; }

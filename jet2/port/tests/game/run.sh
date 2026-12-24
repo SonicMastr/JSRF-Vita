@@ -18,11 +18,16 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_car_contact.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_pose_model.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_collider_pairs.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_people.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_bone_palette.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_bone_walk.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -U__x86_64__ -I "$tests_dir/neon_shim" -c \
     "$repo/jet2/port/engine/GameLoops.cpp" -o "$out/GameLoops.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_walk_ahead.cpp" -o "$out/walk_ahead.o"
+# the call engine's transpose of a skeleton's constants, its NEON branch over the shim
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" -I "$doctest" -c \
+    "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
-    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" -o "$out/tests"
+    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" -o "$out/tests"
 "$out/tests"

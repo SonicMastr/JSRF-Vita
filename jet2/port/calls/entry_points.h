@@ -44,6 +44,12 @@ float HostHudBar(void);
 void D3DDevice_Swap(uint32_t flags);
 int HostSkipDraw(void);
 
+// The port's own, for the game's loops over a skeleton (game/bone_palette.h): the constants of `count` bones in one call.
+// Registers first + 4 * i on get matrices[16 * i .. 16 * i + 15] transposed, as `count` calls of
+// D3DDevice_SetVertexShaderConstant(first + 4 * i, the transposed matrix, 4) would leave them.
+// `first` is a register's index, -96 to 95, as there (the game passes 11); with any other, nothing is set.
+void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count);
+
 }  // extern "C"
 
 // The four waiting entries of C++ linkage (entry_points_cxx.cpp), with Jet2's prototypes.
