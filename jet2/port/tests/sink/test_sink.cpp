@@ -118,6 +118,22 @@ TEST_CASE("a new target ends the scene; coming back loads the depth that was sto
                                  "begin_scene 640x480 colour=c1 depth=d2 sync=none"});
 }
 
+TEST_CASE("the spare depth buffer only grows, in both directions") {
+    // Two targets without a depth buffer that do not contain each other: a buffer that only took the new request and
+    // the screen would be made again at every change between them, and every old one stays mapped.
+    Rig rig;
+    gpu::Texture wide, tall;
+    rig.create_target(wide, 1024, 256);
+    rig.create_target(tall, 512, 1024);
+    fake_gxm::clear_log();
+    for (int use = 0; use < 3; use++) {
+        rig.submit(rig.draw(&wide, nullptr));
+        rig.submit(rig.draw(&tall, nullptr));
+    }
+    CHECK(fake_gxm::lines("depth_surface").size() == 2);
+    CHECK(fake_gxm::lines("depth_surface d3 1024x1024").size() == 1);
+}
+
 TEST_CASE("a draw without depth joins the scene that has one, with the depth test off") {
     Rig rig;
     MainTargets main(rig);
