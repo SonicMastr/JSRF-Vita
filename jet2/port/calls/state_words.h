@@ -6,55 +6,50 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "../device/compare.h"
+#include "state_marks.h"
 
 namespace jet2::calls {
-
-constexpr uint32_t kRenderStateWords = 146, kTextureStateWords = 128, kStateWords = 274;
 
 // The words of the game's arrays against a shadow of what the device's arrays hold, or will hold once every record has
 // been played. Game thread only.
 class StateShadow {
 public:
-    // Calls emit(first, values, count) for each run of words that differ, lowest first, and makes the shadow equal.
-    // A run is consecutive differing words and does not cross from the render states into the texture states.
-    // It runs before every draw and almost always finds nothing, so each array is first compared whole, in one pass with
-    // no branch inside it, and only an array that differs is walked block by block (spec M30-D17).
+    // Calls emit(first, values, count) for each run of words that differ in the marked lines, lowest first, makes the
+    // shadow equal there and clears the marks. A run is consecutive differing words and does not cross from the render
+    // states into the texture states. It runs before every draw: a line that nobody wrote is not looked at.
     template <typename Emit>
-    void flush(const uint32_t* render, const uint32_t* texture, Emit&& emit) {
-        const bool render_differs = device::aligned_words_differ(render, render_, kRenderStateWords);
-        const bool texture_differs = device::aligned_words_differ(texture, texture_, kTextureStateWords);
-        if (render_differs) flush_array(render, render_, 0, kRenderStateWords, emit);
-        if (texture_differs) flush_array(texture, texture_, kRenderStateWords, kTextureStateWords, emit);
+    void flush(const uint32_t* render, const uint32_t* texture, StateMarks& marks, Emit&& emit) {
+        if (marks.render) flush_lines(marks.render, render, render_, 0, kRenderStateWords, emit);
+        if (marks.texture) flush_lines(marks.texture, texture, texture_, kRenderStateWords, kTextureStateWords, emit);
+        marks = StateMarks{0, 0};
     }
     // The shadow is these words now; nothing is emitted.
     void assume(const uint32_t* render, const uint32_t* texture);
 
 private:
-    static constexpr uint32_t kBlockWords = 16;
-
-    // One array and its shadow, `count` words from word `first` of the index space. The arrays are mostly equal, so
-    // 16 words are compared at a time (NEON on the Vita), and single words are looked at only where a block differs.
+    // The marked lines of one array and its shadow, `count` words from word `first` of the index space.
     template <typename Emit>
-    void flush_array(const uint32_t* now, uint32_t* shadow, uint32_t first, uint32_t count, Emit&& emit) {
+    void flush_lines(uint32_t lines, const uint32_t* now, uint32_t* shadow, uint32_t first, uint32_t count,
+                     Emit&& emit) {
         uint32_t at = 0;
-        while (at < count) {
-            const uint32_t block = count - at < kBlockWords ? count - at : kBlockWords;
-            if (!device::words_differ(now + at, shadow + at, block * sizeof(uint32_t))) {
-                at += block;
-                continue;
+        for (; lines; lines &= lines - 1) {
+            const uint32_t line = static_cast<uint32_t>(__builtin_ctz(lines)) * kLineWords;
+            const uint32_t stop = line + kLineWords < count ? line + kLineWords : count;
+            if (at < line) at = line;   // else a run of the line before went into this one
+            while (at < stop) {
+                if (now[at] == shadow[at]) {
+                    at++;
+                    continue;
+                }
+                uint32_t end = at;
+                for (; end < count && now[end] != shadow[end]; end++) shadow[end] = now[end];
+                emit(first + at, now + at, end - at);
+                at = end;
             }
-            while (now[at] == shadow[at]) at++;   // the block differs, so this stops inside it
-            uint32_t end = at + 1;
-            while (end < count && now[end] != shadow[end]) end++;
-            emit(first + at, now + at, end - at);
-            memcpy(shadow + at, now + at, (end - at) * sizeof(uint32_t));
-            at = end;
         }
     }
 
-    // Each shadow starts on a cache line of the Vita's (32 bytes), and so on a multiple of 16 bytes as the game's
-    // arrays do (host/globals.cpp): the whole-array compare is the aligned one (device/compare.h).
+    // each on a cache line of the Vita's
     alignas(32) uint32_t render_[kRenderStateWords] = {};
     alignas(32) uint32_t texture_[kTextureStateWords] = {};
 };

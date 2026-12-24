@@ -60,6 +60,7 @@ ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
+uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
 uint32_t s_interval_frames = 0;
@@ -76,6 +77,25 @@ void send_state_words(uint32_t first, const uint32_t* values, uint32_t count) {
     const StateWords record{{}, static_cast<uint16_t>(first), static_cast<uint16_t>(count)};
     if (recorded(record, values, count * sizeof(uint32_t))) return;
     apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
+}
+
+// check mode: a word that differs in a line without a mark was written past the names of state_names.h, and thread mode
+// would draw with the old one. Counted, logged (the first ones) and sent.
+void find_unmarked_words() {
+    if (s_mode != Mode::Check) return;
+    StateMarks every;
+    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], every,
+                   [](uint32_t first, const uint32_t* values, uint32_t count) {
+                       s_counters.check_differences += count;
+                       if (s_unmarked_logged < 16) {
+                           s_unmarked_logged++;
+                           char line[96];
+                           snprintf(line, sizeof line, "calls: check: state word %u was written without its mark",
+                                    static_cast<unsigned>(first));
+                           s_platform->log(line);
+                       }
+                       send_state_words(first, values, count);
+                   });
 }
 
 void send_draw_action() {
@@ -179,7 +199,7 @@ void check_reads(uint32_t (ReadCheck::*check)(Platform&) = &ReadCheck::check) {
 // The device's initial state is in the game's arrays (InitState): into the device's arrays at once, whatever the mode,
 // and the game thread's transforms become identity, as InitState makes the device layer's.
 void take_initial_state() {
-    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0],
+    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
                    [](uint32_t first, const uint32_t* values, uint32_t count) {
                        apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
                    });
@@ -198,6 +218,8 @@ void start(const Options& options, Platform* platform) {
     s_platform = platform;
     // the shadow is what the device's arrays hold now, and nothing has been sent
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
+    state_marks = StateMarks{};   // the game's arrays may differ from it anywhere
+    s_unmarked_logged = 0;
     s_sent_action = DrawAction{};
     s_sent_ticks = 0;
     reset_played();
@@ -267,7 +289,8 @@ void log_off_game_thread(const char* name) {
 }
 
 void sync_point() {
-    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], send_state_words);
+    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks, send_state_words);
+    find_unmarked_words();
     send_draw_action();
     send_ticks();
 }

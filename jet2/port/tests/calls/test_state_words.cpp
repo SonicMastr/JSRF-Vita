@@ -26,11 +26,14 @@ struct Arrays {
     uint32_t texture[kTextureStateWords] = {};
 };
 
-std::vector<Run> flush(StateShadow& shadow, const Arrays& game) {
+// The runs of the marked lines; without marks given, every line is marked.
+std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks = StateMarks{}) {
     std::vector<Run> runs;
-    shadow.flush(game.render, game.texture, [&](uint32_t first, const uint32_t* values, uint32_t count) {
+    shadow.flush(game.render, game.texture, marks, [&](uint32_t first, const uint32_t* values, uint32_t count) {
         runs.push_back({first, std::vector<uint32_t>(values, values + count)});
     });
+    CHECK(marks.render == 0);
+    CHECK(marks.texture == 0);
     return runs;
 }
 
@@ -98,7 +101,7 @@ TEST_CASE("state words: neighbours make one run, a gap makes two") {
     CHECK(runs[1].values == std::vector<uint32_t>{6});
 }
 
-TEST_CASE("state words: a run may cross a block of 16 words but not from the render states into the texture states") {
+TEST_CASE("state words: a run may cross lines but not from the render states into the texture states") {
     StateShadow shadow;
     Arrays game;
     for (uint32_t i = 14; i < 19; i++) game.render[i] = i;
@@ -135,27 +138,35 @@ TEST_CASE("state words: after assume a flush of the same arrays emits nothing") 
     CHECK(flush(shadow, game).empty());
 }
 
-// flush() first compares each array whole and walks only one that differs (spec M30-D17): a difference that the whole
-// compare missed would never be sent.
-TEST_CASE("state words: the whole compare sees a difference at either end of an array and past its first block") {
+// flush() looks at the marked lines only: 2.2 KB compared before every draw were 1 ms of a crowded frame.
+TEST_CASE("state words: a line without a mark is not looked at, one with a mark is") {
     StateShadow shadow;
     Arrays game;
     for (uint32_t i = 0; i < kStateWords; i++) word_at(game, i) = i + 100;
     shadow.assume(game.render, game.texture);
-    uint32_t emitted = 0;
-    const auto count_emits = [&](uint32_t, const uint32_t*, uint32_t) { emitted++; };
-    shadow.flush(game.render, game.texture, count_emits);
-    CHECK(emitted == 0);
+    game.render[17] = 1;    // line 2
+    game.render[145] = 2;   // line 18
+    game.texture[9] = 3;    // line 1
+    CHECK(flush(shadow, game, StateMarks{0, 0}).empty());
+    CHECK(flush(shadow, game, StateMarks{1u << 1 | 1u << 3, 1u << 0}).empty());
+    std::vector<Run> runs = flush(shadow, game, StateMarks{1u << 2, 0});
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 17);
+    runs = flush(shadow, game, StateMarks{1u << 18, 1u << 1});
+    REQUIRE(runs.size() == 2);
+    CHECK(runs[0].first == 145);
+    CHECK(runs[1].first == 146 + 9);
+    CHECK(flush(shadow, game).empty());
+}
 
-    for (uint32_t index : {0u, 16u, 145u, 146u, 146u + 16u, 273u}) {   // first, past a block and last of each array
-        CAPTURE(index);
-        word_at(game, index) += 1000;
-        const std::vector<Run> runs = flush(shadow, game);
-        REQUIRE(runs.size() == 1);
-        CHECK(runs[0].first == index);
-        CHECK(runs[0].values == std::vector<uint32_t>{word_at(game, index)});
-        CHECK(flush(shadow, game).empty());
-    }
+TEST_CASE("state words: a run over two marked lines is one run") {
+    StateShadow shadow;
+    Arrays game;
+    for (uint32_t i = 6; i < 18; i++) game.render[i] = i;
+    const std::vector<Run> runs = flush(shadow, game, StateMarks{7, 0});
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].first == 6);
+    CHECK(runs[0].values.size() == 12);
 }
 
 TEST_CASE("state words: every run applied to a copy of the old arrays gives the new ones") {

@@ -16,6 +16,8 @@
 #include "engine.h"
 #include "entry_points.h"
 #include "fake_device_layer.h"
+#include "game_side.h"
+#include "state_names.h"   // the tests write the state arrays as the game does
 #include "test_platform.h"
 
 namespace test {

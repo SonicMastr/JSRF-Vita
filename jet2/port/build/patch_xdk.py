@@ -5,6 +5,7 @@ folder and runs this over the copy. Every patch names the text it expects, and t
 longer fits, so a different XDK cannot be patched wrongly in silence.
 """
 import re
+from pathlib import Path
 
 
 def winnt(text):
@@ -27,7 +28,20 @@ def winbase(text):
     return text
 
 
-PATCHES = {'winnt.h': winnt, 'winbase.h': winbase}
+def d3d8(text):
+    """d3d8.h: after the declarations of the two state arrays their names mean the classes that mark what is written
+    (calls/state_marks.h), so that a draw looks only at the state words written since the draw before. The C sources
+    that include the header (CRI's) name neither array (tests/calls/test_state_names.py)."""
+    declared = re.compile(r'^D3DEXTERN DWORD D3D__TextureState\[D3DTSS_MAXSTAGES\]\[D3DTSS_MAX\];[ \t]*$', re.M)
+    calls = Path(__file__).resolve().parents[1] / 'calls'
+    marks = ''.join(f'#include "{(calls / name).as_posix()}"\n' for name in ('state_marks.h', 'state_names.h'))
+    text, count = declared.subn(lambda m: f'{m.group(0)}\n#ifdef __cplusplus\n{marks}#endif', text)
+    if count != 1:
+        raise SystemExit(f'patch_xdk: d3d8.h declares D3D__TextureState {count} times, expected once')
+    return text
+
+
+PATCHES = {'winnt.h': winnt, 'winbase.h': winbase, 'd3d8.h': d3d8}
 
 
 def apply(folder):

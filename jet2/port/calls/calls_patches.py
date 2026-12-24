@@ -13,15 +13,19 @@ from pathlib import Path
 JET2_COMMIT = '837fa76'
 
 DEVICE_SIDE = (Path(__file__).resolve().parent / 'device_side.h').as_posix()
+STATE_MARKS = (Path(__file__).resolve().parent / 'state_marks.h').as_posix()
+STATE_NAMES = (Path(__file__).resolve().parent / 'state_names.h').as_posix()
 
 # The two texts that switch the array names (spec M30-D4). The forced header renames D3D__RenderState and
-# D3D__TextureState to the device's arrays; between these two, the names are the game's arrays again.
+# D3D__TextureState to the device's arrays; between these two, the names are the game's arrays again, whose writes leave
+# marks (state_marks.h).
 GAME_ARRAYS = (
     '// [jet2/port/calls] from here to the matching pop the two state arrays are the game\'s own, not the device\'s\n'
     '// (spec M30-D4): the game thread writes them, and the words that differ travel with the next draw\n'
     '#pragma push_macro("D3D__RenderState")\n#pragma push_macro("D3D__TextureState")\n'
     '#undef D3D__RenderState\n#undef D3D__TextureState\n'
-    'extern "C" DWORD D3D__RenderState[RS_MAX];\nextern "C" DWORD D3D__TextureState[4][32];\n')
+    'extern "C" DWORD D3D__RenderState[RS_MAX];\nextern "C" DWORD D3D__TextureState[4][32];\n'
+    f'#include "{STATE_NAMES}"\n')
 DEVICE_ARRAYS = ('#pragma pop_macro("D3D__TextureState")\n#pragma pop_macro("D3D__RenderState")\n'
                  '// [jet2/port/calls] the state arrays are the device\'s again\n')
 
@@ -153,7 +157,7 @@ def replace(anchor, text, why, count=1):
 
 HOST_EDITS = [
     after('#include "png.h"\n',
-          f'#include "{DEVICE_SIDE}"   // jet2/port/calls\n'
+          f'#include "{DEVICE_SIDE}"   // jet2/port/calls\n#include "{STATE_MARKS}"\n'
           'static const DWORD * jet2game_pixelShader;   // [jet2/port/calls] the pixel shader as the game thread set it '
           '(spec M30-D5)\n',
           'what the engine is told, and the game thread\'s copy of the pixel shader'),

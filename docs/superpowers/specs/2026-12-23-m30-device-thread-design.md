@@ -118,8 +118,13 @@ in the game, survey Part C), and Jet2's device layer reads them at each draw. So
 - The forced header renames both arrays, and `D3D__IndexData`, in the device-layer files. The device layer then reads
   its own arrays (`jet2dev_RenderState`, `jet2dev_TextureState`, `jet2dev_IndexData`, defined in `replay.cpp`).
 - Before each recorded entry that can draw (the draws, `End`, `Clear`, `HostEndScene`) and before each waiting
-  entry, the game thread compares the game's arrays with a shadow of what the device's arrays hold (64 bytes at a
-  time with `words_differ`) and records the words that differ. The replay stores them. Equal arrays record nothing.
+  entry, the game thread compares the game's arrays with a shadow of what the device's arrays hold and records the
+  words that differ. The replay stores them. Equal arrays record nothing.
+- It compares only what was written since the last time (2026-12-24, in place of D17's whole compare, which read
+  2.2 KB a draw: 1 ms of a frame in the Dogenzaka market). In the game's C++ code, and in the parts of `device.cpp`
+  that write the game's arrays, the arrays' names mean classes that mark the line of eight words a write goes to and,
+  when an address is taken, the whole array (`calls/state_marks.h`; the names are switched in the build's copy of
+  `d3d8.h` by `build/patch_xdk.py`). Check mode also compares everything and reports a word without its mark.
 - The functions that write the game's arrays for the game stay direct and keep writing the game's arrays: in
   `device.cpp` the region of the `STATE_SETTER`s and `SetTextureState_*`, the pixel shader region (D5) and
   `InitState` are compiled with the two arrays' renames switched off (`#pragma push_macro`, `#undef`,
@@ -456,7 +461,7 @@ the call ring existed) and `StateShadow::flush` 1.26 ms.
   finds nothing, with the same sleeping protocol as now at those points. A record is seen at most `wake_every`
   records later than today, and a producer that waits has published first.
 - `StateShadow::flush` first compares the two arrays whole, in one pass with no branch inside (NEON on the Vita),
-  and walks the blocks only when that pass found a difference.
+  and walks the blocks only when that pass found a difference. (Replaced on 2026-12-24 by the marks of D4.)
 
 The call ring's default becomes 256 KB: a frame's records (138 KB, more with D13's copies) then fit, and the game
 thread is not stopped by a full ring before `Swap`.
