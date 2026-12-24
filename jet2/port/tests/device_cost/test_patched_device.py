@@ -259,6 +259,18 @@ class PatchedDevice(unittest.TestCase):
         # nothing between the hash and the geometry waits for another frame
         self.assertNotIn('return', watch[hashed:made])
 
+    def test_a_kept_mesh_hands_the_games_vertex_types_over_and_counts_what_the_arena_gave(self):
+        device = patched('device.cpp')
+        watch = function(device, 'static void Watch(')
+        handed = watch.index('jet2_gxm_vertex_types(types, attributes);')
+        made = watch.index('g_gpu->CreateGeometry(')
+        self.assertLess(handed, made)
+        self.assertIn('types[i] = CurrentLayout().slot[i].type;', watch[:handed])
+        self.assertIn('\te.bytes = jet2_gxm_geometry_bytes(bytes);\n\ts_geometryBytes += e.bytes;\n', watch[made:])
+        # what a frame may convert is counted as before
+        self.assertIn('s_keepRoom -= std::min(s_keepRoom, bytes);', watch)
+        self.assertLess(device.index('extern "C" void jet2_gxm_vertex_types('), device.index('static void Watch('))
+
     def test_a_refused_geometry_ends_the_keeping_and_unused_ones_go_at_the_next_frame(self):
         device = patched('device.cpp')
         watch = function(device, 'static void Watch(')

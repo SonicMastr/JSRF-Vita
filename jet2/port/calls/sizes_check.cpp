@@ -2,6 +2,7 @@
 // tests/calls/run.sh when the clone is there); nothing in it runs.
 #include <stddef.h>
 
+#include "recorded_state.h"
 #include "sizes.h"
 #include "state_words.h"
 #include "xd3d.h"
@@ -14,6 +15,7 @@ static_assert(sizeof(XViewport) == calls::kViewportBytes, "XViewport");
 static_assert(sizeof(XRect) == calls::kRectBytes, "XRect");
 static_assert(sizeof(XMatrix) == calls::kMatrixBytes, "XMatrix");
 static_assert(TS_MAX == calls::kTransforms, "TS_MAX");
+static_assert(TS_PROJECTION == calls::kProjectionState, "TS_PROJECTION");
 static_assert(sizeof(D3D__RenderState) == calls::kRenderStateWords * sizeof(uint32_t), "D3D__RenderState");
 static_assert(sizeof(D3D__TextureState) == calls::kTextureStateWords * sizeof(uint32_t), "D3D__TextureState");
 static_assert(offsetof(XResource, Common) == calls::kResourceCommonOffset, "XResource::Common");

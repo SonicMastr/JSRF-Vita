@@ -359,6 +359,78 @@ TEST_CASE("a fallback vertex program reads the vertex of the program it stands i
     CHECK(patch.slots[2].offset == 48);
 }
 
+TEST_CASE("kept geometry stored packed patches the vertex program with its formats, offsets and stride") {
+    Fixture f;
+    jet2gxm::VertexLayouts layouts;
+    uint8_t types[16] = {};
+    types[0] = 0x32;   // position
+    types[1] = 0x16;   // packed normal, which the program does not read
+    types[3] = 0x40;   // colour
+    types[9] = 0x22;   // coordinates
+    const jet2gxm::VertexLayout* layout = layouts.intern(0x020B, types);
+    REQUIRE(layout);
+    f.setup.layout = layout;
+    f.setup.stride = layout->stride;
+    f.draw();
+    REQUIRE(f.backend.vertex_patches.size() == 1);
+    const VertexPatch& patch = f.backend.vertex_patches[0];
+    CHECK(patch.stride == 36);
+    REQUIRE(patch.count == 3);
+    CHECK(patch.slots[0].offset == 0);
+    CHECK(patch.slots[0].format == jet2gxm::AttributeFormat::kF32);
+    CHECK(int(patch.slots[0].components) == 3);
+    CHECK(patch.slots[1].offset == 24);
+    CHECK(patch.slots[1].reg == 4);
+    CHECK(patch.slots[1].format == jet2gxm::AttributeFormat::kU8N);
+    CHECK(int(patch.slots[1].components) == 4);
+    CHECK(patch.slots[2].offset == 28);
+    CHECK(patch.slots[2].format == jet2gxm::AttributeFormat::kF32);
+    CHECK(int(patch.slots[2].components) == 2);
+
+    // a fallback reads the same layout by its attributes' numbers
+    ShaderRef missing = resolve_shader(f.bank, f.log, gpu::STAGE_VERTEX, "worldViewProjection, unknown", 0x020B);
+    f.setup.vertex = &missing;
+    f.draw();
+    const VertexPatch& fallback = f.backend.vertex_patches.back();
+    CHECK(fallback.stride == 36);
+    REQUIRE(fallback.count == 3);
+    CHECK(fallback.slots[1].offset == 24);
+    CHECK(fallback.slots[1].format == jet2gxm::AttributeFormat::kU8N);
+    CHECK(fallback.slots[2].offset == 28);
+}
+
+TEST_CASE("each layout has its own vertex program, also where the strides are the same") {
+    Fixture f;
+    jet2gxm::VertexLayouts layouts;
+    uint8_t types[16] = {};
+    types[0] = 0x32;
+    types[1] = 0x16;
+    types[3] = 0x40;
+    types[9] = 0x22;
+    const jet2gxm::VertexLayout* first = layouts.intern(0x020B, types);
+    types[1] = 0x40;   // the same size as a float1
+    types[9] = 0x42;
+    types[3] = 0x12;
+    const jet2gxm::VertexLayout* second = layouts.intern(0x020B, types);
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(first->stride == 36);
+    REQUIRE(second->stride == 36);
+    f.setup.stride = 36;   // float4 vertices of 36 bytes, as a streamed draw could have
+    const DrawPrograms plain = f.draw();
+    f.setup.layout = first;
+    const DrawPrograms packed = f.draw();
+    f.setup.layout = second;
+    const DrawPrograms other = f.draw();
+    CHECK(packed.vertex != plain.vertex);
+    CHECK(other.vertex != packed.vertex);
+    CHECK(other.vertex != plain.vertex);
+    CHECK(f.backend.vertex_patches.size() == 3);
+    f.setup.layout = first;
+    CHECK(f.draw().vertex == packed.vertex);
+    CHECK(f.backend.vertex_patches.size() == 3);
+}
+
 TEST_CASE("a refused program skips the draw, is not cached and is counted") {
     Fixture f;
     f.backend.refuse_programs = true;

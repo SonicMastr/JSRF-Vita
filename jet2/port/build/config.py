@@ -8,9 +8,10 @@ PORT = REPO / 'jet2' / 'port'
 # Modules of further host file changes, applied in this order after edits.HOST_EDITS (edits.patch_list_edits).
 PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_patches.py',
                PORT / 'audio' / 'sound_patches.py', PORT / 'audio' / 'link_patches.py',
-               PORT / 'audio' / 'listener_patches.py', PORT / 'game' / 'game_patches.py',
+               PORT / 'audio' / 'listener_patches.py', PORT / 'audio' / 'mixer_patches.py', PORT / 'game' / 'game_patches.py',
                PORT / 'game' / 'cars_patches.py', PORT / 'game' / 'people_patches.py',
-               PORT / 'game' / 'bone_patches.py',
+               PORT / 'game' / 'bone_patches.py', PORT / 'game' / 'stage_patches.py',
+               PORT / 'game' / 'object_patches.py',
                PORT / 'input' / 'input_patches.py', PORT / 'profile' / 'timer_patches.py',
                PORT / 'calls' / 'calls_patches.py']   # last: some of its anchors are text the lists above bring in
 # Cross-unit inlining of the game's units (thinlto.py). JET2_LTO=0 builds without it, to compare on the device.

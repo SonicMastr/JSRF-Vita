@@ -200,3 +200,41 @@ inline uint16x8_t vcgtq_u16(uint16x8_t a, uint16x8_t b) {
 }
 inline uint32x2_t vorr_u32(uint32x2_t a, uint32x2_t b) { return {{a.v[0] | b.v[0], a.v[1] | b.v[1]}}; }
 inline uint32_t vget_lane_u32(uint32x2_t a, int lane) { return a.v[lane]; }
+
+// The intrinsics of vertex_layout_neon.cpp.
+struct float32x4_t { float v[4]; };
+struct float32x2_t { float v[2]; };
+
+inline float32x4_t vld1q_f32(const float* p) { float32x4_t r; memcpy(r.v, p, 16); return r; }
+inline float32x2_t vget_low_f32(float32x4_t a) { return {{a.v[0], a.v[1]}}; }
+inline void vst1q_f32(float* p, float32x4_t a) { memcpy(p, a.v, 16); }
+inline void vst1_f32(float* p, float32x2_t a) { memcpy(p, a.v, 8); }
+inline void vst1q_lane_f32(float* p, float32x4_t a, int lane) { memcpy(p, a.v + lane, 4); }
+inline float32x4_t vdupq_n_f32(float a) { return {{a, a, a, a}}; }
+inline float32x4_t vmulq_n_f32(float32x4_t a, float b) {
+    for (int i = 0; i < 4; ++i) a.v[i] *= b;
+    return a;
+}
+inline float32x4_t vaddq_f32(float32x4_t a, float32x4_t b) {
+    for (int i = 0; i < 4; ++i) a.v[i] += b.v[i];
+    return a;
+}
+// VCVT.U32.F32: toward zero, saturating; NaN gives 0.
+inline uint32x4_t vcvtq_u32_f32(float32x4_t a) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = !(a.v[i] > 0) ? 0u : a.v[i] >= 4294967296.0f ? 0xFFFFFFFFu : static_cast<uint32_t>(a.v[i]);
+    return r;
+}
+inline uint16x4_t vqmovn_u32(uint32x4_t a) {
+    uint16x4_t r;
+    for (int i = 0; i < 4; ++i) r.v[i] = a.v[i] > 0xFFFF ? 0xFFFF : uint16_t(a.v[i]);
+    return r;
+}
+inline uint8x8_t vqmovn_u16(uint16x8_t a) {
+    uint8x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = a.v[i] > 0xFF ? 0xFF : uint8_t(a.v[i]);
+    return r;
+}
+inline uint32x2_t vreinterpret_u32_u8(uint8x8_t a) { uint32x2_t r; memcpy(r.v, a.v, 8); return r; }
+inline void vst1_lane_u32(uint32_t* p, uint32x2_t a, int lane) { memcpy(p, a.v + lane, 4); }

@@ -66,6 +66,31 @@ the scan thread's work whose results arrived in that second: `frames to publicat
 creation to its results reaching the object, and `scanned at once` counts creations the creating thread had to scan
 itself because 8 MB were already waiting; if it is often not 0, the limit is too small for the scene.
 
+## The vertices of kept meshes (`JET2_GXM_PACK`)
+
+Jet2 hands the renderer every vertex attribute as a float4. A mesh kept on the GPU is stored compactly instead, in
+formats close to the game's own (`gxm/vertex_layout.h`): float1 to float4 attributes as that many floats, a colour or
+four bytes as four normalised bytes, the packed normal and short types as three floats. The vertex program is patched
+for that layout, so the shaders still read float4s. Draws whose vertices are sent with the draw keep float4s. Set it with
+`--env JET2_GXM_PACK=<value>`.
+
+| Value | What happens |
+|---|---|
+| unset (default) | kept meshes are stored in the game's formats |
+| `0` | kept meshes are stored as float4s, as before: the reference for a comparison |
+
+The packed forms rest on the components a format leaves out reading as 0, 0, 0, 1, which the SDK's guide does not state.
+On the Vita the picture is that of `0` (2026-12-24, Skyscraper district).
+
+The boot log says which is in effect. Each second in which meshes are kept, the log has
+
+```
+gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 in main memory
+```
+
+(The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
+main memory), and the number in brackets what they would take as float4s.
+
 ## The device thread's speed switches of M33 (`JET2_M33_*`)
 
 Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
