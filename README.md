@@ -88,6 +88,10 @@ python tools\jet2shaders\build_bank.py --hlsl C:\jsrf-shaders\hlsl --out C:\jsrf
 This writes `C:\jsrf-bank\bank.jet2gxm`. A shader the bank lacks is listed on the Vita in
 `ux0:data/jsrf/save/shader_misses.txt`; build the bank again with `--misses <that file>` to add it.
 
+A new version of the program needs a new bank: the bank finds a shader by its text, and the port's own programs
+change with it. A program the bank lacks draws with a stand-in that does something else (the boost keeps the game's
+own two draws instead).
+
 ## Prepare the game files
 
 On Windows, double-click `tools\prepare_game\PrepareGame.cmd`. Choose your own disc image or its extracted folder, then

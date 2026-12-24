@@ -14,6 +14,7 @@
 #include "bone_transpose.h"
 #include "buffers.h"
 #include "device_layer.h"
+#include "device_side.h"
 #include "dynamic_draws.h"
 #include "engine.h"
 #include "game_side.h"
@@ -277,9 +278,17 @@ void HostShrinkScene(void* from, void* to) {
     jet2dev_HostShrinkScene(from, to);
 }
 
+static bool s_boost_programs = true;   // told at start-up by the renderer, read by the game thread
+
+void jet2_calls_boost_programs(int held) {
+    s_boost_programs = held != 0;
+    if (!held) log_line("calls: the shader bank lacks the boost's programs: a boost keeps its two draws");
+}
+
 // The boost (game_patches.py): whether one draw makes the picture of the game's two, asked where the first is due.
 // It reads the game's own state arrays, on the game thread, and is no record.
 int HostBoostCheck(void) {
+    if (!s_boost_programs) return -1;
     const int address = jet2::device::boost_bump_address(D3D__RenderState, D3D__TextureState);
     if (address < 0) say_two_draws();
     return address;
