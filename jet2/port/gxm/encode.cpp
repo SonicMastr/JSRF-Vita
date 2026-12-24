@@ -291,9 +291,9 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
     // Without a byte of them the decisions read nothing of them, as when there are none.
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
-    if (decides_ && given && facts_stale_) parts |= kDrawPixelFacts;
-    if (decides_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
-    if (decides_ && info.runs != nullptr) parts |= kDrawRuns;
+    if (completer_ && given && facts_stale_) parts |= kDrawPixelFacts;
+    if (completer_ && info.vertex_alpha_given) parts |= kDrawVertexAlpha;
+    if (completer_ && info.runs != nullptr) parts |= kDrawRuns;
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
     if (!compare || !same_words<4>(d.viewport, sent_.view.viewport) || !same_words<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))
         parts |= kDrawView;
@@ -407,48 +407,71 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     return &r->header;
 }
 
+void* stage_texture(Staging& staging, const gpu::TextureDesc& desc, const gpu::SubData* initial, void** shared) {
+    void* const data = staging.allocate(texture_data_bytes(desc));
+    if (!data) return nullptr;
+    pack_texture_data(desc, initial, data);
+    // before the record: the render thread may release the block as soon as it has it
+    if (shared) *shared = staging.share(data) ? data : nullptr;
+    return data;
+}
+
+void* stage_geometry(Staging& staging, const float* vertices, UINT stride, UINT vertex_count, const uint32_t* indices,
+                     UINT index_count, void** shared) {
+    const uint32_t vertex_bytes = stride * vertex_count;
+    auto* block = static_cast<uint8_t*>(staging.allocate(vertex_bytes + index_count * 4));
+    if (!block) return nullptr;
+    if (vertex_bytes) std::memcpy(block, vertices, vertex_bytes);
+    std::memcpy(block + vertex_bytes, indices, static_cast<size_t>(index_count) * 4);
+    if (shared) *shared = staging.share(block) ? block : nullptr;
+    return block;
+}
+
 bool Recorder::create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
                               void** shared) {
     void* data = nullptr;
+    if (shared) *shared = nullptr;
     if (initial) {
-        data = staging_.allocate(texture_data_bytes(desc));
+        data = stage_texture(staging_, desc, initial, shared);
         if (!data) {
             stats_.failed_uploads++;
             return false;
         }
-        pack_texture_data(desc, initial, data);
     }
-    // before the record: the render thread may release the block as soon as it has it
-    if (shared) *shared = data && staging_.share(data) ? data : nullptr;
+    record_texture(texture, desc, data);
+    return true;
+}
+
+void Recorder::record_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* staged) {
     auto* r = write<CreateTextureRecord>(RecordType::CreateTexture);
     r->texture.set(texture);
-    r->data.set(static_cast<uint8_t*>(data));
+    r->data.set(static_cast<uint8_t*>(staged));
     r->desc = desc;
     ring_.commit();
     ring_.wake();  // the staging block is released only by the render thread
-    return true;
 }
 
 bool Recorder::create_geometry(gpu::Geometry* geometry, const float* vertices, UINT stride, UINT vertex_count,
                                const uint32_t* indices, UINT index_count, void** shared) {
-    const uint32_t vertex_bytes = stride * vertex_count;
-    auto* block = static_cast<uint8_t*>(staging_.allocate(vertex_bytes + index_count * 4));
+    void* const block = stage_geometry(staging_, vertices, stride, vertex_count, indices, index_count, shared);
     if (!block) {
         stats_.failed_uploads++;
         return false;
     }
-    if (vertex_bytes) std::memcpy(block, vertices, vertex_bytes);
-    std::memcpy(block + vertex_bytes, indices, static_cast<size_t>(index_count) * 4);
-    if (shared) *shared = staging_.share(block) ? block : nullptr;
+    record_geometry(geometry, block, stride, vertex_count, index_count);
+    return true;
+}
+
+void Recorder::record_geometry(gpu::Geometry* geometry, void* staged, UINT stride, UINT vertex_count,
+                               UINT index_count) {
     auto* r = write<CreateGeometryRecord>(RecordType::CreateGeometry);
     r->geometry.set(geometry);
-    r->block.set(block);
+    r->block.set(static_cast<uint8_t*>(staged));
     r->stride = stride;
     r->vertex_count = vertex_count;
     r->index_count = index_count;
     ring_.commit();
     ring_.wake();
-    return true;
 }
 
 void Recorder::texture_scanned(gpu::Texture* texture, const TextureFacts& facts) {
@@ -513,13 +536,6 @@ void Recorder::copy(gpu::Texture* to, gpu::Texture* from) {
     auto* r = write<CopyRecord>(RecordType::Copy);
     r->to.set(to);
     r->from.set(from);
-    finish(&r->header);
-}
-
-void Recorder::scanned(ScanResult* result) {
-    assert(decides_);
-    auto* r = write<ScannedRecord>(RecordType::Scanned);
-    r->result.set(result);
     finish(&r->header);
 }
 

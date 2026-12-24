@@ -6,6 +6,7 @@
 #include <jet2_platform.h>
 #include <psp2/kernel/threadmgr.h>
 
+#include "../profile/core_load.h"
 #include "context_vita.h"
 #include "errors.h"
 #include "gpu_live_vita.h"
@@ -79,6 +80,7 @@ public:
         scan_thread_ = sceKernelCreateThread("gxm-scan", &scan_main, placement.priority, placement.stack_bytes, 0,
                                              static_cast<int>(placement.cpu_mask), nullptr);
         if (!note_result("sceKernelCreateThread", scan_thread_)) return false;
+        jet2::profile::core_load_thread(scan_thread_, "gxm-scan");
         ScanQueue* self = &queue;
         if (note_result("sceKernelStartThread", sceKernelStartThread(scan_thread_, sizeof self, &self))) return true;
         note_result("sceKernelDeleteThread", sceKernelDeleteThread(scan_thread_));
@@ -94,14 +96,15 @@ public:
         scan_thread_ = -1;
     }
 
-    // The placement table's encode role: the fourth core, below the mixer and the vblank there. Without that core the
-    // device thread makes the decisions itself (decider.h): core 2 is the renderer's.
+    // The placement table's encode role: any core but the game's, in the common queue. Without the fourth core the
+    // device thread records the draws itself (backend.h): the other three have no time for it.
     bool start_encode_thread(void (*main)(void*), void* argument) override {
         if (!jet2::cpu3_usable()) return false;
         const jet2::Placement placement = jet2::placement_for(jet2::Role::Encode, true);
         encode_thread_ = sceKernelCreateThread("gxm-encode", &encode_entry, placement.priority, placement.stack_bytes, 0,
                                                static_cast<int>(placement.cpu_mask), nullptr);
         if (!note_result("sceKernelCreateThread", encode_thread_)) return false;
+        jet2::profile::core_load_thread(encode_thread_, "gxm-encode");
         EncodeStart start{main, argument};
         if (note_result("sceKernelStartThread", sceKernelStartThread(encode_thread_, sizeof start, &start))) return true;
         note_result("sceKernelDeleteThread", sceKernelDeleteThread(encode_thread_));

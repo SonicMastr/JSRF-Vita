@@ -37,6 +37,14 @@ struct RecorderStats {
     uint64_t gpu_wait_ns = 0;
 };
 
+// A creation's data on its way to the render thread: copied into a staging block (any thread). `shared`, if not null: the
+// block is given a second owner (Staging::share) and returned in it, for the scan thread; null there where the block
+// cannot be shared. Null when there is no staging memory.
+void* stage_texture(Staging& staging, const gpu::TextureDesc& desc, const gpu::SubData* initial, void** shared);
+// The vertices, then the indices.
+void* stage_geometry(Staging& staging, const float* vertices, UINT stride, UINT vertex_count, const uint32_t* indices,
+                     UINT index_count, void** shared);
+
 // What the device knows about a draw beyond gpu::Draw.
 struct DrawInfo {
     DrawInfo() = default;
@@ -84,6 +92,8 @@ public:
     // thread; null there where there is no block or it cannot be shared.
     bool create_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, const gpu::SubData* initial,
                         void** shared = nullptr);
+    // The record of a creation whose data is staged (stage_texture); null: no data.
+    void record_texture(gpu::Texture* texture, const gpu::TextureDesc& desc, void* staged);
     void release_texture(gpu::Texture* texture);  // null is ignored, as gpu.h's Release (all three)
     void clear_colour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count);
     void clear_depth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s);
@@ -94,19 +104,17 @@ public:
     void release_shader(gpu::Shader* shader);
     bool create_geometry(gpu::Geometry* geometry, const float* vertices, UINT stride, UINT vertex_count,
                          const uint32_t* indices, UINT index_count, void** shared = nullptr);
+    void record_geometry(gpu::Geometry* geometry, void* staged, UINT stride, UINT vertex_count, UINT index_count);
     void release_geometry(gpu::Geometry* geometry);
     // False when the draw was dropped for want of room in the frame's slots. Waits for the GPU when the slot it needs
     // next is still being read.
     bool submit(const gpu::Draw& draw, const DrawInfo& info);
     bool submit(const gpu::Draw& draw) { return submit(draw, DrawInfo(draw)); }
-    // The decisions are made of the records (decider.h): draw records carry what they read. `inline_completer`: this
-    // thread completes each record as it writes it; null: the ring's stage does.
-    void use_decider(RecordCompleter* inline_completer) {
-        completer_ = inline_completer;
-        decides_ = true;
-    }
-    // What a scan found, for the decisions; they delete it. Only with a decider.
-    void scanned(ScanResult* result);
+    // The decisions are made of the records (decider.h): draw records carry what they read, and `completer` completes
+    // each record before the render thread may have it.
+    void use_decider(RecordCompleter& completer) { completer_ = &completer; }
+    void wake() { ring_.wake(); }     // the render thread has everything recorded and is woken for it
+    void drain() { ring_.drain(); }   // and has played it
     // What a texture's scan found, for the census (after its creation's record, before its release's).
     void texture_scanned(gpu::Texture* texture, const TextureFacts& facts);
     // The counts of Sink::cells_held, for the next end_frame.
@@ -159,7 +167,7 @@ private:
     RecordHeader* write_draw(const gpu::Draw& draw, const DrawInfo& info, const DrawValues& values);
     template <class Record>
     Record* write(RecordType type, uint32_t bytes = sizeof(Record));
-    // Commits a record the decisions look at, after completing it when this thread does that.
+    // Commits a record the decisions look at, after completing it.
     void finish(RecordHeader* record) {
         if (completer_) completer_->complete(record);
         ring_.commit();
@@ -197,7 +205,6 @@ private:
     uint8_t sent_samplers_ = 0;   // the stages whose sampler sent_ holds
     bool sent_any_ = false;
     RecordCompleter* completer_ = nullptr;
-    bool decides_ = false;
     bool facts_stale_ = true;   // the pixel facts of the block the draws read have not been sent
     // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
     // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the

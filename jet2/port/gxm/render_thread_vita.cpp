@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "../profile/core_load.h"
 #include "../profile/cpu_counters.h"
 #include "decode.h"
 #include "errors.h"
@@ -194,6 +195,7 @@ bool RenderThread::start(const RenderThreadArgs& args, std::string& err) {
     if (args.place != nullptr && !args.place(thread_, args.placement) && args.log != nullptr)
         args.log(args.log_context, "gxm: the render thread's placement was refused; it keeps the one it was made with");
 
+    jet2::profile::core_load_thread(thread_, "gxm-render");
     RenderThread* self = this;
     const int started = sceKernelStartThread(thread_, sizeof self, &self);
     if (started < 0) {

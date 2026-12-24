@@ -71,7 +71,6 @@ enum class RecordType : uint16_t {
     SetVSync,
     Shutdown,
     TextureScanned,
-    Scanned,
 };
 
 // A pointer kept as words, so that records stay 4-byte aligned on a 64-bit PC. One word on the Vita.
@@ -254,17 +253,6 @@ inline void read_draw_record(const DrawRecord& r, DrawParts& kept, DrawFound& fo
     found.runs = (r.parts & kDrawRuns) != 0 ? at : nullptr;
 }
 
-// What a scan of a texture or mesh found, on its way into the object's alpha facts (decider.h): applied in the order of
-// the records, then deleted.
-struct ScanResult {
-    virtual ~ScanResult() = default;
-    virtual void apply() = 0;
-};
-struct ScannedRecord {
-    RecordHeader header;
-    RecordPtr<ScanResult> result;
-};
-
 // Completes the records that need it, in place, before the render thread may read them (decider.h).
 class RecordCompleter {
 public:
@@ -386,7 +374,7 @@ template <class Record>
 constexpr bool kIsRecord = std::is_trivially_copyable<Record>::value && alignof(Record) <= 4 && sizeof(Record) % 4 == 0;
 static_assert(kIsRecord<DrawRecord> && kIsRecord<DrawTargets> && kIsRecord<DrawView> && kIsRecord<gpu::State> &&
                   kIsRecord<gpu::Sampler> && kIsRecord<PixelFacts> && kIsRecord<VertexAlphaFacts> &&
-                  kIsRecord<ScannedRecord> && kIsRecord<ClearColourRecord> && kIsRecord<RECT>,
+                  kIsRecord<ClearColourRecord> && kIsRecord<RECT>,
               "");
 static_assert(kIsRecord<ClearDepthRecord> && kIsRecord<CopyRecord> && kIsRecord<ReadRecord>, "");
 static_assert(kIsRecord<CreateTextureRecord> && kIsRecord<ReleaseTextureRecord> && kIsRecord<CreateShaderRecord>, "");

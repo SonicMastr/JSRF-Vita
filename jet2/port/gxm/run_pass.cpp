@@ -76,7 +76,7 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     if (vertex == nullptr || !vertex->position || vertex->position->rows.size() > kMaxRunRows)
         return untested(Untested::kProgram);
     if (triangles <= run_triangles_) return untested(Untested::kOneRun);
-    if (geometry->runs_bytes == 0) return untested(Untested::kOther);
+    if (!geometry->runs) return untested(Untested::kOther);
 
     const auto* const constants = static_cast<const uint8_t*>(draw.vertexConstants);
     const uint32_t bytes = constants != nullptr ? draw.vertexConstantBytes : 0;

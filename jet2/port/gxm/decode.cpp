@@ -163,8 +163,6 @@ void Player::play(const RecordHeader* header) {
             sink_.shutdown();
             stopped_ = true;
             break;
-        case RecordType::Scanned:   // the decisions' (decider.h)
-            break;
         case RecordType::Padding:  // the ring skips it
         default:
             assert(false);
