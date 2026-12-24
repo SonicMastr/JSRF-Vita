@@ -56,6 +56,19 @@ else
     echo "SKIP: $JET2/host/shaders.cpp not found; the position program is not compared with Jet2's run"
 fi
 
+if [ -f "$JET2/host/textures.cpp" ]; then
+    # Jet2's unswizzle and convert beside gxm/xbox_texels.cpp, which the edit list puts in their place, on levels made
+    # by chance. Its text is taken from the clone, and compiled, outside the repository, as above.
+    reference="${XDG_CACHE_HOME:-$HOME/.cache}/jet2-device-cost-tests/$(printf %s "$port_dir" | sha1sum | cut -c1-12)"
+    python3 "$tests_dir/reference/extract_convert.py" "$JET2" "$reference/convert.cpp"
+    g++ -std=c++17 -O2 -w -c "$reference/convert.cpp" -o "$reference/convert.o"
+    g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$port_dir/gxm" "$tests_dir/reference/compare_convert.cpp" \
+        "$port_dir/gxm/xbox_texels.cpp" "$reference/convert.o" -o "$reference/compare_convert"
+    "$reference/compare_convert"
+else
+    echo "SKIP: $JET2/host/textures.cpp not found; the texel conversion is not compared with Jet2's"
+fi
+
 if [ -f "$JET2/host/device.cpp" ]; then
     python3 "$device/check_patches.py" --jet2 "$JET2"
     JET2="$JET2" PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_patched_device.py"
