@@ -25,6 +25,11 @@ _HELPERS = """static XMaterial s_material;
 // [gxm] The state the vertex constants are made from, counted, and the generations handed to the renderer
 // (jet2/port/gxm/device_patches.py). A setter that changes nothing leaves the count alone.
 static uint32_t s_gxmState = 1, s_gxmVertexGeneration, s_gxmPixelGeneration;
+// [gxm] and the generations of the draw's other parts, one count for all: no two contents get one number
+static uint32_t s_gxmParts;
+// [jet2/port/gxm] the renderer's (jet2/port/gxm/packets.h): the programmed vertex block, and the rows written into it
+extern "C" void jet2_gxm_constant_block(const void * block, unsigned bytes, const unsigned * compared, unsigned count);
+extern "C" void jet2_gxm_constant_rows(unsigned first, unsigned count);
 // [jet2/port/gxm] the renderer's, around CreateGeometry (jet2/port/gxm/gpu_gxm.h); they do nothing without it
 extern "C" void jet2_gxm_vertex_types(const unsigned char * types, unsigned attributes);
 extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);
@@ -58,8 +63,12 @@ DEVICE_PATCHES = [
      '\tUINT indexCount;\n'
      '\t// [gxm] name the content of the constants above: the same non-zero number, the same bytes (0: unknown)\n'
      '\tuint32_t vertexConstantsGeneration, pixelConstantsGeneration;\n'
+     '\t// [gxm] the same for the viewport and scissor, for the state (but its topology), blend factor and stencil\n'
+     '\t// reference, and for each sampler\n'
+     '\tuint32_t viewGeneration, stateGeneration, samplerGeneration[4];\n'
      '};\n'
-     '#define JET2_GPU_CONSTANT_GENERATIONS 1\n'),
+     '#define JET2_GPU_CONSTANT_GENERATIONS 1\n'
+     '#define JET2_GPU_PART_GENERATIONS 1\n'),
     # device.cpp includes xd3d.h, which includes gpu.h from its own folder: without a copy of xd3d.h beside the patched
     # gpu.h it would bring in the clone's gpu.h as well. The edit only makes the build copy the file.
     ('xd3d.h', '#include "gpu.h"\n',

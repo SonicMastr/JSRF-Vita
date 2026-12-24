@@ -1072,6 +1072,43 @@ PREPARE_FAST = [
 ]
 AFTER_GXM += PREPARE_FAST
 
+# What the renderer is told of a draw's parts, so that it takes to its encode thread only what changed (gxm/packets.h):
+# a number for the viewport and scissor, for the state and for each sampler where Prepare makes them, and every write of
+# the programmed vertex block marked by its rows. Rows 3 (the reversed depth), 78 and 79 (c58 and c59) are written
+# for every draw and compared instead. These change text PARTS and PREPARE_FAST bring in, so they come after them.
+PACKETS = [
+    after('device.cpp', '\thead.depthRange[3] = 1.0f / b.colour->hostHeight;\n',
+          '\td.viewGeneration = ++s_gxmParts;   // [jet2/port] the viewport and scissor are made here\n',
+          'the viewport and scissor made again'),
+    ('device.cpp', 'd.samplers[i] = SamplerOf(i, smooth[i], hd[i]);',
+     '{\n\t\t\td.samplers[i] = SamplerOf(i, smooth[i], hd[i]);\n'
+     '\t\t\td.samplerGeneration[i] = ++s_gxmParts;\n\t\t\t}', 1, 'a sampler made again'),
+    ('device.cpp', '\t\tFixedState(b.depth != nullptr, programmed, d);\n',
+     '\t{\n\t\tFixedState(b.depth != nullptr, programmed, d);\n\t\td.stateGeneration = ++s_gxmParts;\n\t}\n', 1,
+     'the fixed state made again'),
+    ('device.cpp', 'memcpy(&head, &jet2_screen, offsetof(VertexHeader, reverse));',
+     '{\n\t\tmemcpy(&head, &jet2_screen, offsetof(VertexHeader, reverse));\n'
+     '\t\tif (programmed) jet2_gxm_constant_rows(0, 3);\n\t}', 1, "the header's screen fields, marked"),
+    ('device.cpp', 'if (jet2::device::prepared_parts.copy_defaults(programmed))\n'
+     '\t\tmemcpy(head.defaults, s_vertexData, sizeof head.defaults);',
+     'if (jet2::device::prepared_parts.copy_defaults(programmed)) {\n'
+     '\t\tmemcpy(head.defaults, s_vertexData, sizeof head.defaults);\n'
+     '\t\tif (programmed) jet2_gxm_constant_rows(4, 16);\n\t}', 1, "the header's vertex data, marked"),
+    ('device.cpp', 'if (rows.count) memcpy(s_programConstants.c[rows.first], s_constants[rows.first], rows.count * 16);',
+     'if (rows.count) {\n\t\t\tmemcpy(s_programConstants.c[rows.first], s_constants[rows.first], rows.count * 16);\n'
+     '\t\t\tjet2_gxm_constant_rows(sizeof(VertexHeader) / 16 + rows.first, rows.count);\n\t\t}', 1,
+     'the registers written, marked'),
+    before('device.cpp', '\t\td.vertexConstants = &s_programConstants;\n',
+           '\t\tstatic bool jet2_marked;   // [jet2/port] the block is told to the renderer once\n'
+           '\t\tif (!jet2_marked) {\n'
+           '\t\t\tjet2_marked = true;\n'
+           '\t\t\tstatic_assert(sizeof(VertexHeader) == 20 * 16, "[jet2/port] c[] starts at row 20");\n'
+           '\t\t\tstatic const unsigned jet2_compared[3] = { 3, 20 + 58, 20 + 59 };\n'
+           '\t\t\tjet2_gxm_constant_block(&s_programConstants, sizeof s_programConstants, jet2_compared, 3);\n'
+           '\t\t}\n', 'the programmed block'),
+]
+AFTER_GXM += PACKETS
+
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)
