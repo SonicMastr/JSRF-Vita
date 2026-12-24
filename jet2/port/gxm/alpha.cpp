@@ -386,6 +386,51 @@ float constant_vertex_alpha(const VertexAlpha& from, const void* constants, uint
     return alpha > 1 ? 1 : alpha;
 }
 
+AlphaInput alpha_input(float value) {
+    if (!(value >= 0) || !std::isfinite(value)) return AlphaInput::kUnknown;
+    return value == 0 ? AlphaInput::kZero : AlphaInput::kFinite;   // -0.0 == 0
+}
+
+AlphaInput vertex_input(float smallest, float largest) {
+    if (!(smallest >= 0) || !std::isfinite(largest)) return AlphaInput::kUnknown;
+    return smallest == 0 && largest == 0 ? AlphaInput::kZero : AlphaInput::kFinite;
+}
+
+AlphaInput constant_vertex_input(const VertexAlpha& from, const void* constants, uint32_t bytes) {
+    float value = 0, factor = 1;
+    switch (from.kind) {
+        case VertexAlpha::kOne:
+            return AlphaInput::kFinite;
+        case VertexAlpha::kProduct:
+            if (!finite_constant(constants, bytes, from.factor, factor)) return AlphaInput::kUnknown;
+            [[fallthrough]];
+        case VertexAlpha::kConstant:
+            if (!finite_constant(constants, bytes, from.offset, value)) return AlphaInput::kUnknown;
+            break;
+        default:
+            return AlphaInput::kUnknown;
+    }
+    // The program's Mul gives 0 for 0 times anything, and both numbers are finite here. A product of two other numbers
+    // that only rounds to 0 on this side is not taken as 0.
+    if (value == 0 || factor == 0) return AlphaInput::kZero;
+    return value > 0 && factor > 0 ? AlphaInput::kFinite : AlphaInput::kUnknown;
+}
+
+bool every_fragment_fails(const AlphaFormula& formula, const AlphaInputs& inputs, float reference) {
+    // a >= r keeps an alpha of 0 when r is 0 (alpha.h); a NaN reference fails the comparison
+    if (!formula.known || !(reference >= (formula.keeps_equal ? 1.0f : 0.0f))) return false;
+    bool zero = false;
+    // false for a multiplied input that may be anything
+    const auto take = [&](AlphaInput input, unsigned times) {
+        if (times == 0) return true;
+        zero = zero || input == AlphaInput::kZero;
+        return input != AlphaInput::kUnknown;
+    };
+    for (int unit = 0; unit < 4; ++unit)
+        if (!take(inputs.texture[unit], formula.texture[unit])) return false;
+    return take(inputs.vertex, formula.vertex) && take(inputs.factor, formula.factor) && zero;
+}
+
 uint8_t min_alpha_bgra8(const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch) {
     uint8_t smallest = 255;
     for (uint32_t y = 0; y < height && smallest != 0; ++y) {

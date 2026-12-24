@@ -61,6 +61,12 @@ struct CensusDraw {
 class DrawCensus {
 public:
     void add(const CensusDraw& draw);
+    // Draws left out because they draw nothing (AlphaDecision::kDrawsNothing): in the alpha test line's count of that
+    // decision, and in no other total.
+    void left_out(uint32_t draws, uint32_t indices) {
+        decisions_[static_cast<int>(AlphaDecision::kDrawsNothing)] += draws;
+        decision_indices_[static_cast<int>(AlphaDecision::kDrawsNothing)] += indices;
+    }
     // How many kept geometries hold triangle cells (region.h) now, and the bytes of all their cells, for the report.
     void set_cells_held(uint32_t geometries, uint32_t bytes) {
         cells_geometries_ = geometries;

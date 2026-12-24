@@ -52,6 +52,34 @@ uint8_t block_texel_alpha(gpu::Format format, const uint8_t* block, uint32_t i);
 // How many of a level's texels have alpha 0, for the census.
 uint32_t zero_alpha_texels(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height, uint32_t row_pitch);
 
+// The proof the other way round: every fragment of a draw fails the test, so the draw changes nothing at all (a
+// discarded fragment writes no colour, depth or stencil) and is not submitted. The pixel program computes
+// y = saturate(alpha) * 255 + 0.5 and `if (y < r + 1) discard;` for a > r, `if (y < r) discard;` for a >= r
+// (tools/jet2shaders/translate.py rule_alpha_compare; r is alphaReference.x, a whole number from 0 to 255). The alpha
+// is a product (AlphaFormula), so one input of exactly 0 everywhere makes it exactly 0, whatever the interpolation and
+// the filtering do, as long as the other inputs are finite (0 times a NaN or an infinity is a NaN). Then y is 0.5:
+// discarded by a > r for r of 0 or more, and by a >= r for r of 1 or more (r = 0 keeps it). Only exact zeros count.
+
+// What one input of the alpha is over all of a draw's fragments.
+enum class AlphaInput : uint8_t {
+    kUnknown,   // may be anything, a NaN or an infinity included
+    kFinite,    // at least 0 and finite
+    kZero,      // exactly 0 everywhere
+};
+struct AlphaInputs {
+    AlphaInput texture[4] = {}, vertex = AlphaInput::kUnknown, factor = AlphaInput::kUnknown;
+};
+// What a constant `value` is: a NaN, an infinity or a negative one is not taken.
+AlphaInput alpha_input(float value);
+// A vertex colour's over kept geometry, from the smallest and the largest w of its float4 (Geometry::min_w and max_w;
+// a smallest of -1 marks a NaN).
+AlphaInput vertex_input(float smallest, float largest);
+// The vertex colour's of a program that takes it from the vertex constants (constant_vertex_alpha's sources).
+AlphaInput constant_vertex_input(const VertexAlpha& from, const void* constants, uint32_t bytes);
+// Whether every fragment fails the test a > reference (a >= for formula.keeps_equal): an input that the formula
+// multiplies is exactly 0 everywhere, and every other one is known to be finite.
+bool every_fragment_fails(const AlphaFormula& formula, const AlphaInputs& inputs, float reference);
+
 // What was decided for a draw, for the census.
 enum class AlphaDecision : uint8_t {
     kNoTest,           // the program does not discard
@@ -68,6 +96,7 @@ enum class AlphaDecision : uint8_t {
     kKeptVertex,       // the vertex colour's alpha is 0 somewhere or unknown
     kKeptUnkept,       // the vertex colour is in the draw's own vertices, which are not examined
     kKeptFactor,       // the texture factor's alpha
+    kDrawsNothing,     // every fragment fails the test (every_fragment_fails): the draw is left out
     kCount
 };
 inline bool removes_test(AlphaDecision d) {
