@@ -228,9 +228,13 @@ With the fourth core:
 |---|---|
 | 0 | game (96) |
 | 1 | device (96) |
-| 2 | render (96), display queue (64) |
-| 3 | vblank (70), mixer (72), ADX vsync (81, 82), ADX idle (85), watchdog (90), ADX safe (103), file stream (112), file io (112) |
+| 2 | display queue (64), ADX vsync (81, 82), ADX idle (85), render (96), ADX safe (103), file stream (112), file io (112) |
+| 3 | vblank (70), mixer (72), watchdog (90) |
 | 2 or 3 | worker (140: the verify worker and the event thread) |
+
+CRI's threads and the file threads were on core 3 until 2026-12-24. There is no time slicing, so they ran only when the
+mixer slept, and in the market's crowd the mixer needed 94 to 141% of the core for seconds: the music's buffer holds
+0.37 s. The renderer uses about 22% of core 2 there.
 
 Without it: the table of today (render on core 1, the rest on core 2), and `inline` mode.
 

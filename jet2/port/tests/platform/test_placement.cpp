@@ -228,11 +228,13 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         if (role != Role::Game && role != Role::Scan) CHECK((p.cpu_mask & kCpu0) == 0);
         // on the game's and the device thread's cores nothing of an individual queue but theirs
         if (role != Role::Game && role != Role::Device && (p.cpu_mask & (kCpu0 | kCpu1))) CHECK(p.priority >= 128);
-        // core 2 is the renderer's and the display queue's, which preempts it
-        if (p.priority < 128 && p.cpu_mask == kCpu2) CHECK((role == Role::Render || role == Role::DisplayQueue));
+        // The mixer can be busy for 0.1 s and more without a pause, and there is no time slicing: nothing that has to
+        // keep up with it may wait under it on its core. CRI feeds the music's 0.37 s buffer, the file threads feed CRI.
+        if (role != Role::VBlank && role != Role::Mixer && role != Role::Watchdog && p.priority < 128)
+            CHECK(p.cpu_mask != kCpu3);
     }
 
-    // the rest of core 2's threads move to the fourth core, keeping their priorities
+    // the music's and the files' threads are beside the renderer, which leaves most of its core free
     for (const Row& row : kToday) {
         const Placement p = jet2::placement_for(row.role, true);
         CAPTURE(p.name);
@@ -240,13 +242,7 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         switch (row.role) {
         case Role::Mixer:
         case Role::VBlank:
-        case Role::AdxVsync0:
-        case Role::AdxVsync1:
-        case Role::AdxSafe:
-        case Role::AdxIdle:
         case Role::Watchdog:
-        case Role::FileStream:
-        case Role::IoWorker:
             CHECK(p.cpu_mask == kCpu3);
             break;
         case Role::Worker:
@@ -258,6 +254,12 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
             CHECK(p.cpu_mask == kOffGame);
             break;
         case Role::DisplayQueue:
+        case Role::AdxVsync0:
+        case Role::AdxVsync1:
+        case Role::AdxSafe:
+        case Role::AdxIdle:
+        case Role::FileStream:
+        case Role::IoWorker:
             CHECK(p.cpu_mask == kCpu2);
             break;
         default:
