@@ -171,22 +171,3 @@ TEST_CASE("the words and the place of a slot's sample are those filled in, and m
                                                   vertices.size(), nullptr, 0) == false);
     CHECK(table.hot(slot).next_place == 2);
 }
-
-TEST_CASE("the draw that came after one is remembered as its next") {
-    static Table table;
-    Full full;
-    jet2::device::GeometrySample samples;
-    table.fill(key_of(1), hot_of(1, 1), &full, samples);
-    table.fill(key_of(2), hot_of(2, 1), &full, samples);
-    const unsigned one = table.find(key_of(1)), two = table.find(key_of(2));
-    REQUIRE((one != Table::kNone && two != Table::kNone));
-    CHECK(table.then(one, 0x1000, 0x2000).slot == Table::kNoSlot);
-    CHECK(table.then(two, 0x3000, 0).slot == Table::kNoSlot);
-    // the next frame: at one, two is told, with its buffers
-    const Table::Then & after_one = table.then(one, 0x1000, 0x2000);
-    CHECK(after_one.slot == two);
-    CHECK(after_one.vertices == 0x3000);
-    CHECK(after_one.indices == 0);
-    table.ask(after_one);   // a hint: nothing to see
-    CHECK(table.then(two, 0x3000, 0).slot == one);
-}

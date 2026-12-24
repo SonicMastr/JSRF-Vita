@@ -119,7 +119,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
 | `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
 | `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
-| `JET2_M33_KEPTAHEAD` | device | a kept draw preloads the table lines of the draw that followed it last time (`device/kept_table.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
 | `JET2_M33_TEXAHEAD` | device | `SetTexture` preloads the texture header and its memo entry |
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |

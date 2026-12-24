@@ -35,11 +35,6 @@ public:
                             mixed_[mix(base)].load(std::memory_order_acquire)) +
                all_.load(std::memory_order_acquire);
     }
-    // The two counts of base asked for ahead: a hint only.
-    void ask(uintptr_t base) const {
-        __builtin_prefetch(&folded_[fold(base)]);
-        __builtin_prefetch(&mixed_[mix(base)]);
-    }
     // How many times everything was written.
     uint32_t epoch() const { return all_.load(std::memory_order_acquire); }
 
