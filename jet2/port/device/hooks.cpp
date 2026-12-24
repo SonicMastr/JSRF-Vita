@@ -9,6 +9,7 @@
 
 #include "../calls/device_side.h"
 #include "../calls/engine.h"
+#include "../profile/ab_switch.h"
 #include "host.h"
 #include "options.h"
 #include "verify_thread.h"
@@ -103,7 +104,9 @@ void frame_end() {
         HostLog(compare_self_check() ? "device: compare self-check passed"
                                      : "device: CRITICAL: the compare in use disagrees with the portable one");
         if (timing) log_clock_cost();
+        jet2::ab::start(&log_line);
     }
+    jet2::ab::frame_end(now_us());
     tracker.next_frame();                                     // takes what the worker found
     if (tracker.queued_since_last_ask()) wake_verify_thread();   // for this frame's jobs
     static char line[900];
