@@ -348,8 +348,9 @@ VIEW_CULL = [
           "\tjet2::device::GeometryBounds bounds;   // [jet2/port] its vertices' box (view_cull.h)\n",
           "a kept geometry's box"),
     after('device.cpp', 'e.attributes = attributes;',
-          '\n\tjet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);',
-          'made once, from the vertices just kept'),
+          '\n\tif (jet2::device::view_cull.mode != jet2::device::CullMode::kOff)\n'
+          '\t\tjet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);',
+          'made once, from the vertices just kept, for the cull alone: 44 ms at one change of scene'),
     before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n', CULL_KEPT,
            'the test of a kept draw'),
     ('device.cpp',

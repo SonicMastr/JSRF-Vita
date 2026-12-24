@@ -218,7 +218,8 @@ class PatchedDevice(unittest.TestCase):
         self.assertIn('d.provenOutside = jet2::device::view_cull.marking;', function(device, 'static void DrawPlaced('))
         # the box is made from the vertices the geometry is made of
         watch = function(device, 'static void Watch(')
-        self.assertIn('jet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);', watch)
+        self.assertIn('if (jet2::device::view_cull.mode != jet2::device::CullMode::kOff)\n'
+                      '\t\tjet2::device::bound_geometry(e.bounds, s_fetched.data(), vertexCount, attributes);', watch)
         entry = device[device.index('struct GeometryEntry {'):]
         # the entry's last field: what every kept draw compares stays together in the cache
         fields = [line for line in entry[:entry.index('\n};\n')].split('\n') if line.split('//')[0].strip()]
