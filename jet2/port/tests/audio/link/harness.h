@@ -26,7 +26,7 @@ void LetLockWaiterIn(const volatile int * waiting) {
 }
 void ImageLoaded() {}
 void EffectDataWritten() {}
-bool Direct(const float *, float *, GpEngine &, uint32_t, size_t, int) { return false; }
+bool Direct(const float *, float *, GpEngine &, uint32_t, size_t, int, uint32_t, bool) { return false; }
 void EngineRan(const float *, const float *) {}
 void FrameBegin() {}
 void LockTaken() {

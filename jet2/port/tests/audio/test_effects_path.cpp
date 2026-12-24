@@ -178,3 +178,58 @@ TEST_CASE("the direct frames are counted") {
 	f.Direct();
 	CHECK(f.path.DirectFrames() == 2);
 }
+
+namespace {
+
+// Mix samples of every kind: ordinary ones, those that fall half way between two 24-bit words, full scale and past it,
+// both zeros and values that round to nothing.
+float Sample(uint32_t & seed) {
+	seed ^= seed << 13;
+	seed ^= seed >> 17;
+	seed ^= seed << 5;
+	const int32_t word = static_cast<int32_t>(seed % 0x1000000) - 0x800000;
+	switch (seed >> 24 & 7) {
+	case 0: return (word + 0.5f) * (2.0f / 8388608.0f);   // a tie once halved
+	case 1: return (word % 8 + 0.5f) * (2.0f / 8388608.0f);
+	case 2: return (seed & 1) ? 3.0f : -3.0f;
+	case 3: return (seed & 1) ? 0.0f : -0.0f;
+	case 4: return (seed & 1) ? 2.0f - 2.0f / 8388608.0f : -2.0f;
+	case 5: return static_cast<float>(word) * 1e-13f;
+	default: return static_cast<float>(word) * (2.3f / 8388608.0f);
+	}
+}
+
+}  // namespace
+
+TEST_CASE("the direct path in registers gives the same bits") {
+	uint32_t seed = 12345;
+	std::vector<float> bins(32 * 32), one(6 * 32), other(6 * 32);
+	for (int frame = 0; frame < 20000; frame++) {
+		for (float & v : bins) v = Sample(seed);
+		jet2audio::DirectSpeakers(bins.data(), one.data());
+		jet2audio::DirectSpeakersInRegisters(bins.data(), other.data());
+		REQUIRE(memcmp(one.data(), other.data(), one.size() * sizeof(float)) == 0);
+	}
+}
+
+TEST_CASE("bins known to hold nothing need no look, and the choice stays the same") {
+	uint32_t seed = 99;
+	for (int frame = 0; frame < 3000; frame++) {
+		Fixture plain, marked;
+		plain.ReverbGain(frame % 3 == 0);
+		marked.ReverbGain(frame % 3 == 0);
+		uint32_t written = 0;
+		for (int sound = frame % 4; sound > 0; sound--) {
+			const int bin = static_cast<int>(Sample(seed) > 0 ? seed % 32 : seed % 6);
+			const float value = seed >> 8 & 1 ? 0.25f : 1.0f / 8388608.0f;
+			plain.Sound(bin, value);
+			marked.Sound(bin, value);
+			written |= 1u << bin;
+		}
+		if (frame % 5 == 0) written |= seed;   // a bin marked and still empty
+		const bool direct = plain.Direct();
+		REQUIRE(marked.path.Direct(marked.bins.data(), marked.speakers.data(), marked.gp, GAINS, DELAYS, -10000, written,
+			true) == direct);
+		if (direct) REQUIRE(memcmp(plain.speakers.data(), marked.speakers.data(), 6 * 32 * sizeof(float)) == 0);
+	}
+}
