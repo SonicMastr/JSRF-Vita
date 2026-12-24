@@ -237,6 +237,19 @@ class PatchedDevice(unittest.TestCase):
         # nothing between the hash and the geometry waits for another frame
         self.assertNotIn('return', watch[hashed:made])
 
+    def test_a_refused_geometry_ends_the_keeping_and_unused_ones_go_at_the_next_frame(self):
+        device = patched('device.cpp')
+        watch = function(device, 'static void Watch(')
+        made = watch.index('g_gpu->CreateGeometry(')
+        refused = watch.index('\tif (!e.geometry) {\n\t\ts_keepPolicy.refused(s_drawFrame);\n\t\ts_keepRoom = 0;\n'
+                              '\t\treturn;\n\t}\n')
+        self.assertTrue(made < refused < watch.index('s_keepRoom -= '))
+        frame = function(device, 'static void GeometryFrame() {')
+        room = frame.index('s_keepRoom = s_keepPolicy.may_keep(s_drawFrame) ? KEEP_A_FRAME : 0;')
+        age = frame.index('const unsigned age = s_keepPolicy.age_to_drop(s_drawFrame, s_geometryBytes);\n\tif (!age) return;')
+        self.assertTrue(room < age < frame.index('if (s_drawFrame - e.frame > age) {'))
+        self.assertNotIn('% 512', frame)
+
     def test_a_texture_that_is_no_target_is_not_looked_up(self):
         device = patched('device.cpp')
         self.assertIn('static jet2::device::TargetMap<Target *> s_colourTargets;', device)

@@ -29,6 +29,7 @@
 #include "fast_hash.h"
 #include "geometry_sample.h"
 #include "handle_memo.h"
+#include "keep_policy.h"
 #include "late_ticks.h"
 #include "phases.h"
 #include "placement.h"

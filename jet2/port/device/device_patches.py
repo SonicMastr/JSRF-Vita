@@ -183,8 +183,23 @@ GEOMETRY = [
           '\treturn jet2::device::timed_hash(data, bytes);\n', '32-bit NEON lanes instead of 64-bit multiplies'),
     before('device.cpp', 'uint64_t h = Mix(k.indices ^ Mix(k.vertices));',
            'return (size_t)jet2::device::hash_bytes(&k, sizeof k);\n\t\t', 'a 32-bit hash of the key'),
-    ('device.cpp', '(768u << 20) ? 512 : 8192', '(24u << 20) ? 64 : 8192', 1,
-     "the GXM renderer's geometry pool is 32 MiB, not a PC's video memory"),
+    # the GXM renderer's geometry pool is 32 MiB, not a PC's video memory (keep_policy.h)
+    after('device.cpp', 'static UINT s_keepRoom = KEEP_A_FRAME;\n', 'static jet2::device::KeepPolicy s_keepPolicy;\n',
+          'when meshes are kept and let go'),
+    ('device.cpp',
+     '\ts_keepRoom = KEEP_A_FRAME;\n'
+     '\tif (s_drawFrame % 512) return;\n'
+     '\tunsigned age = s_geometryBytes > (768u << 20) ? 512 : 8192;\n',
+     '\ts_keepRoom = s_keepPolicy.may_keep(s_drawFrame) ? KEEP_A_FRAME : 0;\n'
+     '\tconst unsigned age = s_keepPolicy.age_to_drop(s_drawFrame, s_geometryBytes);\n'
+     '\tif (!age) return;\n', 1, 'a full pool is looked over at the next frame, not at the next 512th'),
+    ('device.cpp', '\tif (!e.geometry) return;\n\ts_keepRoom -= std::min(s_keepRoom, bytes);\n',
+     '\tif (!e.geometry) {\n'
+     '\t\ts_keepPolicy.refused(s_drawFrame);\n'
+     '\t\ts_keepRoom = 0;\n'
+     '\t\treturn;\n'
+     '\t}\n'
+     '\ts_keepRoom -= std::min(s_keepRoom, bytes);\n', 1, 'a refused mesh ends the keeping for some frames'),
     after('device.cpp', 'static void ContiguousFree(void * memory) {\n',
           '\tjet2::device::written((uintptr_t)memory);\n', 'memory that may be given out again'),
     before('device.cpp', '*data = (BYTE *)buffer->Data + offset;', 'jet2::device::written(buffer->Data);\n\t',

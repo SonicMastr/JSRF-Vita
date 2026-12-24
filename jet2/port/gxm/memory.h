@@ -90,7 +90,7 @@ constexpr uint32_t kTextureSegmentsAtStart = 1;
 // The kept geometry's first block is in CDRAM, where the GPU reads it faster and slows the CPU less (spike S6,
 // docs/superpowers/notes/2026-10-17-m17-gxm-spikes.md, table (a)); 8 MiB is what the CDRAM budget leaves for it. The
 // overflow segments stay in uncached main memory, and three of them keep the pool at 32 MiB, which Jet2's device.cpp is
-// told (device/device_patches.py: with more than 24 MiB of kept geometry it throws unused entries away sooner).
+// told (device/keep_policy.h: with more than 24 MiB of kept geometry it throws unused entries away sooner).
 constexpr uint32_t kGeometryArenaBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegmentBytes = 8u << 20;
 constexpr uint32_t kGeometryOverflowSegments = 3;
@@ -199,7 +199,8 @@ public:
 
     bool init(std::string& err);   // maps the primary block and the overflow segments of the start
     // Called before allocate maps a further block: mapping is a libgxm call, so the owner waits here until the
-    // render thread, which makes all the others, is idle.
+    // render thread, which makes all the others, is idle. A refused block is asked for again only after a release, so
+    // that a full arena does not stop the render thread at every allocation.
     void set_before_growth(std::function<void()> call) { before_growth_ = std::move(call); }
     bool allocate(uint32_t bytes, Allocation& out, std::string& err);
     void release_now(const Allocation& allocation);             // the GPU has never seen it
@@ -221,6 +222,7 @@ private:
     bool add_segment(uint32_t bytes, MemoryKind kind, std::string& err);
     bool take(uint32_t segment, uint32_t bytes, Allocation& out);
     std::function<void()> before_growth_;
+    bool growth_refused_ = false;   // there was no memory for a further block, and nothing was released since
 
     MemoryDevice& memory_;
     ArenaSpec spec_;

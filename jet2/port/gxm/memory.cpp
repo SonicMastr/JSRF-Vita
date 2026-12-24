@@ -227,12 +227,14 @@ bool GpuArena::allocate(uint32_t bytes, Allocation& out, std::string& err) {
     for (uint32_t i = 0; i < segments_.size(); ++i)
         if (take(i, rounded, out)) return true;
 
-    if (!segments_.empty() && stats_.overflow_segments < spec_.max_overflow_segments) {
+    if (!segments_.empty() && stats_.overflow_segments < spec_.max_overflow_segments && !growth_refused_) {
         const uint32_t size = round_to_granule(std::max(spec_.segment_bytes, rounded), spec_.overflow_kind);
         if (before_growth_) before_growth_();
         if (add_segment(size, spec_.overflow_kind, err)) {
             ++stats_.overflow_segments;
             if (take(uint32_t(segments_.size() - 1), rounded, out)) return true;
+        } else {
+            growth_refused_ = true;
         }
     }
     ++stats_.failures;
@@ -244,6 +246,7 @@ bool GpuArena::allocate(uint32_t bytes, Allocation& out, std::string& err) {
 
 void GpuArena::release_now(const Allocation& allocation) {
     if (!allocation.valid() || allocation.segment >= segments_.size()) return;
+    growth_refused_ = false;
     if (segments_[allocation.segment].extents.release(allocation.offset, allocation.bytes))
         stats_.live_bytes -= allocation.bytes;
 }

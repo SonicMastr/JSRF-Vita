@@ -207,6 +207,28 @@ TEST_CASE("an arena says before it maps another block, and only then") {
     CHECK(mapped_at == std::vector<uint32_t>{1});
 }
 
+TEST_CASE("an arena refused a block asks for one again only after something was released") {
+    FakeMemory memory;
+    memory.main_left = 0;
+    GpuArena arena(memory, spec(256u << 10, 512u << 10, 2));
+    std::string err;
+    REQUIRE(arena.init(err));
+    int asked = 0;   // each time the render thread has to be idle
+    arena.set_before_growth([&] { ++asked; });
+    Allocation first, second;
+    REQUIRE(arena.allocate(256u << 10, first, err));
+    for (int i = 0; i < 3; ++i) CHECK_FALSE(arena.allocate(256u << 10, second, err));
+    CHECK(asked == 1);
+    CHECK(err.find("no room for") != std::string::npos);
+
+    memory.main_left = 1u << 20;
+    arena.release_now(first);
+    REQUIRE(arena.allocate(256u << 10, first, err));   // in the first block again
+    REQUIRE(arena.allocate(256u << 10, second, err));
+    CHECK(second.segment == 1);
+    CHECK(asked == 2);
+}
+
 TEST_CASE("overflow segments of the start are mapped by init, count as overflow and are used without growing") {
     FakeMemory memory;
     ArenaSpec s = spec(256u << 10, 512u << 10, 2);
