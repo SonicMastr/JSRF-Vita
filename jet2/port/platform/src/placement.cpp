@@ -56,6 +56,10 @@ constexpr Placement kRoles[] = {
     // scheduler moves it to a core that is free, the device thread's among them while that waits for it. First of that
     // queue, and below every thread that has a core of its own. Only with the fourth core (render_platform_vita.cpp).
     /* Encode       */ {"encode", kCpu1 | kCpu2 | kCpu3, 128, 64 * kKiB, true},
+    // The stage's sorted list (game/stage_list.h): a job a camera a frame that the game thread waits for, on the
+    // renderer's core with the device thread on. Above the renderer, so the job does not wait for it, and below CRI
+    // and the display queue, which run for moments.
+    /* StageList    */ {"stage list", kCpu2, 92, 64 * kKiB, true},
     /* Unknown      */ {"thread", kOffGameCpu, 160, 256 * kKiB, false},
 };
 static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
@@ -86,6 +90,7 @@ constexpr unsigned kDeviceThreadCores[] = {
     /* LogWriter    */ kOffGameCpu,
     /* Scan         */ kCpu0 | kCpu3,
     /* Encode       */ kCpu1 | kCpu2 | kCpu3,
+    /* StageList    */ kCpu2,
     /* Unknown      */ kOffGameCpu,
 };
 static_assert(sizeof kDeviceThreadCores / sizeof kDeviceThreadCores[0] == (size_t)Role::Count);

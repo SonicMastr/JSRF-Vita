@@ -12,17 +12,19 @@ TESTS = Path(__file__).resolve().parent
 PATCHES = runpy.run_path(str(TESTS / 'test_game_patches.py'), run_name='stage_material')
 shadow_text, function_text = PATCHES['shadow_text'], PATCHES['function_text']
 STAGE = runpy.run_path(str(TESTS.parents[1] / 'game' / 'stage_patches.py'))
+STAGE_LIST = runpy.run_path(str(TESTS.parents[1] / 'game' / 'stage_list_patches.py'))   # applied after STAGE's
 
 MESH = 'JSRF/Mission/ProgressMeshDraw.cpp'
 LIST = 'JSRF/Mission/TalkTriggers.cpp'
 
 
 def check_list_sorted_only_asks():
-    """The walk of the sorted objects only asks ahead: without the lines the edit adds, the text is the game's."""
+    """The walk of the sorted objects only asks ahead: without the lines the edit adds, the text is the game's (the list
+    job's lines, tests/game/test_stage_list.py, are taken out first)."""
     signature = 'float StageBin::ListSorted()'
     text = shadow_text(LIST)
     plain = text
-    for name, old, new, count, why in STAGE['GAME_EDITS']:
+    for name, old, new, count, why in STAGE_LIST['GAME_EDITS'][::-1] + STAGE['GAME_EDITS']:
         if name == LIST:
             assert plain.count(new) == count, why
             plain = plain.replace(new, old)
