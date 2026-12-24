@@ -51,6 +51,26 @@ def host_edits():
         (FILE, '\tEnterCriticalSection(&s_lock);\n\tfor (Buffer * b : s_buffers) {\n\t\tif (!b->playing',
          '\tEnterCriticalSection(&s_lock);\n\tjet2audio::sound::LockTaken();\n\tfor (Buffer * b : s_buffers) {\n\t\tif (!b->playing',
          1, 'timing'),
+        # The game takes this lock for every sound call, and the mixer held it for all the voices of a block: 0.3 to
+        # 0.75 ms of each 0.67 in a crowd. The game slept until it was free: 1.8 ms a frame (Razor, the market of
+        # Dogenzaka Hill, 2026-12-24). It now waits for one voice at most.
+        (FILE, '\tfor (Buffer * b : s_buffers) {\n\t\tif (!b->playing || !b->data || (b->flags & SUBMIX)) continue;\n',
+         '\tstatic DWORD round;   // [jet2/port/audio] of this block, never 0: a voice is mixed once in it\n'
+         '\tif (!++round) round = 1;\n'
+         '\tfor (size_t i = 0; i < s_buffers.size(); i++) {\n'
+         '\t\tBuffer * b = s_buffers[i];\n'
+         '\t\tif (b->jet2_mixed == round) continue;\n'
+         '\t\tif (!b->playing || !b->data || (b->flags & SUBMIX)) continue;\n', 1, 'a walk that can start again'),
+        (FILE, '\t\tMixVoice(*b, bins, mix);\n', '\t\tb->jet2_mixed = round;\n\t\tMixVoice(*b, bins, mix);\n', 1,
+         'a voice is mixed once a block'),
+        (FILE, '\t\tif (s_statsOn) (Is3D(*b) ? s_stats.voices3D : s_stats.voices)++;\n',
+         '\t\tif (s_statsOn) (Is3D(*b) ? s_stats.voices3D : s_stats.voices)++;\n'
+         '\t\tif (s_waiting) {\n'
+         '\t\t\tLeaveCriticalSection(&s_lock);\n'
+         '\t\t\tjet2audio::sound::LetLockWaiterIn(&s_waiting);\n'
+         '\t\t\tEnterCriticalSection(&s_lock);\n'
+         '\t\t\ti = (size_t)-1;   // the list may have changed\n'
+         '\t\t}\n', 1, 'the lock between two voices'),
         # build/edits.py's Sleep(1) here costs a millisecond or more whenever the game is in a sound call
         (FILE, '\twhile (s_waiting) Sleep(1);   // SwitchToThread does not give way to a lower-priority thread here\n',
          '\twhile (s_waiting) jet2audio::sound::YieldToLockWaiter();\n', 1, 'a shorter yield to the lock'),
@@ -73,7 +93,8 @@ def host_edits():
         (FILE, '\tlong long block = -1;\n\tSHORT decoded[64][2];\n',
          '\tlong long block = -1;\n\tSHORT decoded[64][2];\n'
          '\tjet2audio::DecodedFrom decodedFrom;   // [jet2/port/audio] the bytes that block was decoded from\n'
-         '\tjet2audio::PitchStep pitchStep;       // [jet2/port/audio] the step of the last pitch register\n', 1,
+         '\tjet2audio::PitchStep pitchStep;       // [jet2/port/audio] the step of the last pitch register\n'
+         '\tDWORD jet2_mixed = 0;                 // [jet2/port/audio] the block (Frame\'s round) it was mixed in last\n', 1,
          'what a voice keeps between mix blocks'),
         (FILE, '\tconst BYTE * source = b.data + (size_t)block * 36 * b.channels;\n'
          '\tint channels = b.channels > 2 ? 2 : b.channels;\n',

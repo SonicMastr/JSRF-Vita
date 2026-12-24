@@ -76,6 +76,21 @@ class SoundPatches(unittest.TestCase):
         kernel = block(self.text, 'const Kernel & KernelFor(double step) {\n')
         self.expect(kernel, '\tk.half = jet2audio::ResamplerHalf(KERNEL_TAPS, stretch);\n')
 
+    def test_the_mixer_lets_the_game_in_between_two_voices(self):
+        frame = block(self.text, 'void Frame(float * out) {\n')
+        voices = frame[frame.index('EnterCriticalSection(&s_lock);'):frame.index('EffectsBegin();')]
+        # the list may change while the lock is free, so no iterator lives across it and the walk starts again
+        self.assertNotIn('for (Buffer * b : s_buffers)', voices)
+        self.expect(voices, 'for (size_t i = 0; i < s_buffers.size(); i++) {')
+        given = voices[voices.index('if (s_waiting) {'):]
+        order = ['LeaveCriticalSection(&s_lock);', 'jet2audio::sound::LetLockWaiterIn(&s_waiting);',
+                 'EnterCriticalSection(&s_lock);', 'i = (size_t)-1;']
+        self.assertEqual(sorted(order, key=given.index), order)
+        # and a voice is mixed once in a block however often it does
+        self.assertLess(voices.index('if (b->jet2_mixed == round) continue;'), voices.index('b->jet2_mixed = round;'))
+        self.assertLess(voices.index('b->jet2_mixed = round;'), voices.index('MixVoice(*b, bins, mix);'))
+        self.expect(block(self.text, 'struct Buffer {\n', '\n};\n'), 'DWORD jet2_mixed = 0;')
+
     def test_a_volume_register_is_computed_once(self):
         gain = block(self.text, 'float Attenuation(WORD value) {\n')
         self.expect(gain, 'return gains.of(value);')
