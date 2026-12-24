@@ -151,7 +151,7 @@ struct TextureScanned final : ScanResult {
 // And of a mesh. What was remembered of its "not known" is forgotten (here alone: an object is published once).
 struct GeometryScanned final : ScanResult {
     gpu::Geometry* geometry = nullptr;
-    RunPass* run_pass = nullptr;   // counts the runs held
+    RunPass* run_pass = nullptr;   // holds the runs
     GeometryScan scan;
     void apply() override {
         std::memcpy(geometry->min_w, scan.min_w, sizeof geometry->min_w);
@@ -161,7 +161,7 @@ struct GeometryScanned final : ScanResult {
         geometry->triangle_cells = std::move(scan.triangle_cells);
         geometry->runs = std::move(scan.runs);
         geometry->run_box = run_box_of(geometry->runs.get());
-        if (geometry->runs) run_pass->held(geometry->runs->bytes(), true);
+        run_pass->keep(*geometry);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
         geometry->address_values = std::move(scan.address_values);
         geometry->row_memo = RowMemo();   // made without the addresses: all of c[]

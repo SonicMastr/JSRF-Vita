@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <new>
 
 #include "../profile/ab_switch.h"
 #include "encode.h"
@@ -75,34 +77,51 @@ void RunPass::frame() {
     testing_frames_ += testing_;
 }
 
+namespace {
+
+// Whether the float4 at `a` is the one at `b`: four words, not a call.
+inline bool same_row(const void* a, const void* b) {
+    uint32_t x[4], y[4];
+    std::memcpy(x, a, sizeof x);
+    std::memcpy(y, b, sizeof y);
+    return ((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3])) == 0;
+}
+
+}  // namespace
+
 const RunView* RunPass::view_of(const gpu::Draw& draw, const PositionForm& form) {
     const auto* const constants = static_cast<const uint8_t*>(draw.vertexConstants);
     const uint32_t bytes = constants != nullptr ? draw.vertexConstantBytes : 0;
     const uint32_t rows = static_cast<uint32_t>(form.rows.size());
-    for (uint32_t i = 0; i < rows; ++i) {
-        const uint32_t offset = form.rows[i];
-        if (offset + kRunRowBytes <= bytes) {
-            std::memcpy(rows_[i], constants + offset, kRunRowBytes);
-        } else {   // past the game's constants the block is zero
-            std::memset(rows_[i], 0, kRunRowBytes);
-            if (offset < bytes) std::memcpy(rows_[i], constants + offset, bytes - offset);
-        }
-    }
     const gpu::Texture* const target = draw.colour != nullptr ? draw.colour : draw.depth;
     const uint32_t width = target != nullptr ? target->desc.width : 0;
     const uint32_t height = target != nullptr ? target->desc.height : 0;
-    if (&form == made_of_.form && width == made_of_.width && height == made_of_.height &&
-        std::memcmp(draw.viewport, made_of_.viewport, sizeof made_of_.viewport) == 0 &&
-        std::memcmp(&draw.scissor, &made_of_.scissor, sizeof made_of_.scissor) == 0 &&
-        std::memcmp(rows_, made_of_.rows, rows * kRunRowBytes) == 0)
-        return view_given_ ? &view_ : nullptr;
+    // the same as the draw before: its constants are read where they lie, a row past them never
+    bool same = &form == made_of_.form && width == made_of_.width && height == made_of_.height &&
+                std::memcmp(draw.viewport, made_of_.viewport, sizeof made_of_.viewport) == 0 &&
+                std::memcmp(&draw.scissor, &made_of_.scissor, sizeof made_of_.scissor) == 0;
+    for (uint32_t i = 0; same && i < rows; ++i) {
+        const uint32_t offset = form.rows[i];
+        same = offset + kRunRowBytes <= bytes && same_row(made_of_.rows[i], constants + offset);
+    }
+    if (same) return view_given_ ? &view_ : nullptr;
+
+    for (uint32_t i = 0; i < rows; ++i) {
+        const uint32_t offset = form.rows[i];
+        float* const row = made_of_.rows[i];
+        if (offset + kRunRowBytes <= bytes) {
+            std::memcpy(row, constants + offset, kRunRowBytes);
+        } else {   // past the game's constants the block is zero
+            std::memset(row, 0, kRunRowBytes);
+            if (offset < bytes) std::memcpy(row, constants + offset, bytes - offset);
+        }
+    }
     if (runs_counted(mode_)) ++sums_[kViews];
     made_of_.form = &form;
     made_of_.width = width;
     made_of_.height = height;
     std::memcpy(made_of_.viewport, draw.viewport, sizeof made_of_.viewport);
     made_of_.scissor = draw.scissor;
-    std::memcpy(made_of_.rows, rows_, rows * kRunRowBytes);
     view_given_ = false;
     if (!(draw.viewport[2] > 0) || !(draw.viewport[3] > 0) || width == 0 || height == 0) return nullptr;
 
@@ -117,12 +136,16 @@ const RunView* RunPass::view_of(const gpu::Draw& draw, const PositionForm& form)
     const PixelRect pixels{static_cast<float>(left - 2), static_cast<float>(top - 2), static_cast<float>(right + 2),
                            static_cast<float>(bottom + 2)};
 
-    for (uint32_t i = 0; i < rows; ++i) std::memcpy(constants_.data() + form.rows[i], rows_[i], kRunRowBytes);
+    for (uint32_t i = 0; i < rows; ++i) std::memcpy(constants_.data() + form.rows[i], made_of_.rows[i], kRunRowBytes);
     ClipRows clip;
     view_given_ = clip_rows(form, constants_.data(), kConstantBytes, clip);
     if (!view_given_) return nullptr;
     view_ = run_view(clip, draw.viewport, pixels);
     return &view_;
+}
+
+void RunPass::ahead(const gpu::Draw& draw) {
+    if (draw.geometry != nullptr) __builtin_prefetch(&draw.geometry->run_box);
 }
 
 void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
@@ -140,6 +163,9 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
         if (runs_counted(mode_)) count_untested(*geometry, order, form);
         return;
     }
+    // This draw's runs, asked for while its view is made and its mesh tested: the head and the first records.
+    const RunSet* const set = geometry->run_set;
+    for (uint32_t line = 0; line < 3; ++line) __builtin_prefetch(reinterpret_cast<const uint8_t*>(set) + 32 * line);
     // every 16th test is timed, and counted as 16: the clock costs about what a small mesh's test does
     const bool counting = runs_counted(mode_);
     const bool timed = counting && tests_++ % 16 == 0;
@@ -151,13 +177,14 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
         return;
     }
     // The whole mesh first, by the box in the geometry: only a mesh the view cuts has its runs looked at.
-    const MeshSide side = mesh_side(box, *view);
+    const MeshTest mesh = test_mesh(box, *view);
+    const MeshSide side = mesh.side;
     RunCounts counts;
     uint32_t ranges = side == MeshSide::kOut ? 0 : kDrawWhole;
-    if (side == MeshSide::kCut) {
+    if (side == MeshSide::kCut || side == MeshSide::kCross) {
         uint32_t mask[kRunWords];
-        ranges = test_runs(*geometry->runs, *view, mask, counts)
-                     ? run_ranges(*geometry->runs, mask, gap_, list_.ranges, kMaxDrawRanges)
+        ranges = test_runs(*set, *view, mesh, mask, counts)
+                     ? run_ranges(*set, mask, gap_, list_.ranges, kMaxDrawRanges)
                      : 0;
     }
     if (timed) {
@@ -173,21 +200,22 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
 
 void RunPass::count(const gpu::Geometry& geometry, MeshSide side, const RunCounts& counts, uint32_t ranges) {
     const jet2gxm::GeometryPlan& plan = geometry.kept->plan;
-    const MeshRuns& runs = *geometry.runs;
+    const RunSet& runs = *geometry.run_set;
     ++sums_[kDraws];
     sums_[kLeftWhole] += side == MeshSide::kOut || ranges == 0;
-    sums_[kCutMeshes] += side == MeshSide::kCut;
+    const bool cut = side == MeshSide::kCut || side == MeshSide::kCross;
+    sums_[kCutMeshes] += cut;
     sums_[kTriangles] += runs.triangles;
     sums_[kOutside] += side == MeshSide::kOut ? runs.triangles : counts.outside_triangles;
-    sums_[kRunsLooked] += side == MeshSide::kCut ? runs.count : 0;
+    sums_[kRunsLooked] += cut ? runs.count : 0;
     sums_[kRanges] += ranges == kDrawWhole ? 1 : ranges;
     sums_[kIndices] += plan.index_count;
     uint32_t drawn = ranges == kDrawWhole ? plan.index_count : 0;
     for (uint32_t i = 0; ranges != kDrawWhole && i < ranges; ++i) drawn += list_.ranges[i].count;
     sums_[kDrawnIndices] += drawn;
     sums_[kVertices] += plan.vertex_count;
-    if (mode_ == RunsMode::kCount && ranges != kDrawWhole && !runs.indices.empty())
-        sums_[kVerticesLeft] += vertices_left_out(runs, list_.ranges, ranges, scratch_);
+    if (mode_ == RunsMode::kCount && ranges != kDrawWhole && geometry.runs && !geometry.runs->indices.empty())
+        sums_[kVerticesLeft] += vertices_left_out(*geometry.runs, list_.ranges, ranges, scratch_);
 }
 
 void RunPass::count_untested(const gpu::Geometry& geometry, CellOrder order, const PositionForm* form) {
@@ -204,15 +232,80 @@ void RunPass::count_untested(const gpu::Geometry& geometry, CellOrder order, con
     untested_vertices_[static_cast<int>(why)] += plan.vertex_count;
 }
 
-void RunPass::held(size_t bytes, bool added) {
-    const uint32_t size = static_cast<uint32_t>(bytes);
-    if (added) {
-        meshes_.fetch_add(1, std::memory_order_relaxed);
-        bytes_.fetch_add(size, std::memory_order_relaxed);
-    } else {
-        meshes_.fetch_sub(1, std::memory_order_relaxed);
-        bytes_.fetch_sub(size, std::memory_order_relaxed);
+const RunSet* RunArena::add(const RunSet& set) {
+    const uint32_t lines = lines_of(set);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    Chunk* room = nullptr;
+    size_t span = 0;
+    for (Chunk& chunk : chunks_) {
+        for (size_t i = 0; room == nullptr && i < chunk.free.size(); ++i)
+            if (chunk.free[i].lines >= lines) room = &chunk, span = i;
+        if (room != nullptr) break;
     }
+    if (room == nullptr) {
+        std::unique_ptr<Line[]> memory(new (std::nothrow) Line[kChunkLines]);
+        if (!memory) return nullptr;
+        chunks_.push_back(Chunk{std::move(memory), {Span{0, kChunkLines}}});
+        room = &chunks_.back();
+        span = 0;
+    }
+    Span& free = room->free[span];
+    void* const at = room->lines.get() + free.first;
+    free.first += lines;
+    free.lines -= lines;
+    if (free.lines == 0) room->free.erase(room->free.begin() + static_cast<std::ptrdiff_t>(span));
+    std::memcpy(at, &set, set.bytes());
+    bytes_.fetch_add(lines * static_cast<uint32_t>(sizeof(Line)), std::memory_order_relaxed);
+    return static_cast<const RunSet*>(at);
+}
+
+void RunArena::remove(const RunSet* set) {
+    if (set == nullptr) return;
+    const uint32_t lines = lines_of(*set);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto* const at = reinterpret_cast<const Line*>(set);
+    for (Chunk& chunk : chunks_) {
+        const Line* const first = chunk.lines.get();
+        if (std::less<const Line*>()(at, first) || !std::less<const Line*>()(at, first + kChunkLines)) continue;
+        const Span gone{static_cast<uint32_t>(at - first), lines};
+        std::vector<Span>& free = chunk.free;
+        size_t i = 0;
+        while (i < free.size() && free[i].first < gone.first) ++i;
+        free.insert(free.begin() + static_cast<std::ptrdiff_t>(i), gone);
+        // joined with the free spans next to it
+        if (i + 1 < free.size() && free[i].first + free[i].lines == free[i + 1].first) {
+            free[i].lines += free[i + 1].lines;
+            free.erase(free.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+        }
+        if (i != 0 && free[i - 1].first + free[i - 1].lines == free[i].first) {
+            free[i - 1].lines += free[i].lines;
+            free.erase(free.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        bytes_.fetch_sub(lines * static_cast<uint32_t>(sizeof(Line)), std::memory_order_relaxed);
+        return;
+    }
+}
+
+void RunPass::keep(gpu::Geometry& geometry) {
+    if (!geometry.runs) return;
+    geometry.run_set = arena_.add(geometry.runs->set());
+    if (geometry.run_set == nullptr) {
+        geometry.run_box = RunBox{};
+    } else {
+        meshes_.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (mode_ == RunsMode::kCount && geometry.run_set != nullptr)
+        std::vector<uint32_t>().swap(geometry.runs->words);   // the arena's now
+    else
+        geometry.runs.reset();
+}
+
+void RunPass::drop(gpu::Geometry& geometry) {
+    if (geometry.run_set == nullptr) return;
+    arena_.remove(geometry.run_set);
+    geometry.run_set = nullptr;
+    geometry.run_box = RunBox{};
+    meshes_.fetch_sub(1, std::memory_order_relaxed);
 }
 
 bool RunPass::report(uint64_t frames, std::string& line) {
@@ -221,7 +314,7 @@ bool RunPass::report(uint64_t frames, std::string& line) {
         const uint32_t meshes = meshes_.load(std::memory_order_relaxed);
         if (meshes == 0) return false;
         line = "gxm: runs: " + std::to_string(meshes) + " meshes hold " +
-               std::to_string(bytes_.load(std::memory_order_relaxed)) +
+               std::to_string(arena_.bytes()) +
                " bytes of runs (JET2_GXM_RUNS=count says what is left out)";
         if (auto_) {
             char state[128];
@@ -266,7 +359,7 @@ bool RunPass::report(uint64_t frames, std::string& line) {
                   static_cast<double>(since[kUs]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
                   a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
                   a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes,
-                  static_cast<unsigned long long>(bytes_.load(std::memory_order_relaxed)));
+                  static_cast<unsigned long long>(arena_.bytes()));
     line = text;
     return true;
 }

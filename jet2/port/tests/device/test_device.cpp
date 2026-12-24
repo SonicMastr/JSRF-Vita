@@ -12,6 +12,7 @@
 
 #include "bank_holds.h"
 #include "doctest.h"
+#include "run_pass.h"
 #include "test_platform.h"
 
 #include "packets.h"
@@ -1865,6 +1866,64 @@ TEST_CASE("device: the render thread is given the same calls, byte for byte, inl
     }
 }
 
+// ---- the runs' arena (gxm/run_pass.h) ----------------------------------------------------------------------------
+
+TEST_CASE("device: the runs' arena keeps sets a line of the cache apart and takes their room back") {
+    using jet2::gxm::RunArena;
+    using jet2::gxm::RunSet;
+    // a RunSet of `count` runs, its bytes told apart by `tag`
+    const auto make = [](uint32_t count, uint8_t tag) {
+        std::vector<uint32_t> words((RunSet::bytes_for(count) + 3) / 4);
+        std::memset(words.data(), tag, words.size() * 4);
+        reinterpret_cast<RunSet*>(words.data())->count = static_cast<uint16_t>(count);
+        return words;
+    };
+    const auto of = [](const std::vector<uint32_t>& words) -> const RunSet& {
+        return *reinterpret_cast<const RunSet*>(words.data());
+    };
+    const auto same = [&of](const RunSet* kept, const std::vector<uint32_t>& words) {
+        return std::memcmp(kept, words.data(), of(words).bytes()) == 0;
+    };
+    RunArena arena;
+    const auto a = make(1, 0x11), b = make(100, 0x22), c = make(4096, 0x33), d = make(30, 0x44);
+    const RunSet* const at_a = arena.add(of(a));
+    const RunSet* const at_b = arena.add(of(b));
+    const RunSet* const at_c = arena.add(of(c));
+    REQUIRE(at_a != nullptr);
+    REQUIRE(at_b != nullptr);
+    REQUIRE(at_c != nullptr);
+    for (const RunSet* set : {at_a, at_b, at_c}) CHECK(reinterpret_cast<uintptr_t>(set) % 32 == 0);
+    CHECK(same(at_a, a));
+    CHECK(same(at_b, b));
+    CHECK(same(at_c, c));
+    // side by side: a set of one run takes two lines
+    CHECK(reinterpret_cast<const uint8_t*>(at_b) - reinterpret_cast<const uint8_t*>(at_a) == 64);
+    const auto lines = [&of](const std::vector<uint32_t>& w) { return static_cast<uint32_t>((of(w).bytes() + 31) / 32 * 32); };
+    CHECK(arena.bytes() == lines(a) + lines(b) + lines(c));
+    // the room of two neighbours is one room again
+    arena.remove(at_a);
+    arena.remove(at_b);
+    CHECK(arena.bytes() == lines(c));
+    const auto wide = make(100, 0x55);   // 640 bytes: more than a's room, within a's and b's
+    CHECK(arena.add(of(wide)) == at_a);
+    const RunSet* const at_d = arena.add(of(d));
+    CHECK(same(at_d, d));
+    CHECK(same(at_c, c));
+    arena.remove(nullptr);
+    // past a chunk: a second one, and everything stays as it was
+    std::vector<const RunSet*> many;
+    const auto e = make(4096, 0x66);
+    for (int i = 0; i < 8; ++i) {
+        many.push_back(arena.add(of(e)));
+        REQUIRE(many.back() != nullptr);
+    }
+    for (const RunSet* set : many) CHECK(same(set, e));
+    CHECK(same(at_c, c));
+    CHECK(arena.bytes() == lines(c) + lines(wide) + lines(d) + 8 * lines(e));
+    for (const RunSet* set : many) arena.remove(set);
+    CHECK(arena.bytes() == lines(c) + lines(wide) + lines(d));
+}
+
 // ---- runs of kept meshes (gxm/runs.h, JET2_GXM_RUNS) -----------------------------------------------------------------
 
 namespace {
@@ -1945,7 +2004,7 @@ TEST_CASE("device: without JET2_GXM_RUNS no runs are made") {
     Harness h;
     RunScene s(h);
     gpu::Geometry* geometry = s.create();
-    CHECK(geometry->runs == nullptr);
+    CHECK(geometry->run_set == nullptr);
     CHECK(s.linear->position == nullptr);
     s.submit(geometry);
     CHECK(s.runs_line().empty());
@@ -1959,8 +2018,8 @@ TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what
     CHECK(s.linear->position != nullptr);
     CHECK(s.vertex->position == nullptr);   // kVertexSource has no position of the known forms
     gpu::Geometry* geometry = s.create();
-    REQUIRE(geometry->runs != nullptr);
-    CHECK(geometry->runs->count == 32);
+    REQUIRE(geometry->run_set != nullptr);
+    CHECK(geometry->run_set->count == 32);
     s.submit(geometry);
     h.drain();
     const auto draws = h.render.named("draw");
@@ -1992,14 +2051,14 @@ TEST_CASE("device: a mesh of another topology than the draw's, or without the po
     Harness h;
     RunScene s(h);
     gpu::Geometry* lines = s.create(gpu::TOPOLOGY_LINES);
-    CHECK(lines->runs == nullptr);
+    CHECK(lines->run_set == nullptr);
     jet2_gxm_geometry_topology(gpu::TOPOLOGY_TRIANGLES, 1u << 3);
     gpu::Geometry* unplaced = h.device->CreateGeometry(s.mesh.data(), 16, static_cast<uint32_t>(s.mesh.size() / 4),
                                                        s.mesh_indices.data(),
                                                        static_cast<uint32_t>(s.mesh_indices.size()));
-    CHECK(unplaced->runs == nullptr);
+    CHECK(unplaced->run_set == nullptr);
     gpu::Geometry* strip = s.create(gpu::TOPOLOGY_TRIANGLE_STRIP);
-    REQUIRE(strip->runs != nullptr);
+    REQUIRE(strip->run_set != nullptr);
     s.submit(strip);   // drawn as a list: not the order its runs were made for
     const std::string line = s.runs_line();
     CAPTURE(line);
@@ -2025,7 +2084,7 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     Harness h;
     RunScene s(h);
     gpu::Geometry* geometry = s.create();
-    REQUIRE(geometry->runs != nullptr);
+    REQUIRE(geometry->run_set != nullptr);
     s.submit(geometry);                        // the square at 40 is outside the view
     const float away[4] = {10000, 0, 0, 0};    // and with X = x + 10000 (the matrix's fourth row) the other is too
     std::memcpy(s.constants_v.data() + 368, away, sizeof away);
@@ -2063,7 +2122,7 @@ TEST_CASE("device: JET2_GXM_RUNS=auto tests the runs only while the GPU's vertex
     Harness h;
     RunScene s(h);
     gpu::Geometry* geometry = s.create();
-    REQUIRE(geometry->runs != nullptr);   // made whether or not they are tested
+    REQUIRE(geometry->run_set != nullptr);   // made whether or not they are tested
     REQUIRE(h.render.vertex_job_us != nullptr);
     // a frame of one draw, after the render side has published `us` as the vertex job's mean
     std::vector<bool> expected;
@@ -2160,12 +2219,12 @@ TEST_CASE("device: the runs of a mesh the scan thread scans are there once it is
     Harness h(1u << 20, JET2_TEST_FOLDER, std::string(), Scans::kByHand);
     RunScene s(h);
     gpu::Geometry* geometry = s.create();
-    CHECK(geometry->runs == nullptr);
+    CHECK(geometry->run_set == nullptr);
     CHECK(h.scan() > 0);
     h.frame();
     h.drain();   // the decisions took the scan's record
-    REQUIRE(geometry->runs != nullptr);
-    CHECK(geometry->runs->count == 32);
+    REQUIRE(geometry->run_set != nullptr);
+    CHECK(geometry->run_set->count == 32);
     // counted where the decisions took them, and no more once released
     CHECK(s.runs_line().find("1 meshes hold") != std::string::npos);
     h.device->Release(geometry);

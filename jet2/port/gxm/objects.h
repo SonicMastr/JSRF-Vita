@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -82,11 +83,12 @@ struct alignas(32) Geometry {
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
-    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
-    // Of JET2_GXM_RUNS: the whole mesh's box, in one line with nothing the render thread writes, so that a mesh wholly
-    // in or wholly out of view is decided with no other memory of the mesh (runs.h). Written with `runs`; the
-    // decisions'.
+    // Of JET2_GXM_RUNS: the whole mesh's box and its runs (in the RunPass's arena), in one line with nothing the render
+    // thread writes, so that a mesh wholly in or wholly out of view is decided with no other memory of the mesh, and a
+    // cut one reaches its runs from here (runs.h, run_pass.h). The recording thread's.
     jet2::gxm::RunBox run_box;
+    const jet2::gxm::RunSet* run_set = nullptr;   // null: none
+    jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
     void keep(jet2gxm::KeptGeometry* geometry) {
         kept = geometry;
         if (geometry != nullptr) draw = jet2gxm::words_of(*geometry);
@@ -105,7 +107,10 @@ struct alignas(32) Geometry {
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
     jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the decisions' (region.h)
-    std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS, or null (runs.h); the decisions'
+    std::unique_ptr<jet2::gxm::MeshRuns> runs;   // of JET2_GXM_RUNS=count, the indices its count needs; else null
 };
+
+// the line of a mesh a draw's runs test reads (run_box, run_set) is its second
+static_assert(sizeof(void*) != 4 || (offsetof(Geometry, run_box) == 32 && offsetof(Geometry, run_set) == 60), "");
 
 }  // namespace gpu

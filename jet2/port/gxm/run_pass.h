@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -71,6 +73,35 @@ inline bool runs_counted(RunsMode mode) { return mode == RunsMode::kCount || mod
 // the render thread, and a vertex the GPU takes about 60 ns of its time (the device's 18 ms for 290,000).
 constexpr uint32_t kDefaultRunGap = 48;
 
+// The kept meshes' RunSets, side by side in chunks of their own: a draw's test then reads its mesh's few lines among
+// other meshes', in few pages, not a line here and there in the heap. Taken and given back on the recording thread, or
+// on the device layer's for a mesh scanned at its creation (locked); read without a lock, as a set never moves.
+class RunArena {
+public:
+    static constexpr uint32_t kChunkBytes = 64 * 1024;
+    // A copy of `set` in the arena, starting a line of the cache; null when there is no memory for it.
+    const RunSet* add(const RunSet& set);
+    void remove(const RunSet* set);   // one of add's; null is ignored
+    uint32_t bytes() const { return bytes_.load(std::memory_order_relaxed); }   // of the sets there now
+
+private:
+    struct alignas(32) Line {
+        uint8_t bytes[32];
+    };
+    static constexpr uint32_t kChunkLines = kChunkBytes / sizeof(Line);
+    static uint32_t lines_of(const RunSet& set) { return static_cast<uint32_t>((set.bytes() + sizeof(Line) - 1) / sizeof(Line)); }
+    struct Span {
+        uint32_t first, lines;
+    };
+    struct Chunk {
+        std::unique_ptr<Line[]> lines;
+        std::vector<Span> free;   // in order, none next to another
+    };
+    std::mutex mutex_;
+    std::vector<Chunk> chunks_;
+    std::atomic<uint32_t> bytes_{0};
+};
+
 class RunPass {
 public:
     RunPass();
@@ -88,13 +119,16 @@ public:
     std::atomic<uint32_t>* vertex_job_us() { return &vertex_job_us_; }
     // Once a frame, on the recording thread: whether the next frame's draws are tested.
     void frame();
+    // Called where a draw begins to be looked at, before attach: asks for the line of its mesh that attach reads.
+    static void ahead(const gpu::Draw& draw);
     // Called for every draw before it is recorded: tests the draw's runs and, when not all of the mesh is to be drawn,
     // gives `info.runs` the ranges. They last until the next call.
     void attach(const gpu::Draw& draw, DrawInfo& info);
 
-    // A mesh got or lost `bytes` bytes of runs: on the recording thread, or on the device layer's for a mesh scanned at
-    // its creation, before any record names it.
-    void held(size_t bytes, bool added);
+    // A mesh whose scan made runs (`geometry.runs`): they move into the arena, and what only a count needs stays. On the
+    // recording thread, or on the device layer's for a mesh scanned at its creation, before any record names it.
+    void keep(gpu::Geometry& geometry);
+    void drop(gpu::Geometry& geometry);   // and out again, at its release; a mesh without runs is left alone
 
     // What the draws since the last report came to, over `frames` frames (drawing: only how many meshes hold runs, and
     // with auto how often they were tested); false when there is nothing to say. The device layer's thread calls it
@@ -141,8 +175,7 @@ private:
         RunList head;
         DrawRange ranges[kMaxDrawRanges];
     } list_;
-    // The rows of the constants the draw's position reads, and what view_ was made of.
-    float rows_[kMaxRunRows][4];
+    // What view_ was made of: of the constants, the rows the position reads.
     struct {
         const PositionForm* form = nullptr;
         float viewport[4] = {};
@@ -158,8 +191,9 @@ private:
     uint32_t sums_[kSums] = {}, last_[kSums] = {};
     uint32_t untested_[kUntested] = {}, untested_vertices_[kUntested] = {};   // since the start
     uint32_t last_untested_[kUntested] = {}, last_untested_vertices_[kUntested] = {};
-    std::vector<uint8_t> scratch_;                 // vertices_left_out's
-    std::atomic<uint32_t> meshes_{0}, bytes_{0};   // of held()
+    std::vector<uint8_t> scratch_;          // vertices_left_out's
+    RunArena arena_;                        // of keep()
+    std::atomic<uint32_t> meshes_{0};       // with runs in it
 };
 
 }  // namespace jet2::gxm

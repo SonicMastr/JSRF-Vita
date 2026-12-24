@@ -63,6 +63,7 @@ void Backend::fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const
 // The path every draw takes: no allocation, no hashing, and the constants are copied only when their generation says
 // they are new (encode.h).
 void Backend::draw(const gpu::Draw& draw) {
+    RunPass::ahead(draw);
     DrawInfo info(draw);
 #ifdef JET2_GPU_CONSTANT_GENERATIONS
     info.vertex_generation = draw.vertexConstantsGeneration;

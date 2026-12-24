@@ -43,36 +43,60 @@ struct RunSettings {
     bool keep_indices = false;            // for the count of the vertices only left out runs use
 };
 
-// Eight runs, side by side, so that four are tested at once and a run costs 6 bytes of memory. A run's box is in steps
-// of 1/255 of the mesh's box (MeshRuns::origin, step), rounded outwards: low <= every position <= high.
-constexpr uint32_t kRunsPerGroup = 8;
-struct RunGroup {
-    uint8_t low[3][kRunsPerGroup], high[3][kRunsPerGroup];   // x, y, z
+// A run's box, in steps of 1/255 of the mesh's box (MeshRuns::origin, step), rounded outwards: low <= every position <=
+// high. 6 bytes of memory a run.
+struct RunBytes {
+    uint8_t low[3], high[3];   // x, y, z
 };
+static_assert(sizeof(RunBytes) == 6, "the test reads 8 bytes from the start of each");
 
+// A mesh's runs as a draw reads them, in one piece of memory: this head, a line of the cache, then count + 1 RunBytes,
+// the last one there so that 8 bytes may be read at every run. Pointer-free and of 4-byte parts, so it is copied as
+// bytes (run_pass.h RunArena).
+struct RunSet {
+    float origin[3], step[3];   // a run's box: from origin + step * low to origin + step * high
+    uint32_t triangles : 31;    // of the mesh; a strip's degenerate ones included
+    uint32_t strip : 1;         // how the draws make triangles of the indices
+    uint16_t count;             // of runs
+    uint16_t run_triangles;     // every run's but the last's
+
+    static size_t bytes_for(uint32_t count) { return sizeof(RunSet) + (count + 1) * sizeof(RunBytes); }
+    size_t bytes() const { return bytes_for(count); }
+    const RunBytes* boxes() const { return reinterpret_cast<const RunBytes*>(this + 1); }
+    // The box of run `run`, from its record.
+    void box_of(uint32_t run, double low[3], double high[3]) const {
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = origin[axis] + double(step[axis]) * boxes()[run].low[axis];
+            high[axis] = origin[axis] + double(step[axis]) * boxes()[run].high[axis];
+        }
+    }
+    // The triangles of run `run`: [first, last).
+    void triangles_of(uint32_t run, uint32_t& first, uint32_t& last) const {
+        first = run * run_triangles;
+        last = first + run_triangles < triangles ? first + run_triangles : triangles;
+    }
+    // The indices a draw of the triangles [first, last) takes.
+    DrawRange indices_of(uint32_t first, uint32_t last) const {
+        if (strip) return {first, last - first + 2};
+        return {first * 3, (last - first) * 3};
+    }
+};
+static_assert(sizeof(RunSet) == 32 && alignof(RunSet) == 4, "a line of the cache, then the records");
+
+// The runs of one mesh as build_runs makes them.
 struct MeshRuns {
     CellOrder order = CellOrder::kNone;
     uint32_t run_triangles = 0;   // every run's but the last's
     uint32_t triangles = 0;       // of the mesh; a strip's degenerate ones included
     uint32_t count = 0;           // of runs
     float centre[3] = {}, half[3] = {};   // of the whole mesh
-    float origin[3] = {}, step[3] = {};   // a run's box: from origin + step * low to origin + step * high
-    std::vector<RunGroup> groups;         // (count + 7) / 8
+    std::vector<uint32_t> words;          // the RunSet with its records
     std::vector<uint32_t> indices;        // RunSettings::keep_indices
 
-    size_t bytes() const { return sizeof *this + groups.size() * sizeof(RunGroup) + indices.size() * 4; }
-    // The box of run `run`, from its record.
-    void box_of(uint32_t run, double low[3], double high[3]) const {
-        const RunGroup& group = groups[run / kRunsPerGroup];
-        for (int axis = 0; axis < 3; ++axis) {
-            low[axis] = origin[axis] + double(step[axis]) * group.low[axis][run % kRunsPerGroup];
-            high[axis] = origin[axis] + double(step[axis]) * group.high[axis][run % kRunsPerGroup];
-        }
-    }
-    // The triangles of run `run`: [first, last).
-    void triangles_of(uint32_t run, uint32_t& first, uint32_t& last) const;
-    // The indices a draw of the triangles [first, last) takes.
-    DrawRange indices_of(uint32_t first, uint32_t last) const;
+    const RunSet& set() const { return *reinterpret_cast<const RunSet*>(words.data()); }
+    void box_of(uint32_t run, double low[3], double high[3]) const { set().box_of(run, low, high); }
+    void triangles_of(uint32_t run, uint32_t& first, uint32_t& last) const { set().triangles_of(run, first, last); }
+    DrawRange indices_of(uint32_t first, uint32_t last) const { return set().indices_of(first, last); }
 };
 
 // The runs of a mesh of `vertex_count` vertices, `stride_floats` floats apart, whose first float4 is the position.
@@ -103,11 +127,12 @@ struct PixelRect {
     float left = 0, top = 0, right = 0, bottom = 0;
 };
 
-// What the test needs of a draw, made once a draw.
-struct RunView {   // trivially copyable: it goes in a draw record
-    // Left, right, top, bottom: a point in front of the eye with dot(screen[i], (p, 1)) < 0 is outside that edge.
-    float screen[4][4];
-    float w[4];          // the clip w
+// What the test needs of a draw, made once for the draws in a row that share it.
+struct RunView {   // trivially copyable
+    // The four edges side by side, lane i the edge i (left, right, top, bottom), for four of them at once: a point p in
+    // front of the eye with x[i] p.x + y[i] p.y + z[i] p.z + one[i] < 0 is outside edge i.
+    float x[4], y[4], z[4], one[4];
+    float w[4];          // the clip w, as a row of the position
 };
 // `viewport`: gpu::Draw::viewport (x, y, width, height; width and height above 0).
 RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect& pixels);
@@ -118,17 +143,23 @@ struct RunCounts {
 enum class MeshSide : uint8_t {
     kWhole,   // no run can be left out: draw the mesh whole and look at none
     kOut,     // the whole mesh shows nothing
-    kCut,     // an edge of the view, or the eye's plane, cuts it: its runs are looked at
+    kCut,     // in front of the eye, and an edge of the view cuts it: its runs are looked at
+    kCross,   // the eye's plane cuts it: its runs are looked at, their side of the eye too
 };
-MeshSide mesh_side(const RunBox& box, const RunView& view);
+// The whole mesh against a view.
+struct MeshTest {
+    MeshSide side = MeshSide::kWhole;
+    float edge_margin[4] = {}, w_margin = 0;   // for rounding, of the mesh's box: the runs' tests use them too
+};
+MeshTest test_mesh(const RunBox& box, const RunView& view);
 
 // Sets bit n of mask (kRunWords words) for each run n that may show something, and clears the others. False when no run
-// may: the whole mesh shows nothing.
-bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts);
+// may: the whole mesh shows nothing. `mesh`: test_mesh of these runs' box in this view.
+bool test_runs(const RunSet& runs, const RunView& view, const MeshTest& mesh, uint32_t* mask, RunCounts& counts);
 
 // The ranges that draw the runs of `mask`, in order, joined across gaps of up to `gap` indices; at most `most`
 // (1 or more), the last of which then runs to the last run of the mask. Returns how many.
-uint32_t run_ranges(const MeshRuns& runs, const uint32_t* mask, uint32_t gap, DrawRange* out,
+uint32_t run_ranges(const RunSet& runs, const uint32_t* mask, uint32_t gap, DrawRange* out,
                     uint32_t most = kMaxDrawRanges);
 
 // The vertices that only the triangles outside `ranges` use: what a draw of the ranges saves at least, the vertex reuse

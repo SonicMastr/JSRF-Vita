@@ -86,7 +86,7 @@ public:
     }
     void release(gpu::Texture* texture) override { setup_.recorder.release_texture(texture); }
     void release(gpu::Geometry* geometry) override {
-        if (geometry->runs) setup_.runs.held(geometry->runs->bytes(), false);
+        setup_.runs.drop(*geometry);
         setup_.recorder.release_geometry(geometry);
     }
     void texture_scanned(gpu::Texture* texture, const TextureFacts& facts) override {

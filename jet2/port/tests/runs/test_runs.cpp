@@ -217,6 +217,11 @@ std::vector<bool> left_out_triangles(const MeshRuns& runs, const uint32_t* mask)
     return out;
 }
 
+// test_runs with the whole mesh asked first, as a draw does it.
+bool tested(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts) {
+    return test_runs(runs.set(), view, test_mesh(run_box_of(&runs), view), mask, counts);
+}
+
 struct Tally {
     uint64_t triangles = 0, left = 0, wrong = 0;
 };
@@ -232,7 +237,7 @@ void trial(Random& random, Tally& tally, uint8_t real) {
         const RunView view = run_view(scene.clip, scene.viewport, scene.pixels);
         uint32_t mask[kRunWords];
         RunCounts counts;
-        const bool any = test_runs(*runs, view, mask, counts);
+        const bool any = tested(*runs, view, mask, counts);
         const std::vector<bool> out = left_out_triangles(*runs, mask);
         const uint64_t left = static_cast<uint64_t>(std::count(out.begin(), out.end(), true));
         CHECK(any == (left < runs->triangles));
@@ -249,7 +254,7 @@ void trial(Random& random, Tally& tally, uint8_t real) {
 }  // namespace
 
 TEST_CASE("runs: a run's box is six bytes, holds its triangles' corners and is at most a step larger on a side") {
-    CHECK(sizeof(RunGroup) == 6 * kRunsPerGroup);
+    CHECK(sizeof(RunBytes) == 6);
     Random random(5);
     for (int i = 0; i < 300; ++i) {
         const Mesh mesh = random_mesh(random, random.chance(0.4f));
@@ -273,8 +278,8 @@ TEST_CASE("runs: a run's box is six bytes, holds its triangles' corners and is a
             for (int axis = 0; axis < 3; ++axis) {
                 REQUIRE(low[axis] <= least[axis]);
                 REQUIRE(high[axis] >= most[axis]);
-                REQUIRE(low[axis] >= least[axis] - runs->step[axis] * 1.001);
-                REQUIRE(high[axis] <= most[axis] + runs->step[axis] * 1.001);
+                REQUIRE(low[axis] >= least[axis] - runs->set().step[axis] * 1.001);
+                REQUIRE(high[axis] <= most[axis] + runs->set().step[axis] * 1.001);
             }
         }
     }
@@ -302,7 +307,7 @@ TEST_CASE("runs: the brute force catches a test that leaves out too much") {
         narrow.right = (narrow.left + narrow.right) / 2;
         uint32_t mask[kRunWords];
         RunCounts counts;
-        test_runs(*runs, run_view(scene.clip, scene.viewport, narrow), mask, counts);
+        tested(*runs, run_view(scene.clip, scene.viewport, narrow), mask, counts);
         const std::vector<bool> out = left_out_triangles(*runs, mask);
         for (uint32_t t = 0; t < runs->triangles; ++t)
             if (out[t] && !shows_nothing<double>(scene, mesh, t, gpu::CULL_NONE)) ++wrong;
@@ -354,7 +359,7 @@ bool drawn(const Mesh& mesh, const Scene& scene, RunCounts* counted = nullptr) {
     REQUIRE(runs != nullptr);
     uint32_t mask[kRunWords];
     RunCounts counts;
-    const bool any = test_runs(*runs, run_view(scene.clip, scene.viewport, scene.pixels), mask, counts);
+    const bool any = tested(*runs, run_view(scene.clip, scene.viewport, scene.pixels), mask, counts);
     if (counted != nullptr) *counted = counts;
     return any;
 }
@@ -387,7 +392,7 @@ TEST_CASE("runs: outside one edge of the pixels or behind the eye is left out, a
 TEST_CASE("runs: a mesh wholly in view is drawn whole, wholly out it is left out, and only a cut one has runs") {
     const Scene scene = ahead();
     const auto side = [](const Mesh& mesh, const Scene& of) {
-        return mesh_side(run_box_of(mesh.runs(8).get()), run_view(of.clip, of.viewport, of.pixels));
+        return test_mesh(run_box_of(mesh.runs(8).get()), run_view(of.clip, of.viewport, of.pixels)).side;
     };
     CHECK(side(square(8, 0, 0), scene) == MeshSide::kWhole);
     CHECK(side(square(8, 20, 0), scene) == MeshSide::kOut);
@@ -400,7 +405,7 @@ TEST_CASE("runs: a mesh wholly in view is drawn whole, wholly out it is left out
     Scene across = ahead();
     across.clip.w[0] = 1;
     across.clip.w[2] = 0;
-    CHECK(side(square(8, 0, 0), across) == MeshSide::kCut);
+    CHECK(side(square(8, 0, 0), across) == MeshSide::kCross);
     CHECK(run_box_of(nullptr).order == CellOrder::kNone);
     CHECK(run_box_of(nullptr).count == 0);
     const std::unique_ptr<MeshRuns> runs = square(8, 0, 0).runs(8);
@@ -408,9 +413,9 @@ TEST_CASE("runs: a mesh wholly in view is drawn whole, wholly out it is left out
     CHECK(run_box_of(runs.get()).order == CellOrder::kList);
 }
 
-TEST_CASE("runs: what mesh_side says holds for random meshes and views") {
+TEST_CASE("runs: what test_mesh says holds for random meshes and views") {
     Random random(31);
-    int sides[3] = {};
+    int sides[4] = {};
     for (int i = 0; i < 1500; ++i) {
         Mesh mesh = random_mesh(random, random.chance(0.4f));
         if (random.chance(0.5f))   // a small one, so that many are wholly in or out
@@ -420,7 +425,7 @@ TEST_CASE("runs: what mesh_side says holds for random meshes and views") {
         if (!runs) continue;
         const Scene scene = random_scene(random);
         const RunView view = run_view(scene.clip, scene.viewport, scene.pixels);
-        const MeshSide side = mesh_side(run_box_of(runs.get()), view);
+        const MeshSide side = test_mesh(run_box_of(runs.get()), view).side;
         ++sides[static_cast<int>(side)];
         if (side == MeshSide::kOut) {
             for (uint32_t t = 0; t < runs->triangles; ++t) {
@@ -430,11 +435,63 @@ TEST_CASE("runs: what mesh_side says holds for random meshes and views") {
         } else if (side == MeshSide::kWhole) {
             uint32_t mask[kRunWords];
             RunCounts counts;
-            test_runs(*runs, view, mask, counts);
+            tested(*runs, view, mask, counts);
             CHECK(counts.outside_runs == 0);   // nothing is lost by looking at no run
         }
     }
     for (const int n : sides) CHECK(n > 20);
+}
+
+// The other side of the brute force: what a run's box clearly shows nothing of is left out, so that a test that keeps
+// too much is caught too. "Clearly": by ten times the test's own margins.
+TEST_CASE("runs: a run whose box lies clearly behind the eye or clearly outside an edge is left out") {
+    Random random(47);
+    uint64_t clear = 0, behind_the_eye = 0;
+    for (int i = 0; i < 1500; ++i) {
+        const Mesh mesh = random_mesh(random, random.chance(0.4f));
+        const std::unique_ptr<MeshRuns> runs = mesh.runs(8);
+        if (!runs) continue;
+        const Scene scene = random_scene(random);
+        const RunView view = run_view(scene.clip, scene.viewport, scene.pixels);
+        uint32_t mask[kRunWords];
+        RunCounts counts;
+        tested(*runs, view, mask, counts);
+        double planes[5][4];   // w, then the four edges
+        for (int k = 0; k < 4; ++k) planes[0][k] = view.w[k];
+        for (int e = 0; e < 4; ++e) {
+            planes[e + 1][0] = view.x[e];
+            planes[e + 1][1] = view.y[e];
+            planes[e + 1][2] = view.z[e];
+            planes[e + 1][3] = view.one[e];
+        }
+        double slack[5];
+        for (int p = 0; p < 5; ++p) {
+            double terms = std::fabs(planes[p][3]);
+            for (int a = 0; a < 3; ++a) terms += std::fabs(planes[p][a]) * (std::fabs(runs->centre[a]) + runs->half[a]);
+            slack[p] = terms * 1e-4 + (p == 0 ? 2e-3 : 0);
+        }
+        double nearest = planes[0][3];   // the least w over the mesh's box
+        for (int a = 0; a < 3; ++a)
+            nearest += planes[0][a] * runs->centre[a] - std::fabs(planes[0][a]) * runs->half[a];
+        for (uint32_t k = 0; k < runs->count; ++k) {
+            double low[3], high[3];
+            runs->box_of(k, low, high);
+            const auto most = [&](int p) {
+                double sum = planes[p][3];
+                for (int a = 0; a < 3; ++a) sum += planes[p][a] * (planes[p][a] > 0 ? high[a] : low[a]);
+                return sum;
+            };
+            const bool behind = most(0) < -slack[0];
+            bool outside = false;
+            for (int p = 1; p < 5; ++p) outside |= nearest > slack[0] && most(p) < -slack[p];
+            if (!behind && !outside) continue;
+            ++clear;
+            behind_the_eye += behind;
+            CHECK_FALSE((mask[k / 32] >> (k % 32) & 1) != 0);
+        }
+    }
+    CHECK(clear > 1000);
+    CHECK(behind_the_eye > 100);
 }
 
 TEST_CASE("runs: meshes no runs are made for") {
@@ -462,7 +519,8 @@ TEST_CASE("runs: a long mesh gets longer runs, never more than kMaxRuns") {
     CHECK(runs->count <= kMaxRuns);
     CHECK(runs->run_triangles == 32);
     CHECK(runs->count == (80000 + 31) / 32);
-    CHECK(runs->groups.size() == (runs->count + kRunsPerGroup - 1) / kRunsPerGroup);
+    CHECK(runs->set().count == runs->count);
+    CHECK(runs->words.size() * 4 >= RunSet::bytes_for(runs->count));
 }
 
 TEST_CASE("runs: the ranges drawn in order are the mesh less the runs left out") {
@@ -485,7 +543,7 @@ TEST_CASE("runs: the ranges drawn in order are the mesh less the runs left out")
         }
         const uint32_t gap = random.chance(0.5f) ? 0 : random.below(100);
         DrawRange ranges[kMaxDrawRanges];
-        const uint32_t count = run_ranges(*runs, mask, gap, ranges);
+        const uint32_t count = run_ranges(runs->set(), mask, gap, ranges);
         REQUIRE(count <= kMaxDrawRanges);
         std::vector<bool> got(mesh.indices.size(), false);
         uint32_t end = 0;
@@ -526,7 +584,7 @@ TEST_CASE("runs: a strip's ranges hold the triangles of their runs with the wind
     uint32_t mask[kRunWords] = {};
     mask[0] = 0b1010;
     DrawRange ranges[kMaxDrawRanges];
-    REQUIRE(run_ranges(*runs, mask, 0, ranges) == 2);
+    REQUIRE(run_ranges(runs->set(), mask, 0, ranges) == 2);
     CHECK(ranges[0].first == 16);
     CHECK(ranges[0].count == 18);
     CHECK(ranges[1].first == 48);
