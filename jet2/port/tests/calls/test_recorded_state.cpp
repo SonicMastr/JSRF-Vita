@@ -10,6 +10,7 @@
 #include "device_side.h"
 #include "doctest.h"
 #include "entry_points.h"
+#include "records.h"
 #include "test_engine.h"
 #include "waiting_names.h"
 
@@ -135,4 +136,44 @@ TEST_CASE("left out: with JET2_M33_SAME_STATE=0 every call is recorded, and swit
     D3DDevice_SetIndices(&buffer, 5);
     D3DDevice_SetTransform(6, numbered_matrix(1).m);
     for (const char* kind : kKinds) CHECK_MESSAGE(played(kind) == 2, kind);
+}
+
+TEST_CASE("left out: a vertex shader selected again is left out until vertex data is written, a wait, or switched off") {
+    Engine engine(Mode::Thread);
+    const auto records = [] {
+        return jet2::calls::counters().records_by_type[static_cast<uint32_t>(jet2::calls::RecordType::kSetVertexShader)];
+    };
+    D3DDevice_SetVertexShader(0x152);
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 1);
+    D3DDevice_SetVertexData4f(4, 1, 2, 3, 4);   // the fixed pipeline's SetVertexShader puts its own colour there
+    D3DDevice_SetVertexShader(0x152);
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 2);
+    D3DDevice_SetVertexData2f(4, 1, 2);
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 3);
+    jet2_calls_wait_played();   // what was waited for may have deleted the shader and given its handle to another
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 4);
+    D3DDevice_SetVertexShader(0x202);
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 6);
+    const test::Switched off("JET2_M33_SAME_SHADER", "0");
+    D3DDevice_SetVertexShader(0x152);
+    CHECK(records() == 7);
+}
+
+TEST_CASE("left out: a program's handle is selected again when programs carry constants of their own") {
+    Engine engine(Mode::Thread);
+    const auto records = [] {
+        return jet2::calls::counters().records_by_type[static_cast<uint32_t>(jet2::calls::RecordType::kSetVertexShader)];
+    };
+    jet2_calls_program_constants(100, 2);   // as the device layer's CreateVertexShader reports them
+    D3DDevice_SetVertexShader(0x101);
+    D3DDevice_SetVertexShader(0x101);   // loads them again, over whatever was written since
+    CHECK(records() == 2);
+    D3DDevice_SetVertexShader(0x102);   // not a program's handle
+    D3DDevice_SetVertexShader(0x102);
+    CHECK(records() == 3);
 }
