@@ -4,7 +4,7 @@
     python tools/jet2shaders/build_bank.py --hlsl <folder> --out <folder> [--psp2cgc <path>] [--perf]
                                            [--misses <miss file>]... [--wanted <wanted list>]...
 
-Run on Windows: psp2cgc is a Windows program. It must be the pinned build (tools/gxmbank/gxmbank.py).
+Run on Windows: psp2cgc is a Windows program. It must be the pinned build (psp2_tools.py).
 
 <out>/<hash>.gxp          the program for the source whose bytes hash to <hash> (FNV-1a 64, 16 hex digits)
 <out>/<hash>-noblur.gxp   the same pixel program without FetchN's blur taps, for draws whose stages do not blur
@@ -37,16 +37,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / 'gxmbank'))
 
-import gxmbank  # noqa: E402
+import psp2_tools  # noqa: E402
 import translate  # noqa: E402
 
 SCHEMA = 1
 MAXIMUM_JOBS = 6
 PROFILES = {'vertex': 'sce_vp_psp2', 'pixel': 'sce_fp_psp2'}
-# -nofastmath: fast math reassociates sums, and the alpha test compares against an exact threshold (the same choice as
-# the M17 bank, gxmbank.options_for).
+# -nofastmath: fast math reassociates sums, and the alpha test compares against an exact threshold.
 OPTIONS = ('-nofastmath',)
 
 
@@ -85,7 +83,7 @@ VECTOR_BYTES = 16          # the host's vertices are one float4 an input
 
 
 def bank_name(data):
-    return '%016x' % gxmbank.fnv1a64(data)
+    return '%016x' % psp2_tools.fnv1a64(data)
 
 
 def entry_name(name_hash, variant, outputs=translate.ALL_OUTPUTS):
@@ -94,14 +92,9 @@ def entry_name(name_hash, variant, outputs=translate.ALL_OUTPUTS):
     return name_hash + ('' if variant == 'full' else '-' + variant)
 
 
-def sdk_tools(compiler):
-    """gxmbank's SDK wrapper; it has no emitter here."""
-    return gxmbank.SdkTools(Path('no-emitter'), compiler=compiler)
-
-
 def parse_reflection(text):
-    """psp2cgnm's symbol list: gxmbank's attributes, buffers and uniforms, plus samplers and program properties."""
-    parsed = gxmbank.parse_cgnm(text)
+    """psp2cgnm's symbol list: parse_cgnm's attributes, buffers and uniforms, plus samplers and program properties."""
+    parsed = psp2_tools.parse_cgnm(text)
     parsed['samplers'], parsed['discard'], parsed['depth_write'] = [], False, False
     for line in text.splitlines():
         parts = line.split()
@@ -118,13 +111,13 @@ def check_layout(layout, parsed):
     """Every uniform psp2cgc placed is where the HLSL cbuffer has it, and in buffer 0."""
     for name, _, _, resource, container in parsed['unis']:
         if container != '0':
-            raise gxmbank.BankError('uniform %s is in container %s, not uniform buffer 0' % (name, container))
+            raise psp2_tools.BankError('uniform %s is in container %s, not uniform buffer 0' % (name, container))
         if layout.get(name) != resource * 4:
-            raise gxmbank.BankError('uniform %s is at byte %d, the HLSL cbuffer has it at %s'
+            raise psp2_tools.BankError('uniform %s is at byte %d, the HLSL cbuffer has it at %s'
                                     % (name, resource * 4, layout.get(name)))
     size = parsed['unibufs'].get(0, 0)
     if size > layout[translate.BLOCK_BYTES]:
-        raise gxmbank.BankError('uniform buffer 0 is %d bytes, the HLSL cbuffer %d'
+        raise psp2_tools.BankError('uniform buffer 0 is %d bytes, the HLSL cbuffer %d'
                                 % (size, layout[translate.BLOCK_BYTES]))
 
 
@@ -132,7 +125,7 @@ def check_attributes(mask, parsed):
     for name, semantic, _, _ in parsed['attrs']:
         found = re.fullmatch(r'ATTR(\d+)', semantic)
         if found and not mask & 1 << int(found.group(1)):
-            raise gxmbank.BankError('attribute %s (%s) is outside the source\'s mask %#06x' % (name, semantic, mask))
+            raise psp2_tools.BankError('attribute %s (%s) is outside the source\'s mask %#06x' % (name, semantic, mask))
 
 
 def error_kind(log):
@@ -172,20 +165,20 @@ def miss_records(data):
                 mask, name_hash, outputs = found.groups()
                 yield 'want', (int(mask, 16), name_hash.decode(), int(outputs, 16))
             elif not cut:
-                raise gxmbank.BankError('not a want line at byte %d' % at)
+                raise psp2_tools.BankError('not a want line at byte %d' % at)
             at = next_line
             continue
         if cut:
             return
         header = line.split(b' ')
         if len(header) != 5 or header[0] != b'miss' or not header[4].isdigit():
-            raise gxmbank.BankError('not a miss record at byte %d' % at)
+            raise psp2_tools.BankError('not a miss record at byte %d' % at)
         start, length = line_end + 1, int(header[4])
         if start + length + 1 > len(data):
             return
         source = data[start:start + length]
         if data[start + length:start + length + 1] != b'\n' or bank_name(source).encode() != header[3]:
-            raise gxmbank.BankError('the miss record at byte %d is damaged; its source does not have its hash' % at)
+            raise psp2_tools.BankError('the miss record at byte %d is damaged; its source does not have its hash' % at)
         yield 'miss', source
         at = start + length + 1
 
@@ -217,7 +210,7 @@ def pack(entries):
         for name, semantic, _, resource in records[key]['attributes']:
             found = re.fullmatch(r'ATTR(\d+)', semantic)
             if not found or resource > 255:
-                raise gxmbank.BankError('%s: attribute %s (%s) at resource %d does not fit the bank'
+                raise psp2_tools.BankError('%s: attribute %s (%s) at resource %d does not fit the bank'
                                         % (records[key]['name'], name, semantic, resource))
             number = int(found.group(1))
             run.append((number, resource, attribute_offset(mask, number)))
@@ -232,7 +225,7 @@ def pack(entries):
         samplers = cubes = 0
         for name, kind, unit in entry['samplers']:
             if kind not in ('2D', 'CUBE') or unit > 7:
-                raise gxmbank.BankError('%s: sampler %s (%s, unit %d) does not fit the bank'
+                raise psp2_tools.BankError('%s: sampler %s (%s, unit %d) does not fit the bank'
                                         % (entry['name'], name, kind, unit))
             samplers |= 1 << unit
             cubes |= (kind == 'CUBE') << unit
@@ -263,12 +256,12 @@ def variants_of(source, reference=False):
     return variants
 
 
-def compile_program(tools, folder, name, profile, level, timeout):
+def compile_program(tools, folder, profile, level, timeout):
     """(result, options used). psp2cgc 3.5 crashes (D0409, internal compiler error) on some of the vertex programs at
     -O3 and compiles the same text one level down, so an internal error is retried at each lower level."""
     while True:
         options = ['-O%d' % level] + list(OPTIONS)
-        compiled = tools.compile(folder, name, profile, level, options, timeout)
+        compiled = tools.compile(folder, profile, level, options, timeout)
         if compiled.ok or 'D0409' not in compiled.log or level == 0:
             return compiled, options
         level -= 1
@@ -297,7 +290,7 @@ def compile_entry(entry, cg, layout, out, tools, level, timeout, previous):
     """Compiles one Cg program, checks what the compiler reflects against what the device will assume, and writes the
     program. entry holds what is known before compiling; layout is uniform buffer 0 as the host fills it."""
     name = entry['name']
-    key = {'cg_sha256': gxmbank.sha256_hex(cg), 'requested': ['-O%d' % level] + list(OPTIONS),
+    key = {'cg_sha256': psp2_tools.sha256_hex(cg), 'requested': ['-O%d' % level] + list(OPTIONS),
            'compiler_sha256': tools.compiler_identity()['sha256'], 'checks': CHECKS}
     gxp_path = out / (name + '.gxp')
     if previous and previous.get('ok') and all(previous.get(k) == v for k, v in key.items()) and gxp_path.is_file():
@@ -307,7 +300,7 @@ def compile_entry(entry, cg, layout, out, tools, level, timeout, previous):
     folder = out / 'work' / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'program.cg').write_bytes(cg)
-    compiled, options = compile_program(tools, folder, name, PROFILES[entry['stage']], level, timeout)
+    compiled, options = compile_program(tools, folder, PROFILES[entry['stage']], level, timeout)
     entry.update(messages=compiled.log, options=options)
     if not compiled.ok:
         entry['error_kind'] = error_kind(compiled.log)
@@ -321,9 +314,9 @@ def compile_entry(entry, cg, layout, out, tools, level, timeout, previous):
         if entry['stage'] == 'vertex':
             # The device patches fragment programs without a vertex program to remap texture coordinates with.
             if compiled.sdb is None:
-                raise gxmbank.BankError('the compiler wrote no SDB to read the outputs from')
-            gxmbank.check_texcoord_contiguity(compiled.sdb)
-    except gxmbank.BankError as error:
+                raise psp2_tools.BankError('the compiler wrote no SDB to read the outputs from')
+            psp2_tools.check_texcoord_contiguity(compiled.sdb)
+    except psp2_tools.BankError as error:
         entry.update(error_kind='reflection: ' + error_kind(str(error)), messages=str(error))
         return entry
     entry.update(ok=True, gxp_bytes=len(compiled.gxp), block_bytes=layout[translate.BLOCK_BYTES],
@@ -348,9 +341,9 @@ def build_fallback(fallback, out, tools, level, timeout, previous):
 def measure(entry, out, tools, timeout):
     """psp2shaderperf's estimate of one program (static, longest path)."""
     report = tools.shaderperf(out / (entry['name'] + '.gxp'), timeout)
-    if isinstance(report, gxmbank.PerfTimeout):
+    if isinstance(report, psp2_tools.PerfTimeout):
         return {'timeout': True}
-    return gxmbank.parse_shaderperf(report)
+    return psp2_tools.parse_shaderperf(report)
 
 
 def require_parallel(entry):
@@ -403,7 +396,7 @@ def wanted_variants(files, sources):
     variants, absent = {}, 0
     for mask, name_hash, word in sorted(wants, key=lambda item: (item[1], item[0], item[2])):
         if word > translate.ALL_OUTPUTS or translate.close_outputs(word) != word:
-            raise gxmbank.BankError('the wanted word %03x of %s is not closed' % (word, name_hash))
+            raise psp2_tools.BankError('the wanted word %03x of %s is not closed' % (word, name_hash))
         path = vertex.get((name_hash, mask))
         if path is None:
             absent += 1
@@ -421,12 +414,12 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
     programs with their colours in half precision (translate.rule_half_precision); the float bank is then the one to
     compare its frames against."""
     hlsl, out = Path(hlsl), Path(out)
-    gxmbank.require_outside_repository(hlsl, 'source folder')
-    gxmbank.require_outside_repository(out, 'bank folder')
+    psp2_tools.require_outside_repository(hlsl, 'source folder')
+    psp2_tools.require_outside_repository(out, 'bank folder')
     out.mkdir(parents=True, exist_ok=True)
     sources = sorted(hlsl.glob('*.hlsl')) + missed_sources(misses, out / 'misses')
     if not sources:
-        raise gxmbank.BankError('no *.hlsl in %s' % hlsl)
+        raise psp2_tools.BankError('no *.hlsl in %s' % hlsl)
     compiler = tools.compiler_identity()
     before = previous_entries(out)
     jobs = min(max(1, jobs), MAXIMUM_JOBS)
@@ -462,7 +455,7 @@ def build(hlsl, out, tools, jobs=MAXIMUM_JOBS, level=3, timeout=600, perf=False,
             if entry['ok'] and entry['stage'] == 'vertex':
                 require_parallel(entry)
     manifest = {'schema': SCHEMA, 'compiler': compiler, 'entries': entries}
-    gxmbank.write_text(out / 'manifest.json', json.dumps(manifest, indent=1, sort_keys=True) + '\n')
+    psp2_tools.write_text(out / 'manifest.json', json.dumps(manifest, indent=1, sort_keys=True) + '\n')
     packed = pack([dict(e, gxp=(out / (e['name'] + '.gxp')).read_bytes()) for e in entries if e['ok']])
     (out / BANK_FILE).write_bytes(packed)
     summarize(entries, log)
@@ -486,7 +479,7 @@ def summarize(entries, log):
             continue
         cycles = [e['perf']['cycles'] for e in measured]
         log('psp2shaderperf %s: %d measured, median %g, 90th percentile %g, worst %g cycles'
-            % (stage, len(measured), gxmbank.percentile(cycles, 0.5), gxmbank.percentile(cycles, 0.9), max(cycles)))
+            % (stage, len(measured), psp2_tools.percentile(cycles, 0.5), psp2_tools.percentile(cycles, 0.9), max(cycles)))
         for entry in sorted(measured, key=lambda e: -e['perf']['cycles'])[:20]:
             perf = entry['perf']
             log('  %7.2f cycles  %s mode  %3d temps %3d SAs  %s %s'
@@ -513,11 +506,11 @@ def main():
     options = parser.parse_args()
     try:
         if not options.psp2cgc:
-            raise gxmbank.BankError('no psp2cgc given (--psp2cgc or JSRF_PSP2CGC)')
-        manifest = build(options.hlsl, options.out, sdk_tools(options.psp2cgc), jobs=options.jobs,
+            raise psp2_tools.BankError('no psp2cgc given (--psp2cgc or JSRF_PSP2CGC)')
+        manifest = build(options.hlsl, options.out, psp2_tools.SdkTools(compiler=options.psp2cgc), jobs=options.jobs,
                          level=options.level, perf=options.perf, misses=options.misses, reference=options.reference,
                          wanted=options.wanted, half=options.half)
-    except gxmbank.BankError as error:
+    except psp2_tools.BankError as error:
         sys.stderr.write('build_bank: %s\n' % error)
         return 2
     return 1 if any(not e['ok'] for e in manifest['entries']) else 0

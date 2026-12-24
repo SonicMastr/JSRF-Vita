@@ -11,10 +11,9 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'gxmbank'))
 
 import build_bank  # noqa: E402
-import gxmbank  # noqa: E402
+import psp2_tools  # noqa: E402
 
 VERTEX = (
     'struct Out { float4 place : SV_Position; float4 tint : COLOR0; };\n'
@@ -96,12 +95,12 @@ class ReflectionTest(unittest.TestCase):
                                 build_bank.parse_reflection(CGNM))
 
     def test_a_uniform_at_another_offset_is_refused(self):
-        with self.assertRaises(gxmbank.BankError):
+        with self.assertRaises(psp2_tools.BankError):
             build_bank.check_layout({'offset': 0, 'scale': 32, build_bank.translate.BLOCK_BYTES: 64},
                                     build_bank.parse_reflection(CGNM))
 
     def test_an_attribute_outside_the_mask_is_refused(self):
-        with self.assertRaises(gxmbank.BankError):
+        with self.assertRaises(psp2_tools.BankError):
             build_bank.check_attributes(0x1, build_bank.parse_reflection(CGNM))
         build_bank.check_attributes(0x9, build_bank.parse_reflection(CGNM))
 
@@ -115,7 +114,7 @@ class ErrorKindTest(unittest.TestCase):
         self.assertEqual(build_bank.error_kind('psp2cgc timed out after 9 s'), 'psp2cgc timed out after N s')
 
 
-class FakeTools(gxmbank.Tools):
+class FakeTools(psp2_tools.Tools):
     compiler_path = Path('fake')
 
     def __init__(self, fail=False, varyings=('position0', 'color0', 'texcoord0'), per_instance=()):
@@ -134,11 +133,11 @@ class FakeTools(gxmbank.Tools):
     def compiler_identity(self):
         return {'version': 'fake', 'sha256': '00' * 32}
 
-    def compile(self, cwd, key_hex, profile, level, options, timeout):
+    def compile(self, cwd, profile, level, options, timeout):
         self.compiled.append(Path(cwd).name)
         if self.fail:
-            return gxmbank.CompileResult(False, 'program.cg(1,1) : error D1000: no', None, None)
-        return gxmbank.CompileResult(True, '', gxp(Path(cwd).name.encode()), sdb(*self.varyings))
+            return psp2_tools.CompileResult(False, 'program.cg(1,1) : error D1000: no', None, None)
+        return psp2_tools.CompileResult(True, '', gxp(Path(cwd).name.encode()), sdb(*self.varyings))
 
     def cgnm(self, gxp_path):
         name = Path(gxp_path).name
@@ -181,10 +180,10 @@ class BuildTest(unittest.TestCase):
 
     def test_an_internal_compiler_error_is_retried_at_lower_levels(self):
         class CrashesAtThree(FakeTools):
-            def compile(self, cwd, key_hex, profile, level, options, timeout):
+            def compile(self, cwd, profile, level, options, timeout):
                 if level == 3:
-                    return gxmbank.CompileResult(False, 'error D0409: fatal internal compiler error', None, None)
-                return super().compile(cwd, key_hex, profile, level, options, timeout)
+                    return psp2_tools.CompileResult(False, 'error D0409: fatal internal compiler error', None, None)
+                return super().compile(cwd, profile, level, options, timeout)
 
         manifest = build_bank.build(self.root / 'hlsl', self.root / 'bank', CrashesAtThree(), jobs=1,
                                     fallbacks=False, log=lambda text: None)
@@ -201,7 +200,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn('3 x D1000 no', '\n'.join(lines))
 
     def test_a_folder_inside_a_repository_is_refused(self):
-        with self.assertRaises(gxmbank.BankError):
+        with self.assertRaises(psp2_tools.BankError):
             build_bank.build(self.root / 'hlsl', Path(HERE) / 'bank', FakeTools(), jobs=1, fallbacks=False, log=lambda text: None)
 
 
@@ -366,7 +365,7 @@ class MissFileTest(unittest.TestCase):
         self.assertEqual(build_bank.parse_miss_file(data), [PIXEL.encode()])
 
     def test_a_record_whose_hash_is_not_its_source_is_refused(self):
-        with self.assertRaises(gxmbank.BankError):
+        with self.assertRaises(psp2_tools.BankError):
             build_bank.parse_miss_file(self.record(PIXEL.encode(), digest='0' * 16))
 
 
@@ -469,7 +468,7 @@ def compiled_program(tools, folder, cg, profile):
     """One Cg program compiled in its own folder, which holds program.gxp afterwards."""
     folder.mkdir()
     (folder / 'program.cg').write_text(cg, newline='\n')
-    compiled, _ = build_bank.compile_program(tools, folder, 'program', profile, 3, 600)
+    compiled, _ = build_bank.compile_program(tools, folder, profile, 3, 600)
     assert compiled.ok, compiled.log
     return compiled
 
@@ -518,9 +517,9 @@ class WantLineTest(unittest.TestCase):
     def test_a_damaged_want_line_is_refused_naming_its_byte(self):
         for damaged in (b'want 0601 b76ba700eac1443e 60\n', b'want 601 b76ba700eac1443e 605\n',
                         b'want 0601 b76ba700eac1443x 605\n'):
-            with self.assertRaisesRegex(gxmbank.BankError, 'byte %d' % len(self.LINE)):
+            with self.assertRaisesRegex(psp2_tools.BankError, 'byte %d' % len(self.LINE)):
                 build_bank.parse_wanted(self.LINE + damaged)
-            with self.assertRaises(gxmbank.BankError):
+            with self.assertRaises(psp2_tools.BankError):
                 build_bank.parse_miss_file(self.LINE + damaged)
 
 
@@ -610,9 +609,9 @@ class WantedBuildTest(unittest.TestCase):
         self.assertIn('bank: 3 wanted vertex programs have no source here', lines)
 
     def test_a_word_that_is_not_closed_is_refused(self):
-        with self.assertRaisesRegex(gxmbank.BankError, self.vertex):
+        with self.assertRaisesRegex(psp2_tools.BankError, self.vertex):
             self.build(lines=want(TRIMMABLE, 0x030))
-        with self.assertRaises(gxmbank.BankError):
+        with self.assertRaises(psp2_tools.BankError):
             self.build(lines=want(TRIMMABLE, 0x800))
 
     def test_the_command_line_takes_wanted_lists(self):
@@ -630,7 +629,7 @@ class RealCompilerTest(unittest.TestCase):
         self.assertEqual(word, 0x30D)
         self.assertIn('float2 t0 : TEXCOORD0;', narrowed)
         with tempfile.TemporaryDirectory() as temporary:
-            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            tools = psp2_tools.SdkTools(compiler=os.environ['JSRF_PSP2CGC'])
             programs = [compiled_program(tools, Path(temporary) / str(number), cg, 'sce_fp_psp2').gxp
                         for number, cg in enumerate((NARROWABLE, narrowed))]
         # bytes 0x10 to 0x13 of the header are a hash of the source text, which the narrowing changes
@@ -638,14 +637,14 @@ class RealCompilerTest(unittest.TestCase):
 
     def test_a_vertex_program_for_fewer_outputs_is_parallel_and_costs_no_more(self):
         with tempfile.TemporaryDirectory() as temporary:
-            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            tools = psp2_tools.SdkTools(compiler=os.environ['JSRF_PSP2CGC'])
             perf = {}
             for word in (build_bank.translate.ALL_OUTPUTS, 0x605):
                 folder = Path(temporary) / str(word)
                 cg = build_bank.translate.translate(EVERY_OUTPUT, outputs=word).cg
                 compiled = compiled_program(tools, folder, cg, 'sce_vp_psp2')
-                gxmbank.check_texcoord_contiguity(compiled.sdb)
-                perf[word] = gxmbank.parse_shaderperf(tools.shaderperf(folder / 'program.gxp', 120))
+                psp2_tools.check_texcoord_contiguity(compiled.sdb)
+                perf[word] = psp2_tools.parse_shaderperf(tools.shaderperf(folder / 'program.gxp', 120))
         self.assertEqual(perf[0x605]['mode'], 'parallel')
         self.assertLessEqual(perf[0x605]['cycles'], perf[build_bank.translate.ALL_OUTPUTS]['cycles'])
 
@@ -655,7 +654,7 @@ class RealCompilerTest(unittest.TestCase):
             (root / 'hlsl').mkdir()
             (root / 'hlsl' / 'a.hlsl').write_bytes(VERTEX.encode())
             (root / 'hlsl' / 'b.hlsl').write_bytes(PIXEL.encode())
-            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            tools = psp2_tools.SdkTools(compiler=os.environ['JSRF_PSP2CGC'])
             manifest = build_bank.build(root / 'hlsl', root / 'bank', tools, jobs=4, log=lambda text: None)
             self.assertEqual([(e['name'], e.get('messages')) for e in manifest['entries'] if not e['ok']], [])
             self.assertEqual(len(manifest['entries']), 3 + len(build_bank.FALLBACKS))
@@ -666,7 +665,7 @@ class RealCompilerTest(unittest.TestCase):
             root = Path(temporary)
             (root / 'hlsl').mkdir()
             (root / 'hlsl' / 'b.hlsl').write_bytes(SCALED.encode())
-            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            tools = psp2_tools.SdkTools(compiler=os.environ['JSRF_PSP2CGC'])
             manifest = build_bank.build(root / 'hlsl', root / 'bank', tools, jobs=3, perf=True, fallbacks=False,
                                         log=lambda text: None)
             reads = {e['variant']: e['perf']['texture_reads'] for e in manifest['entries']}
@@ -687,7 +686,7 @@ class RealCompilerTest(unittest.TestCase):
             (root / 'hlsl').mkdir()
             for number, compare in enumerate(('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')):
                 (root / 'hlsl' / ('%d.hlsl' % number)).write_bytes((program % compare).encode())
-            tools = build_bank.sdk_tools(os.environ['JSRF_PSP2CGC'])
+            tools = psp2_tools.SdkTools(compiler=os.environ['JSRF_PSP2CGC'])
             cycles = {}
             for reference in (False, True):
                 manifest = build_bank.build(root / 'hlsl', root / str(reference), tools, jobs=4, perf=True,

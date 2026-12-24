@@ -17,10 +17,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'gxmbank'))
+sys.path.insert(0, str(HERE))
 
 import extract  # noqa: E402
-import gxmbank  # noqa: E402
+import psp2_tools  # noqa: E402
 
 HLSL_NAME = re.compile(r'^(?:vp|ff|ps|host)_[0-9a-f]{16}\.hlsl$')
 
@@ -30,9 +30,9 @@ def key_line(stage, mask, words):
 
 
 def write_game_keys(game, folder):
-    gxmbank.write_text(folder / 'vp.keys', '# the game\'s NV2A vertex programs\n' + ''.join(
+    psp2_tools.write_text(folder / 'vp.keys', '# the game\'s NV2A vertex programs\n' + ''.join(
         key_line('vp', mask, words) + '\n' for mask, words, _ in game.programs))
-    gxmbank.write_text(folder / 'pixeldefs.txt', ''.join(
+    psp2_tools.write_text(folder / 'pixeldefs.txt', ''.join(
         ' '.join('%08x' % word for word in definition) + '\n' for definition in game.pixel_definitions))
 
 
@@ -58,7 +58,7 @@ def main():
     parser.add_argument('--no-sample', action='store_true', help='only the game\'s programs and --keys')
     options = parser.parse_args()
     out = options.out.resolve()
-    gxmbank.require_outside_repository(out, 'output folder')
+    psp2_tools.require_outside_repository(out, 'output folder')
 
     keys, hlsl, build = out / 'keys', out / 'hlsl', out / 'work' / 'gen'
     for folder in (keys, hlsl, build):
@@ -69,7 +69,7 @@ def main():
     run(['bash', HERE / 'gen' / 'build.sh', options.jet2.resolve(), build])
     key_files = [keys / 'vp.keys']
     if not options.no_sample:
-        gxmbank.write_text(keys / 'sample.keys', run([build / 'jet2gen', 'sample', keys / 'pixeldefs.txt']))
+        psp2_tools.write_text(keys / 'sample.keys', run([build / 'jet2gen', 'sample', keys / 'pixeldefs.txt']))
         key_files.append(keys / 'sample.keys')
     key_files += options.keys
 
@@ -77,10 +77,10 @@ def main():
     listed = run([build / 'jet2gen', 'hlsl', hlsl] + key_files).splitlines()
     for name, text in extract.host_shaders(options.jet2):
         data = text.encode('utf-8')
-        file_name = 'host_%016x.hlsl' % gxmbank.fnv1a64(data)
+        file_name = 'host_%016x.hlsl' % psp2_tools.fnv1a64(data)
         (hlsl / file_name).write_bytes(data)
         listed.append('%s host:%s 0000' % (file_name, name))
-    gxmbank.write_text(hlsl / 'index.txt', ''.join(line + '\n' for line in sorted(listed)))
+    psp2_tools.write_text(hlsl / 'index.txt', ''.join(line + '\n' for line in sorted(listed)))
 
     print('game: %d program arrays, %d used by %d CreateVertexShader calls; %d distinct (program, mask); '
           '%d pixel definitions' % (len(game.program_arrays), len(game.used_arrays), game.call_count,
