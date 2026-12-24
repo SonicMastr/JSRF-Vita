@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "backend.h"
 #include "bank.h"
 #include "encode.h"
 #include "frame_slots.h"
@@ -115,12 +116,11 @@ private:
     void read_rows_mode();   // JET2_GXM_ROWS
     void read_pack_mode();   // JET2_GXM_PACK
     void start_scans();      // JET2_GXM_SCANS
-    void start_decisions();  // JET2_GXM_ENCODE
+    void start_recording();  // JET2_GXM_ENCODE
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
     bool make_stand_in_textures();
-    // Gives the draw white textures where the pixel program samples and the game bound nothing usable.
-    void fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const;
     // The draw's textures, targets and geometry are in use until the GPU is done with this frame.
+    uint32_t release_frame() const;   // the frame whose completion makes a release given now safe
     void note_use(gpu::Texture* texture);
     void note_use(gpu::Geometry* geometry);
     // Allocates the texture's or target's storage; false with `error`.

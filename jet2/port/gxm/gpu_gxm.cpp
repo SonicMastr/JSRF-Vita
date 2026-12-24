@@ -12,10 +12,12 @@
 #include <utility>
 
 #include "../profile/ab_switch.h"
+#include "backend.h"
 #include "create_times.h"
 #include "decider.h"
 #include "decode.h"
 #include "draw_census.h"
+#include "packets.h"
 #include "scans.h"
 #include "texture_data.h"
 
@@ -106,16 +108,20 @@ struct KeptMeshes {
 // (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
 jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
 
-// M33a: whether the draws' decisions are made on a thread of their own (decider.h), read once at start.
-bool wants_encode_thread() {
+// M33a: where the device's calls are recorded, the draws' decisions with them (backend.h): here, on a thread of their
+// own behind a ring of packets (packets.h), or there with every draw also sent whole and compared. Read once at start.
+enum class EncodeMode { kInline, kThread, kCheck };
+EncodeMode encode_mode() {
     const char* value = std::getenv("JET2_GXM_ENCODE");
-    return value == nullptr || std::strcmp(value, "inline") != 0;
+    if (value == nullptr) return EncodeMode::kThread;
+    if (std::strcmp(value, "inline") == 0) return EncodeMode::kInline;
+    return std::strcmp(value, "check") == 0 ? EncodeMode::kCheck : EncodeMode::kThread;
 }
 
 // The encode thread's: what it works with, set before it starts.
 struct EncodeThread {
-    Ring* ring = nullptr;
-    Decider* decider = nullptr;
+    Ring* packets = nullptr;
+    PacketPlayer* player = nullptr;
     uint32_t float_control = 0;   // the device thread's (scan_queue.h): the decisions compare floats as it would
     std::atomic<bool> stop{false};
 };
@@ -123,7 +129,7 @@ struct EncodeThread {
 void encode_main(void* argument) {
     EncodeThread& thread = *static_cast<EncodeThread*>(argument);
     set_float_control(thread.float_control);
-    decide_on_stage(*thread.ring, *thread.decider, thread.stop);
+    thread.player->run(*thread.packets, thread.stop);
 }
 
 // What a scan of a texture found for the decisions.
@@ -148,6 +154,8 @@ struct GeometryScanned final : ScanResult {
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
+        geometry->address_values = std::move(scan.address_values);
+        geometry->row_memo = RowMemo();   // made without the addresses: all of c[]
     }
 };
 
@@ -205,11 +213,18 @@ struct GxmDevice::Impl {
     HeapStaging staging;
     InlineResourceWorker worker;
     std::unique_ptr<Recorder> recorder;
-    // The draws' decisions (decider.h): on the encode thread while it runs, else by this thread as it records.
-    std::unique_ptr<Decider> decider;
-    std::unique_ptr<WakeSignal> encode_wake;
+    std::unique_ptr<Decider> decider;   // the draws' decisions (decider.h), on the recording thread
+    // What the calls go to (backend.h): the backend, or the packets' writer while the encode thread plays them into it.
+    std::unique_ptr<Backend> backend;
+    std::unique_ptr<WakeSignal> packet_wake, packet_room_wake;
+    std::vector<uint32_t> packet_memory;
+    std::unique_ptr<Ring> packets;
+    std::unique_ptr<PacketWriter> writer;
+    std::unique_ptr<PacketPlayer> player;
+    Calls* calls = nullptr;
     EncodeThread encode;
     bool encoding = false;   // the encode thread runs
+    bool ended = false;      // end_frame given, present not yet (release_frame)
 
     // The scans of new textures and meshes on a thread of their own (scan_queue.h); null: the device thread scans at
     // creation. After staging, whose blocks the queue releases.
@@ -258,6 +273,7 @@ struct GxmDevice::Impl {
     uint64_t frames = 0, failed_creations = 0;
     Stats logged;          // as of the last stats line
     uint64_t logged_at_ns = 0;
+    uint64_t logged_packet_bytes = 0;
     uint32_t grid_serials = 0;   // numbers each texture's alpha grid (region.h RegionMemo)
 };
 
@@ -268,13 +284,13 @@ GxmDevice::~GxmDevice() {
     Impl& i = *impl_;
     if (g_live_device == this) g_live_device = nullptr;
     if (i.started) {
-        i.recorder->shutdown();  // the sink waits for the GPU: after this nothing reads the memory
+        i.calls->shutdown();  // the sink waits for the GPU: after this nothing reads the memory
         i.platform->join();
     }
-    // the encode thread has passed every record the render thread played
+    // the encode thread has played every packet
     if (i.encoding) {
         i.encode.stop.store(true, std::memory_order_seq_cst);
-        i.ring->wake_stage();
+        i.packets->wake_consumer();
         i.platform->join_encode_thread();
     }
     // after the render thread, which releases its share of the blocks first; the queue releases those never scanned
@@ -351,24 +367,33 @@ void GxmDevice::read_rows_mode() {
                                           : "gxm: constants: only the rows a draw reads are written");
 }
 
-// JET2_GXM_ENCODE: where the draws' decisions are made (decider.h).
-void GxmDevice::start_decisions() {
+// JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
+void GxmDevice::start_recording() {
     Impl& i = *impl_;
     i.decider = std::make_unique<Decider>(i.decisions);
-    const bool wanted = wants_encode_thread();
-    if (wanted) i.encode_wake = i.platform->make_wake_signal("jet2 encode");
-    if (i.encode_wake) {
-        i.ring->add_stage(*i.encode_wake);
-        i.encode.ring = i.ring.get();
-        i.encode.decider = i.decider.get();
+    i.recorder->use_decider(*i.decider);
+    const EncodeMode mode = encode_mode();
+    if (mode != EncodeMode::kInline) {
+        i.packet_wake = i.platform->make_wake_signal("jet2 encode");
+        i.packet_room_wake = i.platform->make_wake_signal("jet2 encode room");
+    }
+    if (i.packet_wake && i.packet_room_wake) {
+        i.packet_memory.resize(kPacketRingBytes / 4);
+        i.packets = std::make_unique<Ring>(i.packet_memory.data(), kPacketRingBytes, *i.packet_wake,
+                                           *i.packet_room_wake);
+        i.writer = std::make_unique<PacketWriter>(*i.packets, i.staging, mode == EncodeMode::kCheck);
+        i.player = std::make_unique<PacketPlayer>(*i.backend, i.staging, i.options.log);
+        i.encode.packets = i.packets.get();
+        i.encode.player = i.player.get();
         i.encode.float_control = float_control();
         i.encoding = i.platform->start_encode_thread(&encode_main, &i.encode);
-        if (!i.encoding) i.ring->remove_stage();
+        if (i.encoding) i.calls = i.writer.get();
     }
-    i.recorder->use_decider(i.encoding ? nullptr : i.decider.get());
-    log(i.encoding ? "gxm: draws are decided on the encode thread (JET2_GXM_ENCODE=thread)"
-        : !wanted  ? "gxm: draws are decided as they are recorded (JET2_GXM_ENCODE=inline)"
-                   : "gxm: no encode thread: draws are decided as they are recorded");
+    log(i.encoding && mode == EncodeMode::kCheck
+            ? "gxm: draws are recorded on the encode thread, each compared (JET2_GXM_ENCODE=check)"
+        : i.encoding ? "gxm: draws are recorded on the encode thread (JET2_GXM_ENCODE=thread)"
+        : mode == EncodeMode::kInline ? "gxm: draws are recorded as they come (JET2_GXM_ENCODE=inline)"
+                                      : "gxm: no encode thread: draws are recorded as they come");
 }
 
 // JET2_GXM_PACK: how the vertices of kept meshes are stored (README).
@@ -431,8 +456,11 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
+    i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.bank, i.white_2d, i.white_cube,
+                                                       &i.stand_in_sampler, i.rows_mode, i.checked_frames});
+    i.calls = i.backend.get();
     if (!make_stand_in_textures()) return false;  // recorded now, played once the render thread starts
-    start_decisions();   // the stage before the render thread looks at the ring
+    start_recording();
 
     const RenderThreadSetup setup{*i.ring,  *i.progress, i.staging, i.worker, i.bank,
                                   i.platform->memory(), width, height, i.comparing ? &i.reference_bank : nullptr,
@@ -441,10 +469,10 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.started = true;
     start_scans();   // after the stand-in textures, which are scanned at once
     for (jet2gxm::GpuArena* arena : {&i.texture_arena, &i.geometry_arena, &i.target_arena})
-        arena->set_before_growth([this, arena, ring = i.ring.get()] {
+        arena->set_before_growth([this, arena] {
             log(std::string("gxm: a graphics memory block is added to ") + arena->name() +
                 "; the render thread is drained first");
-            ring->drain();
+            drain();
         });
     i.logged_at_ns = now_ns();
     g_live_device = this;
@@ -496,23 +524,28 @@ void GxmDevice::retire() {
 
 bool GxmDevice::reclaim() {
     Impl& i = *impl_;
-    if ((i.dead_textures.empty() && i.dead_geometry.empty()) || i.recorder->frame() == 0) return false;
-    i.ring->wake();
-    i.progress->wait_until(i.recorder->frame() - 1);
+    if ((i.dead_textures.empty() && i.dead_geometry.empty()) || i.frames == 0) return false;
+    i.calls->flush();
+    i.calls->settle();   // then this thread alone waits for the GPU (gpu_progress.h)
+    i.progress->wait_until(static_cast<uint32_t>(i.frames) - 1);
     retire();
     return true;
+}
+
+uint32_t GxmDevice::release_frame() const {
+    return static_cast<uint32_t>(impl_->frames) + (impl_->ended ? 1u : 0u);
 }
 
 void GxmDevice::note_use(gpu::Texture* texture) {
     if (!texture) return;
     Impl& i = *impl_;
-    const uint32_t frame = i.recorder->release_frame();
+    const uint32_t frame = release_frame();
     if (texture->stored) i.textures.note_use(*texture->stored, frame);
     else if (texture->target) i.targets.note_use(*texture->target, frame);
 }
 
 void GxmDevice::note_use(gpu::Geometry* geometry) {
-    if (geometry) impl_->geometry.note_use(*geometry->kept, impl_->recorder->release_frame());
+    if (geometry) impl_->geometry.note_use(*geometry->kept, release_frame());
 }
 
 // ---- publication (scans.h, scan_queue.h) --------------------------------------------------------------------------
@@ -539,10 +572,10 @@ void GxmDevice::publish_scans() {
         // decisions take the result at its place among the records.
         if (job->texture) {
             job->texture->scan = nullptr;
-            i.recorder->scanned(publish(*job->texture, std::move(job->texture_scan)).release());
+            i.calls->scanned(publish(*job->texture, std::move(job->texture_scan)).release());
         } else if (job->geometry) {
             job->geometry->scan = nullptr;
-            i.recorder->scanned(publish(*job->geometry, std::move(job->geometry_scan)).release());
+            i.calls->scanned(publish(*job->geometry, std::move(job->geometry_scan)).release());
         }
     }
 }
@@ -563,8 +596,8 @@ void cancel_scan(gpu::Geometry& geometry) {
 
 }  // namespace
 
-// What the device thread keeps of a scan goes in here; what the decisions read is returned, to be applied in the order
-// of the records (decider.h).
+// What this thread keeps of a scan goes in here; what the draws read is returned, to be applied in the order of the
+// calls (backend.h ScanResult).
 std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Texture& texture, TextureScan&& scan) {
     Impl& i = *impl_;
     if (scan.grid) scan.grid->serial = ++i.grid_serials;
@@ -575,7 +608,7 @@ std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Texture& texture, TextureSca
             facts.has_grid = 1;
             facts.grid = *scan.grid;
         }
-        i.recorder->texture_scanned(&texture, facts);
+        i.calls->texture_scanned(&texture, facts);
     }
     auto result = std::make_unique<TextureScanned>();
     result->texture = &texture;
@@ -590,8 +623,6 @@ std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Geometry& geometry, Geometry
         impl_->cells_meshes++;
         impl_->cells_bytes += geometry.cells_bytes;
     }
-    geometry.address_values = std::move(scan.address_values);
-    geometry.row_memo = RowMemo();   // made without the addresses: all of c[]
     auto result = std::make_unique<GeometryScanned>();
     result->geometry = &geometry;
     result->scan = std::move(scan);
@@ -619,7 +650,10 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
     if (!allocated && reclaim()) allocated = allocate_storage(*texture, error);
     if (allocated) {
         staging_began = create_clock_us();
-        const bool recorded = i.recorder->create_texture(texture.get(), desc, initial, deferred ? &block : nullptr);
+        void* data = nullptr;
+        if (initial) data = stage_texture(i.staging, desc, initial, deferred ? &block : nullptr);
+        const bool recorded = !initial || data;
+        if (recorded) i.calls->texture(texture.get(), desc, data);
         staged = create_clock_us();
         if (!recorded) {
             release_storage(*texture);
@@ -660,13 +694,13 @@ gpu::Texture* GxmDevice::CreateTexture(const gpu::TextureDesc& desc, const gpu::
 void GxmDevice::Release(gpu::Texture* texture) {
     if (!texture) return;
     Impl& i = *impl_;
-    i.recorder->release_texture(texture);
+    i.calls->release(texture);
     cancel_scan(*texture);
     note_use(texture);  // the render thread reads the object until it has played the release
     if (texture->stored) i.textures.release(texture->stored);
     if (texture->target) i.targets.release(texture->target);
     const auto found = i.live_textures.find(texture);
-    i.dead_textures.emplace_back(i.recorder->release_frame(), std::move(found->second));
+    i.dead_textures.emplace_back(release_frame(), std::move(found->second));
     i.live_textures.erase(found);
 }
 
@@ -708,7 +742,7 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         }
     }
     if (stage == gpu::STAGE_VERTEX && i.rows_mode != RowsMode::kAll) plan_constants(*shader, source, attributes);
-    i.recorder->create_shader(shader.get(), stage, attributes);
+    i.calls->shader(shader.get(), stage, attributes);
     i.shaders.push_back(std::move(shader));
     return i.shaders.back().get();
 }
@@ -751,8 +785,12 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
         scan = scan_geometry(vertices, stride, vertex_count, indices, index_count, i.address_wanted);
     void* block = nullptr;
     const uint64_t scanned = create_clock_us();
-    if (geometry->kept && !i.recorder->create_geometry(geometry.get(), vertices, stride, vertex_count, indices,
-                                                       index_count, deferred ? &block : nullptr)) {
+    void* const data = geometry->kept ? stage_geometry(i.staging, vertices, stride, vertex_count, indices,
+                                                       index_count, deferred ? &block : nullptr)
+                                      : nullptr;
+    if (data) {
+        i.calls->geometry(geometry.get(), data, stride, vertex_count, index_count);
+    } else if (geometry->kept) {
         i.geometry.release(geometry->kept);  // never drawn: freed by the next retire
         geometry->kept = nullptr;
         error = "no staging memory";
@@ -792,7 +830,7 @@ gpu::Geometry* GxmDevice::CreateGeometry(const float* vertices, UINT stride, UIN
 void GxmDevice::Release(gpu::Geometry* geometry) {
     if (!geometry) return;
     Impl& i = *impl_;
-    i.recorder->release_geometry(geometry);
+    i.calls->release(geometry);
     cancel_scan(*geometry);
     if (geometry->cells_bytes != 0) {
         i.cells_meshes--;
@@ -802,117 +840,32 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
     i.kept_meshes.add(*geometry->kept, false);
     i.geometry.release(geometry->kept);
     const auto found = i.live_geometry.find(geometry);
-    i.dead_geometry.emplace_back(i.recorder->release_frame(), std::move(found->second));
+    i.dead_geometry.emplace_back(release_frame(), std::move(found->second));
     i.live_geometry.erase(found);
 }
 
 // ---- drawing ------------------------------------------------------------------------------------------------------
 
-void GxmDevice::fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const {
-    const Impl& i = *impl_;
-    for (uint32_t unit = 0; unit < 4; unit++) {
-        if (!(pixel.samplers >> unit & 1)) continue;
-        const bool cube = pixel.cubes >> unit & 1;
-        const gpu::Texture* bound = info.textures[unit];
-        if (bound && (bound->desc.kind == gpu::KIND_CUBE) == cube) continue;
-        info.textures[unit] = cube ? i.white_cube : i.white_2d;
-        info.samplers[unit] = &i.stand_in_sampler;
-    }
-}
-
-namespace {
-
-// The rows of a geometry drawn by a program with a scale it was not last drawn with. Out of line: once a geometry,
-// program and scale.
-[[gnu::noinline]] void fill_row_memo(const gpu::Shader& vertex, gpu::Geometry& geometry, uint32_t scale_bits) {
-    float scale;
-    std::memcpy(&scale, &scale_bits, sizeof scale);
-    RowMemo& memo = geometry.row_memo;
-    memo.program = &vertex;
-    memo.scale = scale_bits;
-    memo.whole = !address_rows(vertex.constants, geometry.address_values, scale, memo.rows);
-}
-
-// Whether JET2_GXM_ROWS=check compares the draws of this frame. Out of line: the check's alone.
-[[gnu::noinline]] bool frame_checked(const std::vector<uint32_t>& checked, uint32_t frame) {
-    return std::find(checked.begin(), checked.end(), frame) != checked.end();
-}
-
-// The rows a draw with a program that reads through a0 reads: those its kept geometry's addresses reach, else all of
-// c[] (the claim already in info).
-void narrow_rows(const gpu::Shader& vertex, const gpu::Draw& draw, DrawInfo& info) {
-    const ConstantPlan& plan = vertex.constants;
-    gpu::Geometry* const geometry = draw.geometry;
-    if (plan.narrow && geometry != nullptr) {
-        uint32_t scale = 0;   // past the game's constants the block is zero
-        if (draw.vertexConstants != nullptr && draw.vertexConstantBytes >= 4 &&
-            plan.scale_at <= draw.vertexConstantBytes - 4)
-            std::memcpy(&scale, static_cast<const uint8_t*>(draw.vertexConstants) + plan.scale_at, 4);
-        const RowMemo& memo = geometry->row_memo;
-        if (memo.program != &vertex || memo.scale != scale) fill_row_memo(vertex, *geometry, scale);
-        if (!memo.whole) {
-            info.vertex_rows = &memo.rows;
-            return;
-        }
-    }
-    info.whole_palette = true;
-}
-
-}  // namespace
-
-// The path every draw takes: no allocation, no hashing, and the constants are copied only when their generation says
-// they are new (encode.h).
+// The path every draw takes. What is made of it is the recording half's (backend.cpp).
 void GxmDevice::Submit(const gpu::Draw& draw) {
     if (!draw.vertexShader || !draw.pixelShader) return;  // device.cpp sends no such draw
-    Impl& i = *impl_;
-    DrawInfo info(draw);
-#ifdef JET2_GPU_CONSTANT_GENERATIONS
-    info.vertex_generation = draw.vertexConstantsGeneration;
-    info.pixel_generation = draw.pixelConstantsGeneration;
-#endif
-    const gpu::Shader& pixel = *draw.pixelShader;
-    info.vertex_buffer_bytes = draw.vertexShader->buffer_bytes;
-    info.pixel_buffer_bytes = pixel.buffer_bytes;
-    // Decided here, from the game's constants in cached memory (programs.h).
-    info.without_blur =
-        pixel.ref.noblur >= 0 && blur_is_off(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
-    info.without_scale =
-        info.without_blur && scale_is_one(i.bank, pixel.ref, draw.pixelConstants, draw.pixelConstantBytes);
-    if (pixel.samplers) fill_sampled_units(pixel, info);
-    const gpu::Shader& vertex = *draw.vertexShader;
-    // What the decisions need of the vertex constants; the rest of what they read is in the record (decider.h).
-    const VertexAlpha& from = vertex.vertex_alpha;
-    if (from.kind == VertexAlpha::kConstant || from.kind == VertexAlpha::kProduct) {
-        info.vertex_alpha_given = true;
-        info.vertex_alpha.alpha = constant_vertex_alpha(from, draw.vertexConstants, draw.vertexConstantBytes);
-        info.vertex_alpha.input =
-            static_cast<uint32_t>(constant_vertex_input(from, draw.vertexConstants, draw.vertexConstantBytes));
-    }
-    if (vertex.constants.known) {
-        info.vertex_rows = &vertex.constants.claim;
-        if (vertex.constants.relative) narrow_rows(vertex, draw, info);
-    }
-    if (i.rows_mode == RowsMode::kCheck) info.check_rows = frame_checked(i.checked_frames, i.recorder->frame());
-
-    for (const gpu::Texture* texture : info.textures)
-        if (texture != nullptr) info.samples_target |= texture->desc.target;
     if (!release_notes_use.on()) {
         note_use(draw.colour);
         note_use(draw.depth);
-        for (gpu::Texture* texture : info.textures) note_use(texture);
+        for (gpu::Texture* texture : draw.textures) note_use(texture);
         note_use(draw.geometry);
     }
-    i.recorder->submit(draw, info);
+    impl_->calls->draw(draw);
 }
 
 void GxmDevice::ClearColour(gpu::Texture* target, const float rgba[4], const RECT* rects, UINT count) {
     note_use(target);
-    impl_->recorder->clear_colour(target, rgba, rects, count);
+    impl_->calls->clear_colour(target, rgba, rects, count);
 }
 
 void GxmDevice::ClearDepth(gpu::Texture* target, bool depth, bool stencil, float z, uint8_t s) {
     note_use(target);
-    impl_->recorder->clear_depth(target, depth, stencil, z, s);
+    impl_->calls->clear_depth(target, depth, stencil, z, s);
 }
 
 void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
@@ -920,42 +873,44 @@ void GxmDevice::Copy(gpu::Texture* to, gpu::Texture* from) {
     if (to) cancel_scan(*to);
     note_use(to);
     note_use(from);
-    impl_->recorder->copy(to, from);
+    impl_->calls->copy(to, from);
 }
 
 bool GxmDevice::Read(gpu::Texture* texture, std::vector<uint8_t>& pixels, UINT& width, UINT& height) {
     if (!texture) return false;
     note_use(texture);
-    return impl_->recorder->read(texture, pixels, width, height);
+    return impl_->calls->read(texture, pixels, width, height);
 }
 
 void GxmDevice::EndFrame(gpu::Texture* back, UINT width, UINT height) {
     note_use(back);
-    impl_->recorder->set_cells_held(impl_->cells_meshes, impl_->cells_bytes);
-    impl_->recorder->end_frame(back, width, height);
+    impl_->calls->end_frame(back, width, height, impl_->cells_meshes, impl_->cells_bytes);
+    impl_->ended = true;
 }
 
 void GxmDevice::Present() {
-    impl_->recorder->present();
+    impl_->calls->present();
     impl_->frames++;
+    impl_->ended = false;
     retire();
     publish_scans();
 }
 
-void GxmDevice::SetVSync(bool on) { impl_->recorder->set_vsync(on); }
+void GxmDevice::SetVSync(bool on) { impl_->calls->set_vsync(on); }
 
-void GxmDevice::drain() { impl_->ring->drain(); }
+void GxmDevice::drain() { impl_->calls->drain(); }
 
 // ---- counters -----------------------------------------------------------------------------------------------------
 
 Stats GxmDevice::stats() const {
     const Impl& i = *impl_;
+    i.calls->settle();   // the recording half is idle: its counters are read
     const RecorderStats recorder = i.recorder->stats();
     const RingStats& ring = i.ring->stats();
     Stats stats;
     stats.frames = i.frames;
     stats.draws = recorder.draws - i.decider->left_out_draws();
-    stats.dropped_draws = recorder.dropped_draws;
+    stats.dropped_draws = recorder.dropped_draws + (i.writer ? i.writer->dropped_draws() : 0);
     stats.slot_bytes = recorder.slot_bytes;
     stats.vertex_constant_bytes = recorder.vertex_constant_bytes;
     stats.vertex_constant_blocks = recorder.vertex_constant_blocks;
@@ -986,7 +941,16 @@ void GxmDevice::log_stats() {
     if (i.scan_times.report(created, sizeof created)) log(created);
     if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
-    log(stats_line(current - i.logged, now - i.logged_at_ns));
+    const Stats since = current - i.logged;
+    if (i.encoding && since.draws != 0) {
+        const uint64_t bytes = i.writer->draw_packet_bytes();
+        std::string line = "gxm: encode packets: " + std::to_string((bytes - i.logged_packet_bytes) / since.draws) +
+                           " bytes a draw";
+        if (i.player->differing() != 0) line += ", check differs " + std::to_string(i.player->differing());
+        i.logged_packet_bytes = bytes;
+        log(line);
+    }
+    log(stats_line(since, now - i.logged_at_ns));
     i.logged = current;
     i.logged_at_ns = now;
 }
