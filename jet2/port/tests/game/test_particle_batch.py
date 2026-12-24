@@ -1,6 +1,5 @@
-"""Writes DrawKind3 with the edits of jet2/port/game/particle_count_patches.py and particle_batch_patches.py (from the
-user's clone, in memory), and checks that each of its two mesh draws is the game's own unless the batch takes the
-particle, after the count's hooks. The C++ of the batch is test_particle_batch.cpp's."""
+"""Writes DrawKind3 with the edits of jet2/port/game/particle_batch_patches.py (from the user's clone,
+in memory), and checks that each of its two mesh draws is the game's own unless the batch takes the particle. The C++ of the batch is test_particle_batch.cpp's."""
 import runpy
 from pathlib import Path
 
@@ -12,7 +11,7 @@ BATCH = runpy.run_path(str(TESTS.parents[1] / 'game' / 'particle_batch_patches.p
 
 def main():
     body = function_text(shadow_text(BATCH['PARTICLES']), 'void CParticleSystem::DrawKind3(')
-    assert body.count('Jet2ParticleSystem jet2_batch(this->mesh, this->meshFrames != NULL, jet2_m52_on != 0);') == 1
+    assert body.count('Jet2ParticleSystem jet2_batch(this->mesh, this->meshFrames != NULL);') == 1
     assert body.index('this->mesh->flags &= ~8;') < body.index('jet2_batch(') < body.index('for (s = 0;')
     for indent in (3, 6):
         assert body.count(BATCH['batched'](indent)) == 1, indent
