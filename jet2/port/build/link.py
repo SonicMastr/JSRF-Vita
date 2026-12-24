@@ -4,6 +4,7 @@ import collections
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import aliases
 import config
@@ -48,11 +49,20 @@ def prepare_game_objects(paths, objects):
     redefine += [f'--redefine-sym={name}=jet2_game_{name}' for name in ABI_ADAPTERS]
     # the game's constructors are run by host/platform_main.cpp, after the paths are set up
     redefine.append('--rename-section=.init_array=jet2_ctors')
-    copies = []
-    for obj in objects:
-        copy = out / obj.name
-        check([paths.tool('objcopy'), *redefine, obj, copy])
-        copies.append(copy)
+    copies = [out / obj.name for obj in objects]
+    stamp = out / 'objcopy.txt'   # the switches the copies there were made with
+    same = stamp.is_file() and stamp.read_text() == '\n'.join(redefine)
+
+    def copy_one(obj, copy):
+        # a copy is as old as its object, so one that is not is of another version (thinlto.py keeps unchanged ones)
+        if not (same and copy.is_file() and copy.stat().st_mtime_ns == obj.stat().st_mtime_ns):
+            check([paths.tool('objcopy'), *redefine, obj, copy])
+            shutil.copystat(obj, copy)
+
+    stamp.unlink(missing_ok=True)
+    with ThreadPoolExecutor(paths.jobs) as pool:
+        list(pool.map(copy_one, objects, copies))
+    stamp.write_text('\n'.join(redefine))
     wanted = {obj.name for obj in objects}
     for stale in out.glob('*.o'):
         if stale.name not in wanted:

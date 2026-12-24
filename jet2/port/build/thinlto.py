@@ -14,13 +14,14 @@ Two rules keep the link's meaning:
 ThinLTO's back end does not see the units' -fno-vectorize and -fno-slp-vectorize and vectorizes by default. NEON's
 floats flush denormals to zero and replace NaNs, which the game's do not, so it is told not to (BACK_END_OPTIONS).
 
-libLTO's cache is not used: its key leaves out BACK_END_OPTIONS, so it served objects made before they were set.
+libLTO keeps the objects of units that did not change, nor anything they inline, in a cache. Its key leaves out
+BACK_END_OPTIONS, so the cache's folder is named by them, the processor and the library (cache_folder).
 
 libLTO runs in a process of its own (this file with a job as its argument), so a crash of it fails the build."""
 import ctypes
+import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,7 @@ def load_library():
         'thinlto_codegen_add_must_preserve_symbol': (None, [pointer, name, ctypes.c_int]),
         'thinlto_codegen_set_cpu': (None, [pointer, name]),
         'thinlto_codegen_set_pic_model': (ctypes.c_bool, [pointer, ctypes.c_int]),
+        'thinlto_codegen_set_cache_dir': (None, [pointer, name]),
         'thinlto_codegen_process': (None, [pointer]),
         'thinlto_module_get_num_objects': (ctypes.c_uint, [pointer]),
         'thinlto_module_get_object': (ObjectBuffer, [pointer, ctypes.c_uint]),
@@ -79,6 +81,19 @@ def defined_symbols(lto, data):
     return names
 
 
+def cache_folder(top, options=None, cpu=CPU, library=LIBRARY):
+    """Where libLTO keeps objects made with these options, by this library."""
+    made_by = Path(library).resolve().stat()
+    key = [[o.decode() for o in options or BACK_END_OPTIONS], cpu.decode(), made_by.st_size, made_by.st_mtime_ns]
+    return Path(top) / hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
+
+
+def write_if_other(path, data):
+    """Leaves an object that is the same as it was, with its time: the link's step before it skips those."""
+    if not (path.is_file() and path.read_bytes() == data):
+        path.write_bytes(data)
+
+
 def run_job(job):
     """The libLTO process: the units of job['modules'] to the objects job['objects']."""
     os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:job['jobs']])   # libLTO takes a thread per processor
@@ -101,6 +116,9 @@ def run_job(job):
             lto.thinlto_codegen_add_must_preserve_symbol(generator, name, len(name))
     lto.thinlto_codegen_set_cpu(generator, CPU)
     lto.thinlto_codegen_set_pic_model(generator, PIC_MODEL_STATIC)
+    cache = cache_folder(job['cache'])
+    cache.mkdir(parents=True, exist_ok=True)
+    lto.thinlto_codegen_set_cache_dir(generator, str(cache).encode())   # libLTO drops what is unused for a week
     lto.thinlto_codegen_process(generator)
     # the objects come in the order the modules went in
     targets = [target for module, target in zip(job['modules'], job['objects']) if [module, target] not in natives]
@@ -109,7 +127,7 @@ def run_job(job):
         raise SystemExit(f'thinlto: {count} objects for {len(targets)} modules')
     for index, target in enumerate(targets):
         buffer = lto.thinlto_module_get_object(generator, index)
-        Path(target).write_bytes(ctypes.string_at(buffer.data, buffer.size))
+        write_if_other(Path(target), ctypes.string_at(buffer.data, buffer.size))
     Path(job['natives']).write_text(json.dumps(natives))
 
 
@@ -127,13 +145,13 @@ def strong_definitions(nm, objects):
 def native(paths, bitcode, host_objects, flags):
     """The game's native objects from its bitcode, in paths.objects/'game-lto'. flags: the units' compile flags."""
     out = paths.objects / 'game-lto'
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
     targets = [out / (module.stem + '.o') for module in bitcode]
+    for stale in set(out.glob('*.o')) - set(targets):
+        stale.unlink()
     job = {'modules': [str(m) for m in bitcode], 'objects': [str(t) for t in targets],
            'overridden': sorted(strong_definitions(paths.tool('nm'), host_objects)), 'jobs': paths.jobs,
-           'natives': str(paths.out / 'lto-natives.json')}
+           'natives': str(paths.out / 'lto-natives.json'), 'cache': str(paths.out / 'lto-cache')}
     job_file = paths.out / 'lto-job.json'
     job_file.write_text(json.dumps(job))
     result = subprocess.run([sys.executable, __file__, str(job_file)])

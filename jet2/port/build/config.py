@@ -34,7 +34,7 @@ def sample_profile_of(environment):
 
 
 # The game's, the host's and the port's units are compiled with it (flags.profile_use); its bytes are part of every
-# unit's key (compiler.shared_digest).
+# unit's identity (compiler.tools_of).
 SAMPLE_PROFILE = sample_profile_of(os.environ)
 
 
@@ -51,7 +51,7 @@ class Paths:
         self.xdk = environment_path('XDK_INCLUDE', str(self.jet2.parent / 'xdk' / 'include'))
         self.sdk = environment_path('VITASDK', '/usr/local/vitasdk')
         self.out = environment_path('JET2_PORT_BUILD', str(Path.home() / '.cache' / 'jet2-port'))
-        self.jobs = min(int(os.environ.get('JET2_JOBS', '8')), 8)
+        self.jobs = max(1, int(os.environ.get('JET2_JOBS') or (os.cpu_count() or 8) - 4))   # some left for the rest
         for source in (REPO, self.jet2):
             if self.out == source or source in self.out.parents:
                 sys.exit(f'jet2 port: the output folder {self.out} must not be inside {source}')

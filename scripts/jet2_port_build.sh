@@ -7,7 +7,10 @@
 #   JET2             a clone of Jet2 with its Jet2Decomp submodule. Only read: every change is made on a shadow copy.
 #   XDK_INCLUDE      the XDK 4361's headers (default: xdk/include beside the clone). Never committed.
 #   JET2_PORT_BUILD  where everything is written (default $HOME/.cache/jet2-port; not inside the repository or clone)
-#   JET2_JOBS        compilers at a time (default and maximum 8)
+#   JET2_JOBS        compilers at a time (default: the processors less four)
+#   JET2_MIRROR      where the sources are copied to when they are on a Windows drive (default $HOME/.cache/jet2-tree),
+#                    because WSL reads that drive slowly; 0 builds from where they are. Only what changed is copied, and
+#                    the sources may be worked on again as soon as the "mirror:" lines are out.
 #   JET2_LTO         0 builds the game's units without cross-unit inlining (jet2/port/build/thinlto.py), to compare
 #   JET2_GAME_FLAGS  flags added to every game unit, for diagnostic builds (jet2/port/build/check_waits.py)
 #   JET2_SAMPLE_PROFILE  a sample profile for clang, written by tools/razor/sample_profile.py from a Razor CPU capture
@@ -21,4 +24,25 @@ set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
+
+out="${JET2_PORT_BUILD:-$HOME/.cache/jet2-port}"
+mkdir -p "$out"
+exec 9> "$out/build.lock"
+flock 9   # one build at a time in an output folder
+
+case "$repo:${JET2_MIRROR:-}" in
+*:0) ;;
+/mnt/?/*)
+    : "${JET2:?set JET2 to the Jet2 clone}"
+    clone="$(cd "$JET2" && pwd)"
+    export XDK_INCLUDE="${XDK_INCLUDE:-$(dirname "$clone")/xdk/include}"
+    mirror="${JET2_MIRROR:-$HOME/.cache/jet2-tree}"
+    copy="$repo/jet2/port/build/mirror.py"
+    python3 "$copy" "$repo" "$mirror/port" jet2/port
+    python3 "$copy" "$clone" "$mirror/clone" src host x64 tools Jet2Decomp/src build.py VERSION
+    python3 "$copy" "$XDK_INCLUDE" "$mirror/xdk" .
+    repo="$mirror/port"
+    export JET2="$mirror/clone" XDK_INCLUDE="$mirror/xdk"
+    ;;
+esac
 exec python3 "$repo/jet2/port/build/vita_build.py" "$@"

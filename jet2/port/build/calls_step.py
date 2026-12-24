@@ -1,6 +1,6 @@
 """The build's steps for the device thread (jet2/port/calls, spec M30-D2): the generated files, the forced header of
-Jet2's three device-layer units, what the units' keys hold besides their includes, the trampolines of the waiting
-entries and the check that every entry of the device layer is one the table knows."""
+Jet2's three device-layer units, the trampolines of the waiting entries and the check that every entry of the device
+layer is one the table knows."""
 import sys
 
 import config
@@ -37,19 +37,6 @@ def forced_header(paths, source):
     if not is_device_layer(paths, source):
         return []
     return ['-include', str(folder(paths) / 'rename.h')]
-
-
-def key_bytes(paths, source):
-    """What a host or port unit's key holds besides its quoted includes, so that a change builds it again: calls/'s
-    headers and the generated names, and the renames for the device layer (-include is no include the closure sees). The
-    game's and the platform's units see none of them."""
-    port_unit = config.PORT in source.parents and config.PORT / 'platform' not in source.parents
-    if not (port_unit or is_host_unit(paths, source)):
-        return b''
-    read = sorted((config.PORT / 'calls').glob('*.h')) + [folder(paths) / 'waiting_names.h']
-    if is_device_layer(paths, source):
-        read.append(folder(paths) / 'rename.h')
-    return b''.join(header.name.encode() + header.read_bytes() for header in read)
 
 
 def trampolines(paths):
