@@ -58,9 +58,9 @@ def host_edits():
          '\tb.parameterMask |= s_listenerMarks.since(b.jet2_listenerSeen);   // [jet2/port/audio] the commits since\n'
          '\tbool disabled = ', 1, 'a buffer takes the commits it has not seen'),
         (FILE, _WALK_OLD, _WALK_NEW, 1, 'the commit walks the sounds that play'),
-        (FILE, '\ts_buffers.push_back(b);\n\tSend(*b);\n',
+        (FILE, '\ts_buffers.push_back(b);\n',
          '\tb->jet2_listenerSeen = s_listenerMarks.commits;   // [jet2/port/audio] the commits before it are not its\n'
-         '\ts_buffers.push_back(b);\n\tSend(*b);\n', 1, 'a new buffer has seen the commits so far'),
+         '\ts_buffers.push_back(b);\n', 1, 'a new buffer has seen the commits so far'),
         (FILE, '\tif (flags & 2) jet2audio::Sought(*b);\n',
          '\tif (Is3D(*b) && !b->jet2_placed) {   // [jet2/port/audio] a commit walks it while it plays\n'
          '\t\tb->jet2_placed = true;\n'

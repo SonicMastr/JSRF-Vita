@@ -5,7 +5,7 @@ What becomes of each entry point. "Game lock": the game's callers among themselv
 takes. "Order": it leaves the mixer the voice's settings, taken at the start of the voice's next mix (Send). "Stops the
 mixer": it takes the mix lock as well (MixerStopped), which the mixer holds while it mixes a voice.
 
-    CreateSoundBuffer                          stops the mixer (the list it walks); order
+    CreateSoundBuffer                          stops the mixer (the list it walks)
     AddRef                                     an atomic count
     Release                                    stops the mixer, at every count: the game frees samples after it
     SetBufferData                              stops the mixer (the samples); order
@@ -61,6 +61,7 @@ _LOCKS_NEW = (
     '\t~PostLocked() { LeaveCriticalSection(&s_postLock); }\n'
     '};\n'
     'void Send(Buffer & b) {\n'
+    '\tif (!b.jet2_twin) return;   // it has never played: the mixer has nothing of it yet\n'
     '\tPostLocked post;\n'
     '\tjet2audio::WriteOrder(b);\n'
     '}\n')
@@ -113,11 +114,9 @@ def host_edits():
 
         # --- the calls that stop the mixer ---
         (FILE, '\tLocked lock;\n\ts_buffers.push_back(b);\n',
-         '\tb->jet2_twin = jet2audio::NewTwin(*b);\n'
          '\tMixerStopped stopped;\n'
          '\tLocked lock;\n'
-         '\ts_buffers.push_back(b);\n'
-         '\tSend(*b);\n', 1, 'a new buffer and its twin'),
+         '\ts_buffers.push_back(b);\n', 1, 'a new buffer, into the list the mixer walks'),
         (FILE, '\tLONG refs = InterlockedDecrement(&b->refs);\n'
                '\tif (!refs) {\n'
                '\t\tLocked lock;\n',
@@ -144,6 +143,7 @@ def host_edits():
          '\t\t\tConvertPitch(*b);\n\t\t}\n\t}\n'
          '\tif (flags & 2) jet2audio::Sought(*b);\n'
          '\tjet2audio::Played(*b, start);\n'
+         '\tif (!b->jet2_twin) b->jet2_twin = jet2audio::NewTwin(*b);   // its first play\n'
          '\tSend(*b);\n'
          '\treturn S_OK;\n', 1, "a play's order"),
         (FILE, '\tLocked lock;\n\tb->playing = false;\n',

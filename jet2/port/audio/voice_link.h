@@ -5,7 +5,8 @@
 // the game thread parked about 11 times a frame on it (Razor, the market of Dogenzaka Hill). Now each buffer is two:
 //
 //   the buffer   the game's, as before: its calls change it under the game's lock, which the mixer never takes
-//   its twin     the mixer's (Buffer::jet2_twin), what MixVoice runs on; the game makes and deletes it, nothing else
+//   its twin     the mixer's (Buffer::jet2_twin), what MixVoice runs on; the game makes it at the buffer's first play
+//                and deletes it, and does nothing else with it
 //   the order    at the end of a call that changes what the mixer reads, the game leaves one (Buffer::jet2_link): the
 //                voice's settings as they are now, and counts of the plays, starts and seeks there have been. It is
 //                written and taken under the post lock, which is held to copy a few dozen words, never while mixing
@@ -87,7 +88,8 @@ struct VoiceLink {
 
 // ---------------------------------------------------------------- the game's side, under the game's lock
 
-// The twin of a new buffer: what never changes is its own, the rest comes with the first order.
+// The twin of a buffer, made at its first play (a twin is some 7 KB, and much of a sound bank is never played): what
+// never changes is its own, the rest comes with the first order.
 template <class Buffer>
 Buffer * NewTwin(const Buffer & b) {
 	Buffer * twin = new Buffer();
