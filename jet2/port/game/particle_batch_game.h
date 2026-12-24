@@ -50,7 +50,7 @@ inline CVertexShader * jet2_particle_shader(unsigned row) {
 // One system's particles. The constructor decides for the system; add() takes a particle where the game would draw it.
 class Jet2ParticleSystem {
 public:
-	Jet2ParticleSystem(Progress * mesh, bool frames, bool counting) : mesh_(NULL) { take(mesh, frames, counting); }
+	Jet2ParticleSystem(Progress * mesh, bool frames) : mesh_(NULL) { take(mesh, frames); }
 
 	~Jet2ParticleSystem() { flush(); }
 
@@ -67,8 +67,8 @@ public:
 
 private:
 	// Whether the system is one the batch takes, and then the mesh's corners in the batch; mesh_ is set only then.
-	void take(Progress * mesh, bool frames, bool counting) {
-		if (counting || frames || mesh == NULL || !jet2_m52_batch_on()) return;
+	void take(Progress * mesh, bool frames) {
+		if (frames || mesh == NULL || !jet2_m52_batch_on()) return;
 		if (*reinterpret_cast<const void * const * const *>(mesh) != _ZTV8Progress + 2) return jet2_batch_refused(1);
 		if (mesh->drawMode != 4 || mesh->entryList == NULL || mesh->matrixCount != 1 || (mesh->flags & 0x10) ||
 		    mesh->shaderIndex >= 4 || mesh->drawEntryRange != &Progress::DrawEntryPrimitives)
