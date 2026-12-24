@@ -172,6 +172,7 @@ a speed switch (on unless `=0`):
 | Switch | What it keeps |
 |---|---|
 | `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
+| `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
 
 `JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
 once a second (`gxm/draw_changes.h`):
