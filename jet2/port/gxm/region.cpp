@@ -6,19 +6,12 @@
 #include <string>
 
 #include "alpha.h"
+#include "alpha_rows.h"
 
 namespace jet2::gxm {
 namespace {
 
 constexpr uint32_t kCells = AlphaGrid::kCells;
-
-// A texel of alpha 255 lowers no cell, and most texels of a texture are that: they are left before the two divisions,
-// which the Cortex-A9 does in software (a 512 by 512 texture has 262,144 texels, and a grid is built at every load).
-void lower(AlphaGrid& grid, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t alpha) {
-    if (alpha == 255) return;
-    uint8_t& cell = grid.smallest[y * kCells / height][x * kCells / width];
-    cell = std::min(cell, alpha);
-}
 
 // floor(a / b) for b > 0: C++ rounds the quotient of a negative a towards zero.
 int32_t floor_div(int32_t a, int32_t b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
@@ -37,25 +30,6 @@ uint32_t wrapped_cells(int32_t first, int32_t last) {
     const uint32_t bits = (1u << count) - 1;
     const uint32_t at = static_cast<uint32_t>(first) % kCells;   // right for a negative first: 16 divides 2^32
     return (bits << at | bits >> (kCells - at)) & all;
-}
-
-// The cells of one axis, one bit each, where a sample can read texel `x` of a level of `size` texels. With the margin
-// (fold_alpha_level) the sample's coordinate is in [(x - 1.5) / size, (x + 2.5) / size), and a cell is 1/16 wide. The
-// last cell is taken whole even when the range ends at its start.
-uint32_t cells_reading(uint32_t x, uint32_t size) {
-    const int32_t cells = static_cast<int32_t>(kCells);
-    const int32_t texel = static_cast<int32_t>(x), texels = static_cast<int32_t>(size);
-    const int32_t first = floor_div((2 * texel - 3) * (cells / 2), texels);
-    const int32_t last = floor_div((2 * texel + 5) * (cells / 2), texels);
-    return wrapped_cells(first, last);
-}
-
-void lower_cells(AlphaGrid& grid, uint32_t rows, uint32_t columns, uint8_t alpha) {
-    for (uint32_t row = 0; row < kCells; ++row) {
-        if ((rows >> row & 1) == 0) continue;
-        for (uint32_t column = 0; column < kCells; ++column)
-            if (columns >> column & 1) grid.smallest[row][column] = std::min(grid.smallest[row][column], alpha);
-    }
 }
 
 // The cells, one bit each, that hold the texels `first` to `last` of a row or column of `size` texels.
@@ -282,31 +256,155 @@ int program_source(std::string_view hlsl, int set) {
     return found;
 }
 
+// ---- the grid's build -----------------------------------------------------------------------------------------
+//
+// A level lowers each cell to the smallest alpha of the texels that the cell's samples can read: the columns of its
+// texels and their rows, each a set of cells by itself (cells_reading, or the cell of the texel for the first level).
+// So the level is walked as runs of texels along each axis that share their cells: the texels of a run of rows are
+// lowered into one row of column minima, and each run of columns of that row lowers its cells, without a division or a
+// cell for any texel. A texel of alpha 255 lowers nothing, and a run of them is left.
+
+// The texels from the previous run's end to `end`, which the same cells hold (bit n: cell n).
+struct Run {
+    uint32_t end;
+    uint32_t cells;
+};
+
+void add_run(std::vector<Run>& runs, uint32_t x, uint32_t cells) {
+    if (!runs.empty() && runs.back().cells == cells) runs.back().end = x + 1;
+    else runs.push_back(Run{x + 1, cells});
+}
+
+// The runs of the first level's texels: texel x is in cell x * kCells / size. The quotient is carried from texel to
+// texel, so there is no division.
+std::vector<Run> first_level_runs(uint32_t size) {
+    std::vector<Run> runs;
+    runs.reserve(std::min(size, kCells));
+    uint32_t cell = 0, rest = 0;
+    for (uint32_t x = 0; x < size; ++x) {
+        add_run(runs, x, 1u << cell);
+        for (rest += kCells; rest >= size; rest -= size) ++cell;
+    }
+    return runs;
+}
+
+// The runs of a further level's texels. With the margin (region.h fold_alpha_level) a sample that reads texel x of a
+// level of `size` texels has its coordinate in [(x - 1.5) / size, (x + 2.5) / size), and a cell is 1/16 wide, so the
+// cells are floor((2x - 3) * 8 / size) to floor((2x + 5) * 8 / size); the last is taken whole even when the range ends
+// at its start. The numerators grow by 16 a texel, so the two quotients are carried and nothing is divided a texel.
+std::vector<Run> read_runs(uint32_t size) {
+    std::vector<Run> runs;
+    runs.reserve(std::min(size, 4 * kCells));
+    const int32_t texels = static_cast<int32_t>(size), half = static_cast<int32_t>(kCells / 2);
+    int32_t first = floor_div(-3 * half, texels), last = floor_div(5 * half, texels);
+    int32_t first_rest = -3 * half - first * texels, last_rest = 5 * half - last * texels;
+    for (uint32_t x = 0; x < size; ++x) {
+        add_run(runs, x, wrapped_cells(first, last));
+        for (first_rest += 2 * half; first_rest >= texels; first_rest -= texels) ++first;
+        for (last_rest += 2 * half; last_rest >= texels; last_rest -= texels) ++last;
+    }
+    return runs;
+}
+
+// Lowers `grid` by the texels of a level of `width` texels across: `down` and `across` are the runs of its rows and
+// columns, and lower_row(y, column) lowers column[x] by the alpha of texel (x, y). Rows are asked for in order. Each
+// aligned group of `same_rows` rows (a power of two) is alike, and one row of it in a run is enough.
+template <typename LowerRow>
+void lower_by_level(AlphaGrid& grid, uint32_t width, const std::vector<Run>& down, const std::vector<Run>& across,
+                    uint32_t same_rows, LowerRow&& lower_row) {
+    std::vector<uint8_t> column(width);
+    uint32_t y = 0;
+    for (const Run& rows_run : down) {
+        std::memset(column.data(), 255, width);
+        // y | (same_rows - 1) is the last row of y's group
+        for (; y < rows_run.end; y = std::min((y | (same_rows - 1)) + 1, rows_run.end)) lower_row(y, column.data());
+        uint8_t cells[kCells];
+        std::memset(cells, 255, sizeof cells);
+        uint8_t smallest_of_all = 255;
+        uint32_t x = 0;
+        for (const Run& columns_run : across) {
+            uint8_t smallest = 255;
+            for (; x < columns_run.end; ++x) smallest = std::min(smallest, column[x]);
+            if (smallest == 255) continue;
+            smallest_of_all = std::min(smallest_of_all, smallest);
+            for (uint32_t left = columns_run.cells; left != 0; left &= left - 1) {
+                uint8_t& cell = cells[__builtin_ctz(left)];
+                cell = std::min(cell, smallest);
+            }
+        }
+        if (smallest_of_all == 255) continue;
+        for (uint32_t left = rows_run.cells; left != 0; left &= left - 1)
+            rows::lower_column(cells, kCells, grid.smallest[__builtin_ctz(left)]);
+    }
+}
+
+bool is_block_format(gpu::Format format) {
+    return format == gpu::FORMAT_BC1 || format == gpu::FORMAT_BC2 || format == gpu::FORMAT_BC3;
+}
+
+// The alphas of the block rows of a level, decoded a row of blocks at a time (rows are asked for in order). With
+// `block_smallest`, each texel of a block takes the block's smallest alpha (of all its 16, past the level's edge too),
+// else its own.
+class BlockRows {
+public:
+    BlockRows(gpu::Format format, const uint8_t* data, uint32_t width, uint32_t row_pitch, bool block_smallest)
+        : format_(format), data_(data), columns_((width + 3) / 4), pitch_(row_pitch), smallest_(block_smallest),
+          texels_(static_cast<size_t>(columns_) * 4 * 4) {}
+
+    // The alphas of texel row y, from the left edge.
+    const uint8_t* row(uint32_t y) {
+        if (y / 4 != decoded_) {
+            decoded_ = y / 4;
+            decode(data_ + static_cast<size_t>(decoded_) * pitch_);
+        }
+        // the blocks' smallest are the same on all four of a block's rows: only one row is made of them
+        return texels_.data() + (smallest_ ? 0 : static_cast<size_t>(y % 4) * columns_ * 4);
+    }
+
+private:
+    void decode(const uint8_t* blocks) {
+        const uint32_t block_bytes = format_ == gpu::FORMAT_BC1 ? 8 : 16, stride = columns_ * 4;
+        uint8_t (*block_min)(const uint8_t*, uint32_t, uint32_t, uint32_t) =
+            format_ == gpu::FORMAT_BC1 ? &min_alpha_bc1 : format_ == gpu::FORMAT_BC2 ? &min_alpha_bc2 : &min_alpha_bc3;
+        for (uint32_t x = 0; x < columns_; ++x, blocks += block_bytes) {
+            if (smallest_) {
+                const uint32_t four = block_min(blocks, 4, 4, block_bytes) * 0x01010101u;
+                std::memcpy(&texels_[x * 4], &four, 4);
+                continue;
+            }
+            uint8_t alphas[16];
+            block_alphas(format_, blocks, alphas);
+            for (uint32_t line = 0; line < 4; ++line)
+                std::memcpy(&texels_[line * stride + x * 4], alphas + 4 * line, 4);
+        }
+    }
+
+    const gpu::Format format_;
+    const uint8_t* const data_;
+    const uint32_t columns_, pitch_;
+    const bool smallest_;
+    std::vector<uint8_t> texels_;   // four rows of columns_ * 4 alphas
+    uint32_t decoded_ = ~0u;
+};
+
 }  // namespace
 
 bool build_alpha_grid(AlphaGrid& grid, gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
                       uint32_t row_pitch) {
     if (width == 0 || height == 0) return false;
     std::memset(grid.smallest, 255, sizeof grid.smallest);
+    if (format != gpu::FORMAT_BGRA8 && !is_block_format(format)) return false;
+    const std::vector<Run> down = first_level_runs(height), across = first_level_runs(width);
     if (format == gpu::FORMAT_BGRA8) {
-        for (uint32_t y = 0; y < height; ++y)
-            for (uint32_t x = 0; x < width; ++x)
-                lower(grid, x, y, width, height, data[static_cast<size_t>(y) * row_pitch + 4 * x + 3]);
-        return true;
-    }
-    uint8_t (*block_min)(const uint8_t*, uint32_t, uint32_t, uint32_t) =
-        format == gpu::FORMAT_BC1 ? &min_alpha_bc1 : format == gpu::FORMAT_BC2 ? &min_alpha_bc2
-        : format == gpu::FORMAT_BC3 ? &min_alpha_bc3 : nullptr;
-    if (block_min == nullptr) return false;
-    const uint32_t block_bytes = format == gpu::FORMAT_BC1 ? 8 : 16;
-    for (uint32_t y = 0; y < height; y += 4) {
-        const uint8_t* row = data + static_cast<size_t>(y / 4) * row_pitch;
-        for (uint32_t x = 0; x < width; x += 4) {
-            const uint8_t alpha = block_min(row + static_cast<size_t>(x / 4) * block_bytes, 4, 4, block_bytes);
-            // every cell a texel of the block is in gets the block's smallest
-            for (uint32_t i = 0; i < 16; ++i)
-                if (x + i % 4 < width && y + i / 4 < height) lower(grid, x + i % 4, y + i / 4, width, height, alpha);
-        }
+        lower_by_level(grid, width, down, across, 1, [data, width, row_pitch](uint32_t y, uint8_t* column) {
+            rows::lower_column_bgra8(data + static_cast<size_t>(y) * row_pitch, width, column);
+        });
+    } else {
+        // every cell a texel of the block is in gets the block's smallest, so a block's four rows are alike
+        BlockRows blocks(format, data, width, row_pitch, true);
+        lower_by_level(grid, width, down, across, 4, [&blocks, width](uint32_t y, uint8_t* column) {
+            rows::lower_column(blocks.row(y), width, column);
+        });
     }
     return true;
 }
@@ -314,25 +412,17 @@ bool build_alpha_grid(AlphaGrid& grid, gpu::Format format, const uint8_t* data, 
 bool fold_alpha_level(AlphaGrid& grid, gpu::Format format, const uint8_t* data, uint32_t width, uint32_t height,
                       uint32_t row_pitch) {
     if (width == 0 || height == 0) return false;
-    const auto fold = [&grid, width, height](uint32_t x, uint32_t y, uint8_t alpha) {
-        if (alpha != 255) lower_cells(grid, cells_reading(y, height), cells_reading(x, width), alpha);
-    };
+    if (format != gpu::FORMAT_BGRA8 && !is_block_format(format)) return false;
+    const std::vector<Run> down = read_runs(height), across = read_runs(width);
     if (format == gpu::FORMAT_BGRA8) {
-        for (uint32_t y = 0; y < height; ++y)
-            for (uint32_t x = 0; x < width; ++x) fold(x, y, data[static_cast<size_t>(y) * row_pitch + 4 * x + 3]);
-        return true;
-    }
-    if (format != gpu::FORMAT_BC1 && format != gpu::FORMAT_BC2 && format != gpu::FORMAT_BC3) return false;
-    const uint32_t block_bytes = format == gpu::FORMAT_BC1 ? 8 : 16;
-    for (uint32_t y = 0; y < height; y += 4) {
-        const uint8_t* row = data + static_cast<size_t>(y / 4) * row_pitch;
-        for (uint32_t x = 0; x < width; x += 4) {
-            const uint8_t* block = row + static_cast<size_t>(x / 4) * block_bytes;
-            for (uint32_t i = 0; i < 16; ++i) {
-                const uint32_t texel_x = x + i % 4, texel_y = y + i / 4;
-                if (texel_x < width && texel_y < height) fold(texel_x, texel_y, block_texel_alpha(format, block, i));
-            }
-        }
+        lower_by_level(grid, width, down, across, 1, [data, width, row_pitch](uint32_t y, uint8_t* column) {
+            rows::lower_column_bgra8(data + static_cast<size_t>(y) * row_pitch, width, column);
+        });
+    } else {
+        BlockRows blocks(format, data, width, row_pitch, false);
+        lower_by_level(grid, width, down, across, 1, [&blocks, width](uint32_t y, uint8_t* column) {
+            rows::lower_column(blocks.row(y), width, column);
+        });
     }
     return true;
 }

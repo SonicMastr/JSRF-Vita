@@ -36,7 +36,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$device" -I "$doctest" "$tests_dir"
 if [ -f "$JET2/host/gpu.h" ]; then
     g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$port_dir/gxm" -I "$doctest" -isystem "$JET2/host" \
         -isystem "$JET2/host/posix" "$tests_dir/region_cost.cpp" "$port_dir/gxm/region.cpp" "$port_dir/gxm/alpha.cpp" \
-        -o "$out/region_cost"
+        "$port_dir/gxm/alpha_rows.cpp" -o "$out/region_cost"
     "$out/region_cost"
 else
     echo "SKIP: $JET2/host/gpu.h not found; the region proof's cost is not measured"

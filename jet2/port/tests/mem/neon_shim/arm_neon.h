@@ -9,6 +9,12 @@ struct uint8x16_t { uint8_t v[16]; };
 struct uint16x8_t { uint16_t v[8]; };
 struct uint32x4_t { uint32_t v[4]; };
 struct uint32x4x2_t { uint32x4_t val[2]; };
+struct uint16x4_t { uint16_t v[4]; };
+struct uint32x2_t { uint32_t v[2]; };
+struct uint8x8x2_t { uint8x8_t val[2]; };
+struct uint16x4x2_t { uint16x4_t val[2]; };
+struct uint32x2x2_t { uint32x2_t val[2]; };
+struct uint8x16x4_t { uint8x16_t val[4]; };
 
 inline uint8x16_t vld1q_u8(const uint8_t* p) { uint8x16_t r; memcpy(r.v, p, 16); return r; }
 inline void vst1q_u8(uint8_t* p, uint8x16_t a) { memcpy(p, a.v, 16); }
@@ -48,3 +54,118 @@ inline uint8x8_t vrshrn_n_u16(uint16x8_t a, int shift) {
     for (int i = 0; i < 8; ++i) r.v[i] = uint8_t((a.v[i] + (1 << (shift - 1))) >> shift);
     return r;
 }
+
+// The intrinsics of alpha_rows_neon.cpp and xbox_texels_neon.cpp.
+
+// VLD4.8: 16 texels of 4 bytes, one channel a register.
+inline uint8x16x4_t vld4q_u8(const uint8_t* p) {
+    uint8x16x4_t r;
+    for (int i = 0; i < 16; ++i)
+        for (int c = 0; c < 4; ++c) r.val[c].v[i] = p[4 * i + c];
+    return r;
+}
+inline uint8x16_t vdupq_n_u8(uint8_t a) { uint8x16_t r; memset(r.v, a, 16); return r; }
+inline uint8x8_t vdup_n_u8(uint8_t a) { uint8x8_t r; memset(r.v, a, 8); return r; }
+inline uint32x4_t vdupq_n_u32(uint32_t a) { return {{a, a, a, a}}; }
+inline uint8x16_t vminq_u8(uint8x16_t a, uint8x16_t b) {
+    for (int i = 0; i < 16; ++i) a.v[i] = a.v[i] < b.v[i] ? a.v[i] : b.v[i];
+    return a;
+}
+inline uint8x8_t vmin_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = a.v[i] < b.v[i] ? a.v[i] : b.v[i];
+    return a;
+}
+// VPMIN.U8: the smaller of each pair of a, then of b.
+inline uint8x8_t vpmin_u8(uint8x8_t a, uint8x8_t b) {
+    uint8x8_t r;
+    for (int i = 0; i < 4; ++i) {
+        r.v[i] = a.v[2 * i] < a.v[2 * i + 1] ? a.v[2 * i] : a.v[2 * i + 1];
+        r.v[4 + i] = b.v[2 * i] < b.v[2 * i + 1] ? b.v[2 * i] : b.v[2 * i + 1];
+    }
+    return r;
+}
+inline uint8_t vget_lane_u8(uint8x8_t a, int lane) { return a.v[lane]; }
+inline uint32_t vgetq_lane_u32(uint32x4_t a, int lane) { return a.v[lane]; }
+inline uint8x16_t vceqq_u8(uint8x16_t a, uint8x16_t b) {
+    for (int i = 0; i < 16; ++i) a.v[i] = a.v[i] == b.v[i] ? 0xFF : 0;
+    return a;
+}
+inline uint8x16_t vsubq_u8(uint8x16_t a, uint8x16_t b) {
+    for (int i = 0; i < 16; ++i) a.v[i] = uint8_t(a.v[i] - b.v[i]);
+    return a;
+}
+inline uint16x8_t vpaddlq_u8(uint8x16_t a) {
+    uint16x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = uint16_t(a.v[2 * i] + a.v[2 * i + 1]);
+    return r;
+}
+inline uint32x4_t vpaddlq_u16(uint16x8_t a) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; ++i) r.v[i] = uint32_t(a.v[2 * i]) + a.v[2 * i + 1];
+    return r;
+}
+
+inline uint8x8_t vorr_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] |= b.v[i];
+    return a;
+}
+inline uint8x8_t vand_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] &= b.v[i];
+    return a;
+}
+inline uint8x8_t vshl_n_u8(uint8x8_t a, int shift) {
+    for (int i = 0; i < 8; ++i) a.v[i] = uint8_t(a.v[i] << shift);
+    return a;
+}
+inline uint8x8_t vshr_n_u8(uint8x8_t a, int shift) {
+    for (int i = 0; i < 8; ++i) a.v[i] = uint8_t(a.v[i] >> shift);
+    return a;
+}
+inline uint8x8_t vtst_u8(uint8x8_t a, uint8x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = (a.v[i] & b.v[i]) ? 0xFF : 0;
+    return a;
+}
+inline uint8x8_t vmovn_u16(uint16x8_t a) {
+    uint8x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = uint8_t(a.v[i]);
+    return r;
+}
+inline uint8x8_t vshrn_n_u16(uint16x8_t a, int shift) {
+    uint8x8_t r;
+    for (int i = 0; i < 8; ++i) r.v[i] = uint8_t(a.v[i] >> shift);
+    return r;
+}
+inline uint8x8x2_t vzip_u8(uint8x8_t a, uint8x8_t b) {
+    uint8x8x2_t r;
+    for (int i = 0; i < 4; ++i) {
+        r.val[0].v[2 * i] = a.v[i];
+        r.val[0].v[2 * i + 1] = b.v[i];
+        r.val[1].v[2 * i] = a.v[4 + i];
+        r.val[1].v[2 * i + 1] = b.v[4 + i];
+    }
+    return r;
+}
+inline uint16x4x2_t vzip_u16(uint16x4_t a, uint16x4_t b) {
+    return {{{{a.v[0], b.v[0], a.v[1], b.v[1]}}, {{a.v[2], b.v[2], a.v[3], b.v[3]}}}};
+}
+inline uint32x2x2_t vuzp_u32(uint32x2_t a, uint32x2_t b) { return {{{{a.v[0], b.v[0]}}, {{a.v[1], b.v[1]}}}}; }
+inline uint16x4_t vreinterpret_u16_u8(uint8x8_t a) { uint16x4_t r; memcpy(r.v, a.v, 8); return r; }
+inline uint16x4_t vreinterpret_u16_u32(uint32x2_t a) { uint16x4_t r; memcpy(r.v, a.v, 8); return r; }
+inline uint32x4_t vreinterpretq_u32_u16(uint16x8_t a) { uint32x4_t r; memcpy(r.v, a.v, 16); return r; }
+inline uint16x8_t vcombine_u16(uint16x4_t a, uint16x4_t b) {
+    uint16x8_t r;
+    memcpy(r.v, a.v, 8);
+    memcpy(r.v + 4, b.v, 8);
+    return r;
+}
+inline uint32x4_t vcombine_u32(uint32x2_t a, uint32x2_t b) { return {{a.v[0], a.v[1], b.v[0], b.v[1]}}; }
+inline uint32x2_t vget_low_u32(uint32x4_t a) { return {{a.v[0], a.v[1]}}; }
+inline uint32x2_t vget_high_u32(uint32x4_t a) { return {{a.v[2], a.v[3]}}; }
+inline uint32x4_t vorrq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; ++i) a.v[i] |= b.v[i];
+    return a;
+}
+inline uint16x8_t vld1q_u16(const uint16_t* p) { uint16x8_t r; memcpy(r.v, p, 16); return r; }
+inline void vst1q_u16(uint16_t* p, uint16x8_t a) { memcpy(p, a.v, 16); }
+inline uint32x4_t vld1q_u32(const uint32_t* p) { uint32x4_t r; memcpy(r.v, p, 16); return r; }
+inline void vst1q_u32(uint32_t* p, uint32x4_t a) { memcpy(p, a.v, 16); }
