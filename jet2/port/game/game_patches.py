@@ -1,5 +1,5 @@
 """Changes of the game's C++ for speed, the one that cross-unit inlining needs (config.PATCH_LISTS), and what late
-ticks need (jet2/port/device/late_ticks.h). The NEON routines the edits call are jet2/vita/engine/GameLoops.cpp's, from
+ticks need (jet2/port/device/late_ticks.h). The NEON routines the edits call are jet2/port/engine/GameLoops.cpp's, from
 the earlier Vita build (claude/wt-jet2 6dd4a6d9)."""
 import re
 from pathlib import Path

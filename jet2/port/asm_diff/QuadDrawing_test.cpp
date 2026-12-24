@@ -1,4 +1,4 @@
-// MUSASHI/QuadDrawing.cpp: the assembly against jet2/vita/engine/QuadDrawing.cpp. Every trial starts two identical
+// MUSASHI/QuadDrawing.cpp: the assembly against jet2/port/engine/QuadDrawing.cpp. Every trial starts two identical
 // buffers, runs the original on one and the C++ on the other, and compares the whole buffer, guard bytes included.
 // Counts of 0 are not run: the original's DEC/JNE loop would run 2^32 times and fault.
 #include "asm_diff.h"

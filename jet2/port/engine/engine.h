@@ -1,9 +1,9 @@
 // Shared by the C++ versions of the engine's hand-written x86 functions (spec M28-D6).
 //
 // Each file of this folder defines, in C++, the functions that one unit of the decompilation has in x86 assembly
-// (the build's copy of the unit keeps only their declarations: jet2/vita/patch_source.py). The arithmetic keeps the
+// (the build's copy of the unit keeps only their declarations: jet2/port/build/patch_source.py). The arithmetic keeps the
 // assembly's order of operations, operation by operation, so on x86 the results are the assembly's bit for bit;
-// jet2/tests/asm_diff builds both for 32-bit x86 and compares them.
+// jet2/port/asm_diff builds both for 32-bit x86 and compares them.
 #pragma once
 
 #include <cmath>

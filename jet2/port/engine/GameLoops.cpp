@@ -1,5 +1,5 @@
 // Vectorised forms of loops of the game's own C++ that cost much time on the Cortex-A9. They are not stand-ins for
-// x86 assembly, unlike the other files of this folder; jet2/vita/patch_source.py points the game's functions here.
+// x86 assembly, unlike the other files of this folder; jet2/port/build/patch_source.py points the game's functions here.
 #include "engine.h"
 
 #if !defined(__i386__) && !defined(__x86_64__)

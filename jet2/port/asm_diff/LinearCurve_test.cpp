@@ -1,4 +1,4 @@
-// MUSASHI/LinearCurve.cpp: the assembly against jet2/vita/engine/LinearCurve.cpp.
+// MUSASHI/LinearCurve.cpp: the assembly against jet2/port/engine/LinearCurve.cpp.
 #include "asm_diff.h"
 
 #include "MUSASHI/CManagerFactory.hpp"

@@ -26,14 +26,14 @@ def key_of(build, command, source, shared, extra=b''):
 def shared_digest(paths):
     """What every unit sees besides its own includes: the forced headers and the XDK's."""
     digest = hashlib.sha256()
-    folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy, config.VITA / 'include',
+    folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy,
                paths.jet2 / 'host', paths.host_patched, config.PORT / 'platform', config.PORT / 'gxm', config.PORT / 'host', config.PORT / 'device',
                config.PORT / 'digest']
     for folder in folders:
         for path in sorted(folder.rglob('*.h')):
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
-    digest.update((config.VITA / 'x86_float_casts.py').read_bytes())
+    digest.update((config.PORT / 'build' / 'x86_float_casts.py').read_bytes())
     if config.SAMPLE_PROFILE:   # the flag names the file; a new profile at the same place compiles everything again
         digest.update(config.SAMPLE_PROFILE.read_bytes())
     return digest.digest()
@@ -47,7 +47,7 @@ def run(command, log):
 
 
 def compile_game_unit(paths, source, obj, log, base):
-    """Optimized IR, then jet2/vita/x86_float_casts.py, then code generation alone (no IR passes again). With
+    """Optimized IR, then x86_float_casts.py, then code generation alone (no IR passes again). With
     config.GAME_LTO the last step makes ThinLTO bitcode instead, which needs the passes (they name the aliases its
     summary lists); they and ThinLTO's cannot fold the rewritten conversions back, which would make a value defined
     where the rewrite's is (negative input) into an undefined one."""
@@ -58,7 +58,7 @@ def compile_game_unit(paths, source, obj, log, base):
     ir, fixed = obj.with_suffix('.ll'), obj.with_suffix('.x86.ll')
     try:
         return (run([*compiler, *base, '-emit-llvm', '-S', str(source), '-o', str(ir)], log)
-                and run(['python3', str(config.VITA / 'x86_float_casts.py'), str(ir), str(fixed)], log)
+                and run(['python3', str(config.PORT / 'build' / 'x86_float_casts.py'), str(ir), str(fixed)], log)
                 and run(['clang', *base, *last_step(), '-c', '-x', 'ir', str(fixed), '-o', str(obj)], log))
     finally:
         ir.unlink(missing_ok=True)

@@ -1,14 +1,10 @@
 """Patches the build's copy of the XDK 4361 headers for a compiler that is not Microsoft's x86 one.
 
-The XDK's headers are the user's own and are never committed (AGENTS rule 3); scripts/jet2_vita_build.sh copies them
-into the build folder and runs this over the copy. Every patch names the text it expects, and the build stops when a
-patch no longer fits, so a different XDK cannot be patched wrongly in silence.
-
-Usage: python patch_xdk.py <folder of the copied headers>
+The XDK's headers are the user's own and are never committed (AGENTS rule 3); xdk.py copies them into the build
+folder and runs this over the copy. Every patch names the text it expects, and the build stops when a patch no
+longer fits, so a different XDK cannot be patched wrongly in silence.
 """
 import re
-import sys
-from pathlib import Path
 
 
 def winnt(text):
@@ -34,8 +30,8 @@ def winbase(text):
 PATCHES = {'winnt.h': winnt, 'winbase.h': winbase}
 
 
-def main():
-    folder = Path(sys.argv[1])
+def apply(folder):
+    """Patches the headers of folder (a Path), in place."""
     for name, patch in PATCHES.items():
         path = folder / name
         if not path.exists():
@@ -51,6 +47,3 @@ def main():
         if plain != text:
             path.write_text(plain, encoding='latin-1', newline='\n')
 
-
-if __name__ == '__main__':
-    main()

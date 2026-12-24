@@ -16,7 +16,7 @@ def main():
     if not commons:
         raise SystemExit(f'commons: no COMM lines in {listing}')
     with open(out, 'w', newline='\n') as file:
-        file.write('@ Written by jet2/vita/commons.py: the commons of the CRI library, zero-filled.\n')
+        file.write('@ Written by jet2/port/build/commons.py: the commons of the CRI library, zero-filled.\n')
         for name, size in commons:
             file.write(f'    .comm {name}, {size}, 8\n')
     print(f'commons: {len(commons)} written')

@@ -1,4 +1,4 @@
-// MUSASHI/ShadowVolumes.cpp: the assembly against jet2/vita/engine/ShadowVolumes.cpp.
+// MUSASHI/ShadowVolumes.cpp: the assembly against jet2/port/engine/ShadowVolumes.cpp.
 //
 // Every loop of the originals is a do-while (a count of 0 runs 2^32 times), so counts start at 1.
 #include "asm_diff.h"

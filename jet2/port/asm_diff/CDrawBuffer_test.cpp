@@ -1,4 +1,4 @@
-// MUSASHI/CDrawBuffer.cpp: the assembly against jet2/vita/engine/CDrawBuffer.cpp.
+// MUSASHI/CDrawBuffer.cpp: the assembly against jet2/port/engine/CDrawBuffer.cpp.
 #include "asm_diff.h"
 
 #include "MUSASHI/MGameGL.hpp"

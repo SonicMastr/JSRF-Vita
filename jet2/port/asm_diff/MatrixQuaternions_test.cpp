@@ -1,4 +1,4 @@
-// MUSASHI/MatrixQuaternions.asm (converted by masm_to_gas.py) against jet2/vita/engine/MatrixQuaternions.cpp.
+// MUSASHI/MatrixQuaternions.asm (converted by masm_to_gas.py) against jet2/port/engine/MatrixQuaternions.cpp.
 //
 // Each trial builds a random matrix stack, runs the original, puts the stack back, runs the C++ and compares the
 // whole stack (the bottom matrix is Quaternion's scratch) and the top-of-stack pointer.

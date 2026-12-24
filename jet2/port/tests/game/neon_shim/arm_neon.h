@@ -1,4 +1,4 @@
-// The NEON intrinsics jet2/vita/engine/GameLoops.cpp and engine.h use, lane by lane in portable C++, so that the loops
+// The NEON intrinsics jet2/port/engine/GameLoops.cpp and engine.h use, lane by lane in portable C++, so that the loops
 // can be compared with the game's scalar code on a PC. (NEON's flush of denormals to zero is not reproduced: positions
 // are never that small.)
 #pragma once

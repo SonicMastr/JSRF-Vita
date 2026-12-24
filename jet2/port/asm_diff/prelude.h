@@ -1,4 +1,4 @@
-// The first thing every unit of the decompiled game sees on the PS Vita (scripts/jet2_vita_build.sh includes it).
+// The first thing every unit of the decompiled game sees on the PS Vita (jet2/port/asm_diff/run.sh includes it).
 //
 // The game and the XDK's headers were written for Microsoft's x86 compiler of 2002. This header says what that
 // compiler said about itself, so the XDK's headers take their x86 Xbox branch, and gives the Microsoft-only words
@@ -43,7 +43,7 @@
 #define _INTEGRAL_MAX_BITS 64
 
 // Calling conventions are x86's: on ARM every function has the one AAPCS convention. (The 32-bit x86 build of the
-// assembly tests, jet2/tests/asm_diff, keeps them: there the original assembly runs with its own conventions.)
+// assembly tests keeps them: there the original assembly runs with its own conventions.)
 #ifndef __i386__
 #define __cdecl
 #define __stdcall

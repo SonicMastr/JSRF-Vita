@@ -1,4 +1,4 @@
-// MUSASHI/MeshLists.cpp: the assembly against jet2/vita/engine/MeshLists.cpp. CopyRows is static in MeshLists.cpp, so
+// MUSASHI/MeshLists.cpp: the assembly against jet2/port/engine/MeshLists.cpp. CopyRows is static in MeshLists.cpp, so
 // its original is reached through its one caller, CVertexDrawBuffer::WriteVertices, with a vertex buffer whose lock
 // gives out the output.
 //

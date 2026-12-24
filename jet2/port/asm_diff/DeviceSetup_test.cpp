@@ -1,4 +1,4 @@
-// MUSASHI/DeviceSetup.cpp: the assembly against jet2/vita/engine/DeviceSetup.cpp.
+// MUSASHI/DeviceSetup.cpp: the assembly against jet2/port/engine/DeviceSetup.cpp.
 #include "asm_diff.h"
 
 #include "MUSASHI/GraphicsInitialize.hpp"

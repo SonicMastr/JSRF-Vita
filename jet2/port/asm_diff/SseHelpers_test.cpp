@@ -1,4 +1,4 @@
-// MUSASHI/SseHelpers.cpp: the assembly against jet2/vita/engine/SseHelpers.cpp.
+// MUSASHI/SseHelpers.cpp: the assembly against jet2/port/engine/SseHelpers.cpp.
 #include "asm_diff.h"
 
 #include "MUSASHI/SseHelpers.hpp"

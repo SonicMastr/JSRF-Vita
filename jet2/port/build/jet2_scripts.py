@@ -2,8 +2,6 @@
 import importlib.util
 import sys
 
-import config
-
 
 def _load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -18,9 +16,3 @@ def load_jet2_build(paths):
     sys.dont_write_bytecode = True   # no __pycache__ in the clone
     sys.path.append(str(paths.jet2 / 'tools'))
     return _load('jet2_build', paths.jet2 / 'build.py')
-
-
-def load_vita(name):
-    """A module of the earlier Vita build, jet2/vita/<name>.py."""
-    sys.dont_write_bytecode = True
-    return _load(f'vita_{name}', config.VITA / f'{name}.py')

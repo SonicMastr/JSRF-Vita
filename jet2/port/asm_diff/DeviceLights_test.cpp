@@ -1,4 +1,4 @@
-// MUSASHI/DeviceLights.cpp: the assembly against jet2/vita/engine/DeviceLights.cpp.
+// MUSASHI/DeviceLights.cpp: the assembly against jet2/port/engine/DeviceLights.cpp.
 //
 // IsSphereInLightRange is static in the original, so it is reached through CDeviceLights::UpdateLightsForSphere (C++
 // in the original), whose D3DDevice_LightEnable calls show what it answered. TransformVertex is MASM in another unit,

@@ -1,10 +1,10 @@
 """The compiler's flags for the two kinds of unit: Jet2's game, and Jet2's host layer.
 
-The game's flags are those of the earlier Vita build that reached the title stage (scripts/jet2_vita_build.sh) plus
-what Jet2's own build.py passes for behaviour (packing by four, zeroed locals, no vectorising)."""
+The game's flags are what this target needs plus what Jet2's own build.py passes for behaviour (packing by four,
+zeroed locals, no vectorising)."""
 import config
 
-# The speed switches of the earlier Vita build, for every unit:
+# The speed switches, for every unit:
 #   -munaligned-access, -fomit-frame-pointer   without the first clang builds every load through a pointer of alignment 1
 #                                              out of bytes (claude/wt-jet2-game 29fb8630, 7d24907c)
 #   -mthumb                                    Thumb-2, as VitaSDK's GCC builds every library; clang's default here is
@@ -60,7 +60,7 @@ def game(paths):
             '-include', str(config.PORT / 'include' / 'posix.h'),
             '-include', str(paths.jet2 / 'x64' / 'include' / 'ptr32.h'),
             f'-I{config.PORT / "include"}', f'-I{paths.jet2 / "x64" / "include"}', f'-I{paths.source}',
-            '-idirafter', str(config.VITA / 'include'), '-idirafter', str(paths.xdk_copy)]
+            '-idirafter', str(paths.xdk_copy)]
 
 
 def host(paths):

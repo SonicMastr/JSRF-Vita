@@ -1,4 +1,4 @@
-// jet2/vita/engine/GameLoops.cpp against the game's scalar code, on the PC (neon_shim), bit for bit.
+// jet2/port/engine/GameLoops.cpp against the game's scalar code, on the PC (neon_shim), bit for bit.
 #include "doctest.h"
 
 #include <math.h>

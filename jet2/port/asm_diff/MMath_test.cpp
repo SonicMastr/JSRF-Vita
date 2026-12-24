@@ -1,4 +1,4 @@
-// MUSASHI/MMath.cpp: the assembly against jet2/vita/engine/MMath.cpp.
+// MUSASHI/MMath.cpp: the assembly against jet2/port/engine/MMath.cpp.
 #include "asm_diff.h"
 
 #include <climits>

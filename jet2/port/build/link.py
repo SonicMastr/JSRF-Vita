@@ -5,9 +5,9 @@ import re
 import shutil
 import subprocess
 
+import aliases
 import config
 import report
-from jet2_scripts import load_vita
 
 SDK_LIBRARIES = ['SDL3', 'SceGxm_stub', 'SceDisplay_stub', 'SceCtrl_stub', 'SceTouch_stub', 'SceAudio_stub',
                  'SceAudioIn_stub', 'SceKernelDmacMgr_stub', 'SceAppMgr_stub', 'SceCommonDialog_stub',
@@ -76,7 +76,7 @@ def prepare_host_objects(paths, objects):
 def commons(paths):
     """CRI's commons (Jet2's CRI/data_00269A40.asm) at the x86 sizes."""
     source = paths.link / 'cri_commons.S'
-    check(['python3', config.VITA / 'commons.py', paths.source / 'CRI' / 'data_00269A40.asm', source])
+    check(['python3', config.PORT / 'build' / 'commons.py', paths.source / 'CRI' / 'data_00269A40.asm', source])
     obj = paths.link / 'cri_commons.o'
     check([paths.tool('gcc'), '-c', source, '-o', obj])
     return obj
@@ -106,9 +106,8 @@ def demangle(paths, names):
 
 
 def alias_script(paths, objects):
-    """Linker script of PROVIDE()s: the folded functions (jet2/vita/aliases.py's naming) and the complete-object
+    """Linker script of PROVIDE()s: the folded functions (aliases.py's naming) and the complete-object
     constructors and destructors that only the base-object form was emitted for (Jet2's C1/C2 rule)."""
-    aliases = load_vita('aliases')
     nm, filt = paths.tool('nm'), paths.tool('c++filt')
     undefined, defined = aliases.symbols(nm, filt, [str(o) for o in objects])
     listing = (paths.source / 'JSRF' / 'aliases.asm').read_text(encoding='latin-1')

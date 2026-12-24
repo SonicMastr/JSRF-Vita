@@ -1,4 +1,4 @@
-// MUSASHI/GraphicsInitialize.cpp: the assembly against jet2/vita/engine/GraphicsInitialize.cpp.
+// MUSASHI/GraphicsInitialize.cpp: the assembly against jet2/port/engine/GraphicsInitialize.cpp.
 #include "asm_diff.h"
 
 #include <cfenv>

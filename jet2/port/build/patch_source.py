@@ -1,7 +1,7 @@
 """Patches the build's shadow copy of the decompiled source for clang and the C++ library of VitaSDK.
 
 The decompilation (Jet2Decomp) is written for Microsoft's compiler of 2002 and is never edited or committed here;
-scripts/jet2_vita_build.sh copies its src/ into the build folder and runs this over the copy. Each patch is an exact
+shadow.py copies its src/ into the build folder and applies these over the copy. Each patch is an exact
 text and how often it must occur, so a changed decompilation stops the build instead of being patched wrongly.
 
 Usage: python patch_source.py <the shadow src folder>
@@ -287,7 +287,7 @@ EDITS += [
 
 
 # The units that hold hand-written x86 (spec M28-D6), with how many functions of each are assembly from the first
-# brace to the last. Such a function becomes its declaration alone; jet2/vita/engine/ defines it in C++.
+# brace to the last. Such a function becomes its declaration alone; jet2/port/engine/ defines it in C++.
 ASSEMBLY_UNITS = {
     'MUSASHI/MMath.cpp': 42, 'MUSASHI/SseHelpers.cpp': 7, 'MUSASHI/CollisionPlane.cpp': 15,
     'MUSASHI/DeviceLights.cpp': 10, 'MUSASHI/LinearCurve.cpp': 7, 'MUSASHI/MeshLists.cpp': 18,
@@ -309,8 +309,8 @@ def declare_assembly_functions(path, expected):
         head = re.sub(r'^static\s+', '', head)
         name = head[:head.index('(')]
         if '::' in name:
-            return f'/* in C++ (jet2/vita/engine): {head} */'
-        return f'{head};   /* in C++ (jet2/vita/engine) */'
+            return f'/* in C++ (jet2/port/engine): {head} */'
+        return f'{head};   /* in C++ (jet2/port/engine) */'
 
     text, count = ASSEMBLY_FUNCTION.subn(declaration, text)
     if count != expected:

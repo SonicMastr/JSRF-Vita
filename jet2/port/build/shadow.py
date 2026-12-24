@@ -6,7 +6,7 @@ import shutil
 
 import config
 import edits as choice
-from jet2_scripts import load_vita
+import patch_source
 
 GAME_FOLDERS = ('JSRF/', 'MUSASHI/', 'CRI/')
 
@@ -62,8 +62,8 @@ def make_rewrite(build):
     return rewrite
 
 
-def apply_vita_edits(patch_source, source):
-    """The single-instruction edits and the engine's assembly units, from jet2/vita/patch_source.py. Returns the
+def apply_patch_source(source):
+    """The single-instruction edits and the engine's assembly units (patch_source.py). Returns the
     edits skipped because Jet2 already changed the text."""
     skipped = []
     for name, old, new, count, why in patch_source.EDITS:
@@ -100,9 +100,7 @@ def apply_vita_edits(patch_source, source):
 def copy_engine(source):
     engine = source / 'ENGINE'
     engine.mkdir(exist_ok=True)
-    for path in sorted((config.VITA / 'engine').glob('*')):
-        if path.name in choice.UNUSED_ENGINE:
-            continue
+    for path in sorted((config.PORT / 'engine').glob('*')):
         shutil.copyfile(path, engine / path.name)
 
 
@@ -123,14 +121,13 @@ def prepare(build, paths):
     # sync_shadow copies the overlays; the two SSE ones give way to the engine's NEON versions.
     for rel in choice.DROPPED_OVERLAYS:
         (paths.source / rel).unlink()
-    skipped = apply_vita_edits(load_vita('patch_source'), paths.source)
+    skipped = apply_patch_source(paths.source)
     copy_engine(paths.source)
     return skipped
 
 
 def prepare_host(paths):
     """Copies of the host files that HOST_EDITS changes; every other host file is compiled where it is."""
-    patch_source = load_vita('patch_source')
     if paths.host_patched.exists():
         if paths.out not in paths.host_patched.parents:
             raise SystemExit(f'shadow: {paths.host_patched} is not inside the output folder')

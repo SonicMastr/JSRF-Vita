@@ -9,12 +9,9 @@ An alias is a second name for the same code, which is right only where the two s
 alike on ARM. The pairs that do not (an integer parameter aliased to a float one: the hard-float convention passes
 those in different registers) are listed in NEEDS_A_FUNCTION and get no alias, so they stay undefined until a
 function is written for them.
-
-Usage: python aliases.py <aliases.asm> <nm> <c++filt> <out.ld> <object files...>
 """
 import re
 import subprocess
-import sys
 
 # Alias names (qualified) whose target takes floats where the alias's callers pass integers, or the reverse.
 NEEDS_A_FUNCTION = {
@@ -61,30 +58,3 @@ def symbols(nm, filt, objects):
         return table
 
     return by_name(undefined), by_name(defined)
-
-
-def main():
-    listing, nm, filt, out = sys.argv[1:5]
-    undefined, defined = symbols(nm, filt, sys.argv[5:])
-    lines, skipped = [], []
-    for alias, target in re.findall(r'^ALIAS <([^>]+)> = <([^>]+)>', open(listing, encoding='latin-1').read(), re.M):
-        name, target_name = qualified(alias), qualified(target)
-        if name.startswith(NOT_THE_GAMES) or name in NEEDS_A_FUNCTION:
-            skipped.append(name)
-            continue
-        wanted = undefined.get(name, [])
-        if not wanted:
-            continue   # no unit calls it by this name
-        targets = defined.get(target_name, [])
-        if len(targets) != 1:
-            raise SystemExit(f'aliases: {name}: {len(targets)} definitions of {target_name}, expected 1')
-        for symbol in wanted:
-            lines.append(f'PROVIDE({symbol} = {targets[0]});   /* {name} is {target_name} */')
-    with open(out, 'w', newline='\n') as file:
-        file.write('/* Written by jet2/vita/aliases.py: the folded functions, each by the name that is defined. */\n')
-        file.write('\n'.join(lines) + '\n')
-    print(f'aliases: {len(lines)} written, {len(skipped)} left for the platform or a function of their own')
-
-
-if __name__ == '__main__':
-    main()

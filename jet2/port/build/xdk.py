@@ -1,4 +1,4 @@
-"""The XDK 4361's headers, copied into the build folder for this compiler (as scripts/jet2_vita_build.sh does).
+"""The XDK 4361's headers, copied into the build folder for this compiler.
 
 The XDK's include folder also holds Microsoft's C and C++ library headers. Here the C library is VitaSDK's, so only
 the headers that neither VitaSDK nor clang has are copied, under lower-case names (the sources and the XDK's own
@@ -6,10 +6,9 @@ headers spell them in several cases, and this file system tells the cases apart)
 are never committed."""
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
-from jet2_scripts import load_vita
+import patch_xdk
 
 
 def prepare(paths):
@@ -34,10 +33,4 @@ def prepare(paths):
             link = paths.xdk_copy / other
             if other != lower and not link.exists():
                 link.symlink_to(lower)
-    patch = load_vita('patch_xdk')   # its main() reads the folder from sys.argv
-    saved = sys.argv
-    sys.argv = ['patch_xdk.py', str(paths.xdk_copy)]
-    try:
-        patch.main()
-    finally:
-        sys.argv = saved
+    patch_xdk.apply(paths.xdk_copy)

@@ -1,4 +1,4 @@
-// MUSASHI/MGameGL.cpp: the assembly against jet2/vita/engine/MGameGL.cpp.
+// MUSASHI/MGameGL.cpp: the assembly against jet2/port/engine/MGameGL.cpp.
 #include "asm_diff.h"
 
 #include "MUSASHI/MGameGL.hpp"

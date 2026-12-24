@@ -17,7 +17,7 @@ what a pointer of 8 bytes forces. The rule here:
 
 Not Jet2's: the fixes for the single x86 instructions inside C++ functions, and the all-assembly functions of the
 engine, which Jet2 replaces with SSE intrinsics (x64/MUSASHI) that need sse2neon. sse2neon is not on this machine,
-so the NEON versions of jet2/vita/engine are used, through jet2/vita/patch_source.py's tables.
+so the NEON versions of jet2/port/engine are used, through patch_source.py's tables.
 """
 import runpy
 
@@ -32,17 +32,12 @@ LP64_ONLY = [
 # The pattern of build.py's X64_REWRITES that must not run: it comments out `typedef char x[cond ? 1 : -1]`.
 LAYOUT_CHECK_REWRITE = r'^[ \t]*typedef char \w+\[.*\? 1 : -1\];.*$'
 
-# Jet2's overlays of the two assembly files of the matrix library are SSE code; jet2/vita/engine has NEON versions.
+# Jet2's overlays of the two assembly files of the matrix library are SSE code; jet2/port/engine has NEON versions.
 DROPPED_OVERLAYS = ['MUSASHI/MatrixStack.cpp', 'MUSASHI/MatrixQuaternions.cpp']
 
-# Files of jet2/vita/engine that are not used here: Jet2's own mechanisms (src/ and virtual_aliases()) already define
-# what they define, and both in one link would be two definitions of each.
-UNUSED_ENGINE = ['FoldedFunctions.cpp']
-
-# Entries of jet2/vita/patch_source.py's EDITS (by file) that this build also needs: the x86 instructions inside C++
-# functions, which Jet2 handles in x64/MUSASHI (not used here).
-# And the three files where the wide text of a 16-bit wchar_t type of its own, a `throw()` and a goto over an
-# initialisation need the same words as in the earlier Vita build.
+# Entries of patch_source.py's EDITS (by file) that this build needs: the x86 instructions inside C++ functions, which
+# Jet2 handles in x64/MUSASHI (not used here). And the three files where the wide text of a 16-bit wchar_t type of its
+# own, a `throw()` and a goto over an initialisation need other words.
 VITA_EDIT_FILES = ['MUSASHI/MMath.cpp', 'MUSASHI/MGameGL.cpp', 'MUSASHI/SmoothNormals.cpp',
                    'JSRF/Files/DemoInitializer.cpp', 'JSRF/Files/FileManager.cpp', 'JSRF/Graffiti/GraffitiTagSave.cpp',
                    'JSRF/Actor/ThrownPickup.cpp']

@@ -1,4 +1,4 @@
-// MUSASHI/MatrixStack.asm (converted by masm_to_gas.py) against jet2/vita/engine/MatrixStack.cpp.
+// MUSASHI/MatrixStack.asm (converted by masm_to_gas.py) against jet2/port/engine/MatrixStack.cpp.
 //
 // Each trial builds a random world (the matrix stack, the look-at matrix, the scratch cells and an arena of
 // vectors), runs the original, puts the world back, runs the C++ and compares every byte of what the two left.
