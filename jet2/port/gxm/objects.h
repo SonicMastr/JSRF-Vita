@@ -78,6 +78,9 @@ struct Shader {
 struct Geometry {
     static constexpr float kNoW = std::numeric_limits<float>::infinity();   // max_w: not known
     jet2gxm::KeptGeometry* kept = nullptr;  // counts, stride, index width and memory (geometry.h)
+    // Of JET2_GXM_RUNS: the whole mesh's box, beside what every draw reads of the object, so that a mesh wholly in or
+    // wholly out of view is decided with no other line of memory (runs.h). Written with `runs`; the decisions'.
+    jet2::gxm::RunBox run_box;
     jet2::gxm::ScanJob* scan = nullptr;       // as Texture's
     std::atomic<bool> ready{false};         // its memory is written (resources.h)
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it

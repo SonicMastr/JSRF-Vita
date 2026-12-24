@@ -112,8 +112,10 @@ void RunPass::held(size_t bytes, bool added) {
 
 bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) {
     if (mode_ == RunsMode::kOff || frames == 0) return false;
+    enum { kDraws, kLeftWhole, kCutMeshes, kTriangles, kOutside, kRunsLooked, kRanges, kDrawnIndices, kIndices,
+           kVertices, kVerticesLeft, kUs, kUntestedDraws, kUntestedVertices };
     const std::atomic<uint32_t>* const counts[kCounts] = {
-        &tally.draws,         &tally.whole,   &tally.triangles,     &tally.outside,
+        &tally.draws,         &tally.whole,   &tally.cut,      &tally.triangles,     &tally.outside,
         &tally.runs,          &tally.ranges,  &tally.drawn_indices, &tally.indices,  &tally.vertices,
         &tally.vertices_left, &tally.us,      &tally.untested,      &tally.untested_vertices};
     uint32_t since[kCounts];
@@ -129,22 +131,24 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
         last_untested_[i] = untested_[i];
         last_untested_vertices_[i] = untested_vertices_[i];
     }
-    without[static_cast<int>(Untested::kOther)] += since[11];
-    vertices[static_cast<int>(Untested::kOther)] += since[12];
+    without[static_cast<int>(Untested::kOther)] += since[kUntestedDraws];
+    vertices[static_cast<int>(Untested::kOther)] += since[kUntestedVertices];
     for (const uint32_t n : without) all += n;
     const uint32_t meshes = meshes_.load(std::memory_order_relaxed);
-    if (since[0] == 0 && all == 0 && meshes == 0) return false;
+    if (since[kDraws] == 0 && all == 0 && meshes == 0) return false;
     const auto a_frame = [frames](uint64_t n) { return static_cast<unsigned long long>((n + frames / 2) / frames); };
     char text[768];
     std::snprintf(text, sizeof text,
-                  "gxm: runs: a frame %llu draws with runs (%llu kept without, %llu left out whole), %llu triangles, "
-                  "%llu out of view; indices %llu of %llu, vertices only left out use %llu of %llu; "
-                  "%llu runs tested, %llu ranges, test %.2f ms; without runs: program %llu (%llu vertices), lines "
-                  "%llu (%llu), one run %llu (%llu), other %llu (%llu); %u meshes hold %llu bytes of runs",
-                  a_frame(since[0]), a_frame(all), a_frame(since[1]), a_frame(since[2]), a_frame(since[3]),
-                  a_frame(since[6]), a_frame(since[7]), a_frame(since[9]), a_frame(since[8]), a_frame(since[4]),
-                  a_frame(since[5]), static_cast<double>(since[10]) / 1e3 / static_cast<double>(frames),
-                  a_frame(without[0]),
+                  "gxm: runs: a frame %llu draws with runs (%llu kept without, %llu left out whole, %llu cut by the "
+                  "view's edge), %llu triangles, %llu out of view; indices %llu of %llu, vertices only left out use "
+                  "%llu of %llu; %llu runs tested, %llu ranges, test %.2f ms; without runs: program %llu (%llu "
+                  "vertices), lines %llu (%llu), one run %llu (%llu), other %llu (%llu); %u meshes hold %llu bytes of "
+                  "runs",
+                  a_frame(since[kDraws]), a_frame(all), a_frame(since[kLeftWhole]), a_frame(since[kCutMeshes]),
+                  a_frame(since[kTriangles]), a_frame(since[kOutside]), a_frame(since[kDrawnIndices]),
+                  a_frame(since[kIndices]), a_frame(since[kVerticesLeft]), a_frame(since[kVertices]),
+                  a_frame(since[kRunsLooked]), a_frame(since[kRanges]),
+                  static_cast<double>(since[kUs]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
                   a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
                   a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes,
                   static_cast<unsigned long long>(bytes_.load(std::memory_order_relaxed)));
@@ -160,9 +164,9 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     };
     const auto untested = [this, &add, &draw] {
         add(tally_.untested, 1);
-        add(tally_.untested_vertices, draw.vertex_count);
+        add(tally_.untested_vertices, draw.plan->vertex_count);
     };
-    if (draw.runs == nullptr || draw.order != draw.runs->order) return untested();
+    if (draw.box->order == CellOrder::kNone || draw.order != draw.box->order) return untested();
     if (!(draw.viewport[2] > 0) || !(draw.viewport[3] > 0) || draw.width == 0 || draw.height == 0) return untested();
     // every 16th test is timed, and counted as 16: the clock costs about what a small mesh's test does
     const bool timed = tests_++ % 16 == 0;
@@ -188,32 +192,38 @@ void RunTester::test(const RunDraw& draw, RunRequest& request) {
     if (!clip_rows(*draw.form, constants_.data(), kConstantBytes, clip)) return untested();
     const RunView view = run_view(clip, draw.viewport, pixels);
 
-    uint32_t mask[kRunWords];
-    RunCounts counts;
-    DrawRange counted[kMaxDrawRanges];
     const bool drawing = mode_ != RunsMode::kCount;
+    DrawRange counted[kMaxDrawRanges];
     DrawRange* const out = drawing ? ranges_of(&request) : counted;
     const uint32_t most = drawing ? request.room : kMaxDrawRanges;
-    const uint32_t count = test_runs(*draw.runs, view, mask, counts) ? run_ranges(*draw.runs, mask, gap_, out, most) : 0;
+    // The whole mesh first, by the box in the geometry: only a mesh the view cuts has its runs looked at.
+    const MeshSide side = mesh_side(*draw.box, view);
+    RunCounts counts;
+    uint32_t count = side == MeshSide::kOut ? 0 : kDrawWhole;
+    if (side == MeshSide::kCut) {
+        uint32_t mask[kRunWords];
+        count = test_runs(*draw.runs, view, mask, counts) ? run_ranges(*draw.runs, mask, gap_, out, most) : 0;
+    }
     if (timed) {
         const auto took = std::chrono::steady_clock::now() - began;
         add(tally_.us, 16 * static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(took).count()));
     }
 
     add(tally_.draws, 1);
-    add(tally_.whole, count == 0);
+    add(tally_.whole, side == MeshSide::kOut || count == 0);
+    add(tally_.cut, side == MeshSide::kCut);
     add(tally_.triangles, draw.runs->triangles);
-    add(tally_.outside, counts.outside_triangles);
-    add(tally_.runs, draw.runs->count);
-    add(tally_.ranges, count);
-    add(tally_.indices, draw.index_count);
-    uint64_t drawn = 0;
-    for (uint32_t i = 0; i < count; ++i) drawn += out[i].count;
+    add(tally_.outside, side == MeshSide::kOut ? draw.runs->triangles : counts.outside_triangles);
+    add(tally_.runs, side == MeshSide::kCut ? draw.runs->count : 0);
+    add(tally_.ranges, count == kDrawWhole ? 1 : count);
+    add(tally_.indices, draw.plan->index_count);
+    uint64_t drawn = count == kDrawWhole ? draw.plan->index_count : 0;
+    for (uint32_t i = 0; count != kDrawWhole && i < count; ++i) drawn += out[i].count;
     add(tally_.drawn_indices, drawn);
-    add(tally_.vertices, draw.vertex_count);
+    add(tally_.vertices, draw.plan->vertex_count);
     if (drawing) {
         request.count = count;
-    } else if (!draw.runs->indices.empty()) {
+    } else if (count != kDrawWhole && !draw.runs->indices.empty()) {
         add(tally_.vertices_left, vertices_left_out(*draw.runs, out, count, scratch_));
     }
 }

@@ -126,6 +126,16 @@ std::unique_ptr<MeshRuns> build_runs(const float* vertices, uint32_t stride_floa
     return runs;
 }
 
+RunBox run_box_of(const MeshRuns* runs) {
+    RunBox box;
+    if (runs == nullptr) return box;
+    std::memcpy(box.centre, runs->centre, sizeof box.centre);
+    std::memcpy(box.half, runs->half, sizeof box.half);
+    box.count = static_cast<uint16_t>(runs->count);
+    box.order = runs->order;
+    return box;
+}
+
 // ---- a draw ------------------------------------------------------------------------------------------------------
 
 RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect& pixels) {
@@ -159,14 +169,14 @@ float margin_of(const float g[4], const float centre[3], const float half[3]) {
     return sum * 1e-5f;
 }
 
-Planes planes_of(const MeshRuns& runs, const RunView& view) {
+Planes planes_of(const float centre[3], const float half[3], const RunView& view) {
     Planes planes;
     for (int i = 0; i < 4; ++i) {
         std::memcpy(planes.screen[i], view.screen[i], sizeof planes.screen[i]);
-        planes.screen[i][3] += margin_of(view.screen[i], runs.centre, runs.half);
+        planes.screen[i][3] += margin_of(view.screen[i], centre, half);
     }
     // 1e-3 besides: w is a distance in the game's units, and libgxm's clamp of w is 1e-5.
-    const float w = margin_of(view.w, runs.centre, runs.half) + 1e-3f;
+    const float w = margin_of(view.w, centre, half) + 1e-3f;
     std::memcpy(planes.w_front, view.w, sizeof view.w);
     std::memcpy(planes.w_behind, view.w, sizeof view.w);
     planes.w_front[3] -= w;
@@ -195,6 +205,7 @@ inline void reach(const float g[4], const float centre[3], const float half[3], 
     spread = std::fabs(g[0]) * half[0] + std::fabs(g[1]) * half[1] + std::fabs(g[2]) * half[2];
 }
 
+#if !JET2_RUNS_NEON
 enum class Side { kBehind, kAcross, kInFront, kOutside };
 
 // Where the box lies: behind the eye, on the eye's plane, in front of it, or in front of it and outside the pixels.
@@ -210,6 +221,7 @@ Side side_of(const Planes& planes, const float centre[3], const float half[3]) {
     }
     return Side::kInFront;
 }
+#endif
 
 #if JET2_RUNS_NEON
 // ---- four runs at a time --------------------------------------------------------------------------------------------
@@ -280,15 +292,27 @@ inline uint32_t bits4(uint32x4_t mask) {
 
 }  // namespace
 
-bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts) {
-    std::memset(mask, 0, kRunWords * sizeof *mask);
-    const Planes planes = planes_of(runs, view);
-    const Side mesh = side_of(planes, runs.centre, runs.half);
-    if (mesh == Side::kBehind || mesh == Side::kOutside) {
-        counts.outside_runs += runs.count;
-        counts.outside_triangles += runs.triangles;
-        return false;
+MeshSide mesh_side(const RunBox& box, const RunView& view) {
+    const Planes planes = planes_of(box.centre, box.half, view);
+    float middle, spread;
+    reach(planes.w_behind, box.centre, box.half, middle, spread);
+    if (middle + spread < 0) return MeshSide::kOut;
+    reach(planes.w_front, box.centre, box.half, middle, spread);
+    if (!(middle - spread > 0)) return MeshSide::kCut;
+    // In front of the eye. A run is left out only where it is outside one edge, which no part of the box's runs can be
+    // while the whole box is on the inner side of every edge.
+    bool inside = true;
+    for (const auto& plane : planes.screen) {
+        reach(plane, box.centre, box.half, middle, spread);
+        if (middle + spread < 0) return MeshSide::kOut;
+        inside &= middle - spread >= 0;
     }
+    return inside ? MeshSide::kWhole : MeshSide::kCut;
+}
+
+bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts) {
+    std::memset(mask, 0, (runs.count + 31) / 32 * sizeof *mask);
+    const Planes planes = planes_of(runs.centre, runs.half, view);
     const Planes steps = in_steps(planes, runs);
     bool any = false;
     // the last run's triangles may be fewer than the others'

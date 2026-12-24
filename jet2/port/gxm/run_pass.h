@@ -19,6 +19,11 @@ namespace jet2::gxm {
 
 struct DrawInfo;
 struct PositionForm;
+}  // namespace jet2::gxm
+namespace jet2gxm {
+struct GeometryPlan;
+}
+namespace jet2::gxm {
 
 enum class RunsMode : uint8_t {
     kOff,     // no runs are made and no draw is tested
@@ -69,7 +74,8 @@ constexpr int kUntested = static_cast<int>(Untested::kCount_);
 // What the requests came to, since the start: written where the draws are decided, read by the device layer's thread. 32 bits, which
 // wrap (an 8-byte atomic needs a library the port does not link).
 struct RunTally {
-    std::atomic<uint32_t> draws{0}, whole{0}, triangles{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
+    // `cut`: draws whose mesh the view's edge cuts; only theirs has its runs looked at (`runs`)
+    std::atomic<uint32_t> draws{0}, whole{0}, cut{0}, triangles{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
         indices{0}, vertices{0}, vertices_left{0}, us{0};
     // the requests it could not test (Untested::kOther)
     std::atomic<uint32_t> untested{0}, untested_vertices{0};
@@ -106,7 +112,7 @@ public:
     bool report(uint64_t frames, const RunTally& tally, std::string& line);
 
 private:
-    static constexpr int kCounts = 13;   // RunTally's
+    static constexpr int kCounts = 14;   // RunTally's
 
     RunsMode mode_ = RunsMode::kOff;
     uint32_t run_triangles_ = kDefaultRunTriangles;
@@ -124,12 +130,13 @@ private:
 // A draw as it is tested.
 struct RunDraw {
     const PositionForm* form;        // the vertex program's
-    const MeshRuns* runs;            // the geometry's, or null
+    const RunBox* box;               // the geometry's
+    const MeshRuns* runs;            // the geometry's, or null; read only for a mesh the view cuts, or to count
     CellOrder order;                 // the triangles the draw makes of the indices
     const float* viewport;           // 4: gpu::Draw::viewport
     RECT scissor;
     uint32_t width, height;          // of the target
-    uint32_t index_count, vertex_count;
+    const jet2gxm::GeometryPlan* plan;   // the geometry's counts, read to count only
 };
 
 // The half where a draw is decided.

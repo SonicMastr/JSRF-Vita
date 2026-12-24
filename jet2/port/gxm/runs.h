@@ -81,6 +81,15 @@ struct MeshRuns {
 std::unique_ptr<MeshRuns> build_runs(const float* vertices, uint32_t stride_floats, uint32_t vertex_count,
                                      const uint32_t* indices, uint32_t index_count, const RunSettings& settings);
 
+// The box of a whole mesh with runs. Its geometry keeps it beside what every draw reads of the object (objects.h), so
+// that a mesh wholly in view or wholly out of it is decided without another line of memory.
+struct RunBox {
+    float centre[3] = {}, half[3] = {};
+    uint16_t count = 0;                  // of runs
+    CellOrder order = CellOrder::kNone;  // kNone: no runs
+};
+RunBox run_box_of(const MeshRuns* runs);   // of a null `runs`: no runs
+
 // ---- a draw ------------------------------------------------------------------------------------------------------
 
 // The clip position a draw's vertex program makes, as dot(row, (p, 1)) of the position p: its x, y and w.
@@ -106,6 +115,13 @@ RunView run_view(const ClipRows& clip, const float viewport[4], const PixelRect&
 struct RunCounts {
     uint32_t outside_runs = 0, outside_triangles = 0;
 };
+enum class MeshSide : uint8_t {
+    kWhole,   // no run can be left out: draw the mesh whole and look at none
+    kOut,     // the whole mesh shows nothing
+    kCut,     // an edge of the view, or the eye's plane, cuts it: its runs are looked at
+};
+MeshSide mesh_side(const RunBox& box, const RunView& view);
+
 // Sets bit n of mask (kRunWords words) for each run n that may show something, and clears the others. False when no run
 // may: the whole mesh shows nothing.
 bool test_runs(const MeshRuns& runs, const RunView& view, uint32_t* mask, RunCounts& counts);

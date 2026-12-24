@@ -160,6 +160,7 @@ struct GeometryScanned final : ScanResult {
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
         geometry->runs = std::move(scan.runs);
+        geometry->run_box = run_box_of(geometry->runs.get());
         if (geometry->runs) run_pass->held(geometry->runs->bytes(), true);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
         geometry->address_values = std::move(scan.address_values);

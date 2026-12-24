@@ -384,6 +384,59 @@ TEST_CASE("runs: outside one edge of the pixels or behind the eye is left out, a
     }
 }
 
+TEST_CASE("runs: a mesh wholly in view is drawn whole, wholly out it is left out, and only a cut one has runs") {
+    const Scene scene = ahead();
+    const auto side = [](const Mesh& mesh, const Scene& of) {
+        return mesh_side(run_box_of(mesh.runs(8).get()), run_view(of.clip, of.viewport, of.pixels));
+    };
+    CHECK(side(square(8, 0, 0), scene) == MeshSide::kWhole);
+    CHECK(side(square(8, 20, 0), scene) == MeshSide::kOut);
+    CHECK(side(square(8, 0, -20), scene) == MeshSide::kOut);
+    CHECK(side(square(8, 14, 0), scene) == MeshSide::kCut);   // the right edge, x = 10, crosses it
+    CHECK(side(square(8, 8, 0), scene) == MeshSide::kCut);
+    Scene behind = ahead();
+    behind.clip.w[2] = -1;
+    CHECK(side(square(8, 0, 0), behind) == MeshSide::kOut);
+    Scene across = ahead();
+    across.clip.w[0] = 1;
+    across.clip.w[2] = 0;
+    CHECK(side(square(8, 0, 0), across) == MeshSide::kCut);
+    CHECK(run_box_of(nullptr).order == CellOrder::kNone);
+    CHECK(run_box_of(nullptr).count == 0);
+    const std::unique_ptr<MeshRuns> runs = square(8, 0, 0).runs(8);
+    CHECK(run_box_of(runs.get()).count == runs->count);
+    CHECK(run_box_of(runs.get()).order == CellOrder::kList);
+}
+
+TEST_CASE("runs: what mesh_side says holds for random meshes and views") {
+    Random random(31);
+    int sides[3] = {};
+    for (int i = 0; i < 1500; ++i) {
+        Mesh mesh = random_mesh(random, random.chance(0.4f));
+        if (random.chance(0.5f))   // a small one, so that many are wholly in or out
+            for (size_t at = 0; at < mesh.vertices.size(); ++at)
+                if (at % 4 != 3) mesh.vertices[at] *= 0.05f;
+        const std::unique_ptr<MeshRuns> runs = mesh.runs(8);
+        if (!runs) continue;
+        const Scene scene = random_scene(random);
+        const RunView view = run_view(scene.clip, scene.viewport, scene.pixels);
+        const MeshSide side = mesh_side(run_box_of(runs.get()), view);
+        ++sides[static_cast<int>(side)];
+        if (side == MeshSide::kOut) {
+            for (uint32_t t = 0; t < runs->triangles; ++t) {
+                REQUIRE(shows_nothing<double>(scene, mesh, t, gpu::CULL_NONE));
+                REQUIRE(shows_nothing<float>(scene, mesh, t, gpu::CULL_NONE));
+            }
+        } else if (side == MeshSide::kWhole) {
+            uint32_t mask[kRunWords];
+            RunCounts counts;
+            test_runs(*runs, view, mask, counts);
+            CHECK(counts.outside_runs == 0);   // nothing is lost by looking at no run
+        }
+    }
+    for (const int n : sides) CHECK(n > 20);
+}
+
 TEST_CASE("runs: meshes no runs are made for") {
     Mesh mesh = square(8, 0, 0);
     CHECK(mesh.runs(8) != nullptr);

@@ -1968,8 +1968,8 @@ TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what
     CHECK(draws[0].geometry == geometry);
     const std::string line = s.runs_line();
     CAPTURE(line);
-    CHECK(line.find("a frame 1 draws with runs (0 kept without, 0 left out whole), 256 triangles, "
-                    "128 out of view; indices 384 of 768, vertices only left out use 81 of 162; 32 runs tested, "
+    CHECK(line.find("a frame 1 draws with runs (0 kept without, 0 left out whole, 1 cut by the view's edge), 256 "
+                    "triangles, 128 out of view; indices 384 of 768, vertices only left out use 81 of 162; 32 runs tested, "
                     "1 ranges") != std::string::npos);
     CHECK(line.find("1 meshes hold") != std::string::npos);
 
@@ -1978,7 +1978,8 @@ TEST_CASE("device: JET2_GXM_RUNS=count makes runs of kept meshes and counts what
     s.submit(geometry);
     const std::string culled = s.runs_line();
     CAPTURE(culled);
-    CHECK(culled.find("(0 kept without, 0 left out whole), 256 triangles, 128 out of view") != std::string::npos);
+    CHECK(culled.find("(0 kept without, 0 left out whole, 1 cut by the view's edge), 256 triangles, "
+                      "128 out of view") != std::string::npos);
 
     h.device->Release(geometry);
     CHECK(s.runs_line().empty());   // no draws, no runs held: nothing to say
@@ -2039,8 +2040,8 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     const std::string line = s.runs_line();
     CAPTURE(line);
     // two tested draws of four; their 1536 indices, 384 submitted
-    CHECK(line.find("a frame 2 draws with runs (2 kept without, 1 left out whole), 512 triangles, "
-                    "384 out of view; indices 384 of 1536") != std::string::npos);
+    CHECK(line.find("a frame 2 draws with runs (2 kept without, 1 left out whole, 1 cut by the view's edge), "
+                    "512 triangles, 384 out of view; indices 384 of 1536") != std::string::npos);
     CHECK(line.find("without runs: program 1 (162 vertices), lines 1 (162), one run 0 (0), other 0 (0)") !=
           std::string::npos);
 }
