@@ -393,6 +393,7 @@ bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
         out.indices = kept.indices();
         out.index_count = kept.plan.index_count;
         out.stride = kept.plan.stride;
+        out.layout = kept.plan.layout;
         out.index32 = !kept.plan.index16;
     } else {
         out.vertices = draw.vertices;
@@ -495,6 +496,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     }
     setup.target = colour != nullptr ? colour->format : gpu::FORMAT_BGRA8;
     setup.stride = static_cast<uint16_t>(stream.stride);
+    setup.layout = stream.layout;
     setup.index32 = stream.index32;
     setup.without_blur = draw.without_blur;
     setup.without_scale = draw.without_scale;
@@ -643,7 +645,8 @@ bool GxmSink::draw_display_scene(TextureEntry* picture, uint32_t width, uint32_t
     Timed timed(current_frame_.scene_us);
     GxmContext* context = config_.context;
     const DisplayBuffer& display = presenter_.drawing();
-    RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, 1);
+    // the back buffer's passes share this target (the same size), and whoever asks first sets its scene count
+    RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, kScenesPerTarget);
     std::string error;
     DepthSurface* depth = spare_depth_.get(kDisplayWidth, kDisplayHeight, error);
     if (target == nullptr || depth == nullptr) {
@@ -896,7 +899,7 @@ void GxmSink::report(uint32_t frame) {
     const auto mean = [](uint64_t sum) { return static_cast<unsigned>(sum / kLogFrames); };
     char text[900];
     int at = std::snprintf(text, sizeof text,
-                           "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur (%u noscale), %u copies, %u reads; cpu1 us: decode %u, state %u, draw %u, "
+                           "gxm: frame %u: per frame: %u scenes, %u draws, %u indices, blur %u/%u noblur (%u noscale), %u copies, %u reads; render thread us: decode %u, state %u, draw %u, "
                            "scene %u, gpu wait %u, queue wait %u, upload %u, idle %u, wall %u; errors %u, failed calls %u",
                            frame, mean(w.scenes), mean(w.draws), mean(w.indices), mean(w.blur_draws), mean(w.noblur_draws), mean(w.noscale_draws), mean(w.copies), mean(w.reads), mean(w.decode_us), mean(w.state_us), mean(w.draw_us),
                            mean(w.scene_us), mean(w.wait_us), mean(w.queue_us), mean(w.upload_us), mean(w.idle_us), mean(w.wall_us),

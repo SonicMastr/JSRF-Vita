@@ -1,8 +1,10 @@
-"""Writes Jet2's host/sound.cpp as the port's build edits it, for the link tests (../run.sh), outside the repository
-(Jet2 has no licence): the build's edits, audio/sound_patches.py, and unless --before, audio/link_patches.py and
-audio/listener_patches.py.
+"""Writes a host file of Jet2's (sound.cpp or spatial.cpp) as the port's build edits it, for the link tests (run.sh),
+outside the repository (Jet2 has no licence): the build's edits and audio/sound_patches.py, then audio/link_patches.py
+and audio/listener_patches.py unless --before, then audio/mixer_patches.py unless --before or --today.
 
-    JET2=<clone> python3 patched_sound.py <out file> [--before]
+    JET2=<clone> python3 patched_sound.py <out file> [--before | --today]
+
+The file is chosen by the out file's name: spatial*.cpp is spatial.cpp, any other is sound.cpp.
 """
 import os
 import sys
@@ -16,28 +18,32 @@ for folder in ('audio', 'build', 'device'):
 import check_patches  # noqa: E402
 import link_patches  # noqa: E402
 import listener_patches  # noqa: E402
+import mixer_patches  # noqa: E402
 import sound_patches  # noqa: E402
 
 JET2 = Path(os.environ.get('JET2', '/mnt/c/Users/jaylo/jsrf-ref/Jet2'))
 
 
-def patched(with_link):
-    """The text of the patched sound.cpp; the edits' anchors must all match."""
-    lists = [[edit for edit in check_patches.build_host_edits() if edit[0] == 'sound.cpp'], sound_patches.host_edits()]
+def patched(name, with_link, with_mixer):
+    """The text of the patched host file; the edits' anchors must all match."""
+    lists = [check_patches.build_host_edits(), sound_patches.host_edits()]
     if with_link:
-        lists.append(link_patches.host_edits())
-        lists.append(listener_patches.host_edits())
-    files = {'sound.cpp': check_patches.read(JET2 / 'host', 'sound.cpp')}
+        lists += [link_patches.host_edits(), listener_patches.host_edits()]
+    if with_mixer:
+        lists.append(mixer_patches.host_edits())
+    files = {name: check_patches.read(JET2 / 'host', name)}
     errors = []
     for edits in lists:
-        check_patches.apply(files, edits, 'sound', errors)
+        check_patches.apply(files, [edit for edit in edits if edit[0] == name], 'sound', errors)
     if errors:
         sys.exit('\n'.join(errors))
-    return files['sound.cpp']
+    return files[name]
 
 
 if __name__ == '__main__':
     out = Path(sys.argv[1]).resolve()
     if out == REPOSITORY or REPOSITORY in out.parents:
         sys.exit(f'{out} is inside the repository: no copy of a Jet2 file goes there')
-    out.write_text(patched('--before' not in sys.argv[2:]), encoding='latin-1')
+    before, today = '--before' in sys.argv[2:], '--today' in sys.argv[2:]
+    name = 'spatial.cpp' if out.name.startswith('spatial') else 'sound.cpp'
+    out.write_text(patched(name, not before, not before and not today), encoding='latin-1')

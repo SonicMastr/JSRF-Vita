@@ -5,7 +5,7 @@
 // that reads an object it checks the object's flag (Texture::stored->converted, Geometry::ready) and waits if unset.
 //
 // ResourceWorker is the job interface. InlineResourceWorker is a SYNCHRONOUS STAND-IN for the CPU2 thread: it does the
-// work on the calling thread (the render thread on CPU1, so it is off the game thread, but it delays submission).
+// work on the calling thread (the render thread, so it is off the device layer's thread, but it delays submission).
 #pragma once
 
 #include <atomic>

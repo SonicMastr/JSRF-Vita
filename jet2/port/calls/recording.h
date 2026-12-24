@@ -5,10 +5,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../profile/ab_switch.h"
 #include "buffers.h"
 #include "engine.h"
+#include "held_constants.h"
 #include "platform.h"
 #include "record_write.h"
+#include "recorded_state.h"
 #include "records.h"
 #include "sizes.h"
 
@@ -93,10 +96,48 @@ __attribute__((always_inline)) inline bool recorded(const Record& record, const 
     return detail::write(Record::kType, &record, sizeof record, tail, tail_bytes);
 }
 
+// recorded() for a tail of whole words, copied in place: a run of state words is mostly one or two, and the memcpy of a
+// tail is a call (spec M33).
+template <class Record>
+__attribute__((always_inline)) inline bool recorded_words(const Record& record, const uint32_t* words, uint32_t count) {
+    if (detail::engine.mode != Mode::Thread) return false;
+    const uint32_t bytes = static_cast<uint32_t>(sizeof record) + count * 4;
+    if (bytes > detail::engine.ring->max_record_bytes()) return recorded(record, words, uint64_t(count) * 4);
+    uint8_t* at = start_record(*detail::engine.ring, Record::kType, &record, sizeof record, bytes);
+    uint32_t* tail = reinterpret_cast<uint32_t*>(at + sizeof record);
+    for (uint32_t i = 0; i < count; i++) tail[i] = words[i];
+    detail::engine.ring->commit();
+    detail::count_record(Record::kType, bytes);
+    return true;
+}
+
 // As write_record(), for a tail the caller fills in place before commit_record(): answers where the tail starts, or
 // null where write_record() would answer false.
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
 void commit_record();
+
+// ---- what is already said (spec M33) --------------------------------------------------------------------------------
+
+// What the game thread last recorded of the state whose calls only store (recorded_state.h). Game thread only.
+extern RecordedState recorded_state;
+
+// JET2_M33_SAME_STATE: whether a call that repeats it is left out. Off, it is recorded; what is remembered is the same.
+extern ab::Switch same_state_switch;
+
+// Read where the call says nothing new: thread mode alone records, and the others make every call.
+inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
+
+// ---- the vertex shader constants (spec M33, held_constants.h) --------------------------------------------------------
+
+extern HeldConstants held_constants;   // game thread only
+
+// JET2_M33_CONSTANTS: whether the constants are held back until a draw. Off, every call is recorded.
+extern ab::Switch constants_switch;
+
+inline bool holds_constants() { return detail::engine.mode == Mode::Thread && constants_switch.on(); }
+
+// Records what is pending: before a draw (sync_point) and before whatever else must find the writes in their order.
+void send_constants();
 
 // ---- the frame (spec M30 section 12) --------------------------------------------------------------------------------
 
@@ -162,6 +203,7 @@ public:
 
 // The game thread's copy of the transforms it gave SetTransform (spec M30-D5).
 void keep_transform(uint32_t state, const void* matrix);
+const void* kept_transform(uint32_t state);   // the copy of `state`'s matrix, or of state 0's where there is none
 void copy_transform(uint32_t state, void* matrix);
 
 }  // namespace jet2::calls

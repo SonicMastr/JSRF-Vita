@@ -42,6 +42,10 @@ bool HostGetTexture(const XPixelContainer * t, HostTexture & out) {
 	return true;
 }
 
+// the GXM renderer's (gxm/gpu_gxm.h), which the patched Watch calls around CreateGeometry
+extern "C" void jet2_gxm_vertex_types(const unsigned char *, unsigned) {}
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes) { return float4_bytes; }
+
 extern "C" void * HostDrawActionObject(void) { return nullptr; }
 extern "C" int HostCurrentDrawAction(void ** vtable) { *vtable = nullptr; return 0; }
 
@@ -55,6 +59,8 @@ bool HostWatchFree(void *) { return false; }
 namespace jet2::device {
 static void test_log(const char * line) { HostLog("%s", line); }
 Tracker tracker(&test_log);
+ab::Switch pixel_memo("JET2_M33_PIXELKEY");
+ab::Switch prepare_fast("JET2_M33_PREPARE");
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;

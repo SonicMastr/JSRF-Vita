@@ -26,6 +26,10 @@
 namespace jet2::calls {
 
 StackBounds game_stack = {0, 0};
+RecordedState recorded_state;
+HeldConstants held_constants;
+ab::Switch constants_switch("JET2_M33_CONSTANTS");
+ab::Switch same_state_switch("JET2_M33_SAME_STATE");
 
 namespace detail {
 EngineState engine;
@@ -60,6 +64,7 @@ ReadCheck s_reads;   // check mode
 uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
+ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -71,15 +76,24 @@ std::atomic<const char*> s_called_before_start{nullptr};
 std::mutex s_off_thread_mutex;
 std::vector<const char*> s_off_thread_logged;
 
-void send_state_words(uint32_t first, const uint32_t* values, uint32_t count) {
+// A run of them into the ring, or into the device's arrays where calls are made at once.
+__attribute__((always_inline)) inline void send_state_words(uint32_t first, const uint32_t* values, uint32_t count) {
     s_counters.state_words += count;
     s_counters.state_word_runs++;
     const StateWords record{{}, static_cast<uint16_t>(first), static_cast<uint16_t>(count)};
-    if (recorded(record, values, count * sizeof(uint32_t))) return;
+    if (recorded_words(record, values, count)) return;
     apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
 }
 
-// check mode: a word that differs in a line without a mark was written past the names of state_names.h, and thread mode
+// sync_point()'s flush of the state words. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the
+// marks of lines did; what is sent is the same either way, since every word that differs is marked.
+void flush_state_words() {
+    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
+                   [](uint32_t first, const uint32_t* values, uint32_t count) { send_state_words(first, values, count); },
+                   !s_word_marks.on());
+}
+
+// check mode: a word that differs without a mark was written past the names of state_names.h, and thread mode
 // would draw with the old one. Counted, logged (the first ones) and sent.
 void find_unmarked_words() {
     if (s_mode != Mode::Check) return;
@@ -206,6 +220,8 @@ void take_initial_state() {
     const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static_assert(sizeof identity == kMatrixBytes, "a matrix is sixteen floats");
     for (auto& transform : s_transforms) memcpy(transform, identity, kMatrixBytes);
+    recorded_state.forget();
+    held_constants.forget();
 }
 
 }  // namespace
@@ -226,6 +242,8 @@ void start(const Options& options, Platform* platform) {
     s_reads.clear();
     memset(s_transforms, 0, sizeof s_transforms);
     s_game_copies = GameCopies{};
+    recorded_state = RecordedState{};
+    held_constants = HeldConstants{};
     s_vertex_buffers.clear();
     s_reads_unnoted = false;
     s_counters = Counters{};
@@ -292,9 +310,20 @@ void log_off_game_thread(const char* name) {
     s_platform->log(line);
 }
 
+void send_constants() {
+    static_assert(HeldConstants::kRows == kConstantRegisters, "a row for every register");
+    held_constants.flush([](uint32_t row, const uint32_t* words, uint32_t rows) {
+        const int32_t index = static_cast<int32_t>(row) - kConstantRegisterBias;
+        const SetVertexShaderConstant record{{}, index, rows};
+        if (recorded(record, words, uint64_t(rows) * kRegisterBytes)) return;
+        jet2dev_D3DDevice_SetVertexShaderConstant(index, words, rows);
+    });
+}
+
 void sync_point() {
-    s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks, send_state_words);
+    flush_state_words();
     find_unmarked_words();
+    if (held_constants.pending()) send_constants();
     send_draw_action();
     send_ticks();
 }
@@ -303,7 +332,20 @@ bool frames_in_flight() { return s_flight; }
 void end_device_frame() { s_device.end_frame(); }
 void end_frame_of_reads() { check_reads(&ReadCheck::end_frame); }
 
+namespace {
+
+// Before a wait, whose caller then runs the device layer's code or draws itself: what is pending is recorded, and
+// nothing is known any more of what was recorded.
+void forget_recorded() {
+    send_constants();
+    held_constants.forget();
+    recorded_state.forget();
+}
+
+}  // namespace
+
 void wait_counted_as(uint32_t index) {
+    forget_recorded();
     s_counters.waits[index]++;
     wait_for_device(s_counters.waiting_us);
 }
@@ -342,6 +384,7 @@ void count_answer_differing() { s_counters.answers_differing++; }
 
 void wait_before_reference_draw() {
     s_counters.reference_draws++;
+    forget_recorded();
     check_reads();
     wait_for_device(s_counters.waiting_us);   // with the waiting entries' time: it is a wait of the same kind
 }
@@ -352,6 +395,8 @@ UnnotedReads::~UnnotedReads() { s_reads_unnoted = false; }
 void keep_transform(uint32_t state, const void* matrix) {
     if (state < kTransforms) memcpy(s_transforms[state], matrix, kMatrixBytes);
 }
+
+const void* kept_transform(uint32_t state) { return s_transforms[state < kTransforms ? state : 0]; }
 
 void copy_transform(uint32_t state, void* matrix) {
     if (state < kTransforms) memcpy(matrix, s_transforms[state], kMatrixBytes);
@@ -367,6 +412,7 @@ extern "C" {
 
 void jet2_calls_wait_played(void) {
     if (!is_game_thread()) return;   // no other thread has records of its own to wait for
+    forget_recorded();               // what the caller does next may change what was recorded
     wait_for_device(s_counters.waiting_us);
 }
 
@@ -413,6 +459,8 @@ void jet2_calls_before_announcement(void) {
     // counted apart from the waiting entries' time: an announcement comes from the game's own code, not from a call
     if (wait_for_device(s_counters.announcement_us)) s_counters.announcements_waited++;
 }
+
+void jet2_calls_program_constants(uint32_t first, uint32_t count) { held_constants.program_rows(first, count); }
 
 void jet2_calls_enter_waiting(uint32_t index) {
     if (!on_game_thread(kJet2WaitingNames[index])) return;

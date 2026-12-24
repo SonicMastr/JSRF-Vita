@@ -26,10 +26,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import layout
+
 LIBRARY = '/usr/lib/llvm-18/lib/libLTO.so.18.1'   # Ubuntu's, of the clang that compiles the units
 CPU = b'cortex-a9'
 PIC_MODEL_STATIC = 0
-BACK_END_OPTIONS = [b'-vectorize-loops=false', b'-vectorize-slp=false']
+BACK_END_OPTIONS = [b'-vectorize-loops=false', b'-vectorize-slp=false', layout.BACK_END_SECTIONS]
 # lto_symbol_attributes (llvm-c/lto.h)
 DEFINITION_MASK, UNDEFINED, WEAK_UNDEFINED = 0x700, 0x400, 0x500
 SCOPE_MASK, SCOPE_INTERNAL = 0x3800, 0x800

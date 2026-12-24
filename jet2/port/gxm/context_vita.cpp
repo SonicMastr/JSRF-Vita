@@ -73,7 +73,8 @@ bool VitaContext::create(const ContextSizes& sizes, Log log_function, void* log_
     log_context_ = log_context;
 
     SceGxmInitializeParams init{};
-    // The display queue's thread runs on CPU2, away from the render thread on CPU1.
+    // The display queue's thread runs on CPU2. The render thread is on CPU1, or with the Direct3D device thread on CPU2
+    // as well (platform/src/placement.cpp).
     init.flags = SCE_GXM_INITIALIZE_FLAG_DISPLAY_QUEUE_THREAD_AFFINITY_CPU_2;
     init.displayQueueMaxPendingCount = sizes.display_queue_pending;
     init.displayQueueCallback = &flip_display;

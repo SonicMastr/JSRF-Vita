@@ -17,7 +17,7 @@
 //   Read (:104)                  texture                       handle
 //                                pixels, width, height         address of a    the caller is blocked in drain() until
 //                                                              ReadResult      the consumer has written them
-//   CreateShader (:107)          source                        nothing         the device resolves it on the game thread,
+//   CreateShader (:107)          source                        nothing         the device resolves it in the call,
 //                                                                              which needs null on failure (design 3.2)
 //   CreateGeometry (:111)        vertices, indices             bytes, staging  device.cpp's s_fetched and s_expanded,
 //                                                                              overwritten by the next draw
@@ -31,7 +31,7 @@
 //                                vertices, indices             bytes, slot     s_fetched/s_expanded, as above
 //   EndFrame (:130)              back                          handle
 //
-// Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the game thread; SetHdr/
+// Not recorded: Name, ShaderCached (always true) and Samples (1) are answered on the device layer's thread; SetHdr/
 // SetHdrMetadata keep gpu.h's defaults (no HDR); Resize is a no-op (design table, section 1); DisplayHdr,
 // FloatToBgra and ShaderCachePath are free functions.
 //
@@ -130,9 +130,9 @@ struct DrawRecord {
     // indexSource). For kept geometry the device knows its own.
     uint8_t index32;
     // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur), and of
-    // that one the variant without the texture scale (scale_is_one). The game thread decides both, from the constants
-    // while they are still in cached memory. blend_off (below) was proven only by the region the draw can read
-    // (region.h), which the census counts.
+    // that one the variant without the texture scale (scale_is_one). The device layer's thread decides both, from the
+    // constants while they are still in cached memory. blend_off (below) was proven only by the region the draw can
+    // read (region.h), which the census counts.
     uint8_t without_blur : 1, without_scale : 1, blend_off_by_region : 1;
     // left_out: the draw changes nothing, so the render thread does not play it (alpha.h kDrawsNothing); only what it
     // changes in the player's kept parts is taken. pixel_constants_given: the game gave pixel constants.

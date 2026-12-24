@@ -146,6 +146,7 @@ private:
         const uint8_t* vertices = nullptr;
         const void* indices = nullptr;
         uint32_t index_count = 0, stride = 0, vertex_count = 0;
+        const jet2gxm::VertexLayout* layout = nullptr;   // of a kept mesh stored packed
         bool index32 = false;
     };
 

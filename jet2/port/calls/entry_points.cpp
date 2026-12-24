@@ -14,6 +14,7 @@
 #include "bone_transpose.h"
 #include "buffers.h"
 #include "device_layer.h"
+#include "device_side.h"
 #include "dynamic_draws.h"
 #include "engine.h"
 #include "game_side.h"
@@ -151,22 +152,31 @@ __attribute__((noinline)) void say_two_draws() {
     static bool said;
     if (said) return;
     said = true;
-    const uint32_t* rs = D3D__RenderState;
     char line[400];
-    int at = snprintf(line, sizeof line,
+    describe_two_draws(line, sizeof line);
+    log_line(line);
+}
+}  // namespace
+
+// The line of say_two_draws(): the state words the boost's question read, cut to the size of the line.
+void jet2::calls::describe_two_draws(char* line, size_t size) {
+    const uint32_t* rs = D3D__RenderState;
+    int at = snprintf(line, size,
                       "calls: a boost keeps its two draws: blend 0x%x 0x%x 0x%x, alpha test %u 0x%x %u, "
                       "fog %u mode %u from 0x%08x to 0x%08x, depth %u 0x%x, stencil %u",
                       unsigned(rs[62]), unsigned(rs[63]), unsigned(rs[74]), unsigned(rs[60]), unsigned(rs[58]),
                       unsigned(rs[61]), unsigned(rs[82]), unsigned(rs[83]), unsigned(rs[84]), unsigned(rs[85]),
                       unsigned(rs[124]), unsigned(rs[57]), unsigned(rs[125]));
     for (unsigned stage = 0; stage < 3; stage++) {
+        if (size_t(at) >= size) break;   // full: snprintf says what it would have written
         const uint32_t* s = D3D__TextureState[stage];
-        at += snprintf(line + at, sizeof line - at, "; stage %u: colour %u (%x %x %x) alpha %u (%x %x %x) %u %u", stage,
+        at += snprintf(line + at, size - at, "; stage %u: colour %u (%x %x %x) alpha %u (%x %x %x) %u %u", stage,
                        unsigned(s[12]), unsigned(s[13]), unsigned(s[14]), unsigned(s[15]), unsigned(s[16]),
                        unsigned(s[17]), unsigned(s[18]), unsigned(s[19]), unsigned(s[21]), unsigned(s[28]));
     }
-    log_line(line);
 }
+
+namespace {
 
 // jet2_SetBonePalette() where there is no record to fill in place: off the game thread, in inline and check mode, and
 // with a record too large for the ring.
@@ -186,6 +196,8 @@ void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
     const uint32_t registers = count <= left / 4 ? count * 4 : left;   // what the calls of the loop would reach
     if (registers == 0) return;
     if (on_game_thread("jet2_SetBonePalette")) {
+        // a record of its own: what was pending on these registers is overwritten by it
+        held_constants.passed(static_cast<uint32_t>(first + kConstantRegisterBias), registers);
         const SetVertexShaderConstant record{{}, first, registers};
         uint8_t* tail = reserve_record(record.kType, &record, sizeof record, uint64_t(registers) * kRegisterBytes);
         if (tail) {
@@ -268,9 +280,17 @@ void HostShrinkScene(void* from, void* to) {
     jet2dev_HostShrinkScene(from, to);
 }
 
+static bool s_boost_programs = true;   // told at start-up by the renderer, read by the game thread
+
+void jet2_calls_boost_programs(int held) {
+    s_boost_programs = held != 0;
+    if (!held) log_line("calls: the shader bank lacks the boost's programs: a boost keeps its two draws");
+}
+
 // The boost (game_patches.py): whether one draw makes the picture of the game's two, asked where the first is due.
 // It reads the game's own state arrays, on the game thread, and is no record.
 int HostBoostCheck(void) {
+    if (!s_boost_programs) return -1;
     const int address = jet2::device::boost_bump_address(D3D__RenderState, D3D__TextureState);
     if (address < 0) say_two_draws();
     return address;
@@ -309,6 +329,8 @@ void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d
 
 void D3DDevice_SetTransform(uint32_t state, const void* matrix) {
     if (!on_game_thread("D3DDevice_SetTransform")) return jet2dev_D3DDevice_SetTransform(state, matrix);
+    // the matrix it has already, which the game says with every range of a mesh: the copy and the device layer keep it
+    if (recorded_state.transform(state, matrix, kept_transform(state)) && leaves_repeats_out()) return;
     keep_transform(state, matrix);
     if (!recorded(SetTransform{{}, state}, matrix, kMatrixBytes)) jet2dev_D3DDevice_SetTransform(state, matrix);
     // the game's culling reads what a projection widens before the replay would get there (spec M30-D5)
@@ -322,13 +344,19 @@ void D3DDevice_GetTransform(uint32_t state, void* matrix) {
 }
 
 void D3DDevice_SetTexture(uint32_t stage, void* texture) {
-    if (on_game_thread("D3DDevice_SetTexture") && recorded(SetTexture{{}, stage, texture})) return;
+    if (on_game_thread("D3DDevice_SetTexture")) {
+        if (recorded_state.texture(stage, texture) && leaves_repeats_out()) return;
+        if (recorded(SetTexture{{}, stage, texture})) return;
+    }
     jet2dev_D3DDevice_SetTexture(stage, texture);
 }
 
 void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
     if (!on_game_thread("D3DDevice_SetStreamSource"))
         return jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
+    // a repeat leaves the game thread's copy as it is, and needs no look at the buffer's facts
+    const uint32_t data = stream != 0 && buffer && mode() == Mode::Thread ? resource_data(buffer) : 0;
+    if (recorded_state.stream(stream, buffer, data, stride) && leaves_repeats_out()) return;
     keep_stream_source(stream, buffer, stride);
     if (recorded(SetStreamSource{{}, stream, buffer, stride})) return;
     jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
@@ -339,6 +367,7 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
     // the game reads D3D__IndexData in its next statement (spec M30-D5); the device layer sets its own copy
     D3D__IndexData = indices ? index_data_of(indices) : nullptr;
     game_copies().base_vertex = base;
+    if (recorded_state.indices(indices, indices ? resource_data(indices) : 0, base) && leaves_repeats_out()) return;
     if (recorded(SetIndices{{}, indices, base})) return;
     jet2dev_D3DDevice_SetIndices(indices, base);
 }
@@ -346,6 +375,11 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
 void D3DDevice_SetVertexShader(uint32_t handle) {
     if (!on_game_thread("D3DDevice_SetVertexShader")) return jet2dev_D3DDevice_SetVertexShader(handle);
     game_copies().vertex_shader = handle;
+    // a program with constants of its own writes them as it is selected: after what is pending, and over what was held
+    if ((handle & 1) && held_constants.any_program_rows()) {
+        send_constants();
+        held_constants.program_selected();
+    }
     if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }
@@ -357,6 +391,9 @@ void D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t
     if (index < -kConstantRegisterBias || index >= kConstantRegisters - kConstantRegisterBias) return;
     const uint32_t registers_left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - index);
     if (count > registers_left) count = registers_left;
+    const uint32_t row = static_cast<uint32_t>(index + kConstantRegisterBias);
+    if (holds_constants()) return held_constants.write(row, data, count);   // recorded before the next draw
+    held_constants.passed(row, count);
     if (recorded(SetVertexShaderConstant{{}, index, count}, data, uint64_t(count) * kRegisterBytes)) return;
     jet2dev_D3DDevice_SetVertexShaderConstant(index, data, count);
 }

@@ -21,17 +21,30 @@ NOTE_NAMES = {0x1000: "COREFILE_INFO", 0x1001: "SYSTEM_INFO", 0x1002: "PROCESS_I
 
 
 def read_dump(path):
-    """The decompressed ELF bytes: the gzip stream is read to its end, a truncated .tmp as far as it goes."""
-    raw = open(path, "rb").read()
-    if raw[:2] == b"\x1f\x8b":
-        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    """The decompressed ELF bytes: the gzip stream is read to its end, a truncated .tmp as far as it goes, a damaged
+    one up to the damage."""
+    with open(path, "rb") as file:
+        raw = file.read()
+    if raw[:2] != b"\x1f\x8b":
+        return raw
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    parts = []
+    at, size = 0, 1 << 16
+    while at < len(raw):
+        before = d.copy()
         try:
-            data = d.decompress(raw) + d.flush()
+            parts.append(d.decompress(raw[at:at + size]))
         except zlib.error as e:
-            sys.stderr.write("gzip stream ends early (%s); reading what decompressed\n" % e)
-            data = d.unconsumed_tail
-        return data
-    return raw
+            # A failed call gives nothing back, so the piece is read again in smaller ones, down to the byte that fails.
+            d = before
+            if size > 1:
+                size //= 16
+                continue
+            sys.stderr.write("gzip stream is damaged (%s); reading what came before\n" % e)
+            return b"".join(parts)
+        at += size
+    parts.append(d.flush())
+    return b"".join(parts)
 
 
 def program_headers(elf):

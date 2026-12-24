@@ -1,6 +1,8 @@
-// The gpu::Device (Jet2 host/gpu.h, from the user's clone) of the GXM renderer, the game thread's half. It does as
-// little as it can for each call: it allocates what the call creates, writes a record into the ring (encode.h) and
-// returns. The render thread (render_platform.h) plays the records into libgxm.
+// The gpu::Device (Jet2 host/gpu.h, from the user's clone) of the GXM renderer, the half on the device layer's thread:
+// the thread that runs Jet2's Direct3D device layer, which is the device thread, or the game thread without one
+// (calls/engine.h). The renderer's files mean that thread by the name. This half does as little as it can for each
+// call: it allocates what the call creates, writes a record into the ring (encode.h) and returns. The render thread
+// (render_platform.h) plays the records into libgxm.
 //
 // What each call records is in records.h; what it does besides is beside each method. All methods are for the game
 // thread only: gpu.h lets compile threads call CreateShader, but device.cpp starts none while ShaderCached is true.
@@ -111,6 +113,7 @@ private:
     void log(const std::string& line) const;
     bool load_bank();
     void read_rows_mode();   // JET2_GXM_ROWS
+    void read_pack_mode();   // JET2_GXM_PACK
     void start_scans();      // JET2_GXM_SCANS
     void start_decisions();  // JET2_GXM_ENCODE
     void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
@@ -153,3 +156,10 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height);
 
 // Logs the device's counters once a second; the host calls it as often as it likes. No device: nothing.
 extern "C" void jet2_gxm_log_stats(void);
+// The next CreateGeometry's vertices hold one float4 an attribute of `attributes` (bit n for ATTRn), in ascending order,
+// made of the game's types types[n] (16 entries). The mesh is then stored in the game's formats (vertex_layout.h). The
+// patched Watch of device.cpp calls it just before CreateGeometry, on the thread that makes it. No device: nothing.
+extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes);
+// The geometry memory the CreateGeometry just made got, so that device.cpp counts what the arena gave; `float4_bytes`
+// when it made none (another renderer, or it failed). Once a mesh.
+extern "C" unsigned jet2_gxm_geometry_bytes(unsigned float4_bytes);

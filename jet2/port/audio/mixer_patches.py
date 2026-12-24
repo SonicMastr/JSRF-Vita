@@ -1,0 +1,64 @@
+"""The port's edits of Jet2's host/sound.cpp and host/spatial.cpp that make the mixer's loops faster without a change
+that can be heard (spec M28-D17), applied after those of sound_patches.py, link_patches.py and listener_patches.py
+(build/config.py PATCH_LISTS), whose text some anchors are. Each way has a switch (mixer_switches.h), and both ways of
+each keep the same state, so it may turn between any two mix blocks.
+
+tests/audio/link/test_mixer_compare.cpp holds the mixer with these edits to the one without them: the same play
+positions and states, and a difference of the sound below -90 dB of the signal.
+"""
+
+FILE = 'sound.cpp'
+
+_VOICE_LOOP_OLD = (
+    '\tfloat source[2][FRAME];\n'
+    '\tint count = 0;\n'
+    '\tfor (; count < FRAME; count++) {\n')
+_VOICE_LOOP_NEW = (
+    '\tfloat source[2][FRAME];\n'
+    '\tint count = 0;\n'
+    '\tstatic_assert(FRAME == jet2audio::POSITIONS);\n'
+    '\tif (jet2_voice) {   // [jet2/port/audio] the 32 samples at once (sinc_frame.h)\n'
+    '\t\tcount = jet2audio::ResampleFrame(b, region, kernel.table.data(), kernel.taps, kernel.half, step, source,\n'
+    '\t\t\tjet2audio::Wanted(b, Is3D(b), XboxDsp() != 0), DecodeBlock);\n'
+    '\t} else for (; count < FRAME; count++) {\n')
+
+
+def host_edits():
+    return [
+        (FILE, '#include "../audio/listener_marks.h"\n',
+         '#include "../audio/listener_marks.h"\n'
+         '#include "../audio/mixer_switches.h"\n'
+         '#include "../audio/sinc_frame.h"\n', 1, "the mixer's faster ways"),
+        # the history with its first frames a second time behind it (source_frames.h), which both ways write
+        (FILE, '\tfloat history[2][HISTORY] = {};\n',
+         '\tfloat history[2][HISTORY + jet2audio::HISTORY_MIRROR] = {};\n', 1, 'room for the copy'),
+        (FILE, '\tstatic_assert(KERNEL_TAPS * 4 <= HISTORY / 2);\n',
+         '\tstatic_assert(KERNEL_TAPS * 4 <= HISTORY / 2);\n'
+         '\tstatic_assert(HISTORY == jet2audio::HISTORY_FRAMES && KERNEL_TAPS * 4 <= jet2audio::HISTORY_MIRROR);\n', 1,
+         'the copy holds the longest window'),
+        (FILE, '\tb.history[0][b.taken & (HISTORY - 1)] = left;\n\tb.history[1][b.taken & (HISTORY - 1)] = right;\n',
+         '\tjet2audio::PutFrame(b.history, b.taken, left, right);   // [jet2/port/audio] and the copy\n', 1,
+         'a frame taken one at a time'),
+        # a voice's block at once
+        (FILE, '\tif (!b.decodedFrom.still(b.data, b.bytes, b.block, b.channels)) b.block = -1;\n',
+         '\tconst bool jet2_voice = jet2audio::m33::voice.on();   // [jet2/port/audio] read once: one way a block\n'
+         '\tif (!(jet2_voice ? b.decodedFrom.stillWords(b.data, b.bytes, b.block, b.channels)\n'
+         '\t                 : b.decodedFrom.still(b.data, b.bytes, b.block, b.channels))) b.block = -1;\n', 1,
+         "the decoded block's bytes compared in words"),
+        (FILE, _VOICE_LOOP_OLD, _VOICE_LOOP_NEW, 1, "the voice's samples"),
+        (FILE, 'bool s_statsOn;\n',
+         'bool s_statsOn;\n'
+         'int s_jet2Silent, s_jet2OwnRate;   // [jet2/port/audio] voice blocks unheard, and at the source\'s own rate\n',
+         1, 'what the mixer could leave out'),
+        (FILE, '\t\tif (s_statsOn) (Is3D(*b) ? s_stats.voices3D : s_stats.voices)++;\n',
+         '\t\tif (s_statsOn) (Is3D(*b) ? s_stats.voices3D : s_stats.voices)++;\n'
+         '\t\tif (s_statsOn) {   // [jet2/port/audio]\n'
+         '\t\t\tif (jet2audio::Silent(*v)) s_jet2Silent++;\n'
+         "\t\t\tif (v->pitchRegister == 0 && v->fraction == 0.0) s_jet2OwnRate++;\n"
+         '\t\t}\n', 1, 'the voices it could leave out'),
+        (FILE, '\t\t\ts_stats = {};\n',
+         '\t\t\tHostLog("sound: %.1f voices unheard and %.1f at their own rate, of those a frame",\n'
+         '\t\t\t\t(double)s_jet2Silent / s_stats.frames, (double)s_jet2OwnRate / s_stats.frames);\n'
+         '\t\t\ts_jet2Silent = s_jet2OwnRate = 0;\n'
+         '\t\t\ts_stats = {};\n', 1, 'what the mixer could leave out, in the log'),
+    ]

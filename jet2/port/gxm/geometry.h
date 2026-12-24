@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "memory.h"
+#include "vertex_layout.h"
 
 namespace jet2gxm {
 
@@ -18,15 +19,19 @@ constexpr uint32_t kMaxIndex16Vertices = 64000;
 
 struct GeometryPlan {
     uint32_t vertex_count = 0, index_count = 0;
-    uint32_t stride = 0;         // bytes a vertex
-    uint32_t vertex_bytes = 0;
+    uint32_t stride = 0;         // bytes a stored vertex
+    uint32_t source_stride = 0;  // bytes a vertex as it is given (float4s)
+    const VertexLayout* layout = nullptr;   // how it is stored; null: as it is given
+    uint32_t vertex_bytes = 0;   // of the stored vertices
     uint32_t index_offset = 0;   // from the block's start
     uint32_t index_bytes = 0;
     uint32_t bytes = 0;
     bool index16 = false;
 };
 // False and `err` for no vertices or indices, or a stride that is not a positive multiple of 4.
-bool plan_geometry(uint32_t stride, uint32_t vertex_count, uint32_t index_count, GeometryPlan& out, std::string& err);
+// `stride` is the given vertices'. With a layout they are stored packed, and `stride` must be its source_stride.
+bool plan_geometry(uint32_t stride, uint32_t vertex_count, uint32_t index_count, GeometryPlan& out, std::string& err,
+                   const VertexLayout* layout = nullptr);
 // Writes plan.bytes at `dst` (sequential, so it suits uncached memory). False when an index names a missing vertex.
 bool write_geometry(const GeometryPlan& plan, const float* vertices, const uint32_t* indices, uint8_t* dst,
                     std::string& err);
@@ -34,6 +39,7 @@ bool write_geometry(const GeometryPlan& plan, const float* vertices, const uint3
 struct KeptGeometry {
     GeometryPlan plan;
     Allocation memory;
+    bool in_cdram = false;       // else in uncached main memory
     uint32_t last_use = 0;
     bool used = false;
     bool released = false;
@@ -48,10 +54,12 @@ public:
     explicit GeometryStore(GpuArena& arena) : arena_(arena) {}
     // Null and `err` when the data is bad or the arena is full (the device then draws without keeping it).
     KeptGeometry* create(const float* vertices, uint32_t stride, uint32_t vertex_count, const uint32_t* indices,
-                         uint32_t index_count, std::string& err);
+                         uint32_t index_count, std::string& err, const VertexLayout* layout = nullptr);
     // Planned and allocated, not written: the caller writes it with write_geometry (the device leaves that to a
-    // worker, so that the game thread writes no uncached memory). Null and `err` as for create.
-    KeptGeometry* reserve(uint32_t stride, uint32_t vertex_count, uint32_t index_count, std::string& err);
+    // worker, so that the device layer's thread writes no uncached memory). Null and `err` as for create.
+    // The layout, if there is one, outlives the geometry (vertex_layout.h VertexLayouts).
+    KeptGeometry* reserve(uint32_t stride, uint32_t vertex_count, uint32_t index_count, std::string& err,
+                          const VertexLayout* layout = nullptr);
     void note_use(KeptGeometry& geometry, uint32_t serial);
     void release(KeptGeometry* geometry);   // freed after its last frame
     void retire(uint32_t completed_serial);

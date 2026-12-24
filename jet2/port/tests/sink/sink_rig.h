@@ -74,7 +74,9 @@ public:
         *id = static_cast<const uint8_t*>(gxp)[0x20];
         return true;
     }
+    std::vector<VertexPatch> vertex_patches;
     void* create_vertex_program(uintptr_t id, const VertexPatch& patch) override {
+        vertex_patches.push_back(patch);
         return keep("v" + std::to_string(id) + "/" + std::to_string(patch.stride) + (patch.index32 ? "/u32" : "/u16"));
     }
     void* create_fragment_program(uintptr_t id, const FragmentPatch& patch) override {
