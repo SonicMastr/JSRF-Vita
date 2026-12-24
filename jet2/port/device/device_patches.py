@@ -1178,59 +1178,6 @@ PACKETS = [
 ]
 AFTER_GXM += PACKETS
 
-# The fixed pipeline's lit block copied every light, the material and the ambient colour into the constants at every lit
-# draw, and its matrices were made again after any change of state. Writes of lights and material, and of transforms,
-# are counted apart: the block stands while its count and the states it reads stand (JET2_M33_FIXED). The setters'
-# lines are the gxm renderer's (GxmSet).
-_COUNTED = ('{\n\t\tconst uint32_t jet2_before = s_gxmState;\n\t\t%s\n'
-            '\t\tif (s_gxmState != jet2_before) s_jet2_%sWrites++;\n\t}')
-FIXED_MEMO = [
-    after('device.cpp', 'static XMaterial s_material;\n',
-          '// [jet2/port] writes of lights and material, and of transforms, counted apart (JET2_M33_FIXED)\n'
-          'static uint32_t s_jet2_lightWrites = 1, s_jet2_transformWrites = 1;\n', 'their counts'),
-    ('device.cpp', 'for (int i = 0; i < 4; i++) s_material.Diffuse[i] = 1;\n\ts_gxmState++;',
-     'for (int i = 0; i < 4; i++) s_material.Diffuse[i] = 1;\n\ts_gxmState++;\n\ts_jet2_lightWrites++;\n'
-     '\ts_jet2_transformWrites++;', 1, 'the initialiser writes both'),
-    ('device.cpp', 's_lightOn[index] = enable != 0;\n\t\ts_gxmState++;',
-     's_lightOn[index] = enable != 0;\n\t\ts_gxmState++;\n\t\ts_jet2_lightWrites++;', 1, 'a light on or off'),
-    ('device.cpp', 'if (index < 32) GxmSet(&s_lights[index], light, sizeof(XLight));',
-     'if (index < 32) ' + _COUNTED % ('GxmSet(&s_lights[index], light, sizeof(XLight));', 'light'), 1,
-     'a light written'),
-    ('device.cpp', 'GxmSet(&s_material, material, sizeof s_material);',
-     _COUNTED % ('GxmSet(&s_material, material, sizeof s_material);', 'light'), 1, 'the material written'),
-    ('device.cpp', 'GxmSet(&s_transforms[state], matrix, sizeof(XMatrix));',
-     _COUNTED % ('GxmSet(&s_transforms[state], matrix, sizeof(XMatrix));', 'transform'), 1, 'a transform written'),
-    ('device.cpp', 'int count = 0;\n\t\t\t\tfor (int i = 0; i < 32 && count < 8; i++) {',
-     '// [jet2/port] the lights, the material and the ambient colour are in vc while none of them was written, with\n'
-     '\t\t\t\t// the two words of fixed they give\n'
-     '\t\t\t\tstatic uint32_t jet2_litWrites, jet2_litAmbient, jet2_litSources, jet2_litBits0, jet2_litBits3;\n'
-     '\t\t\t\tconst uint32_t jet2_sources = (rs[RS_DIFFUSEMATERIALSOURCE] & 3) | (rs[RS_AMBIENTMATERIALSOURCE] & 3) << 2 |\n'
-     '\t\t\t\t                              (rs[RS_SPECULARMATERIALSOURCE] & 3) << 4 | (rs[RS_EMISSIVEMATERIALSOURCE] & 3) << 6;\n'
-     '\t\t\t\tif (jet2::device::fixed_memo.on() && jet2::device::prepared_parts.memos() &&\n'
-     '\t\t\t\t    jet2_litWrites == s_jet2_lightWrites && jet2_litAmbient == rs[RS_AMBIENT] && jet2_litSources == jet2_sources) {\n'
-     '\t\t\t\t\tfixed[0] |= jet2_litBits0;\n'
-     '\t\t\t\t\tfixed[3] |= jet2_litBits3;\n'
-     '\t\t\t\t} else {\n'
-     '\t\t\t\tint count = 0;\n\t\t\t\tfor (int i = 0; i < 32 && count < 8; i++) {', 1, 'the lit block kept'),
-    ('device.cpp', 'Unpack(rs[RS_AMBIENT], vc.ambient);\n\t\t\t\td.vertexConstantBytes = sizeof(FixedConstants);',
-     'Unpack(rs[RS_AMBIENT], vc.ambient);\n'
-     '\t\t\t\tjet2_litWrites = s_jet2_lightWrites;\n'
-     '\t\t\t\tjet2_litAmbient = rs[RS_AMBIENT];\n'
-     '\t\t\t\tjet2_litSources = jet2_sources;\n'
-     '\t\t\t\tjet2_litBits0 = (uint32_t)count << 8;\n'
-     '\t\t\t\tjet2_litBits3 = fixed[3];\n'
-     '\t\t\t\t}\n'
-     '\t\t\t\td.vertexConstantBytes = sizeof(FixedConstants);', 1, 'what was copied'),
-    ('device.cpp', 'if (jet2_matrices != s_gxmState) {\n\t\t\tjet2_matrices = s_gxmState;',
-     'static uint32_t jet2_matricesWritten;\n'
-     '\t\t\tconst bool jet2_memos = jet2::device::prepared_parts.memos();\n'
-     '\t\t\tif (!jet2_memos || (jet2::device::fixed_memo.on() ? jet2_matricesWritten != s_jet2_transformWrites\n'
-     '\t\t\t                                                  : jet2_matrices != s_gxmState)) {\n'
-     '\t\t\tjet2_matrices = s_gxmState;\n'
-     '\t\t\tjet2_matricesWritten = s_jet2_transformWrites;', 1, 'the matrices after a transform was written'),
-]
-AFTER_GXM += FIXED_MEMO
-
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)
