@@ -88,7 +88,6 @@ struct Geometry {
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
     uint32_t cells_bytes = 0;   // of triangle_cells, for the census (the device thread's)
-    uint32_t runs_bytes = 0;    // of runs; 0: it has none (the device thread's)
     // the smallest w of each float4 of the vertices; -1: a NaN, or not known
     float min_w[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     // and the largest; infinity for a float4 past the stride, or not known

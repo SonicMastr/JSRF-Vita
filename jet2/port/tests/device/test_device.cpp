@@ -2078,6 +2078,8 @@ TEST_CASE("device: the runs of a mesh the scan thread scans are there once it is
     h.drain();   // the decisions took the scan's record
     REQUIRE(geometry->runs != nullptr);
     CHECK(geometry->runs->count == 32);
+    // counted where the decisions took them, and no more once released
+    CHECK(s.runs_line().find("1 meshes hold") != std::string::npos);
     h.device->Release(geometry);
-    h.frame();
+    CHECK(s.runs_line().empty());
 }

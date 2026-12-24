@@ -16,6 +16,7 @@
 #include "bank.h"
 #include "encode.h"
 #include "gpu.h"
+#include "objects.h"
 #include "run_pass.h"
 
 namespace jet2::gxm {
@@ -84,7 +85,10 @@ public:
         setup_.recorder.create_shader(shader, stage, attributes);
     }
     void release(gpu::Texture* texture) override { setup_.recorder.release_texture(texture); }
-    void release(gpu::Geometry* geometry) override { setup_.recorder.release_geometry(geometry); }
+    void release(gpu::Geometry* geometry) override {
+        if (geometry->runs) setup_.runs.held(geometry->runs->bytes(), false);
+        setup_.recorder.release_geometry(geometry);
+    }
     void texture_scanned(gpu::Texture* texture, const TextureFacts& facts) override {
         setup_.recorder.texture_scanned(texture, facts);
     }

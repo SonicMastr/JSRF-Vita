@@ -100,8 +100,14 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
 }
 
 void RunPass::held(size_t bytes, bool added) {
-    meshes_ = added ? meshes_ + 1 : meshes_ - 1;
-    bytes_ = added ? bytes_ + bytes : bytes_ - bytes;
+    const uint32_t size = static_cast<uint32_t>(bytes);
+    if (added) {
+        meshes_.fetch_add(1, std::memory_order_relaxed);
+        bytes_.fetch_add(size, std::memory_order_relaxed);
+    } else {
+        meshes_.fetch_sub(1, std::memory_order_relaxed);
+        bytes_.fetch_sub(size, std::memory_order_relaxed);
+    }
 }
 
 bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) {
@@ -126,7 +132,8 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
     without[static_cast<int>(Untested::kOther)] += since[12];
     vertices[static_cast<int>(Untested::kOther)] += since[13];
     for (const uint32_t n : without) all += n;
-    if (since[0] == 0 && all == 0 && meshes_ == 0) return false;
+    const uint32_t meshes = meshes_.load(std::memory_order_relaxed);
+    if (since[0] == 0 && all == 0 && meshes == 0) return false;
     const auto a_frame = [frames](uint64_t n) { return static_cast<unsigned long long>((n + frames / 2) / frames); };
     char text[768];
     std::snprintf(text, sizeof text,
@@ -139,8 +146,8 @@ bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) 
                   a_frame(since[5]), a_frame(since[6]),
                   static_cast<double>(since[11]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
                   a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
-                  a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes_,
-                  static_cast<unsigned long long>(bytes_));
+                  a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes,
+                  static_cast<unsigned long long>(bytes_.load(std::memory_order_relaxed)));
     line = text;
     return true;
 }

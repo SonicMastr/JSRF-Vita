@@ -165,9 +165,10 @@ provably shows nothing: its box is behind the eye, or in front of it and outside
 write, or in front of it with every triangle facing the culled way. The triangles drawn are the mesh's own, in their own
 order, so depth ties and blending give the same picture. Only draws whose vertex program makes its position linearly from
 ATTR0 (`gxm/position_form.h`: the transforming fixed pipeline and NV2A programs without relative addressing) are tested.
-The device thread puts what the test needs of a draw into its record, the thread that decides the draws
-(`JET2_GXM_ENCODE`) tests the mesh's runs and writes the index ranges there, and the render thread draws a range at a
-time (a draw with nothing to show is not drawn at all).
+All of it is the recording half's (`JET2_GXM_ENCODE`: the encode thread by default): it puts what the test needs into
+the draw's record, tests the mesh's runs where it makes the other decisions and writes the index ranges there. The
+render thread draws a range at a time (a draw with nothing to show is not drawn at all); the device thread does nothing
+a draw for it.
 Set it with `--env JET2_GXM_RUNS=<value>`.
 
 | Value | What happens |
@@ -185,9 +186,8 @@ gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole), 16
 ```
 
 (The numbers are made up to show the fields.) `vertices only left out use` is what a draw of the ranges would at least
-save of the vertex work (only `count` computes it; 0 otherwise), and `test` the time of the test itself on the deciding
-thread (every 16th draw timed). The counting of vertices is not in that time but slows the deciding thread while
-counting. With `1`, `indices D of I` is what was submitted of what the tested draws have. `without runs` names the
+save of the vertex work (only `count` computes it; 0 otherwise), and `test` the time of the test itself on the recording
+thread (every 16th draw timed). The counting of vertices is not in that time but slows that thread while counting. With `1`, `indices D of I` is what was submitted of what the tested draws have. `without runs` names the
 kept draws that are not tested and the vertices of their meshes: a vertex program whose position is not linear in ATTR0,
 lines or wireframe, a mesh no longer than one run, and any other (a mesh whose runs could not be made, or drawn as
 another topology than it was made for).

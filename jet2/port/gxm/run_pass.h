@@ -1,8 +1,9 @@
-// What JET2_GXM_RUNS asks and what draws of kept geometry with runs (runs.h) leave out. Two halves. The device's thread
-// does the least it can (RunPass::attach, its one call a draw): it sees whether the draw can be tested and puts the
-// rows of the constants its position depends on into the draw's record. The thread that decides the draws (decider.h)
-// makes the view of those rows, tests the geometry's runs against it (RunTester) and writes the ranges into the record,
-// which the render thread draws.
+// What JET2_GXM_RUNS asks and what draws of kept geometry with runs (runs.h) leave out. All on the thread that records
+// (backend.h: the encode thread, or the device layer's with JET2_GXM_ENCODE=inline), which owns the runs as it owns the
+// alpha facts. Two halves. Where the draw is recorded, one call (RunPass::attach, from Backend::draw) sees whether the
+// draw can be tested and puts the rows of the constants its position depends on into the draw's record. Where the draw
+// is decided (decider.h), the view of those rows is made, the geometry's runs are tested against it (RunTester) and the
+// ranges are written into the record, which the render thread draws.
 #pragma once
 
 #include <atomic>
@@ -65,7 +66,7 @@ enum class Untested : uint8_t {
 };
 constexpr int kUntested = static_cast<int>(Untested::kCount_);
 
-// What the requests came to, since the start: written by the thread that decides, read by the device's. 32 bits, which
+// What the requests came to, since the start: written where the draws are decided, read by the device layer's thread. 32 bits, which
 // wrap (an 8-byte atomic needs a library the port does not link).
 struct RunTally {
     std::atomic<uint32_t> draws{0}, whole{0}, triangles{0}, facing{0}, outside{0}, runs{0}, ranges{0}, drawn_indices{0},
@@ -78,7 +79,7 @@ struct RunTally {
 // the render thread, and a vertex the GPU takes about 60 ns of its time (the device's 18 ms for 290,000).
 constexpr uint32_t kDefaultRunGap = 48;
 
-// The device's thread's half.
+// The half where a draw is recorded.
 class RunPass {
 public:
     // `size`: JET2_GXM_RUNS_SIZE, the triangles of a run; null or unreadable: kDefaultRunTriangles. `gap`:
@@ -96,10 +97,12 @@ public:
     // The request lasts until the next call.
     void attach(const gpu::Draw& draw, DrawInfo& info);
 
-    // A mesh got or lost `bytes` bytes of runs.
+    // A mesh got or lost `bytes` bytes of runs: on the recording thread, or on the device layer's for a mesh scanned at
+    // its creation, before any record names it.
     void held(size_t bytes, bool added);
 
-    // What the draws since the last report came to, over `frames` frames; false when there is nothing to say.
+    // What the draws since the last report came to, over `frames` frames; false when there is nothing to say. The device
+    // layer's thread calls it once the recording half has settled (GxmDevice::stats).
     bool report(uint64_t frames, const RunTally& tally, std::string& line);
 
 private:
@@ -115,11 +118,10 @@ private:
     uint32_t untested_[kUntested] = {}, untested_vertices_[kUntested] = {};   // since the start
     uint32_t last_[kCounts] = {};                                              // as of the last report
     uint32_t last_untested_[kUntested] = {}, last_untested_vertices_[kUntested] = {};
-    uint32_t meshes_ = 0;
-    uint64_t bytes_ = 0;
+    std::atomic<uint32_t> meshes_{0}, bytes_{0};   // of held()
 };
 
-// A draw as the deciding thread tests it.
+// A draw as it is tested.
 struct RunDraw {
     const PositionForm* form;        // the vertex program's
     const MeshRuns* runs;            // the geometry's, or null
@@ -131,7 +133,7 @@ struct RunDraw {
     uint32_t index_count, vertex_count;
 };
 
-// The deciding thread's half.
+// The half where a draw is decided.
 class RunTester {
 public:
     RunTester(RunsMode mode, uint32_t gap);

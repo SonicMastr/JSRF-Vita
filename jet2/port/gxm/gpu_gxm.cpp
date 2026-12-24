@@ -151,6 +151,7 @@ struct TextureScanned final : ScanResult {
 // And of a mesh. What was remembered of its "not known" is forgotten (here alone: an object is published once).
 struct GeometryScanned final : ScanResult {
     gpu::Geometry* geometry = nullptr;
+    RunPass* run_pass = nullptr;   // counts the runs held
     GeometryScan scan;
     void apply() override {
         std::memcpy(geometry->min_w, scan.min_w, sizeof geometry->min_w);
@@ -159,6 +160,7 @@ struct GeometryScanned final : ScanResult {
         std::copy(std::begin(scan.boxes), std::end(scan.boxes), geometry->boxes);
         geometry->triangle_cells = std::move(scan.triangle_cells);
         geometry->runs = std::move(scan.runs);
+        if (geometry->runs) run_pass->held(geometry->runs->bytes(), true);
         for (RegionMemo& memo : geometry->region_memo) memo = RegionMemo();
         geometry->address_values = std::move(scan.address_values);
         geometry->row_memo = RowMemo();   // made without the addresses: all of c[]
@@ -645,10 +647,9 @@ std::unique_ptr<ScanResult> GxmDevice::publish(gpu::Geometry& geometry, Geometry
         impl_->cells_meshes++;
         impl_->cells_bytes += geometry.cells_bytes;
     }
-    geometry.runs_bytes = scan.runs ? static_cast<uint32_t>(scan.runs->bytes()) : 0;
-    if (geometry.runs_bytes != 0) impl_->runs.held(geometry.runs_bytes, true);
     auto result = std::make_unique<GeometryScanned>();
     result->geometry = &geometry;
+    result->run_pass = &impl_->runs;
     result->scan = std::move(scan);
     return result;
 }
@@ -867,7 +868,6 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
         i.cells_meshes--;
         i.cells_bytes -= geometry->cells_bytes;
     }
-    if (geometry->runs_bytes != 0) i.runs.held(geometry->runs_bytes, false);
     note_use(geometry);
     i.kept_meshes.add(*geometry->kept, false);
     i.geometry.release(geometry->kept);
