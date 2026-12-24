@@ -49,6 +49,17 @@ struct RowSet {
         for (uint32_t w = 0; w < kRowWords; w++) rows.words[w] = words[w] & ~other.words[w];
         return rows;
     }
+    // These rows and the others of their lines. A line of the GPU's cache is taken to be 64 bytes, four rows: what
+    // libgxm asks of a uniform buffer the cache writes back (SDK reference, Graphics Internals Guide,
+    // sceGxmSetVertexUniformBuffer).
+    RowSet whole_lines() const {
+        RowSet rows;
+        for (uint32_t w = 0; w < kRowWords; w++) {
+            const uint32_t any = words[w] | words[w] >> 1 | words[w] >> 2 | words[w] >> 3;   // bit 4n: line n has one
+            rows.words[w] = (any & 0x11111111u) * 15;
+        }
+        return rows;
+    }
     RowSet operator&(const RowSet& other) const {
         RowSet rows;
         for (uint32_t w = 0; w < kRowWords; w++) rows.words[w] = words[w] & other.words[w];

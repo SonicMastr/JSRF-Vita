@@ -14,8 +14,10 @@ namespace {
 // Uniform buffers need 4 bytes; 16 keeps a block's float4s on their own vector boundary. (64 is only for buffers the
 // GPU writes: SDK reference, Graphics Internals Guide 4.10.) One alignment for a draw's whole block.
 constexpr uint32_t kBlockAlignment = 16;
+constexpr uint32_t kLineBytes = 64;   // of the GPU's cache (RowSet::whole_lines): vertex constants begin and end one
 
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
+constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1) & ~(kLineBytes - 1); }
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
 void write_indices16(uint8_t* to, const uint32_t* from, uint32_t count) {
@@ -85,7 +87,7 @@ void Recorder::write_constants(LastConstants& last, uint8_t* to, const void* con
     for (uint32_t at = 0; at < size; at += 4) std::memcpy(to + at, &kNaN, 4);
     const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
     stats_.vertex_constant_bytes += kRowBytes * write_rows(to, d.vertexConstants, game_bytes, rows) + aligned(size);
-    uint8_t* whole = to + aligned(size);
+    uint8_t* whole = to + whole_lines(size);
     LastConstants nothing;
     write_constants(nothing, whole, d.vertexConstants, d.vertexConstantBytes, 0, size);
     last_vertex_constants_.at = nullptr;   // no other draw uses either
@@ -104,7 +106,7 @@ void Recorder::wait_for_gpu(uint32_t frame) {
     slots_.retire(progress_.completed());
 }
 
-uint8_t* Recorder::allocate(uint32_t bytes) {
+uint8_t* Recorder::allocate(uint32_t bytes, uint32_t alignment) {
     if (!slot_begun_) {
         slots_.retire(progress_.completed());
         while (!slots_.begin_frame(frame_)) wait_for_gpu(slots_.blocking_serial());
@@ -113,7 +115,7 @@ uint8_t* Recorder::allocate(uint32_t bytes) {
     uint32_t offset = 0;
     for (;;) {
         // A frame that fills its slot continues into the next one.
-        void* at = slots_.alloc(bytes, kBlockAlignment, offset);
+        void* at = slots_.alloc(bytes, alignment, offset);
         if (at) return static_cast<uint8_t*>(at);
         if (!slots_.waiting_can_help()) return nullptr;
         wait_for_gpu(slots_.blocking_serial());
@@ -144,12 +146,15 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     const bool checked = info.check_rows && info.vertex_rows != nullptr && by_rows(vertex_size);
     if (checked) vertex_constants = nullptr;   // two blocks of its own
     // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
-    // else the draw takes a block of its own. A row once written stays as it is.
+    // else the draw takes a block of its own. A row once written stays as it is. A block is written by whole lines of
+    // the GPU's cache: libgxm splits a scene into several jobs when a ring buffer runs short (Graphics Internals
+    // Guide, "Ring-buffer sizing"), and a line an earlier job read may still be cached, so no row is ever added to it.
     RowSet lacking;
     bool top_up = false;
     if (vertex_constants != nullptr && !held_.all) {
         lacking = (info.vertex_rows ? *info.vertex_rows : RowSet::first(vertex_size / kRowBytes)).without(held_.rows);
         if (!lacking.empty()) {
+            lacking = lacking.whole_lines() & RowSet::first(vertex_size / kRowBytes);
             if (held_.scene == scene_) top_up = true;
             else vertex_constants = nullptr;
         }
@@ -157,7 +162,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
 
     // One block of the slot for everything new this draw brings.
     const bool index32 = streamed && d.vertexCount > 0x10000;
-    const uint32_t new_vertex_constants = vertex_constants ? 0 : aligned(vertex_size) * (checked ? 2 : 1);
+    const uint32_t new_vertex_constants = vertex_constants ? 0 : whole_lines(vertex_size) * (checked ? 2 : 1);
     const uint32_t new_pixel_constants = pixel_constants ? 0 : aligned(pixel_size);
     const uint32_t stream_bytes = streamed && d.vertices ? d.vertexCount * d.stride : 0;
     const uint32_t indices_bytes = streamed ? index_count * (index32 ? 4 : 2) : 0;
@@ -165,7 +170,7 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     const uint32_t total = new_vertex_constants + new_pixel_constants + new_streams;
     uint8_t* block = nullptr;
     if (total != 0) {
-        block = allocate(total);
+        block = allocate(total, new_vertex_constants ? kLineBytes : kBlockAlignment);
         if (block == nullptr) {
             stats_.dropped_draws++;
             return false;
@@ -186,15 +191,15 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
         } else if (info.vertex_rows != nullptr && by_rows(vertex_size)) {
             assert(info.vertex_rows->without(RowSet::first(vertex_size / kRowBytes)).empty());
             const uint32_t game_bytes = d.vertexConstants ? d.vertexConstantBytes : 0;
-            stats_.vertex_constant_bytes +=
-                kRowBytes * write_rows(block, d.vertexConstants, game_bytes, *info.vertex_rows);
+            const RowSet rows = info.vertex_rows->whole_lines() & RowSet::first(vertex_size / kRowBytes);
+            stats_.vertex_constant_bytes += kRowBytes * write_rows(block, d.vertexConstants, game_bytes, rows);
             last_vertex_constants_ = LastConstants{block, info.vertex_generation, game_bytes, vertex_size};
-            held_ = HeldRows{*info.vertex_rows, false, scene_};
+            held_ = HeldRows{rows, false, scene_};
         } else {
             write_constants(last_vertex_constants_, block, d.vertexConstants, d.vertexConstantBytes,
                             info.vertex_generation, vertex_size);
             held_.all = true;
-            stats_.vertex_constant_bytes += new_vertex_constants;
+            stats_.vertex_constant_bytes += vertex_size;
         }
         vertex_constants = block;
         block += new_vertex_constants;

@@ -1,6 +1,7 @@
 // The recorder writing only the constant rows a draw reads (encode.h DrawInfo::vertex_rows): which bytes of the slot's
 // block are written, when an earlier block is topped up and when a new one is taken, and the check's two blocks. The
-// slot memory starts as 0xCD, so a row nothing wrote shows.
+// slot memory starts as 0xCD, so a row nothing wrote shows. Rows are written by whole lines of the GPU's cache, four
+// rows each.
 #include <cstring>
 #include <vector>
 
@@ -53,6 +54,13 @@ RowSet rows_of(std::initializer_list<uint32_t> list) {
     return rows;
 }
 
+// Those rows and the others of their lines.
+RowSet lines_of(std::initializer_list<uint32_t> list) {
+    RowSet rows;
+    for (const uint32_t row : list) rows.add(row & ~3u, 4);
+    return rows;
+}
+
 // A block whose rows in `written` hold the constants, the others `fill`.
 std::vector<uint8_t> block(const std::vector<uint32_t>& constants, const RowSet& written, uint32_t fill = 0xCDCDCDCDu) {
     std::vector<uint32_t> words(kRows * 4, fill);
@@ -64,20 +72,43 @@ std::vector<uint8_t> block(const std::vector<uint32_t>& constants, const RowSet&
 
 }  // namespace
 
-TEST_CASE("rows: a draw writes the rows it reads into a block of the program's size, and no others") {
+TEST_CASE("rows: whole lines are the rows and the others of their lines") {
+    CHECK(RowSet().whole_lines() == RowSet());
+    CHECK(rows_of({0}).whole_lines() == lines_of({0}));
+    CHECK(rows_of({3, 4}).whole_lines() == lines_of({0, 4}));
+    CHECK(rows_of({29, 34, 223}).whole_lines() == lines_of({28, 32, 220}));
+    CHECK(RowSet::first(224).whole_lines() == RowSet::first(224));
+}
+
+TEST_CASE("rows: a block begins a line, and no row past the program's buffer is written for its line's sake") {
+    Path path;
+    RowDraw d;
+    d.info.vertex_buffer_bytes = 42 * 16;
+    d.reads(rows_of({41}));
+    for (uint32_t generation = 5; generation < 8; generation++) {
+        d.info.vertex_generation = generation;
+        path.recorder.submit(d.draw, d.info);
+    }
+    path.play();
+    CHECK(path.recorder.stats().vertex_constant_bytes == 3 * 2 * 16);
+    CHECK(path.recorder.stats().slot_bytes == 3 * 44 * 16);
+    for (const auto& draw : path.sink.draws) CHECK(reinterpret_cast<uintptr_t>(draw.vertex_constants_at) % 64 == 0);
+}
+
+TEST_CASE("rows: a draw writes the lines of the rows it reads into a block of the program's size, and no others") {
     Path path;
     RowDraw d;
     d.reads(rows_of({0, 2, 3, 30}));
     path.recorder.submit(d.draw, d.info);
     path.play();
     REQUIRE(path.sink.draws.size() == 1);
-    CHECK(path.sink.draws[0].vertex_constants == block(d.constants, rows_of({0, 2, 3, 30})));
-    CHECK(path.recorder.stats().vertex_constant_bytes == 4 * 16);
+    CHECK(path.sink.draws[0].vertex_constants == block(d.constants, lines_of({0, 30})));
+    CHECK(path.recorder.stats().vertex_constant_bytes == 8 * 16);
     CHECK(path.recorder.stats().vertex_constant_blocks == 1);
     CHECK(path.recorder.stats().slot_bytes == kRows * 16);
 }
 
-TEST_CASE("rows: in the same scene the block is topped up with the rows it lacks, and only they are written") {
+TEST_CASE("rows: in the same scene the block is topped up with the rows it lacks, and only their lines are written") {
     Path path;
     RowDraw d;
     d.reads(rows_of({0, 1}));
@@ -88,8 +119,8 @@ TEST_CASE("rows: in the same scene the block is topped up with the rows it lacks
     path.recorder.submit(d.draw, d.info);
     path.play();
     CHECK(path.sink.draws.at(1).vertex_constants_at == at);
-    CHECK(path.sink.draws[1].vertex_constants == block(d.constants, rows_of({0, 1, 7, 8})));
-    CHECK(path.recorder.stats().vertex_constant_bytes == 4 * 16);
+    CHECK(path.sink.draws[1].vertex_constants == block(d.constants, lines_of({0, 7, 8})));
+    CHECK(path.recorder.stats().vertex_constant_bytes == 12 * 16);
     CHECK(path.recorder.stats().vertex_constant_blocks == 1);
     // fewer rows: nothing more to write, and no byte of the caller's is read
     d.draw.vertexConstants = reinterpret_cast<const void*>(uintptr_t{1});
@@ -97,7 +128,7 @@ TEST_CASE("rows: in the same scene the block is topped up with the rows it lacks
     path.recorder.submit(d.draw, d.info);
     path.play();
     CHECK(path.sink.draws.at(2).vertex_constants_at == at);
-    CHECK(path.recorder.stats().vertex_constant_bytes == 4 * 16);
+    CHECK(path.recorder.stats().vertex_constant_bytes == 12 * 16);
 }
 
 TEST_CASE("rows: a block the GPU may be reading is not topped up; the draw takes a new one") {
@@ -130,8 +161,8 @@ TEST_CASE("rows: a block the GPU may be reading is not topped up; the draw takes
         path.play();
         REQUIRE(path.sink.draws.size() == 2);
         CHECK(path.sink.draws[1].vertex_constants_at != path.sink.draws[0].vertex_constants_at);
-        CHECK(path.sink.draws[0].vertex_constants == block(d.constants, rows_of({0})));
-        CHECK(path.sink.draws[1].vertex_constants == block(d.constants, rows_of({0, 9})));
+        CHECK(path.sink.draws[0].vertex_constants == block(d.constants, lines_of({0})));
+        CHECK(path.sink.draws[1].vertex_constants == block(d.constants, lines_of({0, 9})));
         // the new block serves the next draw of its scene again
         d.info.samples_target = false;
         d.reads(rows_of({9, 10}));
@@ -157,7 +188,7 @@ TEST_CASE("rows: a block that holds the rows serves a draw of another scene as i
     path.recorder.submit(d.draw, d.info);
     path.play();
     CHECK(path.sink.draws.at(2).vertex_constants_at != path.sink.draws[1].vertex_constants_at);
-    CHECK(path.sink.draws[2].vertex_constants == block(d.constants, rows_of({4})));
+    CHECK(path.sink.draws[2].vertex_constants == block(d.constants, lines_of({4})));
 }
 
 TEST_CASE("rows: a draw without rows of its own reads every row: the block is filled, then nothing is written") {
@@ -195,7 +226,7 @@ TEST_CASE("rows: past the game's constants a written row is zero") {
     path.recorder.submit(d.draw, d.info);
     path.play();
     std::vector<uint32_t> expected(kRows * 4, 0xCDCDCDCDu);
-    for (uint32_t i = 0; i < 4; i++) expected[4 + i] = d.constants[4 + i], expected[8 + i] = 0;
+    for (uint32_t i = 0; i < 8; i++) expected[i] = d.constants[i], expected[8 + i] = 0;
     CHECK(path.sink.draws.at(0).vertex_constants == bytes_of(expected.data(), expected.size() * 4));
 }
 
@@ -229,7 +260,7 @@ TEST_CASE("rows: the check gives a draw a block with its rows and NaN elsewhere,
     path.recorder.submit(d.draw, d.info);
     path.play();
     CHECK(path.sink.draws.at(2).vertex_constants_at != path.sink.draws[1].vertex_constants_at);
-    CHECK(path.sink.draws[2].vertex_constants == block(d.constants, rows_of({0, 5})));
+    CHECK(path.sink.draws[2].vertex_constants == block(d.constants, lines_of({0, 5})));
     CHECK(path.sink.draws[2].vertex_constants_whole.empty());
 }
 

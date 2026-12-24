@@ -141,16 +141,17 @@ TEST_CASE("records: the slot blocks of a draw are aligned as libgxm reads them")
     path.recorder.submit(sample.draw);
     path.play();
     const CapturedDraw& got = path.sink.draws.at(0);
-    CHECK(reinterpret_cast<uintptr_t>(got.vertex_constants_at) % 16 == 0);
+    CHECK(reinterpret_cast<uintptr_t>(got.vertex_constants_at) % 64 == 0);
     CHECK(reinterpret_cast<uintptr_t>(got.pixel_constants_at) % 16 == 0);
     CHECK(reinterpret_cast<uintptr_t>(got.vertices_at) % 16 == 0);
     CHECK(reinterpret_cast<uintptr_t>(got.indices_at) % 4 == 0);
-    // one block a draw, its parts back to back: constants, vertices (4 x 32), indices (6 x 2), each padded to 16
+    // one block a draw, its parts back to back: vertex constants padded to 64 (whole lines of the GPU's cache), pixel
+    // constants, vertices (4 x 32) and indices (6 x 2), each padded to 16
     const auto* at = static_cast<const uint8_t*>(got.vertex_constants_at);
-    CHECK(got.pixel_constants_at == at + 32);
-    CHECK(got.vertices_at == at + 32 + 528);
-    CHECK(got.indices_at == at + 32 + 528 + 128);
-    CHECK(path.recorder.stats().slot_bytes == 32 + 528 + 128 + 16);
+    CHECK(got.pixel_constants_at == at + 64);
+    CHECK(got.vertices_at == at + 64 + 528);
+    CHECK(got.indices_at == at + 64 + 528 + 128);
+    CHECK(path.recorder.stats().slot_bytes == 64 + 528 + 128 + 16);
 }
 
 TEST_CASE("records: a draw of kept geometry carries its handle and no vertex data") {
@@ -322,7 +323,8 @@ TEST_CASE("records: the slot bytes are counted by kind: vertex constants, pixel 
     CHECK(stats.pixel_constant_bytes == 528);
     CHECK(stats.stream_blocks == 2);
     CHECK(stats.stream_bytes == 2 * (128 + 16));
-    CHECK(stats.slot_bytes == stats.vertex_constant_bytes + stats.pixel_constant_bytes + stats.stream_bytes);
+    // the 336 are padded to 384, whole lines of the GPU's cache
+    CHECK(stats.slot_bytes == 384 + stats.pixel_constant_bytes + stats.stream_bytes);
     path.play();
 }
 

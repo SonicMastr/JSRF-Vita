@@ -312,7 +312,7 @@ TEST_CASE("device: constants of an unchanged generation are not copied again") {
 TEST_CASE("device: the stats line splits the slot bytes into vertex constants, pixel constants and streams") {
     Harness h;
     Scene s(h);
-    h.device->Submit(s.draw);  // 400 of vertex constants (the program's buffer), 528 of pixel, 48 + 16 of streams
+    h.device->Submit(s.draw);  // 400 of vertex constants (the program's buffer; 448 of slot), 528 of pixel, 64 of streams
     h.device->Submit(s.draw);  // the constants are reused
     const jet2::gxm::Stats stats = h.device->stats();
     CHECK(stats.vertex_constant_blocks == 1);
@@ -323,7 +323,7 @@ TEST_CASE("device: the stats line splits the slot bytes into vertex constants, p
     CHECK(stats.stream_bytes == 128);
     // no frame was presented, so the line's "per frame" numbers are the totals
     const std::string line = jet2::gxm::stats_line(stats, 1000000000u);
-    CHECK(line.find("per frame 2.0 draws, 1.0 KB to slots (vertex constants 0.4 KB in 1.0 blocks, pixel constants "
+    CHECK(line.find("per frame 2.0 draws, 1.1 KB to slots (vertex constants 0.4 KB in 1.0 blocks, pixel constants "
                     "0.5 KB in 1.0, vertices and indices 0.1 KB in 2.0; vertex rows 25.0 a block, 0.0 draws with the whole "
                     "palette), game thread waited") != std::string::npos);
     h.drain();
@@ -376,6 +376,15 @@ std::vector<uint32_t> rows_read(std::initializer_list<uint32_t> addresses) {
     return rows;
 }
 
+// Those rows and the others of their lines: a block is written by lines of the GPU's cache, four rows each.
+std::vector<uint32_t> lines_of(const std::vector<uint32_t>& read) {
+    std::vector<uint32_t> rows;
+    for (uint32_t row = 0; row < kRows; row++)
+        if (std::any_of(read.begin(), read.end(), [row](uint32_t one) { return one / 4 == row / 4; }))
+            rows.push_back(row);
+    return rows;
+}
+
 std::vector<uint32_t> every_row_of_c() {
     std::vector<uint32_t> rows{0, 2, 3};
     for (uint32_t row = kC; row < kRows; row++) rows.push_back(row);
@@ -395,12 +404,12 @@ TEST_CASE("device: of a palette program's constants only the rows its geometry's
     RowScene s(h);
     h.device->Submit(s.draw);
     h.drain();
-    CHECK(h.device->stats().vertex_constant_bytes == 7 * 16);
+    CHECK(h.device->stats().vertex_constant_bytes == 16 * 16);
     CHECK(h.device->stats().whole_palette_draws == 0);
     const std::string line = jet2::gxm::stats_line(h.device->stats(), 1000000000u);
-    CHECK(line.find("; vertex rows 7.0 a block, 0.0 draws with the whole palette), game thread waited") !=
+    CHECK(line.find("; vertex rows 16.0 a block, 0.0 draws with the whole palette), game thread waited") !=
           std::string::npos);
-    CHECK(s.written(h.render.named("draw").at(0).vertex_constants) == rows_read({0, 3, 6}));
+    CHECK(s.written(h.render.named("draw").at(0).vertex_constants) == lines_of(rows_read({0, 3, 6})));
 }
 
 TEST_CASE("device: another geometry tops the block up with its rows; a draw that brings its vertices takes all of c[]") {
@@ -414,7 +423,7 @@ TEST_CASE("device: another geometry tops the block up with its rows; a draw that
     h.device->Submit(s.draw);
     h.drain();
     CHECK(h.device->stats().vertex_constant_blocks == 1);
-    CHECK(h.device->stats().vertex_constant_bytes == 9 * 16);
+    CHECK(h.device->stats().vertex_constant_bytes == 20 * 16);
     s.draw.geometry = nullptr;
     s.draw.vertices = s.vertices.data();
     s.draw.indices = s.indices.data();
@@ -424,7 +433,7 @@ TEST_CASE("device: another geometry tops the block up with its rows; a draw that
     const auto draws = h.render.named("draw");
     REQUIRE(draws.size() == 3);
     CHECK(draws[2].vertex_constants_at == draws[0].vertex_constants_at);
-    CHECK(s.written(draws[2].vertex_constants) == every_row_of_c());
+    CHECK(s.written(draws[2].vertex_constants) == lines_of(every_row_of_c()));
 }
 
 TEST_CASE("device: a draw sampling a target may begin a scene, so it tops up no block") {
@@ -438,7 +447,7 @@ TEST_CASE("device: a draw sampling a target may begin a scene, so it tops up no 
     const auto draws = h.render.named("draw");
     REQUIRE(draws.size() == 2);
     CHECK(draws[1].vertex_constants_at != draws[0].vertex_constants_at);
-    CHECK(s.written(draws[1].vertex_constants) == rows_read({12}));
+    CHECK(s.written(draws[1].vertex_constants) == lines_of(rows_read({12})));
 }
 
 TEST_CASE("device: another scale constant gives the same geometry other rows") {
@@ -450,7 +459,7 @@ TEST_CASE("device: another scale constant gives the same geometry other rows") {
     s.draw.vertexConstantsGeneration = 2;
     h.device->Submit(s.draw);
     h.drain();
-    CHECK(s.written(h.render.named("draw").at(1).vertex_constants) == rows_read({0, 6, 12}));
+    CHECK(s.written(h.render.named("draw").at(1).vertex_constants) == lines_of(rows_read({0, 6, 12})));
 }
 
 TEST_CASE("device: JET2_GXM_ROWS=program writes every row of c[] for a relative read, =all the whole buffer") {
@@ -462,7 +471,7 @@ TEST_CASE("device: JET2_GXM_ROWS=program writes every row of c[] for a relative 
         h.device->Submit(s.draw);
         h.drain();
         const std::vector<uint32_t> written = s.written(h.render.named("draw").at(0).vertex_constants);
-        if (std::string(mode) == "program") CHECK(written == every_row_of_c());
+        if (std::string(mode) == "program") CHECK(written == lines_of(every_row_of_c()));
         else CHECK(written.size() == kRows);
         CHECK(h.device->stats().whole_palette_draws == (std::string(mode) == "program" ? 1 : 0));
     }
@@ -480,7 +489,7 @@ TEST_CASE("device: with JET2_GXM_ROWS=check a shot frame's draw has a block of N
     const auto draws = h.render.named("draw");
     REQUIRE(draws.size() == 2);
     CHECK(draws[0].vertex_constants_whole.empty());   // frame 0 is not shot
-    CHECK(s.written(draws[0].vertex_constants) == rows_read({0, 3, 6}));
+    CHECK(s.written(draws[0].vertex_constants) == lines_of(rows_read({0, 3, 6})));
     REQUIRE(draws[1].vertex_constants_whole.size() == kRows * 16);
     CHECK(std::memcmp(draws[1].vertex_constants_whole.data(), s.palette.data(), kRows * 16) == 0);
     const std::vector<uint32_t> claimed = rows_read({0, 3, 6});

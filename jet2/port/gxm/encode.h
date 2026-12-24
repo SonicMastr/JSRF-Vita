@@ -142,7 +142,7 @@ private:
     // Called for every record that can end the render thread's scene (gxm_sink.cpp).
     void scene_may_end() { scene_++; }
     // Bytes of the current frame's slot, waiting for the GPU if need be; null if the slots can never hold them.
-    uint8_t* allocate(uint32_t bytes);
+    uint8_t* allocate(uint32_t bytes, uint32_t alignment);
     void wait_for_gpu(uint32_t frame);
 
     Ring& ring_;
