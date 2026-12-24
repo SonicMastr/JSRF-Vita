@@ -132,3 +132,49 @@ TEST_CASE("memory released while the worker reads it is not unmapped under it") 
     worker.join();
     CHECK(released > 0);
 }
+
+TEST_CASE("a sample noted before a large block was released is not read") {
+    static Verifier verifier;
+    const size_t bytes = 1 << 20;
+    uint8_t * block = map_block(bytes);
+    Look look;
+    look.vertex = block;
+    look.vertex_was = 1;   // differs, so reading it would report it
+    look.key = &verifier;
+    REQUIRE(verifier.note(look));
+    verifier.publish_looks();
+    verifier.releasing(bytes);
+    REQUIRE(munmap(block, bytes) == 0);
+    verifier.run();
+    Report report;
+    CHECK_FALSE(verifier.next_report(report));
+    CHECK(verifier.take_counts().released == 1);
+}
+
+TEST_CASE("memory released while the worker looks at samples is not unmapped under it") {
+    static Verifier verifier;
+    std::atomic<bool> stop{ false };
+    std::thread worker([&] {
+        while (!stop.load()) verifier.run();
+    });
+    const size_t bytes = 512 * 1024;
+    unsigned released = 0;
+    for (int round = 0; round < 1500; round++) {
+        uint8_t * block = map_block(bytes);
+        Look look;
+        look.key = &verifier;
+        for (size_t at = 0; at + 4 <= bytes; at += 4096) {
+            look.vertex = block + at;
+            REQUIRE(verifier.note(look));
+        }
+        verifier.publish_looks();
+        for (volatile int spin = 0; spin < (round % 50) * 40; spin++) {}
+        verifier.releasing(bytes);
+        REQUIRE(munmap(block, bytes) == 0);
+        while (verifier.looks_waiting()) std::this_thread::yield();
+        released += verifier.take_counts().released;
+    }
+    stop = true;
+    worker.join();
+    CHECK(released > 0);
+}

@@ -11,6 +11,7 @@
 
 #include "counters.h"
 #include "generations.h"
+#include "geometry_sample.h"
 #include "verifier.h"
 #include "verify.h"
 
@@ -53,6 +54,8 @@ public:
     Schedule schedule;
     Counters counters;
     Verifier * verifier = nullptr;   // the worker's queue; none: every turn is hashed here
+    void (*wake)() = nullptr;        // wakes the worker during a frame (look_later); none: at the frame's end only
+    static constexpr unsigned LOOKS_A_WAKE = 256;
 
     // The end of a frame: the schedule's clock, and what the worker found.
     void next_frame();
@@ -81,6 +84,13 @@ public:
     // True when a kept draw's data is to be hashed now: the worker found it changed, or its turn has come and there
     // is no worker. vertices and indices (empty without indices) are what the entry was made from.
     bool geometry_due(Verify & verify, const Range & vertices, const Range & indices, uintptr_t vertex_base);
+    // A kept draw's sample, left to the worker (verifier.h Look), which reports a changed word as it reports a changed
+    // hash: the draw's next use hashes it (geometry_due). So a write no call announced is drawn stale for one frame
+    // more than when the draw looks itself (two for a draw of the frame's last few hundred), on top of the four uses a
+    // change of a single word may take (geometry_sample.h). False when the caller has to look itself: no worker, no
+    // room, or a buffer under four bytes. generation: of vertex_base, as read for this use.
+    bool look_later(GeometrySample & samples, const Verify & verify, const Range & vertices, const Range & indices,
+                    uintptr_t vertex_base, uint32_t generation);
     // For a draw not kept yet: true when a resource of it was written since it was last drawn, so hashing it now would
     // be of no use. The generations seen are updated.
     bool geometry_written_since(uint32_t index_now, uint32_t vertex_now, uint32_t & index_seen,
@@ -99,6 +109,7 @@ private:
     Demoted demoted_geometry_, demoted_textures_;
     Suspects suspects_;
     bool queued_ = false;
+    unsigned looks_ = 0;   // noted since the last wake
     uint32_t demoted_epoch_ = 0;
     unsigned lines_ = 0;
     bool verifying_ = false;   // the next geometry_hashed is a verification
