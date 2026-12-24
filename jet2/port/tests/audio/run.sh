@@ -48,6 +48,13 @@ else
     echo "SKIP the edits of sound.cpp: no Jet2 clone at $JET2 (set JET2 to check them)"
 fi
 
+# How the game's sound calls reach the mixer without waiting for it (link_patches.py, voice_link.h), on the patched
+# sound.cpp itself: no wait, the order of calls, two callers and the mixer under the sanitizers, and the same samples.
+if [ -f "$JET2/host/sound.cpp" ]; then
+    echo "== the game's sound calls and the mixer"
+    JET2="$JET2" bash "$here/link/run.sh" "$out"
+fi
+
 echo "== 64-bit, optimised"
 g++ -std=c++17 -O2 "${warnings[@]}" "${includes[@]}" "${tests[@]}" "${engine[@]}" "${glue[@]}" "${reference[@]}" \
     -o "$out/audio_tests"
