@@ -1,7 +1,9 @@
-// The marks of the state arrays (calls/state_marks.h): naming an array to write a word marks the word's line, reading
-// marks nothing, and an address that is taken marks the whole array.
+// The marks of the state arrays (calls/state_marks.h): naming an array to write a word marks the word, reading marks
+// nothing, and an address that is taken marks the whole array.
 #include <stdint.h>
 #include <string.h>
+
+#include <vector>
 
 #include "device_side.h"
 #include "doctest.h"
@@ -24,30 +26,48 @@ using test::Engine;
 
 namespace {
 
-// What `write` leaves marked when nothing was.
+// What `write` leaves marked when nothing was: the words of the one index space, 0..145 the render states, then the
+// texture states.
 template <typename Write>
-StateMarks marked_by(Write write) {
-    state_marks = StateMarks{0, 0};
+std::vector<uint32_t> marked_by(Write write) {
+    state_marks = StateMarks::none();
     write();
-    return state_marks;
+    std::vector<uint32_t> words;
+    for (uint32_t i = 0; i < kRenderStateWords; i++)
+        if (state_marks.render[i / kMarkBits] & 1u << (i % kMarkBits)) words.push_back(i);
+    for (uint32_t i = 0; i < kTextureStateWords; i++)
+        if (state_marks.texture[i / kMarkBits] & 1u << (i % kMarkBits)) words.push_back(kRenderStateWords + i);
+    return words;
 }
 
-bool is(const StateMarks& marks, uint32_t render, uint32_t texture) {
-    return marks.render == render && marks.texture == texture;
+// The words of a whole array.
+std::vector<uint32_t> all_of(uint32_t first, uint32_t count) {
+    std::vector<uint32_t> words(count);
+    for (uint32_t i = 0; i < count; i++) words[i] = first + i;
+    return words;
 }
+std::vector<uint32_t> all_render() { return all_of(0, kRenderStateWords); }
+std::vector<uint32_t> all_texture() { return all_of(kRenderStateWords, kTextureStateWords); }
+
+constexpr uint32_t texture_word(uint32_t stage, uint32_t state) { return kRenderStateWords + stage * 32 + state; }
+
+using Words = std::vector<uint32_t>;
 
 }  // namespace
 
-TEST_CASE("state marks: a written word marks its line of eight, and the word is written") {
-    CHECK(is(marked_by([] { D3D__RenderState[0] = 11; }), 1u << 0, 0));
+TEST_CASE("state marks: a written word is marked, and written") {
+    CHECK(marked_by([] { D3D__RenderState[0] = 11; }) == Words{0});
     CHECK(raw_render[0] == 11);
-    CHECK(is(marked_by([] { D3D__RenderState[8] = 12; }), 1u << 1, 0));
-    CHECK(is(marked_by([] { D3D__RenderState[145] = 13; }), 1u << 18, 0));
+    CHECK(marked_by([] { D3D__RenderState[33] = 12; }) == Words{33});
+    CHECK(marked_by([] { D3D__RenderState[145] = 13; }) == Words{145});
     CHECK(raw_render[145] == 13);
-    CHECK(is(marked_by([] { D3D__TextureState[0][7] = 14; }), 0, 1u << 0));
-    CHECK(is(marked_by([] { D3D__TextureState[1][0] = 15; }), 0, 1u << 4));
-    CHECK(is(marked_by([] { D3D__TextureState[3][31] = 16; }), 0, 1u << 15));
+    CHECK(marked_by([] { D3D__TextureState[0][7] = 14; }) == Words{texture_word(0, 7)});
+    CHECK(marked_by([] { D3D__TextureState[1][0] = 15; }) == Words{texture_word(1, 0)});
+    CHECK(marked_by([] { D3D__TextureState[3][31] = 16; }) == Words{texture_word(3, 31)});
     CHECK(raw_texture[3][31] == 16);
+    CHECK(marked_by([] {
+        for (volatile uint32_t stage = 0; stage < 4; stage++) D3D__TextureState[stage][5] = 1;
+    }) == Words{texture_word(0, 5), texture_word(1, 5), texture_word(2, 5), texture_word(3, 5)});
 }
 
 TEST_CASE("state marks: reading marks nothing") {
@@ -55,11 +75,11 @@ TEST_CASE("state marks: reading marks nothing") {
     raw_texture[1][8] = 6;
     uint32_t render = 0, texture = 0;
     bool larger = false;
-    CHECK(is(marked_by([&] {
+    CHECK(marked_by([&] {
         render = D3D__RenderState[20];
         texture = D3D__TextureState[1][8];
         larger = D3D__TextureState[1][8] > 5;
-    }), 0, 0));
+    }) == Words{});
     CHECK(render == 5);
     CHECK(texture == 6);
     CHECK(larger);
@@ -67,29 +87,29 @@ TEST_CASE("state marks: reading marks nothing") {
 
 TEST_CASE("state marks: a word copied from another word marks the one written, and a chain marks each") {
     raw_texture[0][3] = 77;
-    CHECK(is(marked_by([] { D3D__TextureState[3][3] = D3D__TextureState[0][3]; }), 0, 1u << 12));
+    CHECK(marked_by([] { D3D__TextureState[3][3] = D3D__TextureState[0][3]; }) == Words{texture_word(3, 3)});
     CHECK(raw_texture[3][3] == 77);
-    CHECK(is(marked_by([] { D3D__RenderState[1] = D3D__RenderState[30] = 4; }), 1u << 0 | 1u << 3, 0));
+    CHECK(marked_by([] { D3D__RenderState[1] = D3D__RenderState[30] = 4; }) == Words{1, 30});
     CHECK(raw_render[1] == 4);
     CHECK(raw_render[30] == 4);
 }
 
 TEST_CASE("state marks: an address may be written through anywhere, so taking one marks the whole array") {
     const uint32_t words[4] = {1, 2, 3, 4};
-    CHECK(is(marked_by([&] { memcpy(&D3D__RenderState[6], words, sizeof words); }), kAllRenderLines, 0));
+    CHECK(marked_by([&] { memcpy(&D3D__RenderState[6], words, sizeof words); }) == all_render());
     CHECK(raw_render[6] == 1);
-    CHECK(raw_render[9] == 4);   // in the next line
-    CHECK(is(marked_by([&] { memcpy(D3D__RenderState, words, sizeof words); }), kAllRenderLines, 0));
+    CHECK(raw_render[9] == 4);
+    CHECK(marked_by([&] { memcpy(D3D__RenderState, words, sizeof words); }) == all_render());
     CHECK(raw_render[3] == 4);
-    CHECK(is(marked_by([] { *reinterpret_cast<float*>(&D3D__RenderState[60]) = 1.0f; }), kAllRenderLines, 0));
-    CHECK(is(marked_by([&] { memcpy(&D3D__TextureState[2][30], words, sizeof words); }), 0, kAllTextureLines));
-    CHECK(is(marked_by([&] { memcpy(D3D__TextureState[2], words, sizeof words); }), 0, kAllTextureLines));
+    CHECK(marked_by([] { *reinterpret_cast<float*>(&D3D__RenderState[60]) = 1.0f; }) == all_render());
+    CHECK(marked_by([&] { memcpy(&D3D__TextureState[2][30], words, sizeof words); }) == all_texture());
+    CHECK(marked_by([&] { memcpy(D3D__TextureState[2], words, sizeof words); }) == all_texture());
     CHECK(raw_texture[2][0] == 1);
 }
 
-TEST_CASE("state marks: the lines cover the arrays and no more") {
-    CHECK(kAllRenderLines == (1u << 19) - 1);    // 146 words
-    CHECK(kAllTextureLines == (1u << 16) - 1);   // 128 words
+TEST_CASE("state marks: the marks cover the arrays") {
+    CHECK(kRenderMarks == 5);    // 146 words
+    CHECK(kTextureMarks == 4);   // 128 words, a mark a stage
 }
 
 TEST_CASE("state marks: every word of either array reaches the device with the next draw") {
@@ -106,7 +126,8 @@ TEST_CASE("state marks: every word of either array reaches the device with the n
               i + 1000);
     }
     CHECK(counters().state_words == kStateWords);
-    CHECK(is(state_marks, 0, 0));
+    for (uint32_t mark : state_marks.render) CHECK(mark == 0);
+    for (uint32_t mark : state_marks.texture) CHECK(mark == 0);
 }
 
 TEST_CASE("state marks: check mode finds a word written without its mark, counts it and sends it") {
