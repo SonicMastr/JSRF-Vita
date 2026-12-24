@@ -11,6 +11,7 @@
 
 #include "copy_bench.h"
 #include "create_times.h"
+#include "draw_census.h"
 
 namespace jet2::gxm {
 
@@ -329,6 +330,7 @@ uint8_t min_alpha_of(gpu::Texture& texture, const gpu::SubData* initial) {
                 const uint8_t* data = static_cast<const uint8_t*>(sub.data) + z * sub.slicePitch;
                 const uint8_t level_min = scan(data, width, height, sub.rowPitch);
                 smallest = std::min(smallest, level_min);
+                if (!census_wanted()) continue;   // the counts below are for its lines alone
                 const uint32_t zero = level_min == 0 ? zero_alpha_texels(desc.format, data, width, height, sub.rowPitch) : 0;
                 (level == 0 ? texture.zero_first : texture.zero_rest) += zero;
                 (level == 0 ? texture.texels_first : texture.texels_rest) += width * height;

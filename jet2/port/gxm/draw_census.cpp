@@ -2,11 +2,20 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "pass_type.h"
 
 namespace jet2::gxm {
+
+bool census_wanted() {
+    static const bool wanted = [] {
+        const char* value = std::getenv("JET2_GXM_CENSUS");
+        return value != nullptr && value[0] == '1';
+    }();
+    return wanted;
+}
 
 DiscardFacts discard_facts(std::string_view hlsl) {
     DiscardFacts facts;
