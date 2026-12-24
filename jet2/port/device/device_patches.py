@@ -1110,6 +1110,31 @@ AFTER_GXM.append(
      '\t\t                                           : !jet2::device::words_differ(this, &o, sizeof *this);\n'
      '\t}', 1, 'the fixed pipeline\'s key'))
 
+# Prepare's textures loop waits for each bound texture's header (the game's memory) and its entry of the 1024-entry
+# memo. SetTexture is played a few records before the draw, so it asks for both then (JET2_M33_TEXAHEAD); the memo's
+# entries lie on lines of their own, so one is two lines and not three.
+TEXTURE_AHEAD = [
+    before('device.cpp', 'void __stdcall D3DDevice_SetTexture(DWORD stage, XPixelContainer * texture) {',
+           '// [jet2/port] defined with s_textureMemo below\n'
+           'static void jet2_ask_texture(const XPixelContainer * texture);\n', 'the memo\'s lines asked for'),
+    ('device.cpp', 'if (stage < 4) s_textures[stage] = texture;',
+     'if (stage < 4) {\n'
+     '\t\ts_textures[stage] = texture;\n'
+     '\t\tif (texture && jet2::device::texture_ahead.on()) jet2_ask_texture(texture);   // [jet2/port]\n'
+     '\t}', 1, 'the texture asked for ahead'),
+    ('device.cpp', 'struct TextureMemo {', 'struct alignas(32) TextureMemo {   // [jet2/port] two lines an entry', 1,
+     'the memo\'s entries on their own lines'),
+    after('device.cpp', 'static TextureMemo s_textureMemo[1024];\n',
+          '// [jet2/port] the header of the texture and its memo entry, as Prepare will read them: hints only\n'
+          'static void jet2_ask_texture(const XPixelContainer * texture) {\n'
+          '\t__builtin_prefetch(texture);\n'
+          '\tconst TextureMemo & memo = s_textureMemo[((size_t)texture >> 4 ^ (size_t)texture >> 12) & 1023];\n'
+          '\t__builtin_prefetch(&memo.texture);\n'
+          '\t__builtin_prefetch(&memo.host);\n'
+          '}\n', 'the memo\'s lines asked for'),
+]
+AFTER_GXM += TEXTURE_AHEAD
+
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)
