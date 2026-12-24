@@ -42,6 +42,11 @@ void Tracker::next_frame() {
         suspects_.add(report.key);
         counters.suspects++;
     }
+    if (verifier->looks_unpublished()) {
+        verifier->publish_looks();
+        queued_ = true;   // the frame's end wakes the worker
+        looks_ = 0;
+    }
     const VerifierCounts counts = verifier->take_counts();
     counters.verified_off_thread += counts.bytes;
     counters.released += counts.released;
@@ -127,6 +132,25 @@ bool Tracker::geometry_due(Verify & verify, const Range & vertices, const Range 
             verifying_ = true;
     }
     return verifying_;
+}
+
+bool Tracker::look_later(GeometrySample & samples, const Verify & verify, const Range & vertices,
+                         const Range & indices, uintptr_t vertex_base, uint32_t generation) {
+    if (!verifier) return false;
+    Look look;
+    if (!samples.next_words(vertices.data, vertices.bytes, indices.data, indices.bytes, look.vertex, look.index,
+                            look.vertex_was, look.index_was))
+        return false;
+    look.key = &verify;
+    look.base = vertex_base;
+    look.generation = generation;
+    if (!verifier->note(look)) return false;   // the place is taken: the caller looks at the next one
+    if (++looks_ == LOOKS_A_WAKE) {
+        looks_ = 0;
+        verifier->publish_looks();
+        if (wake) wake();
+    }
+    return true;
 }
 
 bool Tracker::geometry_written_since(uint32_t index_now, uint32_t vertex_now, uint32_t & index_seen,

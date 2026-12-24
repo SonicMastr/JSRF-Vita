@@ -141,10 +141,15 @@ GEOMETRY = [
     ('device.cpp', 'uint64_t indexHash = 0, vertexHash = 0, sample = 0;',
      'uint64_t indexHash = 0, vertexHash = 0;\n\tjet2::device::GeometrySample samples;', 1,
      "the sampled words of the entry's buffers"),
+    # The two reads miss the cache for nearly every kept draw, so they are the worker's (verifier.h Look), but for a
+    # buffer the game has rewritten before (changes), where a stale frame would show.
     ('device.cpp',
      'uint64_t sample = Sample(vertices, vertexBytes) ^ (indices ? Sample(indices, indexBytes) * 3 : 0);\n\tif (',
-     'const bool sampleSame = e.samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes);\n\tif (', 1,
-     'a kept draw reads one place of each buffer'),
+     'const bool sampleSame = (jet2::device::sample_later.on() && !e.changes &&\n\t\t\t'
+     'jet2::device::tracker.look_later(e.samples, e.verify, { vertices, vertexBytes }, { indices, indexBytes }, '
+     'buffer->Data, vertexWritten)) ||\n\t\te.samples.same_at_next_place(vertices, vertexBytes, indices, '
+     'indexBytes);\n\tif (', 1,
+     'a kept draw reads one place of each buffer, or leaves it to the worker'),
     ('device.cpp', 'sample != e.sample) {',
      '!sampleSame || jet2::device::tracker.geometry_due(e.verify, { vertices, vertexBytes, e.vertexHash }, '
      '{ indices, indexBytes, e.indexHash }, buffer->Data)) {', 1,
