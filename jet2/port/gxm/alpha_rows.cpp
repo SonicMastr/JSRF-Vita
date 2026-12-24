@@ -27,6 +27,16 @@ uint32_t zero_alphas_bgra8(const uint8_t* row, uint32_t width) {
     return zero;
 }
 
+bool transparent_in_bc1(const uint8_t* blocks, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i, blocks += 8) {
+        if ((blocks[0] | blocks[1] << 8) > (blocks[2] | blocks[3] << 8)) continue;
+        uint32_t indices;
+        std::memcpy(&indices, blocks + 4, 4);
+        if ((indices & indices >> 1 & 0x55555555u) != 0) return true;
+    }
+    return false;
+}
+
 }  // namespace portable
 
 void block_alphas(gpu::Format format, const uint8_t* b, uint8_t (&alphas)[16]) {

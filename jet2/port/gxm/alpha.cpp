@@ -538,9 +538,9 @@ uint32_t zeros_of_bc3(const uint8_t* b, uint32_t in_x, uint32_t in_y) {
 
 // Three-colour mode (colour0 <= colour1) has index 3 = transparent black.
 uint8_t min_alpha_bc1(const uint8_t* blocks, uint32_t width, uint32_t height, uint32_t row_pitch) {
-    return smallest_of_blocks(blocks, width, height, row_pitch, 8, [](const uint8_t* b) -> uint8_t {
-        return transparent_bc1(b) != 0 ? 0 : 255;
-    });
+    for (uint32_t y = 0; y < (height + 3) / 4; ++y)
+        if (rows::transparent_in_bc1(blocks + static_cast<size_t>(y) * row_pitch, (width + 3) / 4)) return 0;
+    return 255;
 }
 
 // Four bits of alpha a texel: a nibble of 0 is found in a word at once, and a word of nibbles of 15 left.

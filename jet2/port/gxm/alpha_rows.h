@@ -1,8 +1,8 @@
 #pragma once
-// The loops over texels of the alpha scan (alpha.cpp) and of the alpha grid (region.cpp): rows of BGRA8 alphas, in plain
-// code and in NEON (alpha_rows_neon.cpp; `rows` is the one the target has, and tests/mem compares the two against the
-// same answers), and the alphas of a BC block. No division, and no branch that depends on a texel: the Cortex-A9 runs
-// these over every texture it loads.
+// The loops over texels of the alpha scan (alpha.cpp) and of the alpha grid (region.cpp): rows of BGRA8 alphas and of
+// BC1 blocks, in plain code and in NEON (alpha_rows_neon.cpp; `rows` is the one the target has, and tests/mem compares
+// the two against the same answers), and the alphas of a BC block. No division, and no branch that depends on a texel in
+// the NEON form: the Cortex-A9 runs these over every texture it loads.
 #include <cstddef>
 #include <cstdint>
 
@@ -19,6 +19,8 @@ void lower_column_bgra8(const uint8_t* row, uint32_t width, uint8_t* column);
 uint8_t smallest_alpha_bgra8(const uint8_t* row, uint32_t width);
 // How many of `width` BGRA8 texels have alpha 0.
 uint32_t zero_alphas_bgra8(const uint8_t* row, uint32_t width);
+// Whether any texel of `count` BC1 blocks is transparent: index 3 of a block of three colours (colour0 <= colour1).
+bool transparent_in_bc1(const uint8_t* blocks, uint32_t count);
 }  // namespace portable
 
 namespace neon {
@@ -26,6 +28,7 @@ void lower_column(const uint8_t* values, uint32_t count, uint8_t* column);
 void lower_column_bgra8(const uint8_t* row, uint32_t width, uint8_t* column);
 uint8_t smallest_alpha_bgra8(const uint8_t* row, uint32_t width);
 uint32_t zero_alphas_bgra8(const uint8_t* row, uint32_t width);
+bool transparent_in_bc1(const uint8_t* blocks, uint32_t count);
 }  // namespace neon
 
 #if defined(__ARM_NEON)

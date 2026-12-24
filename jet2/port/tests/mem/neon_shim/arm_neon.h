@@ -169,3 +169,34 @@ inline uint16x8_t vld1q_u16(const uint16_t* p) { uint16x8_t r; memcpy(r.v, p, 16
 inline void vst1q_u16(uint16_t* p, uint16x8_t a) { memcpy(p, a.v, 16); }
 inline uint32x4_t vld1q_u32(const uint32_t* p) { uint32x4_t r; memcpy(r.v, p, 16); return r; }
 inline void vst1q_u32(uint32_t* p, uint32x4_t a) { memcpy(p, a.v, 16); }
+
+struct uint16x8x4_t { uint16x8_t val[4]; };
+inline uint16x8x4_t vld4q_u16(const uint16_t* p) {
+    uint16x8x4_t r;
+    for (int i = 0; i < 8; ++i)
+        for (int part = 0; part < 4; ++part) r.val[part].v[i] = p[4 * i + part];
+    return r;
+}
+inline uint16x8_t vdupq_n_u16(uint16_t a) { return {{a, a, a, a, a, a, a, a}}; }
+inline uint16x8_t vandq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = static_cast<uint16_t>(a.v[i] & b.v[i]);
+    return a;
+}
+inline uint16x8_t vorrq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = static_cast<uint16_t>(a.v[i] | b.v[i]);
+    return a;
+}
+inline uint16x8_t vbicq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = static_cast<uint16_t>(a.v[i] & ~b.v[i]);
+    return a;
+}
+inline uint16x8_t vshrq_n_u16(uint16x8_t a, int shift) {
+    for (int i = 0; i < 8; ++i) a.v[i] = static_cast<uint16_t>(a.v[i] >> shift);
+    return a;
+}
+inline uint16x8_t vcgtq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; ++i) a.v[i] = a.v[i] > b.v[i] ? 0xFFFF : 0;
+    return a;
+}
+inline uint32x2_t vorr_u32(uint32x2_t a, uint32x2_t b) { return {{a.v[0] | b.v[0], a.v[1] | b.v[1]}}; }
+inline uint32_t vget_lane_u32(uint32x2_t a, int lane) { return a.v[lane]; }

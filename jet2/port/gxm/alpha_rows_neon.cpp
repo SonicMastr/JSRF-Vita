@@ -54,6 +54,23 @@ uint32_t zero_alphas_bgra8(const uint8_t* row, uint32_t width) {
     return zero + portable::zero_alphas_bgra8(row + 4 * i, width - i);
 }
 
+bool transparent_in_bc1(const uint8_t* blocks, uint32_t count) {
+    uint32_t i = 0;
+    uint16x8_t found = vdupq_n_u16(0);
+    for (; i + 8 <= count; i += 8) {
+        // VLD4 takes the blocks' halfwords apart: colour0, colour1, and the indices of two rows of texels each
+        const uint16x8x4_t block = vld4q_u16(reinterpret_cast<const uint16_t*>(blocks + 8 * i));
+        const uint16x8_t upper = vandq_u16(block.val[2], vshrq_n_u16(block.val[2], 1));   // index 3 has both bits set
+        const uint16x8_t lower = vandq_u16(block.val[3], vshrq_n_u16(block.val[3], 1));
+        const uint16x8_t threes = vandq_u16(vorrq_u16(upper, lower), vdupq_n_u16(0x5555));
+        found = vorrq_u16(found, vbicq_u16(threes, vcgtq_u16(block.val[0], block.val[1])));   // not in four colours
+    }
+    const uint32x4_t words = vreinterpretq_u32_u16(found);
+    const uint32x2_t pair = vorr_u32(vget_low_u32(words), vget_high_u32(words));
+    return (vget_lane_u32(pair, 0) | vget_lane_u32(pair, 1)) != 0 ||
+           portable::transparent_in_bc1(blocks + 8 * i, count - i);
+}
+
 }  // namespace jet2::gxm::neon
 
 #endif
