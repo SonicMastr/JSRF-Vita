@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "doctest.h"
+#include "pc/os_std.h"
 #include "temp_tree.h"
 
 using test_support::TempTree;
@@ -288,4 +289,20 @@ TEST_CASE("_wfopen takes the game's paths") {
     fclose(file);
     CHECK(tree.read("save/text") == "ok");
     CHECK(_wfopen(L"T:\\none", L"rb") == nullptr);
+}
+
+// The Vita has 2048 locks, semaphores and the like for a program, and the game opens a file for each voice line and
+// each piece of a stage.
+TEST_CASE("a closed file leaves no lock behind") {
+    TempTree tree;
+    tree.write("save/data", "0123");
+    CloseHandle(open(L"T:\\data"));  // (what the first use of the layer makes for good)
+    const int before = jet2::os::live_mutexes();
+    for (int i = 0; i < 20; ++i) {
+        HANDLE file = open(L"T:\\data");
+        REQUIRE(file != INVALID_HANDLE_VALUE);
+        CHECK(read_all(file) == "0123");
+        CloseHandle(file);
+    }
+    CHECK(jet2::os::live_mutexes() == before);
 }

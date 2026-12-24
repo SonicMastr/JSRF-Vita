@@ -24,6 +24,7 @@ File::~File() {
         os::remove_file(path.c_str(), &error);
         forget_listings();
     }
+    os::mutex_destroy(position_mutex);
 }
 
 uint64_t file_bytes(File& file) {

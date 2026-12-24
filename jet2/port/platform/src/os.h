@@ -13,6 +13,7 @@ constexpr uint64_t kForever = UINT64_MAX;
 // A plain, non-recursive mutex.
 struct Mutex;
 Mutex* mutex_create();
+void mutex_destroy(Mutex* mutex);  // nobody holds it or waits for it
 void mutex_lock(Mutex* mutex);
 void mutex_unlock(Mutex* mutex);
 

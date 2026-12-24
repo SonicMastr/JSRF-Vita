@@ -62,6 +62,10 @@ Mutex* mutex_create() {
     sceKernelCreateLwMutex(&mutex->work, "jet2 lock", 0, 0, nullptr);
     return mutex;
 }
+void mutex_destroy(Mutex* mutex) {
+    sceKernelDeleteLwMutex(&mutex->work);
+    delete mutex;
+}
 void mutex_lock(Mutex* mutex) { sceKernelLockLwMutex(&mutex->work, 1, nullptr); }
 void mutex_unlock(Mutex* mutex) { sceKernelUnlockLwMutex(&mutex->work, 1); }
 
