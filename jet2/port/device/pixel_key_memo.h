@@ -149,4 +149,151 @@ constexpr bool pixel_memo_words_mark_the_key() {
 }
 static_assert(pixel_memo_words_mark_the_key());
 
+// The same by a 128-bit digest of the live words instead of a copy of them (JET2_M33_PIXELDIGEST). Comparing with the
+// copy read the 93 words kept with the shader, 12 lines of memory mostly not in the cache, for each of a set's two
+// ways: 1.5 ms a frame on 99th Street for some 630 changes (CPU capture m3310-street). The live words are in the cache,
+// and the entry compared is one line.
+//
+// The digest is NH (the hash of UMAC): the words, each with a fixed random key added, multiplied in pairs to 64 bits
+// and summed in two lanes. For any two different states the chance that keys chosen at random give the same sum is
+// 2^-32, whatever the words are (a multiply-and-xor chain is not so: a difference in the top bit survives it and a
+// second one cancels it, which the patched Prepare test found). The pairs cost one multiply for two words and no step
+// waits for the one before. JET2_PREPARE=check compares every draw made with the memo against one made without it.
+struct PixelDigest {
+    uint64_t lane[2];
+    bool operator==(const PixelDigest & o) const { return ((lane[0] ^ o.lane[0]) | (lane[1] ^ o.lane[1])) == 0; }
+};
+
+namespace pixel_digest {
+// Four consecutive words at first, of which those with a 1 in used are the key's: the rest are masked out.
+struct Window {
+    uint16_t first;
+    uint32_t used[4];
+};
+constexpr uint32_t kAll = ~0u;
+inline constexpr Window kRenderWindows[] = {
+    { 0, { kAll, kAll, kAll, kAll } },   { 4, { kAll, kAll, kAll, kAll } },   { 8, { kAll, kAll, 0, 0 } },
+    { 26, { kAll, kAll, kAll, kAll } },  { 30, { kAll, kAll, kAll, kAll } },  { 34, { kAll, kAll, kAll, kAll } },
+    { 38, { kAll, kAll, kAll, kAll } },  { 45, { kAll, kAll, kAll, kAll } },  { 49, { kAll, kAll, kAll, kAll } },
+    { 53, { kAll, 0, kAll, kAll } },     { 58, { kAll, 0, kAll, 0 } },        { 82, { kAll, kAll, 0, 0 } },
+    { 93, { kAll, 0, 0, 0 } },           { 117, { kAll, 0, 0, 0 } },
+};
+// Of each stage's words.
+inline constexpr Window kStageWindows[] = {
+    { 11, { kAll, kAll, kAll, kAll } }, { 15, { kAll, kAll, kAll, kAll } }, { 19, { kAll, kAll, kAll, 0 } },
+};
+
+// The windows name exactly the words of PixelKeyMemo's ranges.
+constexpr bool windows_match() {
+    bool named[146] = {}, wanted[146] = {};
+    for (const Window & window : kRenderWindows)
+        for (unsigned i = 0; i < 4; i++)
+            if (window.used[i]) named[window.first + i] = true;
+    for (const PixelKeyMemo::Range & range : PixelKeyMemo::kRender)
+        for (unsigned at = range.first; at < unsigned(range.first) + range.count; at++) wanted[at] = true;
+    for (unsigned at = 0; at < 146; at++)
+        if (named[at] != wanted[at]) return false;
+    bool stage[32] = {};
+    for (const Window & window : kStageWindows)
+        for (unsigned i = 0; i < 4; i++)
+            if (window.used[i]) stage[window.first + i] = true;
+    for (unsigned at = 0; at < 32; at++)
+        if (stage[at] != (at >= PixelKeyMemo::kStage.first &&
+                          at < unsigned(PixelKeyMemo::kStage.first) + PixelKeyMemo::kStage.count))
+            return false;
+    return true;
+}
+static_assert(windows_match());
+
+typedef uint32_t Lanes __attribute__((vector_size(16)));   // NEON on the Vita
+typedef uint32_t Half __attribute__((vector_size(8)));
+typedef uint64_t Sums __attribute__((vector_size(16)));
+
+__attribute__((always_inline)) inline Lanes load(const uint32_t * from) {
+    Lanes lanes;
+    memcpy(&lanes, from, sizeof lanes);
+    return lanes;
+}
+
+// Two windows of inputs, the render windows and three of each stage.
+constexpr unsigned kRenderCount = sizeof kRenderWindows / sizeof *kRenderWindows;
+constexpr unsigned kStageCount = sizeof kStageWindows / sizeof *kStageWindows;
+constexpr unsigned kWindows = 2 + kRenderCount + 4 * kStageCount;
+
+// The keys: splitmix64 from a fixed seed, so that every run and every build has the same.
+struct Keys {
+    uint32_t of[kWindows][4];
+};
+constexpr Keys make_keys() {
+    Keys keys{};
+    uint64_t seed = 0x2545F4914F6CDD1Dull;
+    for (auto & window : keys.of)
+        for (uint32_t & key : window) {
+            seed += 0x9E3779B97F4A7C15ull;
+            uint64_t z = seed;
+            z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ z >> 27) * 0x94D049BB133111EBull;
+            key = static_cast<uint32_t>(z ^ z >> 31);
+        }
+    return keys;
+}
+inline constexpr Keys kKeys = make_keys();
+}  // namespace pixel_digest
+
+inline PixelDigest pixel_key_digest(const uint32_t * render, const uint32_t * stages,
+                                    const uint32_t (&inputs)[PixelKeyMemo::kInputs]) {
+    using namespace pixel_digest;
+    static_assert(PixelKeyMemo::kInputs == 6, "two windows of inputs");
+    const uint32_t tail[4] = { inputs[4], inputs[5], 0, 0 };
+    Sums sums = { 0, 0 };
+    unsigned at = 0;
+    const auto add = [&](Lanes value) {
+        value += load(kKeys.of[at++]);
+        Half low, high;
+        memcpy(&low, &value, sizeof low);
+        memcpy(&high, reinterpret_cast<const char *>(&value) + sizeof low, sizeof high);
+        sums += __builtin_convertvector(low, Sums) * __builtin_convertvector(high, Sums);
+    };
+    add(load(inputs));
+    add(load(tail));
+    for (const Window & window : kRenderWindows) add(load(render + window.first) & load(window.used));
+    for (unsigned stage = 0; stage < 4; stage++)
+        for (const Window & window : kStageWindows)
+            add(load(stages + stage * kPreparedStageWords + window.first) & load(window.used));
+    PixelDigest digest;
+    memcpy(digest.lane, &sums, sizeof digest.lane);
+    return digest;
+}
+
+class PixelDigestMemo {
+public:
+    const void * find(const PixelDigest & digest) const {
+        const Set & set = sets_[set_of(digest)];
+        for (const Entry & entry : set.way)
+            if (entry.shader && entry.digest == digest) return entry.shader;
+        return nullptr;
+    }
+    void put(const PixelDigest & digest, const void * shader) {
+        Set & set = sets_[set_of(digest)];
+        Entry & entry = set.way[set.next ^= 1];
+        entry.digest = digest;
+        entry.shader = shader;
+    }
+
+private:
+    static unsigned set_of(const PixelDigest & digest) {
+        return (uint32_t(digest.lane[0] >> 32) ^ uint32_t(digest.lane[1])) & 31;
+    }
+
+    struct alignas(32) Entry {
+        PixelDigest digest = {};
+        const void * shader = nullptr;
+    };
+    struct Set {
+        Entry way[2];
+        unsigned next = 0;
+    };
+    Set sets_[32];
+};
+
 }  // namespace jet2::device

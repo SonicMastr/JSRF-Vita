@@ -61,6 +61,7 @@ static void test_log(const char * line) { HostLog("%s", line); }
 Tracker tracker(&test_log);
 ab::Switch pixel_memo("JET2_M33_PIXELKEY");
 ab::Switch prepare_fast("JET2_M33_PREPARE");
+ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;
