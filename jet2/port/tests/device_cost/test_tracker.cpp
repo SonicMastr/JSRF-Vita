@@ -251,6 +251,19 @@ struct Watched {
 
 }  // namespace
 
+TEST_CASE("a suspect that is never used again does not keep later ones from being heard") {
+    Suspects suspects;
+    std::vector<int> keys(Suspects::SIZE + 2);
+    for (unsigned at = 0; at < Suspects::SIZE; at++) suspects.add(&keys[at]);
+    CHECK(suspects.take(&keys[1]));   // taken from the middle: the others keep their order
+    suspects.add(&keys[Suspects::SIZE]);
+    suspects.add(&keys[Suspects::SIZE + 1]);
+    CHECK(suspects.take(&keys[Suspects::SIZE]));
+    CHECK(suspects.take(&keys[Suspects::SIZE + 1]));
+    CHECK_FALSE(suspects.take(&keys[0]));   // the oldest made room
+    CHECK(suspects.take(&keys[2]));
+}
+
 TEST_CASE("with a worker a texture's turn hashes nothing here, and a change it finds is confirmed here") {
     s_log.clear();
     static Verifier verifier;
@@ -364,4 +377,79 @@ TEST_CASE("with a worker a kept draw's turn is queued, and a change it finds mak
     CHECK_FALSE(tracker.geometry_due(other, vertices.range(), made_from, vertices.data()));
     CHECK(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
     CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
+}
+
+// A kept draw's sample left to the worker (tracker.h look_later): the draw reads no word of the game's memory.
+TEST_CASE("a sample left to the worker is looked at there, and a changed word makes the next use hash the draw") {
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(0);   // no turns: only the sample can find the change
+    Watched vertices, indices;
+    jet2::device::GeometrySample samples;
+    samples.take(vertices.range().data, vertices.range().bytes, indices.range().data, indices.range().bytes);
+    Verify verify;
+    const uint32_t generation = tracker.generations.of(vertices.data());
+    const Range made_from = indices.range();
+    for (unsigned use = 0; use < 4; use++)
+        CHECK(tracker.look_later(samples, verify, vertices.range(), made_from, vertices.data(), generation));
+    tracker.next_frame();   // publishes what was noted
+    CHECK(tracker.queued_since_last_ask());
+    verifier.run();
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 0);
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
+
+    vertices.memory[0]++;   // the first word, the place of one of the next four uses
+    for (unsigned use = 0; use < 4; use++)
+        CHECK(tracker.look_later(samples, verify, vertices.range(), made_from, vertices.data(), generation));
+    tracker.next_frame();
+    verifier.run();
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 1);
+    CHECK(tracker.geometry_due(verify, vertices.range(), made_from, vertices.data()));
+
+    indices.memory[0]++;
+    for (unsigned use = 0; use < 4; use++)
+        CHECK(tracker.look_later(samples, verify, vertices.range(), made_from, vertices.data(), generation));
+    tracker.next_frame();
+    verifier.run();
+    tracker.generations.written(vertices.data());   // announced since: the report is of no interest
+    tracker.next_frame();
+    CHECK(tracker.counters.suspects == 1);
+}
+
+TEST_CASE("without a worker, or for a buffer under four bytes, the caller looks at the sample itself") {
+    Tracker tracker(keep_line);
+    Watched vertices, indices;
+    jet2::device::GeometrySample samples;
+    Verify verify;
+    CHECK_FALSE(tracker.look_later(samples, verify, vertices.range(), indices.range(), vertices.data(), 1));
+    static Verifier verifier;
+    tracker.verifier = &verifier;
+    CHECK_FALSE(tracker.look_later(samples, verify, vertices.range(), { indices.range().data, 2 }, vertices.data(), 1));
+    CHECK(tracker.look_later(samples, verify, vertices.range(), { nullptr, 0 }, vertices.data(), 1));
+    // a worker that does not run: the notes fill up, and the caller looks itself again
+    unsigned noted = 0;
+    while (noted < 100000 &&
+           tracker.look_later(samples, verify, vertices.range(), indices.range(), vertices.data(), 1))
+        noted++;
+    CHECK(noted >= 2000);   // a frame's kept draws and more
+    CHECK(noted < 100000);
+}
+
+TEST_CASE("the worker is woken while a frame's samples are noted, not only at its end") {
+    static Verifier verifier;
+    static int wakes;
+    wakes = 0;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.wake = [] { wakes++; };
+    Watched vertices, indices;
+    jet2::device::GeometrySample samples;
+    Verify verify;
+    for (unsigned draw = 0; draw < 1000; draw++)
+        CHECK(tracker.look_later(samples, verify, vertices.range(), indices.range(), vertices.data(), 1));
+    CHECK(wakes >= 2);
+    CHECK(wakes <= 20);
 }

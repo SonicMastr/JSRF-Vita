@@ -56,7 +56,7 @@ public:
     KeptGeometry* create(const float* vertices, uint32_t stride, uint32_t vertex_count, const uint32_t* indices,
                          uint32_t index_count, std::string& err, const VertexLayout* layout = nullptr);
     // Planned and allocated, not written: the caller writes it with write_geometry (the device leaves that to a
-    // worker, so that the game thread writes no uncached memory). Null and `err` as for create.
+    // worker, so that the device layer's thread writes no uncached memory). Null and `err` as for create.
     // The layout, if there is one, outlives the geometry (vertex_layout.h VertexLayouts).
     KeptGeometry* reserve(uint32_t stride, uint32_t vertex_count, uint32_t index_count, std::string& err,
                           const VertexLayout* layout = nullptr);

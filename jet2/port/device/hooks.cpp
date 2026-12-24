@@ -45,9 +45,11 @@ void load_options() {
             options.verify_all ? "at every use" : options.verify_interval ? "in turn" : "never",
             options.verify_interval,
             options.verify_longest > options.verify_interval ? options.verify_longest : options.verify_interval);
-    if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier))
+    if (options.verify_thread && !options.verify_all && options.verify_interval && start_verify_thread(verifier)) {
         tracker.verifier = &verifier;
-    HostLog("device: turns verified on %s", tracker.verifier ? "the worker (CPU2)" : "the game thread");
+        tracker.wake = wake_verify_thread;
+    }
+    HostLog("device: turns verified on %s", tracker.verifier ? "the worker" : "the device layer's thread");
     const char * renderer = getenv("JET2_RENDERER");   // host/renderer.cpp: anything but "gxm" is the null one
     address_check.on = options.check_address && (!renderer || strcmp(renderer, "gxm"));
     if (options.check_address)
@@ -68,6 +70,7 @@ void log_clock_cost() {
 void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
+ab::Switch sample_later("JET2_M33_SAMPLE");
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;
@@ -103,7 +106,9 @@ void frame_end() {
         HostLog(compare_self_check() ? "device: compare self-check passed"
                                      : "device: CRITICAL: the compare in use disagrees with the portable one");
         if (timing) log_clock_cost();
+        jet2::ab::start(&log_line);
     }
+    jet2::ab::frame_end(now_us());
     tracker.next_frame();                                     // takes what the worker found
     if (tracker.queued_since_last_ask()) wake_verify_thread();   // for this frame's jobs
     static char line[900];

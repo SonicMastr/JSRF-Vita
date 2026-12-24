@@ -1,4 +1,4 @@
-// What the game thread's half of the renderer counts, and the once-a-second log line made from it.
+// What the device layer's half of the renderer (gpu_gxm.h) counts, and the once-a-second log line made from it.
 #pragma once
 
 #include <cstdint>
@@ -6,7 +6,7 @@
 
 namespace jet2::gxm {
 
-// Totals since the device was made. All of the game thread's.
+// Totals since the device was made. All of the device layer's thread.
 struct Stats {
     uint64_t frames = 0;            // presented
     uint64_t draws = 0;             // recorded

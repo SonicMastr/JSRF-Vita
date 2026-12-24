@@ -4,8 +4,8 @@
 //                                log every unnoticed change (all), or never (off) (JET2_VERIFY_KEPT)
 //   --verify-longest <N>         a resource that keeps passing waits twice as long each time, up to N frames
 //                                (default 256; 0: every wait is the interval) (JET2_VERIFY_LONGEST)
-//   --verify-thread 1|0          the turns are verified on a worker (default) or on the game thread
-//                                (JET2_VERIFY_THREAD); "all" always verifies on the game thread
+//   --verify-thread 1|0          the turns are verified on a worker (default) or on the device layer's
+//                                thread (JET2_VERIFY_THREAD); "all" always verifies there
 //   --check-address 1|0          with the null renderer, count the draws that read constants below c96 through a0
 //                                (JET2_CHECK_ADDRESS; address_check.h)
 //   --prepare parts|full|check   make again only the parts of a draw whose state changed (the default), every part, or

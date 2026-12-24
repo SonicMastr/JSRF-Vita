@@ -1,42 +1,33 @@
 """Compiles the game's units (in three steps, for x86's float-to-integer results) and the host's.
 
-An object is kept while its flags, its unit and every file the unit includes by a quoted name are unchanged (and, for
-the host's and the port's units, what calls_step.key_bytes adds)."""
+An object is used again while its command, its unit and every file the compiler read for it are unchanged
+(unit_cache.py)."""
 import hashlib
-import json
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import calls_step
 import config
 import flags
+import unit_cache
 import units
 
 
-def key_of(build, command, source, shared, extra=b''):
-    digest = hashlib.sha256(json.dumps(command).encode())
-    digest.update(shared)
-    digest.update(extra)
-    for path in sorted(build.closure(source.resolve(), set())):
-        digest.update(str(path).encode())
-        digest.update(path.read_bytes())
+def tools_of(kind):
+    """What stands for the programs a unit goes through, and for the inputs that are no include."""
+    version = subprocess.run(['clang', '--version'], capture_output=True, text=True, check=True).stdout
+    digest = hashlib.sha256(version.encode())
+    if kind == 'game':
+        digest.update((config.PORT / 'build' / 'x86_float_casts.py').read_bytes())
+    if config.SAMPLE_PROFILE:   # the flag names the file; a new profile at the same place compiles everything again
+        digest.update(config.SAMPLE_PROFILE.read_bytes())
     return digest.hexdigest()
 
 
-def shared_digest(paths):
-    """What every unit sees besides its own includes: the forced headers and the XDK's."""
-    digest = hashlib.sha256()
-    folders = [config.PORT / 'include', paths.jet2 / 'x64' / 'include', paths.xdk_copy,
-               paths.jet2 / 'host', paths.host_patched, config.PORT / 'platform', config.PORT / 'gxm', config.PORT / 'host', config.PORT / 'device',
-               config.PORT / 'digest']
-    for folder in folders:
-        for path in sorted(folder.rglob('*.h')):
-            digest.update(path.name.encode())
-            digest.update(path.read_bytes())
-    digest.update((config.PORT / 'build' / 'x86_float_casts.py').read_bytes())
-    if config.SAMPLE_PROFILE:   # the flag names the file; a new profile at the same place compiles everything again
-        digest.update(config.SAMPLE_PROFILE.read_bytes())
-    return digest.digest()
+def searched_folders(command):
+    """The folders of the command's -I, where a quoted or an angled include is looked for."""
+    return [word[2:] for word in command if word.startswith('-I') and len(word) > 2]
 
 
 def run(command, log):
@@ -46,7 +37,7 @@ def run(command, log):
     return result.returncode == 0
 
 
-def compile_game_unit(paths, source, obj, log, base):
+def compile_game_unit(source, obj, deps, log, base):
     """Optimized IR, then x86_float_casts.py, then code generation alone (no IR passes again). With
     config.GAME_LTO the last step makes ThinLTO bitcode instead, which needs the passes (they name the aliases its
     summary lists); they and ThinLTO's cannot fold the rewritten conversions back, which would make a value defined
@@ -57,7 +48,7 @@ def compile_game_unit(paths, source, obj, log, base):
         compiler = ['clang', '-std=gnu99']
     ir, fixed = obj.with_suffix('.ll'), obj.with_suffix('.x86.ll')
     try:
-        return (run([*compiler, *base, '-emit-llvm', '-S', str(source), '-o', str(ir)], log)
+        return (run([*compiler, *base, *listing(deps), '-emit-llvm', '-S', str(source), '-o', str(ir)], log)
                 and run(['python3', str(config.PORT / 'build' / 'x86_float_casts.py'), str(ir), str(fixed)], log)
                 and run(['clang', *base, *last_step(), '-c', '-x', 'ir', str(fixed), '-o', str(obj)], log))
     finally:
@@ -69,7 +60,21 @@ def last_step():
     return ['-flto=thin'] if config.GAME_LTO else ['-Xclang', '-disable-llvm-passes']
 
 
-def compile_all(build, paths, kind):
+def listing(deps):
+    """The switches that make clang write the files it reads to `deps`, the system's too."""
+    return ['-MD', '-MF', str(deps)]
+
+
+def place(kept, obj):
+    """Makes obj the kept object, by a link: they are never written in place."""
+    if obj.exists():
+        if obj.samefile(kept):
+            return
+        obj.unlink()
+    os.link(kept, obj)
+
+
+def compile_all(paths, kind):
     """kind is 'game', 'host', 'platform' or 'port'. Returns (objects, {relative source name: log path} of the
     failures)."""
     if kind == 'game':
@@ -83,7 +88,7 @@ def compile_all(build, paths, kind):
     out, logs = paths.objects / kind, paths.logs / kind
     out.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
-    shared = shared_digest(paths)
+    cache, tools = unit_cache.UnitCache(paths.out / 'units' / kind), tools_of(kind)
     bitcode = kind == 'game' and config.GAME_LTO
 
     def relative(source):
@@ -96,37 +101,50 @@ def compile_all(build, paths, kind):
         name = name_of(source)
         return name[:-2] + '.bc' if bitcode else name
 
-    def one(source):
-        obj = out / artifact_of(source)
-        log = logs / (name_of(source)[:-2] + '.err')
-        stamp = obj.with_suffix('.key')
-        # Jet2's device layer is compiled with the generated renames; its key and our units' hold calls/'s headers
-        forced = [] if kind == 'game' else calls_step.forced_header(paths, source)
-        extra = b'' if kind == 'game' else calls_step.key_bytes(paths, source)
-        command = [*base, *forced]
-        key = key_of(build, [*command, *(last_step() if kind == 'game' else [])], source, shared, extra)
-        log.unlink(missing_ok=True)
-        if obj.exists() and stamp.exists() and stamp.read_text() == key:
-            return source, obj
-        obj.unlink(missing_ok=True)
-        if kind == 'game':
-            ok = compile_game_unit(paths, source, obj, log, base)
-        else:
-            ok = run(['clang++', *command, '-c', str(source), '-o', str(obj)], log)
-        if not ok:
-            return source, None
-        stamp.write_text(key)
-        return source, obj
+    # what a unit is known by: (command, searched folders, identity)
+    def known_by(source):
+        # Jet2's device layer is compiled with the generated renames
+        command = [*base, *([] if kind == 'game' else calls_step.forced_header(paths, source))]
+        return command, searched_folders(command), cache.identity(
+            [*command, *(last_step() if kind == 'game' else [])], source, tools)
 
+    def compile_one(source):
+        command, search, identity = known_by(source)
+        log = logs / (name_of(source)[:-2] + '.err')
+        fresh, deps = cache.folder / f'{identity}.new.o', cache.folder / f'{identity}.new.d'
+        if kind == 'game':
+            ok = compile_game_unit(source, fresh, deps, log, command)
+        else:
+            ok = run(['clang++', *command, *listing(deps), '-c', str(source), '-o', str(fresh)], log)
+        if not ok:
+            return None
+        kept = cache.store(identity, search, fresh, unit_cache.read_dependencies(deps.read_text()))
+        deps.unlink()
+        return kept
+
+    kept = {}
+    for source in sources:   # one after the other: this is Python's own work, which threads only slow down
+        (logs / (name_of(source)[:-2] + '.err')).unlink(missing_ok=True)
+        _, search, identity = known_by(source)
+        kept[source] = cache.find(identity, search)
+    compiled = [source for source in sources if not kept[source]]
     with ThreadPoolExecutor(paths.jobs) as pool:
-        results = list(pool.map(one, sources))
-    objects = [obj for _, obj in results if obj]
+        kept.update(zip(compiled, pool.map(compile_one, compiled)))
+    objects = []
+    for source in sources:
+        obj = out / artifact_of(source)
+        if kept[source]:
+            place(kept[source], obj)
+            objects.append(obj)
+        else:
+            obj.unlink(missing_ok=True)
+    cache.prune()
     failed = {relative(source).as_posix(): logs / (name_of(source)[:-2] + '.err')
-              for source, obj in results if not obj}
+              for source in sources if not kept[source]}
     # An object of a source that is gone must not be linked.
     wanted = {artifact_of(source) for source in sources}
-    for stale in [*out.glob('*.o'), *out.glob('*.bc')]:
+    for stale in [*out.glob('*.o'), *out.glob('*.bc'), *out.glob('*.key')]:
         if stale.name not in wanted:
             stale.unlink()
-    print(f'{kind}: {len(objects)} of {len(sources)} units compiled')
+    print(f'{kind}: {len(objects)} of {len(sources)} units, {len(compiled)} compiled now')
     return objects, failed

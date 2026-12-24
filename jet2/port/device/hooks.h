@@ -21,6 +21,7 @@
 #include <stdlib.h>
 
 #include "../calls/recording.h"
+#include "../profile/ab_switch.h"
 #include "../profile/game_hooks.h"
 #include "address_check.h"
 #include "compare.h"
@@ -53,6 +54,7 @@ void jet2_phase_tick(void);
 namespace jet2::device {
 
 extern Tracker tracker;
+extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times

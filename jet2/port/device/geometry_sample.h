@@ -56,6 +56,20 @@ public:
         return !indices || word(indices, index_bytes, which) == index_[which];
     }
 
+    // The next place of each buffer for a reader elsewhere (verifier.h Look): where its words are and what take() read
+    // there. The place is taken, as same_at_next_place takes it. False, with nothing taken, for a buffer under four
+    // bytes, which a reader of words would read past.
+    bool next_words(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes,
+                    const void *& vertex, const void *& index, uint32_t & vertex_was, uint32_t & index_was) {
+        if (vertex_bytes < 4 || (indices && index_bytes < 4)) return false;
+        const unsigned which = next_++ % kPlaces;
+        vertex = static_cast<const uint8_t *>(vertices) + place(vertex_bytes, which);
+        vertex_was = vertex_[which];
+        index = indices ? static_cast<const uint8_t *>(indices) + place(index_bytes, which) : nullptr;
+        index_was = index_[which];
+        return true;
+    }
+
 private:
     static uint32_t word(const void * data, size_t bytes, unsigned which) {
         uint32_t value = 0;

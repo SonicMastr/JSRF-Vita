@@ -9,6 +9,7 @@
 #include <sstream>
 #include <thread>
 
+#include "bank_holds.h"
 #include "doctest.h"
 #include "test_platform.h"
 
@@ -727,6 +728,14 @@ TEST_CASE("device: a source the bank lacks gets the fallback and one line of the
     CHECK(misses.find(unknown) != std::string::npos);
     CHECK_FALSE(h.device->CreateShader(gpu::STAGE_PIXEL, kPixelSource, 0)->ref.fallback);
     CHECK(h.device->stats().bank_hits == 1);
+}
+
+TEST_CASE("device: whether the bank has a source's program, for a shortcut that must not draw with a fallback") {
+    Harness h;
+    const char* unknown = "float4 main() : SV_Target { return 3; }";
+    CHECK(jet2::gxm::bank_holds(*h.device, gpu::STAGE_PIXEL, kPixelSource));
+    CHECK_FALSE(jet2::gxm::bank_holds(*h.device, gpu::STAGE_PIXEL, unknown));
+    CHECK(file_text(h.miss_path).find(unknown) != std::string::npos);
 }
 
 TEST_CASE("device: a shader takes its buffer size and sampled units from both variants in the bank") {

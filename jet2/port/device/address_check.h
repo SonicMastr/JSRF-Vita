@@ -4,7 +4,7 @@
 //
 // On only with JET2_CHECK_ADDRESS=1 and the null renderer (hooks.cpp). Then no geometry is kept, every vertex of a
 // draw whose program reads a constant through a0 is run on the CPU (host/device.cpp CheckAddressRegister), and
-// host/shaders.cpp RunVertexProgram reports each such read here. All on the game thread.
+// host/shaders.cpp RunVertexProgram reports each such read here. All on the device layer's thread.
 #pragma once
 
 #include <stddef.h>

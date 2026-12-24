@@ -47,7 +47,7 @@ class ThinLto(unittest.TestCase):
             modules.append(str(out / f'{name}.bc'))
             objects.append(str(out / f'{name}.o'))
         job = {'modules': modules, 'objects': objects, 'overridden': ['twice'], 'jobs': 2,
-               'natives': str(out / 'natives.json')}
+               'natives': str(out / 'natives.json'), 'cache': str(out / 'cache')}
         (out / 'job.json').write_text(json.dumps(job))
         subprocess.run([sys.executable, str(BUILD / 'thinlto.py'), str(out / 'job.json')], check=True)
         cls.natives = json.loads((out / 'natives.json').read_text())
@@ -58,6 +58,21 @@ class ThinLto(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.folder.cleanup()
+
+    def test_the_cache_is_used_and_belongs_to_the_options(self):
+        folder = thinlto.cache_folder(self.out / 'cache')
+        self.assertTrue(list(folder.glob('llvmcache-*')))
+        self.assertNotEqual(folder, thinlto.cache_folder(self.out / 'cache', options=[b'-vectorize-loops=true']))
+        self.assertNotEqual(folder, thinlto.cache_folder(self.out / 'cache', cpu=b'cortex-a8'))
+
+    def test_an_object_that_is_the_same_keeps_its_time(self):
+        target = self.out / 'kept.txt'
+        thinlto.write_if_other(target, b'one')
+        before = target.stat().st_ino, target.stat().st_mtime_ns
+        thinlto.write_if_other(target, b'one')
+        self.assertEqual(before, (target.stat().st_ino, target.stat().st_mtime_ns))
+        thinlto.write_if_other(target, b'two')
+        self.assertEqual(target.read_bytes(), b'two')
 
     def symbols(self, unit):
         listing = subprocess.run([SDK / 'arm-vita-eabi-nm', self.out / f'{unit}.o'], capture_output=True, text=True,

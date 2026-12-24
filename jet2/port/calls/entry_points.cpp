@@ -14,6 +14,7 @@
 #include "bone_transpose.h"
 #include "buffers.h"
 #include "device_layer.h"
+#include "device_side.h"
 #include "dynamic_draws.h"
 #include "engine.h"
 #include "game_side.h"
@@ -151,22 +152,31 @@ __attribute__((noinline)) void say_two_draws() {
     static bool said;
     if (said) return;
     said = true;
-    const uint32_t* rs = D3D__RenderState;
     char line[400];
-    int at = snprintf(line, sizeof line,
+    describe_two_draws(line, sizeof line);
+    log_line(line);
+}
+}  // namespace
+
+// The line of say_two_draws(): the state words the boost's question read, cut to the size of the line.
+void jet2::calls::describe_two_draws(char* line, size_t size) {
+    const uint32_t* rs = D3D__RenderState;
+    int at = snprintf(line, size,
                       "calls: a boost keeps its two draws: blend 0x%x 0x%x 0x%x, alpha test %u 0x%x %u, "
                       "fog %u mode %u from 0x%08x to 0x%08x, depth %u 0x%x, stencil %u",
                       unsigned(rs[62]), unsigned(rs[63]), unsigned(rs[74]), unsigned(rs[60]), unsigned(rs[58]),
                       unsigned(rs[61]), unsigned(rs[82]), unsigned(rs[83]), unsigned(rs[84]), unsigned(rs[85]),
                       unsigned(rs[124]), unsigned(rs[57]), unsigned(rs[125]));
     for (unsigned stage = 0; stage < 3; stage++) {
+        if (size_t(at) >= size) break;   // full: snprintf says what it would have written
         const uint32_t* s = D3D__TextureState[stage];
-        at += snprintf(line + at, sizeof line - at, "; stage %u: colour %u (%x %x %x) alpha %u (%x %x %x) %u %u", stage,
+        at += snprintf(line + at, size - at, "; stage %u: colour %u (%x %x %x) alpha %u (%x %x %x) %u %u", stage,
                        unsigned(s[12]), unsigned(s[13]), unsigned(s[14]), unsigned(s[15]), unsigned(s[16]),
                        unsigned(s[17]), unsigned(s[18]), unsigned(s[19]), unsigned(s[21]), unsigned(s[28]));
     }
-    log_line(line);
 }
+
+namespace {
 
 // jet2_SetBonePalette() where there is no record to fill in place: off the game thread, in inline and check mode, and
 // with a record too large for the ring.
@@ -268,9 +278,17 @@ void HostShrinkScene(void* from, void* to) {
     jet2dev_HostShrinkScene(from, to);
 }
 
+static bool s_boost_programs = true;   // told at start-up by the renderer, read by the game thread
+
+void jet2_calls_boost_programs(int held) {
+    s_boost_programs = held != 0;
+    if (!held) log_line("calls: the shader bank lacks the boost's programs: a boost keeps its two draws");
+}
+
 // The boost (game_patches.py): whether one draw makes the picture of the game's two, asked where the first is due.
 // It reads the game's own state arrays, on the game thread, and is no record.
 int HostBoostCheck(void) {
+    if (!s_boost_programs) return -1;
     const int address = jet2::device::boost_bump_address(D3D__RenderState, D3D__TextureState);
     if (address < 0) say_two_draws();
     return address;

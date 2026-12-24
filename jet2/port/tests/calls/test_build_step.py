@@ -4,9 +4,7 @@ config.py, vita_build.py and abi_check.py make of it (spec M30-D2). No compiler 
 files: the compiler's commands are recorded. The tests that assemble or ask for the flags are skipped without VitaSDK.
 Run through jet2/port/tests/calls/run_py.sh."""
 import contextlib
-import hashlib
 import io
-import json
 import os
 import subprocess
 import sys
@@ -90,29 +88,6 @@ class Steps(Case):
                       self.paths.source / 'JSRF' / 'device.cpp'):
             self.assertEqual(calls_step.forced_header(self.paths, other), [], other)
 
-    def test_the_keys_follow_the_generated_header_and_calls_headers(self):
-        port = self.fake_port()
-        calls_step.prepare(self.paths)
-        device = self.paths.host_patched / 'device.cpp'
-        host = self.paths.host_source / 'window.cpp'
-        ports = [port / 'calls' / 'engine.cpp', port / 'gxm' / 'textures.cpp']
-        others = [port / 'platform' / 'src' / 'device.cpp', self.paths.source / 'JSRF' / 'a.cpp']
-        all_units = [device, host, *ports, *others]
-
-        def keys():
-            return {unit: calls_step.key_bytes(self.paths, unit) for unit in all_units}
-
-        def changed_by(path):
-            before = keys()
-            path.write_text(path.read_text() + '// changed\n')
-            return {unit for unit, data in keys().items() if data != before[unit]}
-
-        for unit in others:
-            self.assertEqual(calls_step.key_bytes(self.paths, unit), b'', unit)
-        self.assertEqual(changed_by(self.paths.out / 'calls' / 'rename.h'), {device})
-        self.assertEqual(changed_by(port / 'calls' / 'records.h'), {device, host, *ports})
-        self.assertEqual(changed_by(self.paths.out / 'calls' / 'waiting_names.h'), {device, host, *ports})
-
     def test_the_port_units_include_calls_but_not_the_pc_tests_platform(self):
         port = self.fake_port()
         found = units.port_units()
@@ -151,14 +126,6 @@ class Steps(Case):
         self.assertIn(f'-I{self.paths.out / "calls"}', flags.host(self.paths))
 
 
-class FakeBuild:
-    """Jet2's build.py as far as compile_all asks: a unit includes nothing but itself."""
-
-    def closure(self, path, seen):
-        seen.add(path)
-        return seen
-
-
 class Compile(Case):
     def setUp(self):
         super().setUp()
@@ -171,9 +138,14 @@ class Compile(Case):
             source.write_text('// a unit\n')
 
         def record(command, log):
-            self.commands.append([str(word) for word in command])
+            command = [str(word) for word in command]
+            self.commands.append(command)
             if '-o' in command:
                 Path(command[command.index('-o') + 1]).write_text('object')
+            if '-MF' in command:   # what clang reads: the unit and the headers forced in
+                read = [word for word in command if word.endswith('.cpp')]
+                read += [command[at + 1] for at, word in enumerate(command) if word == '-include']
+                Path(command[command.index('-MF') + 1]).write_text('unit.o: ' + ' '.join(read) + '\n')
             return True
 
         for target, replacement in ((compiler, 'run'), (units, 'host_units'), (units, 'game_units'),
@@ -188,8 +160,8 @@ class Compile(Case):
     def compiled(self, kind):
         """The sources compile_all compiles now, with their commands."""
         self.commands.clear()
-        compiler.compile_all(FakeBuild(), self.paths, kind)
-        return {command[command.index('-c') + 1]: command for command in self.commands if '-c' in command}
+        compiler.compile_all(self.paths, kind)
+        return {word: command for command in self.commands for word in command if word.endswith('.cpp')}
 
     def test_only_the_device_layer_is_compiled_with_the_forced_header(self):
         found = self.compiled('host')
@@ -204,14 +176,18 @@ class Compile(Case):
         rename.write_text(rename.read_text() + '// a new name\n')
         self.assertEqual(set(self.compiled('host')), {str(self.device)})
 
-    def test_a_game_units_key_is_what_it_was_before_the_calls(self):
+    def test_a_changed_game_unit_is_built_again_and_the_other_way_round_is_not(self):
         self.compiled('game')
-        stamp = (self.paths.objects / 'game' / 'JSRF__a.cpp.key').read_text()
-        expected = hashlib.sha256(json.dumps(['-DGAME', *compiler.last_step()]).encode())
-        expected.update(compiler.shared_digest(self.paths))
-        expected.update(str(self.game.resolve()).encode())
-        expected.update(self.game.read_bytes())
-        self.assertEqual(stamp, expected.hexdigest())
+        self.assertEqual(self.compiled('game'), {})
+        self.game.write_text('// another unit\n')
+        self.assertEqual(set(self.compiled('game')), {str(self.game)})
+        self.game.write_text('// a unit\n')
+        self.assertEqual(self.compiled('game'), {})
+
+    def test_a_unit_that_does_not_compile_is_not_linked(self):
+        with mock.patch.object(compiler, 'run', lambda command, log: False):
+            objects, failed = compiler.compile_all(self.paths, 'host')
+        self.assertEqual((objects, set(failed)), ([], {'device.cpp', 'window.cpp'}))
 
 
 class AbiCheck(Case):
@@ -256,11 +232,13 @@ class Wiring(Case):
                 return result
             return recorded
 
-        def compile_all(build, paths, kind):
+        def compile_all(paths, kind):
             steps.append(('compile ' + kind, ()))
             return [f'{kind}.o'], {}
 
-        replaced = [(vita_build.jet2_scripts, 'load_jet2_build', step('load', FakeBuild())),
+        self.paths.xdk = self.root / 'xdk'
+        replaced = [(vita_build.shadow, 'inputs_digest', step('inputs', 'digest')),
+                    (vita_build.jet2_scripts, 'load_jet2_build', step('load')),
                     (vita_build.shadow, 'prepare', step('shadow', [])),
                     (vita_build.shadow, 'prepare_host', step('host copies')),
                     (vita_build.shadow, 'layout_checks', step('layout', 0)),
@@ -276,9 +254,20 @@ class Wiring(Case):
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        with mock.patch.object(sys, 'argv', ['vita_build.py']), self.assertRaises(SystemExit) as raised:
-            vita_build.main()
-        self.assertEqual(raised.exception.code, 0)
+        def build():
+            steps.clear()
+            with mock.patch.object(sys, 'argv', ['vita_build.py']), self.assertRaises(SystemExit) as raised:
+                vita_build.main()
+            self.assertEqual(raised.exception.code, 0)
+
+        build()
+        first = [name for name, _ in steps]
+        build()   # nothing the copies are made from changed: they are not made again
+        self.assertEqual([name for name in first if name not in [name for name, _ in steps]],
+                         ['shadow', 'host copies', 'alias', 'xdk'])
+        vita_build.shadow.inputs_digest = step('inputs', 'another digest')
+        build()
+        self.assertEqual([name for name, _ in steps], first)
         order = [name for name, _ in steps]
         self.assertLess(order.index('calls prepare'), order.index('compile game'))
         self.assertLess(order.index('compile port'), order.index('trampolines'))

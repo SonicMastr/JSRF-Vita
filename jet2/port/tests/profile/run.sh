@@ -18,8 +18,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_input_patches.py"
 # actor_times_vita.cpp (the clock, the log and the game's entry points) is compiled only by the port build.
 # import_targets_vita.cpp (the list of imports and the log) and cpu_counters_vita.cpp (libperf) likewise.
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$profile" -I "$doctest" "$tests_dir/test_actor_times.cpp" \
-    "$tests_dir/test_import_targets.cpp" "$tests_dir/test_cpu_counters.cpp" "$profile/actor_times.cpp" \
-    "$profile/import_targets.cpp" "$profile/cpu_counters.cpp" -o "$out/tests"
+    "$tests_dir/test_import_targets.cpp" "$tests_dir/test_cpu_counters.cpp" "$tests_dir/test_ab_switch.cpp" \
+    "$profile/actor_times.cpp" "$profile/import_targets.cpp" "$profile/cpu_counters.cpp" "$profile/ab_switch.cpp" \
+    -o "$out/tests"
 "$out/tests"
 
 # The route player's portable parts (input/route_*): the file, the steering, the step machine.

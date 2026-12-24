@@ -1,6 +1,7 @@
 """The shadow tree: Jet2Decomp's source with Jet2's src/ over it, patched for this target (see edits.py).
 
 Jet2's own sync_shadow() does the copy, the overlay and the clean-up; its per-file rewrite is replaced here."""
+import hashlib
 import re
 import shutil
 
@@ -100,6 +101,20 @@ def copy_engine(source):
     engine.mkdir(exist_ok=True)
     for path in sorted((config.PORT / 'engine').glob('*')):
         shutil.copyfile(path, engine / path.name)
+
+
+def inputs_digest(paths):
+    """Everything the copies are made from: Jet2's files, the XDK's headers, and this port's lists of changes, which
+    are Python (their includes of the port's headers are by name) and the engine's files."""
+    digest = hashlib.sha256()
+    clone = [paths.jet2 / name for name in ('src', 'Jet2Decomp/src', 'x64', 'host', 'tools', 'build.py')]
+    found = [path for top in [*clone, paths.xdk, config.PORT / 'engine']
+             for path in ([top] if top.is_file() else top.rglob('*'))]
+    found += [path for path in config.PORT.rglob('*.py') if 'tests' not in path.relative_to(config.PORT).parts]
+    for path in sorted(found):
+        if path.is_file():
+            digest.update(f'{path}\0'.encode() + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def prepare(build, paths):

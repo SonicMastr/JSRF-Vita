@@ -1,8 +1,9 @@
 // Small blocks come from 8 MB chunks, each a heap of its own; a block of 1 MB or more gets memory of its own, given
 // back when it is freed. Chunks are kept. The table of ranges is sorted by address, for HostOwns (on every free).
 //
-// Every malloc and free of the program comes here, from every thread, so little is done under the lock: a block is
-// zeroed after it is let go, and whether an address is a chunk's is answered without it.
+// Every malloc and free of the program comes here, from every thread, so little is done under the lock: a small block
+// is zeroed after it is let go, a large one is taken from the system (and zeroed) before it is taken, and whether an
+// address is a chunk's is answered without it. A new chunk is the exception: it is made under the lock.
 #include "arena.h"
 
 #include <string.h>
@@ -101,12 +102,20 @@ bool in_a_chunk(uintptr_t address) {
     return false;
 }
 
-void* large_block(size_t bytes) {
-    Lock lock;
-    if (g_count == kMaxRanges) return nullptr;
-    void* base = os::block_alloc(bytes);  // zeroed
-    if (base) add_range(base, bytes, nullptr);
-    return base;
+// The system call and the clearing of a large block take milliseconds, and need nothing of the heap's: the lock is
+// taken only to record the block, whose address nobody else has yet.
+void* large_block(size_t bytes, bool zeroed) {
+    void* base = zeroed ? os::block_alloc(bytes) : os::block_alloc_unset(bytes);
+    if (!base) return nullptr;
+    {
+        Lock lock;
+        if (g_count < kMaxRanges) {
+            add_range(base, bytes, nullptr);
+            return base;
+        }
+    }
+    os::block_free(base);
+    return nullptr;
 }
 
 void* small_block(size_t bytes) {
@@ -118,12 +127,12 @@ void* small_block(size_t bytes) {
 
 void* arena_alloc_unset(size_t bytes) {
     if (bytes == 0) bytes = 1;
-    return bytes >= kLargeBytes ? large_block(bytes) : small_block(bytes);
+    return bytes >= kLargeBytes ? large_block(bytes, false) : small_block(bytes);
 }
 
 void* arena_alloc(size_t bytes) {
     if (bytes == 0) bytes = 1;
-    if (bytes >= kLargeBytes) return large_block(bytes);
+    if (bytes >= kLargeBytes) return large_block(bytes, true);
     void* block = small_block(bytes);
     if (block) memset(block, 0, bytes);
     return block;
