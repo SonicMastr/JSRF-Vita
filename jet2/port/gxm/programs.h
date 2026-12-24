@@ -24,6 +24,7 @@
 
 #include "bank.h"
 #include "gpu.h"
+#include "vertex_layout.h"
 
 namespace jet2::gxm {
 
@@ -90,9 +91,12 @@ bool colour_unused(const gpu::State& state);
 struct VertexSlot {
     uint16_t offset;
     uint8_t reg;   // SceGxmVertexAttribute::regIndex
+    jet2gxm::AttributeFormat format = jet2gxm::AttributeFormat::kF32;
+    uint8_t components = 4;
 };
 
-// What the patcher bakes into a vertex program: one stream of F32x4 attributes.
+// What the patcher bakes into a vertex program: one stream of attributes, float4s or a kept geometry's layout
+// (vertex_layout.h). The program reads float4s either way: the patcher's code unpacks them.
 struct VertexPatch {
     uint16_t stride = 0;
     bool index32 = false;   // the stream's indexSource
@@ -161,6 +165,8 @@ struct DrawSetup {
     const gpu::State* state = nullptr;
     gpu::Format target = gpu::FORMAT_BGRA8;
     uint16_t stride = 0;        // the draw's vertex stride
+    // The layout of kept geometry whose vertices are stored packed; null: float4s, stride bytes a vertex.
+    const jet2gxm::VertexLayout* layout = nullptr;
     bool index32 = false;
     bool without_blur = false;  // blur_is_off(...)
     bool without_test = false;  // the alpha test cannot fail (alpha.h)
@@ -218,7 +224,8 @@ private:
     // -1: there is nothing to trim, or (with *wanted set) the bank lacks it.
     int32_t trimmed_vertex(const DrawSetup& setup, uint16_t outputs, bool* wanted) const;
     bool registered(int32_t entry, uintptr_t* id);
-    void* vertex_program(int32_t entry, uint16_t mask, uint16_t stride, bool index32);
+    // The vertex program for a draw's vertices: of setup.layout, or float4s of setup.stride bytes.
+    void* vertex_program(int32_t entry, uint16_t mask, const DrawSetup& setup);
     void* fragment_program(int32_t entry, const FragmentPatch& patch, bool approximated);
 
     const Bank& bank_;

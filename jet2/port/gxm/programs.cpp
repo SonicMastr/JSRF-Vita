@@ -58,6 +58,12 @@ uint64_t patch_bits(const FragmentPatch& patch) {
     return bits;
 }
 
+// How the draw's vertices lie, in 16 bits of a key: the id of a packed layout, and for float4s the stride (ids of packed
+// layouts number past the largest stride, vertex_layout.h).
+uint64_t vertex_form(const DrawSetup& setup) {
+    return setup.layout != nullptr ? setup.layout->id : setup.stride;
+}
+
 }  // namespace
 
 ShaderRef resolve_shader(const Bank& bank, LookupLog& log, gpu::Stage stage, std::string_view source,
@@ -231,23 +237,37 @@ bool ProgramCache::registered(int32_t entry, uintptr_t* id) {
     return registration == Registration::kDone;
 }
 
-void* ProgramCache::vertex_program(int32_t entry, uint16_t mask, uint16_t stride, bool index32) {
-    const Key key{static_cast<uint64_t>(entry) | static_cast<uint64_t>(mask) << 32 |
-                      static_cast<uint64_t>(stride) << 48,
-                  index32};
+void* ProgramCache::vertex_program(int32_t entry, uint16_t mask, const DrawSetup& setup) {
+    const Key key{static_cast<uint64_t>(entry) | static_cast<uint64_t>(mask) << 32 | vertex_form(setup) << 48,
+                  setup.index32};
     if (void* const* found = vertex_programs_.find(key.a, key.b)) return *found;
     uintptr_t id;
     if (vertex_programs_.full() || !registered(entry, &id)) return nullptr;
 
     const BankProgram program = program_at(entry);
     VertexPatch patch;
-    patch.stride = stride;
-    patch.index32 = index32;
+    patch.stride = setup.layout != nullptr ? setup.layout->stride : setup.stride;
+    patch.index32 = setup.index32;
     patch.count = program.attribute_count;
     for (unsigned i = 0; i < program.attribute_count; ++i) {
-        // The offset follows the draw's mask: a fallback reads the vertex of the program it stands in for.
+        // The offset follows the draw's vertices: a fallback reads the vertex of the program it stands in for.
         const BankAttribute attribute = program.attribute(i);
-        patch.slots[i] = VertexSlot{static_cast<uint16_t>(attribute_offset(mask, attribute.attribute)), attribute.reg};
+        VertexSlot& slot = patch.slots[i];
+        slot.reg = attribute.reg;
+        if (setup.layout == nullptr) {
+            slot.offset = static_cast<uint16_t>(attribute_offset(mask, attribute.attribute));
+            continue;
+        }
+        const jet2gxm::VertexElement& element = setup.layout->element[attribute.attribute];
+        if (element.components != 0) {
+            slot.offset = element.offset;
+            slot.format = element.format;
+            slot.components = element.components;
+        } else {
+            // Not in the vertex (only a fallback's position could be): the first word, which every vertex has.
+            slot.offset = 0;
+            slot.components = 1;
+        }
     }
     void* created = backend_.create_vertex_program(id, patch);
     if (created != nullptr) {
@@ -295,11 +315,11 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     bool approximated;
     const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
 
-    // Everything either program depends on. Word a: the vertex entry (bits 0-31), its mask (32-47) and the stride
-    // (48-63). Word b: the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex
+    // Everything either program depends on. Word a: the vertex entry (bits 0-31), its mask (32-47) and the form of
+    // the vertices (48-63, vertex_form). Word b: the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex
     // program the pair takes follows from these: the fragment entry says which outputs word is read.
     const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(vertex.mask) << 32 |
-                      static_cast<uint64_t>(setup.stride) << 48,
+                      vertex_form(setup) << 48,
                   static_cast<uint64_t>(fragment_entry) | patch_bits(patch) << 32 |
                       static_cast<uint64_t>(setup.whole_vertex) << 62 |
                       static_cast<uint64_t>(setup.index32) << 63};
@@ -319,11 +339,11 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
         bool wanted;
         int32_t vertex_entry = trimmed_vertex(setup, fragment_info.outputs, &wanted);
         if (vertex_entry >= 0)
-            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup.stride, setup.index32);
+            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup);
         programs.vertex_trimmed = programs.vertex != nullptr;
         if (!programs.vertex_trimmed) {
             vertex_entry = vertex.full;
-            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup.stride, setup.index32);
+            programs.vertex = vertex_program(vertex_entry, vertex.mask, setup);
         }
         programs.fragment = fragment_program(fragment_entry, patch, approximated);
         if (programs.vertex == nullptr || programs.fragment == nullptr) {

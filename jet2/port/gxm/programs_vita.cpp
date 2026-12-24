@@ -25,6 +25,8 @@ static_assert(static_cast<int>(BlendFactor::kZero) == SCE_GXM_BLEND_FACTOR_ZERO 
               static_cast<int>(BlendFactor::kSrcAlphaSaturate) == SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE &&
               static_cast<int>(BlendFactor::kDstAlphaSaturate) == SCE_GXM_BLEND_FACTOR_DST_ALPHA_SATURATE,
               "blend factors");
+static_assert(static_cast<int>(jet2gxm::AttributeFormat::kU8N) == SCE_GXM_ATTRIBUTE_FORMAT_U8N &&
+              static_cast<int>(jet2gxm::AttributeFormat::kF32) == SCE_GXM_ATTRIBUTE_FORMAT_F32, "attribute formats");
 
 SceGxmShaderPatcherId patcher_id(uintptr_t id) { return reinterpret_cast<SceGxmShaderPatcherId>(id); }
 
@@ -50,8 +52,9 @@ void* GxmPatcher::create_vertex_program(uintptr_t id, const VertexPatch& patch) 
     for (unsigned i = 0; i < patch.count; ++i) {
         attributes[i].streamIndex = 0;
         attributes[i].offset = patch.slots[i].offset;
-        attributes[i].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
-        attributes[i].componentCount = 4;
+        // The patcher's code unpacks to float4 and supplies the components past componentCount (guide 4.4).
+        attributes[i].format = static_cast<uint8_t>(patch.slots[i].format);
+        attributes[i].componentCount = patch.slots[i].components;
         attributes[i].regIndex = patch.slots[i].reg;
     }
     SceGxmVertexStream stream;
