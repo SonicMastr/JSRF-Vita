@@ -163,37 +163,6 @@ MESH_NEW = (lines(2, 'BOOL jet2_seen;')
                         ['jet2_seen = jet2_node_visible(mesh->nodeMatrix.m, &mesh->sphere.x, sphere.w, flags & 0x80) != 0;'],
                         MESH_PLACED + [MESH_ASKED.replace('const BOOL ', '')]))
 
-# ---- asking ahead: lines of the object four places on, which the walk reads when it gets there
-ASKS = 'the walk asks for the lines it reads ahead of time'
-ASK_ON = '\tconst bool jet2Asks = jet2_m50_ask_on() != 0;   // [jet2/port/game]\n'
-LOOP = '\tfor (UINT i = 0; i < this->count; i++) {\n'
-
-
-def ask(lines_read, array):
-    return f'\t\tif (jet2Asks) jet2_ask<{lines_read}>(this->{array} + i + 4);   // [jet2/port/game]\n'
-
-
-def item_lines(*fields):
-    """The first line of a stage item and the lines of these fields."""
-    return ', '.join(['0'] + [f'__builtin_offsetof(StageItem, {field})' for field in fields])
-
-
-STAGE_EXEC = 'void CStageObjectSet::Exec0Default() {\n\tTICK_EVERY(this);\n'
-STAGE_DRAW = 'void CStageObjectSet::DrawListDefault(unsigned phase) {\n'
-# the falling objects' draw already asks for the region handle (game_patches.py)
-FALLING_DRAW = ('void CFallingStageObjects::DrawListDefault(unsigned phase) {\n' + LOOP
-                + '\t\tjet2_ask<136>(this->objects + i + 4);   // [jet2/port/game] ask ahead\n')
-ASK_EDITS = [
-    (STAGE_SET, STAGE_EXEC + LOOP,
-     f'#include "{HEADER}"   // [jet2/port/game]\n' + STAGE_EXEC + ASK_ON + LOOP
-     + ask(item_lines('record.flags', 'regionHandle', 'motion'), 'items'), 1, ASKS),
-    (STAGE_SET, STAGE_DRAW + LOOP,
-     STAGE_DRAW + ASK_ON + LOOP + ask(item_lines('regionHandle', 'model'), 'items'), 1, ASKS),
-    # state (8) and position (148)
-    (FALLING, FALLING_DRAW,
-     FALLING_DRAW.replace(LOOP, ASK_ON + LOOP) + ask('0, 148', 'objects'), 1, ASKS),
-]
-
 GAME_EDITS = [
     include(STAGE_SET, 'void CStageObjectSet::DrawListDefault(unsigned phase) {\n', 'the set\'s draw places in registers'),
     placed(STAGE_SET, 5, *stage_chain(False), 1, 'phase 0 places an item with one call'),
@@ -231,5 +200,3 @@ GAME_EDITS = [
     (MESH_DRAW, lines(2, *MESH_PLACED) + lines(2, MESH_ASKED), MESH_NEW, 1,
      'a mesh\'s sphere is placed, transformed and tested with no matrix written'),
 ]
-
-GAME_EDITS += ASK_EDITS
