@@ -191,6 +191,9 @@ HOST_EDITS = [
      '\tjet2::set_next_thread_name("vblank (VBlankThread)");\n'
      '#endif\n'
      '\t_beginthreadex(nullptr, 0, VBlankThread, nullptr, 0, nullptr);\n', 1, 'the VBlank thread runs on the fourth core'),
+    ('device.cpp', '\t\tif (GetTickCount() - s_lastPresent > 8000) {\n',
+     '\t\tconst DWORD jet2_last = s_lastPresent;   // read before the clock: a frame may end in between, on another core\n'
+     '\t\tif (GetTickCount() - jet2_last > 8000) {\n', 1, 'no report of a stall at a frame that ends just then'),
     ('device.cpp', '\t_beginthreadex(nullptr, 0, Watchdog, nullptr, 0, nullptr);\n',
      '#ifdef __vita__\n'
      '\tjet2::set_next_thread_role(jet2::Role::Watchdog);\n'

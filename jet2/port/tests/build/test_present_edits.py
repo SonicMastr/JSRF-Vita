@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""build/edits.py's edit of Present in Jet2's host/device.cpp: the Vita copies no back buffer into the front buffer.
+"""build/edits.py's edits of Present and the Watchdog in Jet2's host/device.cpp: the Vita copies no back buffer into the
+front buffer, and a frame that ends while the watchdog looks is not a stall.
 
     python3 jet2/port/tests/build/test_present_edits.py
 
@@ -27,13 +28,23 @@ COPY_LINES = (
 
 @unittest.skipUnless(DEVICE.is_file(), 'no Jet2 clone at %s' % DEVICE)
 class PresentEdits(unittest.TestCase):
-    def test_the_copy_to_the_front_buffer_is_left_out_on_the_vita(self):
+    def edited(self):
         text = DEVICE.read_text(encoding='latin-1')
         for name, old, new, count, why in edits.BUILD_HOST_EDITS:
             if name != 'device.cpp':
                 continue
             self.assertEqual(text.count(old), count, why)
             text = text.replace(old, new)
+        return text
+
+    def test_the_watchdog_reads_the_last_frames_time_before_the_clock(self):
+        text = self.edited()
+        start = text.index('static unsigned __stdcall Watchdog(void *) {')
+        watchdog = text[start:text.index('\n}\n', start)]
+        self.assertTrue(0 < watchdog.index('= s_lastPresent;') < watchdog.index('if (GetTickCount() - jet2_last > 8000)'))
+
+    def test_the_copy_to_the_front_buffer_is_left_out_on_the_vita(self):
+        text = self.edited()
         guard = text.index('#ifndef __vita__   // Present')
         end = text.index('#endif\n', guard)
         for line in COPY_LINES:
