@@ -145,7 +145,9 @@ _DIRECT = (
              ('_Z15HostSetTickRatei', 'HostSetTickRate'), ('_Z17HostRemakeTargetsv', 'HostRemakeTargets'),
              ('_Z19HostPendingTickRatev', 'HostPendingTickRate')) +
     _mangled('direct', 'It sets an atomic flag and atomic generation counts.',
-             ('_Z18HostTextureMissionv', 'HostTextureMission')))
+             ('_Z18HostTextureMissionv', 'HostTextureMission')) +
+    _mangled('direct', 'It writes HLSL from the words given; it reads no state of the device (M52, shaders.cpp).',
+             ('_Z19ProgramVertexSourceB5cxx11PKjjt', 'ProgramVertexSource')))
 
 # ---- not entries ---------------------------------------------------------------------------------------------------
 

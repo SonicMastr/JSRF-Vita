@@ -27,6 +27,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_object_walks.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_mesh_draw.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_list.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_collision_far.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_particle_batch.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -U__x86_64__ -I "$tests_dir/neon_shim" -c \
@@ -35,6 +36,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_walk_
 # the call engine's transpose of a skeleton's constants, its NEON branch over the shim
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" -I "$doctest" -c \
     "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
+# one draw for a particle system (spec M52)
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_particle_batch.cpp" -o "$out/particle_batch.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
-    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" -o "$out/tests"
+    "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
+    "$out/particle_batch.o" -o "$out/tests"
 "$out/tests"

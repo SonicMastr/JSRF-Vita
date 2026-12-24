@@ -15,6 +15,8 @@ PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_pat
                PORT / 'game' / 'object_patches.py', PORT / 'game' / 'collision_patches.py',
                PORT / 'game' / 'stage_list_patches.py', PORT / 'game' / 'mesh_patches.py',
                PORT / 'game' / 'place_patches.py',
+               PORT / 'game' / 'particle_count_patches.py',
+               PORT / 'game' / 'particle_batch_patches.py',
                PORT / 'input' / 'input_patches.py', PORT / 'profile' / 'timer_patches.py',
                PORT / 'calls' / 'calls_patches.py']   # last: some of its anchors are text the lists above bring in
 # Cross-unit inlining of the game's units (thinlto.py). JET2_LTO=0 builds without it, to compare on the device.

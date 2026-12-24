@@ -91,6 +91,46 @@ static void DrawThing(int a) {
 '''
 
 
+def instruction(ilu=0, mac=0, constant=0, a_mux=1, c_mux=1, out_mask=0, out_address=0, from_ilu=0):
+    """An NV2A instruction from the fields the particle programs' patch looks at (C++'s test of the same)."""
+    return [0, ilu << 25 | mac << 21 | constant << 13 | 0x1B, a_mux << 26 | 0x1B << 17 | 1 << 11 | 0x1B << 2,
+            c_mux << 28 | out_mask << 12 | 1 << 11 | out_address << 3 | from_ilu << 2]
+
+
+class ParticleProgramTest(unittest.TestCase):
+    """The programs of a particle system's one draw (jet2/port/game/particle_batch.h makes the same words)."""
+
+    COLOUR = instruction(ilu=1, mac=13, constant=97, c_mux=3, out_mask=15, out_address=3, from_ilu=1)
+    POSITION = instruction(mac=1, a_mux=2, out_mask=15)
+
+    def test_the_colour_is_read_from_v5_and_nothing_else_changes(self):
+        words = self.COLOUR + self.POSITION
+        patched = extract.colour_from_vertex(words)
+        expected = list(words)
+        expected[1] |= 5 << 9
+        expected[3] = (expected[3] & ~(3 << 28)) | 2 << 28
+        self.assertEqual(patched, expected)
+        self.assertEqual(words, self.COLOUR + self.POSITION)   # the game's array is not written
+
+    def test_another_shape_is_refused(self):
+        second = instruction(mac=1, a_mux=2, out_mask=1, out_address=3)
+        for words in (self.POSITION, self.COLOUR + second,
+                      instruction(ilu=1, mac=13, constant=97, a_mux=2, c_mux=3, out_mask=15, out_address=3,
+                                  from_ilu=1)):
+            with self.assertRaises(extract.ExtractError):
+                extract.colour_from_vertex(words)
+
+    def test_each_of_the_four_programs_is_keyed_with_v5_in_its_mask(self):
+        program = [len(self.COLOUR + self.POSITION) // 4 << 16 | 0x2078] + self.COLOUR + self.POSITION + [0]
+        arrays = {name: program for name in extract.PARTICLE_PROGRAMS}
+        arrays['g_progressLayouts'] = [0x1118, 0x1118, 0x1116, 0x1116]
+        programs = extract.particle_programs(arrays)
+        self.assertEqual([mask for mask, _, _ in programs], [0x3F, 0x3F, 0x2F, 0x2F])
+        for _, words, _ in programs:
+            self.assertEqual(words, extract.colour_from_vertex(self.COLOUR + self.POSITION))
+        self.assertEqual(extract.particle_programs({}), [])
+
+
 class HostTest(unittest.TestCase):
     def test_adjacent_string_literals_are_joined_with_their_escapes(self):
         text = extract.string_literal_after(HOST, 'static void DrawThing', 'vertex')

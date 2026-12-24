@@ -25,6 +25,9 @@ namespace jet2::gxm {
 
 namespace {
 
+// The open bank of the device, for jet2_gxm_vertex_banked (M52). Set once, before the first draw.
+const Bank* s_asked_bank;
+
 // A bank file is read into blocks of 16: its programs are aligned to 16 within it (bank.h).
 struct alignas(16) BankChunk {
     uint8_t bytes[16];
@@ -321,6 +324,7 @@ bool GxmDevice::load_bank() {
     if (i.options.miss_path.empty()) i.miss_writer = std::make_unique<NoMissWriter>();
     else i.miss_writer = std::make_unique<FileMissWriter>(i.options.miss_path);
     i.lookups = std::make_unique<LookupLog>(i.miss_writer.get());
+    s_asked_bank = &i.bank;
     log("gxm: shader bank " + i.options.bank_path + ": " + std::to_string(i.bank.size()) + " programs; misses go to " +
         (i.options.miss_path.empty() ? std::string("nowhere") : i.options.miss_path));
     if (i.options.reference_bank_path.empty()) return true;
@@ -983,6 +987,15 @@ void GxmDevice::log_stats() {
 }
 
 }  // namespace jet2::gxm
+
+// Whether the bank holds the vertex program of this HLSL for these attributes. A shader the port adds is asked for
+// before its first draw (game/particle_batch_vita.cpp): an older bank would draw it with a fallback. The bank is only
+// read after it is opened, so any thread may ask.
+extern "C" int jet2_gxm_vertex_banked(const char* source, uint32_t length, uint32_t attributes) {
+    using namespace jet2::gxm;
+    return s_asked_bank && s_asked_bank->find(fnv1a64(std::string_view(source, length)), ShaderStage::kVertex,
+                                              ShaderVariant::kFull, static_cast<uint16_t>(attributes)) >= 0;
+}
 
 extern "C" void jet2_gxm_vertex_types(const unsigned char* types, unsigned attributes) {
     std::memcpy(jet2::gxm::g_handed.types, types, sizeof jet2::gxm::g_handed.types);
