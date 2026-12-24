@@ -67,8 +67,6 @@ def apply_patch_source(source):
     edits skipped because Jet2 already changed the text."""
     skipped = []
     for name, old, new, count, why in patch_source.EDITS:
-        if name not in choice.VITA_EDIT_FILES:
-            continue
         path = source / name
         if old not in path.read_text(encoding='latin-1'):
             skipped.append((name, why))

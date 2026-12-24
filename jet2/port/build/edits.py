@@ -35,13 +35,6 @@ LAYOUT_CHECK_REWRITE = r'^[ \t]*typedef char \w+\[.*\? 1 : -1\];.*$'
 # Jet2's overlays of the two assembly files of the matrix library are SSE code; jet2/port/engine has NEON versions.
 DROPPED_OVERLAYS = ['MUSASHI/MatrixStack.cpp', 'MUSASHI/MatrixQuaternions.cpp']
 
-# Entries of patch_source.py's EDITS (by file) that this build needs: the x86 instructions inside C++ functions, which
-# Jet2 handles in x64/MUSASHI (not used here). And the three files where the wide text of a 16-bit wchar_t type of its
-# own, a `throw()` and a goto over an initialisation need other words.
-VITA_EDIT_FILES = ['MUSASHI/MMath.cpp', 'MUSASHI/MGameGL.cpp', 'MUSASHI/SmoothNormals.cpp',
-                   'JSRF/Files/DemoInitializer.cpp', 'JSRF/Files/FileManager.cpp', 'JSRF/Graffiti/GraffitiTagSave.cpp',
-                   'JSRF/Actor/ThrownPickup.cpp']
-
 # This build's own edits of the shadow tree: (file, text, replacement, occurrences, why)
 PORT_EDITS = [
     ('JSRF/Files/WideFiles.cpp', 'InterlockedExchange(&s_lock, ', '_InterlockedExchange(&s_lock, ', 2,
