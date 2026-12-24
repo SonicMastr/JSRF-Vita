@@ -79,6 +79,14 @@ GAME_EDITS = [
      '\t}\n}', 1,
      'the bounds of a point array in one NEON loop (the same selection per comparison as fmin and fmax)'),
 
+    # When a file has not arrived after 15 seconds, or a sound stream fails, the game shows "There's a problem with the
+    # disc" and then sleeps for good (CActMan::Idle). During a load the message is not drawn: the screen stays black.
+    ('JSRF/Event/ActMan.cpp', 'void CActMan::Fatal() {\n\tm_bFatal = TRUE;\n',
+     'void HostLog(const char * format, ...);   // [jet2/port/game] host/log.cpp\n'
+     'void CActMan::Fatal() {\n\tm_bFatal = TRUE;\n'
+     '\tHostLog("THE GAME STOPPED ITSELF: its message says the disc has a problem (a file took over 15 s, or a stream "\n'
+     '\t        "failed); it sleeps until it is closed");\n', 1, 'the log says why the game stands still'),
+
     # The commit ends in D3DDevice_SetGammaRamp, which does nothing in Jet2's host/device.cpp, and no code that runs
     # reads the ramp again (its only other reader, allocateSomeMember, has no caller, nor has freeSomeMember). The
     # settings are only read. So the Vita build leaves the four lines out, and the picture is the same.

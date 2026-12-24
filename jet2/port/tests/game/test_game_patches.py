@@ -205,5 +205,16 @@ class BoostQuad(unittest.TestCase):
         self.assertLess(lock, text.index('this->quadList->DrawBufferEntry(this->quadEntry);'))
 
 
+
+class TheGameStopsItself(unittest.TestCase):
+    """CActMan::Fatal leaves the game asleep for good behind a message about the disc: the log has to say so."""
+
+    @unittest.skipUnless(ACTMAN.is_file(), 'needs the clone of Jet2')
+    def test_the_log_says_so_first(self):
+        body = function_text(shadow_text('JSRF/Event/ActMan.cpp'), 'void CActMan::Fatal() {')
+        self.assertEqual(body.count('HostLog("THE GAME STOPPED ITSELF'), 1)
+        self.assertLess(body.index('HostLog('), body.index('FadeOutMusic(0)'))
+
+
 if __name__ == '__main__':
     unittest.main()
