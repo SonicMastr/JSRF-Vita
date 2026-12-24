@@ -19,6 +19,7 @@ typedef unsigned int UINT;
 #define JET2_ACTOR(action, call) call
 #define JET2_SECTION(name, call) call
 #define TICK_EVERY(action) ((void)0)
+#define __ptr32
 
 static std::vector<int> g_log;       // what the walks did, in order
 static std::mt19937 g_random;
@@ -84,6 +85,12 @@ static unsigned roll(unsigned sides) { return g_random() % sides; }
         action->m_lpZSort = *at;                                                                                      \
         *at = action;                                                                                                 \
     }                                                                                                                 \
+    struct CActMan {                                 /* the radix sort of the draw sort list */                       \
+        CActBase * m_lpDrawSortRoot, ** m_lplpDrawSortPtr, * m_lpDrawSortBinRoots[256];                               \
+        CActBase ** m_lplpDrawSortBinPtrs[256];                                                                       \
+        void SortListSub(DWORD dwSortKeyBitOffset);                                                                   \
+    };                                                                                                                \
+    static CActMan g_sorter;                                                                                          \
     static CActBase * make(CActBase * parent) {                                                                       \
         CActBase * action = new CActBase();                                                                           \
         action->id = g_nextId++;                                                                                      \
@@ -198,6 +205,16 @@ namespace patched {
                                      (space::eACTFLAG)2);                                                \
             list[0]->drawManyDefault((space::eACTFLAG)0x11, 0, 1, none, 3, (space::eACTFLAG)4,           \
                                      (space::eACTFLAG)2);                                                \
+            /* and sorted by depth, as CActMan::sortDrawList does */                                 \
+            for (size_t i = 0; i < list.size(); i++) {                                               \
+                list[i]->m_dwZSort = roll(4) == 0 ? 7u : (DWORD)g_random();                          \
+                list[i]->m_lpZSort = i + 1 < list.size() ? list[i + 1] : nullptr;                    \
+            }                                                                                        \
+            space::g_sorter.m_lpDrawSortRoot = list[0];                                              \
+            for (DWORD bits = 0; bits < 32; bits += 8) space::g_sorter.SortListSub(bits);            \
+            for (space::CActBase * at = space::g_sorter.m_lpDrawSortRoot; at; at = at->m_lpZSort) {  \
+                g_log.push_back(at->id);                                                             \
+            }                                                                                        \
             g_log.push_back(-frame - 1);                                                                 \
             /* a deleted action was freed by the second walk: it is off the list for good */             \
             space::g_actions.clear();                                                                    \

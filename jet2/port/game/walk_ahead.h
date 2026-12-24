@@ -71,6 +71,7 @@ __attribute__((always_inline)) inline void jet2_ask(const void * object) {
 // m_lpDrawNext 52, m_lpZSort 64. The draw list is walked about a dozen times a camera (CActMan::drawMany's passes).
 inline Jet2Trail<2048, 6, 4, 12, 52> jet2_draw_walk;
 inline Jet2Trail<2048, 6, 0, 64> jet2_sorted_walk;   // the vtable for the draw call, then m_lpZSort
+inline Jet2Trail<2048, 6, 20, 64> jet2_radix_walk[4];   // SortListSub's passes: m_dwZSort, m_lpZSort
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec0_walk;
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec1_walk;
 

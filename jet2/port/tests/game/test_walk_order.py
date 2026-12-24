@@ -15,6 +15,7 @@ WALK_EDITS = PATCHES['PATCHES']['WALK_EDITS']
 WALKS = {
     'JSRF/Event/Action.cpp': ['void CActBase::recursiveExec0Default()', 'void CActBase::recursiveExec1Default()',
                               'void CActBase::drawManyDefault('],
+    'JSRF/Event/ActMan.cpp': ['void CActMan::SortListSub('],
     'JSRF/Effect/CEffectList.cpp': ['void CEffectList::Exec0Default()', 'void CEffectList::Exec1Default()',
                                     'void CEffectList::DrawListDefault('],
 }

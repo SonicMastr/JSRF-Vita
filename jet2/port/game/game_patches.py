@@ -215,6 +215,16 @@ WALK_EDITS = [
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      'void CBouncingStageObjects::Exec0Default() {\n',
      WALK_INCLUDE + 'void CBouncingStageObjects::Exec0Default() {\n', 1, ASKS),
+    # The radix sort behind sortDrawList: four passes, each following m_lpZSort through the whole sort list, in an
+    # order that is nearly last frame's. Each pass has its own trail.
+    ('JSRF/Event/ActMan.cpp', 'void CActMan::SortListSub(DWORD dwSortKeyBitOffset) {\n',
+     WALK_INCLUDE + 'void CActMan::SortListSub(DWORD dwSortKeyBitOffset) {\n', 1, ASKS),
+    ('JSRF/Event/ActMan.cpp', '\tCActBase * lpAct = this->m_lpDrawSortRoot;\n\twhile (lpAct != NULL) {\n',
+     '\tCActBase * lpAct = this->m_lpDrawSortRoot;\n'
+     '\tauto & walk = jet2_radix_walk[(dwSortKeyBitOffset >> 3) & 3];   // [jet2/port/game] ask ahead\n'
+     '\tunsigned step = 0;\n'
+     '\twhile (lpAct != NULL) {\n'
+     '\t\twalk.meet(step++, lpAct);\n', 1, ASKS),
 ]
 GAME_EDITS += WALK_EDITS
 
