@@ -34,6 +34,8 @@ def main():
     # a folder of this worktree's own: two worktrees testing at once must not write each other's files
     out = Path.home() / '.cache' / 'jet2-game-walks' / hashlib.sha256(str(repo).encode()).hexdigest()[:16]
     out.mkdir(parents=True, exist_ok=True)
+    for rel in sorted({edit[0] for edit in WALK_EDITS}):   # every walk edit's anchor is in its file
+        shadow_text(rel)
     original, patched = [], []
     for rel, signatures in WALKS.items():
         text = shadow_text(rel)

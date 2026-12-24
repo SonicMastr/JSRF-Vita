@@ -48,6 +48,7 @@ void jet2_points_bounds(float * out_min, float * out_max, const float * points, 
     float32x4_t lowest = load_point(points);
     float32x4_t highest = lowest;
     for (uint32_t i = 1; i < count; i++) {
+        __builtin_prefetch(points + 3 * i + 24);   // three lines ahead: the capture's ELF waits here
         const float32x4_t point = load_point(points + 3 * i);
         lowest = vbslq_f32(vcgeq_f32(point, lowest), lowest, point);
         highest = vbslq_f32(vcgeq_f32(point, highest), point, highest);

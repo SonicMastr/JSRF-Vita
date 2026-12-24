@@ -57,6 +57,15 @@ struct Jet2TreeWalk {
     __attribute__((always_inline)) void meet(const void * object) { trail.meet(step++, object); }
 };
 
+// Lines of one object, asked as soon as its address is known: a tree node's child and sibling, or an element of an
+// array some places ahead.
+template <unsigned... Lines>
+__attribute__((always_inline)) inline void jet2_ask(const void * object) {
+    if (object != nullptr) {
+        (JET2_ASK(static_cast<const char *>(object) + Lines), ...);
+    }
+}
+
 // The walks that use it, with the offsets each reads.
 // CActBase (Action.hpp): vtable 0, m_ActFlag 4, m_dwDrawChildMask 12, m_lpChild 40, m_lpSiblingNext 48,
 // m_lpDrawNext 52, m_lpZSort 64. The draw list is walked about a dozen times a camera (CActMan::drawMany's passes).

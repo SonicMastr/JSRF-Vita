@@ -174,6 +174,47 @@ WALK_EDITS = [
      '\tfor (element = this->first; element != NULL; element = element->next) {\n'
      '\t\tshadowWalk.meet(step++, element);\n'
      '\t\tif ((element->flags & 2) == 0 && element->visibility == 2 && element->cameraDistance <= close) {\n', 1, ASKS),
+    # The trees: a node's child and sibling are asked for as soon as the node is known, and what it points at. The
+    # recursion works through the child's subtree before it comes to the sibling, so asking at the node's start is
+    # early enough for both.
+    ('JSRF/Stage/CSysColiManager.cpp',
+     '\tfor (; node != NULL; node = node->next) {\n\t\tPushMatrix();\n',
+     '\tfor (; node != NULL; node = node->next) {\n'
+     '\t\tjet2_ask<24, 40>(node->model);   // [jet2/port/game] ask ahead: the model (frame, counts)\n'
+     '\t\tjet2_ask<0, 44>(node->child);    // and the nodes (position to next, 0x30 bytes)\n'
+     '\t\tjet2_ask<0, 44>(node->next);\n'
+     '\t\tPushMatrix();\n', 1, ASKS),
+    # A model's vertices: two cache lines ahead of the one being posed.
+    ('JSRF/Stage/CSysColiManager.cpp',
+     '\t\t\tTransformVertex(&model->vertices[model->frame][i].x, &model->source[i].x);\n',
+     '\t\t\tjet2_ask<96>(&model->source[i]);\n'
+     '\t\t\tTransformVertex(&model->vertices[model->frame][i].x, &model->source[i].x);\n', 1, ASKS),
+    # The queries' walk of the stage's collision models (0x70 bytes) and their triangles (8 bytes), arrays both.
+    ('JSRF/Stage/CSysColiManager.cpp',
+     'void CSysColiManager::RunQueries() {\n',
+     WALK_INCLUDE + 'void CSysColiManager::RunQueries() {\n', 1, ASKS),
+    ('JSRF/Stage/CSysColiManager.cpp',
+     'CollisionModel * model = &group->models[m];\n',
+     'CollisionModel * model = &group->models[m];\n\t\t\t\t\t\tjet2_ask<0>(model + 3);\n', 1, ASKS),
+    ('JSRF/Stage/CSysColiManager.cpp',
+     'CollisionTriangle * triangle = &model->triangles[t];\n',
+     'CollisionTriangle * triangle = &model->triangles[t];\n\t\t\t\t\t\t\t\tjet2_ask<96>(triangle);\n', 1, ASKS),
+    # ProgressMesh (0x6C bytes): entry 0, nodeMatrix 0x14..0x53, child 0x64, sibling 0x68.
+    ('JSRF/Core/KeyframeAnimation.cpp',
+     'void DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n'
+     '\tfor (; mesh != NULL; mesh = mesh->sibling) {\n',
+     WALK_INCLUDE + 'void DrawMeshTreeAtKeys(Progress * drawer, ProgressMesh * mesh, AnimCursor * cursor) {\n'
+     '\tfor (; mesh != NULL; mesh = mesh->sibling) {\n'
+     '\t\tjet2_ask<0, 52, 104>(mesh->child);     // [jet2/port/game] ask ahead\n'
+     '\t\tjet2_ask<0, 52, 104>(mesh->sibling);\n', 1, ASKS),
+    # The bouncing stage objects (0x1D0 bytes each): two places ahead, the lines its usual step reads.
+    ('JSRF/Actor/CBouncingStageObjects.cpp',
+     '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n',
+     '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n'
+     '\t\tjet2_ask<0, 164, 404>(this->objects + i + 2);   // [jet2/port/game] ask ahead\n', 1, ASKS),
+    ('JSRF/Actor/CBouncingStageObjects.cpp',
+     'void CBouncingStageObjects::Exec0Default() {\n',
+     WALK_INCLUDE + 'void CBouncingStageObjects::Exec0Default() {\n', 1, ASKS),
 ]
 GAME_EDITS += WALK_EDITS
 

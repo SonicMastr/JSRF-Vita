@@ -123,3 +123,13 @@ TEST_CASE("a walk of a tree keeps one count through its recursion, from the root
         for (size_t i = 0; i + 2 < order.size(); i++) CHECK(asked[i] == std::vector<const char *>{order[i + 2]->bytes});
     }
 }
+
+TEST_CASE("one object's lines are asked at once, and nothing for no object") {
+    Element element;
+    g_asked.clear();
+    jet2_ask<0, 44>(&element);
+    CHECK(g_asked == std::vector<const char *>{element.bytes, element.bytes + 44});
+    g_asked.clear();
+    jet2_ask<0, 44>(nullptr);
+    CHECK(g_asked.empty());
+}
