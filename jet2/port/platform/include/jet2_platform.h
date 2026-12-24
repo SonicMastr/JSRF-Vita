@@ -70,6 +70,7 @@ enum class Role {
     LogWriter,
     Scan,  // the renderer's scans of new textures and meshes (gxm/scans.h)
     Encode,  // the renderer's recording of the device's calls (gxm/backend.h), only with the fourth core
+    StageList,  // the job that makes the stage's sorted list during the game's draw (game/stage_list.h)
     Unknown,
     Count
 };
