@@ -68,10 +68,8 @@ __attribute__((always_inline)) inline void jet2_ask(const void * object) {
 
 // The walks that use it, with the offsets each reads.
 // CActBase (Action.hpp): vtable 0, m_ActFlag 4, m_dwDrawChildMask 12, m_lpChild 40, m_lpSiblingNext 48,
-// m_lpDrawNext 52, m_lpZSort 64. The draw list is walked once a camera, into draw_table.h's table.
+// m_lpDrawNext 52. The draw list is walked once a camera, into draw_table.h's table.
 inline Jet2Trail<2048, 6, 4, 12, 52> jet2_draw_walk;
-inline Jet2Trail<2048, 6, 0, 64> jet2_sorted_walk;   // the vtable for the draw call, then m_lpZSort
-inline Jet2Trail<2048, 6, 20, 64> jet2_radix_walk[4];   // SortListSub's passes: m_dwZSort, m_lpZSort
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec0_walk;
 inline Jet2TreeWalk<Jet2Trail<2048, 4, 4, 48>> jet2_exec1_walk;
 

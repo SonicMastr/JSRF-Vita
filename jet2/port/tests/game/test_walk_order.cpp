@@ -14,6 +14,7 @@ static unsigned long g_asks;
 #define JET2_ASK(address) (g_asks++, __builtin_prefetch(address))
 #include "../../game/walk_ahead.h"
 #include "../../game/draw_table.h"
+#include "../../game/draw_sort.h"
 
 typedef uint32_t DWORD;
 typedef unsigned int UINT;
@@ -243,12 +244,18 @@ namespace patched {
             /* and sorted by depth, as CActMan::sortDrawList does */                                 \
             for (size_t i = 0; i < list.size(); i++) {                                               \
                 list[i]->m_dwZSort = roll(4) == 0 ? 7u : (DWORD)g_random();                          \
-                list[i]->m_lpZSort = i + 1 < list.size() ? list[i + 1] : nullptr;                    \
             }                                                                                        \
-            space::g_sorter.m_lpDrawSortRoot = list[0];                                              \
-            for (DWORD bits = 0; bits < 32; bits += 8) space::g_sorter.SortListSub(bits);            \
-            for (space::CActBase * at = space::g_sorter.m_lpDrawSortRoot; at; at = at->m_lpZSort) {  \
-                g_log.push_back(at->id);                                                             \
+            /* a list of none, of one and of all; the sort leaves the end of the list ready for another */\
+            const size_t lengths[3] = {0, 1, list.size()};                                           \
+            for (size_t length : lengths) {                                                          \
+                space::g_sorter.m_lpDrawSortRoot = length ? list[0] : nullptr;                       \
+                for (size_t i = 0; i < length; i++) {                                                \
+                    list[i]->m_lpZSort = i + 1 < length ? list[i + 1] : nullptr;                     \
+                }                                                                                    \
+                space::sortDrawListInline(&space::g_sorter);                                         \
+                space::CActBase ** end = &space::g_sorter.m_lpDrawSortRoot;                          \
+                for (; *end; end = &(*end)->m_lpZSort) g_log.push_back((*end)->id);                  \
+                g_log.push_back(end == space::g_sorter.m_lplpDrawSortPtr ? -7 : -8);                 \
             }                                                                                        \
             g_log.push_back(-frame - 1);                                                                 \
             /* a deleted action was freed by the second walk: it is off the list for good */             \

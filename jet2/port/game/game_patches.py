@@ -119,6 +119,8 @@ ACT_MAN = 'JSRF/Event/ActMan.cpp'
 EFFECT_LIST = 'JSRF/Effect/CEffectList.cpp'
 DRAW_TABLE = (Path(__file__).resolve().parent / 'draw_table.h').as_posix()
 TABLE_INCLUDE = f'#include "{DRAW_TABLE}"   // jet2/port/game: the draw passes read a table of the flags\n'
+DRAW_SORT = (Path(__file__).resolve().parent / 'draw_sort.h').as_posix()
+SORT_INCLUDE = f'#include "{DRAW_SORT}"   // jet2/port/game: the draw list sorted in a table\n'
 TABLE = 'the draw passes look through one table of the flags instead of every action'
 
 
@@ -128,7 +130,7 @@ WALK_EDITS = [
     (ACTION,
      'void CActBase::recursiveExec0Default() {\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n',
-     WALK_INCLUDE + TABLE_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
+     WALK_INCLUDE + TABLE_INCLUDE + SORT_INCLUDE + 'void CActBase::recursiveExec0Default() {\n'
      '\tif (this->m_lpParent == NULL) jet2_exec0_walk.start();   // [jet2/port/game] ask ahead\n'
      '\tfor (CActBase* lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpSiblingNext) {\n'
      '\t\tjet2_exec0_walk.meet(lpAct);\n', 1, ASKS),
@@ -150,7 +152,7 @@ WALK_EDITS = [
     (ACTION, '\t\t\t\tlpAct = lpAct->m_lpDrawNext;\n', '\t\t\t\tlpAct = jet2Walk.next(lpAct);\n', 5, TABLE),
     (ACTION, '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n',
      '\t\tlpAct = g_lpActMan->getSortList();\n\t\tif (lpAct != NULL) {\n\t\t\tdo {\n'
-     '\t\t\t\tjet2_sorted_walk.meet(jet2Sorted++, lpAct);\n', 5, ASKS),
+     '\t\t\t\tjet2_draw_sort.ask(jet2Sorted++);\n', 5, ASKS),
     (ACTION, '\t\tfor (lpAct = this; lpAct != NULL; lpAct = lpAct->m_lpDrawNext) {\n',
      '\t\tfor (lpAct = jet2Walk.first(this); lpAct != NULL; lpAct = jet2Walk.next(lpAct)) {\n', 5, TABLE),
     (ACT_MAN, 'void CActMan::drawMany(eACTFLAG flagFilterAll, BOOL bTranslated) {\n',
@@ -246,16 +248,12 @@ WALK_EDITS = [
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      'void CBouncingStageObjects::Exec0Default() {\n',
      WALK_INCLUDE + 'void CBouncingStageObjects::Exec0Default() {\n', 1, ASKS),
-    # The radix sort behind sortDrawList: four passes, each following m_lpZSort through the whole sort list, in an
-    # order that is nearly last frame's. Each pass has its own trail.
-    ('JSRF/Event/ActMan.cpp', 'void CActMan::SortListSub(DWORD dwSortKeyBitOffset) {\n',
-     WALK_INCLUDE + 'void CActMan::SortListSub(DWORD dwSortKeyBitOffset) {\n', 1, ASKS),
-    ('JSRF/Event/ActMan.cpp', '\tCActBase * lpAct = this->m_lpDrawSortRoot;\n\twhile (lpAct != NULL) {\n',
-     '\tCActBase * lpAct = this->m_lpDrawSortRoot;\n'
-     '\tauto & walk = jet2_radix_walk[(dwSortKeyBitOffset >> 3) & 3];   // [jet2/port/game] ask ahead\n'
-     '\tunsigned step = 0;\n'
-     '\twhile (lpAct != NULL) {\n'
-     '\t\twalk.meet(step++, lpAct);\n', 1, ASKS),
+    # The depth sort (draw_sort.h). The game's four passes stay for a list longer than the table.
+    (ACT_MAN,
+     'static inline void sortDrawListInline(CActMan * lpMan) {\n',
+     SORT_INCLUDE + 'static inline void sortDrawListInline(CActMan * lpMan) {\n'
+     '\tif (jet2_draw_sort.sort(lpMan->m_lpDrawSortRoot, lpMan->m_lplpDrawSortPtr)) return;   // [jet2/port/game]\n',
+     1, 'the draw list is sorted in a table of its keys'),
 ]
 GAME_EDITS += WALK_EDITS
 
