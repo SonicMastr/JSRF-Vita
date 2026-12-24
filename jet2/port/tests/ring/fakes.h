@@ -104,6 +104,7 @@ struct CapturedDraw {
     std::vector<uint32_t> indices;  // widened
     const void* vertex_constants_at;
     std::vector<uint8_t> vertex_constants;
+    std::vector<uint8_t> vertex_constants_whole;   // the check's (empty without)
     const void* pixel_constants_at;
     std::vector<uint8_t> pixel_constants;
     float viewport[4];
@@ -221,6 +222,7 @@ public:
                                           : static_cast<const uint16_t*>(d.indices)[i]);
         c.vertex_constants_at = d.vertex_constants;
         c.vertex_constants = bytes_of(d.vertex_constants, d.vertex_constant_bytes);
+        c.vertex_constants_whole = bytes_of(d.vertex_constants_whole, d.vertex_constant_bytes);
         c.pixel_constants_at = d.pixel_constants;
         c.pixel_constants = bytes_of(d.pixel_constants, d.pixel_constant_bytes);
         std::memcpy(c.viewport, d.viewport, 16);
@@ -236,6 +238,9 @@ public:
         if (keep_draws) add("draw");
     }
     void keep_alpha_test(bool keep) override { add("keep_alpha_test").on = keep; }
+    void use_whole_constants(bool use) override {
+        if (record_whole_constants) add("use_whole_constants").on = use;
+    }
     void use_reference_programs(bool use) override { add("use_reference_programs").on = use; }
     void write_shot(uint32_t frame, const char* name) override {
         Call& call = add("write_shot");
@@ -265,6 +270,7 @@ public:
     std::vector<Call> calls;
     std::vector<CapturedDraw> draws;
     bool keep_draws = true;
+    bool record_whole_constants = false;   // use_whole_constants comes with every second drawing
     bool read_succeeds = true;
     std::atomic<bool> complete_on_present{true};
     std::function<void(const CapturedDraw&)> on_draw;

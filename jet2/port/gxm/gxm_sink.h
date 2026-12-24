@@ -125,6 +125,7 @@ public:
     void present(uint32_t frame) override;
     void set_vsync(bool on) override;
     void keep_alpha_test(bool keep) override;
+    void use_whole_constants(bool use) override;
     // JET2_GXM_SKIP_PASS, a measurement of what each pass type costs the GPU: the draws of one are left out, and
     // counted as skipped. kCount leaves nothing out.
     void skip_pass(PassType pass) { skipped_pass_ = pass; }
@@ -202,6 +203,7 @@ private:
     SceneInfo scene_info_;
     uint32_t scene_place_ = 0;
     bool keep_alpha_test_ = false;
+    bool whole_constants_ = false;   // the row check's second drawing (SinkDraw::vertex_constants_whole)
     PassType skipped_pass_ = PassType::kCount;
     bool reference_programs_ = false;  // the frame compare's second drawing (ShotCompare)
     // of that drawing: its draws, and those that took another program than the first drawing's

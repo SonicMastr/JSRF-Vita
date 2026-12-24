@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "constant_rows.h"
 #include "frame_memory.h"
 #include "frame_slots.h"
 #include "gpu.h"
@@ -22,11 +23,14 @@ struct RecorderStats {
     uint64_t draws = 0;           // recorded
     uint64_t dropped_draws = 0;   // the frame's slots could not hold them
     uint64_t failed_uploads = 0;  // no staging memory for a texture or geometry
-    uint64_t slot_bytes = 0;      // written to the frame slots
-    // slot_bytes by kind. A block is one draw's new part of that kind; a reused constant block is not one.
+    uint64_t slot_bytes = 0;      // taken in the frame slots
+    // By kind. A block is one draw's new part of that kind; a reused constant block is not one. vertex_constant_bytes
+    // is what was written: of a block only the rows its draws read (DrawInfo::vertex_rows), so it can be less than the
+    // block; for the other kinds the bytes are the blocks'.
     uint64_t vertex_constant_bytes = 0, vertex_constant_blocks = 0;
     uint64_t pixel_constant_bytes = 0, pixel_constant_blocks = 0;
     uint64_t stream_bytes = 0, stream_blocks = 0;  // the vertices and indices of draws that bring them
+    uint64_t whole_palette_draws = 0;  // DrawInfo::whole_palette
     uint64_t slot_overflows = 0;  // extra slots taken by frames that filled theirs
     uint64_t gpu_waits = 0;       // times the game thread waited for the GPU to leave a slot
     uint64_t gpu_wait_ns = 0;
@@ -49,6 +53,12 @@ struct DrawInfo {
     // The uniform buffer the program reads (objects.h Shader::buffer_bytes): the block is at least this large, zero
     // past the draw's constants.
     uint32_t vertex_buffer_bytes = 0, pixel_buffer_bytes = 0;
+    // The rows of the vertex program's buffer the draw reads (constant_plan.h): only they are written into its block.
+    // Null: every row. None may lie past vertex_buffer_bytes. Valid during submit.
+    const RowSet* vertex_rows = nullptr;
+    bool whole_palette = false;   // vertex_rows holds all of c[] for want of a narrower set: counted
+    bool check_rows = false;      // the row check: a block with the other rows NaN, and a second, whole one
+    bool samples_target = false;  // a texture of the draw is drawn to: the sink may begin a scene for this draw
     bool without_blur = false;                  // DrawRecord::without_blur
     bool without_scale = false;                 // DrawRecord::without_scale
     bool blend_off = false;                     // DrawRecord::blend_off
@@ -110,6 +120,12 @@ private:
         uint32_t bytes = 0;           // the draw's constants in it
         uint32_t block_bytes = 0;     // and the zero-filled size
     };
+    // Which rows of the last vertex block are written.
+    struct HeldRows {
+        RowSet rows;          // unless all
+        bool all = true;
+        uint32_t scene = 0;   // scene_ when the block was taken
+    };
 
     template <class Record>
     Record* write(RecordType type, uint32_t bytes = sizeof(Record));
@@ -119,6 +135,12 @@ private:
                                    uint32_t generation, uint32_t buffer_bytes, uint32_t& size);
     static void write_constants(LastConstants& last, uint8_t* to, const void* constants, uint32_t bytes,
                                 uint32_t generation, uint32_t size);
+    // A block of `size` bytes can be written row by row: whole rows, no more of them than a RowSet holds.
+    static bool by_rows(uint32_t size) { return size % kRowBytes == 0 && size <= kMaxRows * kRowBytes; }
+    // The check's two blocks at `to` (aligned(size) bytes each); the second's address.
+    const uint8_t* write_checked(uint8_t* to, const gpu::Draw& draw, const RowSet& rows, uint32_t size);
+    // Called for every record that can end the render thread's scene (gxm_sink.cpp).
+    void scene_may_end() { scene_++; }
     // Bytes of the current frame's slot, waiting for the GPU if need be; null if the slots can never hold them.
     uint8_t* allocate(uint32_t bytes);
     void wait_for_gpu(uint32_t frame);
@@ -133,6 +155,13 @@ private:
     bool ended_ = false;  // end_frame recorded, present not yet
     uint32_t left_out_draws_ = 0, left_out_indices_ = 0;   // since the last end_frame (leave_out)
     LastConstants last_vertex_constants_, last_pixel_constants_;
+    // A block may be written only while the GPU cannot have read it, which is until its scene is handed to the GPU at
+    // sceGxmEndScene (SDK reference, Graphics Internals Guide: "sceGxmEndScene() immediately builds and submits the
+    // GPU job"). scene_ counts the recorder's own view of the sink's scenes, erring towards more.
+    HeldRows held_;
+    uint32_t scene_ = 0;
+    const gpu::Texture* scene_colour_ = nullptr;
+    const gpu::Texture* scene_depth_ = nullptr;
 };
 
 }  // namespace jet2::gxm

@@ -16,8 +16,9 @@ mkdir -p "$out"
 
 warnings=(-Wall -Wextra -Werror)
 includes=(-I"$gxm" -I"$repo/external/doctest/doctest")
-tests=("$here/doctest_main.cpp" "$here/test_ring.cpp")
-sources=("$gxm/ring.cpp")
+tests=("$here/doctest_main.cpp" "$here/test_ring.cpp" "$here/test_constant_plan.cpp"
+       "$here/test_constant_rows.cpp")
+sources=("$gxm/ring.cpp" "$gxm/constant_plan.cpp")
 
 if [ -f "$JET2/host/gpu.h" ]; then
     # -isystem: Jet2's headers are not ours to keep warning-free. host/posix gives them <windows.h>.

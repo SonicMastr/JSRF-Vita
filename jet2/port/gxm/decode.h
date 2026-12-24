@@ -38,6 +38,7 @@ struct SinkDraw {
     uint32_t index_count;
     bool index32;
     const uint8_t* vertex_constants;        // or null
+    const uint8_t* vertex_constants_whole;  // the row check's second block, every row written; else null
     uint32_t vertex_constant_bytes;
     const uint8_t* pixel_constants;         // or null
     uint32_t pixel_constant_bytes;
@@ -57,8 +58,12 @@ struct SinkDraw {
 
 // What each --shot-frames frame is drawn twice for, or kNone: once. kAlphaRules: the second drawing keeps the alpha
 // test (JET2_GXM_DISCARD=check). kReferencePrograms: the second drawing takes the reference bank's programs
-// (JET2_REFERENCE_BANK).
-enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms };
+// (JET2_REFERENCE_BANK). kConstantRows: nothing else changes (JET2_GXM_ROWS=check). Every second drawing also takes the
+// whole vertex blocks of the row check, where the recorder made them.
+enum class ShotCompare : uint8_t { kNone, kAlphaRules, kReferencePrograms, kConstantRows };
+
+// The frames of a list as JET2_SHOT_FRAMES holds them, "N,M"; none for null. Reading stops at anything else.
+std::vector<uint32_t> frames_named(const char* list);
 
 // A release reaches the sink in record order, but the GPU may still be reading what earlier draws used: memory is
 // unmapped or freed only after the notifications of the frames that used it (SDK reference, Graphics Internals Guide
@@ -93,6 +98,8 @@ public:
     // Frame shots (--shot-frames): draw with every program's alpha test, or with the reference bank's programs, while
     // set, and write what end_frame last drew into the display buffer to a file named for the frame.
     virtual void keep_alpha_test(bool keep) { (void)keep; }
+    // For the second drawing of a shot: draw with DrawRecord's whole vertex block where it has one (the row check).
+    virtual void use_whole_constants(bool use) { (void)use; }
     virtual void use_reference_programs(bool use) { (void)use; }
     virtual void write_shot(uint32_t frame, const char* name) { (void)frame, (void)name; }
 };
@@ -103,7 +110,8 @@ public:
 
     // Frames (counted as frame()) to write shots of. With a comparison, each is drawn twice over from the same records
     // and written as two pictures, which then differ only by what the second drawing changed: "rules" and "keep" for
-    // the alpha rules, "new" and "reference" for the program sets. Alone it is "shot".
+    // the alpha rules, "new" and "reference" for the program sets, "rows" and "whole" for the constant rows. Alone it
+    // is "shot".
     void set_shots(std::vector<uint32_t> frames, ShotCompare compare) {
         shots_ = std::move(frames);
         compare_ = compare;

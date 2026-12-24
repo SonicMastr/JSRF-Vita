@@ -40,6 +40,7 @@ struct Call {
     const uint8_t* vertex_constants_at = nullptr;
     const uint8_t* pixel_constants_at = nullptr;
     std::vector<uint8_t> vertex_constants, pixel_constants, vertices;
+    std::vector<uint8_t> vertex_constants_whole;   // the row check's second block; empty without
     std::vector<uint32_t> indices;
     uint32_t stride = 0, index_count = 0, frame = 0;
     bool without_blur = false;
@@ -166,6 +167,8 @@ public:
         call.vertex_constants_at = d.vertex_constants;
         call.pixel_constants_at = d.pixel_constants;
         copy_bytes(call.vertex_constants, d.vertex_constants, d.vertex_constant_bytes);
+        copy_bytes(call.vertex_constants_whole, d.vertex_constants_whole,
+                   d.vertex_constants_whole ? d.vertex_constant_bytes : 0);
         copy_bytes(call.pixel_constants, d.pixel_constants, d.pixel_constant_bytes);
         copy_bytes(call.vertices, d.vertices, d.vertices ? d.stride * d.vertex_count : 0);
         for (uint32_t i = 0; d.indices && i < d.index_count; i++)
@@ -306,6 +309,21 @@ constexpr const char* kTexturedShadowSource =
     "\t{\n\t\tfloat4 alpha = t0 * v0;\n\t\tcurrent = saturate(float4(colour.rgb, alpha.a));\n\t}\n"
     "\tfloat4 result = current;\n" JET2_TEST_ALPHA_TEST;
 #undef JET2_TEST_ALPHA_TEST
+// A game program with a palette, as ProgramVertexSource writes one: the blend index v2.x times c[96].x is the address,
+// and it reads c[100 + a0]. Its fixed rows are screen (0), depthRange (2), reverse (3) and c[96] (116); c[] starts at
+// row 20.
+constexpr const char* kRowsSource =
+    "cbuffer VSC : register(b0) {\n\tfloat4 screen;\n\tfloat4 screenView;\n\tfloat4 depthRange;\n\tfloat4 reverse;\n"
+    "\tfloat4 defaults[16];\n\tfloat4 c[192];\n};\n"
+    "float4 Constant(int index) { return (index < 0 || index > 191) ? float4(0,0,0,0) : c[index]; }\n"
+    "V2P main(VIn i) {\n\tfloat4 v0 = i.a0;\n\tfloat4 v2 = i.a2;\n\tfloat4 r2 = float4(0,0,0,0);\n"
+    "\tfloat4 r12 = float4(0,0,0,0);\n\tint a0 = 0;\n"
+    "\t{\n\t\tfloat4 A = (v2.xyzw), B = (c[96].xxxx), C = (v2.xyzw);\n\t\tfloat4 M = Mul(A, B);\n\t\tr2.x = M.x;\n\t}\n"
+    "\t{\n\t\tfloat4 A = (r2.xyzw), B = (float4(0,0,0,0).xyzw), C = (float4(0,0,0,0).xyzw);\n"
+    "\t\tfloat4 M = A;\n\t\ta0 = (int)floor(A.x + 0.001);\n\t}\n"
+    "\t{\n\t\tfloat4 A = (v0.xyzw), B = (Constant(100 + a0).xyzw), C = (v0.xyzw);\n"
+    "\t\tfloat4 M = dot(A, B).xxxx;\n\t\tr12.x = M.x;\n\t}\n"
+    "\tV2P o;\n\to.position = r12 * screen + depthRange + reverse.z;\n\treturn o;\n}\n";
 // A vertex program of `attributes` with a uniform buffer of `buffer_bytes`.
 inline bank_image::Program vertex_program(const char* source, std::vector<uint8_t> attributes, uint16_t buffer_bytes) {
     bank_image::Program p = program(source, 0, 0, buffer_bytes, 0, 0);
@@ -347,6 +365,7 @@ inline std::string write_bank(const char* path) {
         vertex_program(kColourSource, {0, 3}, 400),
         vertex_program(kColourSource, {0, 3, 9}, 400),
         vertex_program(kMaterialSource, {0}, 848),
+        vertex_program(kRowsSource, {0, 2}, 212 * 16),
         tested_program(kShadowSource, 0, 0),
         tested_program(kShadowSource, 3, 0),
         tested_program(kFactorSource, 0, 0),

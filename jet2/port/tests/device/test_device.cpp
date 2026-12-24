@@ -324,8 +324,174 @@ TEST_CASE("device: the stats line splits the slot bytes into vertex constants, p
     // no frame was presented, so the line's "per frame" numbers are the totals
     const std::string line = jet2::gxm::stats_line(stats, 1000000000u);
     CHECK(line.find("per frame 2.0 draws, 1.0 KB to slots (vertex constants 0.4 KB in 1.0 blocks, pixel constants "
-                    "0.5 KB in 1.0, vertices and indices 0.1 KB in 2.0), game thread waited") != std::string::npos);
+                    "0.5 KB in 1.0, vertices and indices 0.1 KB in 2.0; vertex rows 25.0 a block, 0.0 draws with the whole "
+                    "palette), game thread waited") != std::string::npos);
     h.drain();
+}
+
+namespace {
+
+constexpr uint32_t kRows = 212, kC = 20;   // of kRowsSource's buffer; c[0]'s row
+
+// kRowsSource over kept geometry: a triangle whose blend indices are `indices_of`, with c[96].x = 3.
+struct RowScene : Scene {
+    explicit RowScene(Harness& harness) : Scene(harness) {
+        rows_vertex = harness.device->CreateShader(gpu::STAGE_VERTEX, kRowsSource, 1 | 1u << 2);
+        draw.vertexShader = rows_vertex;
+        for (uint32_t word = 0; word < kRows * 4; word++) palette.push_back(word + 1);
+        const float three = 3;
+        std::memcpy(&palette[(kC + 96) * 4], &three, 4);
+        draw.vertexConstants = palette.data();
+        draw.vertexConstantBytes = kRows * 16;
+        draw.stride = 32;
+        draw.vertices = nullptr;
+        draw.indices = nullptr;
+        draw.geometry = mesh({0, 1, 2});
+    }
+    gpu::Geometry* mesh(const std::vector<float>& blend) {
+        std::vector<float> corners;
+        for (const float index : blend)
+            for (const float value : {0.f, 0.f, 0.f, 1.f, index, 0.f, 0.f, 0.f}) corners.push_back(value);
+        return harness.device->CreateGeometry(corners.data(), 32, static_cast<UINT>(blend.size()), indices.data(), 3);
+    }
+    // The rows of a recorded block that hold the draw's constants; the others are asserted untouched.
+    std::vector<uint32_t> written(const std::vector<uint8_t>& block) const {
+        std::vector<uint32_t> rows;
+        REQUIRE(block.size() == kRows * 16);
+        for (uint32_t row = 0; row < kRows; row++) {
+            if (std::memcmp(block.data() + row * 16, palette.data() + row * 4, 16) == 0) rows.push_back(row);
+            else CHECK(std::all_of(block.data() + row * 16, block.data() + row * 16 + 16,
+                                   [](uint8_t byte) { return byte == 0xCD; }));
+        }
+        return rows;
+    }
+    gpu::Shader* rows_vertex = nullptr;
+    std::vector<uint32_t> palette;
+};
+
+// The fixed rows and, for each address, row c[100 + address].
+std::vector<uint32_t> rows_read(std::initializer_list<uint32_t> addresses) {
+    std::vector<uint32_t> rows{0, 2, 3, kC + 96};
+    for (const uint32_t address : addresses) rows.push_back(kC + 100 + address);
+    return rows;
+}
+
+std::vector<uint32_t> every_row_of_c() {
+    std::vector<uint32_t> rows{0, 2, 3};
+    for (uint32_t row = kC; row < kRows; row++) rows.push_back(row);
+    return rows;
+}
+
+struct Environment {
+    Environment(const char* name, const char* value) : name(name) { setenv(name, value, 1); }
+    ~Environment() { unsetenv(name); }
+    const char* name;
+};
+
+}  // namespace
+
+TEST_CASE("device: of a palette program's constants only the rows its geometry's addresses reach are written") {
+    Harness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(h.device->stats().vertex_constant_bytes == 7 * 16);
+    CHECK(h.device->stats().whole_palette_draws == 0);
+    const std::string line = jet2::gxm::stats_line(h.device->stats(), 1000000000u);
+    CHECK(line.find("; vertex rows 7.0 a block, 0.0 draws with the whole palette), game thread waited") !=
+          std::string::npos);
+    CHECK(s.written(h.render.named("draw").at(0).vertex_constants) == rows_read({0, 3, 6}));
+}
+
+TEST_CASE("device: another geometry tops the block up with its rows; a draw that brings its vertices takes all of c[]") {
+    Harness h;
+    RowScene s(h);
+    // Drained after each draw: the test's sink copies a whole block as it plays it, rows nothing wrote yet included,
+    // which the next draw's top-up writes.
+    h.device->Submit(s.draw);
+    h.drain();
+    s.draw.geometry = s.mesh({4, 4, 5});
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(h.device->stats().vertex_constant_blocks == 1);
+    CHECK(h.device->stats().vertex_constant_bytes == 9 * 16);
+    s.draw.geometry = nullptr;
+    s.draw.vertices = s.vertices.data();
+    s.draw.indices = s.indices.data();
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(h.device->stats().whole_palette_draws == 1);
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 3);
+    CHECK(draws[2].vertex_constants_at == draws[0].vertex_constants_at);
+    CHECK(s.written(draws[2].vertex_constants) == every_row_of_c());
+}
+
+TEST_CASE("device: a draw sampling a target may begin a scene, so it tops up no block") {
+    Harness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    s.draw.geometry = s.mesh({4, 4, 4});
+    s.draw.textures[0] = h.device->CreateTexture(target_desc(64, 64, gpu::FORMAT_BGRA8), nullptr);
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[1].vertex_constants_at != draws[0].vertex_constants_at);
+    CHECK(s.written(draws[1].vertex_constants) == rows_read({12}));
+}
+
+TEST_CASE("device: another scale constant gives the same geometry other rows") {
+    Harness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    const float six = 6;
+    std::memcpy(&s.palette[(kC + 96) * 4], &six, 4);
+    s.draw.vertexConstantsGeneration = 2;
+    h.device->Submit(s.draw);
+    h.drain();
+    CHECK(s.written(h.render.named("draw").at(1).vertex_constants) == rows_read({0, 6, 12}));
+}
+
+TEST_CASE("device: JET2_GXM_ROWS=program writes every row of c[] for a relative read, =all the whole buffer") {
+    for (const char* mode : {"program", "all"}) {
+        CAPTURE(mode);
+        const Environment rows("JET2_GXM_ROWS", mode);
+        Harness h;
+        RowScene s(h);
+        h.device->Submit(s.draw);
+        h.drain();
+        const std::vector<uint32_t> written = s.written(h.render.named("draw").at(0).vertex_constants);
+        if (std::string(mode) == "program") CHECK(written == every_row_of_c());
+        else CHECK(written.size() == kRows);
+        CHECK(h.device->stats().whole_palette_draws == (std::string(mode) == "program" ? 1 : 0));
+    }
+}
+
+TEST_CASE("device: with JET2_GXM_ROWS=check a shot frame's draw has a block of NaN but its rows, and a whole one") {
+    const Environment rows("JET2_GXM_ROWS", "check");
+    const Environment frames("JET2_SHOT_FRAMES", "1");
+    Harness h;
+    RowScene s(h);
+    h.device->Submit(s.draw);
+    h.frame();
+    h.device->Submit(s.draw);
+    h.drain();
+    const auto draws = h.render.named("draw");
+    REQUIRE(draws.size() == 2);
+    CHECK(draws[0].vertex_constants_whole.empty());   // frame 0 is not shot
+    CHECK(s.written(draws[0].vertex_constants) == rows_read({0, 3, 6}));
+    REQUIRE(draws[1].vertex_constants_whole.size() == kRows * 16);
+    CHECK(std::memcmp(draws[1].vertex_constants_whole.data(), s.palette.data(), kRows * 16) == 0);
+    const std::vector<uint32_t> claimed = rows_read({0, 3, 6});
+    for (uint32_t row = 0; row < kRows; row++) {
+        CAPTURE(row);
+        const bool claims = std::find(claimed.begin(), claimed.end(), row) != claimed.end();
+        std::vector<uint32_t> words(4);
+        std::memcpy(words.data(), draws[1].vertex_constants.data() + row * 16, 16);
+        if (claims) CHECK(std::memcmp(words.data(), s.palette.data() + row * 4, 16) == 0);
+        else CHECK(words == std::vector<uint32_t>(4, 0x7FC00000u));
+    }
 }
 
 TEST_CASE("device: a draw of kept geometry carries the handle; the worker has filled its memory") {

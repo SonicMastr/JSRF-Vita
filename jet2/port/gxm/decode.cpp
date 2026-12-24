@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -16,6 +17,16 @@ const Record& as(const RecordHeader* header) {
 }
 
 }  // namespace
+
+std::vector<uint32_t> frames_named(const char* list) {
+    std::vector<uint32_t> frames;
+    for (const char* at = list; at != nullptr && *at != 0;) {
+        char* end = nullptr;
+        frames.push_back(static_cast<uint32_t>(std::strtoul(at, &end, 10)));
+        at = end != at && *end == ',' ? end + 1 : nullptr;
+    }
+    return frames;
+}
 
 void Player::draw(const DrawRecord& r) {
     SinkDraw d;
@@ -32,6 +43,8 @@ void Player::draw(const DrawRecord& r) {
             d.samplers[i] = nullptr;
         }
     }
+    d.vertex_constants_whole =
+        r.whole_constants ? std::launder(reinterpret_cast<const RecordPtr<const uint8_t>*>(texture))->get() : nullptr;
     d.vertex_shader = r.vertex_shader.get();
     d.pixel_shader = r.pixel_shader.get();
     d.geometry = r.geometry.get();
@@ -151,15 +164,18 @@ void Player::play(const RecordHeader* header) {
 void Player::shoot(const RecordHeader* end_frame) {
     const bool compare = compare_ != ShotCompare::kNone;
     const bool programs = compare_ == ShotCompare::kReferencePrograms;
-    sink_.write_shot(frame_, !compare ? "shot" : programs ? "new" : "rules");
+    const bool alpha = compare_ == ShotCompare::kAlphaRules;
+    sink_.write_shot(frame_, !compare ? "shot" : programs ? "new" : alpha ? "rules" : "rows");
     if (compare) {
         if (programs) sink_.use_reference_programs(true);
-        else sink_.keep_alpha_test(true);
+        if (alpha) sink_.keep_alpha_test(true);
+        sink_.use_whole_constants(true);
         for (const auto& record : replay_) play(reinterpret_cast<const RecordHeader*>(record.get()));
         play(end_frame);
-        sink_.write_shot(frame_, programs ? "reference" : "keep");
+        sink_.write_shot(frame_, programs ? "reference" : alpha ? "keep" : "whole");
         if (programs) sink_.use_reference_programs(false);
-        else sink_.keep_alpha_test(false);
+        if (alpha) sink_.keep_alpha_test(false);
+        sink_.use_whole_constants(false);
     }
     for (const auto& record : releases_) play(reinterpret_cast<const RecordHeader*>(record.get()));
     replay_.clear();

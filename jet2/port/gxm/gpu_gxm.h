@@ -89,6 +89,8 @@ private:
 
     void log(const std::string& line) const;
     bool load_bank();
+    void read_rows_mode();   // JET2_GXM_ROWS
+    void plan_constants(gpu::Shader& shader, const std::string& source, uint16_t attributes);
     bool make_stand_in_textures();
     // Gives the draw white textures where the pixel program samples and the game bound nothing usable.
     void fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const;

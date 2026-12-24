@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "alpha.h"
+#include "constant_plan.h"
 #include "draw_census.h"
 #include "geometry.h"
 #include "region.h"
@@ -51,6 +52,9 @@ struct Shader {
     jet2::gxm::AlphaFormula formula;       // of a pixel program's alpha (alpha.h)
     jet2::gxm::VertexAlpha vertex_alpha;   // of a vertex program's diffuse colour
     int8_t coordinates[4] = {-1, -1, -1, -1};   // and the attribute each coordinate set is (region.h)
+    // Of a vertex program, the rows of its constants a draw reads; unknown (every row) with JET2_GXM_ROWS=all. The
+    // render thread looks at `fixed` only: the rows every draw writes.
+    jet2::gxm::ConstantPlan constants;
     void* render = nullptr;           // the render thread's
 };
 
@@ -60,6 +64,10 @@ struct Geometry {
     std::atomic<bool> broken{false};        // an index names a missing vertex: do not draw it
     uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)
     void* render = nullptr;                 // the render thread's
+    // The values of the components that vertex programs take a0 from, and the rows of the program that drew it last
+    // (the device thread's).
+    std::vector<jet2::gxm::AddressColumn> address_values;
+    jet2::gxm::RowMemo row_memo;
     float min_w[16] = {};                   // the smallest w of each float4 of the vertices; -1: a NaN
     float max_w[16] = {};                   // and the largest; infinity for a float4 past the stride
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)

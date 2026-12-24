@@ -532,7 +532,10 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
         context, colour_unused(*setup.state) && !programs.fragment_discards_or_writes_depth);
     if (stream.vertices != nullptr) bindings_.stream(context, stream.vertices);
     // The device's blocks are at least as large as the programs read, zero past the game's constants (objects.h).
-    if (programs.vertex_buffer_bytes != 0) bindings_.vertex_uniforms(context, draw.vertex_constants);
+    if (programs.vertex_buffer_bytes != 0)
+        bindings_.vertex_uniforms(context, whole_constants_ && draw.vertex_constants_whole != nullptr
+                                               ? draw.vertex_constants_whole
+                                               : draw.vertex_constants);
     if (programs.pixel_buffer_bytes != 0) bindings_.fragment_uniforms(context, draw.pixel_constants);
     bind_textures(draw, programs, textures);
 
@@ -606,8 +609,12 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
         break;
     }
     // The vertex constants c[98] and c[99]: Jet2's shaders.cpp puts c[] after 20 float4 of its own (VertexHeader).
-    constexpr uint32_t kConstant98 = (20 + 98) * 16;
-    if (draw.vertex_constants != nullptr && draw.vertex_constant_bytes >= kConstant98 + sizeof seen.constants) {
+    constexpr uint32_t kRow98 = 20 + 98, kConstant98 = kRow98 * 16;
+    // Of the block only the rows the draw reads are written (encode.h): those a program names are written for sure.
+    const ConstantPlan& plan = draw.vertex_shader->constants;
+    const bool written = !plan.known || (plan.fixed.has(kRow98) && plan.fixed.has(kRow98 + 1));
+    if (written && draw.vertex_constants != nullptr &&
+        draw.vertex_constant_bytes >= kConstant98 + sizeof seen.constants) {
         std::memcpy(seen.constants, draw.vertex_constants + kConstant98, sizeof seen.constants);
         seen.has_constants = true;
     }
@@ -742,6 +749,11 @@ void GxmSink::rewind_to_frame_start() {
     picture_ = frame_start_picture_;
     home_ = frame_start_home_;
     picture_used_ = in_place_ = false;
+}
+
+void GxmSink::use_whole_constants(bool use) {
+    whole_constants_ = use;
+    if (use) rewind_to_frame_start();
 }
 
 void GxmSink::keep_alpha_test(bool keep) {
