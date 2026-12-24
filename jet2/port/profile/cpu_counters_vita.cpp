@@ -1,4 +1,5 @@
-// The event counters of cpu_counters.h on the Vita, through libperf. Each thread selects, starts and reads its own.
+// The event counters of cpu_counters.h on the Vita, through libperf. The first of the threads starts them for the whole
+// process (a thread that starts only its own counted nothing but on the device thread); each thread reads its own.
 #include <stdlib.h>
 
 #include <psp2/kernel/processmgr.h>
@@ -16,31 +17,26 @@ using jet2::profile::CounterValues;
 using jet2::profile::kCounterEvents;
 
 constexpr SceUInt32 kCycleCounter = 31;   // Developer Tools guide line 474
+constexpr SceUID kEveryThread = 0x00010027;   // the SDK's SCE_PERF_ARM_PMON_THREAD_ID_ALL, which VitaSDK does not name
 
 struct Thread {
     const char * name;
-    bool started, failed;
     CounterTotals totals;
 };
-Thread s_threads[] = {{"game", false, false, {}}, {"device", false, false, {}}, {"render", false, false, {}}};
+Thread s_threads[] = {{"game", {}}, {"device", {}}, {"render", {}}};
 
-// The set asked for, with libperf loaded; null when none was or when it did not load.
-const CounterSet * load() {
+// The set asked for, loaded and counting; null when none was asked for or when libperf refused.
+const CounterSet * start() {
     const char * wanted = getenv("JET2_CPU_COUNTERS");
     const CounterSet * set = jet2::profile::counter_set(wanted ? atoi(wanted) : 0);
     if (!set) return nullptr;
-    const int result = sceSysmoduleLoadModule(SCE_SYSMODULE_PERF);
-    if (result < 0) HostLog("cpu counters: sceSysmoduleLoadModule: 0x%08X", result);
-    return result < 0 ? nullptr : set;
-}
-
-bool start(const CounterSet & set, const char * name) {
-    int result = scePerfArmPmonReset(SCE_PERF_ARM_PMON_THREAD_ID_SELF);
+    int result = sceSysmoduleLoadModule(SCE_SYSMODULE_PERF);
+    if (result >= 0) result = scePerfArmPmonReset(kEveryThread);
     for (SceUInt32 i = 0; i < kCounterEvents && result >= 0; i++)
-        result = scePerfArmPmonSelectEvent(SCE_PERF_ARM_PMON_THREAD_ID_SELF, i, set[i].code);
-    if (result >= 0) result = scePerfArmPmonStart(SCE_PERF_ARM_PMON_THREAD_ID_SELF);
-    if (result < 0) HostLog("cpu counters %s: libperf: 0x%08X", name, result);
-    return result >= 0;
+        result = scePerfArmPmonSelectEvent(kEveryThread, i, (*set)[i].code);
+    if (result >= 0) result = scePerfArmPmonStart(kEveryThread);
+    if (result < 0) HostLog("cpu counters: libperf: 0x%08X", result);
+    return result < 0 ? nullptr : set;
 }
 
 bool read(CounterValues & values) {
@@ -53,15 +49,9 @@ bool read(CounterValues & values) {
 }  // namespace
 
 void jet2_cpu_counters_frame(int thread) {
-    static const CounterSet * const set = load();   // the first of the threads loads the module; the others wait for it
+    static const CounterSet * const set = start();   // the first of the threads does it; the others wait for it
     if (!set) return;
     Thread & self = s_threads[thread];
-    if (self.failed) return;
-    if (!self.started) {
-        self.started = true;
-        self.failed = !start(*set, self.name);
-        return;
-    }
     CounterValues now;
     char line[320];
     if (!read(now)) return;
