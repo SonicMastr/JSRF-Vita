@@ -217,6 +217,24 @@ class BoostQuad(unittest.TestCase):
             self.assertIn(corner, text)
 
 
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class StageObjectArrays(unittest.TestCase):
+    """The walks of the bouncing and falling objects ask for the object four places on before they read this one."""
+
+    LOOP = '\tfor (UINT i = 0; i < this->count; i++) {\n'
+    WALKS = [('JSRF/Actor/CBouncingStageObjects.cpp', 'CBouncingStageObjects'),
+             ('JSRF/Stage/FallingStageObjectsExec.cpp', 'CFallingStageObjects')]
+
+    def test_each_walk_asks_ahead_first(self):
+        for rel, name in self.WALKS:
+            text = shadow_text(rel)
+            for walk in ('Exec0Default()', 'Exec1Default()', 'DrawListDefault(unsigned phase)'):
+                with self.subTest(name=name, walk=walk):
+                    body = function_text(text, f'void {name}::{walk} {{')
+                    first = body.split(self.LOOP, 1)[1].splitlines()[0]
+                    self.assertRegex(first, r'^\t\tjet2_ask<[0-9, ]+>\(this->objects \+ i \+ 4\);')
+
+
 class TheGameStopsItself(unittest.TestCase):
     """CActMan::Fatal leaves the game asleep for good behind a message about the disc: the log has to say so."""
 

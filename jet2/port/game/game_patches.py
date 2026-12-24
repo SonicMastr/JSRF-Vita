@@ -123,6 +123,13 @@ SORT_INCLUDE = f'#include "{DRAW_SORT}"   // jet2/port/game: the draw list sorte
 TABLE = 'the draw passes look through one table of the flags instead of every action'
 
 
+def array_walk(rel, start, lines, before=''):
+    """The walk of a class over its array of objects, whose loop opens the function `start`: ask for those `lines`."""
+    loop = '\tfor (UINT i = 0; i < this->count; i++) {\n'
+    return (rel, start + loop, before + start + loop
+            + f'\t\tjet2_ask<{lines}>(this->objects + i + 4);   // [jet2/port/game] ask ahead\n', 1, ASKS)
+
+
 WALK_EDITS = [
     # The two walks of the action tree recurse; the call for the root (CActRoot, the one action without a parent)
     # restarts the count.
@@ -191,11 +198,23 @@ WALK_EDITS = [
      '\tfor (; mesh != NULL; mesh = mesh->sibling) {\n'
      '\t\tjet2_ask<0, 52, 104>(mesh->child);     // [jet2/port/game] ask ahead\n'
      '\t\tjet2_ask<0, 52, 104>(mesh->sibling);\n', 1, ASKS),
-    # The bouncing stage objects (0x1D0 bytes each): two places ahead, the lines its usual step reads.
+    # The bouncing stage objects (0x1D0 bytes each) and the falling ones (0x1CC): most of them rest,
+    # and a walk reads a few fields of each. Four places ahead, the lines that a resting object's step reads. Bouncing:
+    # active 0, region 12, visible 28, the record's flags 72, flags 148, lift 164, radius 240. Falling: flags 0,
+    # inView_MAYBE 20, the record's flags 100, regionHandle 136.
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n',
      '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n'
-     '\t\tjet2_ask<0, 164, 404>(this->objects + i + 2);   // [jet2/port/game] ask ahead\n', 1, ASKS),
+     '\t\tjet2_ask<0, 28, 148, 164, 240>(this->objects + i + 4);   // [jet2/port/game] ask ahead\n', 1, ASKS),
+    array_walk('JSRF/Actor/CBouncingStageObjects.cpp', 'void CBouncingStageObjects::Exec1Default() {\n', '0, 28, 72'),
+    array_walk('JSRF/Actor/CBouncingStageObjects.cpp',
+               'void CBouncingStageObjects::DrawListDefault(unsigned phase) {\n', '0, 12'),
+    array_walk('JSRF/Stage/FallingStageObjectsExec.cpp', 'void CFallingStageObjects::Exec0Default() {\n', '0, 20',
+               WALK_INCLUDE),
+    array_walk('JSRF/Stage/FallingStageObjectsExec.cpp',
+               'void CFallingStageObjects::Exec1Default() {\n\tvoid * found;\n', '0, 20, 100'),
+    array_walk('JSRF/Stage/FallingStageObjectsExec.cpp',
+               'void CFallingStageObjects::DrawListDefault(unsigned phase) {\n', '136'),
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      'void CBouncingStageObjects::Exec0Default() {\n',
      WALK_INCLUDE + 'void CBouncingStageObjects::Exec0Default() {\n', 1, ASKS),
