@@ -24,6 +24,7 @@
 #include <array>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "compare.h"
@@ -224,6 +225,14 @@ public:
     uint32_t compared = 0, differing = 0;
     uint32_t check_frame = 0, check_draw = 0;
 
+    // Once a second in check mode: what has been compared. False otherwise.
+    bool check_line(uint64_t now_us, char * line, size_t size) {
+        if (mode != PrepareMode::kCheck || (said_us_ && now_us - said_us_ < 1000000)) return false;
+        said_us_ = now_us;
+        snprintf(line, size, "device: prepare check since the start: %u compared, %u differing", compared, differing);
+        return true;
+    }
+
 private:
     template <size_t N>
     bool stale(uint32_t part, PrepareCensusPart counted, const uint32_t (&now)[N], uint32_t (&last)[N]) {
@@ -240,6 +249,7 @@ private:
         return true;
     }
 
+    uint64_t said_us_ = 0;
     uint32_t dirty_ = kAllParts;
     uint32_t geometry_serial_ = 0, defaults_serial_ = 0;
     uint32_t screen_held_[2] = {}, defaults_held_[2] = {};

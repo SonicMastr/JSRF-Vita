@@ -10,6 +10,7 @@
 #include "options.h"
 #include "prepare_parts.h"
 #include "../../calls/records.h"
+#include "counters.h"
 
 using namespace jet2::device;
 
@@ -353,4 +354,32 @@ TEST_CASE("prepare parts: the comparison names the first field of a prepared dra
     y[7] = 0;
     CHECK(first_differing_byte(x, y, sizeof y) == 7);
     CHECK(first_differing_byte(x, y, 7) == -1);
+}
+
+TEST_CASE("prepare parts: check mode says once a second how many draws it compared and how many differed") {
+    PreparedParts parts;
+    char line[200];
+    CHECK_FALSE(parts.check_line(1000000, line, sizeof line));   // the other modes compare nothing
+    parts.mode = PrepareMode::kCheck;
+    parts.compared = 700;
+    parts.differing = 2;
+    REQUIRE(parts.check_line(1000000, line, sizeof line));
+    CHECK(std::string(line) == "device: prepare check since the start: 700 compared, 2 differing");
+    CHECK_FALSE(parts.check_line(1999999, line, sizeof line));
+    CHECK(parts.check_line(2000000, line, sizeof line));
+}
+
+TEST_CASE("prepare parts: the device line gives the draws prepared and the parts made again, per frame") {
+    jet2::device::Counters counters;
+    char line[900];
+    CHECK_FALSE(counters.end_frame(1000000, line, sizeof line));
+    jet2::device::PrepareCensus census;
+    census.prepared = 1200;
+    for (int i = 0; i < jet2::device::kCensusParts; i++) census.made[i] = 20 * (i + 1);
+    counters.prepare_census.add(census);
+    CHECK_FALSE(counters.end_frame(1500000, line, sizeof line));
+    REQUIRE(counters.end_frame(2100000, line, sizeof line));
+    CHECK(std::string(line).find("; prepared 600, made again: pixel key 10, pixel constants 20, samplers 30, fixed "
+                                 "state 40, geometry 50, vertex data 60") != std::string::npos);
+    CHECK(counters.prepare_census.prepared == 0);
 }

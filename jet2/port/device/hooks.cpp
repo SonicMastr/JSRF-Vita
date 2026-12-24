@@ -34,7 +34,10 @@ void load_options() {
     if (const char * value = getenv("JET2_VERIFY_THREAD")) apply_option(options, "--verify-thread", value);
     if (const char * value = getenv("JET2_CHECK_ADDRESS")) apply_option(options, "--check-address", value);
     if (const char * value = getenv("JET2_CULL")) apply_option(options, "--cull", value);
+    if (const char * value = getenv("JET2_PREPARE")) apply_option(options, "--prepare", value);
     timing = options.timing;
+    prepared_parts.mode = options.prepare;   // the first frame's draws were made by parts
+    HostLog("device: prepare %s", prepare_mode_name(options.prepare));
     view_cull.mode = options.cull;
     HostLog("device: cull %s", cull_mode_name(view_cull.mode));
     frame_dumps = getenv("JSRF_DUMP") != nullptr;
@@ -105,12 +108,15 @@ void frame_end() {
     tracker.next_frame();                                     // takes what the worker found
     if (tracker.queued_since_last_ask()) wake_verify_thread();   // for this frame's jobs
     static char line[900];
+    tracker.counters.prepare_census.add(prepared_parts.census);
+    prepared_parts.census = PrepareCensus();
     if (tracker.counters.end_frame(now_us(), line, sizeof line) && (options.timing || options.verify_all))
         HostLog("%s", line);
     // whatever the timing: the counts say what leaving the draws out would save (view_cull.h)
     if (view_cull.mode != CullMode::kOff && view_cull.end_frame(now_us(), line, sizeof line)) HostLog("%s", line);
     static char check[200];
     if (address_check.on && address_check.line(now_us(), check, sizeof check)) HostLog("%s", check);
+    if (prepared_parts.check_line(now_us(), check, sizeof check)) HostLog("%s", check);
     jet2::calls::frame_end();   // what the call ring carried (calls/engine.h)
 }
 
