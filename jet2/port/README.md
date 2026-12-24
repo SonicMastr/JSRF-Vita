@@ -91,3 +91,15 @@ gxm: kept meshes 812, 6200000 bytes (15000000 as float4s), 6200000 in CDRAM, 0 i
 (The numbers are made up to show the fields.) `bytes` is what the meshes take of the geometry memory (CDRAM first, then
 main memory), and the number in brackets what they would take as float4s.
 
+## The device thread's speed switches of M33 (`JET2_M33_*`)
+
+Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
+turns it on and off in one run (`profile/ab_switch.h`).
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M33_SAMPLE` | a kept draw's two sample words are compared by the verify worker, not at the draw |
+| `JET2_M33_TABLE` | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
+| `JET2_M33_PIXELKEY` | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
+| `JET2_M33_PREPARE` | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
+| `JET2_M33_READAHEAD` | the replay preloads the call ring's lines ahead of the record it plays |
