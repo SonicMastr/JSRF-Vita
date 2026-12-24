@@ -35,6 +35,12 @@ public:
                             mixed_[mix(base)].load(std::memory_order_acquire)) +
                all_.load(std::memory_order_acquire);
     }
+    // of() without its barriers, for a caller that puts one acquire fence after all it asks (generation_memo.h).
+    uint32_t of_relaxed(uintptr_t base) const {
+        return 1 + std::min(folded_[fold(base)].load(std::memory_order_relaxed),
+                            mixed_[mix(base)].load(std::memory_order_relaxed)) +
+               all_.load(std::memory_order_relaxed);
+    }
     // How many times everything was written.
     uint32_t epoch() const { return all_.load(std::memory_order_acquire); }
 
