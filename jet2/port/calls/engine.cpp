@@ -68,7 +68,6 @@ uint8_t s_transforms[kTransforms][kMatrixBytes];   // the game thread's copy (sp
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
-ab::Switch s_mark_changes("JET2_M33_MARK_CHANGES");   // state_marks.h
 ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
@@ -137,7 +136,6 @@ void flush_state_words() {
                        },
                        !s_word_marks.on());
     }
-    state_marks.every_write = !s_mark_changes.on();   // for the game's writes from here on
 }
 
 // check mode: a word that differs without a mark was written past the names of state_names.h, and thread mode

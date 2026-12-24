@@ -54,16 +54,9 @@ constexpr uint32_t texture_word(uint32_t stage, uint32_t state) { return kRender
 
 using Words = std::vector<uint32_t>;
 
-// No word holds a value a test writes, so that every write of one changes it.
-void blank() {
-    memset(raw_render, 0xff, kRenderStateWords * 4);
-    memset(raw_texture, 0xff, kTextureStateWords * 4);
-}
-
 }  // namespace
 
 TEST_CASE("state marks: a written word is marked, and written") {
-    blank();
     CHECK(marked_by([] { D3D__RenderState[0] = 11; }) == Words{0});
     CHECK(raw_render[0] == 11);
     CHECK(marked_by([] { D3D__RenderState[33] = 12; }) == Words{33});
@@ -93,23 +86,7 @@ TEST_CASE("state marks: reading marks nothing") {
     CHECK(larger);
 }
 
-TEST_CASE("state marks: a word written with the value it holds is marked only when every write is to mark") {
-    blank();
-    raw_render[7] = 3;
-    raw_texture[2][4] = 9;
-    CHECK(marked_by([] {
-        D3D__RenderState[7] = 3;
-        D3D__TextureState[2][4] = 9;
-    }) == Words{});
-    CHECK(marked_by([] {
-        state_marks.every_write = 1;
-        D3D__RenderState[7] = 3;
-        D3D__TextureState[2][4] = 9;
-    }) == Words{7, texture_word(2, 4)});
-}
-
 TEST_CASE("state marks: a word copied from another word marks the one written, and a chain marks each") {
-    blank();
     raw_texture[0][3] = 77;
     CHECK(marked_by([] { D3D__TextureState[3][3] = D3D__TextureState[0][3]; }) == Words{texture_word(3, 3)});
     CHECK(raw_texture[3][3] == 77);
