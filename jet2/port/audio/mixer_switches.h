@@ -14,5 +14,8 @@ inline jet2::ab::Switch voice("JET2_M33_MIX_VOICE");
 // Only the buffers that can need it are looked at for a mix block, not all the game's buffers (awake_voices.h).
 inline jet2::ab::Switch walk("JET2_M33_MIX_WALK");
 
+// The direct path looks only at the bins that a voice wrote and rounds them in vector registers (effects_path.h).
+inline jet2::ab::Switch direct("JET2_M33_MIX_DIRECT");
+
 }  // namespace m33
 }  // namespace jet2audio

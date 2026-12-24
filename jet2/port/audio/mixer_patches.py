@@ -63,6 +63,10 @@ def host_edits():
          '\t                 : b.decodedFrom.still(b.data, b.bytes, b.block, b.channels))) b.block = -1;\n', 1,
          "the decoded block's bytes compared in words"),
         (FILE, _VOICE_LOOP_OLD, _VOICE_LOOP_NEW, 1, "the voice's samples"),
+        (FILE, 'constexpr float OBJECT_LEVEL = 0.7f;\n',
+         'constexpr float OBJECT_LEVEL = 0.7f;\n'
+         "uint32_t s_jet2Written;   // [jet2/port/audio] a bit for every bin a voice has written in this block\n", 1,
+         'the bins written'),
         (FILE, 'bool s_statsOn;\n',
          'bool s_statsOn;\n'
          'int s_jet2Silent, s_jet2OwnRate;   // [jet2/port/audio] voice blocks unheard, and at the source\'s own rate\n',
@@ -73,6 +77,19 @@ def host_edits():
          '\t\t\tif (jet2audio::Silent(*v)) s_jet2Silent++;\n'
          "\t\t\tif (v->pitchRegister == 0 && v->fraction == 0.0) s_jet2OwnRate++;\n"
          '\t\t}\n', 1, 'the voices it could leave out'),
+        # the bins the voices wrote, for the direct path
+        (FILE, '\tmemset(bins, 0, sizeof bins);\n',
+         '\tmemset(bins, 0, sizeof bins);\n'
+         '\ts_jet2Written = 0;   // [jet2/port/audio] no voice has written a bin\n', 1, 'no bin written yet'),
+        (FILE, '\t\tfloat * to = bins[bin];\n',
+         '\t\ts_jet2Written |= 1u << bin;   // [jet2/port/audio]\n'
+         '\t\tfloat * to = bins[bin];\n', 1, 'a bin written'),
+        (FILE, '\t\tran = jet2audio::sound::Direct(',
+         '\t\tconst bool jet2_direct = jet2audio::m33::direct.on();   // [jet2/port/audio]\n'
+         '\t\tran = jet2audio::sound::Direct(', 1, 'one look at the switch'),
+        (FILE, '\t\t\tSCRATCH_DELAYS, s_listenerI3dl2.room);\n',
+         '\t\t\tSCRATCH_DELAYS, s_listenerI3dl2.room, jet2_direct ? s_jet2Written : 0xFFFFFFFFu, jet2_direct);\n', 1,
+         'the direct path, told which bins were written'),
         (FILE, '\t\t\ts_stats = {};\n',
          '\t\t\tHostLog("sound: %.1f voices unheard and %.1f at their own rate, of those a frame",\n'
          '\t\t\t\t(double)s_jet2Silent / s_stats.frames, (double)s_jet2OwnRate / s_stats.frames);\n'
