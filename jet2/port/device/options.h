@@ -9,8 +9,9 @@
 //   --check-address 1|0          with the null renderer, count the draws that read constants below c96 through a0
 //                                (JET2_CHECK_ADDRESS; address_check.h)
 //   --cull on|off|count|check    leave out a kept draw that lies wholly outside the picture (JET2_CULL; view_cull.h):
-//                                count (default) only counts what would be left out; check draws it, marked, so the
-//                                frame compare's proven pass shows what leaving it out changes
+//                                off (default): it leaves out too few draws to pay (jet2/port/README.md); count only
+//                                counts what would be left out; check draws it, marked, so the frame compare's proven
+//                                pass shows what leaving it out changes
 #pragma once
 
 #include <string>
@@ -26,7 +27,7 @@ struct Options {
     unsigned verify_longest = 256;
     bool verify_thread = true;
     bool check_address = false;
-    CullMode cull = CullMode::kCount;
+    CullMode cull = CullMode::kOff;
 };
 
 // False when the name is not one of these options or the value is not one of its values (options is then unchanged).

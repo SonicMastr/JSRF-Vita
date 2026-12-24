@@ -15,10 +15,14 @@ are not read from the command line.
 
 | Value | What happens |
 |---|---|
-| `count` (default) | every kept draw is tested and counted; nothing is left out |
+| `count` | every kept draw is tested and counted; nothing is left out |
 | `on` | a draw proven outside is left out before it is prepared |
 | `check` | a draw proven outside is drawn with a mark. The picture check (`JET2_GXM_DISCARD=check` with `JET2_SHOT_FRAMES`) leaves it out of the first drawing of a shot frame and draws it in the second, so a difference between `rules` and `keep` shows a wrong proof. Every other frame leaves it out, as `on` does on the GPU, at the CPU cost of `count`. The `gxm` sink counts such draws as `proven_outside` among its skipped draws |
-| `off` | nothing is computed |
+| `off` (default) | nothing is computed |
+
+It is off by default because the game itself leaves out most of what is off the screen: on the device (2026-12-23) 2.5
+of 232 tested draws a frame were outside in Professor K's scene of chapter 2 and 8.3 of 548 at the title. `on` took at
+most 0.2 ms from the GPU's vertex job and changed no frame rate.
 
 The log says the mode once (`device: cull count`) and then, once a second while it is not `off`, the means a frame:
 

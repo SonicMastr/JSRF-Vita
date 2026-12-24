@@ -115,7 +115,7 @@ bool parse_cull_mode(const char * value, CullMode & mode);
 // draws).
 class ViewCull {
 public:
-    CullMode mode = CullMode::kCount;
+    CullMode mode = CullMode::kOff;
     bool marking = false;   // the kept draw being drawn is proven outside (check)
 
     // Judges the draw (nothing at all with kOff), counts it and says what to do.

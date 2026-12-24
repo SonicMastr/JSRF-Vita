@@ -299,7 +299,7 @@ TEST_CASE("the mode says what happens to a draw proven outside") {
     GeometryBounds in = box(-0.5f, 0.5f, -0.5f, 0.5f);
     straddling.bounds = &in;
     ViewCull cull;
-    CHECK(cull.mode == CullMode::kCount);
+    CHECK(cull.mode == CullMode::kOff);
     for (CullMode mode : { CullMode::kOff, CullMode::kCount, CullMode::kOn, CullMode::kCheck }) {
         CAPTURE(cull_mode_name(mode));
         cull.mode = mode;
@@ -314,6 +314,7 @@ TEST_CASE("the mode says what happens to a draw proven outside") {
 TEST_CASE("the line of a second says, a frame, what was tried, what was outside and why the rest was not") {
     Draw d;
     ViewCull cull;
+    cull.mode = CullMode::kCount;
     char line[800];
     CHECK_FALSE(cull.end_frame(1000000, line, sizeof line));   // the first frame starts the clock
     for (int frame = 0; frame < 2; frame++) {
@@ -354,9 +355,9 @@ TEST_CASE("the mode's words") {
     CHECK(mode == CullMode::kCount);
 }
 
-TEST_CASE("the mode is the option --cull, counting until it is named") {
+TEST_CASE("the mode is the option --cull, off until it is named") {
     Options options;
-    CHECK(options.cull == CullMode::kCount);
+    CHECK(options.cull == CullMode::kOff);
     CHECK(apply_option(options, "--cull", "on"));
     CHECK(options.cull == CullMode::kOn);
     CHECK_FALSE(apply_option(options, "--cull", "yes"));
