@@ -118,6 +118,15 @@ namespace PrepareGame.Tests
                            Check.Fails(Outcome.WrongGame, () => Inspect(Node.Folder("Media", Node.File("a", 1)))), "message");
         }
 
+        // Such a folder is what a broken-off copy leaves; its names would also collide with the temporary ones.
+        [Test]
+        public static void RefusesAHalfCopiedSource()
+        {
+            string message = Check.Fails(Outcome.BadSource, () => Inspect(
+                Node.File("default.xbe", Xbe()), Node.Folder("Media", Node.File("a.dat" + Copier.PartSuffix, 5))));
+            Check.Contains("a.dat", message, "message");
+        }
+
         [Test]
         public static void RefusesAGameWithoutItsMedia()
         {

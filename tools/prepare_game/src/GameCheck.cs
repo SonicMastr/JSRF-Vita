@@ -35,6 +35,12 @@ namespace PrepareGame
                 throw new PrepareException(Outcome.WrongGame, "There is no default.xbe at the top of this disc or folder, "
                                            + "so it is not Jet Set Radio Future.");
 
+            SourceFile half = source.Files.FirstOrDefault(
+                f => f.Path.EndsWith(Copier.PartSuffix, StringComparison.OrdinalIgnoreCase));
+            if (half != null)
+                throw GameSources.Bad("This is a copy that was broken off: it holds the half file " + half.Path
+                                      + ". Choose your disc image or a complete folder.");
+
             GameInfo info = ReadCertificate(source, xbe);
             if (!source.Folders.Any(f => Same(f, "Media")))
                 throw GameSources.Bad("There is no Media folder next to default.xbe. The copy of the game is not complete.");
