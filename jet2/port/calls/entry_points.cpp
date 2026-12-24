@@ -52,6 +52,8 @@ void keep_stream_source(uint32_t stream, void* buffer, uint32_t stride) {
 
 // JET2_M48_MESH_CALL: whether the game's meshes are drawn with one call. Off, the game makes its three.
 jet2::ab::Switch mesh_call("JET2_M48_MESH_CALL");
+// JET2_M48_ONE_RECORD: whether a mesh is one record (DrawMesh) in the ring, or the three calls' own.
+jet2::ab::Switch one_record("JET2_M48_ONE_RECORD");
 MeshRecords s_meshes;
 
 // The record of this pair of buffers, made anew if something may have changed since it was. Null when the vertex buffer
@@ -237,25 +239,35 @@ __attribute__((noinline)) bool jet2_draw_mesh(void* vertices, void* indices, uin
     if (!vertices || !indices || count == 0) return false;   // the calls' own paths have their ways with these
     const MeshRecord* mesh = mesh_record(vertices, indices);
     if (!mesh) return false;
+    // One record after the sync point, or the calls' records where the calls make them: the state words and the action
+    // that the sync point sends touch neither the streams nor the indices, so the device layer has the same at the draw.
+    const bool one = one_record.on() && mode() == Mode::Thread;
 
     // SetStreamSource(0, vertices, stride), the facts left to the next draw that asks for them (stream_0_facts)
-    if (!(recorded_state.stream(0, vertices, 0, stride) && leaves_repeats_out())) {
+    const bool new_stream = !(recorded_state.stream(0, vertices, 0, stride) && leaves_repeats_out());
+    if (new_stream) {
         GameCopies& copies = game_copies();
         copies.stream_buffer = vertices;
         copies.stream_stride = stride;
         copies.stream_facts = nullptr;
-        if (!recorded(SetStreamSource{{}, 0, vertices, stride})) jet2dev_D3DDevice_SetStreamSource(0, vertices, stride);
+        if (!one && !recorded(SetStreamSource{{}, 0, vertices, stride})) {
+            jet2dev_D3DDevice_SetStreamSource(0, vertices, stride);
+        }
     }
     // SetIndices(indices, 0)
     D3D__IndexData = reinterpret_cast<uint32_t*>(resource_memory(mesh->index_data));
     game_copies().base_vertex = 0;
-    if (!(recorded_state.indices(indices, mesh->index_data, 0) && leaves_repeats_out())) {
-        if (!recorded(SetIndices{{}, indices, 0})) jet2dev_D3DDevice_SetIndices(indices, 0);
-    }
+    const bool new_indices = !(recorded_state.indices(indices, mesh->index_data, 0) && leaves_repeats_out());
+    if (new_indices && !one && !recorded(SetIndices{{}, indices, 0})) jet2dev_D3DDevice_SetIndices(indices, 0);
     // DrawIndexedVertices: a vertex buffer with a record is not dynamic, so by reference
     const uint16_t* at = reinterpret_cast<const uint16_t*>(D3D__IndexData) + first_index;
     sync_point();
     jet2_phase_first_draw();
+    if (one) {   // a record of a few words always fits the ring
+        recorded(DrawMesh{{}, type, count, at, caller, new_stream ? vertices : nullptr, stride,
+                          new_indices ? indices : nullptr});
+        return true;
+    }
     if (recorded(DrawIndexedVertices{{}, type, count, at, caller})) return true;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_DrawIndexedVertices(type, count, at);

@@ -218,3 +218,4 @@ transform stay the game's own calls. Each step has a speed switch (on unless `=0
 | Switch | What it changes |
 |---|---|
 | `JET2_M48_MESH_CALL` | a mesh is drawn with `jet2_draw_mesh`, from a record of its buffers' lookups |
+| `JET2_M48_ONE_RECORD` | `jet2_draw_mesh` writes one record into the call ring (`calls/records.h` `DrawMesh`) for the stream, the indices and the draw, in place of up to three |

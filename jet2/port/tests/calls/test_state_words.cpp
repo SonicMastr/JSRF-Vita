@@ -264,7 +264,7 @@ TEST_CASE("state words: no mark, no run") {
 }
 
 TEST_CASE("records: every record has a header and a size that is a multiple of 4") {
-    CHECK(static_cast<int>(RecordType::kRecordTypes) == 35);
+    CHECK(static_cast<int>(RecordType::kRecordTypes) == 36);
     CHECK(sizeof(EndScene) == 4);   // nothing but the header
     CHECK(sizeof(StateWords) == 8);
 }
