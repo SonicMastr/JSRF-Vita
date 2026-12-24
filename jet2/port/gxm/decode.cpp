@@ -69,7 +69,7 @@ void Player::draw(const DrawRecord& r) {
     if (found.runs != nullptr) {
         const auto* request = reinterpret_cast<const RunRequest*>(found.runs);
         if (request->count != kDrawWhole) {
-            d.ranges = reinterpret_cast<const DrawRange*>(request + 1);
+            d.ranges = ranges_of(request);
             d.range_count = request->count;
         }
     }

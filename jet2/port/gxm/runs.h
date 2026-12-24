@@ -33,7 +33,7 @@ constexpr uint32_t kMaxDrawRanges = 32;   // of one draw; past it the rest is dr
 // How runs are made. A run holds `run_triangles` triangles (even, so that a strip's run begins at an even triangle and
 // its winding holds), more where a mesh would otherwise have over kMaxRuns.
 constexpr uint32_t kMaxRuns = 4096;
-constexpr uint32_t kMinRunTriangles = 8, kMaxRunTriangles = 1024, kDefaultRunTriangles = 64;
+constexpr uint32_t kMinRunTriangles = 8, kMaxRunTriangles = 1024, kDefaultRunTriangles = 32;
 constexpr uint32_t kRunWords = kMaxRuns / 32;   // of a mask of runs
 struct RunSettings {
     CellOrder order = CellOrder::kNone;   // how the draws make triangles of the indices; kNone: no runs

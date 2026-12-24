@@ -110,8 +110,6 @@ struct KeptMeshes {
 // objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
 // (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
 jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
-// M34: whether the runs of kept meshes are tested and only what may show drawn, with JET2_GXM_RUNS=1 (run_pass.h).
-jet2::ab::Switch draw_runs("JET2_M34_RUNS");
 
 // M33a: whether the draws' decisions are made on a thread of their own (decider.h), read once at start.
 bool wants_encode_thread() {
@@ -935,10 +933,7 @@ void GxmDevice::Submit(const gpu::Draw& draw) {
         for (gpu::Texture* texture : info.textures) note_use(texture);
         note_use(draw.geometry);
     }
-    RunRequest request;   // the decisions test the runs and the record carries the ranges (run_pass.h)
-    if (i.runs.mode() != RunsMode::kOff && (i.runs.mode() == RunsMode::kCount || draw_runs.on()) &&
-        i.runs.request(draw, request))
-        info.runs = &request;
+    i.runs.attach(draw, info);   // the decisions test the draw's runs (run_pass.h)
     i.recorder->submit(draw, info);
 }
 

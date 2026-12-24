@@ -6,11 +6,23 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "../profile/ab_switch.h"
+#include "encode.h"
+#include "geometry.h"
 #include "objects.h"
 #include "position_form.h"
 #include "state.h"
 
 namespace jet2::gxm {
+
+namespace {
+
+// M34: whether the runs of kept meshes are tested and only what may show drawn, with JET2_GXM_RUNS=1.
+jet2::ab::Switch draw_runs("JET2_M34_RUNS");
+
+constexpr uint32_t kConstantBytes = 4096;   // past every program's block: a header of 320 bytes and c[192]
+
+}  // namespace
 
 RunsMode runs_mode_named(const char* value) {
     if (value == nullptr) return RunsMode::kOff;
@@ -46,43 +58,45 @@ RunSettings RunPass::settings(uint32_t topology, uint32_t attributes) const {
     return settings;
 }
 
-bool RunPass::request(const gpu::Draw& draw, RunRequest& out) {
+void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     const gpu::Geometry* const geometry = draw.geometry;
-    const gpu::Shader* const vertex = draw.vertexShader;
-    const auto whole = [this] {
-        ++without_;
-        return false;
+    if (mode_ == RunsMode::kOff || geometry == nullptr) return;
+    if (mode_ != RunsMode::kCount && !draw_runs.on()) return;
+    const jet2gxm::GeometryPlan& plan = geometry->kept->plan;
+    const auto untested = [this, &plan](Untested why) {
+        ++untested_[static_cast<int>(why)];
+        untested_vertices_[static_cast<int>(why)] += plan.vertex_count;
     };
-    if (mode_ == RunsMode::kOff || geometry == nullptr) return false;
-    if (geometry->runs_bytes == 0 || vertex == nullptr || !vertex->position || draw.state.wireframe) return whole();
-    // the triangles of the mesh, which bound its runs; a mesh of one run keeps none
-    const uint32_t indices = geometry->kept->plan.index_count;
+    const uint32_t indices = plan.index_count;
     const uint32_t triangles = draw.state.topology == gpu::TOPOLOGY_TRIANGLES ? indices / 3
                                : draw.state.topology == gpu::TOPOLOGY_TRIANGLE_STRIP && indices > 2 ? indices - 2
                                                                                                     : 0;
-    const uint32_t runs = (triangles + run_triangles_ - 1) / run_triangles_;
-    // what the draw can write: the scissor, widened to whole tiles (state.cpp set_scissor), within the target
-    const gpu::Texture* const target = draw.colour != nullptr ? draw.colour : draw.depth;
-    if (target == nullptr || !(draw.viewport[2] > 0) || !(draw.viewport[3] > 0)) return whole();
-    const long width = static_cast<long>(target->desc.width), height = static_cast<long>(target->desc.height);
-    const long tile = kTilePixels;
-    const long left = std::clamp<long>(draw.scissor.left, 0, width) / tile * tile;
-    const long top = std::clamp<long>(draw.scissor.top, 0, height) / tile * tile;
-    const long right = std::min<long>((std::clamp<long>(draw.scissor.right, 0, width) + tile - 1) / tile * tile, width);
-    const long bottom =
-        std::min<long>((std::clamp<long>(draw.scissor.bottom, 0, height) + tile - 1) / tile * tile, height);
-    // two pixels more: the GPU rounds screen positions
-    const PixelRect pixels{static_cast<float>(left - 2), static_cast<float>(top - 2), static_cast<float>(right + 2),
-                           static_cast<float>(bottom + 2)};
-    ClipRows clip;
-    if (!clip_rows(*vertex->position, draw.vertexConstants,
-                   draw.vertexConstants != nullptr ? draw.vertexConstantBytes : 0, clip))
-        return whole();
-    out.view = run_view(clip, draw.viewport, pixels, draw.state.cull);
+    if (triangles == 0 || draw.state.wireframe) return untested(Untested::kLines);
+    const gpu::Shader* const vertex = draw.vertexShader;
+    if (vertex == nullptr || !vertex->position || vertex->position->rows.size() > kMaxRunRows)
+        return untested(Untested::kProgram);
+    if (triangles <= run_triangles_) return untested(Untested::kOneRun);
+    if (geometry->runs_bytes == 0) return untested(Untested::kOther);
+
+    const auto* const constants = static_cast<const uint8_t*>(draw.vertexConstants);
+    const uint32_t bytes = constants != nullptr ? draw.vertexConstantBytes : 0;
+    uint32_t rows = 0;
+    for (const uint16_t offset : vertex->position->rows) {
+        float* const row = request_.rows[rows++];
+        if (offset + kRunRowBytes <= bytes) {
+            std::memcpy(row, constants + offset, kRunRowBytes);
+        } else {   // past the game's constants the block is zero
+            std::memset(row, 0, kRunRowBytes);
+            if (offset < bytes) std::memcpy(row, constants + offset, bytes - offset);
+        }
+    }
     // every other run at the most makes a range of its own
-    out.room = mode_ == RunsMode::kCount ? 0 : std::clamp((runs + 1) / 2, 1u, kMaxDrawRanges);
-    out.count = kDrawWhole;
-    return true;
+    const uint32_t runs = (triangles + run_triangles_ - 1) / run_triangles_;
+    request_.head = RunRequest{};
+    request_.head.rows = static_cast<uint8_t>(rows);
+    request_.head.room =
+        static_cast<uint8_t>(mode_ == RunsMode::kCount ? 0 : std::clamp((runs + 1) / 2, 1u, kMaxDrawRanges));
+    info.runs = &request_.head;
 }
 
 void RunPass::held(size_t bytes, bool added) {
@@ -93,72 +107,109 @@ void RunPass::held(size_t bytes, bool added) {
 bool RunPass::report(uint64_t frames, const RunTally& tally, std::string& line) {
     if (mode_ == RunsMode::kOff || frames == 0) return false;
     const std::atomic<uint32_t>* const counts[kCounts] = {
-        &tally.draws,  &tally.without,       &tally.whole,   &tally.triangles, &tally.facing,
-        &tally.outside, &tally.runs,         &tally.ranges,  &tally.drawn_indices,
-        &tally.indices, &tally.vertices,     &tally.vertices_left, &tally.us};
+        &tally.draws,         &tally.whole,   &tally.triangles,     &tally.facing,   &tally.outside,
+        &tally.runs,          &tally.ranges,  &tally.drawn_indices, &tally.indices,  &tally.vertices,
+        &tally.vertices_left, &tally.us,      &tally.untested,      &tally.untested_vertices};
     uint32_t since[kCounts];
     for (int i = 0; i < kCounts; ++i) {
         const uint32_t now = counts[i]->load(std::memory_order_relaxed);
         since[i] = now - last_[i];
         last_[i] = now;
     }
-    const uint32_t without = without_ - last_without_ + since[1];
-    last_without_ = without_;
-    if (since[0] == 0 && meshes_ == 0) return false;
+    uint32_t without[kUntested], vertices[kUntested], all = 0;
+    for (int i = 0; i < kUntested; ++i) {
+        without[i] = untested_[i] - last_untested_[i];
+        vertices[i] = untested_vertices_[i] - last_untested_vertices_[i];
+        last_untested_[i] = untested_[i];
+        last_untested_vertices_[i] = untested_vertices_[i];
+    }
+    without[static_cast<int>(Untested::kOther)] += since[12];
+    vertices[static_cast<int>(Untested::kOther)] += since[13];
+    for (const uint32_t n : without) all += n;
+    if (since[0] == 0 && all == 0 && meshes_ == 0) return false;
     const auto a_frame = [frames](uint64_t n) { return static_cast<unsigned long long>((n + frames / 2) / frames); };
-    char text[512];
+    char text[768];
     std::snprintf(text, sizeof text,
                   "gxm: runs: a frame %llu draws with runs (%llu kept without, %llu left out whole), %llu triangles, "
                   "%llu facing away, %llu out of view; indices %llu of %llu, vertices only left out use %llu of %llu; "
-                  "%llu runs tested, %llu ranges, test %.2f ms; %u meshes hold %llu bytes of runs",
-                  a_frame(since[0]), a_frame(without), a_frame(since[2]), a_frame(since[3]), a_frame(since[4]),
-                  a_frame(since[5]), a_frame(since[8]), a_frame(since[9]), a_frame(since[11]), a_frame(since[10]),
-                  a_frame(since[6]), a_frame(since[7]),
-                  static_cast<double>(since[12]) / 1e3 / static_cast<double>(frames), meshes_,
+                  "%llu runs tested, %llu ranges, test %.2f ms; without runs: program %llu (%llu vertices), lines "
+                  "%llu (%llu), one run %llu (%llu), other %llu (%llu); %u meshes hold %llu bytes of runs",
+                  a_frame(since[0]), a_frame(all), a_frame(since[1]), a_frame(since[2]), a_frame(since[3]),
+                  a_frame(since[4]), a_frame(since[7]), a_frame(since[8]), a_frame(since[10]), a_frame(since[9]),
+                  a_frame(since[5]), a_frame(since[6]),
+                  static_cast<double>(since[11]) / 1e3 / static_cast<double>(frames), a_frame(without[0]),
+                  a_frame(vertices[0]), a_frame(without[1]), a_frame(vertices[1]), a_frame(without[2]),
+                  a_frame(vertices[2]), a_frame(without[3]), a_frame(vertices[3]), meshes_,
                   static_cast<unsigned long long>(bytes_));
     line = text;
     return true;
 }
 
-bool RunTester::test(const MeshRuns* runs, CellOrder order, uint32_t index_count, uint32_t vertex_count,
-                     RunRequest& request, DrawRange* ranges) {
+RunTester::RunTester(RunsMode mode, uint32_t gap) : mode_(mode), gap_(gap), constants_(kConstantBytes) {}
+
+void RunTester::test(const RunDraw& draw, RunRequest& request) {
     const auto add = [](std::atomic<uint32_t>& to, uint64_t n) {
         to.fetch_add(static_cast<uint32_t>(n), std::memory_order_relaxed);
     };
-    if (runs == nullptr || order != runs->order) {
-        add(tally_.without, 1);
-        return true;
-    }
+    const auto untested = [this, &add, &draw] {
+        add(tally_.untested, 1);
+        add(tally_.untested_vertices, draw.vertex_count);
+    };
+    if (draw.runs == nullptr || draw.order != draw.runs->order) return untested();
+    if (!(draw.viewport[2] > 0) || !(draw.viewport[3] > 0) || draw.width == 0 || draw.height == 0) return untested();
     // every 16th test is timed, and counted as 16: the clock costs about what a small mesh's test does
     const bool timed = tests_++ % 16 == 0;
     const auto began = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+
+    // what the draw can write: the scissor, widened to whole tiles (state.cpp set_scissor), within the target
+    const long width = static_cast<long>(draw.width), height = static_cast<long>(draw.height);
+    const long tile = kTilePixels;
+    const long left = std::clamp<long>(draw.scissor.left, 0, width) / tile * tile;
+    const long top = std::clamp<long>(draw.scissor.top, 0, height) / tile * tile;
+    const long right = std::min<long>((std::clamp<long>(draw.scissor.right, 0, width) + tile - 1) / tile * tile, width);
+    const long bottom =
+        std::min<long>((std::clamp<long>(draw.scissor.bottom, 0, height) + tile - 1) / tile * tile, height);
+    // two pixels more: the GPU rounds screen positions
+    const PixelRect pixels{static_cast<float>(left - 2), static_cast<float>(top - 2), static_cast<float>(right + 2),
+                           static_cast<float>(bottom + 2)};
+
+    const uint8_t* const rows = reinterpret_cast<const uint8_t*>(&request + 1);
+    const std::vector<uint16_t>& offsets = draw.form->rows;
+    for (uint32_t i = 0; i < request.rows; ++i)
+        std::memcpy(constants_.data() + offsets[i], rows + i * kRunRowBytes, kRunRowBytes);
+    ClipRows clip;
+    if (!clip_rows(*draw.form, constants_.data(), kConstantBytes, clip)) return untested();
+    const RunView view = run_view(clip, draw.viewport, pixels, draw.cull);
+
     uint32_t mask[kRunWords];
     RunCounts counts;
     DrawRange counted[kMaxDrawRanges];
-    DrawRange* const out = mode_ == RunsMode::kCount ? counted : ranges;
-    const uint32_t most = mode_ == RunsMode::kCount ? kMaxDrawRanges : request.room;
-    const uint32_t count =
-        test_runs(*runs, request.view, mask, counts) ? run_ranges(*runs, mask, gap_, out, most) : 0;
+    const bool drawing = mode_ != RunsMode::kCount;
+    DrawRange* const out = drawing ? ranges_of(&request) : counted;
+    const uint32_t most = drawing ? request.room : kMaxDrawRanges;
+    const uint32_t count = test_runs(*draw.runs, view, mask, counts) ? run_ranges(*draw.runs, mask, gap_, out, most) : 0;
     if (timed) {
         const auto took = std::chrono::steady_clock::now() - began;
         add(tally_.us, 16 * static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(took).count()));
     }
+
     add(tally_.draws, 1);
     add(tally_.whole, count == 0);
-    add(tally_.triangles, runs->triangles);
+    add(tally_.triangles, draw.runs->triangles);
     add(tally_.facing, counts.facing_triangles);
     add(tally_.outside, counts.outside_triangles);
-    add(tally_.runs, runs->count);
+    add(tally_.runs, draw.runs->count);
     add(tally_.ranges, count);
-    add(tally_.indices, index_count);
+    add(tally_.indices, draw.index_count);
     uint64_t drawn = 0;
     for (uint32_t i = 0; i < count; ++i) drawn += out[i].count;
     add(tally_.drawn_indices, drawn);
-    add(tally_.vertices, vertex_count);
-    if (!runs->indices.empty()) add(tally_.vertices_left, vertices_left_out(*runs, out, count, scratch_));
-    if (mode_ == RunsMode::kCount) return true;
-    request.count = count;
-    return count != 0;
+    add(tally_.vertices, draw.vertex_count);
+    if (drawing) {
+        request.count = count;
+    } else if (!draw.runs->indices.empty()) {
+        add(tally_.vertices_left, vertices_left_out(*draw.runs, out, count, scratch_));
+    }
 }
 
 }  // namespace jet2::gxm

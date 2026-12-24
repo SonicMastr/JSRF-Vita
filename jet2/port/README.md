@@ -158,14 +158,17 @@ Set it with `--env JET2_GXM_RUNS=<value>`.
 | `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
 | `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
 
-`JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 64, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw
+`JET2_GXM_RUNS_SIZE` sets the triangles of a run (default 32, 8 to 1024), `JET2_GXM_RUNS_GAP` the indices a draw
 rather takes along than start another range (default 48). With the runs on the log has, each second, per frame:
 
 ```
-gxm: runs: a frame 900 draws with runs (40 kept without, 120 left out whole), 160000 triangles, 60000 facing away, 30000 out of view; indices 210000 of 480000, vertices only left out use 130000 of 290000; 9000 runs tested, 1100 ranges, test 0.60 ms; 812 meshes hold 1200000 bytes of runs
+gxm: runs: a frame 400 draws with runs (800 kept without, 20 left out whole), 160000 triangles, 4000 facing away, 43000 out of view; indices 300000 of 430000, vertices only left out use 72000 of 250000; 5500 runs tested, 480 ranges, test 0.60 ms; without runs: program 100 (20000 vertices), lines 0 (0), one run 690 (15000), other 10 (900); 397 meshes hold 2150000 bytes of runs
 ```
 
 (The numbers are made up to show the fields.) `vertices only left out use` is what a draw of the ranges would at least
 save of the vertex work (only `count` computes it; 0 otherwise), and `test` the time of the test itself on the deciding
 thread (every 16th draw timed). The counting of vertices is not in that time but slows the deciding thread while
-counting. With `1`, `indices D of I` is what was submitted of what the tested draws have.
+counting. With `1`, `indices D of I` is what was submitted of what the tested draws have. `without runs` names the
+kept draws that are not tested and the vertices of their meshes: a vertex program whose position is not linear in ATTR0,
+lines or wireframe, a mesh no longer than one run, and any other (a mesh whose runs could not be made, or drawn as
+another topology than it was made for).

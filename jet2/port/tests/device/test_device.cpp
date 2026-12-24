@@ -1928,6 +1928,7 @@ TEST_CASE("device: a mesh of another topology than the draw's, or without the po
     const std::string line = s.runs_line();
     CAPTURE(line);
     CHECK(line.find("a frame 0 draws with runs (1 kept without") != std::string::npos);
+    CHECK(line.find("other 1 (162)") != std::string::npos);
 }
 
 TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may show") {
@@ -1943,9 +1944,12 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     s.draw.state.cull = gpu::CULL_NONE;
     s.draw.state.wireframe = 1;                // not tested
     s.submit(geometry);
+    s.draw.state.wireframe = 0;
+    s.draw.vertexShader = s.vertex;            // nor a program whose position is not of a known form
+    s.submit(geometry);
     h.drain();
     const auto draws = h.render.named("draw");
-    REQUIRE(draws.size() == 3);
+    REQUIRE(draws.size() == 4);
     REQUIRE(draws[0].cut);
     REQUIRE(draws[0].ranges.size() == 1);
     CHECK(draws[0].ranges[0].first == 0);
@@ -1953,11 +1957,14 @@ TEST_CASE("device: JET2_GXM_RUNS=1 hands the render thread the ranges that may s
     CHECK(draws[1].cut);
     CHECK(draws[1].ranges.empty());
     CHECK_FALSE(draws[2].cut);
+    CHECK_FALSE(draws[3].cut);
     const std::string line = s.runs_line();
     CAPTURE(line);
-    // two tested draws of three; their 1536 indices, 384 submitted
-    CHECK(line.find("a frame 2 draws with runs (1 kept without, 1 left out whole), 512 triangles, 128 facing away, "
+    // two tested draws of four; their 1536 indices, 384 submitted
+    CHECK(line.find("a frame 2 draws with runs (2 kept without, 1 left out whole), 512 triangles, 128 facing away, "
                     "256 out of view; indices 384 of 1536") != std::string::npos);
+    CHECK(line.find("without runs: program 1 (162 vertices), lines 1 (162), one run 0 (0), other 0 (0)") !=
+          std::string::npos);
 }
 
 TEST_CASE("device: the ranges are the same decided inline and on the encode thread") {

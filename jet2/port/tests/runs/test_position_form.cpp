@@ -1,5 +1,6 @@
 // The position proof (gxm/position_form.h) on small programs of the shape of Jet2's shader sources: which it accepts,
 // and that the clip rows it gives are those of the program's own end, evaluated here by hand.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -105,6 +106,26 @@ Block screen_block() {
     return block;
 }
 
+// clip_rows reads the form's rows and nothing else: of a block that holds them alone, NaN everywhere else, it makes
+// the same rows of the clip position (the draw records carry only these, run_pass.h).
+void check_rows_suffice(const PositionForm& form, Block& block, uint32_t bytes) {
+    Block only;
+    std::fill(only.floats.begin(), only.floats.end(), std::nanf(""));
+    for (const uint16_t offset : form.rows) {
+        float row[4] = {};
+        if (offset < bytes) std::memcpy(row, block.at(offset), std::min<uint32_t>(bytes - offset, 16));
+        std::memcpy(only.at(offset), row, sizeof row);
+    }
+    ClipRows whole, gathered;
+    REQUIRE(clip_rows(form, block.floats.data(), bytes, whole));
+    REQUIRE(clip_rows(form, only.floats.data(), only.bytes(), gathered));
+    for (int i = 0; i < 4; ++i) {
+        CHECK(gathered.x[i] == whole.x[i]);
+        CHECK(gathered.y[i] == whole.y[i]);
+        CHECK(gathered.w[i] == whole.w[i]);
+    }
+}
+
 }  // namespace
 
 TEST_CASE("position: the fixed function pipeline's rows are those of its end") {
@@ -118,6 +139,8 @@ TEST_CASE("position: the fixed function pipeline's rows are those of its end") {
         block.set(320 + 16 * static_cast<uint32_t>(i), matrix[i][0], matrix[i][1], matrix[i][2], matrix[i][3]);
     ClipRows rows;
     REQUIRE(clip_rows(*form, block.floats.data(), block.bytes(), rows));
+    CHECK(form->rows.size() == 7);   // screen, depthRange, screenView and the matrix
+    check_rows_suffice(*form, block, block.bytes());
     const float* screen = block.at(0);
     const float* view = block.at(16);
     for (int n = 0; n < 50; ++n) {
@@ -152,6 +175,8 @@ TEST_CASE("position: a program of dot products and the console's viewport step g
     block.constant(59, 320.53125f, 240.53125f, 0, 0);
     ClipRows rows;
     REQUIRE(clip_rows(*form, block.floats.data(), block.bytes(), rows));
+    CHECK(form->rows.size() == 11);   // screen, depthRange, c[58], c[59], c[96..101] and c[103]; not c[102], z's
+    check_rows_suffice(*form, block, block.bytes());
     const float* screen = block.at(0);
     const float* depth = block.at(32);
     for (int n = 0; n < 60; ++n) {
@@ -180,6 +205,7 @@ TEST_CASE("position: a constant past the game's block reads zero") {
     ClipRows rows;
     REQUIRE(clip_rows(*form, block.floats.data(), 320 + 16 * 100, rows));
     CHECK(rows.w[3] == 0);
+    check_rows_suffice(*form, block, 320 + 16 * 100);
 }
 
 TEST_CASE("position: programs whose position is not linear in the position attribute have no form") {

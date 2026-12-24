@@ -292,10 +292,14 @@ void Decider::draw(DrawRecord& r) {
     r.blend_off_by_region = by_region;
     if (found.runs != nullptr && options_.runs != nullptr) {
         // the request and the ranges are in the record, which is this thread's until it passes it on
-        auto* request = reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
+        auto& request = *reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
         const jet2gxm::GeometryPlan& plan = d.geometry->kept->plan;
-        options_.runs->test(d.geometry->runs.get(), cell_order(*d.state), plan.index_count, plan.vertex_count, *request,
-                            reinterpret_cast<DrawRange*>(request + 1));
+        const gpu::Texture* target = parts_.colour != nullptr ? parts_.colour : parts_.depth;
+        options_.runs->test(RunDraw{d.vertex->position.get(), d.geometry->runs.get(), cell_order(*d.state),
+                                    parts_.view.viewport, parts_.view.scissor, target ? target->desc.width : 0u,
+                                    target ? target->desc.height : 0u, static_cast<uint8_t>(d.state->cull),
+                                    plan.index_count, plan.vertex_count},
+                            request);
     }
 }
 

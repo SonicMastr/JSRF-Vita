@@ -318,7 +318,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawWholeConstants) bytes += sizeof(RecordPtr<const uint8_t>);
     if (parts & kDrawPixelFacts) bytes += sizeof(PixelFacts);
     if (parts & kDrawVertexAlpha) bytes += sizeof(VertexAlphaFacts);
-    if (parts & kDrawRuns) bytes += sizeof(RunRequest) + info.runs->room * sizeof(DrawRange);
+    if (parts & kDrawRuns) bytes += request_bytes(*info.runs) + info.runs->room * sizeof(DrawRange);
 
     // Written front to back, in the order of its lines.
     DrawRecord* r = write<DrawRecord>(RecordType::Draw, bytes);
@@ -397,7 +397,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     }
     if (parts & kDrawVertexAlpha) part(&info.vertex_alpha, sizeof info.vertex_alpha);
     if (parts & kDrawRuns) {
-        part(info.runs, sizeof *info.runs);
+        part(info.runs, request_bytes(*info.runs));   // with its rows, which follow it
         std::memset(at, 0, info.runs->room * sizeof(DrawRange));   // the decisions write the ranges here
         at += info.runs->room * sizeof(DrawRange);
     }

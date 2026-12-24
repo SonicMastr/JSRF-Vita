@@ -1,5 +1,6 @@
 #include "position_form.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -549,6 +550,29 @@ bool finite(const ClipRows& rows) {
     return true;
 }
 
+// The float4s of the constants that clip_rows reads for `form`, each once.
+std::unique_ptr<PositionForm> with_rows(std::unique_ptr<PositionForm> form) {
+    const auto add = [&form](uint32_t offset) {
+        const auto row = static_cast<uint16_t>(offset);
+        if (std::find(form->rows.begin(), form->rows.end(), row) == form->rows.end()) form->rows.push_back(row);
+    };
+    add(kScreen);
+    add(kDepthRange);
+    if (form->kind == PositionForm::Kind::kFixed) {
+        add(kScreenView);
+        for (uint32_t i = 0; i < 4; ++i) add(kAfterHeader + i * kRow);
+        return form;
+    }
+    add(kAfterHeader + kViewportScale * kRow);
+    add(kAfterHeader + kViewportOffset * kRow);
+    for (const LinearStep& step : form->steps)
+        for (const LinearOperand* operand : {&step.a, &step.b, &step.c}) {
+            if (operand->from == LinearOperand::From::kConstant) add(kAfterHeader + operand->index * kRow);
+            if (operand->from == LinearOperand::From::kDefault) add(kDefaults + operand->index * kRow);
+        }
+    return form;
+}
+
 }  // namespace
 
 std::unique_ptr<PositionForm> position_form(std::string_view vertex_hlsl) {
@@ -558,10 +582,10 @@ std::unique_ptr<PositionForm> position_form(std::string_view vertex_hlsl) {
     auto form = std::make_unique<PositionForm>();
     if (fixed_form(lines, main)) {
         form->kind = PositionForm::Kind::kFixed;
-        return form;
+        return with_rows(std::move(form));
     }
     form->kind = PositionForm::Kind::kProgram;
-    if (program_steps(lines, main + 1, form->steps)) return form;
+    if (program_steps(lines, main + 1, form->steps)) return with_rows(std::move(form));
     return nullptr;
 }
 

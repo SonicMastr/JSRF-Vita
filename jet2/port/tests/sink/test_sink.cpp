@@ -1105,7 +1105,7 @@ struct Ranges final : jet2::gxm::RecordCompleter {
         auto* request = reinterpret_cast<RunRequest*>(const_cast<uint8_t*>(found.runs));
         REQUIRE(ranges.size() <= request->room);
         request->count = static_cast<uint32_t>(ranges.size());
-        if (!ranges.empty()) std::memcpy(static_cast<void*>(request + 1), ranges.data(), ranges.size() * sizeof(DrawRange));
+        if (!ranges.empty()) std::memcpy(ranges_of(request), ranges.data(), ranges.size() * sizeof(DrawRange));
     }
 };
 

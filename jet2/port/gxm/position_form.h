@@ -51,6 +51,7 @@ struct PositionForm {
     enum class Kind : uint8_t { kFixed, kProgram };
     Kind kind = Kind::kFixed;
     std::vector<LinearStep> steps;   // kProgram: what makes r12's x, y and w before the viewport step
+    std::vector<uint16_t> rows;      // the byte offsets of the float4s of the constants that clip_rows reads
 };
 
 // Null when the program's position is not of a known linear form.
