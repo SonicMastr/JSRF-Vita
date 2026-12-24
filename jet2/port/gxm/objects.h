@@ -1,6 +1,6 @@
 // The backend objects that Jet2's gpu.h only declares (struct Texture, Shader, Geometry), as both halves of the
-// renderer see them. The device (gpu_gxm, on the game thread) makes and frees them and owns their memory; the render
-// thread reads them through the handles in the records and keeps what libgxm needs for each in `render`.
+// renderer see them. The device (gpu_gxm, on the device layer's thread) makes and frees them and owns their memory; the
+// render thread reads them through the handles in the records and keeps what libgxm needs for each in `render`.
 //
 // Lifetime: an object is freed only after the render thread has completed (gpu_progress.h) a frame that was recorded
 // after the object's release record. So when Sink::release_texture or release_geometry returns, the render thread
@@ -86,7 +86,7 @@ struct Geometry {
     float max_w[16] = {kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW, kNoW};
     jet2::gxm::CoordinateBox boxes[16];     // of each float4's x and y (region.h)
     std::vector<jet2::gxm::TriangleCells> triangle_cells;   // of the float4s whose cells say more than their box
-    jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the game thread's (region.h)
+    jet2::gxm::RegionMemo region_memo[4];   // per texture unit, the device layer's (region.h)
 };
 
 }  // namespace gpu

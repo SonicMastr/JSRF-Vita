@@ -3,8 +3,8 @@
 // once both the conversion and the GPU are done. No libgxm call here (textures_vita.h makes the SceGxmTexture).
 //
 // Use (the device's job):
-//   texture = store.create(desc)                 game thread
-//   stage_source(texture->plan, initial, staging) game thread; CreateTexture may then return
+//   texture = store.create(desc)                 device layer's thread
+//   stage_source(texture->plan, initial, staging) device layer's thread; CreateTexture may then return
 //   convert_image(..., texture->data(), ...)     any thread (textures_convert.h), then store.mark_converted(texture)
 //   store.note_use(*texture, serial)             when a draw of frame `serial` samples it; the consumer must not submit
 //                                                that draw before the conversion is done
@@ -13,7 +13,7 @@
 // gpu.h has no update call (the game releases and creates again). For an in-place update use convert_region, only
 // while can_write() is true.
 //
-// Threads: every method is the game thread's, except mark_converted, which a worker may call.
+// Threads: every method is the device layer's (gpu_gxm.h), except mark_converted, which a worker may call.
 #include <atomic>
 #include <cstdint>
 #include <memory>

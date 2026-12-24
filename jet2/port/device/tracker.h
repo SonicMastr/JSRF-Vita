@@ -1,9 +1,10 @@
 // Decides, for the patched host/textures.cpp and host/device.cpp, what has to be hashed again: a resource whose
 // generation changed (a call announced a write), whose sampled words changed, or whose verification turn has come. A
-// turn is taken by the worker when there is one (verifier.h): the game thread queues the resource, and hashes it
-// itself only at its next use after the worker found it changed. One caught changed without an announcement is logged
-// and demoted: a texture is then hashed at every use, as Jet2 does without write-watch, and a vertex buffer is never
-// kept again. All calls but those on generations come from the game thread.
+// turn is taken by the worker when there is one (verifier.h): the device layer's thread queues the resource, and
+// hashes it itself only at its next use after the worker found it changed. One caught changed without an announcement
+// is logged and demoted: a texture is then hashed at every use, as Jet2 does without write-watch, and a vertex buffer
+// is never kept again. All calls but those on generations come from the device layer's thread: the device thread, or
+// the game thread without one (calls/engine.h). The files of device/ mean that thread by the name.
 #pragma once
 
 #include <stddef.h>
