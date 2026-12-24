@@ -65,3 +65,16 @@ gxm: scans on the worker: 262 jobs, 5600000 bytes, 130.0 ms, at most 9 frames to
 the scan thread's work whose results arrived in that second: `frames to publication` is the longest wait from a
 creation to its results reaching the object, and `scanned at once` counts creations the creating thread had to scan
 itself because 8 MB were already waiting; if it is often not 0, the limit is too small for the scene.
+
+## The device thread's speed switches of M33 (`JET2_M33_*`)
+
+Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
+turns it on and off in one run (`profile/ab_switch.h`).
+
+| Switch | What it changes |
+|---|---|
+| `JET2_M33_SAMPLE` | a kept draw's two sample words are compared by the verify worker, not at the draw |
+| `JET2_M33_TABLE` | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
+| `JET2_M33_PIXELKEY` | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
+| `JET2_M33_PREPARE` | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
+| `JET2_M33_READAHEAD` | the replay preloads the call ring's lines ahead of the record it plays |
