@@ -150,3 +150,52 @@ TEST_CASE("a turn told ahead is the one the schedule takes") {
     jet2::device::Schedule always(1);
     CHECK(int32_t(always.frame() - always.next_turn(other)) >= 0);
 }
+
+TEST_CASE("the words and the place of a slot's sample are those filled in, and make the sample again") {
+    static Table table;
+    Full full;
+    std::vector<uint8_t> vertices(1200);
+    for (unsigned i = 0; i < vertices.size(); i++) vertices[i] = uint8_t(i * 7);
+    jet2::device::GeometrySample samples;
+    samples.take(vertices.data(), vertices.size(), nullptr, 0);
+    CHECK(samples.same_at_next_place(vertices.data(), vertices.size(), nullptr, 0));   // the second place is next
+    table.fill(key_of(1), hot_of(1, 10), &full, samples);
+    const unsigned slot = table.find(key_of(1));
+    REQUIRE(slot != Table::kNone);
+    CHECK(table.hot(slot).next_place == 1);
+    jet2::device::GeometrySample again(table.words(slot), table.hot(slot).next_place);
+    // the place filled in as next is the second: a change there is seen at once, one elsewhere not yet
+    vertices[jet2::device::GeometrySample::place(vertices.size(), 1)] ^= 1;
+    CHECK_FALSE(again.same_at_next_place(vertices.data(), vertices.size(), nullptr, 0));
+    CHECK(jet2::device::GeometrySample::same_next(table.words(slot), table.hot(slot).next_place, vertices.data(),
+                                                  vertices.size(), nullptr, 0) == false);
+    CHECK(table.hot(slot).next_place == 2);
+}
+
+TEST_CASE("what since() says stands until the base is written or everything is, and not for a write elsewhere") {
+    static jet2::device::Generations generations;
+    constexpr uintptr_t A = 0x81000000, B = 0x82000040;
+    const uint32_t before = generations.since(A);
+    CHECK(generations.since(A) == before);
+    generations.written(B);   // another place of the table
+    CHECK(generations.since(A) == before);
+    generations.written(A);
+    CHECK(generations.since(A) != before);
+    const uint32_t then = generations.since(A);
+    generations.everything_written();
+    CHECK(generations.since(A) != then);
+}
+
+TEST_CASE("a base written shows in since() as surely as in of()") {
+    static jet2::device::Generations generations;
+    for (unsigned n = 0; n < 20000; n++) {
+        const uintptr_t base = 0x81000000u + (n * 7919u % 4096u) * 16;
+        const uint32_t of = generations.of(base), since = generations.since(base);
+        if (n % 3 == 0) {
+            generations.written(base);
+            CHECK(generations.of(base) != of);
+            CHECK(generations.since(base) != since);
+        } else
+            generations.written(base + 16 * (1 + n % 50));
+    }
+}

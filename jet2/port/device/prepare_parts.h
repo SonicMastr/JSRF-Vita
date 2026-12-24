@@ -159,6 +159,7 @@ class PreparedParts {
 public:
     PrepareMode mode = PrepareMode::kParts;
     PrepareCensus census;
+    bool few_words = false;   // compare a part's inputs in core registers (compare.h words_differ_few)
 
     // Whether what Prepare remembers across draws beside its parts (pixel_key_memo.h) may answer: not while every part
     // is made in full, which the parts are checked against.
@@ -243,7 +244,7 @@ private:
     bool stale(uint32_t part, PrepareCensusPart counted, const uint32_t (&now)[N], uint32_t (&last)[N]) {
         uint32_t differs = 0;
         if constexpr (N % 4 == 0)
-            differs = words_differ(now, last, sizeof now);
+            differs = few_words ? words_differ_few<N>(now, last) : words_differ(now, last, sizeof now);
         else
             for (size_t i = 0; i < N; i++) differs |= now[i] ^ last[i];
         const uint32_t again = (dirty_ & part) | differs;

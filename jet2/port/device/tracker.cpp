@@ -38,7 +38,8 @@ void Tracker::next_frame() {
     if (!verifier) return;
     Report report;
     while (verifier->next_report(report)) {
-        if (generations.of(report.base) != report.generation) continue;   // written with notice since
+        const uint32_t now = report.since ? generations.since(report.base) : generations.of(report.base);
+        if (now != report.generation) continue;   // written with notice since
         suspects_.add(report.key);
         counters.suspects++;
     }
@@ -134,16 +135,18 @@ bool Tracker::geometry_due(Verify & verify, const Range & vertices, const Range 
     return verifying_;
 }
 
-bool Tracker::look_later(GeometrySample & samples, const Verify & verify, const Range & vertices,
-                         const Range & indices, uintptr_t vertex_base, uint32_t generation) {
+bool Tracker::look_later(const GeometrySample::Words & words, uint8_t & next, const Verify & verify,
+                         const Range & vertices, const Range & indices, uintptr_t vertex_base, uint32_t generation,
+                         bool since) {
     if (!verifier) return false;
     Look look;
-    if (!samples.next_words(vertices.data, vertices.bytes, indices.data, indices.bytes, look.vertex, look.index,
-                            look.vertex_was, look.index_was))
+    if (!GeometrySample::next_of(words, next, vertices.data, vertices.bytes, indices.data, indices.bytes, look.vertex,
+                                 look.index, look.vertex_was, look.index_was))
         return false;
     look.key = &verify;
     look.base = vertex_base;
     look.generation = generation;
+    look.since = since;
     if (!verifier->note(look)) return false;   // the place is taken: the caller looks at the next one
     if (++looks_ == LOOKS_A_WAKE) {
         looks_ = 0;

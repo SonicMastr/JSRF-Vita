@@ -60,6 +60,11 @@ extern Tracker tracker;
 extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
 extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
 extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
+extern ab::Switch fixed_memo;     // JET2_M33_FIXED: the fixed pipeline's lights and matrices only after their writes
+extern ab::Switch kept_since;     // JET2_M33_ONEGEN: a kept draw asks one count of each buffer, not two
+extern ab::Switch texture_ahead;  // JET2_M33_TEXAHEAD: a texture's header and memo asked for when it is set
+extern ab::Switch scalar_compare; // JET2_M33_SCALAR: small compares in core registers, no NEON-to-core move
+extern ab::Switch digest_memo;    // JET2_M33_PIXELDIGEST: the pixel key memo by a digest of the words
 extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)

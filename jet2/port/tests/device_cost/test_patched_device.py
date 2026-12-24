@@ -152,14 +152,16 @@ class PatchedDevice(unittest.TestCase):
         hot = function(device, 'static int DrawHot(')
         for check in ('indexWritten != hot.index_written || vertexWritten != hot.vertex_written',
                       'jet2::device::tracker.schedule.frame() - hot.turn', 'tracker.suspected(e->verify)',
-                      'jet2::device::sample_later.on() && jet2::device::tracker.look_later(samples, e->verify',
-                      '!samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes)'):
+                      'jet2::device::sample_later.on() && jet2::device::tracker.look_later(words, hot.next_place, e->verify',
+                      '!jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)',
+                      # the long way looks again at the place this draw read
+                      'e->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));'):
             self.assertIn(check, hot)
         kept = function(device, 'static bool DrawKept(')
         dropped = kept.index('s_kept.forget(key);')
         self.assertLess(kept.index('tracker.geometry_demoted(buffer->Data)'), kept.index('DrawHot(key,'))
         self.assertLess(dropped, kept.index('GeometryEntry & e = s_recentGeometry.of('))
-        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e);'))
+        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e, indices != nullptr);'))
         # an entry found changed once is never copied, and the sweep that erases entries clears the copies first
         self.assertIn('if (e.changes || ', function(device, 'static void KeepHot('))
         sweep = function(device, 'static void GeometryFrame() {')

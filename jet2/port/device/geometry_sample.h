@@ -18,6 +18,17 @@ class GeometrySample {
 public:
     static constexpr unsigned kPlaces = 4;
 
+    // What take() read, in one line of the Vita's memory: the kept table keeps these apart from the place read next.
+    struct alignas(32) Words {
+        uint32_t vertex[kPlaces] = {}, index[kPlaces] = {};
+    };
+
+    GeometrySample() = default;
+    GeometrySample(const Words & words, uint8_t next) : words_(words), next_(next) {}
+    const Words & words() const { return words_; }
+    uint8_t & next_place() { return next_; }
+    uint8_t next_place() const { return next_; }
+
     // The offset of word `which` in a buffer of `bytes`: 0, a third in, two thirds in (both a multiple of four) and
     // the last four bytes. A buffer under four bytes is read whole, from its start, at every place.
     static size_t place(size_t bytes, unsigned which) {
@@ -33,8 +44,8 @@ public:
     // indices is null for a draw without.
     void take(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes) {
         for (unsigned which = 0; which < kPlaces; which++) {
-            vertex_[which] = word(vertices, vertex_bytes, which);
-            index_[which] = indices ? word(indices, index_bytes, which) : 0;
+            words_.vertex[which] = word(vertices, vertex_bytes, which);
+            words_.index[which] = indices ? word(indices, index_bytes, which) : 0;
         }
     }
 
@@ -43,17 +54,21 @@ public:
                              size_t index_bytes) const {
         uint32_t differs = 0;
         for (unsigned which = 0; which < kPlaces; which++) {
-            differs |= word(vertices, vertex_bytes, which) ^ vertex_[which];
-            if (indices) differs |= word(indices, index_bytes, which) ^ index_[which];
+            differs |= word(vertices, vertex_bytes, which) ^ words_.vertex[which];
+            if (indices) differs |= word(indices, index_bytes, which) ^ words_.index[which];
         }
         return !differs;
     }
 
     // Reads the next place of each buffer. False when a word there is not what take() read.
     bool same_at_next_place(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes) {
-        const unsigned which = next_++ % kPlaces;
-        if (word(vertices, vertex_bytes, which) != vertex_[which]) return false;
-        return !indices || word(indices, index_bytes, which) == index_[which];
+        return same_next(words_, next_, vertices, vertex_bytes, indices, index_bytes);
+    }
+    static bool same_next(const Words & words, uint8_t & next, const void * vertices, size_t vertex_bytes,
+                          const void * indices, size_t index_bytes) {
+        const unsigned which = next++ % kPlaces;
+        if (word(vertices, vertex_bytes, which) != words.vertex[which]) return false;
+        return !indices || word(indices, index_bytes, which) == words.index[which];
     }
 
     // Gives the place last taken to the next use again, to look at it once more.
@@ -62,14 +77,15 @@ public:
     // The next place of each buffer for a reader elsewhere (verifier.h Look): where its words are and what take() read
     // there. The place is taken, as same_at_next_place takes it. False, with nothing taken, for a buffer under four
     // bytes, which a reader of words would read past.
-    bool next_words(const void * vertices, size_t vertex_bytes, const void * indices, size_t index_bytes,
-                    const void *& vertex, const void *& index, uint32_t & vertex_was, uint32_t & index_was) {
+    static bool next_of(const Words & words, uint8_t & next, const void * vertices, size_t vertex_bytes,
+                        const void * indices, size_t index_bytes, const void *& vertex, const void *& index,
+                        uint32_t & vertex_was, uint32_t & index_was) {
         if (vertex_bytes < 4 || (indices && index_bytes < 4)) return false;
-        const unsigned which = next_++ % kPlaces;
+        const unsigned which = next++ % kPlaces;
         vertex = static_cast<const uint8_t *>(vertices) + place(vertex_bytes, which);
-        vertex_was = vertex_[which];
+        vertex_was = words.vertex[which];
         index = indices ? static_cast<const uint8_t *>(indices) + place(index_bytes, which) : nullptr;
-        index_was = index_[which];
+        index_was = words.index[which];
         return true;
     }
 
@@ -80,7 +96,7 @@ private:
         return value;
     }
 
-    uint32_t vertex_[kPlaces] = {}, index_[kPlaces] = {};
+    Words words_;
     uint8_t next_ = 0;   // the place the next use reads (modulo kPlaces)
 };
 

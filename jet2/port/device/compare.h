@@ -14,6 +14,25 @@
 
 namespace jet2::device {
 
+// The same for a few words whose number is known, in core registers. A NEON compare ends in a move to a core register,
+// which waits for every NEON instruction ahead of it: in FixedShader, run at every fixed-pipeline draw, that move was
+// 0.29 ms a frame (CPU capture m3310-street).
+template <unsigned Words>
+__attribute__((always_inline)) inline bool words_differ_few(const void * a, const void * b) {
+    const uint8_t * p = static_cast<const uint8_t *>(a), * q = static_cast<const uint8_t *>(b);
+    uint32_t differs = 0;
+    for (unsigned i = 0; i < Words; i++) {
+        uint32_t x, y;
+        memcpy(&x, p + 4 * i, 4);
+        memcpy(&y, q + 4 * i, 4);
+        // the empty instruction keeps x in a core register: without it clang 18 gathers the words into NEON registers
+        // and takes them out a byte at a time
+        __asm__("" : "+r"(x));
+        differs |= x ^ y;
+    }
+    return differs != 0;
+}
+
 // The portable form: what every other form must answer, and what the PC tests run.
 inline bool words_differ_portable(const void * a, const void * b, size_t bytes) {
     const uint8_t * p = static_cast<const uint8_t *>(a);
