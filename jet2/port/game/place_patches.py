@@ -1,6 +1,6 @@
 """The walks over stage objects and pickups place and test an object with the matrix in registers (place_walks.h,
-engine/MatrixStack.cpp). Each edit keeps the game's own statements beside the port's call, behind a switch: the draws
-are the same either way."""
+engine/MatrixStack.cpp). Each edit puts the port's call in the place of the game's statements; the draws are the game's,
+as tests/game/test_place.py compares them."""
 from pathlib import Path
 
 HEADER = (Path(__file__).resolve().parent / 'place_walks.h').as_posix()
@@ -24,17 +24,16 @@ def lines(tabs, *statements):
     return ''.join('\t' * tabs + statement + '\n' for statement in statements)
 
 
-def both_ways(switch, tabs, port, game):
-    """The port's statements while the switch is on, else the game's."""
-    return (lines(tabs, f'if ({switch}()) {{   // [jet2/port/game]')
-            + lines(tabs + 1, *port)
-            + lines(tabs, '} else {')
-            + lines(tabs + 1, *game)
-            + lines(tabs, '}'))
+def ported(tabs, port):
+    """The port's statements, marked. Those that declare a name stand in braces of their own, so that a place adds no
+    name to the walk's scope."""
+    if port[0].startswith('const '):
+        return lines(tabs, '{   // [jet2/port/game]', *['\t' + statement for statement in port], '}')
+    return lines(tabs, port[0] + '   // [jet2/port/game]', *port[1:])
 
 
 def placed(rel, tabs, game, port, count, why):
-    return (rel, lines(tabs, *game), both_ways('jet2_m50_place_on', tabs, port, game), count, why)
+    return (rel, lines(tabs, *game), ported(tabs, port), count, why)
 
 
 def include(rel, before, why):
@@ -67,7 +66,7 @@ BILLBOARD_PORT = ['jet2_billboard_bone(this->items[i].model->matrices[k].m,',
 def followed(rel, tabs, game, port, after, count, why):
     """As placed(), for a chain that is told from the chain with one statement more by what follows it."""
     old = lines(tabs, *game) + lines(tabs, after)
-    return (rel, old, both_ways('jet2_m50_place_on', tabs, port, game) + lines(tabs, after), count, why)
+    return (rel, old, ported(tabs, port) + lines(tabs, after), count, why)
 
 
 # ---- CBouncingStageObjects
@@ -124,26 +123,18 @@ PICKUP_PORT = ['const float jet2_scale[3] = {this->allocatedPickups[i].scale, th
 # matrix, the fade and the draw lies between the push and the pop.
 PICKUP_PASSED = lines(5, 'continue;') + lines(4, '}') + lines(4, 'PushMatrix();')
 PICKUP_PASSED_NEW = (lines(5, 'continue;') + lines(4, '}')
-                     + lines(4, 'if (jet2_m50_cull_on()) {   // [jet2/port/game] out of view: nothing to place')
-                     + lines(5, 'float jet2_z;',
+                     + lines(4, 'float jet2_z;   // [jet2/port/game] out of view: nothing to place',
                              'if (!jet2_translated_visible(&this->allocatedPickups[i].position.x, 5.0f, &jet2_z) ||',
                              '    jet2_z > 500.0f * DrawScale()) {',
                              '\tcontinue;',
                              '}')
-                     + lines(4, '}')
                      + lines(4, 'PushMatrix();'))
 
 # ---- the sphere tests
 MODEL_TEST = ['TransformVertex(&sphere.x, &sphere.x);',
               '*out = sphere.z;',
               'if (g_pMGameGLInterface->SphereVisibility(&sphere)) {']
-MODEL_TEST_NEW = (lines(1, 'BOOL jet2_seen;')
-                  + both_ways('jet2_m50_cull_on', 1,
-                              ['jet2_seen = jet2_transformed_visible(&sphere.x, out) != 0;'],
-                              ['TransformVertex(&sphere.x, &sphere.x);',
-                               '*out = sphere.z;',
-                               'jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;'])
-                  + lines(1, 'if (jet2_seen) {'))
+MODEL_TEST_NEW = lines(1, 'if (jet2_transformed_visible(&sphere.x, out) != 0) {   // [jet2/port/game]')
 
 MESH_PLACED = ['PushMatrix();',
                'SetTranslateTransformedCoord(mesh->nodeMatrix.m);',
@@ -158,10 +149,8 @@ MESH_PLACED = ['PushMatrix();',
                '}',
                'PopMatrix();']
 MESH_ASKED = 'const BOOL jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;'
-MESH_NEW = (lines(2, 'BOOL jet2_seen;')
-            + both_ways('jet2_m50_cull_on', 2,
-                        ['jet2_seen = jet2_node_visible(mesh->nodeMatrix.m, &mesh->sphere.x, sphere.w, flags & 0x80) != 0;'],
-                        MESH_PLACED + [MESH_ASKED.replace('const BOOL ', '')]))
+MESH_NEW = lines(2, 'const BOOL jet2_seen =   // [jet2/port/game]',
+                 '\tjet2_node_visible(mesh->nodeMatrix.m, &mesh->sphere.x, sphere.w, flags & 0x80) != 0;')
 
 GAME_EDITS = [
     include(STAGE_SET, 'void CStageObjectSet::DrawListDefault(unsigned phase) {\n', 'the set\'s draw places in registers'),

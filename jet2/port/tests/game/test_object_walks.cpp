@@ -2,8 +2,7 @@
 // does not draw) against the walks as the game writes them. The game's own text is compiled twice, without the
 // edits (original.inc) and with them (patched.inc), written by test_object_walks.py into a folder outside the repository:
 // PickupList's two Exec walks and its draw, and CActBase::GetFadeInView. Everything they call is a stub that writes
-// down what it is given. Both sides run on equal lists with equal random changes, over many ticks and frames; the
-// switch is on for some runs, off for others and turns during some.
+// down what it is given. Both sides run on equal lists with equal random changes, over many ticks and frames.
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -34,7 +33,6 @@ static BOOL g_frame = 1;
 static float g_step = 1.0f;
 static bool g_runsThisTick = true;    // TICK_EVERY
 static bool g_late;                   // jet2_flags_kept
-static bool g_switch;                 // JET2_M33_PICKUPS
 static unsigned long g_asks, g_matrices;
 
 static unsigned roll(unsigned sides) { return g_random() % sides; }
@@ -87,8 +85,6 @@ static float DrawScale() { return g_drawScale; }
 static int jet2_flags_kept() { return g_late; }
 
 #define JET2_ASK(address) (g_asks++, __builtin_prefetch(address))
-extern "C" int jet2_m33_pickups_on(void) { return g_switch; }
-extern "C" int jet2_m33_particles_on(void) { return g_switch; }
 // windows.h's, which the game's units have around them: no name in the headers may be one of these
 #define near
 #define far
@@ -173,7 +169,7 @@ namespace patched {
 }
 
 #define PICKUP_RUN(space)                                                                                             \
-    static std::vector<uint64_t> run_##space(unsigned seed, int mode, int ticks) {                                    \
+    static std::vector<uint64_t> run_##space(unsigned seed, int ticks) {                                              \
         using namespace space;                                                                                        \
         g_random.seed(seed);                                                                                          \
         g_log.clear();                                                                                                \
@@ -209,7 +205,6 @@ namespace patched {
             g_late = roll(8) == 0;                                                                                    \
             g_runsThisTick = roll(10) != 0;                                                                           \
             g_step = g_frame && roll(2) ? 1.0f : 0.5f;                                                                \
-            g_switch = mode == 1 || (mode == 2 && (tick / 3) % 2 == 0);                                               \
             if (roll(20) == 0) g_drawScale = spread(0.5f, 2.0f);                                                      \
             for (int i = 0; i < 8; i++) g_stageRegions.marked[i] = roll(4) != 0;                                      \
             if (count != 0 && roll(3) == 0) pickups[roll(count)].query.results = &results;                            \
@@ -262,29 +257,20 @@ int main() {
     if (failures != 0) printf("the asks' bounds are wrong\n");
     unsigned long compared = 0, without = 0, with = 0;
     for (unsigned seed = 1; seed <= 600; seed++) {
-        const int mode = (int)(seed % 3);   // the switch off, on, turning
         g_matrices = 0;
-        const std::vector<uint64_t> expected = run_original(seed, mode, 30);
-        const unsigned long pushes = g_matrices;
+        const std::vector<uint64_t> expected = run_original(seed, 30);
+        without += g_matrices;
         g_matrices = 0;
-        const unsigned long asked = g_asks;
-        const std::vector<uint64_t> got = run_patched(seed, mode, 30);
+        const std::vector<uint64_t> got = run_patched(seed, 30);
+        with += g_matrices;
         compared += expected.size();
-        if (mode == 1) {
-            without += pushes;
-            with += g_matrices;
-        }
         if (expected != got) {
             printf("the pickups differ for seed %u (%zu words against %zu)\n", seed, got.size(), expected.size());
             failures++;
         }
-        if (mode == 0 && (g_asks != asked || g_matrices != pushes)) {
-            printf("switched off, the walks still differ (seed %u)\n", seed);
-            failures++;
-        }
     }
     if (!g_asks || with >= without) {
-        printf("switched on, nothing was asked for or no matrix was left out (%lu of %lu)\n", with, without);
+        printf("nothing was asked for or no matrix was left out (%lu of %lu)\n", with, without);
         failures++;
     }
     printf("object walks: %lu words compared, %lu of %lu pushes made, %d differences\n", compared, with, without,

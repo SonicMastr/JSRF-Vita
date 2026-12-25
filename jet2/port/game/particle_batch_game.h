@@ -12,8 +12,7 @@
 #include "bone_palette.h"
 #include "particle_batch.h"
 
-extern "C" int jet2_m52_batch_on(void);                                          // particle_batch_vita.cpp
-extern "C" int jet2_batch_banked(const uint32_t * program, uint32_t attributes);
+extern "C" int jet2_batch_banked(const uint32_t * program, uint32_t attributes);   // particle_batch_vita.cpp
 extern "C" void jet2_batch_refused(unsigned why);   // logs each reason once, for a device run
 
 extern DWORD g_progressLayouts[];
@@ -68,7 +67,7 @@ public:
 private:
 	// Whether the system is one the batch takes, and then the mesh's corners in the batch; mesh_ is set only then.
 	void take(Progress * mesh, bool frames) {
-		if (frames || mesh == NULL || !jet2_m52_batch_on()) return;
+		if (frames || mesh == NULL) return;
 		if (*reinterpret_cast<const void * const * const *>(mesh) != _ZTV8Progress + 2) return jet2_batch_refused(1);
 		if (mesh->drawMode != 4 || mesh->entryList == NULL || mesh->matrixCount != 1 || (mesh->flags & 0x10) ||
 		    mesh->shaderIndex >= 4 || mesh->drawEntryRange != &Progress::DrawEntryPrimitives)

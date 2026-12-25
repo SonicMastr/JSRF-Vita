@@ -1,29 +1,23 @@
-// The pixel shader of a state seen before, found by comparing the words it is made from (host/device.cpp's Prepare,
-// when a word of the pixel key was written). 99th Street changes these words 628 times a frame between few states,
-// and each time Jet2 made the 48 words of the key (MakePixelKey) and hashed and compared its 192 bytes (PixelShader):
-// some 700 cycles a change (CPU capture m31r-street). Here the live words are compared with a copy kept with the
-// shader, at the cost of one compare.
+// The pixel shader of a state seen before, found by a digest of the words it is made from (host/device.cpp's Prepare,
+// when a word of the pixel key was written). 99th Street changes these words some 630 times a frame between few states,
+// and making the 48 words of the key (MakePixelKey) and hashing and comparing its 192 bytes (PixelShader) each time
+// costs some 700 cycles a change (CPU capture m31r-street).
 //
-// The copy holds every word MakePixelKey reads, and the inputs given beside the state (combiners, the stages'
-// dimensions, the host's switches), so a hit names the same key. The set a state is looked for in is chosen by a few
-// of its words: that only places it, the compare decides.
+// The digest covers every word MakePixelKey reads, and the inputs given beside the state (combiners, the stages'
+// dimensions, the host's switches), so two states with one digest name the same key.
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#if defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
-
 #include "pixel_windows.h"
 #include "prepare_parts.h"
 
 namespace jet2::device {
 
-class PixelKeyMemo {
-public:
+// The words the key is made from.
+struct PixelKeyWords {
     struct Range {
         uint16_t first, count;
     };
@@ -42,118 +36,25 @@ public:
     static constexpr Range kStage = { uint16_t(word::kAlphaKill), 11 };
 
     static constexpr unsigned kInputs = 6;
-    static constexpr unsigned kWords = kInputs + 43 + 4 * 11;
-
-    // The shader of the state the words are now, or null.
-    const void * find(const uint32_t * render, const uint32_t * stages, const uint32_t (&inputs)[kInputs]) const {
-        const Set & set = sets_[set_of(render, stages, inputs)];
-        for (const Entry & entry : set.way)
-            if (entry.shader && same(entry.words, render, stages, inputs)) return entry.shader;
-        return nullptr;
-    }
-
-    // Keeps shader for the state the words are now, in place of the older of its set's two.
-    void put(const uint32_t * render, const uint32_t * stages, const uint32_t (&inputs)[kInputs],
-             const void * shader) {
-        Set & set = sets_[set_of(render, stages, inputs)];
-        Entry & entry = set.way[set.next ^= 1];
-        uint32_t * to = entry.words;
-        memcpy(to, inputs, sizeof inputs);
-        to += kInputs;
-        for (const Range & range : kRender) {
-            memcpy(to, render + range.first, range.count * 4);
-            to += range.count;
-        }
-        for (unsigned stage = 0; stage < 4; stage++, to += kStage.count)
-            memcpy(to, stages + stage * kPreparedStageWords + kStage.first, kStage.count * 4);
-        entry.shader = shader;
-    }
-
-private:
-    static constexpr unsigned kSets = 32;
-
-    struct alignas(32) Entry {
-        uint32_t words[kWords] = {};
-        const void * shader = nullptr;
-    };
-    struct Set {
-        Entry way[2];
-        unsigned next = 0;
-    };
-
-    static unsigned set_of(const uint32_t * render, const uint32_t * stages, const uint32_t (&inputs)[kInputs]) {
-        uint32_t h = render[word::kPsRgbInputs0] * 2654435761u;
-        h ^= (render[word::kPsAlphaInputs0] + (render[word::kPsCombinerCount] << 7)) * 2246822519u;
-        h ^= (render[word::kPsFinalAbcd] + stages[word::kColorOp] + (inputs[1] << 8 ^ inputs[2] << 16 ^ inputs[0])) *
-             3266489917u;
-        return h >> (32 - 5);
-    }
-
-    // Four words at a time in one register, and one look at it at the end (compare.h says why intrinsics).
-    class Differences {
-    public:
-        void add(const uint32_t * a, const uint32_t * b, unsigned count) {
-#if defined(__ARM_NEON)
-            for (; count >= 4; count -= 4, a += 4, b += 4)
-                four_ = vorrq_u32(four_, veorq_u32(vld1q_u32(a), vld1q_u32(b)));
-#endif
-            for (unsigned i = 0; i < count; i++) rest_ |= a[i] ^ b[i];
-        }
-        bool any() const {
-#if defined(__ARM_NEON)
-            const uint32x2_t halves = vorr_u32(vget_low_u32(four_), vget_high_u32(four_));
-            return (rest_ | vget_lane_u32(vpmax_u32(halves, halves), 0)) != 0;
-#else
-            return rest_ != 0;
-#endif
-        }
-
-    private:
-#if defined(__ARM_NEON)
-        uint32x4_t four_ = vdupq_n_u32(0);
-#endif
-        uint32_t rest_ = 0;
-    };
-
-    static bool same(const uint32_t * kept, const uint32_t * render, const uint32_t * stages,
-                     const uint32_t (&inputs)[kInputs]) {
-        Differences differences;
-        differences.add(kept, inputs, kInputs);
-        kept += kInputs;
-        for (const Range & range : kRender) {
-            differences.add(kept, render + range.first, range.count);
-            kept += range.count;
-        }
-        for (unsigned stage = 0; stage < 4; stage++, kept += kStage.count)
-            differences.add(kept, stages + stage * kPreparedStageWords + kStage.first, kStage.count);
-        return !differences.any();
-    }
-
-    Set sets_[kSets];
 };
 
-// Every word the copy holds is one whose writing makes the pixel key again, and they are kWords with the inputs.
-constexpr bool pixel_memo_words_mark_the_key() {
-    unsigned words = PixelKeyMemo::kInputs;
-    for (const PixelKeyMemo::Range & range : PixelKeyMemo::kRender) {
+// Every word the key is made from is one whose writing makes the pixel key again.
+constexpr bool pixel_key_words_mark_the_key() {
+    for (const PixelKeyWords::Range & range : PixelKeyWords::kRender)
         for (unsigned at = range.first; at < unsigned(range.first) + range.count; at++)
             if (!(kWordParts[at] & kPartPixelKey)) return false;
-        words += range.count;
-    }
     for (unsigned stage = 0; stage < 4; stage++) {
-        const unsigned first = kPreparedRenderWords + stage * kPreparedStageWords + PixelKeyMemo::kStage.first;
-        for (unsigned at = first; at < first + PixelKeyMemo::kStage.count; at++)
+        const unsigned first = kPreparedRenderWords + stage * kPreparedStageWords + PixelKeyWords::kStage.first;
+        for (unsigned at = first; at < first + PixelKeyWords::kStage.count; at++)
             if (!(kWordParts[at] & kPartPixelKey)) return false;
-        words += PixelKeyMemo::kStage.count;
     }
-    return words == PixelKeyMemo::kWords;
+    return true;
 }
-static_assert(pixel_memo_words_mark_the_key());
+static_assert(pixel_key_words_mark_the_key());
 
-// The same by a 128-bit digest of the live words instead of a copy of them (JET2_M33_PIXELDIGEST). Comparing with the
-// copy read the 93 words kept with the shader, 12 lines of memory mostly not in the cache, for each of a set's two
-// ways: 1.5 ms a frame on 99th Street for some 630 changes (CPU capture m3310-street). The live words are in the cache,
-// and the entry compared is one line.
+// The digest is 128 bits of the live words, not a copy of them: the live words are in the cache and the memo's entry
+// compared is one line, where comparing with a copy kept with each shader read the 93 words of each of a set's two
+// ways, 12 lines of memory mostly not in the cache (1.5 ms a frame on 99th Street, CPU capture m3310-street).
 //
 // The digest is NH (the hash of UMAC): the words, each with a fixed random key added, multiplied in pairs to 64 bits
 // and summed in two lanes. For any two different states the chance that keys chosen at random give the same sum is
@@ -166,13 +67,13 @@ struct PixelDigest {
 };
 
 namespace pixel_digest {
-// The windows name exactly the words of PixelKeyMemo's ranges.
+// The windows name exactly the words of PixelKeyWords.
 constexpr bool windows_match() {
     bool named[146] = {}, wanted[146] = {};
     for (const Window & window : kRenderWindows)
         for (unsigned i = 0; i < 4; i++)
             if (window.used[i]) named[window.first + i] = true;
-    for (const PixelKeyMemo::Range & range : PixelKeyMemo::kRender)
+    for (const PixelKeyWords::Range & range : PixelKeyWords::kRender)
         for (unsigned at = range.first; at < unsigned(range.first) + range.count; at++) wanted[at] = true;
     for (unsigned at = 0; at < 146; at++)
         if (named[at] != wanted[at]) return false;
@@ -181,8 +82,8 @@ constexpr bool windows_match() {
         for (unsigned i = 0; i < 4; i++)
             if (window.used[i]) stage[window.first + i] = true;
     for (unsigned at = 0; at < 32; at++)
-        if (stage[at] != (at >= PixelKeyMemo::kStage.first &&
-                          at < unsigned(PixelKeyMemo::kStage.first) + PixelKeyMemo::kStage.count))
+        if (stage[at] != (at >= PixelKeyWords::kStage.first &&
+                          at < unsigned(PixelKeyWords::kStage.first) + PixelKeyWords::kStage.count))
             return false;
     return true;
 }
@@ -255,37 +156,18 @@ constexpr WindowPlaces make_places() {
 inline constexpr WindowPlaces kPlaces = make_places();
 }  // namespace pixel_digest
 
-inline PixelDigest pixel_key_digest(const uint32_t * render, const uint32_t * stages,
-                                    const uint32_t (&inputs)[PixelKeyMemo::kInputs]) {
-    using namespace pixel_digest;
-    static_assert(PixelKeyMemo::kInputs == 6, "two windows of inputs");
-    const uint32_t tail[4] = { inputs[4], inputs[5], 0, 0 };
-    Sums sums = { 0, 0 };
-    unsigned at = 0;
-    const auto add = [&](Lanes value) { sums += product_of(value, at++); };
-    add(load(inputs));
-    add(load(tail));
-    for (const Window & window : kRenderWindows) add(load(render + window.first) & load(window.used));
-    for (unsigned stage = 0; stage < 4; stage++)
-        for (const Window & window : kStageWindows)
-            add(load(stages + stage * kPreparedStageWords + window.first) & load(window.used));
-    PixelDigest digest;
-    memcpy(digest.lane, &sums, sizeof digest.lane);
-    return digest;
-}
-
-// pixel_key_digest, where the state differs from the one digested last only in the words of the windows in changed
-// and in the inputs: each window's share of the sum is kept, so a write of a word or two costs one or two windows and
-// not the 28 (JET2_M47_DIGEST). The shares are added mod 2^64, so a share can be taken out and a new one put in, and
-// the answer is pixel_key_digest's own. changed must hold every window a word was written in since the last call
+// The digest of a state: the sum over the windows (pixel_windows.h) of each window's share, kept window by window, so
+// that a state that differs from the one digested last only in the words of the windows in changed and in the inputs
+// costs those windows and not all 28. The shares are added mod 2^64, so a share can be taken out and a new one put in,
+// and the answer is the sum over them all. changed must hold every window a word was written in since the last call
 // (PreparedParts::take_key_windows).
 class PixelKeyDigester {
 public:
     PixelDigest of(const uint32_t * render, const uint32_t * stages,
-                   const uint32_t (&inputs)[PixelKeyMemo::kInputs], uint32_t changed) {
+                   const uint32_t (&inputs)[PixelKeyWords::kInputs], uint32_t changed) {
         using namespace pixel_digest;
         uint32_t other = 0;
-        for (unsigned i = 0; i < PixelKeyMemo::kInputs; i++) {
+        for (unsigned i = 0; i < PixelKeyWords::kInputs; i++) {
             other |= inputs[i] ^ inputs_[i];
             inputs_[i] = inputs[i];
         }

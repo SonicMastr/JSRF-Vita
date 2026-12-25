@@ -1,4 +1,4 @@
-// M52 step 1 on the Vita: the switch, and whether the shader bank holds a particle program (particle_batch_game.h).
+// M52 step 1 on the Vita: whether the shader bank holds a particle program (particle_batch_game.h).
 #include <string>
 
 #include <windows.h>
@@ -6,19 +6,9 @@
 #include "host.h"
 #include "xd3d.h"
 
-#include "../profile/ab_switch.h"
-
 extern "C" int jet2_gxm_vertex_banked(const char * source, uint32_t length, uint32_t attributes);   // gxm/gpu_gxm.cpp
 
-namespace {
-
-jet2::ab::Switch particle_batch("JET2_M52_BATCH");
-
-}  // namespace
-
 extern "C" {
-
-int jet2_m52_batch_on(void) { return particle_batch.on(); }
 
 // `program`: the header word, then four words an instruction, as the game gives CreateVertexShader.
 int jet2_batch_banked(const uint32_t * program, uint32_t attributes) {

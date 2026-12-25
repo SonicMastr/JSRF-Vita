@@ -78,7 +78,6 @@ struct Jet2ListJob {
     unsigned job_us;
     UINT hiddenObjects, meshesAsked, meshesHidden;
     // the static and transparent objects (types 0 and 3) with a model, in the walk's order; product and depth are not set
-    int staticsWanted;
     Jet2ListEntry * statics;  // capacity of them
     UINT staticsMade;         // published: entries below this are written, and their answers (jet2_list_publish)
     UINT staticsDone;         // ... and no more come
@@ -244,7 +243,7 @@ static void jet2_list_run(void * argument) {
     job.answerCount = 0;
     job.hiddenObjects = job.meshesAsked = job.meshesHidden = 0;
     job.staticMeshes = job.staticMeshesHidden = job.staticHidden = 0;
-    if (job.staticsWanted) jet2_list_statics(job);
+    jet2_list_statics(job);
     jet2_list_publish(&job.staticsDone, 1);
     for (UINT i = 0; i < in.visuals->count; i++) {
         if (!(in.visible[i >> 5] & (1 << (i & 0x1F)))) continue;
@@ -327,11 +326,6 @@ extern "C" void jet2_list_begin(unsigned filter) {
         jet2_list_wait_job();
         s_jet2Started = 0;
     }
-    const int statics = jet2_list_statics_on();
-    if (!(jet2_list_takes() || jet2_list_draws() || jet2_list_answers() || jet2_list_skips() || statics ||
-          jet2_list_counting() || jet2_list_checking())) {
-        return;
-    }
     if (s_jet2Stage == NULL || filter != s_jet2Filter) return;
     Jet2ListJob & job = s_jet2Job;
     Jet2ListInputs & in = job.in;
@@ -345,7 +339,6 @@ extern "C" void jet2_list_begin(unsigned filter) {
     in.near_plane = g_someMin;
     in.far_plane = g_someMax;
     job.overflow = 0;
-    job.staticsWanted = statics || jet2_list_checking();
     job.staticsMade = 0;
     job.staticsDone = 0;
     s_jet2Started = 1;
@@ -430,7 +423,7 @@ static const Jet2ListJob * jet2_list_job_for(StageBin * stage) {
 // run. Asked at every ListSorted, so the next job is made for the stage that was asked for.
 static int jet2_list_take(StageBin * stage, float * nearest) {
     const Jet2ListJob * job = jet2_list_job_for(stage);
-    if (job == NULL || !jet2_list_takes() || jet2_list_checking()) return 0;
+    if (job == NULL || jet2_list_checking()) return 0;
     for (UINT i = 0; i < job->count; i++) {   // as the walk appends them
         const Jet2ListEntry & entry = job->entries[i];
         StageDraw & draw = stage->draws[i];
@@ -451,10 +444,10 @@ static int jet2_list_take(StageBin * stage, float * nearest) {
     return 1;
 }
 
-// The game's own list has been made: is the job's the same? (counting and checking)
+// The game's own list has been made: is the job's the same? (checking: else the job's list is taken where it is usable)
 static void jet2_list_compare(StageBin * stage, float nearest) {
     const Jet2ListJob * job = s_jet2Usable;
-    if (job == NULL || !(jet2_list_counting() || jet2_list_checking())) return;
+    if (job == NULL || !jet2_list_checking()) return;
     int differ = job->count != stage->drawCount || memcmp(&job->nearest, &nearest, sizeof nearest) != 0;
     StageDraw * draw = stage->drawList;
     for (UINT i = 0; !differ && i < job->count; i++) {
@@ -479,10 +472,7 @@ extern "C" void jet2_list_draw_begin(void * stage) {
     s_jet2MustHide = 0;
     jet2_known_meshes.count = 0;
     const Jet2ListJob * job = s_jet2Usable;
-    if (job == NULL || job->in.stage != stage ||
-        !(jet2_list_draws() || jet2_list_answers() || jet2_list_skips() || jet2_list_checking())) {
-        return;
-    }
+    if (job == NULL || job->in.stage != stage) return;
     if (memcmp(job->in.view, GetCurrentMatrixPointer(), sizeof job->in.view) != 0 ||
         memcmp(job->in.volume, g_viewVolume, sizeof job->in.volume) != 0 ||
         memcmp(&job->in.near_plane, &g_someMin, 4) != 0 || memcmp(&job->in.far_plane, &g_someMax, 4) != 0) {
@@ -507,7 +497,7 @@ static int jet2_list_same_model(const Jet2ListEntry & entry, const Progress * pr
 
 // The drawMode (2 or 6) of an object DrawSorted may leave out, as nothing of it would be drawn; 0: draw it.
 extern "C" int jet2_list_hidden(void * stage, void * entryOfList) {
-    if (!jet2_list_skips() || jet2_list_checking()) return 0;
+    if (jet2_list_checking()) return 0;
     StageBin * bin = (StageBin *)stage;
     const StageDraw * draw = (const StageDraw *)entryOfList;
     const Jet2ListEntry * entry = jet2_list_entry(s_jet2Drawn, bin, draw);
@@ -526,7 +516,6 @@ static void jet2_list_know(const Jet2ListJob & job, const Jet2ListEntry & entry,
         s_jet2MustHide = 1;
         s_jet2CountWas = g_objectCount;
     }
-    if (!(jet2_list_answers() || checking)) return;
     jet2_known_meshes.meshes = entry.meshes;
     jet2_known_meshes.count = entry.meshCount;
     jet2_known_meshes.flags = entry.flags;
@@ -542,7 +531,7 @@ extern "C" void jet2_list_matrix(void * stage, void * entryOfList) {
     StageDraw * draw = (StageDraw *)entryOfList;
     const Jet2ListEntry * entry = jet2_list_entry(s_jet2Drawn, bin, draw);
     const int checking = jet2_list_checking();
-    if (entry == NULL || !jet2_list_draws() || checking) {
+    if (entry == NULL || checking) {
         MultiMatrix(draw->object->matrix);
         if (entry != NULL && checking) {
             s_jet2Numbers.differ_matrix += memcmp(GetCurrentMatrixPointer(), entry->product, sizeof entry->product) != 0;
@@ -573,7 +562,7 @@ extern "C" void jet2_list_static_begin(void * stagePointer, unsigned type) {
     s_jet2StaticEntry = NULL;
     s_jet2MustHide = 0;
     jet2_known_meshes.count = 0;
-    if (!s_jet2Started || !job.staticsWanted || !(jet2_list_statics_on() || jet2_list_checking())) return;
+    if (!s_jet2Started) return;
     if (in.stage != stage || in.visuals != stage->fileVisuals || in.models != stage->models ||
         memcmp(in.view, GetCurrentMatrixPointer(), sizeof in.view) != 0 ||
         memcmp(in.visible, g_stageRegions.visible, sizeof in.visible) != 0 ||
@@ -636,8 +625,7 @@ extern "C" int jet2_list_static_hidden(void * stagePointer, void * objectPointer
         s_jet2Static = NULL;
         return 0;
     }
-    if (!jet2_list_skips() || jet2_list_checking() || !s_jet2StaticEntry->hidden ||
-        !jet2_list_same_model(*s_jet2StaticEntry, progress)) {
+    if (jet2_list_checking() || !s_jet2StaticEntry->hidden || !jet2_list_same_model(*s_jet2StaticEntry, progress)) {
         return 0;
     }
     s_jet2Numbers.static_skipped++;

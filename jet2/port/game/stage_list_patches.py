@@ -78,7 +78,7 @@ GAME_EDITS = [
      1, 'the list job reads the stage as this unit does'),
     (SORTED, LIST_END,
      LIST_END.replace('\treturn nearest;\n',
-                      '\tjet2_list_compare(this, nearest);   // [jet2/port/game] counting: the job\'s the same?\n'
+                      '\tjet2_list_compare(this, nearest);   // [jet2/port/game] checking: the job\'s the same?\n'
                       '\treturn nearest;\n'),
      1, 'the job\'s list is compared with the game\'s'),
     (SORTED, LIST_WALK,

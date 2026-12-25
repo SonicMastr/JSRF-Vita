@@ -135,29 +135,18 @@ are the game's byte for byte.
 
 | Variable | What it does |
 |---|---|
-| `JET2_M40_TRIANGLES` | a speed switch, on by default (`=0` the game's own tests; `JET2_AB` compares) |
 | `JET2_M40_COUNT=1` | a line a second (`m40:`): the walks' time a step and what they tested |
 | `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the filter would have thrown out, and must be 0 |
 
-## The speed switches of M33 (`JET2_M33_*`)
+## Two ways in one run (`JET2_AB`)
 
-Each is on by default and does the same work another way; `--env <NAME>=0` turns it off for a run, and `JET2_AB=<name>`
-turns it on and off in one run (`profile/ab_switch.h`).
+A way of doing the same work faster is measured against the old one in a single run: `jet2::ab::Switch name("JET2_<NAME>")`
+(`profile/ab_switch.h`) picks between them, `--env JET2_<NAME>=0` keeps the old one for a run, and
+`--env JET2_AB=JET2_<NAME>` turns it on and off every three seconds (`JET2_AB_SECONDS`), which
+`tools/razor/ab_lines.py <log>` compares. When the new way has won, the old one and the switch are deleted.
 
-| Switch | Thread | What it changes |
-|---|---|---|
-| `JET2_M33_SAMPLE` | device | a kept draw's two sample words are compared by the verify worker, not at the draw |
-| `JET2_M45_LOOKS` | device | a kept draw's sample words are looked at every second frame, half of the table in each |
-| `JET2_M33_TABLE` | device | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
-| `JET2_M33_PIXELKEY` | device | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
-| `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
-| `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
-| `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
-| `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
-| `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
-| `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
-| `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
-| `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
+One is left: `JET2_M33_READAHEAD`, with which the replay on the device thread preloads the call ring's lines ahead of the
+record it plays.
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 
@@ -203,38 +192,25 @@ vertices of their meshes: a vertex program whose position is not linear in ATTR0
 than one run, and any other (a mesh whose runs could not be made, or drawn as
 another topology than it was made for).
 
-## The speed switches of M44 (`JET2_M44_*`)
-
-The game thread's small maths, each made another way with the game's values (`game/maths_patches.py`); on by default,
-`--env <NAME>=0` for the game's code. `tests/game/test_m44_maths.py` compares each with the game's.
-
-| Switch | What it changes |
-|---|---|
-| `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
-| `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
-
-## The object walks' matrices and sphere tests (`JET2_M50_*`)
+## The object walks' matrices and sphere tests
 
 A stage object or pickup is placed with a push, a translation, up to three turns, a scale and a store, each a call that
 loads the rows the one before has just stored. `jet2_push_placed` (`engine/MatrixStack.cpp`) does the same steps on
 registers and writes once; `jet2_billboard_bone` does the same for a billboard mesh's matrix without moving the stack
-(`game/place_patches.py`). On by default, `--env JET2_M50_PLACE=0` for the game's calls. `tests/game/test_place.py`
-runs every patched place both ways.
+(`game/place_patches.py`). `tests/game/test_place.py` runs every such place as the game's statements and as the port's.
 
-The sphere tests after them read a sphere NEON has just written, and finish with several transfers to the core.
-`JET2_M50_CULL` (on by default) tests in registers and gives the core one word: `IsMeshVisible` and `TestModelVisible`
-without writing a matrix, `CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw
-would turn down is passed by before its matrix is made. The same test holds each answer to the game's and the NEON
-sphere test to the scalar one.
+The sphere tests after them would read a sphere NEON has just written, and finish with several transfers to the core.
+They test in registers and give the core one word: `IsMeshVisible` and `TestModelVisible` without writing a matrix,
+`CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw would turn down is passed by
+before its matrix is made. The same test holds each answer to the game's and the NEON sphere test to the scalar one.
 
-## A particle system's quads are one draw (`JET2_M52_BATCH`)
+## A particle system's quads are one draw
 
 The game draws a system of mesh particles with one mesh draw a particle (168 quads in 12 systems at 99th Street).
 `CParticleSystem::DrawKind3` now takes the particles of a system whose mesh is one quad (drawing mode 4, one node, one
 part of two triangles) into one draw of up to 21 particles (`game/particle_batch.h`, `game/particle_batch_game.h`):
 the same corners in the same order, each particle's matrix in the constants the game's skinning uses, and its alpha in
-the vertex. Any other system takes the game's path. On by default; `--env JET2_M52_BATCH=0` for the game's draws, or
-`JET2_AB=JET2_M52_BATCH` to alternate in one run.
+the vertex. Any other system takes the game's path.
 
 The draw needs four vertex programs in the shader bank: the game's progress programs of draw mode 4
 (`g_progressProgram04`, `14`, `24`, `34`), changed to take the colour from the vertex (`tools/jet2shaders/extract.py`

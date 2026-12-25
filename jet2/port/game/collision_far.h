@@ -17,9 +17,8 @@
 // writes that one, once a model. This holds with a count at its most too, which writes on into the last record: a
 // record's bytes are those of the last write to each.
 //
-//   JET2_M40_TRIANGLES   the switch (on; =0 the game's walk). Read once a RunQueries and once a CollectObjectTriangles.
 //   JET2_M40_CHECK=1     the game's path runs for every triangle, and the line counts those it keeps that the filter
-//                        would have thrown out: "differ", which must be 0. Read once, at the first walk.
+//                        would have thrown out: "differ", which must be 0. Read once, at the first step.
 //   JET2_M40_COUNT=1     a line a second in the log: the walks' time and what they tested. CHECK has it too.
 #pragma once
 
@@ -29,9 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The switch is in a port unit (profile/collision_numbers.cpp), as the other walks' switches are; so are the clock and
-// the log.
-extern "C" int jet2_far_triangles_on(void);
+// The clock and the log are in a port unit (profile/collision_numbers.cpp).
 extern "C" unsigned long long jet2_far_now_us(void);
 extern "C" void jet2_far_line(const char * line);
 
@@ -52,7 +49,7 @@ struct Numbers {
 };
 
 inline Numbers numbers;
-inline int mode = -1;                      // kCount, kCheck: read at the first walk
+inline int mode = -1;                      // kCount, kCheck: read at the first step
 inline unsigned long long step_start, last_line;
 inline const void * seen[256];             // this step's transformed models, to count those transformed again
 inline unsigned seen_count;
@@ -64,12 +61,6 @@ inline void read_mode() {
 }
 
 inline bool checking() { return (mode & kCheck) != 0; }
-
-// At the start of a walk: whether the filter is on.
-inline bool start() {
-    if (mode < 0) read_mode();
-    return jet2_far_triangles_on() != 0;
-}
 
 // The query's box, ready to compare with vertices held as x, y, z, w: the w lane never says "outside".
 struct Box {

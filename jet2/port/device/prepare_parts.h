@@ -159,9 +159,9 @@ struct PrepareCensus {
     }
 };
 
-// A word read by a load into a core register. The change tests that read their inputs where they lie
-// (JET2_M56_INPUTS) are made of these: the arrays the other tests build are copied with NEON and compared in core
-// registers (CPU capture m3317-street: the two tests below 0.65 ms a frame, the vertex key's copy beside them).
+// A word read by a load into a core register. The change tests that read their inputs where they lie are made of
+// these: an array of the inputs, built to compare it, would be copied with NEON and compared in core registers (CPU
+// capture m3317-street: the two tests below built so were 0.65 ms a frame, the vertex key's copy beside them).
 // volatile: else clang takes a float it has loaded already out of its NEON register, lane by lane.
 typedef uint32_t __attribute__((may_alias)) AliasedWord;
 __attribute__((always_inline)) inline uint32_t core_word(const void * at) {
@@ -190,7 +190,6 @@ class PreparedParts {
 public:
     PrepareMode mode = PrepareMode::kParts;
     PrepareCensus census;
-    bool few_words = false;   // compare a part's inputs in core registers (compare.h words_differ_few)
 
     // Whether what Prepare remembers across draws beside its parts (pixel_key_memo.h) may answer: not while every part
     // is made in full, which the parts are checked against.
@@ -308,7 +307,7 @@ private:
     bool stale(uint32_t part, PrepareCensusPart counted, const uint32_t (&now)[N], uint32_t (&last)[N]) {
         uint32_t differs = 0;
         if constexpr (N % 4 == 0)
-            differs = few_words ? words_differ_few<N>(now, last) : words_differ(now, last, sizeof now);
+            differs = words_differ_few<N>(now, last);
         else
             for (size_t i = 0; i < N; i++) differs |= now[i] ^ last[i];
         const uint32_t again = (dirty_ & part) | differs;

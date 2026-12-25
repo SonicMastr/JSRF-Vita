@@ -94,12 +94,6 @@ bool HostWatchFree(void *) { return false; }
 namespace jet2::device {
 static void test_log(const char * line) { HostLog("%s", line); }
 Tracker tracker(&test_log);
-ab::Switch pixel_memo("JET2_M33_PIXELKEY");
-ab::Switch prepare_fast("JET2_M33_PREPARE");
-ab::Switch quick_inputs("JET2_M56_INPUTS");
-ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
-ab::Switch changed_windows("JET2_M47_DIGEST");
-ab::Switch scalar_compare("JET2_M33_SCALAR");
 bool timing, sampled, frame_dumps;
 uint64_t heavy_us;
 HandleGenerations handles;
@@ -309,10 +303,6 @@ int main(int argc, char ** argv) {
 	const int draws = argc > 2 ? atoi(argv[2]) : 200000;
 	s_random.seed(seed);
 	SetUp();
-	// the switches that may turn during a run do, every few hundred draws, in every mode
-	setenv("JET2_AB", "JET2_M56_INPUTS", 1);
-	setenv("JET2_AB_SECONDS", "1", 1);
-	jet2::ab::start([](const char *) {});
 	// a third argument, "parts" or "full" (any with BASELINE): a line a draw of what the record holds, for comparing
 	// two builds or two modes, instead of the check
 	bool digests = argc > 3;
@@ -326,7 +316,6 @@ int main(int argc, char ** argv) {
 	static DrawRecord r;
 	unsigned failed = 0, prepared = 0;
 	for (int i = 0; i < draws; i++) {
-		if (i % 700 == 0) jet2::ab::frame_end((uint64_t)(i / 700 + 1) * 2000000u);
 		if (Once(2)) ChangeSomething();
 		if (Once(10)) ChangeSomething();
 		const Place place = (Place)(Once(4) ? Roll(5) : PLACE_MIDDLE);

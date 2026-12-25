@@ -391,7 +391,7 @@ TEST_CASE("prepare parts: the device line gives the draws prepared and the parts
     CHECK(counters.prepare_census.prepared == 0);
 }
 
-// JET2_M56_INPUTS: the change tests that read their inputs where they lie answer as the ones that build them.
+// The change tests that read their inputs where they lie answer as the ones that build them.
 
 namespace {
 
@@ -421,10 +421,9 @@ TEST_CASE("prepare parts: pixel constants left unbuilt for a default draw answer
         uint32_t inputs[16] = { kOne, kOne, kOne, kOne, kOne, kOne, kOne, kOne };
         // a draw that says "scaled" may still have the default words
         if (scaled && random() % 2) inputs[random() % 16] = random() % 3;
-        const bool use_quick = random() % 6 != 0;   // the switch turns
         bool made;
-        if (use_quick && quick.pixel_constants_unchanged(scaled)) made = false, unbuilt++;
-        else made = quick.pixel_constants(inputs, use_quick && !scaled);
+        if (quick.pixel_constants_unchanged(scaled)) made = false, unbuilt++;
+        else made = quick.pixel_constants(inputs, !scaled);
         REQUIRE(made == plain.pixel_constants(inputs));
         REQUIRE(quick.marked() == plain.marked());
     }
@@ -441,9 +440,8 @@ TEST_CASE("prepare parts: the viewport's inputs read where they lie answer as th
         some_marks(random, [&](auto change) { change(quick), change(plain); });
         if (random() % 3 == 0) inputs[random() % 12] ^= 1u << (random() % 32);
         const uint32_t * n = inputs;
-        const bool use_quick = random() % 6 != 0;
         bool made;
-        if (use_quick && quick.geometry_unchanged(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11]))
+        if (quick.geometry_unchanged(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11]))
             made = false, unbuilt++;
         else made = quick.geometry(inputs);
         REQUIRE(made == plain.geometry(inputs));
@@ -465,6 +463,6 @@ TEST_CASE("prepare parts: the vertex constants' key compared from its sources as
         const bool same = memcmp(now, last, sizeof now) == 0;
         CHECK(vertex_key_unchanged(last, now[0], now[1], now[2], now[3], now[4], now[5], now[6], reverse) == same);
         memcpy(last, now, sizeof now);
-        if (random() % 16 == 0) last[11] = 1;   // as written by the other way: never equal
+        if (random() % 16 == 0) last[11] = 1;   // a sixth header word that is not zero is never equal
     }
 }

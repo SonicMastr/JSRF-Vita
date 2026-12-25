@@ -1,6 +1,7 @@
 // The walks' matrices and sphere tests in registers (jet2/port/game/place_walks.h, place_patches.py) beside the game's
-// statements. Every patched place runs both ways on equal random matrix stacks and items and must leave the same stack
-// up to its top and the same stored matrices; TestModelVisible and IsMeshVisible must answer the same; a pickup must be
+// statements. Every patched place runs as the game's statements and as the port's on equal random matrix stacks and
+// items and must leave the same stack up to its top and the same stored matrices; TestModelVisible and IsMeshVisible,
+// the game's and the port's, must answer the same; a pickup must be
 // passed by exactly when GetFadeInView would turn it down; and the NEON sphere test must answer as the scalar one for
 // any values. The game's texts are written by test_place.py into a folder outside the repository; the matrix library
 // is jet2/port/engine/MatrixStack.cpp with its NEON paths over the shim.
@@ -71,10 +72,6 @@ float32x2_t vrsqrte_f32(float32x2_t) { abort(); }
 float32x2_t vrsqrts_f32(float32x2_t, float32x2_t) { abort(); }
 float vget_lane_f32(float32x2_t, int) { abort(); }
 
-static int g_place_on, g_cull_on;
-static int jet2_m50_place_on() { return g_place_on; }
-static int jet2_m50_cull_on() { return g_cull_on; }
-
 static float g_draw_scale = 1.0f;
 static float DrawScale() { return g_draw_scale; }
 static float FAbs(float x) { return fabsf(x); }
@@ -141,8 +138,14 @@ static struct {
 static const Jet2MeshAnswer * jet2_known_mesh(ProgressMesh *, int) { return nullptr; }
 static void jet2_list_mesh_differs() {}
 
-#include "model.inc"
-#include "mesh.inc"
+namespace game_way {
+#include "model_game.inc"
+#include "mesh_game.inc"
+}
+namespace port_way {
+#include "model_port.inc"
+#include "mesh_port.inc"
+}
 
 struct CActBase {
     int GetFadeInView(float * out);
@@ -284,8 +287,7 @@ void check_places(unsigned trial) {
             point_at(run);
             memcpy(g_stack, before.cells, sizeof g_stack);
             g_head = &g_stack[before.head][0];
-            g_place_on = way;
-            (walk.*kPlaces[n])();
+            (walk.*kPlaces[n][way])();
             after[way].take();
             results[way] = run;
         }
@@ -316,11 +318,11 @@ void check_tests(unsigned trial) {
     for (int way = 0; way < 2; way++) {
         memcpy(g_stack, before.cells, sizeof g_stack);
         g_head = &g_stack[before.head][0];
-        g_cull_on = way;
         depth[way] = -123.0f;
-        visible[way] = TestModelVisible(&model, &depth[way]);
+        visible[way] = way ? port_way::TestModelVisible(&model, &depth[way])
+                           : game_way::TestModelVisible(&model, &depth[way]);
         g_cell = -123.0f;
-        meshed[way] = IsMeshVisible(flags, &mesh);
+        meshed[way] = way ? port_way::IsMeshVisible(flags, &mesh) : game_way::IsMeshVisible(flags, &mesh);
         cell[way] = g_cell;
         after[way].take();
     }
@@ -350,7 +352,6 @@ void check_pickup(unsigned trial) {
     Stack before;
     before.take();
     Pickups list = {pickups};
-    g_cull_on = 1;
     const bool passed = list.passed(0);
     PushMatrix();
     SetTranslateTransformedCoord(&pickups[0].position.x);

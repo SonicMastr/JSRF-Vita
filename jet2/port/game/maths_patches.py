@@ -1,5 +1,5 @@
 """The game thread's small maths made cheaper (M44): config.PATCH_LISTS. Each edit keeps the game's values and writes;
-the switches of profile/m44_maths_switches.cpp give the game's code back. tests/game/test_m44_maths.py runs both."""
+tests/game/test_m44_maths.py runs each beside the game's code."""
 from pathlib import Path
 
 GAME = Path(__file__).resolve().parent
@@ -18,7 +18,7 @@ CHECK = 'BOOL someVecsDirectionCheck(D3DVECTOR * ref, D3DVECTOR * volume) {\n'
 GAME_EDITS = [
     (HELPERS, CHECK,
      f'#include "{VOLUME}"{MARK} the volume test in one function\n' + CHECK +
-     f'\tif (jet2_m44_volume_on()) return jet2_inside_volume((const float *)ref, (const float *)volume);{MARK}\n',
+     f'\treturn jet2_inside_volume((const float *)ref, (const float *)volume);{MARK}\n',
      1, 'the volume test without a call for each plane\'s difference and dot product'),
 ]
 
@@ -33,8 +33,7 @@ COUNT_LISTED = ('\tUINT listed = 0;\n'
 GAME_EDITS += [
     (STAGE, MARK_SEEN + COUNT_LISTED,
      f'#include "{SEEN}"{MARK} the seen regions by the camera\'s region\n' + MARK_SEEN + COUNT_LISTED +
-     f'\tif (jet2_m44_seen_on()) {{{MARK} not the whole table\n'
-     '\t\tjet2_mark_seen(s_seen, regions->visuals->count, listed, r, regions->visible);\n'
-     '\t\treturn;\n\t}\n',
+     f'\tjet2_mark_seen(s_seen, regions->visuals->count, listed, r, regions->visible);{MARK} not the whole table\n'
+     '\treturn;\n',
      1, 'the region\'s entries of the seen table, not all 1596'),
 ]

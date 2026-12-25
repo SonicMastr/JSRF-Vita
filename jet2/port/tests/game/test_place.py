@@ -33,21 +33,16 @@ def without_edits(rel, text):
     return text
 
 
-def blocks(function, switch):
-    """Each `if (switch()) {...} else {...}` of a function, whole, with the game's statements dedented once."""
-    found = []
-    at = 0
-    while True:
-        at = function.find(f'if ({switch}()) {{', at)
-        if at < 0:
-            return found
-        start = function.rfind('\n', 0, at) + 1
-        indent = function[start:at]
-        other = function.index(f'\n{indent}}} else {{\n', at)
-        end = function.index(f'\n{indent}}}\n', other + 1) + len(indent) + 3
-        game = function[function.index('\n', other + 1) + 1:function.rfind('\n', 0, end - 1) + 1]
-        found.append((function[start:end], ''.join(line[1:] + '\n' for line in game.splitlines())))
-        at = end
+def statements(old, new):
+    """An edit's statements, the game's and the port's, without the lines after them that it keeps (followed)."""
+    game, port = old.splitlines(keepends=True), new.splitlines(keepends=True)
+    while game and port and game[-1] == port[-1]:
+        game.pop()
+        port.pop()
+    return ''.join(game), ''.join(port)
+
+
+PLACING = ('jet2_push_placed(', 'jet2_billboard_bone(')   # the port's placing calls
 
 
 def main():
@@ -58,30 +53,36 @@ def main():
     cache.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='jet2-game-place-', dir=cache) as folder:   # deleted at the end
         out = Path(folder)
-        written = []
+        written = []   # each place: the game's statements and the port's
         for rel, signature, places in WALKS:
             text = shadow_text(rel)
-            original = function_text(without_edits(rel, text), signature)
-            here = blocks(function_text(text, signature), 'jet2_m50_place_on')
-            assert len(here) == places, f'{rel}: {len(here)} places'
-            for whole, game in here:
-                assert game in original, f'{rel}: the other branch is the game\'s own statements'
-                written.append(whole)
+            original, patched = function_text(without_edits(rel, text), signature), function_text(text, signature)
+            assert sum(patched.count(call) for call in PLACING) == places, f'{rel}: not {places} places'
+            for name, old, new, count, why in EDITS:
+                if name == rel and any(call in new for call in PLACING):
+                    game, port = statements(old, new)
+                    assert original.count(game) >= count and patched.count(port) == count, f'{rel}: {why}'
+                    written += [(game, port)] * count
+        assert len(written) == sum(places for rel, signature, places in WALKS)
         with open(out / 'places.inc', 'wb') as places_inc:
-            for n, whole in enumerate(written):
-                places_inc.write(f'void place{n}() {{\n{whole}}}\n'.encode('latin-1'))
-        names = ', '.join(f'&Walk::place{n}' for n in range(len(written)))
-        (out / 'table.inc').write_bytes(f'void (Walk::*const kPlaces[])() = {{{names}}};\n'.encode('latin-1'))
-        for name, rel, signature in [('model.inc', PLACE['HELPERS'], 'int TestModelVisible('),
-                                     ('mesh.inc', PLACE['MESH_DRAW'], 'BOOL IsMeshVisible(')]:
-            (out / name).write_bytes(function_text(shadow_text(rel), signature).encode('latin-1'))
+            for n, (game, port) in enumerate(written):
+                places_inc.write(f'void game{n}() {{\n{game}}}\nvoid port{n}() {{\n{port}}}\n'.encode('latin-1'))
+        names = ', '.join(f'{{&Walk::game{n}, &Walk::port{n}}}' for n in range(len(written)))
+        (out / 'table.inc').write_bytes(f'void (Walk::*const kPlaces[][2])() = {{{names}}};\n'.encode('latin-1'))
+        for name, rel, signature in [('model', PLACE['HELPERS'], 'int TestModelVisible('),
+                                     ('mesh', PLACE['MESH_DRAW'], 'BOOL IsMeshVisible(')]:
+            text = shadow_text(rel)
+            for way, source in (('game', without_edits(rel, text)), ('port', text)):
+                (out / f'{name}_{way}.inc').write_bytes(function_text(source, signature).encode('latin-1'))
         player = shadow_text(PLACE['PLAYER'])
         (out / 'fade.inc').write_bytes(function_text(player, 'int CActBase::GetFadeInView(').encode('latin-1'))
         draw = function_text(player, 'void PickupList::DrawListDefault(')
-        start = draw.index('if (jet2_m50_cull_on()) {')
+        start = draw.index('float jet2_z;')
         start = draw.rfind('\n', 0, start) + 1
-        end = draw.index('if (jet2_m50_place_on()', start)
-        (out / 'passed.inc').write_bytes(draw[start:draw.rfind('\n', 0, end) + 1].encode('latin-1'))
+        end = draw.index('{   // [jet2/port/game]', start)   # the pickup's placing
+        passed = draw[start:draw.rfind('\n', 0, end) + 1]
+        assert 'jet2_translated_visible(' in passed
+        (out / 'passed.inc').write_bytes(passed.encode('latin-1'))
         # the pickup's matrix, as the game's statements have it
         (out / 'pickup.inc').write_bytes(''.join(s + '\n' for s in PLACE['PICKUP_CHAIN']).encode('latin-1'))
 

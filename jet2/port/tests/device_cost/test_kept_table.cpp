@@ -134,18 +134,21 @@ TEST_CASE("a generation is asked for again after any announced write, and for an
         generations.written(base);
         announced.fetch_add(1);
     };
-    jet2::device::GenerationMemo memo;
+    jet2::device::GenerationMemo indices, memo;
+    const auto of = [&](uintptr_t base) {
+        return jet2::device::BufferGenerations::of(generations, announced, indices, false, 0, memo, base).vertex;
+    };
     constexpr uintptr_t A = 0x81000000, B = 0x82000040;
-    CHECK(memo.of(generations, announced, A) == generations.of(A));
-    CHECK(memo.of(generations, announced, B) == generations.of(B));
-    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    CHECK(of(A) == generations.of(A));
+    CHECK(of(B) == generations.of(B));
+    CHECK(of(A) == generations.of(A));
     const uint32_t before = generations.of(A);
     written(A);
-    CHECK(memo.of(generations, announced, A) != before);
-    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    CHECK(of(A) != before);
+    CHECK(of(A) == generations.of(A));
     generations.everything_written();
     announced.fetch_add(1);
-    CHECK(memo.of(generations, announced, A) == generations.of(A));
+    CHECK(of(A) == generations.of(A));
 }
 
 TEST_CASE("the generations of a draw's two buffers asked together are each one's own") {

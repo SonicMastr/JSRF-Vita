@@ -127,11 +127,10 @@ class PatchedDevice(unittest.TestCase):
         self.assertEqual(device.count('Prepare(attributes, place, r)'), 3)   # PrepareChecked's two, PrepareDraw's one
 
     def test_a_kept_draw_reads_one_sampled_place_of_each_buffer_at_a_use(self):
-        # the look goes to the worker while its switch is on and the entry was never found changed; else the draw
-        # reads the two words itself
+        # the look goes to the worker while the entry was never found changed; else the draw reads the two words itself
         device = patched('device.cpp')
         kept = function(device, 'static bool DrawKept(')
-        self.assertIn('const bool sampleSame = (jet2::device::sample_later.on() && !e.changes &&\n\t\t\t'
+        self.assertIn('const bool sampleSame = (!e.changes &&\n\t\t\t'
                       'jet2::device::tracker.look_later(e.samples, e.verify, { vertices, vertexBytes }, '
                       '{ indices, indexBytes }, buffer->Data, vertexWritten)) ||\n\t\t'
                       'e.samples.same_at_next_place(vertices, vertexBytes, indices, indexBytes);', kept)
@@ -152,21 +151,20 @@ class PatchedDevice(unittest.TestCase):
         hot = function(device, 'static int DrawHot(')
         for check in ('indexWritten != hot.index_written || vertexWritten != hot.vertex_written',
                       'jet2::device::tracker.schedule.frame() - hot.turn', 'tracker.suspected(e->verify)',
-                      'jet2::device::sample_later.on() && jet2::device::tracker.look_later(words, hot.next_place, e->verify',
+                      'jet2::device::tracker.look_later(words, hot.next_place, e->verify',
                       '!jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)',
                       # the long way looks again at the place this draw read
                       'e->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));'):
             self.assertIn(check, hot)
         # the words are looked at every second frame; the writes, the turn and the suspects at every use
-        looks = hot.index('const bool looks = !jet2::device::half_looks.on() || '
-                          's_kept.looks_in(slot, jet2::device::tracker.schedule.frame());')
+        looks = hot.index('const bool looks = s_kept.looks_in(slot, jet2::device::tracker.schedule.frame());')
         self.assertLess(hot.index('tracker.suspected(e->verify)'), looks)
-        self.assertLess(looks, hot.index('if (looks && !(jet2::device::sample_later.on() &&'))
+        self.assertLess(looks, hot.index('if (looks && !jet2::device::tracker.look_later('))
         kept = function(device, 'static bool DrawKept(')
         dropped = kept.index('s_kept.forget(key);')
         self.assertLess(kept.index('tracker.geometry_demoted(buffer->Data)'), kept.index('DrawHot(key,'))
         self.assertLess(dropped, kept.index('GeometryEntry & e = s_recentGeometry.of('))
-        self.assertLess(kept.index('Changed(e);'), kept.index('if (s_keptOn) KeepHot(key, e);'))
+        self.assertLess(kept.index('Changed(e);'), kept.index('KeepHot(key, e);'))
         # an entry found changed once is never copied, and the sweep that erases entries clears the copies first
         self.assertIn('if (e.changes || ', function(device, 'static void KeepHot('))
         sweep = function(device, 'static void GeometryFrame() {')
@@ -379,18 +377,16 @@ class PatchedDevice(unittest.TestCase):
         self.assertLess(window.index('extern "C" void jet2_calls_wait_played(void);'), window.index(change))
 
     def test_the_change_tests_read_their_inputs_where_they_lie_first(self):
-        # JET2_M56_INPUTS, read once a draw
         prepare = function(patched('device.cpp'),
                            'static bool Prepare(uint16_t attributes, Place place, DrawRecord & r) {')
-        self.assertEqual(prepare.count('jet2::device::quick_inputs.on()'), 1)
         # the three places that give a stage a scale or a blur each say so (a fourth would have to)
         self.assertEqual(prepare.count('scales[i][0] = '), 2)
         self.assertEqual(prepare.count('blur[i][0] = '), 1)
         self.assertEqual(prepare.count('jet2_scaled = 1;'), 2)
         self.assertEqual(prepare.count('jet2_scaled |= '), 1)
-        # each test is asked before its inputs are built, and the old one still answers when it cannot
+        # each test is asked before its inputs are built, and the test of the built inputs answers when it cannot
         self.assertLess(prepare.index('pixel_constants_unchanged(jet2_scaled != 0)'),
-                        prepare.index('pixel_constants(jet2_scales, jet2_quick && !jet2_scaled)'))
+                        prepare.index('pixel_constants(jet2_scales, !jet2_scaled)'))
         self.assertLess(prepare.index('geometry_unchanged('),
                         prepare.index('prepared_parts.geometry(jet2_geometry)'))
         self.assertLess(prepare.index('vertex_key_unchanged(&last'), prepare.index('GxmKey key = {'))

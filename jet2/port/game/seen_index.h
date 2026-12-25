@@ -6,8 +6,6 @@
 // The marks are ORed into the bit set, so their order does not matter.
 #pragma once
 
-extern "C" int jet2_m44_seen_on(void);   // jet2/port/profile/m44_maths_switches.cpp
-
 // seen: entries of {regions, listed, from, seen}; marks in visible the `seen` bit of each entry whose from, regions and
 // listed are these. from is a byte of the table, so only the regions 0 to 255 have entries. The game's thread alone
 // asks: the chains are made at its first call.

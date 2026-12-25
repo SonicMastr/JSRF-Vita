@@ -38,7 +38,6 @@ compile "$out/host/shaders.cpp" shaders
 compile "$out/host/textures.cpp" textures -DHostGetTexture=jet2_HostGetTexture
 compile "$port/calls/device_state.cpp" device_state
 compile "$port/calls/state_words.cpp" state_words
-compile "$port/profile/ab_switch.cpp" ab_switch
 for source in "$port"/device/*.cpp; do
     case "$source" in
         */hooks.cpp | */verify_thread.cpp) ;;

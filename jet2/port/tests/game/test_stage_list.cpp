@@ -243,7 +243,7 @@ Jet2KnownMeshes jet2_known_meshes;
 }
 static bool g_threaded = true;
 static int g_counting = 1;
-static int g_takes, g_checking, g_draws, g_answersOn, g_skips, g_statics;
+static int g_checking;
 static jet2::gxm::CvWakeSignal g_work, g_finished;
 static jet2::stage_list::HandOver g_handOver(g_work, g_finished);
 static unsigned long long g_reportedLines;
@@ -278,11 +278,6 @@ extern "C" unsigned long long jet2_list_now_us(void) {
 }
 extern "C" int jet2_list_counting(void) { return g_counting; }
 extern "C" int jet2_list_checking(void) { return g_checking; }
-extern "C" int jet2_list_takes(void) { return g_takes; }
-extern "C" int jet2_list_draws(void) { return g_draws; }
-extern "C" int jet2_list_answers(void) { return g_answersOn; }
-extern "C" int jet2_list_skips(void) { return g_skips; }
-extern "C" int jet2_list_statics_on(void) { return g_statics; }
 extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 
 #include "original_radix.inc"
@@ -653,12 +648,7 @@ int main() {
             random_view();
             const Change change = frame >= 2 && one_in(3) ? (Change)pick(1, kChanges - 1) : kNone;
             if (change == kMatrixSign) g_top[3] = 0.0f;
-            g_takes = one_in(3) ? 0 : 1;
             g_checking = one_in(8);
-            g_draws = one_in(4) ? 0 : 1;
-            g_statics = one_in(4) ? 0 : 1;
-            g_answersOn = one_in(4) ? 0 : 1;
-            g_skips = one_in(4) ? 0 : 1;
             const Jet2ListNumbers was = s_jet2Numbers;
             const StageBin * const jobStage = s_jet2Stage;   // of the last list asked for
             const bool expectJob = jobStage != NULL;
@@ -679,7 +669,7 @@ int main() {
             World & listed = change == kStage ? other : world;
             // DrawStatic and DrawTransparent, the camera's first passes, with the job still under way
             for (const Draw which : {kStatic, kTransparent}) {
-                const bool wanted = s_jet2Started && s_jet2Job.staticsWanted;
+                const bool wanted = s_jet2Started;
                 const bool same = jobStage == &bin && (change == kNone || change == kStage);
                 const Jet2ListNumbers before = s_jet2Numbers;
                 const Start start = random_start(listed.progresses);
@@ -687,16 +677,15 @@ int main() {
                 const size_t tests = g_answers.size();
                 const std::vector<uint64_t> port = drawn(bin, which, true, start, listed.progresses);
                 CHECK(port == game);
-                const bool uses = wanted && same && (g_statics || g_checking);
+                const bool uses = wanted && same;
                 const bool late = s_jet2Numbers.static_late != before.static_late;
                 CHECK(held || !late);
                 staticLate += late;
                 CHECK(late ? s_jet2Static == NULL : (s_jet2Static != NULL) == uses);
-                CHECK((s_jet2Numbers.static_other != before.static_other) ==
-                      (wanted && !same && (g_statics || g_checking)));
+                CHECK((s_jet2Numbers.static_other != before.static_other) == (wanted && !same));
                 if (!held) jet2_list_wait();
                 unsigned hidden = 0;
-                if (!held && uses && g_skips && !g_checking) {
+                if (!held && uses && !g_checking) {
                     for (UINT n = 0; n < s_jet2Job.staticsMade; n++) {
                         const Jet2ListEntry & entry = s_jet2Job.statics[n];
                         if (entry.object->type == (which == kStatic ? 0 : 3)) hidden += entry.hidden;
@@ -705,7 +694,7 @@ int main() {
                 if (!late) CHECK(s_jet2Numbers.static_skipped - before.static_skipped == hidden);
                 staticSkipped += s_jet2Numbers.static_skipped - before.static_skipped;
                 CHECK(g_answers.size() <= tests);
-                if (uses && !g_checking && (g_answersOn || g_skips)) staticSaved += tests - g_answers.size();
+                if (uses && !g_checking) staticSaved += tests - g_answers.size();
                 else CHECK(g_answers.size() == tests);
                 CHECK(jet2_known_meshes.count == 0);
                 CHECK(s_jet2Numbers.differ_mesh == before.differ_mesh &&
@@ -742,7 +731,7 @@ int main() {
                       (compared && (change == kVolume || change == kNear || change == kFar)));
             }
             // the walk pushes a matrix an object; a list that is taken from the job pushes none
-            const bool fromJob = took && g_takes && !g_checking;
+            const bool fromJob = took && !g_checking;
             CHECK(pushes == (fromJob ? 0 : want.objects.size()));
             fromJobs += fromJob;
             if (took) {
@@ -767,18 +756,17 @@ int main() {
             const unsigned skippedWas = s_jet2Numbers.skipped;
             const std::vector<uint64_t> port = drawn(bin, kSorted, true, start, listed.progresses);
             CHECK(port == game);
-            const bool uses = took && (g_draws || g_answersOn || g_skips || g_checking) &&
-                              (later == kNone || later == kRegions);
+            const bool uses = took && (later == kNone || later == kRegions);
             CHECK((s_jet2Drawn != NULL) == uses);
             // the objects left out are those the job found to draw nothing
             unsigned hidden = 0;
-            if (uses && g_skips && !g_checking) {
+            if (uses && !g_checking) {
                 for (UINT n = 0; n < s_jet2Job.count; n++) hidden += s_jet2Job.entries[n].hidden;
             }
             CHECK(s_jet2Numbers.skipped - skippedWas == hidden);
             skipped += hidden;
             CHECK(g_answers.size() <= tests);
-            if (uses && !g_checking && (g_answersOn || g_skips)) testsSaved += tests - g_answers.size();
+            if (uses && !g_checking) testsSaved += tests - g_answers.size();
             else CHECK(g_answers.size() == tests);
             testsMade += tests;
             CHECK(jet2_known_meshes.count == 0);

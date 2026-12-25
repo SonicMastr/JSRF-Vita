@@ -1,6 +1,6 @@
 """jet2/port/game/maths_patches.py (M44): each rewrite of the game's small maths beside the game's own code. The game's
 functions come from the shadow tree as the build makes it, once with this list's edits undone; the maths they call come
-from jet2/port/engine. Both run on the same numbers, with each switch on and off."""
+from jet2/port/engine. Both run on the same numbers."""
 import os
 import runpy
 import subprocess
@@ -55,8 +55,6 @@ typedef unsigned UINT;
 #define TRUE 1
 #define FALSE 0
 struct D3DVECTOR { float x, y, z; };
-static int s_on;
-extern "C" int jet2_m44_volume_on(void) { return s_on; }
 #include "maths.inc"
 namespace patched {
 #include "patched.inc"
@@ -102,12 +100,10 @@ int main() {
             tiny++;
         }
         const BOOL want = original::someVecsDirectionCheck(&ref, volume);
-        for (s_on = 0; s_on < 2; s_on++) {
-            const BOOL got = patched::someVecsDirectionCheck(&ref, volume);
-            if (got != want) {
-                printf("run %d, switch %d: %d, the game says %d\n", run, s_on, got, want);
-                return 1;
-            }
+        const BOOL got = patched::someVecsDirectionCheck(&ref, volume);
+        if (got != want) {
+            printf("run %d: %d, the game says %d\n", run, got, want);
+            return 1;
         }
         inside += want;
         if (run % 4 == 0 && want) boxed++;
@@ -146,8 +142,6 @@ typedef uint32_t DWORD;   // 32 bits on the Vita
 struct StageVisual { UINT visibleCount; };
 struct StageVisuals { UINT count; struct { void * p; } regions; };
 struct CStageRegions { StageVisuals * visuals; DWORD visible[8]; };
-static int s_on;
-extern "C" int jet2_m44_seen_on(void) { return s_on; }
 namespace patched {
 #include "patched.inc"
 }
@@ -173,13 +167,11 @@ int main() {
         for (DWORD & word : before.visible) word = run_of(random);
         CStageRegions want = before;
         original::MarkSeen(&want, r);
-        for (s_on = 0; s_on < 2; s_on++) {
-            CStageRegions got = before;
-            patched::MarkSeen(&got, r);
-            if (memcmp(got.visible, want.visible, sizeof got.visible) != 0) {
-                printf("regions %u, listed %u, r %u, switch %d: other bits\n", count, listed, r, s_on);
-                exit(1);
-            }
+        CStageRegions got = before;
+        patched::MarkSeen(&got, r);
+        if (memcmp(got.visible, want.visible, sizeof got.visible) != 0) {
+            printf("regions %u, listed %u, r %u: other bits\n", count, listed, r);
+            exit(1);
         }
         asked++;
         marked += memcmp(want.visible, before.visible, sizeof want.visible) != 0;
