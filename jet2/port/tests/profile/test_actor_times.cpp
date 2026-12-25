@@ -192,6 +192,37 @@ TEST_CASE("a present inside a scope leaves the report for a later one, so that n
     CHECK(joined().find("a movie that presents") != std::string::npos);
 }
 
+TEST_CASE("a late frame says at once where its own time went, largest first") {
+    static ActorTimes times;
+    times.reset();
+    times.only_late(25000);
+    lines.clear();
+    CCarGroup cars;
+    CEffectList effects;
+    uint32_t t = 0xFFFFC000u;   // the clock wraps in the late frame
+    times.end_frame(t, keep, nullptr);
+    const auto frame = [&](uint32_t cars_us, uint32_t effects_us, uint32_t length) {
+        times.enter_phase(UPDATE, "update", t);
+        times.enter(vtable_of(&cars), false, t + 100);
+        times.leave(t + 100 + cars_us);
+        times.leave_phase(t + 400 + cars_us);
+        times.enter_phase(DRAW, "draw", t + 1000 + cars_us);
+        times.enter(vtable_of(&effects), false, t + 1000 + cars_us);
+        times.device_draw(200);   // a draw call's time is the class's here
+        times.leave(t + 1000 + cars_us + effects_us);
+        times.leave_phase(t + 1000 + cars_us + effects_us);
+        times.end_frame(t += length, keep, nullptr);
+    };
+    frame(3000, 2000, 16683);
+    CHECK(lines.empty());
+    frame(1500, 41000, 45000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "late frame 45.0 ms, 42.9 in scopes: draw CEffectList 41.0, update CCarGroup 1.5");
+    for (int i = 0; i < 80; i++) frame(3000, 2000, 16683);   // more than a second: no report of it
+    CHECK(lines.size() == 1);
+    times.only_late(0);
+}
+
 TEST_CASE("a vtable without type information is not followed") {
     const void * const vtable[2] = { nullptr, nullptr };
     CHECK(std::string(ActorTimes::class_name(&vtable[1])) == "(no type information)");
