@@ -242,6 +242,13 @@ class DiscMenus(unittest.TestCase):
         shuffle = function_text(shadow_text('JSRF/Files/SaveData.cpp'), 'DWORD CSaveData::GetMusicShuffle()')
         self.assertIn('\treturn 0;', shuffle)
 
+    def test_the_button_pictures_are_changed_before_a_texture_is_loaded(self):
+        parse = function_text(shadow_text('JSRF/Core/CTextureSlots.cpp'), 'DWORD CTextureSlots::ParseTexture(void * texData)')
+        order = ('desc.flags = record->flags;', 'jet2_button_pictures(key, desc.dimensions, desc.flags, desc.data);',
+                 'desc.flags |= 0x1000000;', 'g_pMGameGLInterface->LoadTexture(slot, &desc);')
+        places = [parse.index(text) for text in order]
+        self.assertEqual(places, sorted(places))
+
     def test_the_settings_file_cannot_bring_one_back(self):
         read = function_text(window_text(), 'static void ReadOptions()')
         kept = 'if (strcmp(line, "musicvolume") && strcmp(line, "effectvolume") && strcmp(line, "language")) continue;'

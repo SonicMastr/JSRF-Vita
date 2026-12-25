@@ -2,7 +2,7 @@
 
 Jet2 is a PC port: its settings menu holds the launcher's settings, and its hints name the Xbox pad's buttons. Here the
 menu has the disc's three options, the settings without a row stand at the disc's values, and the buttons have the Vita's
-names, in the characters' speech too."""
+names, in the characters' speech too, and the Vita's symbols in the HUD's pictures of them."""
 
 SETTINGS = 'JSRF/Menu/PauseSettings.cpp'
 
@@ -56,4 +56,12 @@ GAME_EDITS = [
      '\tUINT length = printableStrLen(text);\n'
      '\ttext = jet2_speech_button_names(text, &length);\n'
      '\tif (length <= 0 || text == NULL) {\n', 1, "the Vita's button names"),
+    # the pictures of the buttons, all in one texture
+    ('JSRF/Core/CTextureSlots.cpp', 'DWORD CTextureSlots::ParseTexture(void * texData) {',
+     '// jet2/port/game/button_pictures.cpp\n'
+     'void jet2_button_pictures(unsigned key, unsigned size, unsigned flags, void * texels);\n'
+     'DWORD CTextureSlots::ParseTexture(void * texData) {', 1, "the Vita's button symbols"),
+    ('JSRF/Core/CTextureSlots.cpp', '\t\tdesc.levels = record->levels;\n',
+     '\t\tdesc.levels = record->levels;\n'
+     '\t\tjet2_button_pictures(key, desc.dimensions, desc.flags, desc.data);\n', 1, "the Vita's button symbols"),
 ]
