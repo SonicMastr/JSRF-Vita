@@ -153,8 +153,8 @@ class PatchedDevice(unittest.TestCase):
                       'jet2::device::tracker.schedule.frame() - hot.turn', 'tracker.suspected(e->verify)',
                       'jet2::device::tracker.look_later(words, hot.next_place, e->verify',
                       '!jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)',
-                      # the long way looks again at the place this draw read
-                      'e->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));'):
+                      # a change this draw found itself is hashed by the long way
+                      'jet2::device::tracker.suspect(e->verify);'):
             self.assertIn(check, hot)
         # the words are looked at every second frame; the writes, the turn and the suspects at every use
         looks = hot.index('const bool looks = s_kept.looks_in(slot, jet2::device::tracker.schedule.frame());')

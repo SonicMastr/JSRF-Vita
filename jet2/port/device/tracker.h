@@ -31,7 +31,9 @@ class Suspects {
 public:
     static constexpr unsigned SIZE = 32;
 
+    // Once a key: a mesh drawn many times a frame is reported by each of its looks.
     void add(const void * key) {
+        if (contains(key)) return;
         if (count_ == SIZE) drop(0);
         keys_[count_++] = key;
     }
@@ -76,6 +78,8 @@ public:
     void next_frame();
     // True while the worker found the resource of this Verify changed and it has not been hashed here yet.
     bool suspected(const Verify & verify) const { return suspects_.contains(&verify); }
+    // A draw found a change itself: geometry_due has it hashed at its next call.
+    void suspect(const Verify & verify) { suspects_.add(&verify); }
     // The count of announced writes (hooks.h raises it after the generation): generation_memo.h reads it.
     std::atomic<uint32_t> announced{0};
     // True when a job was queued since the last call: the worker is then to be woken.

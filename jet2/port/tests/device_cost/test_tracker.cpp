@@ -453,3 +453,41 @@ TEST_CASE("the worker is woken while a frame's samples are noted, not only at it
     CHECK(wakes >= 2);
     CHECK(wakes <= 20);
 }
+
+// One changed mesh drawn many times a frame is reported by each of its looks.
+TEST_CASE("a suspect reported many times is one, and keeps no other out") {
+    static Verifier verifier;
+    Tracker tracker(keep_line);
+    tracker.verifier = &verifier;
+    tracker.schedule.set_interval(0);
+    Watched often, once, indices;
+    jet2::device::GeometrySample often_samples, once_samples;
+    often_samples.take(often.range().data, often.range().bytes, nullptr, 0);
+    once_samples.take(once.range().data, once.range().bytes, nullptr, 0);
+    Verify often_verify, once_verify;
+    for (uint8_t & byte : once.memory) byte++;
+    for (uint8_t & byte : often.memory) byte++;
+    CHECK(tracker.look_later(once_samples, once_verify, once.range(), { nullptr, 0 }, once.data(),
+                             tracker.generations.of(once.data())));
+    for (unsigned draw = 0; draw < 40; draw++)
+        CHECK(tracker.look_later(often_samples, often_verify, often.range(), { nullptr, 0 }, often.data(),
+                                 tracker.generations.of(often.data())));
+    tracker.next_frame();
+    verifier.run();
+    tracker.next_frame();
+    CHECK(tracker.suspected(once_verify));
+    CHECK(tracker.geometry_due(often_verify, often.range(), { nullptr, 0 }, often.data()));
+    CHECK_FALSE(tracker.suspected(often_verify));
+}
+
+// The kept table's draw (device_patches.py DRAW_HOT) sees a changed word itself when the looks are full.
+TEST_CASE("a draw that finds a change itself has it hashed at the same use") {
+    Tracker tracker(keep_line);
+    tracker.schedule.set_interval(0);
+    Watched vertices, indices;
+    Verify verify;
+    tracker.suspect(verify);
+    CHECK(tracker.suspected(verify));
+    CHECK(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
+    CHECK_FALSE(tracker.geometry_due(verify, vertices.range(), indices.range(), vertices.data()));
+}
