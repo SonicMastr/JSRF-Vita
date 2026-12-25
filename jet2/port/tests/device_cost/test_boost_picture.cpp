@@ -272,7 +272,7 @@ TEST_CASE("a second stage that selects anything but the plain current colour kee
     CHECK(refused(4, 1, 1));       // current * current
 }
 
-TEST_CASE("fog keeps the two draws unless it starts behind the first quad") {
+TEST_CASE("fog keeps the two draws unless it leaves the first quad's colour as it is") {
     auto ask = [](uint32_t table_mode, float start, float end) {
         State s;
         s.rs[82] = 1;
@@ -283,7 +283,13 @@ TEST_CASE("fog keeps the two draws unless it starts behind the first quad") {
     };
     CHECK(ask(3, 100, 4000) >= 0);   // linear, far off: both quads are in front of it
     CHECK(ask(3, 2.45f, 3) >= 0);
-    CHECK(ask(3, 2, 4000) < 0);      // the first quad, 2.45 from the eye, would be fogged
+    CHECK(ask(3, 0, 3500) >= 0);     // Kibogaoka's: 0.18 of a step of 255 at the first quad, 2.45 from the eye
+    CHECK(ask(3, 0, 1240) < 0);      // 0.504 of a step
+    CHECK(ask(3, 0, 1260) >= 0);     // 0.496
+    CHECK(ask(3, -10, 4000) < 0);    // 0.79
+    CHECK(ask(3, 4000, 0) < 0);      // backwards: the quads are behind its end
+    CHECK(ask(3, NAN, 4000) < 0);
+    CHECK(ask(3, 0, NAN) < 0);
     CHECK(ask(3, 100, 100) < 0);
     CHECK(ask(0, 100, 4000) < 0);    // fog from the vertex
     CHECK(ask(1, 100, 4000) < 0);    // exponential

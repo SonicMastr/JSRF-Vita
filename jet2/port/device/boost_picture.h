@@ -95,11 +95,13 @@ inline int boost_bump_address(const uint32_t * rs, const uint32_t (*tss)[32]) {
     // the quads lie 2.45 (the first) and nearer (the second) from the eye, on a depth buffer cleared behind them
     if (rs[ZENABLE] && rs[ZFUNC] != 0x201 && rs[ZFUNC] != 0x203 && rs[ZFUNC] != 0x207) return -1;
     if (rs[STENCILENABLE]) return -1;
-    if (rs[FOGENABLE]) {   // linear fog that starts behind the quads leaves them alone
+    if (rs[FOGENABLE]) {
+        // Linear fog mixes (distance - start) / (end - start) of its colour in. Less than half a step of 255 at the
+        // first quad, the farther one, leaves both as they are: Kibogaoka's, from 0 to 3500, is 0.18 of a step there.
         float start, end;
         memcpy(&start, &rs[FOGSTART], sizeof start);
         memcpy(&end, &rs[FOGEND], sizeof end);
-        if (rs[FOGTABLEMODE] != 3 || !(start >= 2.45f && end > start)) return -1;
+        if (rs[FOGTABLEMODE] != 3 || !(end > start && (2.45f - start) * 255 < (end - start) * 0.5f)) return -1;
     }
     if (tss[0][TEXCOORDINDEX] != 0 || tss[1][TEXCOORDINDEX] != 1) return -1;
     if (tss[0][TEXTURETRANSFORMFLAGS] || tss[1][TEXTURETRANSFORMFLAGS]) return -1;
