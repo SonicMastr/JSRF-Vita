@@ -24,6 +24,18 @@ GAME_LTO = os.environ.get('JET2_LTO', '1') != '0'
 EXTRA_GAME_FLAGS = os.environ.get('JET2_GAME_FLAGS', '').split()
 
 
+def protected(environment, *folders):
+    """The folders nothing is written into: these, and the real repository and clone when the build runs from a mirror
+    of them (scripts/jet2_port_build.sh)."""
+    real = [Path(environment[name]).resolve() for name in ('JET2_REAL_REPO', 'JET2_REAL_CLONE') if environment.get(name)]
+    return [*folders, *real]
+
+
+def inside(path, folders):
+    """The first of the folders that path is or lies in, or None."""
+    return next((folder for folder in folders if path == folder or folder in path.parents), None)
+
+
 def sample_profile_of(environment):
     """JET2_SAMPLE_PROFILE: a sample profile for clang (tools/razor/sample_profile.py writes one from a Razor CPU
     capture of an earlier build), or None. It is made from the game's code, so it is never inside the repository."""
@@ -33,7 +45,7 @@ def sample_profile_of(environment):
     path = Path(given).resolve()
     if not path.is_file():
         sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is not a file')
-    if REPO in path.parents:
+    if inside(path, protected(environment, REPO)):
         sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is inside the repository')
     return path
 
@@ -57,9 +69,9 @@ class Paths:
         self.sdk = environment_path('VITASDK', '/usr/local/vitasdk')
         self.out = environment_path('JET2_PORT_BUILD', str(Path.home() / '.cache' / 'jet2-port'))
         self.jobs = max(1, int(os.environ.get('JET2_JOBS') or (os.cpu_count() or 8) - 4))   # some left for the rest
-        for source in (REPO, self.jet2):
-            if self.out == source or source in self.out.parents:
-                sys.exit(f'jet2 port: the output folder {self.out} must not be inside {source}')
+        source = inside(self.out, protected(os.environ, REPO, self.jet2))
+        if source:
+            sys.exit(f'jet2 port: the output folder {self.out} must not be inside {source}')
         if not (self.jet2 / 'build.py').is_file() or not (self.jet2 / 'Jet2Decomp' / 'src').is_dir():
             sys.exit(f'jet2 port: {self.jet2} is not a Jet2 clone with its Jet2Decomp submodule')
         if not (self.sdk / 'bin' / 'arm-vita-eabi-g++').is_file():

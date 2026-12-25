@@ -10,7 +10,8 @@
 #   JET2_JOBS        compilers at a time (default: the processors less four)
 #   JET2_MIRROR      where the sources are copied to when they are on a Windows drive (default $HOME/.cache/jet2-tree),
 #                    because WSL reads that drive slowly; 0 builds from where they are. Only what changed is copied, and
-#                    the sources may be worked on again as soon as the "mirror:" lines are out.
+#                    the sources may be worked on again as soon as the "mirror:" lines are out. A build waits for another
+#                    that uses the same mirror; two at a time need a mirror each.
 #   JET2_LTO         0 builds the game's units without cross-unit inlining (jet2/port/build/thinlto.py), to compare
 #   JET2_GAME_FLAGS  flags added to every game unit, for diagnostic builds (jet2/port/build/check_waits.py)
 #   JET2_SAMPLE_PROFILE  a sample profile for clang, written by tools/razor/sample_profile.py from a Razor CPU capture
@@ -37,6 +38,13 @@ case "$repo:${JET2_MIRROR:-}" in
     clone="$(cd "$JET2" && pwd)"
     export XDK_INCLUDE="${XDK_INCLUDE:-$(dirname "$clone")/xdk/include}"
     mirror="${JET2_MIRROR:-$HOME/.cache/jet2-tree}"
+    export JET2_REAL_REPO="$repo" JET2_REAL_CLONE="$clone"   # config.py: nothing is written into these
+    case "$(realpath -m "$mirror")/" in
+    "$repo"/* | "$clone"/*) echo "jet2 port: the mirror $mirror must not be inside the repository or the clone" >&2; exit 2 ;;
+    esac
+    mkdir -p "$mirror"
+    exec 8> "$mirror/build.lock"
+    flock 8   # held until the build ends: the compilers read the mirror
     copy="$repo/jet2/port/build/mirror.py"
     python3 "$copy" "$repo" "$mirror/port" jet2/port
     python3 "$copy" "$clone" "$mirror/clone" src host x64 tools Jet2Decomp/src build.py VERSION

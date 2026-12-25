@@ -41,6 +41,21 @@ class SampleProfile(unittest.TestCase):
         with self.assertRaises(SystemExit):
             config.sample_profile_of({'JET2_SAMPLE_PROFILE': str(Path(__file__).resolve())})
 
+    def test_a_build_from_a_mirror_keeps_out_of_the_real_repository_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            real, elsewhere = Path(folder, 'repo').resolve(), Path(folder, 'out').resolve()
+            for place in (real, elsewhere):
+                place.mkdir()
+                (place / 'title.prof').write_text('f:1:1\n 1: 1\n')
+            given = {'JET2_REAL_REPO': str(real)}
+            with self.assertRaises(SystemExit):
+                config.sample_profile_of({**given, 'JET2_SAMPLE_PROFILE': str(real / 'title.prof')})
+            self.assertIsNotNone(config.sample_profile_of({**given, 'JET2_SAMPLE_PROFILE': str(elsewhere / 'title.prof')}))
+            folders = config.protected(given, Path('/mirror/port'))
+            self.assertEqual(config.inside(real, folders), real)
+            self.assertEqual(config.inside(real / 'jet2' / 'out', folders), real)
+            self.assertIsNone(config.inside(elsewhere, folders))
+
     @unittest.skipUnless((SDK / 'arm-vita-eabi' / 'include' / 'c++').is_dir(), 'needs VitaSDK')
     def test_game_and_host_units_are_compiled_with_it(self):
         with tempfile.TemporaryDirectory() as folder:
