@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <utility>
 
-#include "../profile/ab_switch.h"
 #include "objects.h"
 #include "targets.h"
 
@@ -32,14 +31,9 @@ gpu::Sampler white_sampler() {
 
 uint32_t smaller(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
-// M41: a draw takes a kept mesh's counts and addresses from the line of its gpu::Geometry that it reads anyway, not
-// from the KeptGeometry behind it (a second line).
-jet2::ab::Switch geometry_line("JET2_M41_GEOMETRY");
-// On the Vita (32-bit pointers) what a draw reads of the handle is in its first line.
+// A draw takes a kept mesh's counts and addresses from the line of its gpu::Geometry that it reads anyway
+// (geometry.h GeometryWords). On the Vita (32-bit pointers) what a draw reads of the handle is in its first line.
 static_assert(sizeof(void*) != 4 || offsetof(gpu::Geometry, broken) < 32, "");
-
-// M41: a draw whose programs are made of what the last one's were takes them without asking the cache.
-jet2::ab::Switch keep_programs("JET2_M41_PROGRAMS");
 
 ProgramsKey programs_key(const SinkDraw& draw, const DrawSetup& setup) {
     ProgramsKey key;
@@ -413,8 +407,7 @@ bool GxmSink::resolve_stream(const SinkDraw& draw, Stream& out) {
         gpu::Geometry& geometry = *draw.geometry;
         if (!geometry.ready.load(std::memory_order_acquire)) worker_.wait(geometry.ready);
         if (geometry.broken.load(std::memory_order_relaxed)) return skip(Skip::kNoGeometry);
-        const jet2gxm::GeometryWords kept =
-            geometry_line.on() ? geometry.draw : jet2gxm::words_of(*geometry.kept);
+        const jet2gxm::GeometryWords kept = geometry.draw;
         out.vertices = kept.vertices;
         out.vertex_count = kept.vertex_count;
         out.indices = kept.indices;
@@ -486,7 +479,8 @@ bool GxmSink::find_programs(const SinkDraw& draw, const DrawSetup& setup, const 
     }
     const ProgramsKey key = programs_key(draw, setup);
     same = key == key_;
-    if (same && keep_programs.on()) {
+    // Made of what the last draw's were: the cache is not asked, which would build the fragment patch and its key.
+    if (same) {
         ++programs_kept_;
     } else {
         // writes programs_of_key_ only when it succeeds

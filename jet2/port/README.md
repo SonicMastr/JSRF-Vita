@@ -263,18 +263,15 @@ m52: a particle system takes the game's path: no program in the shader bank
 With them the first line reads `is in the shader bank`, once for each of the four a stage uses. A system the batch
 does not take for another reason logs its own `takes the game's path:` line, once a reason.
 
-## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
+## What a draw takes over from the one before (`JET2_GXM_CHANGES`)
 
 Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
-made of the same values as the last draw's; the calls libgxm gets are the same either way (`tests/sink`). Each step has
-a speed switch (on unless `=0`):
-
-| Switch | What it keeps |
-|---|---|
-| `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
-| `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
-| `JET2_M41_GEOMETRY` | a draw of a kept mesh takes its counts and addresses from the line of the mesh's handle that it reads anyway, not from a second line behind it (`gxm/geometry.h` `GeometryWords`) |
-| `JET2_M41_RING` | the ring's consumer steps past a record by the size it read when it took it, not by the record's header read again after the draw (`gxm/ring.cpp`) |
+made of the same values as the last draw's (`tests/sink`): a draw whose programs are made of what the last one's were
+(shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's
+key (`gxm_sink.h` `ProgramsKey`); the compares of its state, viewport and samplers with the last ones are of words in
+core registers (`device/compare.h`); a draw of a kept mesh takes its counts and addresses from the line of the mesh's
+handle that it reads anyway (`gxm/geometry.h` `GeometryWords`); and the ring's consumer steps past a record by the size
+it read when it took it (`gxm/ring.cpp`).
 
 `JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
 once a second (`gxm/draw_changes.h`):

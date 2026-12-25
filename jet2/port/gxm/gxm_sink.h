@@ -97,7 +97,7 @@ class SceneTimes;
 
 // What ProgramCache::programs_for's answer is made of, of one draw: the gpu::Shaders (their bank entries never change
 // while they live), the state's bytes and the rest of the DrawSetup. A draw with the key of the last one asked for takes
-// its programs (JET2_M41_PROGRAMS).
+// its programs.
 struct ProgramsKey {
     const gpu::Shader* vertex = nullptr;
     const gpu::Shader* pixel = nullptr;
@@ -159,7 +159,7 @@ public:
     const SinkStats& stats() const { return stats_; }
     const FrameStats& last_frame() const { return last_frame_; }
     size_t live_textures() const { return textures_.live(); }
-    // Draws that took the programs of the one before without asking the cache (JET2_M41_PROGRAMS), since the start.
+    // Draws that took the programs of the one before without asking the cache, since the start.
     uint32_t programs_kept() const { return programs_kept_; }
 
 private:
