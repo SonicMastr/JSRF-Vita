@@ -197,6 +197,46 @@ void DrawCensus::report_order(void (*log)(void* context, const char* line), void
     }
 }
 
+void DrawCensus::add_small(const SmallDraw& draw) {
+    if (scenes_.empty()) return;
+    Scene& scene = scenes_.back();
+    ++scene.draws;
+    if (scene.few.size() < kSmallScene) scene.few.push_back(draw);
+}
+
+void DrawCensus::report_scenes(void (*log)(void* context, const char* line), void* context) const {
+    static const char* const kNames[] = {"opaque", "opaque with discard", "blended", "blended with discard"};
+    for (size_t s = 0; s < scenes_.size(); ++s) {
+        const Scene& scene = scenes_[s];
+        char line[512];
+        std::snprintf(line, sizeof line, "gxm census scene %zu: %ux%u, %u draws", s, scene.width, scene.height,
+                      scene.draws);
+        log(context, line);
+        if (scene.draws > kSmallScene) continue;
+        for (size_t i = 0; i < scene.few.size(); ++i) {
+            const SmallDraw& draw = scene.few[i];
+            int used = std::snprintf(line, sizeof line,
+                                     "gxm census scene %zu draw %zu: vertex %016llx pixel %016llx%s%s, %s", s, i,
+                                     static_cast<unsigned long long>(draw.vertex),
+                                     static_cast<unsigned long long>(draw.pixel), draw.noblur ? " noblur" : "",
+                                     draw.noscale ? " noscale" : "", kNames[static_cast<int>(draw.pass)]);
+            if (draw.pass == PassType::kBlended || draw.pass == PassType::kBlendedDiscard)
+                used += std::snprintf(line + used, sizeof line - used, " %u/%u", draw.source, draw.destination);
+            used += std::snprintf(line + used, sizeof line - used, ", %u vertices, %u indices", draw.vertices,
+                                  draw.indices);
+            for (int unit = 0; unit < 4; ++unit)
+                if (draw.width[unit] != 0)
+                    used += std::snprintf(line + used, sizeof line - used, ", t%d %ux%u", unit, draw.width[unit],
+                                          draw.height[unit]);
+            if (draw.has_box)
+                std::snprintf(line + used, sizeof line - used, ", x %.1f to %.1f, y %.1f to %.1f",
+                              static_cast<double>(draw.box[0]), static_cast<double>(draw.box[2]),
+                              static_cast<double>(draw.box[1]), static_cast<double>(draw.box[3]));
+            log(context, line);
+        }
+    }
+}
+
 // The pairs that keep a test, the one with the most indices first; ties by the hashes and the decision, so that the
 // order is fixed.
 void DrawCensus::report_kept(void (*log)(void* context, const char* line), void* context) {
@@ -273,6 +313,7 @@ void DrawCensus::report(void (*log)(void* context, const char* line), void* cont
             log(context, line);
         }
         report_order(log, context);
+        report_scenes(log, context);
         std::vector<std::pair<uint64_t, Program>> top(programs_.begin(), programs_.end());
         std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
             return a.second.draws != b.second.draws ? a.second.draws > b.second.draws : a.first < b.first;

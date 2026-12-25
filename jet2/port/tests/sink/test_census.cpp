@@ -289,3 +289,48 @@ TEST_CASE("census: draws left out for drawing nothing are in the alpha test line
     census.report(keep, &lines, 5);
     CHECK(lines.empty());
 }
+
+TEST_CASE("census: a scene of few draws is written draw by draw, a longer one by its size") {
+    DrawCensus census;
+    CensusDraw counted;
+    counted.indices = 6;
+    SmallDraw quad;
+    quad.vertex = 0xAB;
+    quad.pixel = 0xCD;
+    quad.pass = PassType::kBlended;
+    quad.noblur = true;
+    quad.indices = 6;
+    quad.vertices = 4;
+    quad.width[0] = 768;
+    quad.height[0] = 580;
+    quad.source = 5;
+    quad.destination = 6;
+    quad.has_box = true;
+    quad.box[0] = -0.5f;
+    quad.box[1] = 0;
+    quad.box[2] = 639.5f;
+    quad.box[3] = 480;
+    census.add(counted);
+    census.add_small(quad);   // before any scene: belongs to none
+    census.scene_began(960, 544);
+    census.add_small(quad);
+    census.scene_began(768, 580);
+    for (int i = 0; i < 41; ++i) census.add_small(quad);
+    std::vector<std::string> lines;
+    const auto log = [](void* context, const char* line) {
+        const std::string text = line;
+        if (text.find("census scene") != std::string::npos)
+            static_cast<std::vector<std::string>*>(context)->push_back(text);
+    };
+    census.report(log, &lines, 1);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] == "gxm census scene 0: 960x544, 1 draws");
+    CHECK(lines[1] == "gxm census scene 0 draw 0: vertex 00000000000000ab pixel 00000000000000cd noblur, blended 5/6, "
+                      "4 vertices, 6 indices, t0 768x580, x -0.5 to 639.5, y 0.0 to 480.0");
+    CHECK(lines[2] == "gxm census scene 1: 768x580, 41 draws");
+    // the next counted frame starts empty
+    lines.clear();
+    census.add(counted);
+    census.report(log, &lines, 2);
+    CHECK(lines.empty());
+}

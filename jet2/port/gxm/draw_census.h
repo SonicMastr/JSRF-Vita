@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "alpha.h"
+#include "pass_type.h"
 #include "region.h"
 
 namespace jet2::gxm {
@@ -58,6 +59,19 @@ struct CensusDraw {
     AlphaGrid grid{};             // the texture's smallest alpha in 16x16 cells (region.h)
 };
 
+// One draw of a scene that has few of them: a display scene of a boost is two dozen quads, and which of them cover the
+// screen with what decides its cost.
+struct SmallDraw {
+    uint64_t vertex = 0, pixel = 0;   // the sources' hashes
+    PassType pass = PassType::kOpaque;
+    bool noblur = false, noscale = false;
+    uint32_t indices = 0, vertices = 0;
+    uint32_t width[4] = {}, height[4] = {};   // of the textures its pixel program reads; 0: none
+    uint8_t source = 0, destination = 0;      // the blend factors (gpu::State)
+    bool has_box = false;   // its vertices were sent with it
+    float box[4] = {};      // of their positions: least x and y, greatest x and y, as the game gave them
+};
+
 // JET2_GXM_CENSUS=1: one frame in five seconds is counted and described in the log. Off by default: the counts cost the
 // frame, and each texture's creation a look at every texel for zero_first and zero_rest (scans.cpp).
 bool census_wanted();
@@ -71,6 +85,9 @@ public:
         decisions_[static_cast<int>(AlphaDecision::kDrawsNothing)] += draws;
         decision_indices_[static_cast<int>(AlphaDecision::kDrawsNothing)] += indices;
     }
+    // A scene of this size began: the draws up to the next are its own.
+    void scene_began(uint32_t width, uint32_t height) { scenes_.push_back(Scene{width, height, 0, {}}); }
+    void add_small(const SmallDraw& draw);
     // How many kept geometries hold triangle cells (region.h) now, and the bytes of all their cells, for the report.
     void set_cells_held(uint32_t geometries, uint32_t bytes) {
         cells_geometries_ = geometries;
@@ -80,6 +97,14 @@ public:
     void report(void (*log)(void* context, const char* line), void* context, uint32_t frame);
 
 private:
+    // Every draw of a scene of at most kSmallScene draws is written, and only the size of a scene of more.
+    static constexpr uint32_t kSmallScene = 40;
+    struct Scene {
+        uint32_t width, height, draws;
+        std::vector<SmallDraw> few;   // the first kSmallScene
+    };
+    std::vector<Scene> scenes_;
+    void report_scenes(void (*log)(void* context, const char* line), void* context) const;
     struct Program {
         uint32_t draws = 0, indices = 0, blended = 0;
         uint8_t discard = 0;

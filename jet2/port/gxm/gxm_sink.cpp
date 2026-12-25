@@ -208,6 +208,7 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
                                         : colour != nullptr ? &colour->colour_surface : nullptr,
                              surface));
     state_.scene_began(config_.context);
+    if (census_frame_) census_.scene_began(sized->width, sized->height);
     scene_info_ = SceneInfo{};
     scene_info_.width = static_cast<uint16_t>(sized->width);
     scene_info_.height = static_cast<uint16_t>(sized->height);
@@ -674,6 +675,35 @@ void GxmSink::count_draw(const SinkDraw& draw, uint32_t vertices, uint32_t indic
     seen.decision = static_cast<AlphaDecision>(draw.alpha);
     seen.zero_alpha = zero_alpha(*draw.state, draw.depth != nullptr);
     census_.add(seen);
+
+    SmallDraw small;
+    small.vertex = seen.vertex_program;
+    small.pixel = seen.program;
+    small.pass = pass_type(seen.blended, seen.discard.bits != 0 && !removes_test(seen.decision));
+    small.noblur = seen.noblur;
+    small.noscale = draw.without_scale && pixel.ref.noblur_noscale >= 0;
+    small.indices = indices;
+    small.vertices = vertices;
+    small.source = draw.state->srcColour;
+    small.destination = draw.state->dstColour;
+    for (int unit = 0; unit < 4; ++unit) {
+        if (draw.textures[unit] == nullptr) continue;
+        small.width[unit] = draw.textures[unit]->desc.width;
+        small.height[unit] = draw.textures[unit]->desc.height;
+    }
+    // The vertices sent with a draw are float4s, the position first.
+    if (draw.geometry == nullptr && draw.vertices != nullptr && draw.vertex_count != 0) {
+        small.has_box = true;
+        for (uint32_t i = 0; i < draw.vertex_count; ++i) {
+            float position[2];
+            std::memcpy(position, draw.vertices + size_t{i} * draw.stride, sizeof position);
+            for (int axis = 0; axis < 2; ++axis) {
+                if (i == 0 || position[axis] < small.box[axis]) small.box[axis] = position[axis];
+                if (i == 0 || position[axis] > small.box[axis + 2]) small.box[axis + 2] = position[axis];
+            }
+        }
+    }
+    census_.add_small(small);
 }
 
 void GxmSink::left_out(uint32_t draws, uint32_t indices) {
