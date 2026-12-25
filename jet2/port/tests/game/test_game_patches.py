@@ -193,6 +193,19 @@ class LateTicks(unittest.TestCase):
                       function_text(text, 'void CActMan::SetDrawMode(eDRAWMODE Mode)'))
 
 
+@unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
+class DiscHud(unittest.TestCase):
+    """Play shows the HUD the disc's game shows: what Jet2 adds to it is not drawn."""
+
+    def test_no_number_stands_beside_the_speed_bar(self):
+        self.assertNotIn('SpeedText();', function_text(shadow_text('JSRF/Event/ActMan.cpp'), 'void CActMan::draw()'))
+
+    def test_the_bar_itself_is_still_drawn(self):
+        bar = function_text(shadow_text('JSRF/Hud/FillBar.cpp'), 'void CFillBar::DrawListDefault(unsigned phase)')
+        self.assertIn('this->outline->DrawQuads(state);', bar)
+        self.assertIn('this->quad->DrawQuads(state);', bar)
+
+
 @unittest.skipUnless((JET2 / 'src' / 'JSRF').is_dir(), 'no Jet2 clone')
 class BoostQuad(unittest.TestCase):
     def test_a_frame_of_a_boost_writes_its_quad_and_makes_no_buffer(self):
