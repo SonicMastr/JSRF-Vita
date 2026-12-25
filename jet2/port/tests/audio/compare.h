@@ -32,10 +32,10 @@ inline std::string Compare(const Dsp56300 & reference, jet2audio::GpEngine & eng
 	if (reference.failed != engine.failed) return Difference("failed", 0, reference.failed, engine.failed);
 	if (reference.executed != engine.executed) return Difference("executed", 0, reference.executed, engine.executed);
 	if (reference.interrupts != engine.interrupts) return Difference("interrupts", 0, reference.interrupts, engine.interrupts);
-	if (reference.dmaNext != engine.dmaNext) return Difference("dmaNext", 0, reference.dmaNext, engine.dmaNext);
-	if (reference.dmaStart != engine.dmaStart) return Difference("dmaStart", 0, reference.dmaStart, engine.dmaStart);
-	if (reference.dmaControl != engine.dmaControl) return Difference("dmaControl", 0, reference.dmaControl, engine.dmaControl);
-	if (reference.dmaConfig != engine.dmaConfig) return Difference("dmaConfig", 0, reference.dmaConfig, engine.dmaConfig);
+	if (reference.dmaNext != engine.dma.next) return Difference("dma.next", 0, reference.dmaNext, engine.dma.next);
+	if (reference.dmaStart != engine.dma.start) return Difference("dma.start", 0, reference.dmaStart, engine.dma.start);
+	if (reference.dmaControl != engine.dma.control) return Difference("dma.control", 0, reference.dmaControl, engine.dma.control);
+	if (reference.dmaConfig != engine.dma.config) return Difference("dma.config", 0, reference.dmaConfig, engine.dma.config);
 	if (memories) {
 		for (uint32_t i = 0; i < Dsp56300::XSIZE; i++)
 			if (reference.x[i] != engine.x[i]) return Difference("x", (int)i, reference.x[i], engine.x[i]);

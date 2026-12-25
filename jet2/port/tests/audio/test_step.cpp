@@ -46,10 +46,10 @@ std::string Step(Pair & pair, uint32_t word, uint32_t next, uint32_t at, audio_t
 	reference.CodeChanged();
 	engine.CodeChanged();
 	// DMA lists that end at once, unless the instruction itself points the engine elsewhere
-	reference.dmaNext = engine.dmaNext = 0x4000;
-	reference.dmaStart = engine.dmaStart = 0;
-	reference.dmaControl = engine.dmaControl = 0;
-	reference.dmaConfig = engine.dmaConfig = 0;
+	reference.dmaNext = engine.dma.next = 0x4000;
+	reference.dmaStart = engine.dma.start = 0;
+	reference.dmaControl = engine.dma.control = 0;
+	reference.dmaConfig = engine.dma.config = 0;
 	reference.interrupts = engine.interrupts = random.chance(50) ? 0x80 : 0;
 	reference.executed = engine.executed = random.next();
 

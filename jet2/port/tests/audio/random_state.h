@@ -35,7 +35,7 @@ public:
 		uint64_t v = (uint64_t)next() << 32 ^ next();
 		if (chance(50)) v = (uint64_t)((int64_t)(int32_t)next() << (below(3) * 12));
 		if (chance(10)) v = 0;
-		return jet2audio::Sext56((int64_t)v);
+		return jet2audio::Signed56((int64_t)v);
 	}
 
 private:

@@ -35,7 +35,7 @@ if [ -f "$JET2/host/dsp56300.cpp" ]; then
     includes+=(-isystem "$JET2/host" -isystem "$out")
     reference=("$out/dsp56300.o")
     g++ -std=c++17 -O2 -w -I"$JET2/host" -c "$JET2/host/dsp56300.cpp" -o "$out/dsp56300.o"
-    tests+=("$here/test_step.cpp" "$here/test_image.cpp" "$here/test_kernels.cpp" "$here/test_direct_image.cpp")
+    tests+=("$here/test_step.cpp" "$here/test_dma.cpp" "$here/test_image.cpp" "$here/test_kernels.cpp" "$here/test_direct_image.cpp")
 else
     echo "SKIP differential tests: no Jet2 clone at $JET2 (set JET2 to run them)"
 fi

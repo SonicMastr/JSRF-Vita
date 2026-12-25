@@ -26,7 +26,7 @@ std::vector<Site> FindSites(const uint32_t * p) {
 		jet2audio::Instruction in = jet2audio::Decode(p[at], p[at + 1], at);
 		if (in.kind != jet2audio::Kind::Do) continue;
 		uint32_t first = at + in.length;
-		uint32_t last = in.relative ? (at + jet2audio::Sext24(in.value)) & 0xFFFFFF : in.value;
+		uint32_t last = in.relative ? (at + jet2audio::SignedWord(in.value)) & 0xFFFFFF : in.value;
 		if (last < first || last + 1 >= Dsp56300::PSIZE) continue;
 		const jet2audio::Kernel * kernel = jet2audio::FindKernel(p, first, last);
 		if (kernel) sites.push_back({ at, last, kernel, in.countInRegister ? (int)in.source : -1 });

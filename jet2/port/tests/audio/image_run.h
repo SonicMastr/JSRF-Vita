@@ -49,10 +49,10 @@ inline void CopyProcessor(const Dsp56300 & from, jet2audio::GpEngine & to) {
 	to.reg.pc = from.pc;
 	to.interrupts = from.interrupts;
 	to.executed = from.executed;
-	to.dmaNext = from.dmaNext;
-	to.dmaStart = from.dmaStart;
-	to.dmaControl = from.dmaControl;
-	to.dmaConfig = from.dmaConfig;
+	to.dma.next = from.dmaNext;
+	to.dma.start = from.dmaStart;
+	to.dma.control = from.dmaControl;
+	to.dma.config = from.dmaConfig;
 	to.CodeChanged();
 }
 
