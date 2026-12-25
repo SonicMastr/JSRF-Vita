@@ -130,6 +130,7 @@ struct Walk {
 // IsMeshVisible's job answers: none here.
 struct Jet2MeshAnswer {
     int visible;
+    bool boxed;
 };
 static struct {
     DWORD flags;
