@@ -42,8 +42,8 @@ uint32_t ReadCheck::check_and_forget(std::vector<Range>& ranges, Platform& platf
         if (std::find(logged_callers_.begin(), logged_callers_.end(), range.caller) != logged_callers_.end()) continue;
         logged_callers_.push_back(range.caller);
         char line[160];
-        snprintf(line, sizeof line, "calls: check: %zu bytes at %p changed after the draw called from %p", range.bytes,
-                 range.memory, range.caller);
+        snprintf(line, sizeof line, "calls: check: %u bytes at %p changed after the draw called from %p",
+                 static_cast<unsigned>(range.bytes), range.memory, range.caller);
         platform.log(line);
     }
     ranges.clear();
