@@ -23,12 +23,7 @@ constexpr uint32_t kLineBytes = 64;   // of the GPU's cache (RowSet::whole_lines
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
 constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1) & ~(kLineBytes - 1); }
 
-// M33a's speed switches (profile/ab_switch.h). Each way writes and draws the same, so each may turn at any draw.
-// Draws are published in the ring's groups (Ring::commit), not one by one: the release store of the head waits for the
-// writes to the uncached slot memory to finish (a barrier).
-jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
-// A draw record leaves out what is the same as the draw before (records.h DrawRecord).
-jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
+// Speed switches (profile/ab_switch.h). Each way writes and draws the same, so each may turn at any draw.
 // The vertex constants' rows are written from the runs of lines their maker made once (DrawInfo::vertex_spans), and the
 // block's lines are kept in one word; else the rows are walked bit by bit each draw (constant_rows.h).
 jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
@@ -348,11 +343,12 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
 
     finish(write_draw(d, info, DrawValues{index32, strip, index_count, vertex_size, pixel_size, vertices, indices,
                                           vertex_constants, pixel_constants, whole_constants}));
-    // Published one by one, the render thread sees a draw at once. In groups, it sees at once the draw of a new target,
-    // which is what ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry
-    // at a scene's end. The rest it sees with its group, every eight records (ring.h, a few draws later), and all of
-    // them at once at the frame's end and before this thread waits for anything (Ring::wake; spec M30-D17).
-    if (!group_publish.on() || new_scene) ring_.publish();
+    // Draws reach the render thread in the ring's groups, not one by one: the release store of the head waits for the
+    // writes to the uncached slot memory to finish (a barrier). It sees at once the draw of a new target, which is what
+    // ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry at a scene's end.
+    // The rest it sees with its group, every eight records (ring.h, a few draws later), and all of them at once at the
+    // frame's end and before this thread waits for anything (Ring::wake; spec M30-D17).
+    if (new_scene) ring_.publish();
     stats_.draws++;
     return true;
 }
@@ -382,7 +378,7 @@ PixelFacts pixel_facts(const void* constants, uint32_t bytes) {
 RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawValues& v) {
     gpu::State state = d.state;
     if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
-    const bool compare = sent_any_ && record_as_before.on();
+    const bool compare = sent_any_;   // the first draw has nothing before it: all of it goes
     const bool quick = quick_record.on();
     if (quick) ring_.expect_write();
     // What the generations say is already in sent_.

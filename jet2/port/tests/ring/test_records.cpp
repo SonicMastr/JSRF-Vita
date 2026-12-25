@@ -77,20 +77,6 @@ struct SampleDraw {
 
 }  // namespace
 
-// The render thread is to see a draw at once; other records wait for their group (spec M30-D17).
-TEST_CASE("records: a draw is published as soon as it is recorded, with what was recorded before it") {
-    const SwitchOff one_by_one("JET2_M33_GXM_PUBLISH");
-    Path path;
-    path.recorder.clear_depth(&g_textures[0], true, false, 1.0f, 0);
-    CHECK_FALSE(path.player.step());
-    SampleDraw sample;
-    path.recorder.submit(sample.draw);
-    CHECK(path.player.step());
-    CHECK(path.player.step());
-    CHECK_FALSE(path.player.step());
-    CHECK(path.sink.ops() == std::vector<std::string>{"clear_depth", "draw"});
-}
-
 // Published in groups, the render thread still sees at once the draw of a new target, which is what ends the scene before
 // it, and everything before that draw; a later draw of the scene waits for its group.
 TEST_CASE("records: draws are published in groups, a new target's at once") {
@@ -122,96 +108,87 @@ TEST_CASE("records: draws are published in groups, a new target's at once") {
 
 // What a draw has the same as the draw before is left out of its record; the player keeps it.
 TEST_CASE("records: a record leaves out what the draw before left, and the sink gets every draw whole") {
-    for (const bool as_before : {true, false}) {
-        CAPTURE(as_before);
-        std::unique_ptr<SwitchOff> whole;
-        if (!as_before) whole = std::make_unique<SwitchOff>("JET2_M33_GXM_RECORD");
-        Path path;
-        SampleDraw sample;
-        sample.draw.geometry = &g_geometry;
-        sample.draw.vertices = nullptr;
-        sample.draw.indices = nullptr;
-        jet2::gxm::DrawInfo info(sample.draw);
-        info.vertex_generation = 1;
-        info.pixel_generation = 1;
-        std::vector<gpu::Draw> asked;
-        std::vector<uint64_t> bytes;
-        uint64_t before = 0;
-        const auto submit = [&] {
-            gpu::Draw d = sample.draw;
-            for (int i = 0; i < 4; i++) info.textures[i] = d.textures[i];
-            for (int i = 0; i < 4; i++) info.samplers[i] = &d.samplers[i];
-            CHECK(path.recorder.submit(d, info));
-            asked.push_back(d);
-            const uint64_t now = path.recorder.stats().draw_record_bytes;
-            bytes.push_back(now - before);
-            before = now;
-        };
-        submit();   // whole
-        submit();   // nothing new
-        sample.draw.colour = &g_textures[6];
-        submit();
-        sample.draw.depth = nullptr;
-        submit();
-        sample.draw.viewport[2] = 100;
-        submit();
-        sample.draw.scissor.right = 99;
-        submit();
-        sample.draw.state.stencilFunc ^= 1;
-        submit();
-        sample.draw.blendFactor[3] = 2;
-        submit();
-        sample.draw.samplers[2].lodBias = 3;
-        submit();
-        sample.draw.textures[0] = &g_textures[7];   // another texture, the same sampler
-        submit();
-        sample.draw.textures[2] = nullptr;
-        submit();
-        sample.draw.samplers[2].lodBias = 4;        // of a stage without a texture: not looked at
-        submit();
-        sample.draw.textures[2] = &g_textures[5];   // the stage's sampler is the last one sent
-        sample.draw.samplers[2].lodBias = 3;
-        submit();
-        sample.draw.textures[1] = &g_textures[5];   // a stage's first sampler
-        submit();
-        path.recorder.present();   // the player keeps them past the frame
-        path.play();
-        submit();
-        path.play();
-        REQUIRE(path.sink.draws.size() == asked.size());
-        for (size_t n = 0; n < asked.size(); n++) {
-            CAPTURE(n);
-            const CapturedDraw& got = path.sink.draws[n];
-            const gpu::Draw& want = asked[n];
-            CHECK(got.colour == want.colour);
-            CHECK(got.depth == want.depth);
-            CHECK(std::memcmp(got.viewport, want.viewport, 16) == 0);
-            CHECK(same_bytes(got.scissor, want.scissor));
-            CHECK(same_bytes(got.state, want.state));
-            CHECK(std::memcmp(got.blend_factor, want.blendFactor, 16) == 0);
-            for (int i = 0; i < 4; i++) {
-                CHECK(got.textures[i] == want.textures[i]);
-                if (want.textures[i]) CHECK(same_bytes(got.samplers[i], want.samplers[i]));
-            }
-        }
-        const uint64_t head = sizeof(jet2::gxm::DrawRecord), pointer = sizeof(void*);
-        const uint64_t plain = head + 3 * pointer;
-        if (as_before) {
-            CHECK(bytes[1] == plain);
-            CHECK(bytes[2] == plain + 2 * pointer);
-            CHECK(bytes[4] == plain + sizeof(jet2::gxm::DrawView));
-            CHECK(bytes[6] == plain + sizeof(gpu::State));
-            CHECK(bytes[7] == plain + 16);
-            CHECK(bytes[8] == plain + sizeof(gpu::Sampler));
-            CHECK(bytes[9] == plain);
-            CHECK(bytes[11] == plain - pointer);
-            CHECK(bytes[12] == plain);
-            CHECK(bytes[13] == plain + pointer + sizeof(gpu::Sampler));
-            CHECK(bytes[14] == plain + pointer);
-        } else {
-            CHECK(bytes[1] == bytes[0]);
+    Path path;
+    SampleDraw sample;
+    sample.draw.geometry = &g_geometry;
+    sample.draw.vertices = nullptr;
+    sample.draw.indices = nullptr;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.vertex_generation = 1;
+    info.pixel_generation = 1;
+    std::vector<gpu::Draw> asked;
+    std::vector<uint64_t> bytes;
+    uint64_t before = 0;
+    const auto submit = [&] {
+        gpu::Draw d = sample.draw;
+        for (int i = 0; i < 4; i++) info.textures[i] = d.textures[i];
+        for (int i = 0; i < 4; i++) info.samplers[i] = &d.samplers[i];
+        CHECK(path.recorder.submit(d, info));
+        asked.push_back(d);
+        const uint64_t now = path.recorder.stats().draw_record_bytes;
+        bytes.push_back(now - before);
+        before = now;
+    };
+    submit();   // whole
+    submit();   // nothing new
+    sample.draw.colour = &g_textures[6];
+    submit();
+    sample.draw.depth = nullptr;
+    submit();
+    sample.draw.viewport[2] = 100;
+    submit();
+    sample.draw.scissor.right = 99;
+    submit();
+    sample.draw.state.stencilFunc ^= 1;
+    submit();
+    sample.draw.blendFactor[3] = 2;
+    submit();
+    sample.draw.samplers[2].lodBias = 3;
+    submit();
+    sample.draw.textures[0] = &g_textures[7];   // another texture, the same sampler
+    submit();
+    sample.draw.textures[2] = nullptr;
+    submit();
+    sample.draw.samplers[2].lodBias = 4;        // of a stage without a texture: not looked at
+    submit();
+    sample.draw.textures[2] = &g_textures[5];   // the stage's sampler is the last one sent
+    sample.draw.samplers[2].lodBias = 3;
+    submit();
+    sample.draw.textures[1] = &g_textures[5];   // a stage's first sampler
+    submit();
+    path.recorder.present();   // the player keeps them past the frame
+    path.play();
+    submit();
+    path.play();
+    REQUIRE(path.sink.draws.size() == asked.size());
+    for (size_t n = 0; n < asked.size(); n++) {
+        CAPTURE(n);
+        const CapturedDraw& got = path.sink.draws[n];
+        const gpu::Draw& want = asked[n];
+        CHECK(got.colour == want.colour);
+        CHECK(got.depth == want.depth);
+        CHECK(std::memcmp(got.viewport, want.viewport, 16) == 0);
+        CHECK(same_bytes(got.scissor, want.scissor));
+        CHECK(same_bytes(got.state, want.state));
+        CHECK(std::memcmp(got.blend_factor, want.blendFactor, 16) == 0);
+        for (int i = 0; i < 4; i++) {
+            CHECK(got.textures[i] == want.textures[i]);
+            if (want.textures[i]) CHECK(same_bytes(got.samplers[i], want.samplers[i]));
         }
     }
+    const uint64_t head = sizeof(jet2::gxm::DrawRecord), pointer = sizeof(void*);
+    const uint64_t plain = head + 3 * pointer;
+    CHECK(bytes[1] == plain);
+    CHECK(bytes[2] == plain + 2 * pointer);
+    CHECK(bytes[4] == plain + sizeof(jet2::gxm::DrawView));
+    CHECK(bytes[6] == plain + sizeof(gpu::State));
+    CHECK(bytes[7] == plain + 16);
+    CHECK(bytes[8] == plain + sizeof(gpu::Sampler));
+    CHECK(bytes[9] == plain);
+    CHECK(bytes[11] == plain - pointer);
+    CHECK(bytes[12] == plain);
+    CHECK(bytes[13] == plain + pointer + sizeof(gpu::Sampler));
+    CHECK(bytes[14] == plain + pointer);
 }
 
 // M49 (JET2_M49_RECORD): a part whose generation the record writer has seen is not compared again.
