@@ -175,6 +175,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
+| `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
 | `JET2_M34_RUNS` | device | while the runs are tested (`JET2_GXM_RUNS`), only the runs of a kept mesh that may show are drawn |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
