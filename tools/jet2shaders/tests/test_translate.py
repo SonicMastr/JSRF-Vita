@@ -508,6 +508,115 @@ class AlphaCompareTest(unittest.TestCase):
         self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
 
 
+class F32(float):
+    """A float32 whose operations round as one, with the infinities of a division by zero."""
+    def __new__(cls, value):
+        try:
+            return float.__new__(cls, f32(value))
+        except OverflowError:
+            return float.__new__(cls, float('inf') if value > 0 else float('-inf'))
+
+    def __neg__(self):
+        return F32(-float(self))
+
+    def __add__(self, other):
+        return F32(float(self) + float(other))
+
+    def __sub__(self, other):
+        return F32(float(self) - float(other))
+
+    def __mul__(self, other):
+        return F32(float(self) * float(other))
+
+    def __truediv__(self, other):
+        return F32(float(self) / float(other) if float(other) else float('inf') * (1 if float(self) >= 0 else -1))
+
+    def __rtruediv__(self, other):
+        return F32(other) / self
+
+
+def saturated(value):
+    return F32(min(max(float(value), 0.0), 1.0))   # max() keeps its first argument against a NaN
+
+
+LINEAR_FOG = 'saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y))'
+
+
+class FogTest(unittest.TestCase):
+    SOURCE = ('cbuffer C : register(b1) { float4 alphaReference; };\n'
+              'float4 main(float fog : TEXCOORD4) : SV_Target {\n'
+              '\tfloat fogFactor = saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y));\n'
+              '\treturn float4(fogFactor, 0, 0, 1);\n}\n')
+
+    def emitted(self):
+        """The fog factor of the translated program as a function of (fog, start, end): alphaReference.y and .z."""
+        cg = translate.translate(self.SOURCE).cg
+        scale = re.search(r'float fogScale = ([^\n]*);\n', cg).group(1)
+        factor = re.search(r'float fogFactor = ([^\n]*);\n', cg).group(1)
+
+        def python(text):
+            text = text.replace('alphaReference.z', 'z').replace('alphaReference.y', 'y').replace('i.fog', 'fog')
+            text = re.sub(r'\b(\d+\.\d+|\d+)\b', r'F32(\1)', text)
+            return compile(text.replace('saturate(', 'saturated('), 'fog', 'eval')
+        scale, factor = python(scale), python(factor)
+
+        def fog_factor(fog, start, end):
+            names = {'F32': F32, 'saturated': saturated, 'min': lambda a, b: F32(min(float(a), float(b))),
+                     'fog': F32(fog), 'y': F32(start), 'z': F32(end)}
+            names['fogScale'] = eval(scale, names)
+            return float(eval(factor, names))
+        return fog_factor
+
+    def test_it_is_one_multiply_add_of_the_fog_distance(self):
+        cg = translate.translate(self.SOURCE).cg
+        self.assertIn('float fogFactor = saturate(i.fog * -fogScale + alphaReference.z * fogScale);', cg)
+        self.assertNotIn(LINEAR_FOG, cg)
+
+    def test_it_is_within_a_colour_step_of_the_division(self):
+        factor = self.emitted()
+        for start, end in ((0, 1), (1, 1000), (500, 100), (-50, 50), (9000, 10000), (0.25, 0.5), (3, 3.001)):
+            for n in range(-20, 121):
+                fog = start + (end - start) * n / 100
+                exact = min(max((f32(end) - f32(fog)) / (f32(end) - f32(start)), 0.0), 1.0)
+                self.assertAlmostEqual(factor(fog, start, end), exact, delta=1 / 255, msg=(start, end, fog))
+
+    def test_a_start_equal_to_its_end_is_a_step_as_the_division_by_zero_made_it(self):
+        factor = self.emitted()
+        for end in (0, 1, 100, -3.5):
+            for fog in (end - 10, end - 1 / 64, end + 1 / 64, end + 1000):
+                self.assertEqual(factor(fog, end, end), 1.0 if fog < end else 0.0, (end, fog))
+            self.assertEqual(factor(end, end, end), 0.0)
+
+    def test_a_halved_program_keeps_the_scale_in_floats(self):
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  + pixel_program(REGISTERS + '\tfloat fogFactor = ' + LINEAR_FOG + ';\n'
+                                  + '\tfloat4 result = v0 * fogFactor;\n\treturn result;\n'))
+        cg = translate.translate(source, half=True).cg
+        self.assertIn('float fogScale = min(1 / (alphaReference.z - alphaReference.y), 18446744073709551616.0);', cg)
+        self.assertIn('half fogFactor = saturate(i.fog * -fogScale + alphaReference.z * fogScale);', cg)
+
+    def test_a_program_with_blur_taps_keeps_the_division_and_compares_in_floats(self):
+        # its secondary program takes none of this, so both rules would only add instructions for every pixel
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  'SamplerState s0 : register(s0);\nTexture2D texture0 : register(t0);\n'
+                  'float4 Fetch0(float2 uv) {\n\tfloat2 step = textureScale[0].zw;\n'
+                  '\tfloat4 sum = texture0.Sample(s0, uv);\n\tif (step.x == 0) return sum;\n'
+                  '\tsum += texture0.SampleLevel(s0, uv + step, 0);\n\treturn sum / 2;\n}\n'
+                  + pixel_program(REGISTERS + '\tfloat fogFactor = ' + LINEAR_FOG + ';\n'
+                                  '\tfloat4 result = Fetch0((i.t0).xy) * fogFactor;\n' + alpha_block('a > r')
+                                  + '\treturn result;\n'))
+        self.assertTrue(translate.has_blur(source))
+        cg = translate.translate(source, half=True).cg
+        self.assertIn(LINEAR_FOG, cg)
+        self.assertIn('float bound = (alphaReference.x + 0.5) / 255 * 0.999998;', cg)
+        cg = translate.translate(source, half=True, blur=False).cg
+        self.assertIn('fogScale', cg)
+        self.assertIn('half bound = max(', cg)
+
+    def test_the_reference_keeps_the_division(self):
+        self.assertIn(LINEAR_FOG, translate.translate(self.SOURCE, reference=True).cg)
+
+
 def stage(colour, alpha, target='current'):
     """One texture stage as the stage path writes it."""
     return ('\t{\n\t\tfloat4 colour = %s;\n\t\tfloat4 alpha = %s;\n'

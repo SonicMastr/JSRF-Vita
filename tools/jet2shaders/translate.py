@@ -29,6 +29,7 @@ Rule list, in the order translate() applies them:
   rule_unsigned_types          uint -> unsigned int
   rule_unroll                  [unroll] -> #pragma loop (unroll: always) (guide 5.8)
   rule_half_precision          (pixel, half) colour arithmetic in half4 (cost)
+  rule_linear_fog              (not in the reference) the linear fog factor as one multiply-add (cost)
   rule_alpha_compare           (not in the reference) the alpha test as one compare with a uniform bound (cost)
 
 What needs no rule, because psp2cgc takes it as HLSL writes it (checked with hand-written probes): struct inputs and
@@ -576,6 +577,30 @@ def rule_alpha_compare(source, halves=True):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The linear fog factor
+
+# As Jet2 host/shaders.cpp writes it (FOGTABLEMODE 3): alphaReference.y and .z are the fog's start and end.
+LINEAR_FOG = re.compile(r'(float|half) fogFactor = saturate\(\(alphaReference\.z - i\.fog\)'
+                        r' / \(alphaReference\.z - alphaReference\.y\)\);')
+
+
+def rule_linear_fog(source):
+    """(end - fog) / (end - start) as one multiply-add of the fog distance: fog * -k + end * k, k = 1 / (end - start)
+    and end * k made in the secondary program.
+
+    start == end would make k infinite and the multiply-add NaN, where the division gave a step (1 before the end, 0
+    after). min() holds k at 2^64, a power of two: both products are then exact, their sum has the sign of end - fog
+    and saturates to the same step. The result differs from the division's only by rounding, a few units in the last
+    place of end / (end - start).
+
+    Not for a program with the blur taps, which works the scale out for every pixel (rule_alpha_compare)."""
+    def mad(match):
+        return ('float fogScale = min(1 / (alphaReference.z - alphaReference.y), 18446744073709551616.0);\n'
+                '\t%s fogFactor = saturate(i.fog * -fogScale + alphaReference.z * fogScale);' % match.group(1))
+    return LINEAR_FOG.sub(mad, source)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Texture stages that change nothing
 
 # One stage of the texture-stage path (Jet2 host/shaders.cpp TextureStages): its saturated result goes to current or to
@@ -1064,8 +1089,12 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
     if half and stage == 'pixel':
         cg = rule_half_precision(cg)
     if not reference:
-        # after the halving, which decides what the bound is
-        cg = rule_alpha_compare(cg, halves=not (blur and has_blur(source)))
+        # both after the halving: the fog's scale stays in floats, and it decides what the alpha test's bound is. A
+        # program with the blur taps computes nothing of them in its secondary program.
+        blurred = blur and has_blur(source)
+        if not blurred:
+            cg = rule_linear_fog(cg)
+        cg = rule_alpha_compare(cg, halves=not blurred)
     left = LEFT_OVER.search(strip_comments(cg))
     if left:
         raise TranslateError('HLSL left over after the rules: %r' % left.group(0))
