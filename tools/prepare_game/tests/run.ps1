@@ -10,9 +10,10 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $exe = Join-Path $out "PrepareGameTests.exe"
 
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$pictures = Get-ChildItem (Join-Path $repo "buttons\*.png") | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }
 $sources = @(Get-ChildItem (Join-Path $tool "src\*.cs")) + @(Get-ChildItem (Join-Path $PSScriptRoot "*.cs"))
 & $csc /nologo /warnaserror+ /warn:4 /target:exe /main:PrepareGame.Tests.TestMain "/out:$exe" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll ($sources | ForEach-Object { $_.FullName })
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll $pictures ($sources | ForEach-Object { $_.FullName })
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $exe (Join-Path $out "work") $Only

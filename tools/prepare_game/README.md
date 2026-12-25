@@ -22,6 +22,8 @@ data\jsrf\game\Media\...
 
 The port's shader bank is part of `JSRF-Vita.vpk`, so nothing else has to be copied.
 
+The game's pictures of the Xbox buttons A, B, X and Y are replaced with the Vita's in the copy, where they are not there yet. If you copied the game files with an older version of this program, run it again with the same choices: it writes only the files that hold those pictures.
+
 **If the copy stops** (cancelled, cable pulled, drive full), start it again with the same choices. Files that are already there and whole are skipped.
 
 ## What it checks
@@ -31,7 +33,7 @@ The port's shader bank is part of `JSRF-Vita.vpk`, so nothing else has to be cop
 - Nothing is cut off: every file listed on the disc lies inside the image, and the image's file list makes sense.
 - File names that could write outside the chosen folder are refused.
 - The drive has room, before anything is written.
-- Every file written is read back from the drive and compared with what was read from your copy.
+- Every file written is read back from the drive and compared with what was read from your copy (with the new button pictures in it).
 
 It never changes your image or folder. In the target it replaces a file of the same name that differs, adds nothing else than the files above, never deletes anything it did not write, and needs no administrator rights. Each file is written under a temporary name (ending `.jsrf-part`) and renamed when it is whole.
 
@@ -72,4 +74,4 @@ tools\prepare_game\tests\run.ps1        # build and run the tests
 
 The tests make their own small disc images with invented content, so they need no game.
 
-The sources in `src\`, by duty: `DiscImage` and `FolderSource` read your copy, `GameCheck` tells whether it is the game, `TargetLayout` says where files go, `Copier` copies and checks them, `Job` is the whole run, `MainForm` is the window and `CommandLine` the command line.
+The sources in `src\`, by duty: `DiscImage` and `FolderSource` read your copy, `GameCheck` tells whether it is the game, `TargetLayout` says where files go, `Copier` copies and checks them, `ButtonPictures` puts the pictures of `buttons\` in the repository into the files that hold the game's own, `Job` is the whole run, `MainForm` is the window and `CommandLine` the command line.

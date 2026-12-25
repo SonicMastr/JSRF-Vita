@@ -48,6 +48,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_mesh_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_button_names.cpp" -o "$out/button_names.o"
 # the Vita's buttons in the HUD's sprite sheet (game/button_pictures.h)
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_button_pictures.cpp" -o "$out/button_pictures.o"
+# the same buttons as files, which PrepareGame puts into the game files (buttons/)
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$tests_dir/print_buttons.cpp" -o "$out/print_buttons"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_button_files.py" "$out/print_buttons"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
     "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
     "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \

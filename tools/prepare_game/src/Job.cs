@@ -119,7 +119,7 @@ namespace PrepareGame
                 Name = file.Path,
                 Size = file.Size,
                 Destination = layout.PlaceOf(file.Path),
-                Open = () => source.OpenRead(file),
+                Open = () => ButtonPictures.Through(file.Path, source.OpenRead(file)),
             }).ToList();
             if (items.Any(i => i.Destination.Length + Copier.PartSuffix.Length > MaxPath))
                 throw new PrepareException(Outcome.CopyFailed, "The folder's path is too long for Windows. "

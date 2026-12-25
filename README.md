@@ -157,7 +157,8 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 The Xbox controller's White and Black buttons are not on the Vita.
 
 The game's texts name the Vita's buttons: where the disc says "the A button", the port says "the Cross button". Its
-pictures of the buttons, beside YES and NO for example, show the Vita's symbols.
+pictures of the buttons, beside YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and
+PrepareGame puts them into your copied game files. For files copied another way the port draws the same ones itself.
 
 Triangle opens the settings on the title, on the pause screen and in the garage. They are the disc's three: vibration
 (the Vita itself has no motor), the music's volume and the effects' volume. The port has no other settings: the right
