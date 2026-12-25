@@ -161,7 +161,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M38_TRANSFORM` | game | `SetTransform` compares the matrix inline (`calls/recorded_state.h`) |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
-| `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
 | `JET2_M33_MIX_VOICE` | mixer | a voice's 32 samples are made at once (`audio/sinc_frame.h`) |
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
@@ -211,16 +210,6 @@ would be submitted of what the tested draws have. `without runs` names the kept 
 vertices of their meshes: a vertex program whose position is not linear in ATTR0, lines or wireframe, a mesh no longer
 than one run, and any other (a mesh whose runs could not be made, or drawn as
 another topology than it was made for).
-
-## The speed switches of M44 (`JET2_M44_*`)
-
-The game thread's small maths, each made another way with the game's values (`game/maths_patches.py`); on by default,
-`--env <NAME>=0` for the game's code. `tests/game/test_m44_maths.py` compares each with the game's.
-
-| Switch | What it changes |
-|---|---|
-| `JET2_M44_VOLUME` | the six-plane volume test (regions, talk triggers, computer players) in one function, without a call for each plane (`game/volume_inside.h`) |
-| `JET2_M44_SEEN` | Jet2's table of regions in sight is read by the camera's region, not all 1596 entries (`game/seen_index.h`) |
 
 ## The object walks' matrices and sphere tests (`JET2_M50_*`)
 

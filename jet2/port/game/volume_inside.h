@@ -7,8 +7,6 @@
 // maths (the m3316-street capture). The same sums in place keep every number in the float registers.
 #pragma once
 
-extern "C" int jet2_m44_volume_on(void);   // jet2/port/profile/m44_maths_switches.cpp
-
 // Is ref on the positive side of every plane? volume holds six points, one on each plane, and then the six normals,
 // three floats each. vDiff subtracts in floats; vDot multiplies and adds in doubles, (x + y) + z, and the float of that
 // sum is compared, so a sum too small for a float is a zero and passes.
