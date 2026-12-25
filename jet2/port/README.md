@@ -59,8 +59,6 @@ start; the boot log says which is in effect.
 With the encode thread, the log's counters are preceded by `gxm: encode packets: N bytes a draw` (and in `check`, how
 many draws differed).
 
-The record path's speed switches are with the others of M33, further down.
-
 ## Who has each core (`JET2_CORE_LOAD`)
 
 `--env JET2_CORE_LOAD=1` logs a line for each core once a second: its idle time, each of the port's threads that ran on
@@ -72,7 +70,7 @@ The fourth core is the system's own and only lent (CapUnlocker). Every thread of
 the report, so its `other` is not the port's. In two runs of 100 s that was 230 to 340 ms of a normal second, 270 to 590 in
 six slow ones, and 825 to 890 for 35 s on end, with one to six frames a second while the encode thread was pinned there.
 What the system did in that time is not known. So nothing a frame waits for may be pinned there: with the encode thread
-free to move, 99th Street runs at 51 frames a second, and at 46 to 49 with 88 % of the core taken by `JET2_CORE_HOG`.
+free to move, 99th Street lost two to five of its then 51 frames a second with 88 % of the core taken by `JET2_CORE_HOG`.
 `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from that second of the run on, to see what the game
 does then.
 

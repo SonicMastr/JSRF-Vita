@@ -143,7 +143,7 @@ The tests run in Linux or WSL and need the doctest submodule (`git submodule upd
 
 ```bash
 export JET2=/path/to/Jet2
-bash jet2/port/tests/<suite>/run.sh   # audio bank calls device device_cost digest game mem music platform profile ring sink
+bash jet2/port/tests/<suite>/run.sh   # audio bank calls device device_cost digest game mem music platform profile ring runs sink
 bash jet2/port/tests/calls/run_py.sh
 python3 -m unittest discover -s jet2/port/tests/build -p 'test_*.py'
 python3 -m unittest discover -s tools/jet2shaders -p 'test_*.py'
