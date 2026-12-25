@@ -41,7 +41,7 @@
 | certificate | title `0x5345000A`, version `1`, region `1` |
 
 - **Trap exit code:** `0x7A`.
-- **Commits:** end every commit message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use `git -c user.email="jaylon@kobo.io" commit ...` if git has no identity configured.
+- **Commits:** end every commit message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use `git commit ...` if git has no identity configured.
 - **Real XBE path:** `C:\Users\jaylo\Desktop\JSRF - Jet Set Radio Future (USA).xiso\default.xbe`. Tests read it from the `JSRF_XBE` env var, which `scripts/build.ps1 -Xbe <path>` sets.
 
 ---

@@ -16,7 +16,7 @@
 - With `JET2_DIGEST` and `JET2_EVERY_TICK` unset the build behaves exactly as before: no wrapper is made, and `HostSkipDraw` runs its original lines.
 - No pointer value, address or time goes into a hash.
 - PC tests build with `-Wall -Wextra -Werror` and pass; they build in the worktree's own `build/` folder, never in `/tmp`.
-- One commit a task, message ending with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; LF line endings.
+- One commit a task, message ending with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; LF line endings.
 - No device, no `psp2ctrl`, no `psp2run`. No downloads or installs. No subagents. No advisor.
 
 ## File Structure
@@ -130,7 +130,7 @@ Expected: all test cases pass, no warning.
 
 ```bash
 git add jet2/port/digest jet2/port/tests/digest
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: a device that hashes what the renderer is handed, a line a frame"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: a device that hashes what the renderer is handed, a line a frame"
 ```
 
 ---
@@ -166,7 +166,7 @@ static gpu::Device * with_digest(gpu::Device * device) {
 
 ```bash
 git add jet2/port/host/renderer.cpp jet2/port/host/platform_main.cpp jet2/port/build/units.py jet2/port/build/compiler.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: JET2_DIGEST puts the hashing device round the renderer"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: JET2_DIGEST puts the hashing device round the renderer"
 ```
 
 ---
@@ -229,7 +229,7 @@ Expected: all pass; `check_patches.py` reports one more anchor than before.
 
 ```bash
 git add jet2/port/device/device_patches.py jet2/port/device/hooks.h jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: JET2_EVERY_TICK draws every tick"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: JET2_EVERY_TICK draws every tick"
 ```
 
 ---

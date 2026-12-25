@@ -75,7 +75,7 @@ Facts found while writing this plan (code reading and read-only Ghidra) that the
 - Never commit game data: the XBE, ISO, extracted media, saves, screenshots, frame dumps (`--dump-dir` must be outside the repository) and frame-probe images. `symbols/` holds only addresses, names and short byte sequences (AGENTS rule 3). Hash logs hold only hashes but are still written to the temp folder by tests, never committed.
 - Boots: each gets a fresh, unique `--userdata` temp folder (or, in Task 8, a fresh copy of the warm snapshot), deleted afterwards.
 - `README.md` stays current (AGENTS.md rule 6): every task that adds an option, an exit code or a log line a user relies on updates it in the same commit; Task 9 finishes the documentation.
-- Line endings are LF. Commit with `git -c user.email="jaylon@kobo.io" commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>` (for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`). Add files by path; never `git add -A`; never add anything under `.claude/` or `.codex/` except their `agents/` folders, and never `.superpowers/`.
+- Line endings are LF. Commit with `git commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>` (for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`). Add files by path; never `git add -A`; never add anything under `.claude/` or `.codex/` except their `agents/` folders, and never `.superpowers/`.
 
 ## Plan rulings
 
@@ -345,7 +345,7 @@ Expected: only `docs/superpowers/notes/2026-10-05-m4b-survey.md` is modified. De
 
 ```bash
 git add docs/superpowers/notes/2026-10-05-m4b-survey.md
-git -c user.email="jaylon@kobo.io" commit -m "M4b survey section 8: arena high-water mark, threads, run times and the warm Z: cache, measured" -m "Temporary instrumentation in mm.cpp and present.cpp (reverted) logged guest reservations and commits, frame marks and game+0x94 on a cold and a warm new_game.txt boot." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "M4b survey section 8: arena high-water mark, threads, run times and the warm Z: cache, measured" -m "Temporary instrumentation in mm.cpp and present.cpp (reverted) logged guest reservations and commits, frame marks and game+0x94 on a cold and a warm new_game.txt boot." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -483,7 +483,7 @@ In the M4b spec, M4b-D6: add "and the vblank-counter read 0x15FA10, whose only c
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add docs/superpowers/notes/2026-10-05-m4b-survey.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "M4b survey section 9: the CRI glue sites, the vblank-counter spin, their callees, RDTSC sites and the hash exclusions, verified in Ghidra" -m "Read-only: read_memory, decompile_function, get_xrefs_to, get_assembly_context. Spec: M4b-D6 gains 0x15FA10 (the main loop's mode-1 spin on the vblank counter); M4b-D8's exclusions become byte ranges hashed as zero." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "M4b survey section 9: the CRI glue sites, the vblank-counter spin, their callees, RDTSC sites and the hash exclusions, verified in Ghidra" -m "Read-only: read_memory, decompile_function, get_xrefs_to, get_assembly_context. Spec: M4b-D6 gains 0x15FA10 (the main loop's mode-1 spin on the vblank counter); M4b-D8's exclusions become byte ranges hashed as zero." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -1640,7 +1640,7 @@ Boot once (as Task 1 Step 3, but without instrumentation, with a fresh `--userda
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xplat/include/xplat/xplat.h libs/xplat/src/win32/vm.cpp libs/xkrnl/CMakeLists.txt libs/xkrnl/include/xkrnl/kernel.h libs/xkrnl/src/arena.h libs/xkrnl/src/arena.cpp libs/xkrnl/src/kernel_state.h libs/xkrnl/src/kernel.cpp libs/xkrnl/src/low_pool.h libs/xkrnl/src/low_pool.cpp libs/xkrnl/src/mm.h libs/xkrnl/src/mm.cpp host/CMakeLists.txt host/guest_arena.h host/guest_arena.cpp host/main.cpp host/boot.h host/boot.cpp tests/CMakeLists.txt tests/probes/arena_probe.cpp tests/xkrnl/test_arena.cpp tests/xkrnl/test_memory.cpp tests/xplat/test_xplat.cpp README.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Guest arena (M4b-D2): 512 MB at 0x10000000 reserved first in main(); NtAllocateVirtualMemory, Mm* and the low pool allocate first-fit from it, and the memory queries answer from its bookkeeping" -m "Normal mode now lays guest memory out the same way every run. Spec amendment A7 (Mm alignment, explicit bases, addresses outside the arena, test kernels' own arena)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Guest arena (M4b-D2): 512 MB at 0x10000000 reserved first in main(); NtAllocateVirtualMemory, Mm* and the low pool allocate first-fit from it, and the memory queries answer from its bookkeeping" -m "Normal mode now lays guest memory out the same way every run. Spec amendment A7 (Mm alignment, explicit bases, addresses outside the arena, test kernels' own arena)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 (If `mm.h` was deleted, use `git rm libs/xkrnl/src/mm.h` instead of adding it.)
@@ -2191,7 +2191,7 @@ Both presets in full (`win-x86-debug` with `-Xbe`, `win-x64-debug`); `integratio
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl/CMakeLists.txt libs/xkrnl/include/xkrnl/kernel.h libs/xkrnl/src/virtual_clock.h libs/xkrnl/src/virtual_clock.cpp libs/xkrnl/src/kernel_state.h libs/xkrnl/src/kernel.cpp libs/xkrnl/src/time_util.h libs/xkrnl/src/ke_time.cpp libs/xkrnl/src/ke_timer_dpc.h libs/xkrnl/src/ke_timer_dpc.cpp libs/xkrnl/src/io_file.h libs/xkrnl/src/io_file.cpp libs/xkrnl/src/io_directory.cpp libs/xkrnl/src/io_info.cpp libs/xapi/src/time.cpp tests/xkrnl/kernel_fixture.h tests/xkrnl/test_virtual_clock.cpp tests/CMakeLists.txt docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Virtual clock (M4b-D4): Config::deterministic gives the kernel one clock that interrupt time, KeQueryInterruptTime, QPC, KeTickCount, system time, KeStall, timers and file times read" -m "Timers expire and DPCs run on demand (TimerQueue::service) instead of on a host thread; normal mode keeps host time. Spec amendment A3 (epoch for every file time)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Virtual clock (M4b-D4): Config::deterministic gives the kernel one clock that interrupt time, KeQueryInterruptTime, QPC, KeTickCount, system time, KeStall, timers and file times read" -m "Timers expire and DPCs run on demand (TimerQueue::service) instead of on a host thread; normal mode keeps host time. Spec amendment A3 (epoch for every file time)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -3570,7 +3570,7 @@ Both presets in full; on x86 with `-Xbe`, `integration` and `integration_input` 
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl/CMakeLists.txt libs/xkrnl/include/xkrnl/kernel.h libs/xkrnl/src/run_token.h libs/xkrnl/src/run_token.cpp libs/xkrnl/src/kernel_state.h libs/xkrnl/src/kernel.cpp libs/xkrnl/src/thread_context.h libs/xkrnl/src/ke_dispatcher.h libs/xkrnl/src/ke_dispatcher.cpp libs/xkrnl/src/ke_time.cpp libs/xkrnl/src/ps_thread.cpp libs/xkrnl/src/rtl_critical_section.cpp libs/xkrnl/src/io_file.cpp tests/xkrnl/test_run_token.cpp tests/CMakeLists.txt docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Run token (M4b-D5): in deterministic mode one guest thread runs at a time; the token passes at kernel blocking points and preemption points, and the clock moves to the earliest deadline when nothing can run" -m "Expired timers and DPCs run on the thread that moves the clock; a deadlock is logged and reported to the host. Tests prove the interleaving is identical over 50 runs. Normal mode unchanged. Spec amendments A5, A6, A11, A12, A13." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Run token (M4b-D5): in deterministic mode one guest thread runs at a time; the token passes at kernel blocking points and preemption points, and the clock moves to the earliest deadline when nothing can run" -m "Expired timers and DPCs run on the thread that moves the clock; a deadlock is logged and reported to the host. Tests prove the interleaving is identical over 50 runs. Normal mode unchanged. Spec amendments A5, A6, A11, A12, A13." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -4695,7 +4695,7 @@ Both presets in full (x86 with `-Xbe`: `integration`, `integration_input` still 
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add symbols/game_patches.csv tools/validate_symbols.py host/symbols/symbol_db.h host/symbols/symbol_db.cpp host/lockstep/cri_glue.h host/lockstep/cri_glue.cpp host/lockstep/game_patches.h host/lockstep/game_patches.cpp host/lockstep/watchdog.h host/lockstep/watchdog.cpp host/cli.h host/cli.cpp host/boot.h host/boot.cpp host/render_loop.h host/render_loop.cpp host/CMakeLists.txt libs/xplat/include/xplat/xplat.h libs/xplat/CMakeLists.txt libs/xplat/src/win32/thread_sample.cpp libs/xplat/src/posix/thread_sample.cpp tests/host/test_cri_glue.cpp tests/host/test_game_patches.cpp tests/host/test_lockstep_watchdog.cpp tests/host/test_symbol_db.cpp tests/host/test_log_cli.cpp tests/host/test_render_loop.cpp tests/xplat/test_xplat.cpp tests/CMakeLists.txt README.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Deterministic mode in the host (M4b-D3, D6, D10): --deterministic and --unpaced, the four CRI glue replacements behind byte-checked patches, and the token watchdog" -m "A deterministic unpaced boot with new_game.txt reaches the GG's Garage: <host seconds> s for <frames> frames. Spec amendment A2 (the watchdog counts clock moves; pacing is not stuck)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Deterministic mode in the host (M4b-D3, D6, D10): --deterministic and --unpaced, the four CRI glue replacements behind byte-checked patches, and the token watchdog" -m "A deterministic unpaced boot with new_game.txt reaches the GG's Garage: <host seconds> s for <frames> frames. Spec amendment A2 (the watchdog counts clock moves; pacing is not stuck)." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -6599,7 +6599,7 @@ A normal boot (no lockstep option) logs no `lockstep:` line, and `integration_in
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add host/lockstep/hasher/CMakeLists.txt host/lockstep/hasher/hasher.h host/lockstep/hasher/hasher.cpp host/lockstep/regions.h host/lockstep/regions.cpp host/lockstep/header.h host/lockstep/header.cpp host/lockstep/hash_log.h host/lockstep/hash_log.cpp host/lockstep/frame_dump.h host/lockstep/frame_dump.cpp host/lockstep/poke.h host/lockstep/poke.cpp host/lockstep/zcache.h host/lockstep/zcache.cpp host/lockstep/frame_lockstep.h host/lockstep/frame_lockstep.cpp host/CMakeLists.txt host/cli.h host/cli.cpp host/boot.h host/boot.cpp host/input/recording_input.h host/input/recording_input.cpp libs/xd3d8/include/xd3d8/xd3d8.h libs/xd3d8/src/present.cpp tools/lockstep_diff.py tools/test_lockstep_diff.py CMakeLists.txt tests/host/test_lockstep_hash.cpp tests/host/test_lockstep_log.cpp tests/host/test_frame_lockstep.cpp tests/host/test_log_cli.cpp tests/host/test_input_sources.cpp tests/xd3d8/test_present.cpp tests/CMakeLists.txt README.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Lockstep hashes (M4b-D8, D9, D11): per-frame region hashes in Swap, the header, --hash-log and --hash-compare (exit code 3), --poke, --dump-frame and tools/lockstep_diff.py" -m "The hasher is its own library, optimised in every configuration; only committed heap pages are hashed. Spec amendments A8, A9." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Lockstep hashes (M4b-D8, D9, D11): per-frame region hashes in Swap, the header, --hash-log and --hash-compare (exit code 3), --poke, --dump-frame and tools/lockstep_diff.py" -m "The hasher is its own library, optimised in every configuration; only committed heap pages are hashed. Spec amendments A8, A9." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---
@@ -7034,7 +7034,7 @@ Both presets in full (`win-x86-debug` with `-Xbe` now runs `integration`, `integ
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add tests/integration/test_lockstep.cpp tests/integration/integration_helpers.h tests/integration/test_input.cpp tests/CMakeLists.txt CMakeLists.txt host/lockstep/regions.h tests/host/test_lockstep_hash.cpp docs/superpowers/notes/2026-10-05-m4b-survey.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "integration_lockstep (M4b criteria 1, 2, 3, 5): three deterministic runs and a replay agree to frame 4000, a poke is reported at its frame, region and address, and paced deterministic play keeps 59.94 fps" -m "Runs start from fresh copies of a warm snapshot the test makes (amendment A10). Widening of game_globals to 0x27E074: <kept | not yet, survey section 10>. Host times: <...>." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "integration_lockstep (M4b criteria 1, 2, 3, 5): three deterministic runs and a replay agree to frame 4000, a poke is reported at its frame, region and address, and paced deterministic play keeps 59.94 fps" -m "Runs start from fresh copies of a warm snapshot the test makes (amendment A10). Widening of game_globals to 0x27E074: <kept | not yet, survey section 10>. Host times: <...>." -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 (Add `host/lockstep/regions.h` and `tests/host/test_lockstep_hash.cpp` only if the widening was kept.)
@@ -7088,7 +7088,7 @@ Both presets in full. `git diff --stat` shows only the four documents.
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add README.md AGENTS.md docs/superpowers/specs/2026-10-01-jsrf-decomp-architecture-design.md docs/superpowers/specs/2026-10-05-m4b-lockstep-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Document M4b: README options, exit codes 3 and 4, lockstep tools and tests; AGENTS deterministic-mode rules and facts; spec status" -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
+git commit -m "Document M4b: README options, exit codes 3 and 4, lockstep tools and tests; AGENTS deterministic-mode rules and facts; spec status" -m "Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>"
 ```
 
 ---

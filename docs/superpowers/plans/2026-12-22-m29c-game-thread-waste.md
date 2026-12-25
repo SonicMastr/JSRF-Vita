@@ -22,7 +22,7 @@ tests, WSL.
 - Every fix here is exact: the picture, the sound and the game's results do not change. A change that is not exact is not part of this plan.
 - Every libgxm, shader or kernel fact comes from the SDK reference by line, cited in a comment at the code that relies on it.
 - Code is readable: descriptive names, small functions, a comment for anything not obvious that says what and why and cites its source. Follow the style of the file being changed. LF line endings. Builds and tests are warning-free (`-Wall -Wextra -Werror`).
-- Commits: one logical change each; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has one uncommitted edit that is not ours to commit: `jet2/port/gxm/check_patches.py`.
+- Commits: one logical change each; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has one uncommitted edit that is not ours to commit: `jet2/port/gxm/check_patches.py`.
 - Only the main session uses the devkit. WSL: one heavy build at a time, at most 8 jobs for an agent.
 - No install, no download, no advisor.
 - All paths below are relative to the worktree `C:\Users\jaylo\jsrf-wt\jet2-port` (in WSL `/mnt/c/Users/jaylo/jsrf-wt/jet2-port`). Commands that start with `wsl` are PowerShell; the `git` blocks are Git Bash.
@@ -172,7 +172,7 @@ the four calls between `#ifndef __vita__` and `#endif`.
 ```bash
 cd /c/Users/jaylo/jsrf-wt/jet2-port
 git add jet2/port/game/game_patches.py jet2/port/tests/game/test_game_patches.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: the Vita tick builds no gamma ramp nothing applies (M29c C1)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: the Vita tick builds no gamma ramp nothing applies (M29c C1)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -407,7 +407,7 @@ ends with exit code 0 and `compile-failures.txt` has 0 bytes.
 ```bash
 cd /c/Users/jaylo/jsrf-wt/jet2-port
 git add jet2/port/device/temporary_rows.h jet2/port/device/hooks.h jet2/port/device/device_patches.py jet2/port/tests/device_cost/test_draw_path.cpp jet2/port/tests/device_cost/test_patched_device.py jet2/port/tests/device_cost/run.sh
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: placement writes c58 and c59 in place instead of copying 192 constants (M29c C2)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: placement writes c58 and c59 in place instead of copying 192 constants (M29c C2)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -571,7 +571,7 @@ Expected: all tests pass, every anchor matches, the build ends with exit code 0 
 ```bash
 cd /c/Users/jaylo/jsrf-wt/jet2-port
 git add jet2/port/device/device_patches.py jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: a title screen's small draw is placed by its first vertex and drawn from kept geometry (M29c C3)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: a title screen's small draw is placed by its first vertex and drawn from kept geometry (M29c C3)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -779,7 +779,7 @@ file.
 ```bash
 cd /c/Users/jaylo/jsrf-wt/jet2-port
 git add jet2/port/gxm/encode.h jet2/port/gxm/encode.cpp jet2/port/gxm/stats.h jet2/port/gxm/stats.cpp jet2/port/gxm/gpu_gxm.cpp jet2/port/tests/ring/test_records.cpp jet2/port/tests/device/test_device.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: the slot bytes are counted by kind (M29c)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: the slot bytes are counted by kind (M29c)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -1108,7 +1108,7 @@ Expected: all tests pass, every anchor matches, the build ends with exit code 0 
 ```bash
 cd /c/Users/jaylo/jsrf-wt/jet2-port
 git add jet2/port/device/address_check.h jet2/port/device/options.h jet2/port/device/options.cpp jet2/port/device/hooks.h jet2/port/device/hooks.cpp jet2/port/device/device_patches.py jet2/port/device/check_patches.py jet2/port/tests/device_cost/test_address_check.cpp jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: a check of which draws read constants below c96 through a0 (M29c)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: a check of which draws read constants below c96 through a0 (M29c)" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**

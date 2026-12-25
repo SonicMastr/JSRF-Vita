@@ -42,7 +42,7 @@
 - Unsupported arguments inside an implemented function follow M2-D7: call `warn_once` and return the Xbox error. A missing function keeps trapping.
 - Every task that can change what the boot reaches ends by running `jsrf.exe` 5 times, each with a fresh unique `--userdata` temp folder (deleted afterwards), and recording the result.
 - Never commit game data (XBE, ISO, extracted media, saves). `README.md` stays current (AGENTS.md rule 6).
-- Line endings are LF. Commit with `git -c user.email="jaylon@kobo.io" commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>` (the commit snippets below show Anthropic's; a Codex model uses its own, AGENTS.md "Commits"). Never `git add -A`. Never add anything under `.claude/` or `.codex/` except their `agents/` folders, and never add `.superpowers/`.
+- Line endings are LF. Commit with `git commit`, ending the message with `Co-Authored-By: <the model that wrote the change> <its vendor's no-reply address>` (the commit snippets below show Anthropic's; a Codex model uses its own, AGENTS.md "Commits"). Never `git add -A`. Never add anything under `.claude/` or `.codex/` except their `agents/` folders, and never add `.superpowers/`.
 
 ## Plan rulings (decisions this plan makes inside the spec)
 
@@ -189,7 +189,7 @@ Record both lines in the commit message.
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add symbols
-git -c user.email="jaylon@kobo.io" commit -m "Symbols for M3a: conventions of the 142 replaced D3D8/DSOUND functions, 12 native overrides
+git commit -m "Symbols for M3a: conventions of the 142 replaced D3D8/DSOUND functions, 12 native overrides
 
 Four unnamed functions renamed with library prefixes (gap_notes.md).
 Native: 5 hardware-free D3D8 functions, the 4 XGRAPHC functions the game
@@ -392,7 +392,7 @@ Expected: 3 test cases pass. Then build and test both presets (Global Constraint
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xplat/include/xplat/xplat.h libs/xplat/src/sdl/window.cpp libs/xplat/CMakeLists.txt tests/xplat/test_window.cpp tests/CMakeLists.txt
-git -c user.email="jaylon@kobo.io" commit -m "xplat window and event pump over SDL3 (spec M3a §4.5)
+git commit -m "xplat window and event pump over SDL3 (spec M3a §4.5)
 
 Co-Authored-By: <model> <noreply@anthropic.com>"
 ```
@@ -956,7 +956,7 @@ Expected: all pass. Run the `FrameQueue*` cases 15 times; they must pass every t
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add CMakeLists.txt libs/rhi tests/rhi tests/CMakeLists.txt
-git -c user.email="jaylon@kobo.io" commit -m "rhi core: FrameList, validation, FrameQueue, null backend (spec M3a §4.2)
+git commit -m "rhi core: FrameList, validation, FrameQueue, null backend (spec M3a §4.2)
 
 Co-Authored-By: <model> <noreply@anthropic.com>"
 ```
@@ -1469,7 +1469,7 @@ and `#include <xapi/time.h>`. Change the `xapi::XdkReplacement` loop variable ty
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl libs/xapi host/boot.cpp tests/xkrnl tests/xapi tests/CMakeLists.txt symbols docs/superpowers/specs/2026-10-02-m3a-frames-on-screen-design.md
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl public log and NtUserIoApcDispatcher; xapi QueryPerformanceCounter on host time
+git commit -m "xkrnl public log and NtUserIoApcDispatcher; xapi QueryPerformanceCounter on host time
 
 Spec M3a-D6 corrected: only QueryPerformanceCounter is replaced;
 QueryPerformanceFrequency (0x00145571) has no xdk.csv row and already
@@ -2112,7 +2112,7 @@ In `README.md`:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/rhi host tests/rhi tests/host tests/integration/test_boot.cpp tests/CMakeLists.txt README.md
-git -c user.email="jaylon@kobo.io" commit -m "SDL GPU backend and the main-thread render loop; --hidden-window, --run-for
+git commit -m "SDL GPU backend and the main-thread render loop; --hidden-window, --run-for
 
 The window and GPU device are created before the entry thread starts, so a
 machine without Direct3D 12 or Vulkan is refused at startup (spec M3a §4.5).
@@ -3621,7 +3621,7 @@ Add the `d3d: CreateDevice ...` line to README's "What you'll see".
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add CMakeLists.txt libs/xd3d8 tests/xd3d8 tests/CMakeLists.txt host/CMakeLists.txt host/boot.cpp tests/golden/boot_frontier.txt README.md
-git -c user.email="jaylon@kobo.io" commit -m "xd3d8: Xbox D3D structures, the device, Clear/Swap to the render thread, 59.94 Hz vblank
+git commit -m "xd3d8: Xbox D3D structures, the device, Clear/Swap to the render thread, 59.94 Hz vblank
 
 New frontier: <TRAP line>.
 
@@ -4448,7 +4448,7 @@ Add the 17 rows to `replacements.cpp` in two groups, `// Resources` and `// Tile
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xd3d8 tests/xd3d8 tests/CMakeLists.txt tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "xd3d8 resources: textures, buffers, surface levels, locks, descriptions, tiles, render targets
+git commit -m "xd3d8 resources: textures, buffers, surface levels, locks, descriptions, tiles, render targets
 
 Register keeps full pointers and every Lock returns Data + offset (notes §A).
 New frontier: <TRAP line>.
@@ -5090,7 +5090,7 @@ In `host/boot.cpp`, pass the mapped XBE's D3D data:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xd3d8 tests/xd3d8 tests/CMakeLists.txt host/boot.cpp tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "xd3d8 state: shadow globals kept as the XDK writes them, render/texture state, transforms, textures, streams
+git commit -m "xd3d8 state: shadow globals kept as the XDK writes them, render/texture state, transforms, textures, streams
 
 New frontier: <TRAP line>.
 
@@ -5635,7 +5635,7 @@ Add the rows to `replacements.cpp` and the two sources to CMake.
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xd3d8 tests/xd3d8 tests/CMakeLists.txt tests/golden/boot_frontier.txt README.md
-git -c user.email="jaylon@kobo.io" commit -m "xd3d8 shaders, constants and draws: handles as the game expects them, no-op draws counted and logged once
+git commit -m "xd3d8 shaders, constants and draws: handles as the game expects them, no-op draws counted and logged once
 
 New frontier: <TRAP line>.
 
@@ -6429,7 +6429,7 @@ with `#include <xdsound/xdsound.h>`.
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add CMakeLists.txt libs/xdsound tests/xdsound tests/CMakeLists.txt host/CMakeLists.txt host/boot.cpp tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "xdsound: silent DirectSound whose cursors keep real time; effects image and parameters accepted
+git commit -m "xdsound: silent DirectSound whose cursors keep real time; effects image and parameters accepted
 
 New frontier: <TRAP line>.
 
@@ -6492,7 +6492,7 @@ pushed, the callee convention, and which structure fields the guest reads.
    ```bash
    cd "/c/Users/jaylo/JSRF Decompilation"
    git add <the files you changed, by name> tests/golden/boot_frontier.txt docs/superpowers/notes/2026-10-02-m3a-trap-loop.md
-   git -c user.email="jaylon@kobo.io" commit -m "M3a trap loop <n>: <function or fix>
+   git commit -m "M3a trap loop <n>: <function or fix>
 
    <one line of Ghidra evidence>
    Now: <TRAP line, or how far the boot gets>
@@ -6685,7 +6685,7 @@ Build `win-x86-debug` with `-Xbe` and run `ctest --test-dir build\win-x86-debug 
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add tests/integration/test_boot.cpp tests/CMakeLists.txt tests/golden/title_path.txt
 git rm tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "Integration test for M3a exit criteria 1-3: title path, 20 s without traps, 59.94 Hz, game clock
+git commit -m "Integration test for M3a exit criteria 1-3: title path, 20 s without traps, 59.94 Hz, game clock
 
 Co-Authored-By: <model> <noreply@anthropic.com>"
 ```
@@ -6754,7 +6754,7 @@ Go through spec M3a §1 one by one and note the evidence in the commit message:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add README.md AGENTS.md docs/superpowers/specs docs/superpowers/notes
-git -c user.email="jaylon@kobo.io" commit -m "Document M3a: README run output and options, AGENTS.md replacement rules, spec status
+git commit -m "Document M3a: README run output and options, AGENTS.md replacement rules, spec status
 
 Exit criteria (spec M3a §1): <evidence for 1-6>
 

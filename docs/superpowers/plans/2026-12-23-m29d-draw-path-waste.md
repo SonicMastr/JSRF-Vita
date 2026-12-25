@@ -22,7 +22,7 @@ patch lists and tests, WSL.
 - Never commit game data, generated shader sources, a shader bank, a screenshot, a log or a build output.
 - Every fix here is exact: the picture, the sound and the game's results do not change. A change that is not exact is not part of this plan. If a step's exactness argument does not hold in the code you read, stop that task and report it; do not "fix" it another way.
 - Code is readable: descriptive names, small functions, a comment for anything not obvious that says what and why and cites its source. Follow the style of the file being changed. LF line endings. Builds and tests are warning-free (`-Wall -Wextra -Werror`).
-- Commits: one logical change each; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`.
+- Commits: one logical change each; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`.
 - Only the main session uses the devkit and runs the full Vita build (`scripts/jet2_port_build.sh`). WSL: one heavy build at a time, at most 8 jobs for an agent.
 - No install, no download, no advisor, no subagents.
 - All paths below are relative to your worktree (in WSL under `/mnt/c/Users/jaylo/jsrf-wt/<worktree>`). Commands that start with `wsl` are PowerShell; the `git` blocks are Git Bash.
@@ -236,7 +236,7 @@ and report; do not commit.
 
 ```bash
 git add jet2/port/device/compare.h jet2/port/device/hooks.cpp jet2/port/tests/device_cost/test_draw_path.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: the state compare keeps its sum in one NEON register
 
 words_differ is the compare of every state block the device layer keeps. Clang
@@ -286,7 +286,7 @@ Expected: pass.
 
 ```bash
 git add jet2/port/device/verify.h
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: an empty demoted set answers without a probe
 
 Every kept draw and every texture check asked the set, which holds something
@@ -381,7 +381,7 @@ Expected: pass; the same warnings before and after.
 
 ```bash
 git add jet2/port/device/device_patches.py jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: a draw steps over the debug paths nothing switched on
 
 Every draw evaluated JSRF_SKIP, JSRF_ONLY and a draw index, and called Dumping()
@@ -472,7 +472,7 @@ Expected: pass; the same warnings.
 
 ```bash
 git add jet2/port/device/device_patches.py jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: the reversed depth's numbers are made once a projection
 
 ReverseDepth made them from the projection matrix for every draw: eight float
@@ -587,7 +587,7 @@ Expected: pass; the same warnings.
 ```bash
 git add jet2/port/device/draw_math.h jet2/port/device/hooks.h jet2/port/device/device_patches.py \
         jet2/port/tests/device_cost/test_draw_math.cpp jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: the scissor rounds up without libm
 
 Prepare called ceilf twice for every draw (CPU capture g1, finding C6); the
@@ -661,7 +661,7 @@ Expected: pass; the same warnings.
 
 ```bash
 git add jet2/port/device/device_patches.py jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: the pixel key clears the words it uses
 
 MakePixelKey cleared 512 bytes for every draw; a key writes and compares its
@@ -746,7 +746,7 @@ Expected: pass; the same warnings.
 ```bash
 git add jet2/port/device/device_patches.py jet2/port/device/check_patches.py \
         jet2/port/tests/device_cost/test_patched_device.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
+git -c diff.ignoreSubmodules=all commit -m "$(cat <<'EOF'
 jet2 port: the draw distance factor is kept with the distance it was made from
 
 The game asks for it in its per-element loops; each call went through

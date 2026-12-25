@@ -18,7 +18,7 @@
 - Every fix here is exact: the picture, the sound and the game's results do not change. A change that is not exact is not part of this plan.
 - Every libgxm, shader or kernel fact comes from the SDK reference by line, cited in a comment at the code that relies on it.
 - Code is readable: descriptive names, small functions, a comment for anything not obvious that says what and why and cites its source. Follow the style of the file being changed. LF line endings. Builds and tests are warning-free (`-Wall -Wextra -Werror`).
-- Commits: one logical change each; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has one uncommitted edit that is not ours to commit: `jet2/port/gxm/check_patches.py`.
+- Commits: one logical change each; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has one uncommitted edit that is not ours to commit: `jet2/port/gxm/check_patches.py`.
 - Only the main session uses the devkit. WSL: one heavy build at a time, at most 8 jobs for an agent.
 - No install, no download, no advisor.
 - Translator tests are written by hand, never copied from a generated or a game shader (AGENTS rule 3).
@@ -1137,7 +1137,7 @@ Python tests: `OK`. C++ command: all four suites pass, and `Vita compile check: 
 
 ```
 git -C C:\Users\jaylo\jsrf-wt\jet2-port add tools/jet2shaders/translate.py tools/jet2shaders/build_bank.py tools/jet2shaders/tests/test_build_bank.py jet2/port/gxm/programs.h jet2/port/gxm/programs.cpp jet2/port/gxm/objects.h jet2/port/gxm/gpu_gxm.h jet2/port/gxm/gpu_gxm.cpp jet2/port/gxm/gpu_gxm_vita.cpp jet2/port/gxm/render_platform.h jet2/port/gxm/render_thread_vita.cpp jet2/port/gxm/decode.h jet2/port/gxm/decode.cpp jet2/port/gxm/gxm_sink.h jet2/port/gxm/gxm_sink.cpp jet2/port/host/platform_main.cpp jet2/port/tests/bank/test_programs.cpp jet2/port/tests/ring/fakes.h jet2/port/tests/ring/test_records.cpp jet2/port/tests/sink/sink_rig.h jet2/port/tests/sink/test_sink.cpp jet2/port/tests/device/test_platform.h jet2/port/tests/device/test_device.cpp
-git -C C:\Users\jaylo\jsrf-wt\jet2-port -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: draw shot frames again with a reference bank's programs" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -C C:\Users\jaylo\jsrf-wt\jet2-port -c diff.ignoreSubmodules=all commit -m "jet2 gxm: draw shot frames again with a reference bank's programs" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -1382,7 +1382,7 @@ Python tests: `OK`, the real-compiler tests included. If `assertLess` fails for 
 
 ```
 git -C C:\Users\jaylo\jsrf-wt\jet2-port add tools/jet2shaders/translate.py tools/jet2shaders/tests/test_translate.py tools/jet2shaders/tests/test_build_bank.py
-git -C C:\Users\jaylo\jsrf-wt\jet2-port -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 shaders: compare the alpha test in floats" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -C C:\Users\jaylo\jsrf-wt\jet2-port -c diff.ignoreSubmodules=all commit -m "jet2 shaders: compare the alpha test in floats" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -1542,7 +1542,7 @@ Python tests: `OK`.
 
 ```
 git -C C:\Users\jaylo\jsrf-wt\jet2-port add tools/jet2shaders/translate.py tools/jet2shaders/tests/test_translate.py
-git -C C:\Users\jaylo\jsrf-wt\jet2-port -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 shaders: drop texture stages that only saturate again" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -C C:\Users\jaylo\jsrf-wt\jet2-port -c diff.ignoreSubmodules=all commit -m "jet2 shaders: drop texture stages that only saturate again" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -1979,7 +1979,7 @@ Expected: `1424 0`.
 
 ```
 git -C C:\Users\jaylo\jsrf-wt\jet2-port add tools/jet2shaders/translate.py tools/jet2shaders/build_bank.py tools/jet2shaders/fallback/vertex.cg tools/jet2shaders/tests/test_translate.py tools/jet2shaders/tests/test_build_bank.py
-git -C C:\Users\jaylo\jsrf-wt\jet2-port -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 shaders: keep every vertex program in parallel mode, and check it" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -C C:\Users\jaylo\jsrf-wt\jet2-port -c diff.ignoreSubmodules=all commit -m "jet2 shaders: keep every vertex program in parallel mode, and check it" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check (main session only)**
@@ -3005,7 +3005,7 @@ mean(w.noblur_draws), mean(w.noscale_draws), mean(w.copies)
 
 ```
 git -C C:\Users\jaylo\jsrf-wt\jet2-port add tools/jet2shaders/translate.py tools/jet2shaders/build_bank.py tools/jet2shaders/tests/test_translate.py tools/jet2shaders/tests/test_build_bank.py jet2/port/gxm/bank.h jet2/port/gxm/bank.cpp jet2/port/gxm/programs.h jet2/port/gxm/programs.cpp jet2/port/gxm/records.h jet2/port/gxm/encode.h jet2/port/gxm/encode.cpp jet2/port/gxm/decode.h jet2/port/gxm/decode.cpp jet2/port/gxm/gpu_gxm.cpp jet2/port/gxm/gxm_sink.h jet2/port/gxm/gxm_sink.cpp jet2/port/tests/bank/test_bank.cpp jet2/port/tests/bank/test_programs.cpp jet2/port/tests/ring/fakes.h jet2/port/tests/ring/test_records.cpp jet2/port/tests/sink/sink_rig.h jet2/port/tests/sink/test_sink.cpp jet2/port/tests/device/test_platform.h jet2/port/tests/device/test_device.cpp
-git -C C:\Users\jaylo\jsrf-wt\jet2-port -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: read 2D textures without the scale where it is one" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
+git -C C:\Users\jaylo\jsrf-wt\jet2-port -c diff.ignoreSubmodules=all commit -m "jet2 gxm: read 2D textures without the scale where it is one" -m "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 6: Device check and decision (main session only)**

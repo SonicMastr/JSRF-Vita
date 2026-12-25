@@ -20,7 +20,7 @@
 - Translator and builder tests are written by hand, never copied from a generated or a game shader (AGENTS rule 3).
 - No compiler option changes. No change to what a program computes for an output that is kept.
 - Code is readable: descriptive names, small functions, a comment for anything not obvious that says what and why and cites its source. Follow the style of the file being changed. LF line endings. Builds and tests are warning-free.
-- Commits: one logical change each; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`, push or amend.
+- Commits: one logical change each; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`, push or amend.
 - Only the main session uses the devkit. WSL: one heavy build at a time, at most 8 jobs. No install, no download, no advisor, no subagents.
 
 ---

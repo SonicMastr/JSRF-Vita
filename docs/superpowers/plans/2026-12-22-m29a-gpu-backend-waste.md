@@ -18,7 +18,7 @@
 - Every fix here is exact: the picture, the sound and the game's results do not change. A change that is not exact is not part of this plan.
 - Every libgxm, shader or kernel fact comes from the SDK reference by line, cited in a comment at the code that relies on it (`C:\Users\jaylo\.claude\skills\vita-sdk-reference\references\Graphics_Internals_Guide.md`).
 - Code is readable: descriptive names, small functions, a comment for anything not obvious that says what and why and cites its source. Follow the style of the file being changed. LF line endings. Builds and tests are warning-free (`-Wall -Wextra -Werror`).
-- Commits: one logical change each; `git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has uncommitted edits that are not ours to commit: `jet2/port/gxm/check_patches.py`, and, when this plan was written, the `run.sh` files under `jet2/port/tests/` (each moving its output folder into the worktree's `build/`). Commit only the files a task names.
+- Commits: one logical change each; `git -c diff.ignoreSubmodules=all commit`; never `git add -A`; the message ends with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`. Never `git stash`. The worktree has uncommitted edits that are not ours to commit: `jet2/port/gxm/check_patches.py`, and, when this plan was written, the `run.sh` files under `jet2/port/tests/` (each moving its output folder into the worktree's `build/`). Commit only the files a task names.
 - Only the main session uses the devkit. WSL: one heavy build at a time, at most 8 jobs for an agent.
 - No install, no download, no advisor.
 - Worktree: `C:\Users\jaylo\jsrf-wt\jet2-port` (branch `claude/wt-jet2-port`). All paths below are relative to it.
@@ -173,7 +173,7 @@ Expected: `OK` from the new test; `run.sh` passes (it runs `device/check_patches
 
 ```bash
 git add jet2/port/build/edits.py jet2/port/tests/build/test_present_edits.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: Present copies no back buffer into the front buffer on the Vita
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: Present copies no back buffer into the front buffer on the Vita
 
 Nothing reads the front surface's pixels (MGameGL.cpp's two GetBackBuffer(-1) callers).
 
@@ -390,7 +390,7 @@ Expected: all cases pass (both builds of the device tests, the sink tests and th
 
 ```bash
 git add jet2/port/gxm/gpu_gxm.cpp jet2/port/tests/device/test_platform.h jet2/port/tests/device/test_device.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: prove the alpha test by region for anisotropic samplers too
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: prove the alpha test by region for anisotropic samplers too
 
 They are drawn bilinear and grids exist only for one-level textures.
 
@@ -644,7 +644,7 @@ Expected: all pass, the Vita compile included.
 
 ```bash
 git add jet2/port/gxm/region.h jet2/port/gxm/region.cpp jet2/port/gxm/objects.h jet2/port/gxm/gpu_gxm.cpp jet2/port/tests/sink/test_region.cpp jet2/port/tests/device/test_device.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: remember the region proof per kept geometry and texture unit
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: remember the region proof per kept geometry and texture unit
 
 Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
@@ -1258,7 +1258,7 @@ Expected: all pass; the Vita compile and link check pass (`sceGxmSetFrontFragmen
 
 ```bash
 git add jet2/port/gxm/programs.h jet2/port/gxm/programs.cpp jet2/port/gxm/state.h jet2/port/gxm/state.cpp jet2/port/gxm/gxm_calls.h jet2/port/gxm/state_vita.cpp jet2/port/gxm/gxm_sink.h jet2/port/gxm/gxm_sink.cpp jet2/port/gxm/quads.cpp jet2/port/gxm/draw_census.h jet2/port/gxm/draw_census.cpp jet2/port/tests/sink/fake_gxm.cpp jet2/port/tests/sink/sink_rig.h jet2/port/tests/sink/test_sink.cpp jet2/port/tests/sink/test_state.cpp jet2/port/tests/sink/test_census.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: no fragment program for draws whose colour is unused and that cannot discard
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: no fragment program for draws whose colour is unused and that cannot discard
 
 Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
@@ -1584,11 +1584,11 @@ Expected: all pass, warning-free.
 
 ```bash
 git add jet2/port/build/edits.py jet2/port/tests/build/test_log_format_edits.py
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 port: the frame statistics print the kept megabytes on the Vita
+git -c diff.ignoreSubmodules=all commit -m "jet2 port: the frame statistics print the kept megabytes on the Vita
 
 Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 git add jet2/port/gxm/memory.h jet2/port/gxm/memory.cpp jet2/port/gxm/context_vita.h jet2/port/gxm/sink_resources.cpp jet2/port/gxm/gpu_gxm.cpp jet2/port/tests/mem/test_memory.cpp jet2/port/tests/sink/test_sink.cpp jet2/port/tests/device/test_device.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: kept geometry's first block in CDRAM; the budget table puts the rings where they are
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: kept geometry's first block in CDRAM; the budget table puts the rings where they are
 
 Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>"
 ```
@@ -1977,7 +1977,7 @@ Expected: all pass, warning-free (the existing census case still has its 4 lines
 
 ```bash
 git add jet2/port/gxm/draw_census.h jet2/port/gxm/draw_census.cpp jet2/port/gxm/gxm_sink.cpp jet2/port/tests/sink/test_census.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: census of the texture that keeps the most indices' alpha test
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: census of the texture that keeps the most indices' alpha test
 
 Its program pairs, their c98 and c99, the alpha reference and its 16x16 alpha grid.
 
@@ -2704,7 +2704,7 @@ Expected: all pass, the Vita compile and link included; the existing frame tests
 
 ```bash
 git add jet2/port/gxm/present.h jet2/port/gxm/gxm_calls.h jet2/port/gxm/targets_vita.h jet2/port/gxm/targets_vita.cpp jet2/port/gxm/gxm_sink.h jet2/port/gxm/gxm_sink.cpp jet2/port/tests/sink/fake_gxm.cpp jet2/port/tests/sink/sink_rig.h jet2/port/tests/sink/test_sink.cpp
-git -c user.email="jaylon@kobo.io" -c diff.ignoreSubmodules=all commit -m "jet2 gxm: draw a cleared 1:1 back buffer straight into the display buffers
+git -c diff.ignoreSubmodules=all commit -m "jet2 gxm: draw a cleared 1:1 back buffer straight into the display buffers
 
 Frames that do not clear it keep the copying path; samples, copies and reads follow where the pixels are.
 

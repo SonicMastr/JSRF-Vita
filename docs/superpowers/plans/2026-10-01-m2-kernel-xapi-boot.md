@@ -54,7 +54,7 @@ Every task's requirements include this section.
 - **Spec (AGENTS.md rule 4):** if a task finds the spec wrong or underspecified, fix the spec in the same commit and say so in the commit message. The rulings below already list the amendments this plan makes.
 - **Commits:** one logical change per commit. Never `git add -A`; add the files you changed by name. `.claude/` and `.superpowers/` are local scratch. Commit with:
   ```bash
-  git -c user.email="jaylon@kobo.io" commit -m "<message>"
+  git commit -m "<message>"
   ```
   and end every message with a `Co-Authored-By:` line naming the model that actually wrote the change (for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`).
 - **Ghidra:** program `default.xbe`. Before every export run, copy the script:
@@ -1160,7 +1160,7 @@ Spec (ruling R1), in `docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-desi
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add .gitmodules external/SDL CMakeLists.txt libs/xplat tests/CMakeLists.txt tests/xplat README.md AGENTS.md docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Add SDL3 (release-3.4.16) and the xplat platform layer
+git commit -m "Add SDL3 (release-3.4.16) and the xplat platform layer
 
 xplat is a C API over SDL3 with Win32 files for virtual memory, file length
 and thread exit. Spec M2-D5/§6 amended: vm_reserve takes an address,
@@ -2283,7 +2283,7 @@ with
 cd "/c/Users/jaylo/JSRF Decompilation"
 git rm host/runtime/xthread.h host/runtime/xthread.cpp tests/host/test_xthread.cpp
 git add libs/xkrnl host/CMakeLists.txt host/runtime/host_runtime.h host/runtime/host_runtime.cpp host/boot.cpp tests/CMakeLists.txt tests/xkrnl tests/host/test_kernel_fs.cpp docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "Move threads into xkrnl: Kernel object, low pool, Xbox TLS layout, exit signal
+git commit -m "Move threads into xkrnl: Kernel object, low pool, Xbox TLS layout, exit signal
 
 boot() now runs the entry on a kernel thread and waits for the kernel's
 exit signal instead of the entry thread. The fake KPCR uses the Xbox TLS
@@ -2654,7 +2654,7 @@ Expected: all tests pass, including `header_overwrite`. The integration test sti
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add host/loader/xbe_header.h host/loader/xbe_header.cpp host/CMakeLists.txt host/runtime/host_runtime.h host/boot.cpp tests/CMakeLists.txt tests/host/test_xbe_header.cpp tests/spike/header_overwrite.cpp
-git -c user.email="jaylon@kobo.io" commit -m "Copy the XBE header over jsrf.exe's PE header page (spec M2-D3)
+git commit -m "Copy the XBE header over jsrf.exe's PE header page (spec M2-D3)
 
 The header_overwrite spike (a process linked like jsrf.exe) shows SEH,
 C++ exceptions, minidumps, TLS in new threads and module queries all keep
@@ -3473,7 +3473,7 @@ The run ends with a `TRAP` line naming the first missing function and where the 
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add host/patch/registry.h host/patch/registry.cpp host/patch/policy.h host/patch/policy.cpp host/patch/redirect.h host/patch/redirect.cpp host/loader/kernel_thunks.h host/loader/kernel_thunks.cpp host/CMakeLists.txt host/boot.cpp libs/xkrnl tests/CMakeLists.txt tests/host/test_patching.cpp tests/host/test_registry_policy.cpp tests/xkrnl/test_implementations.cpp tests/integration/test_boot.cpp tests/golden/boot_frontier.txt symbols/gap_notes.md README.md
-git -c user.email="jaylon@kobo.io" commit -m "Add the replacement registry and per-library patch policy (spec M2-D2)
+git commit -m "Add the replacement registry and per-library patch policy (spec M2-D2)
 
 Unregistered XAPILIB outside XPP now runs natively; XPP/D3D8/DSOUND/XGRAPHC
 trap. fs: rewrites skip only patched functions. New frontier:
@@ -5186,7 +5186,7 @@ In `docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md`:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl host/loader/kernel_thunks.h host/runtime/host_runtime.h host/boot.cpp tests/CMakeLists.txt tests/host/test_patching.cpp tests/xkrnl docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl core: Xbox types, objects and handles, dispatcher, IRQL, data exports
+git commit -m "xkrnl core: Xbox types, objects and handles, dispatcher, IRQL, data exports
 
 Implements NtClose, ObReferenceObjectByHandle, ObfDereferenceObject,
 NtCreateEvent/NtSetEvent/NtClearEvent, KeSetEvent, the four wait calls and
@@ -5823,7 +5823,7 @@ In `docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md` §4.3:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl tests/CMakeLists.txt tests/xkrnl/test_threads.cpp tests/probes/guest_thread_crash.cpp tests/integration/test_boot.cpp tests/golden/boot_frontier.txt symbols docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl threads: PsCreateSystemThreadEx, PsTerminateSystemThread, suspend/resume, priorities
+git commit -m "xkrnl threads: PsCreateSystemThreadEx, PsTerminateSystemThread, suspend/resume, priorities
 
 Thread objects signal on exit; CreateSuspended threads wait at a start gate.
 A guest-thread crash reaches the host crash filter (new probe test).
@@ -6490,7 +6490,7 @@ Both presets, as in Global Constraints. Then:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl tests/CMakeLists.txt tests/xkrnl/test_memory.cpp tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl memory: Nt*VirtualMemory, contiguous and system memory, pool
+git commit -m "xkrnl memory: Nt*VirtualMemory, contiguous and system memory, pool
 
 All guest-visible memory stays below 2 GB; readable pages are executable,
 as on the Xbox. Frontier: <the TRAP line, or 'unchanged'>
@@ -8180,7 +8180,7 @@ Run both presets, then:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl tests/CMakeLists.txt tests/xkrnl tests/golden/boot_frontier.txt docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl I/O: object namespace, symbolic links, files, information classes, directories
+git commit -m "xkrnl I/O: object namespace, symbolic links, files, information classes, directories
 
 D: maps to --data read-only, partition 1 to userdata/hdd, partitions 3-5 to
 userdata/cache/<n>. I/O completes synchronously (M2-D4). Every open and each
@@ -8889,7 +8889,7 @@ Run both presets, then:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl host/boot.cpp tests/CMakeLists.txt tests/xkrnl/test_time.cpp tests/xkrnl/test_timer_dpc.cpp tests/golden/boot_frontier.txt docs/superpowers/specs/2026-10-01-m2-kernel-xapi-boot-design.md
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl time, tick thread, timers and DPCs
+git commit -m "xkrnl time, tick thread, timers and DPCs
 
 KeTickCount is updated every 1 ms; timers expire and DPCs run on one service
 thread at DISPATCH_LEVEL. Frontier: <the TRAP line, or 'unchanged'>
@@ -9894,7 +9894,7 @@ Run both presets, then:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xkrnl tests/CMakeLists.txt tests/xkrnl tests/golden/boot_frontier.txt
-git -c user.email="jaylon@kobo.io" commit -m "xkrnl settings, HAL, Rtl, critical sections, SHA-1, SEH forwards
+git commit -m "xkrnl settings, HAL, Rtl, critical sections, SHA-1, SEH forwards
 
 ExQueryNonVolatileSetting answers a retail NTSC-U English console;
 HalReturnToFirmware/HalInitiateShutdown raise the exit signal; SHA-1 passes
@@ -10157,7 +10157,7 @@ In `README.md`, change the example counts line to the one `jsrf.exe` printed in 
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add libs/xapi CMakeLists.txt host/CMakeLists.txt host/boot.cpp tests/CMakeLists.txt tests/xapi symbols tests/golden/boot_frontier.txt README.md
-git -c user.email="jaylon@kobo.io" commit -m "xapi: XPP stubs for input and memory units, registered as XDK replacements
+git commit -m "xapi: XPP stubs for input and memory units, registered as XDK replacements
 
 XInitDevices, XGetDevices, XGetDeviceChanges, XInputOpen, XInputGetState and
 XMountMUA report nothing attached. Their stdcall convention was checked in
@@ -10234,7 +10234,7 @@ pushed, the callee convention, and which structure fields the guest reads.
    ```bash
    cd "/c/Users/jaylo/JSRF Decompilation"
    git add <the files you changed by name> tests/golden/boot_frontier.txt docs/superpowers/notes/2026-10-01-m2-trap-loop.md
-   git -c user.email="jaylon@kobo.io" commit -m "Trap loop <n>: implement <function>
+   git commit -m "Trap loop <n>: implement <function>
 
    <one line of Ghidra evidence>
    New frontier: <TRAP line>
@@ -10274,7 +10274,7 @@ Run both presets, then update the record with a final row ("frontier reached"), 
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add tests/integration/test_boot.cpp tests/golden/boot_frontier.txt docs/superpowers/notes/2026-10-01-m2-trap-loop.md
-git -c user.email="jaylon@kobo.io" commit -m "Reach the M2 frontier: TRAP xdk Direct3D_CreateDevice
+git commit -m "Reach the M2 frontier: TRAP xdk Direct3D_CreateDevice
 
 The integration test now also requires a successful read under D:\\Media and
 exactly one trap (spec M2 §1 exit criteria 1-3).
@@ -10374,7 +10374,7 @@ Go through spec M2 §1 one by one and note the evidence in the commit message:
 ```bash
 cd "/c/Users/jaylo/JSRF Decompilation"
 git add README.md AGENTS.md docs/superpowers/specs
-git -c user.email="jaylon@kobo.io" commit -m "Document M2: README run output and drives, AGENTS.md kernel workflow, spec status
+git commit -m "Document M2: README run output and drives, AGENTS.md kernel workflow, spec status
 
 Exit criteria (spec M2 §1): <evidence for 1-5>
 

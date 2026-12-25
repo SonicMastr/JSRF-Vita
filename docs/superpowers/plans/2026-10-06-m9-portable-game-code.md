@@ -37,7 +37,7 @@
   - each preset builds in its own PowerShell process through `scripts/build.ps1`;
   - the portable check runs in WSL through `scripts/portable_check.sh`.
 - Commits:
-  - `git -c user.email="jaylon@kobo.io" commit`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  - `git commit`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
   - never `git add -A`.
 
 ---
