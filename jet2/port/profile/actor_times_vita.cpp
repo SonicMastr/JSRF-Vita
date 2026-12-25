@@ -1,5 +1,8 @@
 // The per-class timers on the Vita: the switch, the clock, the log, and the entry points of game_hooks.h. Only the
 // game thread's calls are meant: the traversals and the draws are its own.
+//
+//   JET2_ACTOR_TIMES=1   a report each second
+//   JET2_ACTOR_TIMES=2   one line for each late frame: the classes and parts that took its time
 #include <stdlib.h>
 
 #include <psp2/kernel/processmgr.h>
@@ -72,6 +75,7 @@ void jet2_actor_times_presented(void) {
         const char * wanted = getenv("JET2_ACTOR_TIMES");
         if (wanted && atoi(wanted)) {
             calibrate();
+            if (atoi(wanted) == 2) times.only_late(25000);   // a frame the display showed for two periods
             jet2_actor_times = 1;
         }
     }

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <utility>
+
 namespace jet2::profile {
 
 void ActorTimes::reset() {
@@ -63,6 +65,11 @@ void ActorTimes::leave(uint32_t now_us) {
     entry.draws += open.draws;
     entry.self_us += (int64_t)elapsed - open.child_us - open.device_us;
     entry.device_us += open.device_us;
+    if (entry.frame != frame_) {
+        entry.frame = frame_;
+        entry.frame_us = 0;
+    }
+    entry.frame_us += elapsed - open.child_us;
     // Within the measured time: one clock read of its own, what each inner scope costs outside its own time, and the
     // half of each draw's two reads that falls outside the draw's time.
     entry.self_overhead_ns +=
@@ -188,21 +195,54 @@ void ActorTimes::report(void (*print)(const char *, void *), void * context) {
     }
 }
 
+void ActorTimes::report_late(uint32_t length_us, void (*print)(const char *, void *), void * context) const {
+    constexpr int NAMED = 5;
+    constexpr uint32_t LEAST_US = 1000;   // a millisecond; less is not what made the frame late
+    static const char * const NAMES[PHASES] = { "outside", "update", "draw" };
+    const Entry * largest[NAMED] = {};
+    uint32_t total = 0;
+    for (const Entry & entry : entries_) {
+        if (entry.frame != frame_) continue;
+        total += entry.frame_us;
+        const Entry * moving = entry.frame_us >= LEAST_US ? &entry : nullptr;
+        for (int at = 0; moving && at < NAMED; at++)
+            if (!largest[at] || largest[at]->frame_us < moving->frame_us) std::swap(largest[at], moving);
+    }
+    char line[400];
+    int used = snprintf(line, sizeof line, "late frame %.1f ms, %.1f in scopes:", length_us / 1000.0, total / 1000.0);
+    for (int at = 0; at < NAMED && largest[at] && used < (int)sizeof line; at++) {
+        const Entry & entry = *largest[at];
+        const char * name = entry.phase_scope ? "itself"
+                            : entry.named      ? static_cast<const char *>(entry.key)
+                                               : class_name(entry.key);
+        used += snprintf(line + used, sizeof line - used, "%s %s %.40s %.1f", at ? "," : "", NAMES[entry.phase], name,
+                         entry.frame_us / 1000.0);
+    }
+    print(line, context);
+}
+
 bool ActorTimes::end_frame(uint32_t now_us, void (*print)(const char *, void *), void * context) {
     if (!running_) {   // the first present only starts the clock
         reset();
         running_ = true;
-        since_us_ = now_us;
+        since_us_ = last_us_ = now_us;
         return false;
     }
     frames_++;
+    const uint32_t length = now_us - last_us_;
+    last_us_ = now_us;
+    if (late_us_) {
+        if (length >= late_us_) report_late(length, print, context);
+        frame_++;
+        return false;
+    }
     // A present inside a scope (a loading screen drawn by an actor) waits: the report starts the counts again, which
     // would lose the open scopes.
     if (depth_ || now_us - since_us_ < 1000000) return false;
     report(print, context);
     reset();   // the costs stay
     running_ = true;
-    since_us_ = now_us;
+    since_us_ = last_us_ = now_us;
     return true;
 }
 
