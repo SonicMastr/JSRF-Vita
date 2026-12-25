@@ -221,20 +221,20 @@ def window_text():
 
 @unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
 class DiscMenus(unittest.TestCase):
-    """The settings menu has the disc's three options, the rest stands at the disc's values, and the buttons are the
-    Vita's (game/menu_patches.py)."""
+    """The settings menu has the disc's three options and Freelook, the rest stands at the disc's values, and the buttons
+    are the Vita's (game/menu_patches.py)."""
 
-    def test_the_settings_menu_has_the_discs_three_options(self):
+    def test_the_settings_menu_has_the_discs_three_options_and_freelook(self):
         text = shadow_text('JSRF/Menu/PauseSettings.cpp')
-        self.assertIn('ROWS = 3,', text)
-        self.assertIn('static const int s_order[ROWS] = { 0, 1, 2 };\n', text)
+        self.assertIn('ROWS = 4,', text)
+        self.assertIn('static const int s_order[ROWS] = { 0, 1, 2, GRAPHICS + 11 };\n', text)
 
     def test_no_row_shows_the_game_behind_the_menu(self):
         text = shadow_text('JSRF/Menu/PauseSettings.cpp')
         self.assertIn('DISPLAY = ROWS,', text)
         self.assertIn('BOOL PauseSettingsSeeThrough() { return s_open && s_selected >= DISPLAY; }', text)
 
-    def test_settings_without_a_row_stand_at_the_discs_values(self):
+    def test_the_settings_start_at_the_discs_values(self):
         read = function_text(window_text(), 'static void ReadOptions()')
         for default in ('g_options.logic = 60;', 'g_options.freeLook = false;', 'g_options.customMusic = 0;'):
             self.assertLess(0, read.index(default))
@@ -249,9 +249,10 @@ class DiscMenus(unittest.TestCase):
         places = [parse.index(text) for text in order]
         self.assertEqual(places, sorted(places))
 
-    def test_the_settings_file_cannot_bring_one_back(self):
+    def test_the_settings_file_sets_only_what_has_a_row(self):
         read = function_text(window_text(), 'static void ReadOptions()')
-        kept = 'if (strcmp(line, "musicvolume") && strcmp(line, "effectvolume") && strcmp(line, "language")) continue;'
+        kept = ('if (strcmp(line, "musicvolume") && strcmp(line, "effectvolume") && strcmp(line, "language") &&\n'
+                '\t\t    strcmp(line, "freelook") && strcmp(line, "camerarecenter")) continue;')
         self.assertLess(read.index(kept), read.index('if (!strcmp(line, "width"))'))
 
     def test_the_hints_name_the_vitas_buttons(self):

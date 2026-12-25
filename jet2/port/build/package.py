@@ -4,8 +4,9 @@ shaders, so a package is never committed."""
 import shutil
 import subprocess
 
-# The title ID is four letters and five digits. JSRF00001, 2 and 4 were this repository's earlier programs.
-TITLE, TITLE_ID, VERSION = 'JSRF-Vita', 'JSRF00005', '01.00'
+# The bubble's name and the title ID, four letters and five digits. JSRF00001 was also this repository's first program,
+# which installing this one replaces; JSRF00002, 4 and 5 were later ones.
+TITLE, TITLE_ID, VERSION = 'Jet Set Radio Future', 'JSRF00001', '01.00'
 FILE = 'JSRF-Vita.vpk'
 BANK = 'bank.jet2gxm'   # in the package's root, which the program sees as app0: (gxm/bank_place.h)
 
