@@ -50,7 +50,7 @@ struct GxmOptions {
     // first (jet2_platform.h alloc_unset), as its malloc's is.
     void* (*staging_alloc)(size_t bytes) = std::malloc;
     void (*staging_free)(void* block) = std::free;
-    bool census = false;   // count and keep what the census lines want, as JET2_GXM_CENSUS=1 asks
+    bool census = false;   // count and keep what the census lines want, as JET2_GXM_CENSUS asks
 };
 
 // Texture and geometry data on its way to the render thread: plain cached heap memory. A block the scan thread reads

@@ -1,4 +1,4 @@
-// A call that says what the game thread last recorded is left out of the ring (calls/recorded_state.h, spec M33): the
+// A call that says what the game thread last recorded is left out of the ring (calls/recorded_state.h): the
 // device layer only stores what it says. Everything that may change that state on the device layer's side makes the next
 // call be recorded again.
 #include <stdint.h>

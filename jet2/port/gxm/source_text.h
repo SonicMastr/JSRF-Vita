@@ -1,6 +1,7 @@
-// A shader's HLSL source as text, for the readers of its facts (alpha.h, region.h, position_form.h, constant_plan.h).
-// They run when the game's device makes the shader, which is while the first frame that draws with it waits, and a large
-// vertex program is 12 KB of text. So its lines are found once for all of them, and words are compared in place.
+// A shader's HLSL source as text, for the readers of its facts. They run when the game's device makes the shader,
+// which is while the first frame that draws with it waits, and a large vertex program is 12 KB of text. So its lines
+// are found once for the three that go by lines (alpha.h, region.h, position_form.h; constant_plan.h goes by words of
+// its own), and words are compared in place.
 #pragma once
 
 #include <cstddef>

@@ -46,7 +46,7 @@ bool write_geometry(const GeometryPlan& plan, const float* vertices, const uint3
         std::memcpy(dst, vertices, plan.vertex_bytes);
     // The GPU fetches vertex data in whole 32-bit words, and may so read past the last vertex (guide 4.4,
     // SCE_GXM_MAX_ATTRIBUTE_OVERFETCH). Every attribute here is a whole number of words (floats, or four bytes), which
-    // rules that out (gxm/defs.h); the indices also lie behind the vertices.
+    // rules that out (gxm/structs.h, SceGxmVertexAttribute); the indices also lie behind the vertices.
     uint8_t* at = dst + plan.index_offset;
     if (!plan.index16) {
         std::memcpy(at, indices, plan.index_bytes);

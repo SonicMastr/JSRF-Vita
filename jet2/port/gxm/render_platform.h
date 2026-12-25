@@ -56,8 +56,9 @@ public:
     }
     // Waits for it, after queue.stop().
     virtual void join_scan_thread() {}
-    // Starts a thread that runs `main(argument)` beside the mixer and below it: the renderer's recording half
-    // (backend.h). False: none, and the device layer's thread records its draws itself.
+    // Starts a thread that runs `main(argument)` on any core but the game's, below the threads that have one
+    // (platform/src/placement.cpp): the renderer's recording half (backend.h). False: none, and the device layer's
+    // thread records its draws itself.
     virtual bool start_encode_thread(void (*main)(void*), void* argument) {
         (void)main, (void)argument;
         return false;

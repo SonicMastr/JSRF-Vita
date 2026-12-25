@@ -1,4 +1,4 @@
-// The state whose calls only store in the device layer, as the game thread last recorded it (spec M33). A call that says
+// The state whose calls only store in the device layer, as the game thread last recorded it. A call that says
 // what is already said changes nothing there, so it is left out of the ring: the device thread is spared it too.
 //
 // What the device layer does on these four calls (Jet2 host/device.cpp):

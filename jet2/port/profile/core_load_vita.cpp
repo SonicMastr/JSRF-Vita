@@ -1,5 +1,6 @@
-// The cores' report (core_load.h), from the kernel's counts: SceKernelThreadInfo.runClocks and
-// SceKernelSystemInfo.idleClock, both in microseconds (System Internals Guide, "Thread management", lines 6421-6460).
+// The cores' report (core_load.h), from the kernel's counts: SceKernelThreadInfo.runClocks, in microseconds
+// (kernel/threadmgr.h), and SceKernelSystemInfo.idleClock, whose unit the SDK does not give: read as microseconds
+// too, a core's threads and its idle time add up to the interval.
 #include "core_load.h"
 
 #include <stdlib.h>

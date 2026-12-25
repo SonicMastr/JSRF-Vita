@@ -2,10 +2,11 @@
 // index buffer, the index buffer's Data, and that the vertex buffer was static. Four words a pair, so a mesh costs half
 // a cache line where the three calls it replaces read both headers and the vertex buffer's facts, a line each.
 //
-// A record is right while the buffers' generation is what it was made at (buffers_changed, recording.h): every call that
-// can free a buffer, make one at its address, give a header another Data or turn a buffer dynamic is a waiting call,
-// which bumps it. The one header the game writes itself (CWrappedBuffer::WrapBuffers, indexBuffer->Data) it writes right
-// after XGSetIndexBufferHeader, which waits. Game thread only.
+// A record is right while the buffers' generation is what it was made at (buffers_changed, recording.h): every call
+// that can make a buffer at an address, give a header another Data or turn a buffer dynamic is a waiting call, which
+// bumps it. CWrappedBuffer::Release frees two headers with no call; whatever is made there next is made by such a
+// call. The one header the game writes itself (CWrappedBuffer::WrapBuffers, indexBuffer->Data) it writes right after
+// XGSetIndexBufferHeader, which waits. Game thread only.
 #pragma once
 
 #include <stdint.h>

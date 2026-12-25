@@ -1,4 +1,4 @@
-// The textures the game thread holds back until a draw (calls/held_textures.h, spec M33): SetTexture only stores, and
+// The textures the game thread holds back until a draw (calls/held_textures.h): SetTexture only stores, and
 // before a draw the stages that differ from what the device layer has are bound, in the record of the draw's state
 // words.
 #include <stdint.h>

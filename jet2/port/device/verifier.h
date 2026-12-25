@@ -134,7 +134,7 @@ public:
 
     // The device layer's thread. False when the queue is full.
     bool submit(Job job);
-    // The game thread. A sample to look at, seen by the worker after the next publish_looks. False when full.
+    // The device layer's thread. A sample to look at, seen by the worker after the next publish_looks. False when full.
     bool note(Look look) {
         look.release = releases_.load(std::memory_order_relaxed);
         return looks_.push(look);

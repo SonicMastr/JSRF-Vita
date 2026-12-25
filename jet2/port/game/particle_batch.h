@@ -1,4 +1,4 @@
-// jet2/port/game: one draw for a particle system (spec M52 step 1).
+// jet2/port/game: one draw for a particle system.
 //
 // The game draws a particle of kind 3 as a mesh of its own: its matrix into c[11..14], its alpha into c[1], one draw.
 // Here the particles of a system go out in one draw of the game's own vertex program: particle k's matrix lies in

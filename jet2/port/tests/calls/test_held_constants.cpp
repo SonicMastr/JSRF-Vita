@@ -1,4 +1,4 @@
-// The vertex shader constants the game thread holds back until a draw (calls/held_constants.h, spec M33): a row is
+// The vertex shader constants the game thread holds back until a draw (calls/held_constants.h): a row is
 // recorded when it differs from what the device layer holds, neighbours as one record, and whatever else writes the
 // device's registers is kept in order with them.
 #include <stdint.h>

@@ -1,4 +1,4 @@
-"""The stage's draw asks for less (spec M33), and the walk of its sorted objects asks for its lines ahead:
+"""The stage's draw asks for less, and the walk of its sorted objects asks for its lines ahead:
 config.PATCH_LISTS."""
 
 MESH_DRAW = 'JSRF/Mission/ProgressMeshDraw.cpp'

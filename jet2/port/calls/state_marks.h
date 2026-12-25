@@ -5,7 +5,7 @@
 // draw the words that differ are sent. Comparing both arrays whole read 2.2 KB a draw, which the draws between had
 // pushed out of the 32 KB data cache: 1 ms of a crowded frame, nearly always to find nothing. So the arrays' names,
 // where the game's code uses them, mean the classes below (state_names.h), and each write leaves a mark: a bit for the
-// word (spec M33; a mark for eight words had every flush compare some forty words a draw for the few written).
+// word (a mark for eight words had every flush compare some forty words a draw for the few written).
 //
 // Game thread only, as the arrays are.
 #pragma once

@@ -1,5 +1,5 @@
-// The worker of verifier.h on the Vita: one low-priority thread (the platform's Worker placement), woken once a
-// frame. Compiled only by the port build.
+// The worker of verifier.h on the Vita: one low-priority thread (the platform's Worker placement), woken at a frame's
+// end and during it after every Tracker::LOOKS_A_WAKE looks. Compiled only by the port build.
 #pragma once
 
 #include "verifier.h"

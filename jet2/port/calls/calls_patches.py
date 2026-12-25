@@ -185,7 +185,7 @@ HOST_EDITS = [
     after('\t\t\tshader.constants.push_back({ t & 255, std::vector<float>((const float *)(token + 1), '
           '(const float *)(token + 1 + 4 * n)) });\n',
           '\t\t\tjet2_calls_program_constants(t & 255, n);   // [jet2/port/calls] selecting it writes these registers '
-          '(spec M33)\n', 'a program with constants of its own is known to the game thread'),
+          '(held_constants.h)\n', 'a program with constants of its own is known to the game thread'),
 
     # the pixel shader: set on the game thread, on the game's arrays and a copy of s_pixelShader (spec M30-D5)
     after('\tif (shader && s_pixelShader == shader->definition) s_pixelShader = nullptr;\n',

@@ -120,7 +120,7 @@ void commit_record();
 // the mark. A draw asks before it calls jet2_phase_first_draw (entry_points.cpp). Game thread only.
 extern bool first_draw_due;
 
-// ---- what is already said (spec M33) --------------------------------------------------------------------------------
+// ---- what is already said --------------------------------------------------------------------------------------------
 
 // What the game thread last recorded of the state whose calls only store (recorded_state.h). Game thread only.
 extern RecordedState recorded_state;

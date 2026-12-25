@@ -20,8 +20,8 @@ struct Verify {
 // a frame at the interval alone, through the one second-level cache the four cores share, and with it off the game
 // thread ran a millisecond a frame faster (runs m30j j1-j3, jet2.out/opt/device-results-2026-12-22.md). Nearly all of
 // what is hashed never changes after it is made. A write no call announced is therefore used stale for at most
-// interval - 1 frames in a resource not yet checked, and at most longest - 1 in one that has passed its checks; the
-// four-word sample taken at every use (fast_hash.h) still catches at once any write that reaches one of its words.
+// interval - 1 frames in a resource not yet checked, and at most longest - 1 in one that has passed its checks. The
+// sampled words (geometry_sample.h) find most such writes within a few uses.
 class Schedule {
 public:
     explicit Schedule(unsigned interval = 32, unsigned longest = 0) : interval_(interval), longest_(longest) {}

@@ -1,4 +1,4 @@
-// The textures the game thread holds back until a draw (spec M33). SetTexture only stores (recorded_state.h) and only
+// The textures the game thread holds back until a draw. SetTexture only stores (recorded_state.h) and only
 // draws read what it stored, so the call writes the game thread's copy, and before a draw the stages that differ from
 // what was last recorded go into the record of the draw's state words (StateRuns, records.h). Whatever waits for the
 // device binds them first (engine.cpp).

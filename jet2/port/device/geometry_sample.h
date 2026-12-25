@@ -1,11 +1,12 @@
-// The words of a kept draw's vertices and indices that are read at every use, so that a buffer rewritten whole with
-// no call's notice is seen at once, long before its turn to be hashed (verify.h).
+// The words of a kept draw's vertices and indices that its uses look at in turn, so that a buffer rewritten whole
+// with no call's notice is seen after a look or two, long before its turn to be hashed (verify.h). Most looks are
+// left to the worker, whose report comes a frame later (tracker.h look_later).
 //
 // Four places in each buffer: the first and last words and those a third and two thirds in. A use reads one place
 // of each buffer, the next use the next place: nothing else on the device thread touches a kept draw's buffers, so
 // each word read is a cache miss, and reading all eight at every use cost 0.57 ms a frame for 400 kept draws (CPU
 // capture m30j-cpu, DrawKept by line: jet2.out/opt/device-results-2026-12-22.md). A write that changes every sampled
-// word is still seen at the next use; one that changes a single sampled word, within four uses.
+// word is seen by the next look; one that changes a single sampled word, within four looks.
 #pragma once
 
 #include <stddef.h>
@@ -70,9 +71,6 @@ public:
         if (word(vertices, vertex_bytes, which) != words.vertex[which]) return false;
         return !indices || word(indices, index_bytes, which) == words.index[which];
     }
-
-    // Gives the place last taken to the next use again, to look at it once more.
-    void rewind() { next_--; }
 
     // The next place of each buffer for a reader elsewhere (verifier.h Look): where its words are and what take() read
     // there. The place is taken, as same_at_next_place takes it. False, with nothing taken, for a buffer under four

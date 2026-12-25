@@ -41,8 +41,8 @@ namespace gpu {
 // proves nothing: min_alpha 0 (a lower bound of any alpha), no grid, a min_w of -1 (vertex_input takes it as unknown),
 // a max_w of infinity, no zero_w bit, unknown boxes, no cells and no address values. The alpha facts (min_alpha, the
 // grid, min_w, max_w, zero_w, boxes, cells, region memos) are the decisions' from the object's first record on
-// (decider.h); the other fields the device thread's. The render thread's census is given them in records
-// (texture_facts.h).
+// (decider.h), and so on the recording thread (backend.h), as are address_values and row_memo; the other fields the
+// device thread's. The render thread's census is given them in records (texture_facts.h).
 struct Texture {
     TextureDesc desc;
     jet2::gxm::ScanJob* scan = nullptr;       // its scan under way (the device thread's); null: none
@@ -104,7 +104,7 @@ struct alignas(32) Geometry {
     uint16_t zero_w = 0;                    // bit n: the w of float4 n is 0 at every vertex (min_w and max_w)
     void* render = nullptr;                 // the render thread's
     // The values of the components that vertex programs take a0 from, and the rows of the program that drew it last
-    // (the device thread's).
+    // (the recording thread's, backend.h fill_row_memo).
     std::vector<jet2::gxm::AddressColumn> address_values;
     jet2::gxm::RowMemo row_memo;
     uint32_t cells_bytes = 0;   // of triangle_cells, for the census (the device thread's)

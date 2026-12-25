@@ -121,8 +121,8 @@ public:
 
     // Frames (counted as frame()) to write shots of. With a comparison, each is drawn twice over from the same records
     // and written as two pictures, which then differ only by what the second drawing changed: "rules" and "keep" for
-    // the alpha rules, "new" and "reference" for the program sets, "rows" and "whole" for the constant rows. Alone it
-    // is "shot".
+    // the alpha rules, "new" and "reference" for the program sets, "rows" and "whole" for the constant rows, "cut" and
+    // "whole" for the triangle runs left out. Alone it is "shot".
     void set_shots(std::vector<uint32_t> frames, ShotCompare compare) {
         shots_ = std::move(frames);
         compare_ = compare;

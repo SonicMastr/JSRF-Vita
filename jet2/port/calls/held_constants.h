@@ -1,4 +1,4 @@
-// The vertex shader constants the game thread holds back until a draw (spec M33). The game says about 1500 constants a
+// The vertex shader constants the game thread holds back until a draw. The game says about 1500 constants a
 // frame, many of them what the registers already hold, and some it takes back before anything is drawn; recording,
 // replaying and storing each was work for the device thread. So a call only writes here, and before every draw the rows
 // that differ from what the device layer holds are recorded, neighbours as one record. Game thread only.
