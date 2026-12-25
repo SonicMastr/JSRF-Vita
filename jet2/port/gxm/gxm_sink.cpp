@@ -110,6 +110,10 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
 
 bool GxmSink::init(std::string& err) {
     if (!memory_.init(err) || spare_depth_.get(kDisplayWidth, kDisplayHeight, err) == nullptr) return false;
+    if (!make_render_targets()) {
+        err = "gxm: cannot make the render targets of the screen and of a boost";
+        return false;
+    }
     for (uint32_t i = 0; i < kDisplayBuffers; ++i)
         if (!calls::texture_init_display(&display_words_[i], config_.display[i].pixels, kDisplayWidth,
                                          kDisplayHeight)) {
@@ -118,6 +122,28 @@ bool GxmSink::init(std::string& err) {
         }
     memory_.begin_frame(0);
     frame_start_us_ = calls::now_us();
+    return true;
+}
+
+// Making a render target is slow (Graphics Internals Guide line 479: at start-up, not in a frame), so those a stage needs
+// are made here: the screen's, and the two of a boost, which come with its first frame. The sizes are Jet2's (device.cpp,
+// HostSizeOf) for the game's 512x512 picture of the scene and its 128x128 ghost, 640x480 being 960x544. Any other size is
+// made when it is first drawn into.
+bool GxmSink::make_render_targets() {
+    static constexpr struct { uint32_t width, height; } kSizes[] = {
+        {kDisplayWidth, kDisplayHeight},
+        {512 * kDisplayWidth / 640, 512 * kDisplayHeight / 480},
+        {128 * kDisplayWidth / 640, 128 * kDisplayHeight / 480}};
+    for (const auto& size : kSizes) {
+        const uint64_t start = calls::now_us();
+        if (calls::render_target(config_.render_targets, size.width, size.height, kScenesPerTarget) == nullptr)
+            return false;
+        if (config_.log == nullptr) continue;
+        char line[96];
+        std::snprintf(line, sizeof line, "gxm: render target %ux%u made in %.1f ms", unsigned(size.width),
+                      unsigned(size.height), double(calls::now_us() - start) / 1000);
+        config_.log(config_.log_context, line);
+    }
     return true;
 }
 
