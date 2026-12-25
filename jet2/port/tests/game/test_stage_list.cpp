@@ -231,7 +231,6 @@ static void (* g_meshDrawFuncs[7])(Progress * progress, ProgressMesh * mesh);
 static void DrawAnimated(Progress *, ProgressMesh *, Motion *, float, int) { abort(); }   // DrawSorted's motion is 0
 
 // --- the game's text ---
-extern "C" int jet2_list_asks(void) { return 1; }   // game/stage_patches.py's asks
 // How long a static draw waits for the job (stage_list.h's 100 us). The test sets it so that the PC's scheduling
 // decides nothing: long, so that no draw goes on without the job, or zero with a job that is held back.
 static unsigned g_patienceUs = 10000000;

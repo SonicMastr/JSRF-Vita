@@ -157,30 +157,3 @@ TEST_CASE("held constants: a bone palette drops what was pending on its register
     REQUIRE(calls.size() == 1);   // the palette's four registers; the two pending ones are overwritten
     CHECK(calls[0].find("D3DDevice_SetVertexShaderConstant 0xffffffa0 0x4 ") == 0);
 }
-
-TEST_CASE("held constants: switched off every call is recorded, and switching on leaves nothing stale") {
-    const test::Environment off("JET2_M33_CONSTANTS", "0");
-    jet2::ab::start([](const char*) {});
-    {
-        Engine engine(Mode::Thread);
-        D3DDevice_SetVertexShaderConstant(0, kOne, 1);
-        D3DDevice_SetVertexShaderConstant(0, kOne, 1);
-        CHECK(played().size() == 2);
-        setenv("JET2_M33_CONSTANTS", "1", 1);
-        jet2::ab::start([](const char*) {});
-        D3DDevice_SetVertexShaderConstant(0, kOne, 1);   // what is held is not known: recorded
-        draw();
-        D3DDevice_SetVertexShaderConstant(0, kOne, 1);
-        draw();
-        CHECK(played().size() == 3);
-        D3DDevice_SetVertexShaderConstant(0, kOther, 1);   // pending
-        setenv("JET2_M33_CONSTANTS", "0", 1);
-        jet2::ab::start([](const char*) {});
-        D3DDevice_SetVertexShaderConstant(0, kOne, 1);   // overwrites what was pending
-        draw();
-        const std::vector<std::string> calls = played();
-        REQUIRE(calls.size() == 4);
-        CHECK(calls.back() == constants_at(0, kOne, 1));
-    }
-    jet2::ab::start([](const char*) {});
-}

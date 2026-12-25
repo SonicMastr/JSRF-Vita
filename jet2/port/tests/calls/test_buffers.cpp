@@ -173,24 +173,12 @@ TEST_CASE("buffers: clear forgets everything and starts the frames again") {
     CHECK_FALSE(buffers.facts(0x1000)->dynamic);
 }
 
-// The recent buffers' table has 4096 slots, and 512 with JET2_M33_FACTS_TABLE=0; a run may alternate between them.
-TEST_CASE("buffers: both sizes of the recent table give the same facts, and forget() empties both") {
+TEST_CASE("buffers: the recent table gives the map's facts, and forget() drops what it kept") {
     VertexBuffers buffers;
     constexpr uint32_t kData = 0x12340;
-    BufferFacts* large = nullptr;
-    {
-        const test::Switched on("JET2_M33_FACTS_TABLE", "1");
-        large = buffers.facts(kData);
-        large->shared = true;
-    }
-    {
-        const test::Switched off("JET2_M33_FACTS_TABLE", "0");
-        CHECK(buffers.facts(kData) == large);
-        buffers.forget(kData);
-        CHECK_FALSE(buffers.facts(kData)->shared);
-        buffers.facts(kData)->shared = true;
-    }
-    const test::Switched on("JET2_M33_FACTS_TABLE", "1");
+    BufferFacts* const first = buffers.facts(kData);
+    first->shared = true;
+    CHECK(buffers.facts(kData) == first);
     buffers.forget(kData);
     CHECK_FALSE(buffers.facts(kData)->shared);
 }

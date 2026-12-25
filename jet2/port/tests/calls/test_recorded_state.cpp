@@ -50,7 +50,6 @@ constexpr const char* kKinds[] = {"D3DDevice_SetTexture ", "D3DDevice_SetStreamS
 }  // namespace
 
 TEST_CASE("left out: a repeated call reaches the device layer once, and a changed one again") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     Engine engine(Mode::Thread);
     Resource buffer{1, 0x2000, 0};
     Matrix world = numbered_matrix(1);
@@ -59,6 +58,7 @@ TEST_CASE("left out: a repeated call reaches the device layer once, and a change
 
     // the wait above forgot: said once more, then repeated without a wait, then changed
     say_everything_twice(buffer, world);
+    D3DDevice_DrawVertices(4, 0, 3);             // the held textures are recorded with a draw
     D3DDevice_SetTexture(0, pointer(0x1004));
     D3DDevice_SetTexture(1, pointer(0x1004));   // another stage
     D3DDevice_SetStreamSource(0, &buffer, 16);   // another stride
@@ -121,25 +121,7 @@ TEST_CASE("left out: nothing is left out in inline mode") {
     for (const char* kind : kKinds) CHECK_MESSAGE(played(kind) == 2, kind);
 }
 
-TEST_CASE("left out: with JET2_M33_SAME_STATE=0 every call is recorded, and switching on leaves out at once") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
-    Engine engine(Mode::Thread);
-    Resource buffer{1, 0x2000, 0};
-    {
-        test::Environment off("JET2_M33_SAME_STATE", "0");
-        jet2::ab::start([](const char*) {});
-        say_everything_twice(buffer, numbered_matrix(1));
-    }
-    jet2::ab::start([](const char*) {});   // on again, for this test and those after it
-    // what was recorded while off is what the device layer has: switched on, the same is left out at once
-    D3DDevice_SetTexture(0, pointer(0x1000));
-    D3DDevice_SetStreamSource(0, &buffer, 12);
-    D3DDevice_SetIndices(&buffer, 5);
-    D3DDevice_SetTransform(6, numbered_matrix(1).m);
-    for (const char* kind : kKinds) CHECK_MESSAGE(played(kind) == 2, kind);
-}
-
-TEST_CASE("left out: a vertex shader selected again is left out until vertex data is written, a wait, or switched off") {
+TEST_CASE("left out: a vertex shader selected again is left out until vertex data is written or a wait") {
     Engine engine(Mode::Thread);
     const auto records = [] {
         return jet2::calls::counters().records_by_type[static_cast<uint32_t>(jet2::calls::RecordType::kSetVertexShader)];
@@ -160,9 +142,6 @@ TEST_CASE("left out: a vertex shader selected again is left out until vertex dat
     D3DDevice_SetVertexShader(0x202);
     D3DDevice_SetVertexShader(0x152);
     CHECK(records() == 6);
-    const test::Switched off("JET2_M33_SAME_SHADER", "0");
-    D3DDevice_SetVertexShader(0x152);
-    CHECK(records() == 7);
 }
 
 TEST_CASE("left out: a program's handle is selected again when programs carry constants of their own") {
@@ -179,7 +158,7 @@ TEST_CASE("left out: a program's handle is selected again when programs carry co
     CHECK(records() == 3);
 }
 
-TEST_CASE("recorded state: matrices compare word for word, wherever they lie (JET2_M38_TRANSFORM)") {
+TEST_CASE("recorded state: matrices compare word for word, wherever they lie") {
     alignas(16) uint8_t first[68] = {}, second[68] = {};
     for (uint32_t offset : {0u, 4u}) {
         for (uint32_t word = 0; word < 16; word++) {
@@ -198,18 +177,15 @@ TEST_CASE("recorded state: matrices compare word for word, wherever they lie (JE
     }
 }
 
-TEST_CASE("recorded state: repeated matrices are left out either way of comparing them") {
-    for (const char* fast : {"0", "1"}) {
-        test::Switched as("JET2_M38_TRANSFORM", fast);
-        Engine engine(Mode::Thread);
-        const Matrix one = numbered_matrix(1), two = numbered_matrix(2);
-        D3DDevice_SetTransform(0, &one);
-        D3DDevice_SetTransform(0, &one);
-        D3DDevice_SetTransform(2, &one);
-        D3DDevice_SetTransform(0, &two);
-        D3DDevice_SetTransform(0, &two);
-        D3DDevice_SetTransform(1, &two);   // the projection is never left out
-        D3DDevice_SetTransform(1, &two);
-        CHECK(played("D3DDevice_SetTransform ") == 5);
-    }
+TEST_CASE("recorded state: repeated matrices are left out, the projection never") {
+    Engine engine(Mode::Thread);
+    const Matrix one = numbered_matrix(1), two = numbered_matrix(2);
+    D3DDevice_SetTransform(0, &one);
+    D3DDevice_SetTransform(0, &one);
+    D3DDevice_SetTransform(2, &one);
+    D3DDevice_SetTransform(0, &two);
+    D3DDevice_SetTransform(0, &two);
+    D3DDevice_SetTransform(1, &two);   // the projection is never left out
+    D3DDevice_SetTransform(1, &two);
+    CHECK(played("D3DDevice_SetTransform ") == 5);
 }

@@ -152,34 +152,25 @@ TEST_CASE("state marks: check mode finds a word written without its mark, counts
     CHECK(lines == 2);
 }
 
-TEST_CASE("state marks: a draw's runs are one record, and a record each with JET2_M33_STATE_ONE=0") {
-    for (const bool one : {true, false}) {
-        CAPTURE(one);
-        const test::Environment switched("JET2_M33_STATE_ONE", one ? "1" : "0");
-        jet2::ab::start([](const char*) {});
-        Engine engine(Mode::Thread);
-        D3DDevice_DrawVertices(4, 0, 3);
-        const uint64_t words_before = counters().records_by_type[uint32_t(RecordType::kStateWords)];
-        const uint64_t runs_before = counters().records_by_type[uint32_t(RecordType::kStateRuns)];
-        const uint32_t value = one ? 5000u : 6000u;   // values no other case leaves behind
-        D3D__RenderState[3] = value;
-        D3D__RenderState[50] = value + 1;
-        D3D__TextureState[1][2] = value + 2;
-        D3DDevice_DrawVertices(4, 0, 3);
-        jet2_calls_wait_played();
-        CHECK(jet2dev_RenderState[3] == value);
-        CHECK(jet2dev_RenderState[50] == value + 1);
-        CHECK(jet2dev_TextureState[1][2] == value + 2);
-        CHECK(counters().records_by_type[uint32_t(RecordType::kStateWords)] - words_before == (one ? 0u : 3u));
-        CHECK(counters().records_by_type[uint32_t(RecordType::kStateRuns)] - runs_before == (one ? 1u : 0u));
-    }
-    jet2::ab::start([](const char*) {});
+TEST_CASE("state marks: a draw's runs are one record") {
+    Engine engine(Mode::Thread);
+    D3DDevice_DrawVertices(4, 0, 3);
+    const uint64_t runs_before = counters().records_by_type[uint32_t(RecordType::kStateRuns)];
+    const uint32_t value = 5000u;   // values no other case leaves behind
+    D3D__RenderState[3] = value;
+    D3D__RenderState[50] = value + 1;
+    D3D__TextureState[1][2] = value + 2;
+    D3DDevice_DrawVertices(4, 0, 3);
+    jet2_calls_wait_played();
+    CHECK(jet2dev_RenderState[3] == value);
+    CHECK(jet2dev_RenderState[50] == value + 1);
+    CHECK(jet2dev_TextureState[1][2] == value + 2);
+    CHECK(counters().records_by_type[uint32_t(RecordType::kStateRuns)] - runs_before == 1);
 }
 
-TEST_CASE("state marks: with only changes marked, a write of the word's value marks nothing") {
+TEST_CASE("state marks: a write of the word's value marks nothing") {
     raw_render[40] = 3;
     raw_texture[2][9] = 4;
-    marks_only_changes = true;
     CHECK(marked_by([] {
               D3D__RenderState[40] = 3;
               D3D__TextureState[2][9] = 4;
@@ -194,18 +185,4 @@ TEST_CASE("state marks: with only changes marked, a write of the word's value ma
     CHECK(raw_texture[2][9] == 4);
     // an address may still be written through anywhere
     CHECK(marked_by([] { memset(&D3D__RenderState[40], 0, 4); }) == all_render());
-    marks_only_changes = false;
-}
-
-TEST_CASE("state marks: the engine marks only changes, unless JET2_M38_WRITE_COMPARE=0") {
-    {
-        test::Switched off("JET2_M38_WRITE_COMPARE", "0");
-        Engine engine;
-        CHECK_FALSE(marks_only_changes);
-    }
-    {
-        Engine engine;
-        CHECK(marks_only_changes);
-    }
-    CHECK_FALSE(marks_only_changes);   // stopped
 }

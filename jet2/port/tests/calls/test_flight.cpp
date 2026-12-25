@@ -357,28 +357,22 @@ TEST_CASE("flight: frames drawn with one in flight are those of inline, flags an
     }
 }
 
-TEST_CASE("frame phases: a draw makes the mark only while the frame's first draw is waited for (JET2_M61_MARK)") {
-    // device/phase_marks.cpp sets the flag at a present's end and clears it in the first mark: the call of every draw
-    // after that was the mark's whole cost
-    for (const char* when_due : {"1", "0"}) {
-        CAPTURE(when_due);
-        const test::Switched way("JET2_M61_MARK", when_due);
-        test::LowMemory memory;   // before the engine: the device thread reads it until the engine has stopped
-        test::Engine engine(jet2::calls::Mode::Thread);
-        test::Resource vertices{1, memory.address(), 0}, indices{1, memory.address() + 1024, 0};
-        const auto every_draw = [&] {
-            D3DDevice_DrawVertices(4, 0, 3);
-            D3DDevice_DrawVerticesUP(4, 3, memory.bytes(), 12);
-            D3DDevice_DrawIndexedVertices(4, 3, memory.bytes() + 1024);
-            D3DDevice_End();
-            REQUIRE(jet2_draw_mesh(&vertices, &indices, 16, 5, 3, 0));
-        };
-        jet2::calls::first_draw_due = false;
-        every_draw();
-        CHECK(fake::first_draw_marks().all == (when_due[0] == '1' ? 0u : 5u));
-        jet2::calls::first_draw_due = true;
-        const uint32_t before = fake::first_draw_marks().all;
-        every_draw();
-        CHECK(fake::first_draw_marks().all == before + 5);
-    }
+TEST_CASE("frame phases: a draw makes the mark only while the frame's first draw is waited for") {
+    // device/phase_marks.cpp sets the flag at a present's end and clears it in the first mark
+    test::LowMemory memory;   // before the engine: the device thread reads it until the engine has stopped
+    test::Engine engine(jet2::calls::Mode::Thread);
+    test::Resource vertices{1, memory.address(), 0}, indices{1, memory.address() + 1024, 0};
+    const auto every_draw = [&] {
+        D3DDevice_DrawVertices(4, 0, 3);
+        D3DDevice_DrawVerticesUP(4, 3, memory.bytes(), 12);
+        D3DDevice_DrawIndexedVertices(4, 3, memory.bytes() + 1024);
+        D3DDevice_End();
+        REQUIRE(jet2_draw_mesh(&vertices, &indices, 16, 5, 3, 0));
+    };
+    jet2::calls::first_draw_due = false;
+    every_draw();
+    CHECK(fake::first_draw_marks().all == 0);
+    jet2::calls::first_draw_due = true;
+    every_draw();
+    CHECK(fake::first_draw_marks().all == 5);
 }

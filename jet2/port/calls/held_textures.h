@@ -16,10 +16,6 @@ public:
         said_[stage] = texture;
         pending_ |= 1u << stage;
     }
-    // The stage was recorded another way: what is held for it is not to come after.
-    void drop(uint32_t stage) {
-        if (stage < kStages) pending_ &= ~(1u << stage);
-    }
     bool pending() const { return pending_ != 0; }
     // emit(stage, texture) for each held stage, lowest first; nothing is held after.
     // Inline: a draw's record is written around it (engine.cpp).

@@ -65,39 +65,32 @@ struct ReleaseLater {
 }  // namespace
 
 TEST_CASE("counters: records, bytes, state words and runs, contexts, waiting calls by name") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
-    for (const bool one : {true, false}) {   // the runs of a draw's state words as one record, or a record each
-        CAPTURE(one);
-        const test::Environment switched("JET2_M33_STATE_ONE", one ? "1" : "0");
-        jet2::ab::start([](const char*) {});
-        Engine engine(Mode::Thread);
-        const uint32_t value = one ? 7u : 8u;   // no word holds it: a word written with its own value is not sent
-        D3D__RenderState[0] = D3D__RenderState[1] = D3D__RenderState[2] = D3D__RenderState[3] = value;
-        D3D__RenderState[50] = value;
-        D3D__TextureState[1][2] = value;
-        D3DDevice_DrawVertices(4, 0, 3);   // three runs of state words and the draw
-        fake::set_draw_action(3, pointer(0x10), pointer(0x20));
-        D3DDevice_DrawVertices(4, 0, 3);   // the context and the draw
-        D3DDevice_SetTexture(0, nullptr);
-        D3DDevice_SetTexture(1, nullptr);
-        wait_here(JET2_WAITING_D3DDevice_Swap);
-        wait_here(JET2_WAITING_D3DDevice_Swap);
-        wait_here(JET2_WAITING_D3DResource_Release);
-        const Counters& counted = counters();
-        const size_t runs_bytes = one ? sizeof(StateRuns) + 9 * 4   // each run's word and its words
-                                      : (sizeof(StateWords) + 16) + 2 * (sizeof(StateWords) + 4);
-        CHECK(counted.records == (one ? 6 : 8));
-        CHECK(counted.record_bytes == runs_bytes + 2 * sizeof(DrawVertices) + sizeof(Context) + 2 * sizeof(SetTexture));
-        CHECK(counted.state_words == 6);
-        CHECK(counted.state_word_runs == 3);
-        CHECK(counted.contexts == 1);
-        REQUIRE(counted.waits.size() == JET2_WAITING_COUNT);
-        CHECK(counted.waits[JET2_WAITING_D3DDevice_Swap] == 2);
-        CHECK(counted.waits[JET2_WAITING_D3DResource_Release] == 1);
-        CHECK(counted.waits[JET2_WAITING_HostSetVSync] == 0);
-    }
-    jet2::ab::start([](const char*) {});
+    Engine engine(Mode::Thread);
+    const uint32_t value = 7u;   // no word holds it: a word written with its own value is not sent
+    D3D__RenderState[0] = D3D__RenderState[1] = D3D__RenderState[2] = D3D__RenderState[3] = value;
+    D3D__RenderState[50] = value;
+    D3D__TextureState[1][2] = value;
+    D3DDevice_DrawVertices(4, 0, 3);   // three runs of state words and the draw
+    fake::set_draw_action(3, pointer(0x10), pointer(0x20));
+    D3DDevice_DrawVertices(4, 0, 3);   // the context and the draw
+    D3DDevice_SetTexture(0, nullptr);   // held until the wait's sync point, which puts them in a record of runs
+    D3DDevice_SetTexture(1, nullptr);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    wait_here(JET2_WAITING_D3DDevice_Swap);
+    wait_here(JET2_WAITING_D3DResource_Release);
+    const Counters& counted = counters();
+    const size_t runs_bytes = sizeof(StateRuns) + 9 * 4;   // each run's word and its words
+    const size_t textures_bytes = sizeof(StateRuns) + 2 * (4 + sizeof(void*));
+    CHECK(counted.records == 5);
+    CHECK(counted.record_bytes == runs_bytes + 2 * sizeof(DrawVertices) + sizeof(Context) + textures_bytes);
+    CHECK(counted.state_words == 6);
+    CHECK(counted.state_word_runs == 3);
+    CHECK(counted.contexts == 1);
+    REQUIRE(counted.waits.size() == JET2_WAITING_COUNT);
+    CHECK(counted.waits[JET2_WAITING_D3DDevice_Swap] == 2);
+    CHECK(counted.waits[JET2_WAITING_D3DResource_Release] == 1);
+    CHECK(counted.waits[JET2_WAITING_HostSetVSync] == 0);
 }
 
 TEST_CASE("counters: how long the waiting entries waited, and that an announcement did") {
@@ -125,13 +118,12 @@ TEST_CASE("counters: how long the waiting entries waited, and that an announceme
 }
 
 TEST_CASE("counters: a full ring is counted") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     Engine engine(Mode::Thread);
     fake::hold_draws(true);
     D3DDevice_DrawVertices(4, 0, 3);
     {
         ReleaseLater release(40);
-        for (int i = 0; i < 1000; i++) D3DDevice_SetTexture(0, pointer(i));   // more than the 4 KB ring holds
+        for (int i = 0; i < 1000; i++) D3DDevice_SetVertexData2f(0, float(i), 0);   // more than the 4 KB ring holds
     }
     CHECK(jet2::calls::counters().ring_full_waits >= 1);
     jet2::calls::stop();
@@ -202,16 +194,15 @@ TEST_CASE("counters: the line names eight waiting entries at most, so that it st
 }
 
 TEST_CASE("counters: the line of thread mode carries the records, and check mode's what it found changed") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
     SUBCASE("thread") {
         Engine engine(Mode::Thread, true);
-        for (int i = 0; i < 100; i++) D3DDevice_SetTexture(0, pointer(i));
+        for (int i = 0; i < 100; i++) D3DDevice_SetVertexData2f(0, float(i), 0);
         engine.platform.fake_time_us = 3000000;
         frame_end();
         char expected[80];
         snprintf(expected, sizeof expected, "calls: thread; a frame: 100.0 records, %.1f KB, ",
-                 100.0 * sizeof(SetTexture) / 1024);
+                 100.0 * sizeof(VertexData2f) / 1024);
         REQUIRE(counter_lines(engine).size() == 1);
         CHECK(counter_lines(engine)[0].find(expected) == 0);
     }
@@ -284,13 +275,13 @@ TEST_CASE("counters: the line by type names every type written in the interval, 
     before.records_by_type[at(RecordType::kSetTexture)] = 100;
     now.records_by_type[at(RecordType::kSetTexture)] = 100 + 912;          // 456.0 a frame of two
     now.records_by_type[at(RecordType::kSetVertexShaderConstant)] = 2469;  // 1234.5
-    now.records_by_type[at(RecordType::kStateWords)] = 801;                // 400.5
+    now.records_by_type[at(RecordType::kStateRuns)] = 801;                 // 400.5
     now.records_by_type[at(RecordType::kTicks)] = 1;                       // 0.5
     before.records_by_type[at(RecordType::kEnd)] = 0xFFFFFFFE;             // the count wraps: four records, 2.0
     now.records_by_type[at(RecordType::kEnd)] = 2;
     before.records_by_type[at(RecordType::kClear)] = now.records_by_type[at(RecordType::kClear)] = 7;   // none
     CHECK(records_by_type_line(now, before, 2) ==
-          "calls: records a frame by type: SetVertexShaderConstant 1234.5, SetTexture 456.0, StateWords 400.5, End 2.0, "
+          "calls: records a frame by type: SetVertexShaderConstant 1234.5, SetTexture 456.0, StateRuns 400.5, End 2.0, "
           "Ticks 0.5");
 }
 
@@ -306,7 +297,6 @@ TEST_CASE("counters: the line by type says none for no records, and names equal 
 TEST_CASE("counters: every record type has its struct's name") {
     using namespace jet2::calls;
 #define CHECK_NAME(Record) CHECK(std::string(kRecordNames[at(Record::kType)]) == #Record)
-    CHECK_NAME(StateWords);
     CHECK_NAME(StateRuns);
     CHECK_NAME(Context);
     CHECK_NAME(DrawVertices);
@@ -344,17 +334,16 @@ TEST_CASE("counters: every record type has its struct's name") {
 }
 
 TEST_CASE("counters: the records are counted by type, those made in place and those filled after") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     using namespace jet2::calls;
     Engine engine(Mode::Thread);
-    D3DDevice_SetTexture(0, nullptr);
-    D3DDevice_SetTexture(1, nullptr);
+    D3DDevice_SetVertexData2f(0, 1, 2);
+    D3DDevice_SetVertexData2f(1, 3, 4);
     D3DDevice_SetVertexShader(2);
-    const SetTexture record{{}, 2, nullptr};
-    REQUIRE(reserve_record(SetTexture::kType, &record, sizeof record, 0) != nullptr);
+    const VertexData2f record{{}, 2, 5, 6};
+    REQUIRE(reserve_record(VertexData2f::kType, &record, sizeof record, 0) != nullptr);
     commit_record();
     const Counters& counted = counters();
-    CHECK(counted.records_by_type[at(RecordType::kSetTexture)] == 3);
+    CHECK(counted.records_by_type[at(RecordType::kVertexData2f)] == 3);
     CHECK(counted.records_by_type[at(RecordType::kSetVertexShader)] == 1);
     uint64_t all = 0;
     for (const uint32_t of_one_type : counted.records_by_type) all += of_one_type;
@@ -362,9 +351,8 @@ TEST_CASE("counters: the records are counted by type, those made in place and th
 }
 
 TEST_CASE("counters: with JET2_CALL_TYPES=1 the line by type follows the calls line, without it there is none") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case counts SetTexture records
     const auto two_intervals = [](Engine& engine) {
-        for (int i = 0; i < 4; i++) D3DDevice_SetTexture(0, pointer(i));
+        for (int i = 0; i < 4; i++) D3DDevice_SetVertexData2f(0, float(i), 0);
         D3DDevice_SetVertexShader(2);
         engine.platform.fake_time_us = 3000000;
         jet2::calls::frame_end();
@@ -379,7 +367,7 @@ TEST_CASE("counters: with JET2_CALL_TYPES=1 the line by type follows the calls l
         const std::vector<std::string> lines = type_lines(engine);
         REQUIRE(lines.size() == 4);
         CHECK(lines[0].find("calls: thread; a frame: 5.0 records, ") == 0);
-        CHECK(lines[1] == "calls: records a frame by type: SetTexture 4.0, SetVertexShader 1.0");
+        CHECK(lines[1] == "calls: records a frame by type: VertexData2f 4.0, SetVertexShader 1.0");
         CHECK(lines[2].find("calls: thread; a frame: 1.0 records, ") == 0);
         CHECK(lines[3] == "calls: records a frame by type: SetVertexShader 1.0");
     }
