@@ -211,19 +211,17 @@ vertices of their meshes: a vertex program whose position is not linear in ATTR0
 than one run, and any other (a mesh whose runs could not be made, or drawn as
 another topology than it was made for).
 
-## The object walks' matrices and sphere tests (`JET2_M50_*`)
+## The object walks' matrices and sphere tests
 
 A stage object or pickup is placed with a push, a translation, up to three turns, a scale and a store, each a call that
 loads the rows the one before has just stored. `jet2_push_placed` (`engine/MatrixStack.cpp`) does the same steps on
 registers and writes once; `jet2_billboard_bone` does the same for a billboard mesh's matrix without moving the stack
-(`game/place_patches.py`). On by default, `--env JET2_M50_PLACE=0` for the game's calls. `tests/game/test_place.py`
-runs every patched place both ways.
+(`game/place_patches.py`). `tests/game/test_place.py` runs every such place as the game's statements and as the port's.
 
-The sphere tests after them read a sphere NEON has just written, and finish with several transfers to the core.
-`JET2_M50_CULL` (on by default) tests in registers and gives the core one word: `IsMeshVisible` and `TestModelVisible`
-without writing a matrix, `CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw
-would turn down is passed by before its matrix is made. The same test holds each answer to the game's and the NEON
-sphere test to the scalar one.
+The sphere tests after them would read a sphere NEON has just written, and finish with several transfers to the core.
+They test in registers and give the core one word: `IsMeshVisible` and `TestModelVisible` without writing a matrix,
+`CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw would turn down is passed by
+before its matrix is made. The same test holds each answer to the game's and the NEON sphere test to the scalar one.
 
 ## A particle system's quads are one draw (`JET2_M52_BATCH`)
 
