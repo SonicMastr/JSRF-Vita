@@ -1,4 +1,5 @@
 #include "fake_device_layer.h"
+#include "recording.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -235,6 +236,7 @@ void reset() {
     s_swaps.clear();
     s_phase_ends = 0;
     s_draw_marks = {0, 0};
+    jet2::calls::first_draw_due = true;   // the fake's mark never clears it: every draw of a test makes one
     s_stream_buffer = nullptr;
     s_stream_stride = s_base_vertex = 0;
     memset(D3D__RenderState, 0, sizeof D3D__RenderState);

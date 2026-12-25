@@ -28,6 +28,13 @@ using namespace jet2::calls;
 
 namespace {
 
+// JET2_M61_MARK: whether a draw calls the phase mark only while the frame's first draw is waited for. 1168 calls a
+// frame for one mark were 0.15 ms of it (capture m3320-street): a function of another unit, fetched anew each time.
+jet2::ab::Switch mark_when_due("JET2_M61_MARK");
+__attribute__((always_inline)) inline void mark_first_draw() {
+    if (first_draw_due || !mark_when_due.on()) jet2_phase_first_draw();
+}
+
 // An index buffer's memory, as Jet2's SetIndices gives it to D3D__IndexData.
 uint32_t* index_data_of(const void* resource) {
     return reinterpret_cast<uint32_t*>(resource_memory(resource_data(resource)));
@@ -262,7 +269,7 @@ __attribute__((noinline)) bool jet2_draw_mesh(void* vertices, void* indices, uin
     // DrawIndexedVertices: a vertex buffer with a record is not dynamic, so by reference
     const uint16_t* at = reinterpret_cast<const uint16_t*>(D3D__IndexData) + first_index;
     sync_point();
-    jet2_phase_first_draw();
+    mark_first_draw();
     if (one) {   // a record of a few words always fits the ring
         recorded(DrawMesh{{}, type, count, at, caller, new_stream ? vertices : nullptr, stride,
                           new_indices ? indices : nullptr});
@@ -278,7 +285,7 @@ __attribute__((noinline)) void D3DDevice_DrawVertices(uint32_t type, uint32_t fi
     void* caller = __builtin_return_address(0);
     if (!on_game_thread("D3DDevice_DrawVertices")) return jet2dev_D3DDevice_DrawVertices(type, first, count);
     sync_point();
-    jet2_phase_first_draw();
+    mark_first_draw();
     if (draws_dynamic_buffer(count)) return draw_dynamic_vertices(type, first, count, caller);
     if (recorded(DrawVertices{{}, type, first, count, caller})) return;
     const PlayedDraw draw(caller);
@@ -291,7 +298,7 @@ __attribute__((noinline)) void D3DDevice_DrawVerticesUP(uint32_t type, uint32_t 
     if (!on_game_thread("D3DDevice_DrawVerticesUP"))
         return jet2dev_D3DDevice_DrawVerticesUP(type, count, data, stride);
     sync_point();
-    jet2_phase_first_draw();
+    mark_first_draw();
     // the vertices are the caller's: a record holds a copy (spec M30-D8)
     if (recorded(DrawVerticesUP{{}, type, count, stride, caller}, data, uint64_t(count) * stride)) return;
     const PlayedDraw draw(caller);
@@ -303,7 +310,7 @@ __attribute__((noinline)) void D3DDevice_DrawIndexedVertices(uint32_t type, uint
     if (!on_game_thread("D3DDevice_DrawIndexedVertices"))
         return jet2dev_D3DDevice_DrawIndexedVertices(type, count, indices);
     sync_point();
-    jet2_phase_first_draw();
+    mark_first_draw();
     if (draws_dynamic_buffer(count)) return draw_dynamic_indexed(type, count, indices, caller);
     if (recorded(DrawIndexedVertices{{}, type, count, indices, caller})) return;
     const PlayedDraw draw(caller);
@@ -314,7 +321,7 @@ __attribute__((noinline)) void D3DDevice_End(void) {
     void* caller = __builtin_return_address(0);
     if (!on_game_thread("D3DDevice_End")) return jet2dev_D3DDevice_End();
     sync_point();
-    jet2_phase_first_draw();
+    mark_first_draw();
     if (recorded(End{{}, caller})) return;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_End();

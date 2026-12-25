@@ -310,6 +310,7 @@ records are the same. Each is on unless `=0`, and `--env JET2_AB=<name>` turns i
 | Switch | What it changes |
 |---|---|
 | `JET2_M61_FLUSH` | the changed state words of a draw and its textures are written straight into the ring, in one inline pass over the marked words, in place of runs made on the stack and copied (`calls/engine.cpp`, `calls/state_words.h`). Near the ring's end, and with `JET2_M33_STATE_ONE` or `JET2_M33_STATE_WORDS` off, the older way is taken |
+| `JET2_M61_MARK` | a draw calls the frame phases' first-draw mark only while a frame's first draw is waited for, not every time |
 
 ## The speed switches of M49 (`JET2_M49_*`)
 

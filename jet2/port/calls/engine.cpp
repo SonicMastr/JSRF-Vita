@@ -27,6 +27,7 @@ namespace jet2::calls {
 
 StackBounds game_stack = {0, 0};
 RecordedState recorded_state;
+bool first_draw_due = false;
 HeldConstants held_constants;
 HeldTextures held_textures;
 ab::Switch constants_switch("JET2_M33_CONSTANTS");
