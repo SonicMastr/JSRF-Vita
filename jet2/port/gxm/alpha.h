@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "gpu.h"
+#include "source_text.h"
 
 namespace jet2::gxm {
 
@@ -34,7 +35,7 @@ struct VertexAlpha {
     uint16_t offset = 0;     // bytes into the vertex constants
     uint16_t factor = 0;     // kProduct: the bytes of the constant that the one at `offset` is multiplied by
 };
-VertexAlpha vertex_alpha(std::string_view hlsl);
+VertexAlpha vertex_alpha(const SourceLines& source);
 // The alpha that a vertex program of `from` gives every vertex with these vertex constants, at most 1 (the program
 // saturates its colour). -1 when the constants do not say: an attribute, an unknown source, a constant outside the
 // bytes or one that is no finite number.

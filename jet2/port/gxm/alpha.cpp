@@ -14,14 +14,6 @@
 namespace jet2::gxm {
 namespace {
 
-std::string_view trimmed(std::string_view s) {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
-    return s;
-}
-
-bool starts(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
-
 // The next line of `rest`, trimmed.
 std::string_view next_line(std::string_view& rest) {
     const size_t end = rest.find('\n');
@@ -32,7 +24,7 @@ std::string_view next_line(std::string_view& rest) {
 
 // `name = value;` -> value, else empty.
 std::string_view assigned(std::string_view line, std::string_view name) {
-    if (!starts(line, name) || line.empty() || line.back() != ';') return {};
+    if (line.substr(0, name.size()) != name || line.empty() || line.back() != ';') return {};
     std::string_view rest = trimmed(line.substr(name.size(), line.size() - name.size() - 1));
     if (!starts(rest, "=")) return {};
     return trimmed(rest.substr(1));
@@ -185,7 +177,8 @@ AlphaFormula alpha_formula(std::string_view hlsl) {
     uint8_t plain = 0;
     while (!rest.empty()) {
         const std::string_view line = next_line(rest);
-        for (int i = 0; i < 4; ++i) {
+        const bool of_texture = starts(line, "t") || starts(line, "float4 t");
+        for (int i = 0; of_texture && i < 4; ++i) {
             const char name[] = {'t', static_cast<char>('0' + i), 0};
             if (line == std::string("float4 ") + name + " = float4(1, 1, 1, 1);") r.t[i] = one();
             const std::string_view value = assigned(line, name);
@@ -238,12 +231,9 @@ constexpr uint32_t kAlphaOfFloat4 = 12;
 VertexAlpha constant_at(uint32_t offset) { return {VertexAlpha::kConstant, 0, static_cast<uint16_t>(offset)}; }
 
 // The source of the w component of register `name` as the program's inputs: `vN` is ATTRn or defaults[n].
-VertexAlpha input_alpha(std::string_view hlsl, std::string_view name) {
+VertexAlpha input_alpha(const SourceLines& source, std::string_view name) {
     if (starts(name, "v")) {
-        const std::string declaration = "float4 " + std::string(name) + " = ";
-        const size_t at = hlsl.find(declaration);
-        if (at == std::string_view::npos) return {};
-        const std::string_view value = hlsl.substr(at + declaration.size(), 16);
+        const std::string_view value = source.input(name);
         const unsigned n = static_cast<unsigned>(std::strtoul(std::string(name.substr(1)).c_str(), nullptr, 10));
         if (starts(value, "i.a")) return {VertexAlpha::kAttribute, static_cast<uint8_t>(n), 0};
         if (starts(value, "defaults[")) return constant_at(kDefaults + 16 * n + kAlphaOfFloat4);
@@ -284,7 +274,7 @@ int register_number(std::string_view name) {
 
 // What lane `lane` (0 to 3) of the operand `X.swzl` holds: an input's or a constant's component, or the w of a
 // temporary register that `registers` knows to hold a constant (its bytes into the vertex constants, -1: not known).
-VertexAlpha operand_alpha(std::string_view hlsl, std::string_view read, int lane, const int* registers) {
+VertexAlpha operand_alpha(const SourceLines& source, std::string_view read, int lane, const int* registers) {
     const size_t dot = read.rfind('.');
     if (dot == std::string_view::npos || read.size() != dot + 5) return {};
     const int from = component(read[dot + 1 + lane]);
@@ -292,7 +282,7 @@ VertexAlpha operand_alpha(std::string_view hlsl, std::string_view read, int lane
     const std::string_view name = read.substr(0, dot);
     if (const int n = register_number(name); n >= 0)
         return from == 3 && registers[n] >= 0 ? constant_at(static_cast<uint32_t>(registers[n])) : VertexAlpha{};
-    VertexAlpha alpha = input_alpha(hlsl, name);
+    VertexAlpha alpha = input_alpha(source, name);
     if (alpha.kind == VertexAlpha::kConstant) alpha.offset = static_cast<uint16_t>(alpha.offset - 4 * (3 - from));
     else if (from != 3) alpha = {};   // an attribute's smallest value is kept for w only
     return alpha;
@@ -302,8 +292,7 @@ VertexAlpha operand_alpha(std::string_view hlsl, std::string_view read, int lane
 // block has `float4 M = A;` or `float4 L = C;` and A/C is an input or a constant, or `float4 M = Mul(A, B);` and both
 // are constants. A temporary register's w counts as a constant while its last write copied one into it (the character
 // programs: `r6.w = c[96].y`, then `oD0 = c[97] * r6`). The program has no branch, so the last write is the value.
-VertexAlpha program_alpha(std::string_view hlsl) {
-    std::string_view rest = hlsl;
+VertexAlpha program_alpha(const SourceLines& source) {
     std::string_view declaration, m, l;
     VertexAlpha found{VertexAlpha::kOne};
     // The constant each temporary register's w holds, as bytes into the vertex constants; -1: none known. An
@@ -311,14 +300,16 @@ VertexAlpha program_alpha(std::string_view hlsl) {
     int registers[16], at_declaration[16];
     std::fill(std::begin(registers), std::end(registers), -1);
     std::copy(std::begin(registers), std::end(registers), std::begin(at_declaration));
-    while (!rest.empty()) {
-        const std::string_view line = next_line(rest);
+    for (const std::string_view line : source) {
         if (starts(line, "float4 A = ")) {
             declaration = line, m = l = {};
             std::copy(std::begin(registers), std::end(registers), std::begin(at_declaration));
+        } else if (starts(line, "float4 M = ")) {
+            m = assigned(line, "float4 M");
+        } else if (starts(line, "float4 L = ")) {
+            l = assigned(line, "float4 L");
         }
-        if (starts(line, "float4 M = ")) m = assigned(line, "float4 M");
-        if (starts(line, "float4 L = ")) l = assigned(line, "float4 L");
+        if (line[0] != 'r' && line[0] != 'o') continue;   // the writes of a temporary or of the colour
         const size_t dot = line.find('.'), equals = line.find(" = ");
         if (dot == std::string_view::npos || equals == std::string_view::npos || dot > equals) continue;
         const int written = register_number(line.substr(0, dot));
@@ -329,16 +320,16 @@ VertexAlpha program_alpha(std::string_view hlsl) {
         if (position == std::string_view::npos) continue;
         // what the w written is: unknown, unless the statement is one of the shapes above
         VertexAlpha alpha;
-        const std::string_view source = line.substr(equals + 3);   // `L.xyzw;`
-        const std::string_view value = source.empty() ? std::string_view() : source[0] == 'M' ? m
-                                       : source[0] == 'L' ? l : std::string_view();
-        if (source.size() >= 4 && source[1] == '.' && source.back() == ';' && position < source.size() - 3) {
-            const int lane = component(source[2 + position]);
+        const std::string_view given = line.substr(equals + 3);   // `L.xyzw;`
+        const std::string_view value = given.empty() ? std::string_view() : given[0] == 'M' ? m
+                                       : given[0] == 'L' ? l : std::string_view();
+        if (given.size() >= 4 && given[1] == '.' && given.back() == ';' && position < given.size() - 3) {
+            const int lane = component(given[2 + position]);
             if (lane >= 0 && (value == "A" || value == "C")) {
-                alpha = operand_alpha(hlsl, operand(declaration, value[0]), lane, at_declaration);
+                alpha = operand_alpha(source, operand(declaration, value[0]), lane, at_declaration);
             } else if (lane >= 0 && value == "Mul(A, B)") {
-                const VertexAlpha a = operand_alpha(hlsl, operand(declaration, 'A'), lane, at_declaration);
-                const VertexAlpha b = operand_alpha(hlsl, operand(declaration, 'B'), lane, at_declaration);
+                const VertexAlpha a = operand_alpha(source, operand(declaration, 'A'), lane, at_declaration);
+                const VertexAlpha b = operand_alpha(source, operand(declaration, 'B'), lane, at_declaration);
                 if (a.kind == VertexAlpha::kConstant && b.kind == VertexAlpha::kConstant)
                     alpha = {VertexAlpha::kProduct, 0, a.offset, b.offset};
             }
@@ -358,15 +349,17 @@ bool finite_constant(const void* constants, uint32_t bytes, uint32_t offset, flo
 
 }  // namespace
 
-VertexAlpha vertex_alpha(std::string_view hlsl) {
-    if (hlsl.find("o.d0 = saturate(float4(diffuse, md.a));") != std::string_view::npos) {
-        if (hlsl.find("float4 md = materialDiffuse;") != std::string_view::npos)
+VertexAlpha vertex_alpha(const SourceLines& source) {
+    for (const std::string_view line : source) {
+        if (!starts(line, "o.d0 = ")) continue;
+        if (is(line, "o.d0 = saturate(oD0);")) return program_alpha(source);
+        if (is(line, "o.d0 = v3;")) return input_alpha(source, "v3");
+        if (!is(line, "o.d0 = saturate(float4(diffuse, md.a));")) return {};
+        if (source.find(0, "float4 md = materialDiffuse;") != source.size())
             return constant_at(kMaterialDiffuse + kAlphaOfFloat4);
-        if (hlsl.find("float4 md = v3;") != std::string_view::npos) return input_alpha(hlsl, "v3");
+        if (source.find(0, "float4 md = v3;") != source.size()) return input_alpha(source, "v3");
         return {};
     }
-    if (hlsl.find("o.d0 = v3;") != std::string_view::npos) return input_alpha(hlsl, "v3");
-    if (hlsl.find("o.d0 = saturate(oD0);") != std::string_view::npos) return program_alpha(hlsl);
     return {};
 }
 

@@ -5,32 +5,47 @@
 #include <cstring>
 #include <string>
 
+#include "source_text.h"
+
 namespace jet2::gxm {
 namespace {
 
 // ---- the source as tokens ------------------------------------------------------------------------------------------
 
-bool name_character(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-}
+// A large program has 5000 tokens, and it is read while a frame waits (source_text.h): nothing here allocates memory for
+// a token or an instruction.
+
+// What a character is to the tokens.
+enum : uint8_t { kSign, kSpace, kName };
+struct CharacterKinds {
+    uint8_t of[256] = {};
+    constexpr CharacterKinds() {
+        for (int c = 0; c < 256; c++) {
+            const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+            const bool blank = c == ' ' || c == '\t' || c == '\n' || c == '\r';
+            of[c] = letter || (c >= '0' && c <= '9') ? kName : blank ? kSpace : kSign;
+        }
+    }
+};
+constexpr CharacterKinds kKinds;
+uint8_t kind_of(char c) { return kKinds.of[static_cast<unsigned char>(c)]; }
 
 // Names and numbers, and every other character by itself; comments left out.
 std::vector<std::string_view> tokens_of(std::string_view source) {
     std::vector<std::string_view> tokens;
-    for (size_t at = 0; at < source.size();) {
-        const char c = source[at];
-        if (c == '/' && at + 1 < source.size() && source[at + 1] == '/') {
-            const size_t end = source.find('\n', at);
-            at = end == std::string_view::npos ? source.size() : end;
-        } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-            at++;
-        } else {
-            size_t end = at + 1;
-            if (name_character(c))
-                while (end < source.size() && name_character(source[end])) end++;
-            tokens.push_back(source.substr(at, end - at));
-            at = end;
+    tokens.reserve(source.size() / 2);   // the densest of the game's sources has a token every 2.4 characters
+    const char *at = source.data(), *const last = at + source.size();
+    while (at < last) {
+        const char* const from = at++;
+        const uint8_t kind = kind_of(*from);
+        if (kind == kSpace) continue;
+        if (kind == kName) {
+            while (at < last && kind_of(*at) == kName) at++;
+        } else if (*from == '/' && at < last && *at == '/') {
+            while (at < last && *at != '\n') at++;
+            continue;
         }
+        tokens.emplace_back(from, static_cast<size_t>(at - from));
     }
     return tokens;
 }
@@ -48,15 +63,16 @@ struct Reader {
         at++;
         return token;
     }
-    bool take(std::string_view expected) {
-        if (peek() != expected) return false;
+    template <size_t N>
+    bool take(const char (&expected)[N]) {
+        if (!is(peek(), expected)) return false;
         at++;
         return true;
     }
-    bool take_all(std::initializer_list<std::string_view> expected) {
-        for (const std::string_view one : expected)
-            if (!take(one)) return false;
-        return true;
+    // Each in turn, as far as they are there.
+    template <class... Words>
+    bool take_all(const Words&... expected) {
+        return (take(expected) && ...);
     }
     bool done() const { return at >= tokens.size(); }
 };
@@ -114,13 +130,13 @@ bool read_names(Reader& r, uint32_t size, const std::vector<std::pair<std::strin
 // The members of "cbuffer VSC ... { ... };". float4 is a row, float4x4 four; a struct holds float4s only. The reader
 // is left after the block.
 bool read_layout(Reader& r, std::vector<Member>& members, uint32_t& rows) {
-    while (!r.done() && !(r.peek() == "cbuffer" && r.peek(1) == "VSC")) r.next();
-    while (!r.done() && r.peek() != "{") r.next();
+    while (!r.done() && !(is(r.peek(), "cbuffer") && is(r.peek(1), "VSC"))) r.next();
+    while (!r.done() && !is(r.peek(), "{")) r.next();
     if (!r.take("{")) return false;
     rows = 0;
     while (!r.take("}")) {
         std::string_view type = r.next();
-        if (type == "struct") {
+        if (is(type, "struct")) {
             r.next();   // its name
             if (!r.take("{")) return false;
             std::vector<std::pair<std::string_view, uint32_t>> fields;
@@ -133,8 +149,8 @@ bool read_layout(Reader& r, std::vector<Member>& members, uint32_t& rows) {
             if (!read_names(r, size, fields, rows, members)) return false;
             continue;
         }
-        if (type == "row_major") type = r.next();
-        const uint32_t size = type == "float4" ? 1 : type == "float4x4" ? 4 : 0;
+        if (is(type, "row_major")) type = r.next();
+        const uint32_t size = is(type, "float4") ? 1 : is(type, "float4x4") ? 4 : 0;
         if (size == 0 || !read_names(r, size, {}, rows, members)) return false;
     }
     return r.take(";");
@@ -157,13 +173,13 @@ struct References {
 
 // The rows the reference to `member` at the reader reads: an element by a literal index, else all of the member.
 bool claim_reference(Reader& r, const Member& member, RowSet& rows) {
-    if (r.peek() == "[") {
+    if (is(r.peek(), "[")) {
         const int element = number(r.peek(1));
-        if (element >= 0 && r.peek(2) == "]") {
+        if (element >= 0 && is(r.peek(2), "]")) {
             if (static_cast<uint32_t>(element) >= member.count) return false;
             r.at += 3;
             const uint32_t from = member.first + member.size * element;
-            if (!member.fields.empty() && r.peek() == ".")
+            if (!member.fields.empty() && is(r.peek(), "."))
                 for (const auto& field : member.fields)
                     if (field.first == r.peek(1)) {
                         rows.add(from + field.second);
@@ -180,25 +196,36 @@ bool claim_reference(Reader& r, const Member& member, RowSet& rows) {
 // Every member the code after the block names. "float4 vN = defaults[N];", which the source writes for each attribute
 // the vertices lack, counts only when vN is named again. False for a read through a0 written another way.
 bool read_references(Reader& r, const std::vector<Member>& members, References& found) {
+    uint32_t letters = 0;   // the first ones of the members' names: most names of the code are no member
+    for (const Member& member : members) letters |= 1u << (member.name[0] & 31);
     int uses[16] = {};
     int default_row[16];
     std::fill(std::begin(default_row), std::end(default_row), -1);
+    bool member_access = false;   // the token before is a "."
     while (!r.done()) {
-        if (r.peek() == "float4" && r.peek(1) == "Constant") {
-            // the helper itself: "... index > N) ? float4(0,0,0,0) : c[index]; }"
-            while (!r.done() && !r.take("}")) {
-                if (r.next() == ">") found.last = number(r.peek());
-            }
+        const std::string_view token = r.next();
+        if (kind_of(token[0]) != kName) {
+            member_access = token[0] == '.';
             continue;
         }
-        const bool member_access = r.at > 0 && r.tokens[r.at - 1] == ".";
-        const std::string_view token = r.next();
-        if (member_access) continue;
-        if (token == "main") found.main = static_cast<int>(r.at - 1);
+        if (is(token, "float4") && is(r.peek(), "Constant")) {
+            // the helper itself: "... index > N) ? float4(0,0,0,0) : c[index]; }"
+            while (!r.done() && !r.take("}")) {
+                if (is(r.next(), ">")) found.last = number(r.peek());
+            }
+            member_access = false;
+            continue;
+        }
+        if (member_access) {
+            member_access = false;
+            continue;
+        }
+        if (is(token, "main")) found.main = static_cast<int>(r.at - 1);
         const int input = register_number(token, 'v', 16);
         if (input >= 0) {
             uses[input]++;
-            if (r.peek() == "=" && r.peek(1) == "defaults" && r.peek(2) == "[" && r.peek(4) == "]" && r.peek(5) == ";") {
+            if (is(r.peek(), "=") && is(r.peek(1), "defaults") && is(r.peek(2), "[") && is(r.peek(4), "]") &&
+                is(r.peek(5), ";")) {
                 const Member* defaults = member_named(members, "defaults");
                 const int element = number(r.peek(3));
                 if (!defaults || element < 0 || static_cast<uint32_t>(element) >= defaults->count) return false;
@@ -207,13 +234,14 @@ bool read_references(Reader& r, const std::vector<Member>& members, References& 
             }
             continue;
         }
-        if (token == "Constant") {
+        if (is(token, "Constant")) {
             if (!r.take("(")) return false;
             const int offset = number(r.next());
-            if (offset < 0 || !r.take_all({"+", "a0", ")"})) return false;
+            if (offset < 0 || !r.take_all("+", "a0", ")")) return false;
             found.offsets.push_back(static_cast<uint16_t>(offset));
             continue;
         }
+        if (!(letters >> (token[0] & 31) & 1)) continue;
         if (const Member* member = member_named(members, token))
             if (!claim_reference(r, *member, found.rows)) return false;
     }
@@ -254,15 +282,15 @@ public:
     // False when the source has a statement this does not read, or a0 is loaded with more than a plain input.
     bool walk() {
         while (!r_.done()) {
-            if (r_.peek() == "{" && r_.peek(1) == "float4" && r_.peek(2) == "A" && r_.peek(3) == "=") {
+            if (is(r_.peek(), "{") && is(r_.peek(1), "float4") && is(r_.peek(2), "A") && is(r_.peek(3), "=")) {
                 if (!instruction()) return false;
                 continue;
             }
             // outside the instructions a0 is only declared
-            if (r_.take_all({"int", "a0", "=", "0", ";"})) continue;
-            const bool member_access = r_.at > 0 && r_.tokens[r_.at - 1] == ".";
+            if (r_.take_all("int", "a0", "=", "0", ";")) continue;
+            const bool member_access = r_.at > 0 && is(r_.tokens[r_.at - 1], ".");
             const std::string_view token = r_.next();
-            if (!member_access && (token == "a0" || token == "Constant")) return false;
+            if (!member_access && (is(token, "a0") || is(token, "Constant"))) return false;
         }
         return true;
     }
@@ -282,7 +310,7 @@ private:
                 source.lane[lane].attribute = static_cast<uint8_t>(input);
                 source.lane[lane].component = static_cast<uint8_t>(lane);
             }
-        } else if (base == "c") {
+        } else if (is(base, "c")) {
             if (!r_.take("[")) return false;
             const int index = number(r_.next());
             if (index < 0 || index >= plan_.constants || !r_.take("]")) return false;
@@ -291,10 +319,10 @@ private:
                 source.lane[lane].row = static_cast<uint16_t>(plan_.first_constant + index);
                 source.lane[lane].row_component = static_cast<uint8_t>(lane);
             }
-        } else if (base == "Constant") {
-            if (!r_.take("(") || number(r_.next()) < 0 || !r_.take_all({"+", "a0", ")"})) return false;
+        } else if (is(base, "Constant")) {
+            if (!r_.take("(") || number(r_.next()) < 0 || !r_.take_all("+", "a0", ")")) return false;
             if (!loaded_) plan_.zero_address = true;
-        } else if (base != "float4" || !r_.take_all({"(", "0", ",", "0", ",", "0", ",", "0", ")"})) {
+        } else if (base != "float4" || !r_.take_all("(", "0", ",", "0", ",", "0", ",", "0", ")")) {
             return false;
         }
         if (!r_.take(".")) return false;
@@ -309,11 +337,11 @@ private:
         return true;
     }
 
-    // The tokens of an expression, to its ';'.
-    std::vector<std::string_view> expression() {
-        std::vector<std::string_view> tokens;
-        while (!r_.done() && r_.peek() != ";") tokens.push_back(r_.next());
-        return tokens;
+    // Whether the tokens from `from` to the reader are these.
+    template <class... Words>
+    bool read_since(size_t from, const Words&... words) const {
+        if (r_.at - from != sizeof...(words)) return false;
+        return (is(r_.tokens[from++], words) && ...);
     }
 
     static Vector product(const Vector& a, const Vector& b) {
@@ -356,20 +384,20 @@ private:
 
     bool instruction() {
         Vector a, b, c, m, l;
-        if (!r_.take_all({"{", "float4", "A", "="}) || !operand(a) || !r_.take_all({",", "B", "="}) || !operand(b) ||
-            !r_.take_all({",", "C", "="}) || !operand(c) || !r_.take(";"))
+        if (!r_.take_all("{", "float4", "A", "=") || !operand(a) || !r_.take_all(",", "B", "=") || !operand(b) ||
+            !r_.take_all(",", "C", "=") || !operand(c) || !r_.take(";"))
             return false;
         while (!r_.take("}")) {
             if (r_.take("float4")) {
                 const std::string_view name = r_.next();
                 if (!r_.take("=")) return false;
-                const std::vector<std::string_view> value = expression();
-                if (name == "M") {
-                    const std::vector<std::string_view> mov{"A"}, mul{"Mul", "(", "A", ",", "B", ")"};
-                    if (value == mov) m = a;
-                    else if (value == mul) m = product(a, b);
-                } else if (name == "L") {
-                    if (value == std::vector<std::string_view>{"C"}) l = c;
+                const size_t value = r_.at;
+                while (!r_.done() && !is(r_.peek(), ";")) r_.at++;
+                if (is(name, "M")) {
+                    if (read_since(value, "A")) m = a;
+                    else if (read_since(value, "Mul", "(", "A", ",", "B", ")")) m = product(a, b);
+                } else if (is(name, "L")) {
+                    if (read_since(value, "C")) l = c;
                 } else {
                     return false;
                 }
@@ -377,7 +405,7 @@ private:
                 continue;
             }
             if (r_.take("a0")) {
-                if (!r_.take_all({"=", "(", "int", ")", "floor", "(", "A", ".", "x", "+", "0", ".", "001", ")", ";"}))
+                if (!r_.take_all("=", "(", "int", ")", "floor", "(", "A", ".", "x", "+", "0", ".", "001", ")", ";"))
                     return false;
                 if (!load(a.lane[0])) return false;
                 continue;
@@ -388,7 +416,7 @@ private:
             const std::string_view mask = r_.next();
             if (!r_.take("=")) return false;
             const std::string_view unit = r_.next();
-            if ((unit != "M" && unit != "L") || !r_.take(".") || r_.next() != mask || !r_.take(";")) return false;
+            if ((!is(unit, "M") && !is(unit, "L")) || !r_.take(".") || r_.next() != mask || !r_.take(";")) return false;
             const int temp = register_number(target, 'r', 13);
             if (temp < 0) {
                 if (target.empty() || target[0] != 'o') return false;
@@ -397,7 +425,7 @@ private:
             for (const char letter : mask) {
                 const int lane = component_of(letter);
                 if (lane < 0) return false;
-                temps_[temp].lane[lane] = unit == "M" ? m.lane[lane] : l.lane[lane];
+                temps_[temp].lane[lane] = is(unit, "M") ? m.lane[lane] : l.lane[lane];
             }
         }
         return true;

@@ -169,48 +169,38 @@ const TriangleCells* usable_cells(const std::vector<TriangleCells>& cells, uint3
     return nullptr;
 }
 
-std::string_view trimmed(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
-    return s;
-}
-
-std::string_view next_line(std::string_view& rest) {
-    const size_t end = rest.find('\n');
-    const std::string_view line = rest.substr(0, end);
-    rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
-    return trimmed(line);
-}
-
-bool starts(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
-
-// ATTRn of `vN` when the program declares it as its input, else -1.
-int attribute_of(std::string_view hlsl, std::string_view name) {
-    if (name.size() < 2 || name[0] != 'v') return -1;
+// n of ATTRn when the program declares the register `name`, `vN`, as that input of its vertices, else -1.
+int8_t attribute_of(const SourceLines& source, std::string_view name) {
+    const std::string_view value = source.input(name);   // `i.aN`, or `defaults[N]`
+    if (!starts(value, "i.a") || value.substr(3) != name.substr(1)) return -1;
     int n = 0;
-    for (const char c : name.substr(1)) {
-        if (c < '0' || c > '9') return -1;
+    for (const char c : value.substr(3)) {
+        if (c < '0' || c > '9' || n > 1) return -1;   // of two digits the first is a 1
         n = n * 10 + (c - '0');
     }
-    const std::string declaration = "float4 " + std::string(name) + " = i.a" + std::to_string(n) + ";";
-    return n < 16 && hlsl.find(declaration) != std::string_view::npos ? n : -1;
+    return n < 16 ? static_cast<int8_t>(n) : -1;
 }
 
-// The fixed function: `float4 t = vN; t.w = 1; o.tS = t;` as a block of its own.
-int fixed_function_source(std::string_view hlsl, int set) {
-    const std::string end = std::string("o.t") + static_cast<char>('0' + set) + " = t;";
-    std::string_view rest = hlsl;
-    std::string_view previous[2];
-    while (!rest.empty()) {
-        const std::string_view line = next_line(rest);
-        if (line == end) {
-            if (previous[1] != "t.w = 1;" || !starts(previous[0], "float4 t = ") || previous[0].back() != ';') return -1;
-            return attribute_of(hlsl, previous[0].substr(11, previous[0].size() - 12));
-        }
-        previous[0] = previous[1];
-        previous[1] = line;
+using Coordinates = std::array<int8_t, 4>;
+constexpr Coordinates kNoCoordinates = {-1, -1, -1, -1};
+
+// The set of a name ending "t0" to "t3", else -1.
+int set_of(char digit) { return digit >= '0' && digit <= '3' ? digit - '0' : -1; }
+
+// The fixed function: `float4 t = vN; t.w = 1; o.tS = t;` as a block of its own, the first for each set.
+Coordinates fixed_function_source(const SourceLines& source) {
+    Coordinates found = kNoCoordinates;
+    unsigned seen = 0;   // bit S: an `o.tS = t;` was there
+    for (size_t i = 2; i < source.size(); ++i) {
+        const std::string_view line = source[i];
+        const int set = line.size() == 9 && starts(line, "o.t") && is(line.substr(4), " = t;") ? set_of(line[3]) : -1;
+        if (set < 0 || (seen >> set & 1)) continue;
+        seen |= 1u << set;
+        const std::string_view from = source[i - 2];
+        if (is(source[i - 1], "t.w = 1;") && starts(from, "float4 t = ") && from.back() == ';')
+            found[set] = attribute_of(source, from.substr(11, from.size() - 12));
     }
-    return -1;
+    return found;
 }
 
 int component(char c) { return c == 'x' ? 0 : c == 'y' ? 1 : c == 'z' ? 2 : c == 'w' ? 3 : -1; }
@@ -224,35 +214,57 @@ std::string_view operand(std::string_view declaration, char letter) {
     return close == std::string_view::npos ? std::string_view() : declaration.substr(from, close - from);
 }
 
-// A vertex program (NV2A translation): exactly one statement writes oTn.x and .y, `oTn.<mask> = M|L.<swizzle>;` where M
-// is A or L is C, A copy of an input's x and y; none writes w.
-int program_source(std::string_view hlsl, int set) {
-    const std::string target = std::string("oT") + static_cast<char>('0' + set) + ".";
-    std::string_view rest = hlsl, declaration, m, l;
-    int found = -1, writes = 0;
-    while (!rest.empty()) {
-        const std::string_view line = next_line(rest);
-        if (starts(line, "float4 A = ")) declaration = line, m = l = {};
-        if (starts(line, "float4 M = ") && line.back() == ';') m = line.substr(11, line.size() - 12);
-        if (starts(line, "float4 L = ") && line.back() == ';') l = line.substr(11, line.size() - 12);
-        if (!starts(line, target)) continue;
-        const size_t equals = line.find(" = ");
-        if (equals == std::string_view::npos) return -1;
-        const std::string_view mask = line.substr(target.size(), equals - target.size());
-        if (mask.find('w') != std::string_view::npos) return -1;
-        if (mask.find('x') == std::string_view::npos && mask.find('y') == std::string_view::npos) continue;
-        if (++writes > 1 || mask.substr(0, 2) != "xy") return -1;
-        const std::string_view source = line.substr(equals + 3);   // `L.xy;`
-        if (source.size() < 5 || source[1] != '.' || source.substr(2, 2) != "xy") return -1;
-        const std::string_view value = source[0] == 'M' ? m : source[0] == 'L' ? l : std::string_view();
-        if (value != "A" && value != "C") return -1;
-        const std::string_view read = operand(declaration, value[0]);   // `v4.xyzw`
-        const size_t dot = read.find('.');
-        if (dot == std::string_view::npos || read.size() < dot + 3 || component(read[dot + 1]) != 0 ||
-            component(read[dot + 2]) != 1)
-            return -1;
-        found = attribute_of(hlsl, read.substr(0, dot));
+// What a vertex program (NV2A translation) writes into one coordinate set.
+struct SetWrites {
+    std::string_view from;   // the input that the one write of x and y copies, `v4`
+    int writes = 0;          // of x or y
+    bool other = false;      // some write is of another form
+};
+
+// `oTn.<mask> = M|L.<swizzle>;`, what follows the point; `declaration`, `m` and `l` are those of its instruction.
+void read_write(std::string_view write, std::string_view declaration, std::string_view m, std::string_view l,
+                SetWrites& set) {
+    set.other = true;
+    const size_t equals = write.find(" = ");
+    if (equals == std::string_view::npos) return;
+    const std::string_view mask = write.substr(0, equals);
+    if (mask.find('w') != std::string_view::npos) return;
+    if (mask.find('x') == std::string_view::npos && mask.find('y') == std::string_view::npos) {
+        set.other = false;
+        return;
     }
+    if (++set.writes > 1 || mask.substr(0, 2) != "xy") return;
+    const std::string_view source = write.substr(equals + 3);   // `L.xy;`
+    if (source.size() < 5 || source[1] != '.' || source.substr(2, 2) != "xy") return;
+    const std::string_view value = source[0] == 'M' ? m : source[0] == 'L' ? l : std::string_view();
+    if (value != "A" && value != "C") return;
+    const std::string_view read = operand(declaration, value[0]);   // `v4.xyzw`
+    const size_t dot = read.find('.');
+    if (dot == std::string_view::npos || read.size() < dot + 3 || component(read[dot + 1]) != 0 ||
+        component(read[dot + 2]) != 1)
+        return;
+    set.from = read.substr(0, dot);
+    set.other = false;
+}
+
+// A vertex program: exactly one statement writes oTn.x and .y, `oTn.<mask> = M|L.<swizzle>;` where M is A or L is C, A
+// copy of an input's x and y; none writes w.
+Coordinates program_source(const SourceLines& source) {
+    SetWrites sets[4];
+    std::string_view declaration, m, l;
+    for (const std::string_view line : source) {
+        if (starts(line, "float4 ") && line.back() == ';') {
+            if (starts(line, "float4 M = ")) m = line.substr(11, line.size() - 12);
+            else if (starts(line, "float4 L = ")) l = line.substr(11, line.size() - 12);
+        }
+        if (starts(line, "float4 A = ")) declaration = line, m = l = {};
+        if (!starts(line, "oT") || line.size() < 4 || line[3] != '.') continue;
+        const int set = set_of(line[2]);
+        if (set >= 0 && !sets[set].other) read_write(line.substr(4), declaration, m, l, sets[set]);
+    }
+    Coordinates found = kNoCoordinates;
+    for (int set = 0; set < 4; ++set)
+        if (!sets[set].other) found[set] = attribute_of(source, sets[set].from);
     return found;
 }
 
@@ -509,10 +521,10 @@ RegionBounds remembered_min_alpha(RegionMemo& memo, const AlphaGrid& grid, uint3
     return bounds;
 }
 
-int coordinate_attribute(std::string_view vertex_hlsl, int set) {
-    const std::string program_output = std::string("o.t0 = oT0;");
-    if (vertex_hlsl.find(program_output) != std::string_view::npos) return program_source(vertex_hlsl, set);
-    return fixed_function_source(vertex_hlsl, set);
+std::array<int8_t, 4> coordinate_attributes(const SourceLines& vertex_source) {
+    for (const std::string_view line : vertex_source)
+        if (starts(line, "o.t0 = oT0;")) return program_source(vertex_source);
+    return fixed_function_source(vertex_source);
 }
 
 }  // namespace jet2::gxm

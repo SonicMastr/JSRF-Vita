@@ -14,45 +14,12 @@ constexpr uint32_t kRow = 16;
 constexpr uint32_t kViewportScale = 58, kViewportOffset = 59;
 constexpr uint32_t kTemps = 13, kPositionRegister = 12;
 
-// ---- reading the text ---------------------------------------------------------------------------------------------
-
-std::string_view trimmed(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
-    return s;
-}
-
-bool starts(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
-
-// The program's lines, without their comments, the empty ones left out.
-std::vector<std::string_view> lines_of(std::string_view text) {
-    std::vector<std::string_view> lines;
-    while (!text.empty()) {
-        const size_t end = text.find('\n');
-        std::string_view line = text.substr(0, end);
-        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
-        const size_t comment = line.find("//");
-        if (comment != std::string_view::npos) line = line.substr(0, comment);
-        line = trimmed(line);
-        if (!line.empty()) lines.push_back(line);
-    }
-    return lines;
-}
-
-size_t find_line(const std::vector<std::string_view>& lines, size_t from, std::string_view line) {
-    for (size_t i = from; i < lines.size(); ++i)
-        if (lines[i] == line) return i;
-    return lines.size();
-}
-
 // Whether `line` gives `name` a value, with or without a type before it and a mask after it.
 bool assigns(std::string_view line, std::string_view name) {
-    for (const std::string_view type : {"float4 ", "float3 ", "float2 ", "float ", "int "})
-        if (starts(line, type)) {
-            line = trimmed(line.substr(type.size()));
-            break;
-        }
-    if (!starts(line, name)) return false;
+    const bool vector = starts(line, "float4 ") || starts(line, "float3 ") || starts(line, "float2 ");
+    line.remove_prefix(vector ? 7 : starts(line, "float ") ? 6 : starts(line, "int ") ? 4 : 0);
+    line = trimmed(line);
+    if (line.substr(0, name.size()) != name) return false;
     std::string_view rest = line.substr(name.size());
     if (!rest.empty() && rest.front() == '.') {
         rest.remove_prefix(1);
@@ -63,8 +30,9 @@ bool assigns(std::string_view line, std::string_view name) {
 }
 
 // The constant block's first members, which both kinds share, then `next`.
-bool header_then(const std::vector<std::string_view>& lines, std::string_view next_prefix) {
-    const size_t open = find_line(lines, 0, "cbuffer VSC : register(b0) {");
+template <size_t N>
+bool header_then(const SourceLines& lines, const char (&next_prefix)[N]) {
+    const size_t open = lines.find(0, "cbuffer VSC : register(b0) {");
     const std::string_view members[] = {"float4 screen;", "float4 screenView;", "float4 depthRange;",
                                         "float4 reverse;", "float4 defaults[16];"};
     if (open + 6 >= lines.size()) return false;
@@ -75,7 +43,7 @@ bool header_then(const std::vector<std::string_view>& lines, std::string_view ne
 
 // ---- the fixed function pipeline ----------------------------------------------------------------------------------
 
-bool fixed_form(const std::vector<std::string_view>& lines, size_t main) {
+bool fixed_form(const SourceLines& lines, size_t main) {
     if (!header_then(lines, "row_major float4x4 worldViewProjection;")) return false;
     const std::string_view wanted[] = {
         "float4 position = float4(v0.xyz, 1);",
@@ -88,10 +56,10 @@ bool fixed_form(const std::vector<std::string_view>& lines, size_t main) {
     };
     size_t at = main;
     for (const std::string_view line : wanted) {
-        at = find_line(lines, at, line);
+        at = lines.find(at, line);
         if (at == lines.size()) return false;
     }
-    if (find_line(lines, main, "float4 v0 = i.a0;") == lines.size()) return false;
+    if (lines.find(main, "float4 v0 = i.a0;") == lines.size()) return false;
     // nothing else gives any of them, or what they are made of, a value
     for (const std::string_view name : {"v0", "position", "clip", "sx", "sy", "cx", "cy", "o.pos", "screen",
                                         "screenView", "worldViewProjection"}) {
@@ -217,7 +185,7 @@ bool write_line(std::string_view line, Instruction& out) {
 }
 
 // The instruction between "{" at lines[at] and its "}"; `at` is left past the "}".
-bool instruction(const std::vector<std::string_view>& lines, size_t& at, const Inputs& inputs, Instruction& out) {
+bool instruction(const SourceLines& lines, size_t& at, const Inputs& inputs, Instruction& out) {
     if (at + 2 >= lines.size() || lines[at] != "{" || !operands(lines[at + 1], inputs, out.step)) return false;
     for (at += 2; at < lines.size() && lines[at] != "}"; ++at) {
         const std::string_view line = lines[at];
@@ -379,7 +347,7 @@ std::vector<LinearStep> slice(const std::vector<LinearStep>& all, uint64_t neede
 }
 
 // The lines after the instructions: the program's end as shaders.cpp writes it.
-bool program_tail(const std::vector<std::string_view>& lines, size_t at) {
+bool program_tail(const SourceLines& lines, size_t at) {
     const std::string_view first[] = {
         "V2P o;", "float w = r12.w;", "if (w == 0) w = 1;", "if (abs(w) < 1e-10) w = 1e-10;",
         "float2 ndc = float2(r12.x * screen.x - 1 + depthRange.z, 1 - r12.y * screen.y - depthRange.w);"};
@@ -388,7 +356,7 @@ bool program_tail(const std::vector<std::string_view>& lines, size_t at) {
         if (lines[at + i] != first[i]) return false;
     at += 5;
     const size_t position =
-        find_line(lines, at, "o.pos = float4((ndc.x * screen.z + screen.w) * w, ndc.y * w, zr + reverse.w * w, w);");
+        lines.find(at, "o.pos = float4((ndc.x * screen.z + screen.w) * w, ndc.y * w, zr + reverse.w * w, w);");
     if (position == lines.size()) return false;
     for (size_t i = at; i < lines.size(); ++i)
         if (assigns(lines[i], "r12") || assigns(lines[i], "w") || assigns(lines[i], "ndc") ||
@@ -398,7 +366,7 @@ bool program_tail(const std::vector<std::string_view>& lines, size_t at) {
     return true;
 }
 
-bool program_steps(const std::vector<std::string_view>& lines, size_t at, std::vector<LinearStep>& steps) {
+bool program_steps(const SourceLines& lines, size_t at, std::vector<LinearStep>& steps) {
     if (!header_then(lines, "float4 c[")) return false;
     Inputs inputs;
     for (int n = 0; n < 16; ++n) inputs.from[n] = LinearOperand::From::kOther;
@@ -422,6 +390,7 @@ bool program_steps(const std::vector<std::string_view>& lines, size_t at, std::v
 
     Kinds kinds = {};
     std::vector<LinearStep> before;   // the viewport step
+    before.reserve((lines.size() - at) / 4);   // an instruction is four lines or more
     Kind position[4] = {};
     int stage = 0;   // 0 before the viewport step, 1 between its instructions, 2 after
     while (at < lines.size() && lines[at] == "{") {
@@ -575,9 +544,8 @@ std::unique_ptr<PositionForm> with_rows(std::unique_ptr<PositionForm> form) {
 
 }  // namespace
 
-std::unique_ptr<PositionForm> position_form(std::string_view vertex_hlsl) {
-    const std::vector<std::string_view> lines = lines_of(vertex_hlsl);
-    const size_t main = find_line(lines, 0, "V2P main(VIn i) {");
+std::unique_ptr<PositionForm> position_form(const SourceLines& lines) {
+    const size_t main = lines.find(0, "V2P main(VIn i) {");
     if (main == lines.size()) return nullptr;
     auto form = std::make_unique<PositionForm>();
     if (fixed_form(lines, main)) {

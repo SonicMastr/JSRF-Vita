@@ -9,6 +9,7 @@
 // device's and stays until the frame is done).
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -73,7 +74,7 @@ struct Shader {
     jet2::gxm::DiscardFacts discard;  // why the pixel program can discard (draw_census.h)
     jet2::gxm::AlphaFormula formula;       // of a pixel program's alpha (alpha.h)
     jet2::gxm::VertexAlpha vertex_alpha;   // of a vertex program's diffuse colour
-    int8_t coordinates[4] = {-1, -1, -1, -1};   // and the attribute each coordinate set is (region.h)
+    std::array<int8_t, 4> coordinates{{-1, -1, -1, -1}};   // and the attribute each coordinate set is (region.h)
     // Of a vertex program, the rows of its constants a draw reads; unknown (every row) with JET2_GXM_ROWS=all. The
     // render thread looks at `fixed` only: the rows every draw writes.
     jet2::gxm::ConstantPlan constants;

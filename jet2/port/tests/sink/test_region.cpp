@@ -168,10 +168,10 @@ TEST_CASE("region: a fixed-function program's coordinates that are an attribute"
         "V2P main(VIn i) {\n\tfloat4 v9 = i.a9;\n\tfloat4 v10 = defaults[10];\n\t{\n\t\tfloat4 t = v9;\n\t\tt.w = 1;\n"
         "\t\to.t0 = t;\n\t}\n\t{\n\t\tfloat4 t = v10;\n\t\tt.w = 1;\n\t\to.t1 = t;\n\t}\n\t{\n\t\tfloat4 t = v9;\n"
         "\t\tt = mul(t, textureMatrix[2]);\n\t\tt.w = 1;\n\t\to.t2 = t;\n\t}\n}\n";
-    CHECK(coordinate_attribute(hlsl, 0) == 9);
-    CHECK(coordinate_attribute(hlsl, 1) == -1);   // a default, not an attribute
-    CHECK(coordinate_attribute(hlsl, 2) == -1);   // transformed
-    CHECK(coordinate_attribute(hlsl, 3) == -1);
+    CHECK(coordinate_attributes(hlsl)[0] == 9);
+    CHECK(coordinate_attributes(hlsl)[1] == -1);   // a default, not an attribute
+    CHECK(coordinate_attributes(hlsl)[2] == -1);   // transformed
+    CHECK(coordinate_attributes(hlsl)[3] == -1);
 }
 
 TEST_CASE("region: a vertex program's coordinates that are an attribute") {
@@ -181,19 +181,19 @@ TEST_CASE("region: a vertex program's coordinates that are an attribute") {
     const std::string copy =
         "\t{\n\t\tfloat4 A = (r2.yyyy), B = (v4.xyzw), C = (v4.xyzw);\n\t\tfloat4 M = A;\n\t\tfloat4 L = C;\n"
         "\t\ta0 = (int)floor(A.x + 0.001);\n\t\toT0.xy = L.xy;\n\t}\n";
-    CHECK(coordinate_attribute(program(copy), 0) == 4);
-    CHECK(coordinate_attribute(program(copy), 1) == -1);
+    CHECK(coordinate_attributes(program(copy))[0] == 4);
+    CHECK(coordinate_attributes(program(copy))[1] == -1);
     // written twice, computed, swizzled, or with a w: not an attribute as it is
-    CHECK(coordinate_attribute(program(copy + copy), 0) == -1);
+    CHECK(coordinate_attributes(program(copy + copy))[0] == -1);
     std::string swizzled = copy;
     swizzled.replace(swizzled.find("C = (v4.xyzw)"), 13, "C = (v4.yxzw)");
-    CHECK(coordinate_attribute(program(swizzled), 0) == -1);
+    CHECK(coordinate_attributes(program(swizzled))[0] == -1);
     std::string sum = copy;
     sum.replace(sum.find("float4 L = C;"), 13, "float4 L = A + C;");
-    CHECK(coordinate_attribute(program(sum), 0) == -1);
+    CHECK(coordinate_attributes(program(sum))[0] == -1);
     std::string w = copy;
     w.replace(w.find("oT0.xy = L.xy;"), 14, "oT0.xyzw = L.xyzw;");
-    CHECK(coordinate_attribute(program(w), 0) == -1);
+    CHECK(coordinate_attributes(program(w))[0] == -1);
 }
 
 TEST_CASE("alpha: the units sampled at the interpolated coordinates themselves") {

@@ -763,12 +763,12 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         shader->discard = discard_facts(source);
         shader->formula = alpha_formula(source);
     } else {
-        shader->vertex_alpha = vertex_alpha(source);
+        const SourceLines lines(source);
+        shader->vertex_alpha = vertex_alpha(lines);
         // the claim is read off the source: it holds for the programs compiled from it, not for a fallback
         if (i.runs.mode() != RunsMode::kOff && !shader->ref.fallback && !shader->reference.fallback)
-            shader->position = position_form(source);
-        for (int set = 0; set < 4; ++set)
-            shader->coordinates[set] = static_cast<int8_t>(coordinate_attribute(source, set));
+            shader->position = position_form(lines);
+        shader->coordinates = coordinate_attributes(lines);
     }
     // Every program a draw with this shader may take, the frame compare's included, draws with what the device sets up
     // for any of them.

@@ -8,11 +8,13 @@
 // alpha.h does the proof with the smallest alpha found here.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
 #include "gpu.h"
+#include "source_text.h"
 
 namespace jet2::gxm {
 
@@ -118,8 +120,8 @@ RegionBounds remembered_min_alpha(RegionMemo& memo, const AlphaGrid& grid, uint3
                                   const CoordinateBox& box, uint32_t slot, float scale_u, float scale_v, bool wrap_u,
                                   bool wrap_v, const std::vector<TriangleCells>& cells, CellOrder order);
 
-// The attribute (n of ATTRn) whose x and y a vertex program hands through unchanged as texture coordinate set `set`,
+// Of each texture coordinate set, the attribute (n of ATTRn) whose x and y a vertex program hands through unchanged,
 // with w 1; -1 when the set is anything else.
-int coordinate_attribute(std::string_view vertex_hlsl, int set);
+std::array<int8_t, 4> coordinate_attributes(const SourceLines& vertex_source);
 
 }  // namespace jet2::gxm

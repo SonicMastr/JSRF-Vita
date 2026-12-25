@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "runs.h"
+#include "source_text.h"
 
 namespace jet2::gxm {
 
@@ -55,7 +56,7 @@ struct PositionForm {
 };
 
 // Null when the program's position is not of a known linear form.
-std::unique_ptr<PositionForm> position_form(std::string_view vertex_hlsl);
+std::unique_ptr<PositionForm> position_form(const SourceLines& vertex_source);
 
 // The clip rows of a draw with this form: `constants` is the program's block as the game sends it, `bytes` of them;
 // past them the block is zero (gpu_gxm.cpp). False when they are not finite.
