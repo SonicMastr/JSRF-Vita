@@ -739,8 +739,10 @@ void GxmDevice::Release(gpu::Texture* texture) {
 
 gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source, uint16_t attributes) {
     Impl& i = *impl_;
+    const uint64_t began = create_clock_us();
     auto shader = std::make_unique<gpu::Shader>();
     shader->ref = resolve_shader(i.bank, *i.lookups, stage, source, attributes);
+    const uint64_t found = create_clock_us();
     shader->reference = shader->ref;
     if (i.comparing) {
         bool covered;
@@ -783,8 +785,14 @@ gpu::Shader* GxmDevice::CreateShader(gpu::Stage stage, const std::string& source
         }
     }
     if (stage == gpu::STAGE_VERTEX && i.rows_mode != RowsMode::kAll) plan_constants(*shader, source, attributes);
+    const uint64_t read = create_clock_us();
     i.calls->shader(shader.get(), stage, attributes);
     i.shaders.push_back(std::move(shader));
+    ShaderTimes& times = shader_times();
+    ++times.shaders;
+    times.find_us += found - began;
+    times.facts_us += read - found;
+    times.rest_us += create_clock_us() - read;
     return i.shaders.back().get();
 }
 
@@ -981,6 +989,7 @@ void GxmDevice::log_stats() {
     if (create_times().report(created, sizeof created)) log(created);
     if (i.geometry_times.report(created, sizeof created)) log(created);
     if (i.scan_times.report(created, sizeof created)) log(created);
+    if (shader_times().report(created, sizeof created)) log(created);
     if (i.kept_meshes.meshes != 0) log(i.kept_meshes.line());
     const Stats current = stats();
     std::string runs;

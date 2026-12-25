@@ -94,6 +94,16 @@ TEXTURES = [
            'the time before the texture is made'),
 ]
 
+# A shader met for the first time: Jet2 writes its source, by which the bank is searched.
+SHADER_TIMES = [
+    after('device.cpp', '#include "png.h"\n',
+          f'#include "{(GXM / "create_times.h").as_posix()}"   // [jet2/port/gxm]\n', 'the times'),
+    ('device.cpp', '\tstd::string source = write();\n',
+     '\tconst uint64_t jet2_began = jet2::gxm::create_clock_us();   // [jet2/port/gxm] the log of the shaders met\n'
+     '\tstd::string source = write();\n'
+     '\tjet2::gxm::shader_times().source_us += jet2::gxm::create_clock_us() - jet2_began;\n', 1, 'the writing is timed'),
+]
+
 # Prepare asks HostGetTexture only when its memo of a texture is out of date: without a new one each frame, a texture
 # set draw after draw would never be looked at again, so never verified.
 MEMO = [
@@ -1154,7 +1164,7 @@ PACKETS = [
 ]
 AFTER_GXM += PACKETS
 
-HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
+HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + SHADER_TIMES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)
 

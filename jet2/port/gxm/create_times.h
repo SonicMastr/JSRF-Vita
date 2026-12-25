@@ -36,6 +36,20 @@ struct GeometryTimes {
     bool report(char* line, size_t size);   // as CreateTimes::report
 };
 
+// Since the last line: the shaders met for the first time, and the microseconds of their parts. Nothing is compiled:
+// Jet2 writes a shader's source, and it is found in the bank by that text.
+struct ShaderTimes {
+    uint32_t shaders = 0;
+    uint64_t source_us = 0;    // Jet2 writing the source (host/shaders.cpp)
+    uint64_t find_us = 0;      // the source's hash and the bank
+    uint64_t facts_us = 0;     // what is read off the source: alpha, the position's form, the constants' rows
+    uint64_t rest_us = 0;      // the rest of CreateShader
+
+    bool report(char* line, size_t size);   // as CreateTimes::report
+};
+
+ShaderTimes& shader_times();   // as create_times()
+
 // Since the last line: the scan thread's work (scan_queue.h).
 struct ScanTimes {
     uint32_t jobs = 0;          // results taken back

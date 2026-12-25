@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "alpha.h"
+#include "create_times.h"
 #include "doctest.h"
 #include "gpu_gxm.h"
 #include "objects.h"
@@ -357,4 +358,19 @@ TEST_CASE("scans: a sleeping thread wakes for a job and ends at stop") {
     thread.join();
     staging.release(block);
     CHECK(staging.live() == 0);
+}
+
+TEST_CASE("the shaders met in a second are one line of the log, and none where there was none") {
+    jet2::gxm::ShaderTimes times;
+    char line[256] = "";
+    CHECK(!times.report(line, sizeof line));
+    CHECK(line[0] == 0);
+    times.shaders = 2;
+    times.source_us = 9000;
+    times.find_us = 400;
+    times.facts_us = 12300;
+    times.rest_us = 100;
+    CHECK(times.report(line, sizeof line));
+    CHECK(std::strcmp(line, "gxm: shaders met 2 in 21.8 ms: writing the source 9.0, finding it 0.4, facts 12.3, rest 0.1") == 0);
+    CHECK(!times.report(line, sizeof line));
 }

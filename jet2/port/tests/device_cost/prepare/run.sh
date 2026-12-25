@@ -38,6 +38,7 @@ compile "$out/host/shaders.cpp" shaders
 compile "$out/host/textures.cpp" textures -DHostGetTexture=jet2_HostGetTexture
 compile "$port/calls/device_state.cpp" device_state
 compile "$port/calls/state_words.cpp" state_words
+compile "$port/gxm/create_times.cpp" create_times   # ShaderFor times the writing of a source
 for source in "$port"/device/*.cpp; do
     case "$source" in
         */hooks.cpp | */verify_thread.cpp) ;;

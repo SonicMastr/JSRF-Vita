@@ -43,6 +43,16 @@ bool GeometryTimes::report(char* line, size_t size) {
     return true;
 }
 
+bool ShaderTimes::report(char* line, size_t size) {
+    if (shaders == 0) return false;
+    const uint64_t total = source_us + find_us + facts_us + rest_us;
+    std::snprintf(line, size, "gxm: shaders met %u in %.1f ms: writing the source %.1f, finding it %.1f, facts %.1f, rest %.1f",
+                  static_cast<unsigned>(shaders), total / 1000.0, source_us / 1000.0, find_us / 1000.0,
+                  facts_us / 1000.0, rest_us / 1000.0);
+    *this = ShaderTimes();
+    return true;
+}
+
 bool ScanTimes::report(char* line, size_t size) {
     if (jobs == 0 && at_once == 0) return false;
     std::snprintf(line, size,
@@ -56,6 +66,11 @@ bool ScanTimes::report(char* line, size_t size) {
 
 CreateTimes& create_times() {
     static CreateTimes times;
+    return times;
+}
+
+ShaderTimes& shader_times() {
+    static ShaderTimes times;
     return times;
 }
 
