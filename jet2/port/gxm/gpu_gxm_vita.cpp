@@ -7,6 +7,7 @@
 
 #include <jet2_platform.h>
 
+#include "bank_place.h"
 #include "gpu_gxm.h"
 #include "host.h"
 
@@ -14,9 +15,6 @@ namespace jet2::gxm {
 
 namespace {
 
-// The bank (tools/jet2shaders/build_bank.py) is built on the user's machine from the game's shaders and is not part
-// of the VPK.
-constexpr const char* kBankPath = "ux0:data/jsrf/bank.jet2gxm";
 // Where the sources the bank has not are written (platform_main.cpp names it in the userdata folder).
 constexpr const char* kMissPath = "shader_misses.txt";
 
@@ -40,8 +38,7 @@ Device* CreateGxmDevice(SDL_Window* window, UINT width, UINT height) {
     std::unique_ptr<jet2::gxm::RenderPlatform> platform = jet2::gxm::create_vita_render_platform(window, width, height);
     if (!platform) return nullptr;
     jet2::gxm::GxmOptions options;
-    const char* bank = std::getenv("JET2_BANK");
-    options.bank_path = bank ? bank : jet2::gxm::kBankPath;
+    options.bank_path = jet2::gxm::bank_place();
     const char* misses = std::getenv("JET2_MISS_FILE");
     options.miss_path = misses ? misses : jet2::gxm::kMissPath;
     // The frame compare: a second bank whose programs the shot frames are drawn again with (GxmOptions).

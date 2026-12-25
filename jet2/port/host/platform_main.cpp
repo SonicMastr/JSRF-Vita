@@ -17,7 +17,7 @@
 //                        the game thread. --env JET2_DEVICE_THREAD=... stands before this, and
 //                        --env JET2_CALL_RING_KB=64..1024 sizes its ring (512), and --env JET2_CALL_TYPES=1
 //                        logs the records a frame by type after each line of counts
-//   --bank <file>        the GXM renderer's shader bank (default ux0:data/jsrf/bank.jet2gxm)
+//   --bank <file>        the GXM renderer's shader bank (default: the package's own, app0:bank.jet2gxm)
 //   --razor-gpu <file>   capture one frame for Razor GPU into this file (.sgx; a host0: path reaches the PC)
 //   --razor-frame <n>    which frame (default 1200)
 //                        --env JET2_GPU_LIVE=0..3|rotate logs Razor's GPU live metrics of each scene every 60

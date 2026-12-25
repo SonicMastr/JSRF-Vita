@@ -1,11 +1,15 @@
-"""The program as an installable package, JSRF-Vita.vpk: the eboot, its param.sfo, and the pictures of its bubble and
-LiveArea, which are drawn here (plain bands and a label, nothing of the game). No game data and no shader bank."""
+"""The program as an installable package, JSRF-Vita.vpk: the eboot, its shader bank, its param.sfo, and the pictures of
+its bubble and LiveArea, which are drawn here (plain bands and a label, nothing of the game). None of the game's files,
+but the bank's programs are made from the game's shaders, so a package is never committed."""
+import shutil
 import struct
 import subprocess
 import zlib
 
 # The title ID is four letters and five digits. JSRF00001, 2 and 4 were this repository's earlier programs.
 TITLE, TITLE_ID, VERSION = 'JSRF-Vita', 'JSRF00005', '01.00'
+FILE = 'JSRF-Vita.vpk'
+BANK = 'bank.jet2gxm'   # in the package's root, which the program sees as app0: (gxm/bank_place.h)
 
 # Large memory mode, +109 MiB of main memory (SDK reference, Development Environment guide, "Resource budgets"). It is
 # headroom: a retail Vita gives a program 256 MiB without it, and the most the port has used is 193 MiB, 134 of them its
@@ -67,8 +71,9 @@ def png(rows):
             chunk(b'IDAT', zlib.compress(body, 9)) + chunk(b'IEND', b''))
 
 
-def make(sdk, eboot, out):
-    """Writes the package `out` from `eboot`, with its parts in the folder package/ beside it."""
+def make(sdk, eboot, bank, out):
+    """Writes the package `out` from `eboot` and the shader bank, with its other parts in the folder package/ beside
+    it."""
     parts = out.parent / 'package'
     added = []
     for name, width, height, label in PICTURES:
@@ -82,7 +87,20 @@ def make(sdk, eboot, out):
     out.unlink(missing_ok=True)
     subprocess.run([sdk / 'bin' / 'vita-mksfoex', '-s', f'TITLE_ID={TITLE_ID}', '-s', f'APP_VER={VERSION}',
                     '-d', f'ATTRIBUTE2={LARGE_MEMORY}', TITLE, sfo], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([sdk / 'bin' / 'vita-pack-vpk', '-s', sfo, '-b', eboot,
+    subprocess.run([sdk / 'bin' / 'vita-pack-vpk', '-s', sfo, '-b', eboot, '-a', f'{bank}={BANK}',
                     *[part for name in [*added, template] for part in ('-a', f'{parts / name}={name}')], out],
                    check=True, stdout=subprocess.DEVNULL)
     return out
+
+
+def of_build(sdk, eboot, bank):
+    """The package of a build, beside its eboot, and the bank there too: app0: is the eboot's folder when it runs by
+    itself on a development kit. The program does not draw without its bank, so without one there is no package, and
+    none of an earlier build stays. Returns the line for the log."""
+    out, beside = eboot.with_name(FILE), eboot.with_name(BANK)
+    if bank is None:
+        for old in (out, beside):
+            old.unlink(missing_ok=True)
+        return f'{FILE} is not made: JET2_SHADER_BANK names no shader bank'
+    shutil.copyfile(bank, beside)
+    return str(make(sdk, eboot, beside, out))

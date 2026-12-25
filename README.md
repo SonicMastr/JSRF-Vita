@@ -64,7 +64,10 @@ On the Vita:
   its own. Without it the threads meant for the fourth core share core 2 and the device layer runs on the game thread,
   which is slower.
 
-## Build the program
+## Build the shader bank
+
+The shader bank goes into the package, so it is built first. It is made from the game's and Jet2's shaders, so both
+output folders must be outside the repository.
 
 ```bash
 git clone https://github.com/SonicMastr/JSRF-Vita.git
@@ -72,18 +75,6 @@ git clone --recursive https://github.com/2Jet2Set/Jet2.git
 git -C Jet2 checkout 837fa76
 git -C Jet2 submodule update --init --recursive
 cd JSRF-Vita
-# put the XDK 4361's headers in ../xdk/include (beside the Jet2 clone), or name their folder in XDK_INCLUDE
-JET2=../Jet2 bash scripts/jet2_port_build.sh
-```
-
-The results are in `$HOME/.cache/jet2-port` (`JET2_PORT_BUILD`): `JSRF-Vita.vpk`, the package to install; `eboot.bin`,
-the same program for a development kit; and `jet2.elf`, unstripped. The head of `scripts/jet2_port_build.sh` lists the other variables.
-
-## Build the shader bank
-
-The bank is made from the game's and Jet2's shaders, so both output folders must be outside the repository.
-
-```bash
 # Linux or WSL: write the HLSL of the shaders
 python3 tools/jet2shaders/generate.py --jet2 ../Jet2 --out /mnt/c/jsrf-shaders
 ```
@@ -96,9 +87,24 @@ python tools\jet2shaders\build_bank.py --hlsl C:\jsrf-shaders\hlsl --out C:\jsrf
 This writes `C:\jsrf-bank\bank.jet2gxm`. A shader the bank lacks is listed on the Vita in
 `ux0:data/jsrf/save/shader_misses.txt`; build the bank again with `--misses <that file>` to add it.
 
-A new version of the program needs a new bank: the bank finds a shader by its text, and the port's own programs
+A new version of the port needs a new bank: the bank finds a shader by its text, and the port's own programs
 change with it. A program the bank lacks draws with a stand-in that does something else (the boost keeps the game's
 own two draws instead).
+
+## Build the program
+
+```bash
+# put the XDK 4361's headers in ../xdk/include (beside the Jet2 clone), or name their folder in XDK_INCLUDE
+JET2=../Jet2 JET2_SHADER_BANK=/mnt/c/jsrf-bank/bank.jet2gxm bash scripts/jet2_port_build.sh
+```
+
+The results are in `$HOME/.cache/jet2-port` (`JET2_PORT_BUILD`): `JSRF-Vita.vpk`, the package to install, with the
+shader bank in it; `eboot.bin` and `bank.jet2gxm`, the same for a development kit (keep them in one folder); and
+`link/jet2.elf`, unstripped. Without `JET2_SHADER_BANK` only the program is built, not the package. The head of
+`scripts/jet2_port_build.sh` lists the other variables.
+
+The bank's programs are made from the game's shaders, so a package holds something of the game, though none of its
+files. Neither is committed to this repository.
 
 ## Prepare the game files
 
@@ -114,18 +120,18 @@ On the Vita, `ux0:data/jsrf/` holds:
 | File | What it is |
 |---|---|
 | `game/default.xbe`, `game/Media/` | your game files |
-| `bank.jet2gxm` | the shader bank |
 | `jet2.cfg` | optional: the port's options, one `--name value` a line |
 
 The options are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/README.md` explains some of
 them.
 
 Install `JSRF-Vita.vpk` with VitaShell and start its bubble. On a development kit, `eboot.bin` runs without installing.
-If the port closes right after the start, the last lines of `ux0:data/jsrf/platform.log` say why: a missing shader bank,
-for example.
+If the port closes right after the start, the last lines of `ux0:data/jsrf/platform.log` say why: a missing game file, for
+example.
 
 Builds before 2026-12-24 copied the disc files they read to `ux0:data/jsrf/cache/Media`. Nothing reads those copies now: if
-you ran one, everything in that folder but `Mark` may be deleted.
+you ran one, everything in that folder but `Mark` may be deleted. `ux0:data/jsrf/bank.jet2gxm` is not read any more
+either: the shader bank is in the package.
 
 Saves go to `ux0:data/jsrf/save` and the log to `ux0:data/jsrf/jet2.log`. Two kinds of line in the log to know:
 

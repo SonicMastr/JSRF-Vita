@@ -36,17 +36,34 @@ def inside(path, folders):
     return next((folder for folder in folders if path == folder or folder in path.parents), None)
 
 
-def sample_profile_of(environment):
-    """JET2_SAMPLE_PROFILE: a sample profile for clang (tools/razor/sample_profile.py writes one from a Razor CPU
-    capture of an earlier build), or None. It is made from the game's code, so it is never inside the repository."""
-    given = environment.get('JET2_SAMPLE_PROFILE', '')
+def file_made_from_the_game(environment, name):
+    """The file the variable names, or None when it names none. It is made from the game, so it is never inside the
+    repository."""
+    given = environment.get(name, '')
     if not given:
         return None
     path = Path(given).resolve()
     if not path.is_file():
-        sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is not a file')
+        sys.exit(f'jet2 port: {name} {path} is not a file')
     if inside(path, protected(environment, REPO)):
-        sys.exit(f'jet2 port: JET2_SAMPLE_PROFILE {path} is inside the repository')
+        sys.exit(f'jet2 port: {name} {path} is inside the repository')
+    return path
+
+
+def sample_profile_of(environment):
+    """JET2_SAMPLE_PROFILE: a sample profile for clang (tools/razor/sample_profile.py writes one from a Razor CPU
+    capture of an earlier build), or None."""
+    return file_made_from_the_game(environment, 'JET2_SAMPLE_PROFILE')
+
+
+def shader_bank_of(environment):
+    """JET2_SHADER_BANK: the shader bank for the package (tools/jet2shaders/build_bank.py makes it), or None."""
+    path = file_made_from_the_game(environment, 'JET2_SHADER_BANK')
+    if path is None:
+        return None
+    with path.open('rb') as file:
+        if file.read(8) != b'JET2GXMB':   # jet2/port/gxm/bank.h
+            sys.exit(f'jet2 port: JET2_SHADER_BANK {path} is not a shader bank')
     return path
 
 
@@ -68,6 +85,7 @@ class Paths:
         self.xdk = environment_path('XDK_INCLUDE', str(self.jet2.parent / 'xdk' / 'include'))
         self.sdk = environment_path('VITASDK', '/usr/local/vitasdk')
         self.out = environment_path('JET2_PORT_BUILD', str(Path.home() / '.cache' / 'jet2-port'))
+        self.shader_bank = shader_bank_of(os.environ)
         self.jobs = max(1, int(os.environ.get('JET2_JOBS') or (os.cpu_count() or 8) - 4))   # some left for the rest
         source = inside(self.out, protected(os.environ, REPO, self.jet2))
         if source:

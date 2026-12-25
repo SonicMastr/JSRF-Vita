@@ -16,11 +16,14 @@
 #   JET2_GAME_FLAGS  flags added to every game unit, for diagnostic builds (jet2/port/build/check_waits.py)
 #   JET2_SAMPLE_PROFILE  a sample profile for clang, written by tools/razor/sample_profile.py from a Razor CPU capture
 #                    of an earlier build; a file outside the repository. The units are laid out and inlined by it.
+#   JET2_SHADER_BANK the shader bank (tools/jet2shaders/build_bank.py) that goes into the package; a file outside the
+#                    repository. Without it only eboot.bin is made: the program does not draw without a bank.
 #   VITASDK          default /usr/local/vitasdk
 #
 # Needs: VitaSDK with SDL3, clang 18, LLVM 18's libLTO (/usr/lib/llvm-18/lib), python3. Results in the output folder:
-# eboot.bin, JSRF-Vita.vpk (the same program to install), link/jet2.elf, compile-failures.txt, undefined.txt (empty when
-# the link succeeds), duplicates.txt, link/link.log. Exit 2 when the link fails. It holds no game data; nothing is run.
+# eboot.bin, bank.jet2gxm (which eboot.bin reads beside it), JSRF-Vita.vpk (both, to install), link/jet2.elf,
+# compile-failures.txt, undefined.txt (empty when the link succeeds), duplicates.txt, link/link.log. Exit 2 when the
+# link fails. Nothing is run.
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

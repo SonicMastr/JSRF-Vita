@@ -232,7 +232,7 @@ def attempt(build, paths, game_objects, host_objects):
         print(f'link: succeeded, {elf}')
         program = eboot(paths, elf)
         print(f'eboot: {program}')
-        print(f'package: {package.make(paths.sdk, program, paths.out / "JSRF-Vita.vpk")}')
+        print(f'package: {package.of_build(paths.sdk, program, paths.shader_bank)}')
         return 0
     print(f'link: failed, {len(needed)} undefined names (see {paths.out / "undefined.txt"})')
     for subsystem, count in sorted(totals.items(), key=lambda i: -i[1]):

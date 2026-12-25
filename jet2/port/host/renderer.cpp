@@ -1,5 +1,5 @@
 // The renderer the run uses, made where host/device.cpp makes its Vulkan device (edits.HOST_EDITS):
-//   --renderer gxm    libgxm (gxm/gpu_gxm_vita.cpp), with the shader bank of --bank; the default
+//   --renderer gxm    libgxm (gxm/gpu_gxm_vita.cpp), with the shader bank of gxm/bank_place.h; the default
 //   --renderer null   counts what the game asks for and draws nothing (gxm/null_device_vita.cpp)
 // With --env JET2_DIGEST=<first tick>-<last tick> either is put behind the frame digest (jet2/port/digest).
 #include <stdio.h>
@@ -10,6 +10,7 @@
 #include "../device/boost_shader.h"
 #include "../digest/digest_device.h"
 #include "../gxm/bank_holds.h"
+#include "../gxm/bank_place.h"
 #include "gpu.h"
 #include "host.h"
 
@@ -37,12 +38,11 @@ static gpu::Device * with_digest(gpu::Device * device) {
 gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height) {
 	const char * renderer = getenv("JET2_RENDERER");
 	if (!renderer || strcmp(renderer, "gxm")) return with_digest(gpu::CreateNull(window, width, height));
-	const char * bank = getenv("JET2_BANK");
-	if (!bank) bank = "ux0:data/jsrf/bank.jet2gxm";
+	const char * bank = jet2::gxm::bank_place();
 	FILE * file = fopen(bank, "rb");
 	if (!file)
-		HostFatal("the port needs its shader bank at %s (tools/jet2shaders/build_bank.py makes it on the PC; "
-		          "--bank names another place)", bank);
+		HostFatal("no shader bank at %s: JSRF-Vita.vpk holds it, an eboot.bin by itself has it beside it, and --bank "
+		          "names another place", bank);
 	fclose(file);
 	gpu::Device * device = gpu::CreateGxmDevice(window, width, height);
 	if (!device) HostFatal("the GXM renderer did not start: the lines above say why");
