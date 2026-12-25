@@ -19,8 +19,8 @@
 #   VITASDK          default /usr/local/vitasdk
 #
 # Needs: VitaSDK with SDL3, clang 18, LLVM 18's libLTO (/usr/lib/llvm-18/lib), python3. Results in the output folder:
-# eboot.bin (not packaged), link/jet2.elf, compile-failures.txt, undefined.txt (empty when the link succeeds),
-# duplicates.txt, link/link.log. Exit 2 when the link fails. It holds no game data; nothing is run.
+# eboot.bin, JSRF-Vita.vpk (the same program to install), link/jet2.elf, compile-failures.txt, undefined.txt (empty when
+# the link succeeds), duplicates.txt, link/link.log. Exit 2 when the link fails. It holds no game data; nothing is run.
 set -eu
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

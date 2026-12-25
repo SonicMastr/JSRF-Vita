@@ -1,6 +1,6 @@
 // The renderer the run uses, made where host/device.cpp makes its Vulkan device (edits.HOST_EDITS):
-//   --renderer null   counts what the game asks for and draws nothing (gxm/null_device_vita.cpp), the default
-//   --renderer gxm    libgxm (gxm/gpu_gxm_vita.cpp), with the shader bank of --bank
+//   --renderer gxm    libgxm (gxm/gpu_gxm_vita.cpp), with the shader bank of --bank; the default
+//   --renderer null   counts what the game asks for and draws nothing (gxm/null_device_vita.cpp)
 // With --env JET2_DIGEST=<first tick>-<last tick> either is put behind the frame digest (jet2/port/digest).
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +41,7 @@ gpu::Device * jet2_create_renderer(SDL_Window * window, UINT width, UINT height)
 	if (!bank) bank = "ux0:data/jsrf/bank.jet2gxm";
 	FILE * file = fopen(bank, "rb");
 	if (!file)
-		HostFatal("--renderer gxm needs the shader bank at %s (tools/jet2shaders/build_bank.py makes it on the PC; "
+		HostFatal("the port needs its shader bank at %s (tools/jet2shaders/build_bank.py makes it on the PC; "
 		          "--bank names another place)", bank);
 	fclose(file);
 	gpu::Device * device = gpu::CreateGxmDevice(window, width, height);

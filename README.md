@@ -58,8 +58,8 @@ To build the shader bank:
 
 On the Vita:
 
-- A development kit. A retail Vita with HENkaku needs the program packaged as a VPK, which the build does not do
-  yet.
+- A Vita that runs homebrew (HENkaku or its successors), or a development kit. So far the port has only run on a
+  development kit; the package for other Vitas is new and has not been installed on one.
 - CapUnlocker is optional. With it the port uses the fourth core, and the Direct3D device layer runs on a thread of
   its own. Without it the threads meant for the fourth core share core 2 and the device layer runs on the game thread,
   which is slower.
@@ -76,8 +76,8 @@ cd JSRF-Vita
 JET2=../Jet2 bash scripts/jet2_port_build.sh
 ```
 
-The result is `eboot.bin`, with the unstripped program `jet2.elf` beside it, in `$HOME/.cache/jet2-port`
-(`JET2_PORT_BUILD`). The head of `scripts/jet2_port_build.sh` lists the other variables.
+The results are in `$HOME/.cache/jet2-port` (`JET2_PORT_BUILD`): `JSRF-Vita.vpk`, the package to install; `eboot.bin`,
+the same program for a development kit; and `jet2.elf`, unstripped. The head of `scripts/jet2_port_build.sh` lists the other variables.
 
 ## Build the shader bank
 
@@ -115,12 +115,14 @@ On the Vita, `ux0:data/jsrf/` holds:
 |---|---|
 | `game/default.xbe`, `game/Media/` | your game files |
 | `bank.jet2gxm` | the shader bank |
-| `jet2.cfg` | the port's options, one `--name value` a line |
+| `jet2.cfg` | optional: the port's options, one `--name value` a line |
 
-Put `--renderer gxm` in `jet2.cfg`: without it the port uses the null renderer, which draws nothing. The other options
-are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/README.md` explains some of them.
+The options are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/README.md` explains some of
+them.
 
-On a development kit, run `eboot.bin`.
+Install `JSRF-Vita.vpk` with VitaShell and start its bubble. On a development kit, `eboot.bin` runs without installing.
+If the port closes right after the start, the last lines of `ux0:data/jsrf/platform.log` say why: a missing shader bank,
+for example.
 
 Builds before 2026-12-24 copied the disc files they read to `ux0:data/jsrf/cache/Media`. Nothing reads those copies now: if
 you ran one, everything in that folder but `Mark` may be deleted.

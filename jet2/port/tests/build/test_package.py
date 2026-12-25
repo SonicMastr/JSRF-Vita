@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""build/package.py: the package's files, its param.sfo and its pictures. Run in WSL with VitaSDK (vita-mksfoex,
+vita-pack-vpk):
+
+    python3 jet2/port/tests/build/test_package.py
+"""
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'build'))
+import package  # noqa: E402
+
+SDK = Path('/usr/local/vitasdk')
+
+
+def sfo_values(data):
+    """A param.sfo's keys and values. Its head: magic, version, where the keys and the values start, how many."""
+    magic, _, keys, values, count = struct.unpack_from('<4sIIII', data)
+    assert magic == b'\0PSF'
+    found = {}
+    for i in range(count):
+        key, form, used, _, at = struct.unpack_from('<HHIII', data, 20 + i * 16)
+        name = data[keys + key:data.index(b'\0', keys + key)].decode()
+        value = data[values + at:values + at + used]
+        found[name] = struct.unpack('<I', value)[0] if form == 0x0404 else value.rstrip(b'\0').decode()
+    return found
+
+
+def picture(data):
+    """Width, height, bit depth and colour type of a PNG whose chunks and length are right."""
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    at, body, head = 8, b'', None
+    while at < len(data):
+        size, kind = struct.unpack_from('>I4s', data, at)
+        content = data[at + 8:at + 8 + size]
+        assert struct.unpack_from('>I', data, at + 8 + size)[0] == zlib.crc32(kind + content)
+        if kind == b'IHDR':
+            head = struct.unpack('>IIBB', content[:10])
+        if kind == b'IDAT':
+            body += content
+        at += 12 + size
+    assert len(zlib.decompress(body)) == (head[0] + 1) * head[1]
+    return head
+
+
+class Package(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        out = Path(cls.folder.name)
+        (out / 'eboot.bin').write_bytes(b'the program')
+        cls.vpk = zipfile.ZipFile(package.make(SDK, out / 'eboot.bin', out / 'JSRF-Vita.vpk'))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.vpk.close()
+        cls.folder.cleanup()
+
+    def test_holds_the_program_and_its_system_files_only(self):
+        files = {name for name in self.vpk.namelist() if not name.endswith('/')}
+        self.assertEqual(files, {'eboot.bin', 'sce_sys/param.sfo', 'sce_sys/icon0.png',
+                                 'sce_sys/livearea/contents/bg.png', 'sce_sys/livearea/contents/startup.png',
+                                 'sce_sys/livearea/contents/template.xml'})
+        self.assertEqual(self.vpk.read('eboot.bin'), b'the program')
+
+    def test_asks_for_the_large_memory_mode(self):
+        values = sfo_values(self.vpk.read('sce_sys/param.sfo'))
+        self.assertEqual(values['ATTRIBUTE2'], 12)
+        self.assertEqual(values['TITLE'], 'JSRF-Vita')
+        self.assertRegex(values['TITLE_ID'], r'^[A-Z]{4}\d{5}$')
+        self.assertRegex(values['APP_VER'], r'^\d\d\.\d\d$')
+
+    def test_the_pictures_have_the_sizes_the_vita_takes(self):
+        for name, size in (('sce_sys/icon0.png', (128, 128)), ('sce_sys/livearea/contents/bg.png', (840, 500)),
+                           ('sce_sys/livearea/contents/startup.png', (280, 158))):
+            with self.subTest(name):
+                self.assertEqual(picture(self.vpk.read(name)), (*size, 8, 3))
+
+
+if __name__ == '__main__':
+    unittest.main()

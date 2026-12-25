@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import aliases
 import config
 import layout
+import package
 import report
 
 SDK_LIBRARIES = ['SDL3', 'SceGxm_stub', 'SceDisplay_stub', 'SceCtrl_stub', 'SceTouch_stub', 'SceAudio_stub',
@@ -188,7 +189,7 @@ def duplicates(paths, objects):
 
 
 def eboot(paths, elf):
-    """The program as the Vita loads it, in the output folder (not packaged: no VPK is made)."""
+    """The program as the Vita loads it, in the output folder."""
     velf, out = paths.link / 'jet2.velf', paths.out / 'eboot.bin'
     out.unlink(missing_ok=True)
     check([paths.sdk / 'bin' / 'vita-elf-create', elf, velf])
@@ -229,7 +230,9 @@ def attempt(build, paths, game_objects, host_objects):
     totals = report.undefined_report(paths, needers, demangle(paths, needed))
     if result.returncode == 0:
         print(f'link: succeeded, {elf}')
-        print(f'eboot: {eboot(paths, elf)}')
+        program = eboot(paths, elf)
+        print(f'eboot: {program}')
+        print(f'package: {package.make(paths.sdk, program, paths.out / "JSRF-Vita.vpk")}')
         return 0
     print(f'link: failed, {len(needed)} undefined names (see {paths.out / "undefined.txt"})')
     for subsystem, count in sorted(totals.items(), key=lambda i: -i[1]):

@@ -11,7 +11,7 @@
 //                        with at least that many draws draw by draw (digest/digest_device.h)
 // and this program's own:
 //   --run-for <seconds>  end the process after so long
-//   --renderer null|gxm  what draws (host/renderer.cpp); null is the default
+//   --renderer gxm|null  what draws (host/renderer.cpp); gxm is the default
 //   --device-thread inline|thread|check  where Jet2's Direct3D device layer runs (calls/engine.h): thread, the default,
 //                        on a thread of its own (it needs the fourth core, and runs as inline without it); inline on
 //                        the game thread. --env JET2_DEVICE_THREAD=... stands before this, and
@@ -120,7 +120,7 @@ constexpr const char * CONFIG = "ux0:data/jsrf/jet2.cfg";
 
 struct Options {
 	jet2::Config folders;
-	std::string renderer = "null";
+	std::string renderer = "gxm";
 	std::string bank;
 	std::string deviceThread;           // --device-thread
 	std::string razorGpu, razorFrame;   // --razor-gpu, --razor-frame
