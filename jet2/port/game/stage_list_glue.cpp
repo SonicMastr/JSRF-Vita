@@ -12,6 +12,7 @@
 #include <string>
 
 #include "../gxm/wake_vita.h"
+#include "../profile/ab_switch.h"
 #include "host.h"
 #include "stage_list_glue.h"
 #include "stage_list_known.h"
@@ -58,6 +59,9 @@ bool start_worker() {
     return true;
 }
 
+// a mesh whose box is outside the view is not drawn, though its sphere is seen (M68, mesh_boxes.h)
+jet2::ab::Switch s_boxes("JET2_M68_BOXES");
+
 bool env_on(const char * name) {
     const char * value = getenv(name);
     return value != nullptr && strcmp(value, "0") != 0;
@@ -96,17 +100,20 @@ extern "C" int jet2_list_checking(void) {
     return on;
 }
 
+extern "C" int jet2_list_boxes(void) { return s_boxes.on(); }
+
 extern "C" void jet2_list_report(const Jet2ListNumbers * n) {
     const double lists = n->lists ? n->lists : 1;
     HostLog("stage list: %u lists (%u no job, %u stage, %u matrix, %u regions, %u volume, %u full, %u not asked); "
             "a list: %.1f objects, %.1f none visible, %.1f meshes, %.1f hidden; job %.0f us (most %u), waited %.1f us "
             "(most %u); left out %.1f; static %.1f objects, %.1f none visible, %.1f meshes, %.1f hidden, left out "
-            "%.1f, %u other inputs, %u late; differ %u lists, %u matrices, %u meshes, %u hidden",
+            "%.1f, %u other inputs, %u late; boxes hid %.1f meshes (%.1f parts), %.1f seen meshes have no box; "
+            "differ %u lists, %u matrices, %u meshes, %u hidden",
             n->lists, n->not_started, n->other_stage, n->other_matrix, n->other_regions, n->other_volume, n->too_many,
             n->not_asked, n->objects / lists, n->hidden_objects / lists, n->meshes / lists, n->hidden_meshes / lists,
             n->job_us / lists, n->job_us_most, n->wait_us / lists, n->wait_us_most, n->skipped / lists,
             n->static_objects / lists, n->static_hidden / lists, n->static_meshes / lists,
             n->static_hidden_meshes / lists, n->static_skipped / lists, n->static_other, n->static_late,
-            n->differ_list,
+            n->box_hidden / lists, n->box_parts / lists, n->no_box / lists, n->differ_list,
             n->differ_matrix, n->differ_mesh, n->differ_hidden);
 }

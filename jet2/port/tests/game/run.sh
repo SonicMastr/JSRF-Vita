@@ -39,7 +39,12 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" 
     "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
 # one draw for a particle system (game/particle_batch.h)
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_particle_batch.cpp" -o "$out/particle_batch.o"
+# a mesh's box against the view volume (engine/view_box.h), its NEON form over the shim
+g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -I "$tests_dir/neon_shim" -I "$doctest" -c \
+    "$tests_dir/test_view_box.cpp" -o "$out/view_box.o"
+# the boxes of the stage models' meshes (game/mesh_boxes.h), made at load and kept by model
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_mesh_boxes.cpp" -o "$out/mesh_boxes.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
     "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
-    "$out/particle_batch.o" -o "$out/tests"
+    "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" -o "$out/tests"
 "$out/tests"

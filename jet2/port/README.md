@@ -148,8 +148,21 @@ A way of doing the same work faster is measured against the old one in a single 
 `--env JET2_AB=JET2_<NAME>` turns it on and off every three seconds (`JET2_AB_SECONDS`), which
 `tools/razor/ab_lines.py <log>` compares. When the new way has won, the old one and the switch are deleted.
 
-One is left: `JET2_M33_READAHEAD`, with which the replay on the device thread preloads the call ring's lines ahead of the
-record it plays.
+Two are left: `JET2_M33_READAHEAD`, with which the replay on the device thread preloads the call ring's lines ahead of
+the record it plays, and `JET2_M68_BOXES` (below).
+
+## A box for each stage mesh (`JET2_M68_BOXES`)
+
+The game leaves out a stage mesh whose bounding sphere is outside the view volume, and a long flat mesh of a street has a
+sphere far larger than itself. When a stage model loads, a box is made around each of its meshes' vertices
+(`game/mesh_boxes.h`), and the stage's list job also leaves out a mesh whose box is wholly outside one plane of the view
+volume under the matrix its vertices are drawn with (`engine/view_box.h`): nothing of it could be seen, so the picture is
+the same. It works where the stage's list job does (the static, sorted and transparent objects of drawMode 2 and 6).
+A mesh has no box when its positions are not three floats drawn as they stand (screen-space and blended vertex kinds,
+models drawn through vertex shaders), and when a part's material moves its texture, as such a mesh's draw ends with a
+point of its own that is no part of it. `--env JET2_M68_BOXES=0` leaves the meshes to the sphere test alone. With
+`JET2_M35_COUNT=1` the `stage list:` line says how many meshes and draws the boxes hid in a list and how many seen
+meshes have no box.
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 

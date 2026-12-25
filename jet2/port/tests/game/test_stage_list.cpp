@@ -4,6 +4,10 @@
 // outside the repository. The job runs on a thread of its own through the port's hand-over (game/stage_list_worker.h),
 // or in place as without a fourth core. The matrix stack is engine/MatrixStack.cpp's: its sums are
 // engine/matrix_ops.h's, which the assembly test (asm_diff/MatrixStack_test.cpp) holds to the game's assembly.
+//
+// With the meshes' boxes (M68, game/mesh_boxes.h) the port draws less than the game. What it draws is then held to a
+// third run: the game's own text, where a mesh the port did not draw is left out only if its box is wholly outside the
+// view under the matrix the mesh is drawn with (engine/view_box.h, which test_view_box.cpp holds to the eight corners).
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -11,8 +15,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <random>
 #include <thread>
 #include <vector>
@@ -67,6 +73,15 @@ static float fmin(float x, float y) { return y >= x ? x : y; }
 float g_viewVolume[4][2];
 float g_someMin, g_someMax;
 static std::vector<uint64_t> g_draw;     // what was drawn, with the state it was drawn with
+struct Record {                          // one draw in g_draw
+    size_t at, length;
+    const void * entry;
+    float matrix[16];
+    bool backdrop;
+};
+static std::vector<Record> g_records;
+static bool g_backdrop;
+static DWORD g_materials[17];            // the specular colour of texture -1 to 15
 static std::vector<int> g_answers;       // what each sphere test answered, in order
 // The state the game's setters leave on the device, which every draw sees.
 struct Device {
@@ -87,6 +102,12 @@ struct GLInterface {
     void setTextureOps(int stage, int setting) { g_device.textureOps[stage] = setting; }
     void SetAddressMode(int stage, int value) { g_device.addressMode[stage] = value; }
     void setTexCoordIndex(int stage, int value) { g_device.texCoordIndex[stage] = value; }
+    int GetMaterialPart(int index, UINT what, DWORD * out) {
+        if (what != 0x20 || index < -1 || index > 15) abort();
+        memset(out, 0, 5 * sizeof *out);
+        out[1] = g_materials[index + 1];
+        return 0;
+    }
 };
 static GLInterface g_gl;
 static GLInterface * g_pMGameGLInterface = &g_gl;
@@ -121,16 +142,32 @@ struct ProgressMesh {
     D3DVECTOR4 sphere;
     void * colouredEntry;   // Progress::DrawFlat's, of a model with flags 0x10
 };
+struct MeshDescription {
+    BYTE * vertices;
+    UINT vertexCount;
+    DWORD flags;
+    UINT stride;
+};
+struct ProgressNode {
+    MeshDescription * model;
+};
 struct Progress;
 struct Motion;
 struct EntryList {
     void DrawEntryRange(void * entry, DWORD triangles, DWORD firstIndex) {
+        Record record;
+        record.at = g_draw.size();
+        record.entry = entry;
+        memcpy(record.matrix, g_top, sizeof record.matrix);
+        record.backdrop = g_backdrop;
         note(0x400);
         note((uintptr_t)entry);
         note(triangles);
         note(firstIndex);
         note_matrix(g_top);
         note_device();
+        record.length = g_draw.size() - record.at;
+        g_records.push_back(record);
     }
 };
 struct Progress {
@@ -278,6 +315,8 @@ extern "C" unsigned long long jet2_list_now_us(void) {
 }
 extern "C" int jet2_list_counting(void) { return g_counting; }
 extern "C" int jet2_list_checking(void) { return g_checking; }
+static int g_boxesOn = 1;
+extern "C" int jet2_list_boxes(void) { return g_boxesOn; }
 extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 
 #include "original_radix.inc"
@@ -293,7 +332,10 @@ extern "C" void jet2_list_report(const Jet2ListNumbers *) { g_reportedLines++; }
 #undef DrawMesh4
 // the backdrops' host mark and the doors after the static objects, which see the state the objects left
 static void note_device();
-static void HostBackdrop(int on) { g_draw.push_back(0x700 + on); }
+static void HostBackdrop(int on) {
+    g_draw.push_back(0x700 + on);
+    g_backdrop = on != 0;
+}
 static void NetDoorsHalls(StageBin *) {
     g_draw.push_back(0x800);
     g_draw.push_back(g_lighting);
@@ -326,17 +368,49 @@ static uint32_t bits_of(float value) {
     memcpy(&bits, &value, 4);
     return bits;
 }
+// The mesh function calls of one draw that drew something, by the mesh and the matrix it was drawn with; and, for the
+// expected run, how many of each to leave out.
+using CallKey = std::pair<const void *, std::array<uint32_t, 16>>;
+static std::map<CallKey, int> g_calls;
+static std::map<CallKey, int> * g_cull;
+static CallKey call_key(const void * entry, const float * matrix) {
+    CallKey key;
+    key.first = entry;
+    memcpy(key.second.data(), matrix, 64);
+    return key;
+}
+static void count_call(size_t recordsWere) {
+    if (g_records.size() > recordsWere) g_calls[call_key(g_records[recordsWere].entry, g_records[recordsWere].matrix)]++;
+}
+static bool outside_its_box(const void * entry, const float * matrix);
+static bool left_out(const ProgressMesh * mesh, const float * drawn) {
+    if (g_cull == NULL) return false;
+    const auto found = g_cull->find(call_key(mesh->entry, drawn));
+    if (found == g_cull->end() || found->second <= 0 || !outside_its_box(mesh->entry, drawn)) return false;
+    found->second--;
+    return true;
+}
 static void mesh_function_3(Progress * progress, ProgressMesh * mesh) {
+    if (left_out(mesh, g_top)) return;
+    const size_t recordsWere = g_records.size();
     if (!(g_patchedMeshes ? IsMeshVisiblePatched(progress->flags, mesh) : IsMeshVisible(progress->flags, mesh))) return;
     for (UINT i = 0; i < mesh->partCount; i++) {
         note(bits_of(progress->stage1AlphaOffset));   // DrawMesh3's case 4 reads it
         progress->entryList->DrawEntryRange(mesh->entry, mesh->parts[i].triangles, mesh->parts[i].firstIndex);
         g_objectCount++;
     }
+    count_call(recordsWere);
 }
 static void mesh_function_4(Progress * progress, ProgressMesh * mesh) {
+    PushMatrix();   // the matrix DrawMesh4 draws with
+    SetTranslateTransformedCoord(mesh->nodeMatrix.m);
+    const bool out = left_out(mesh, g_top);
+    PopMatrix();
+    if (out) return;
+    const size_t recordsWere = g_records.size();
     if (g_patchedMeshes) DrawMesh4Patched(progress, mesh);
     else DrawMesh4(progress, mesh);
+    count_call(recordsWere);
 }
 void Progress::DrawFlat(ProgressMesh * flat, ProgressMesh *) {
     PushMatrix();
@@ -373,7 +447,12 @@ struct Start {
 enum Draw { kSorted, kStatic, kTransparent };
 
 // One of the stage's draws from that state: every part drawn with its matrix and state, and what is left behind.
-static std::vector<uint64_t> drawn(StageBin & bin, Draw draw, bool patched, const Start & start,
+struct Drawn {
+    std::vector<uint64_t> words;
+    std::vector<Record> records;
+    UINT parts;   // g_objectCount
+};
+static Drawn drawn(StageBin & bin, Draw draw, bool patched, const Start & start,
                                    std::vector<Progress> & progresses) {
     g_fogEnable = start.fog;
     g_alphaBlendEnabled = start.alphaBlend;
@@ -388,6 +467,9 @@ static std::vector<uint64_t> drawn(StageBin & bin, Draw draw, bool patched, cons
     for (size_t i = 0; i < progresses.size(); i++) progresses[i].stage1AlphaOffset = start.alphaOffsets[i];
     g_objectCount = 0;
     g_draw.clear();
+    g_records.clear();
+    g_calls.clear();
+    g_backdrop = false;
     g_answers.clear();
     g_patchedMeshes = patched;
     float * const top = g_top;
@@ -395,7 +477,6 @@ static std::vector<uint64_t> drawn(StageBin & bin, Draw draw, bool patched, cons
     else if (draw == kStatic) patched ? bin.DrawStatic() : bin.DrawStaticOriginal();
     else patched ? bin.DrawTransparent() : bin.DrawTransparentOriginal();
     CHECK(g_top == top);
-    note(g_objectCount);
     note(g_lighting);
     note(g_specularEnable);
     note(g_texIndexPerStage[0]);
@@ -405,7 +486,7 @@ static std::vector<uint64_t> drawn(StageBin & bin, Draw draw, bool patched, cons
     note(g_alphaBlendEnabled);
     note_device();
     for (const Progress & progress : progresses) note(bits_of(progress.stage1AlphaOffset));
-    return g_draw;
+    return Drawn{g_draw, g_records, g_objectCount};
 }
 
 // --- random stages ---
@@ -438,6 +519,14 @@ static void random_sphere(D3DVECTOR4 & s, float around) {
     s.w = one_in(8) ? 0.0f : real(0.0f, 8.0f);
 }
 
+// The materials of the parts' textures, some of which move their texture (mode 7 in the specular colour).
+static void random_materials() {
+    for (DWORD & colour : g_materials) {
+        const DWORD still[] = {0, 0x808080, 0xFFFFFF, 0xFF0000, 0x101010, 0x3F2000};
+        colour = one_in(12) ? (one_in(2) ? 0x070000 : 0x2F1234) : still[pick(0, 5)];
+    }
+}
+
 struct World {
     std::vector<std::vector<StageObject>> objects;
     std::vector<StageObjectGroup> groups;
@@ -448,6 +537,9 @@ struct World {
     std::vector<std::vector<ProgressMeshPart>> parts;
     std::vector<std::vector<float>> partSpheres;
     std::vector<std::vector<ProgressMatrix>> matrices;
+    std::vector<std::vector<MeshDescription>> descriptions;
+    std::vector<std::vector<ProgressNode>> nodes;
+    std::vector<std::vector<std::vector<BYTE>>> vertices;
     std::vector<StageDraw> draws;
     EntryList entryList;
     StageBin bin;
@@ -458,6 +550,9 @@ struct World {
         meshes.resize(modelCount);
         models.resize(modelCount);
         matrices.resize(modelCount);
+        descriptions.resize(modelCount);
+        nodes.resize(modelCount);
+        vertices.resize(modelCount);
         parts.reserve(4096);
         partSpheres.reserve(65536);
         for (int i = 0; i < modelCount; i++) {
@@ -473,6 +568,7 @@ struct World {
                 for (ProgressMeshPart & part : parts.back()) {
                     memset(&part, 0, sizeof part);
                     part.partTextureIndex = pick(0, 5);
+                    part.texture = pick(-1, 15);
                     part.triangles = pick(1, 100);
                     part.firstIndex = pick(0, 1000);
                     if (!one_in(4)) {
@@ -489,7 +585,7 @@ struct World {
             Progress & progress = progresses[i];
             memset(&progress, 0, sizeof progress);
             progress.flags = (DWORD)((one_in(5) ? 0 : 0x08) | (one_in(2) ? 0x80 : 0) | (one_in(2) ? 0x20 : 0) |
-                                     (one_in(8) ? 0x10 : 0) | (one_in(4) ? 0x40 : 0));
+                                     (one_in(8) ? 0x10 : 0) | (one_in(6) ? 0x40 : 0) | (one_in(10) ? 0x02 : 0));
             matrices[i].assign(meshCount, ProgressMatrix());
             progress.matrices = matrices[i].data();
             progress.stage1Key = one_in(3) ? 0xFFFFFFFF : (UINT)pick(0, 9);
@@ -500,6 +596,7 @@ struct World {
             memset(&models[i], 0, sizeof models[i]);
             models[i].lighting = one_in(2);
             models[i].progress = one_in(8) ? NULL : &progress;
+            make_boxes(i);
         }
         const int groupCount = pick(1, 40);
         objects.resize(groupCount);
@@ -530,7 +627,129 @@ struct World {
         bin.draws = draws.data();
         for (int k = 0; k < 5; k++) bin.progresses[0][k] = one_in(3) ? &progresses[pick(0, modelCount - 1)] : NULL;
     }
+    ~World() {
+        for (Progress & progress : progresses) jet2_list_boxes_forget(&progress);
+    }
+
+    // New vertices for model i's meshes, around where their spheres are and often reaching less far, and their boxes as
+    // StageBin::LoadModelSet has them made.
+    void make_boxes(int i) {
+        const size_t meshCount = meshes[i].size();
+        descriptions[i].assign(meshCount, MeshDescription());
+        nodes[i].assign(meshCount, ProgressNode());
+        vertices[i].assign(meshCount, std::vector<BYTE>());
+        const bool away = one_in(8);   // a model all of whose boxes are out of view wherever its objects stand
+        for (size_t k = 0; k < meshCount; k++) {
+            const ProgressMesh & mesh = meshes[i][k];
+            float centre[3] = {mesh.sphere.x + real(-20.0f, 20.0f), mesh.sphere.y + real(-20.0f, 20.0f),
+                               mesh.sphere.z + real(-20.0f, 20.0f)};
+            if (away) centre[2] -= 1000.0f;
+            const float half = real(0.0f, 6.0f);
+            MeshDescription & d = descriptions[i][k];
+            d.vertexCount = one_in(15) ? 0 : pick(1, 12);
+            d.stride = one_in(2) ? 20 : 32;
+            d.flags = one_in(10) ? (one_in(2) ? 0x116 : 0x104) : 0x102;
+            vertices[i][k].assign(d.vertexCount * d.stride + 1, 0x5A);
+            d.vertices = vertices[i][k].data();
+            for (UINT v = 0; v < d.vertexCount; v++) {
+                const float position[3] = {centre[0] + real(-half, half), centre[1] + real(-half, half),
+                                           centre[2] + real(-half, half)};
+                memcpy(d.vertices + v * d.stride, position, sizeof position);
+            }
+            nodes[i][k].model = mesh.entry == NULL && one_in(2) ? NULL : &d;
+        }
+        jet2_list_boxes_keep(&progresses[i], nodes[i].data());
+    }
 };
+
+// --- what the boxes may leave out, worked out here from the game's records ---
+
+static const World * g_world;   // the one being drawn
+
+static bool draws_a_point(const ProgressMesh & mesh) {
+    for (UINT i = 0; i < mesh.partCount; i++) {
+        const DWORD specular = g_materials[mesh.parts[i].texture + 1];
+        const DWORD colour = specular & 0xFFFFFF;
+        if (colour != 0xFFFFFF && colour != 0xFF0000 && ((specular >> 16) & 7) == 7) return true;
+    }
+    return false;
+}
+
+// The box of mesh k of the model, if it is to have one.
+static bool box_of(const World & world, size_t model, size_t k, engine::Box * box) {
+    const Progress & progress = world.progresses[model];
+    if (progress.flags & 0x42) return false;
+    if (progress.drawMode == 2 && draws_a_point(world.meshes[model][k])) return false;
+    return jet2::boxes::mesh_box(world.nodes[model][k].model, box);
+}
+
+// Whether the mesh of entry has a box that is outside the view under the matrix.
+static bool outside_its_box(const void * entry, const float * matrix) {
+    const World & world = *g_world;
+    for (size_t i = 0; i < world.meshes.size(); i++) {
+        const ProgressMesh * first = world.meshes[i].data();
+        for (size_t k = 0; k < world.meshes[i].size(); k++) {
+            if (entry != (const void *)&first[k]) continue;
+            const Progress & progress = world.progresses[i];
+            const bool tested = progress.drawMode == 6 || (progress.drawMode == 2 && (progress.flags & 0x08));
+            engine::Box box;
+            return tested && box_of(world, i, k, &box) &&
+                   engine::box_outside(box, matrix, g_viewVolume, g_someMin, g_someMax);
+        }
+    }
+    return false;
+}
+
+static unsigned long long g_removedDraws;
+
+struct Compared {
+    Drawn port;
+    size_t gameTests, portTests;   // sphere tests made
+};
+
+// The game's draw, the port's, and the game's without the meshes the port left out for their boxes: the port's is that
+// last one, word for word. Where the job tests no boxes it is the game's own.
+static Compared compare(const World & world, StageBin & bin, Draw draw, const Start & start,
+                        std::vector<Progress> & progresses, bool boxes) {
+    g_world = &world;
+    Compared out;
+    const Drawn game = drawn(bin, draw, false, start, progresses);
+    out.gameTests = g_answers.size();
+    std::map<CallKey, int> cull = g_calls;
+    out.port = drawn(bin, draw, true, start, progresses);
+    out.portTests = g_answers.size();
+    for (const auto & call : g_calls) cull[call.first] -= call.second;
+    if (!boxes) {
+        CHECK(out.port.words == game.words && out.port.parts == game.parts);
+        return out;
+    }
+    g_cull = &cull;
+    const Drawn expected = drawn(bin, draw, false, start, progresses);
+    g_cull = NULL;
+    CHECK(out.port.words == expected.words && out.port.parts == expected.parts);
+    g_removedDraws += game.records.size() - out.port.records.size();
+    return out;
+}
+
+// Whether the port drew a mesh its box says is outside.
+static bool drew_outside(const Drawn & port) {
+    for (const Record & record : port.records) {
+        if (!record.backdrop && outside_its_box(record.entry, record.matrix)) return true;
+    }
+    return false;
+}
+
+// Whether the job had answers for every object it listed whose meshes it tests (there is room for so many only).
+static bool all_answered(const World & world, const Jet2ListEntry * entries, UINT count) {
+    for (UINT n = 0; n < count; n++) {
+        const Progress * progress = world.bin.models[entries[n].object->model].progress;
+        if (entries[n].answers == JET2_LIST_NO_ANSWERS && progress->entryList != NULL &&
+            (progress->drawMode == 2 || progress->drawMode == 6)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 static void random_view() {
     g_top = g_matrixStack[0];
@@ -581,50 +800,97 @@ static void clear_draws(World & world) {
 }
 
 // The job's matrices and mesh answers against the game's own text under the same matrix.
-static unsigned long long g_checkedMeshes, g_checkedParts, g_hiddenMeshes, g_seenMeshes;
+static unsigned long long g_checkedMeshes, g_checkedParts, g_hiddenMeshes, g_seenMeshes, g_boxedMeshes,
+    g_boxHiddenObjects, g_boxHiddenChecked;
+struct BoxCounts {
+    UINT meshes, parts, boxless;
+};
+
+// One object's answers, with its matrix on top of the stack.
+static void check_entry(World & world, const Jet2ListEntry & entry, BoxCounts & counts) {
+    Progress * progress = world.bin.models[entry.object->model].progress;
+    CHECK(entry.meshes == progress->meshes && entry.flags == progress->flags && entry.drawMode == progress->drawMode);
+    if (entry.answers == JET2_LIST_NO_ANSWERS) return;
+    const size_t model = (size_t)(progress - world.progresses.data());
+    const bool boxes = s_jet2Job.in.boxes != 0;
+    UINT boxed = 0, visible = 0;
+    for (UINT i = 0; i < entry.meshCount; i++) {
+        const Jet2MeshAnswer & answer = s_jet2Job.answers[entry.answers + i];
+        ProgressMesh * mesh = &progress->meshes[i];
+        CHECK(answer.computed == (mesh->entry != NULL));
+        if (!answer.computed) continue;
+        g_checkedMeshes++;
+        float * before = g_top;
+        bool seen;
+        float drawn[16];
+        UINT partDraws = mesh->partCount;
+        memcpy(drawn, g_top, sizeof drawn);
+        if (entry.drawMode == 2) {
+            seen = IsMeshVisible(progress->flags, mesh) != FALSE;
+        } else {
+            g_answers.clear();
+            DrawMesh4(progress, mesh);
+            CHECK(!g_answers.empty());
+            seen = !g_answers.empty() && g_answers[0];
+            PushMatrix();   // the matrix DrawMesh4 draws with
+            SetTranslateTransformedCoord(mesh->nodeMatrix.m);
+            memcpy(drawn, g_top, sizeof drawn);
+            PopMatrix();
+            CHECK(answer.parts_known == (seen && mesh->partCount <= 64));
+            size_t next = 1;
+            if (answer.parts_known) {
+                partDraws = 0;
+                for (UINT k = 0; k < mesh->partCount; k++) {
+                    if (mesh->parts[k].partSphere == NULL) {
+                        partDraws++;
+                        continue;
+                    }
+                    const unsigned bit = (k < 32 ? answer.parts_low >> k : answer.parts_high >> (k - 32)) & 1;
+                    CHECK(next < g_answers.size() && g_answers[next] == (int)bit);
+                    partDraws += bit;
+                    next++;
+                    g_checkedParts++;
+                }
+                CHECK(next == g_answers.size());
+            }
+        }
+        CHECK(g_top == before);
+        const bool tested = boxes && seen && (entry.drawMode == 6 || (entry.flags & 0x08));
+        engine::Box box;
+        const bool has = tested && box_of(world, model, i, &box);
+        const bool outside = has && engine::box_outside(box, drawn, g_viewVolume, g_someMin, g_someMax);
+        CHECK(answer.boxed == outside);
+        CHECK(answer.visible == (seen && !outside));
+        (answer.visible ? g_seenMeshes : g_hiddenMeshes)++;
+        visible += answer.visible;
+        boxed += outside;
+        counts.boxless += tested && !has;
+        if (outside) {
+            counts.meshes++;
+            counts.parts += partDraws;
+        }
+    }
+    CHECK(entry.boxed == boxed);
+    CHECK(entry.hidden == (visible == 0 && !(entry.flags & 0x10)));
+    g_boxedMeshes += boxed;
+    g_boxHiddenObjects += entry.hidden && boxed != 0;
+    g_boxHiddenChecked += entry.hidden && boxed != 0 && g_checking;
+}
+
 static void check_answers(World & world) {
     const Jet2ListJob & job = s_jet2Job;
+    BoxCounts counts = {0, 0, 0};
+    for (UINT n = 0; n < job.staticsMade; n++) check_entry(world, job.statics[n], counts);
     for (UINT n = 0; n < job.count; n++) {
         const Jet2ListEntry & entry = job.entries[n];
         CHECK(entry.object == world.bin.draws[n].object);
         PushMatrix();
         MultiMatrix(entry.object->matrix);
         CHECK(memcmp(g_top, entry.product, 64) == 0);
-        Progress * progress = world.bin.models[entry.object->model].progress;
-        CHECK(entry.meshes == progress->meshes && entry.flags == progress->flags && entry.drawMode == progress->drawMode);
-        if (entry.answers != JET2_LIST_NO_ANSWERS) {
-            for (UINT i = 0; i < entry.meshCount; i++) {
-                const Jet2MeshAnswer & answer = job.answers[entry.answers + i];
-                ProgressMesh * mesh = &progress->meshes[i];
-                CHECK(answer.computed == (mesh->entry != NULL));
-                if (!answer.computed) continue;
-                g_checkedMeshes++;
-                (answer.visible ? g_seenMeshes : g_hiddenMeshes)++;
-                float * before = g_top;
-                if (entry.drawMode == 2) {
-                    CHECK((IsMeshVisible(progress->flags, mesh) != FALSE) == answer.visible);
-                } else {
-                    g_answers.clear();
-                    DrawMesh4(progress, mesh);
-                    CHECK(!g_answers.empty() && g_answers[0] == answer.visible);
-                    CHECK(answer.parts_known == (answer.visible && mesh->partCount <= 64));
-                    size_t next = 1;
-                    if (answer.parts_known) {
-                        for (UINT k = 0; k < mesh->partCount; k++) {
-                            if (mesh->parts[k].partSphere == NULL) continue;
-                            const unsigned bit = (k < 32 ? answer.parts_low >> k : answer.parts_high >> (k - 32)) & 1;
-                            CHECK(next < g_answers.size() && g_answers[next] == (int)bit);
-                            next++;
-                            g_checkedParts++;
-                        }
-                        CHECK(next == g_answers.size());
-                    }
-                }
-                CHECK(g_top == before);
-            }
-        }
+        check_entry(world, entry, counts);
         PopMatrix();
     }
+    CHECK(job.boxedMeshes == counts.meshes && job.boxedParts == counts.parts && job.boxlessMeshes == counts.boxless);
 }
 
 enum Change { kNone, kMatrix, kMatrixSign, kRegions, kVolume, kNear, kFar, kStage, kForget, kChanges };
@@ -637,6 +903,7 @@ int main() {
     unsigned long long frames = 0, taken = 0, objects = 0, fromJobs = 0, testsMade = 0, testsSaved = 0, skipped = 0, staticSkipped = 0,
                        staticSaved = 0, staticLate = 0;
     for (int round = 0; round < 700; round++) {
+        random_materials();
         World world;
         World other;
         g_threaded = round % 7 != 0;
@@ -646,6 +913,13 @@ int main() {
         const unsigned filter = 0x1110;
         for (int frame = 0; frame < 8; frame++, frames++) {
             random_view();
+            g_boxesOn = !one_in(5);
+            if (frame >= 2 && one_in(8)) {   // a model set is loaded: a new model at an old one's address
+                jet2_list_forget(&world.bin);
+                const int model = pick(0, (int)world.progresses.size() - 1);
+                jet2_list_boxes_forget(&world.progresses[model]);
+                world.make_boxes(model);
+            }
             const Change change = frame >= 2 && one_in(3) ? (Change)pick(1, kChanges - 1) : kNone;
             if (change == kMatrixSign) g_top[3] = 0.0f;
             g_checking = one_in(8);
@@ -673,17 +947,18 @@ int main() {
                 const bool same = jobStage == &bin && (change == kNone || change == kStage);
                 const Jet2ListNumbers before = s_jet2Numbers;
                 const Start start = random_start(listed.progresses);
-                const std::vector<uint64_t> game = drawn(bin, which, false, start, listed.progresses);
-                const size_t tests = g_answers.size();
-                const std::vector<uint64_t> port = drawn(bin, which, true, start, listed.progresses);
-                CHECK(port == game);
                 const bool uses = wanted && same;
+                const bool boxes = uses && !g_checking && s_jet2Job.in.boxes;
+                const Compared run = compare(listed, bin, which, start, listed.progresses, boxes);
                 const bool late = s_jet2Numbers.static_late != before.static_late;
                 CHECK(held || !late);
                 staticLate += late;
                 CHECK(late ? s_jet2Static == NULL : (s_jet2Static != NULL) == uses);
                 CHECK((s_jet2Numbers.static_other != before.static_other) == (wanted && !same));
                 if (!held) jet2_list_wait();
+                if (boxes && !late && !held && all_answered(listed, s_jet2Job.statics, s_jet2Job.staticsMade)) {
+                    CHECK(!drew_outside(run.port));
+                }
                 unsigned hidden = 0;
                 if (!held && uses && !g_checking) {
                     for (UINT n = 0; n < s_jet2Job.staticsMade; n++) {
@@ -693,9 +968,9 @@ int main() {
                 }
                 if (!late) CHECK(s_jet2Numbers.static_skipped - before.static_skipped == hidden);
                 staticSkipped += s_jet2Numbers.static_skipped - before.static_skipped;
-                CHECK(g_answers.size() <= tests);
-                if (uses && !g_checking) staticSaved += tests - g_answers.size();
-                else CHECK(g_answers.size() == tests);
+                CHECK(run.portTests <= run.gameTests);
+                if (uses && !g_checking) staticSaved += run.gameTests - run.portTests;
+                else CHECK(run.portTests == run.gameTests);
                 CHECK(jet2_known_meshes.count == 0);
                 CHECK(s_jet2Numbers.differ_mesh == before.differ_mesh &&
                       s_jet2Numbers.differ_hidden == before.differ_hidden);
@@ -751,12 +1026,11 @@ int main() {
             if (later == kNear) g_someMin += 0.5f;
             if (later == kFar) g_someMax += 0.5f;
             const Start start = random_start(listed.progresses);
-            const std::vector<uint64_t> game = drawn(bin, kSorted, false, start, listed.progresses);
-            const size_t tests = g_answers.size();
             const unsigned skippedWas = s_jet2Numbers.skipped;
-            const std::vector<uint64_t> port = drawn(bin, kSorted, true, start, listed.progresses);
-            CHECK(port == game);
             const bool uses = took && (later == kNone || later == kRegions);
+            const bool boxes = uses && !g_checking && s_jet2Job.in.boxes;
+            const Compared run = compare(listed, bin, kSorted, start, listed.progresses, boxes);
+            if (boxes && all_answered(listed, s_jet2Job.entries, s_jet2Job.count)) CHECK(!drew_outside(run.port));
             CHECK((s_jet2Drawn != NULL) == uses);
             // the objects left out are those the job found to draw nothing
             unsigned hidden = 0;
@@ -765,10 +1039,10 @@ int main() {
             }
             CHECK(s_jet2Numbers.skipped - skippedWas == hidden);
             skipped += hidden;
-            CHECK(g_answers.size() <= tests);
-            if (uses && !g_checking) testsSaved += tests - g_answers.size();
-            else CHECK(g_answers.size() == tests);
-            testsMade += tests;
+            CHECK(run.portTests <= run.gameTests);
+            if (uses && !g_checking) testsSaved += run.gameTests - run.portTests;
+            else CHECK(run.portTests == run.gameTests);
+            testsMade += run.gameTests;
             CHECK(jet2_known_meshes.count == 0);
             CHECK(s_jet2Numbers.differ_matrix == was.differ_matrix && s_jet2Numbers.differ_mesh == was.differ_mesh &&
                   s_jet2Numbers.differ_hidden == was.differ_hidden);
@@ -797,6 +1071,7 @@ int main() {
         jet2_list_forget(&world.bin);
         CHECK(s_jet2Stage != &world.bin);
     }
+    CHECK(s_jet2Boxes.size() == 0);   // every model that went took its boxes
     g_handOver.stop();
     worker.join();
     printf("stage list: %llu draws of %llu had a job's list (%llu took it), %llu objects, %llu meshes (%llu hidden) "
@@ -814,6 +1089,9 @@ int main() {
     CHECK(staticSkipped > 1000 && staticSaved > 10000);
     CHECK(objects > 10000);
     CHECK(g_hiddenMeshes > 1000 && g_seenMeshes > 1000 && g_checkedParts > 1000);
+    printf("stage list: boxes hid %llu meshes (%llu objects only by them, %llu while checking), %llu draws less\n",
+           g_boxedMeshes, g_boxHiddenObjects, g_boxHiddenChecked, g_removedDraws);
+    CHECK(g_boxedMeshes > 1000 && g_removedDraws > 1000 && g_boxHiddenObjects > 100 && g_boxHiddenChecked > 10);
     CHECK(g_reportedLines > 0);
     if (g_failures) {
         printf("FAIL: %d checks\n", g_failures);

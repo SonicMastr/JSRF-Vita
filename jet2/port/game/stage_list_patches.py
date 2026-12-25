@@ -1,6 +1,7 @@
 """The stage's sorted list is made by a job on another core (M35, game/stage_list.h): config.PATCH_LISTS. The
 camera's draw passes start and end the job, StageBin::ListSorted takes its list, the stage's draws take its matrices and
-mesh answers, and a stage whose models change or go ends it first."""
+mesh answers, and a stage whose models change or go ends it first. A model's meshes get their boxes when it loads and
+lose them when it goes (M68, mesh_boxes.h)."""
 from pathlib import Path
 
 HEADER = (Path(__file__).resolve().parent / 'stage_list.h').as_posix()
@@ -20,6 +21,9 @@ DESTRUCTOR = 'StageBin::~StageBin() {\n'
 LOAD_SET = 'void StageBin::LoadModelSet(UINT modelSet, UINT * record) {\n'
 FORGET = '\tjet2_list_forget(this);   // [jet2/port/game] the list job reads the models: it ends first\n'
 DRAW_SORTED = 'void StageBin::DrawSorted() {\n\tStageDraw * draw = this->drawList;\n'
+# in LoadModelSet, where a new model is whole; in ReleaseGroup, where one goes
+MODEL_MADE = 'this->models[model].refs = 1;\n'
+MODEL_GOES = 'delete this->models[model].progress;\n'
 MULTIPLY = '\t\tPushMatrix();\n\t\tMultiMatrix(draw->object->matrix);\n'
 # DrawStatic's and DrawTransparent's walks of the objects under the view, up to the push of an object's draw
 GROUPS = ('\tfor (UINT i = 0; i < this->fileVisuals->count; i++) {\n\t\tif (IsRegionVisible(&g_stageRegions, i)) {\n')
@@ -121,7 +125,9 @@ GAME_EDITS = [
      1, 'the mesh\'s frustum test was made by the list job'),
     (MESH_DRAW, MESH_TEST,
      '\t\tconst BOOL jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;\n'
-     '\t\tif (jet2_answer != NULL && jet2_answer->visible != jet2_seen) jet2_list_mesh_differs();   // [jet2/port/game]\n'
+     '\t\tif (jet2_answer != NULL && !jet2_answer->boxed && jet2_answer->visible != jet2_seen) {\n'
+     '\t\t\tjet2_list_mesh_differs();   // [jet2/port/game]\n'
+     '\t\t}\n'
      '\t\tif (!jet2_seen) {\n\t\t\treturn FALSE;\n\t\t}\n',
      1, 'checking: the job\'s answer against the test\'s'),
     (MESH_DRAW, MESH4_TEST,
@@ -132,7 +138,9 @@ GAME_EDITS = [
      '\t} else {\n'
      '\t\tTransformVertex(&sphere.x, &sphere.x);\n'
      '\t\tconst BOOL jet2_seen = g_pMGameGLInterface->SphereVisibility(&sphere) != 0;\n'
-     '\t\tif (jet2_answer != NULL && jet2_answer->visible != jet2_seen) jet2_list_mesh_differs();\n'
+     '\t\tif (jet2_answer != NULL && !jet2_answer->boxed && jet2_answer->visible != jet2_seen) {\n'
+     '\t\t\tjet2_list_mesh_differs();\n'
+     '\t\t}\n'
      '\t\tif (!jet2_seen) {\n\t\t\treturn;\n\t\t}\n'
      '\t}\n',
      1, 'the mesh\'s frustum test was made by the list job'),
@@ -147,8 +155,16 @@ GAME_EDITS = [
      '\t\t\t    jet2_known_part(jet2_answer, i) != (visible != 0)) jet2_list_mesh_differs();   // [jet2/port/game]\n',
      1, 'checking: the job\'s answer against the test\'s'),
     (STAGE, RELEASE,
-     'extern "C" void jet2_list_forget(void * stage);   // [jet2/port/game] game/stage_list.h\n' + RELEASE + FORGET,
+     'extern "C" void jet2_list_forget(void * stage);   // [jet2/port/game] game/stage_list.h\n'
+     'extern "C" void jet2_list_boxes_keep(void * progress, const void * nodes);\n'
+     'extern "C" void jet2_list_boxes_forget(void * progress);\n' + RELEASE + FORGET,
      1, 'a model group is released while no job reads it'),
     (STAGE, DESTRUCTOR, DESTRUCTOR + FORGET, 1, 'a stage is let go while no job reads it'),
     (STAGE, LOAD_SET, LOAD_SET + FORGET, 1, 'a model set is loaded while no job reads the models'),
+    (STAGE, MODEL_MADE,
+     MODEL_MADE + '\t\t\t\tjet2_list_boxes_keep(this->models[model].progress, node);   // [jet2/port/game] M68\n',
+     1, 'a new model\'s meshes get their boxes'),
+    (STAGE, MODEL_GOES,
+     'jet2_list_boxes_forget(this->models[model].progress);   // [jet2/port/game] M68\n\t\t\t\t\t\t' + MODEL_GOES,
+     1, 'a model\'s boxes go with it'),
 ]
