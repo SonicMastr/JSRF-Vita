@@ -9,6 +9,7 @@
 
 #include "../calls/device_side.h"
 #include "../calls/engine.h"
+#include "../profile/ab_switch.h"
 #include "host.h"
 #include "options.h"
 #include "verify_thread.h"
@@ -70,16 +71,6 @@ void log_clock_cost() {
 void log_line(const char * line) { HostLog("%s", line); }
 
 Tracker tracker(&log_line);
-ab::Switch sample_later("JET2_M33_SAMPLE");
-ab::Switch half_looks("JET2_M45_LOOKS");
-ab::Switch kept_hot("JET2_M33_TABLE");
-ab::Switch pixel_memo("JET2_M33_PIXELKEY");
-ab::Switch prepare_fast("JET2_M33_PREPARE");
-ab::Switch quick_inputs("JET2_M56_INPUTS");
-ab::Switch digest_memo("JET2_M33_PIXELDIGEST");
-ab::Switch changed_windows("JET2_M47_DIGEST");
-ab::Switch one_barrier("JET2_M47_BARRIER");
-ab::Switch scalar_compare("JET2_M33_SCALAR");
 bool timing = false;
 bool sampled = false;
 uint64_t heavy_us = 0;

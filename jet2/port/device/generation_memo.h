@@ -12,18 +12,8 @@
 
 namespace jet2::device {
 
+// One buffer's memo, asked through BufferGenerations.
 class GenerationMemo {
-public:
-    uint32_t of(const Generations & generations, const std::atomic<uint32_t> & announced, uintptr_t base) {
-        const uint32_t now = announced.load(std::memory_order_acquire);
-        if (base != base_ || now != announced_) {
-            generation_ = generations.of(base);
-            base_ = base;
-            announced_ = now;
-        }
-        return generation_;
-    }
-
 private:
     friend struct BufferGenerations;
     uint32_t relaxed(const Generations & generations, uint32_t now, uintptr_t base) {
@@ -39,10 +29,10 @@ private:
     uint32_t announced_ = 0, generation_ = 0;
 };
 
-// The generations of a draw's two buffers (JET2_M47_BARRIER): one acquire of the count and one fence after both, where
-// the two calls of of() had up to eight barriers. On the Cortex-A9 every acquire load is a DMB, and a load after a DMB
-// waits for the one before it, so the misses of the two tables came one after the other. The order kept is of()'s: the
-// count first, the generations after it, and both before anything read behind the fence.
+// The generations of a draw's two buffers, asked together: one acquire of the count and one fence after both. On the
+// Cortex-A9 every acquire load is a DMB, and a load after a DMB waits for the one before it: asked one buffer at a
+// time (up to eight barriers), the misses of the two tables came one after the other. The order: the count first, the
+// generations after it, and both before anything read behind the fence.
 struct BufferGenerations {
     uint32_t index, vertex;   // index: 1 for a draw of no indices
 

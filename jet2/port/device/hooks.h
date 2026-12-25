@@ -21,7 +21,6 @@
 #include <stdlib.h>
 
 #include "../calls/recording.h"
-#include "../profile/ab_switch.h"
 #include "../profile/game_hooks.h"
 #include "address_check.h"
 #include "compare.h"
@@ -57,16 +56,6 @@ void jet2_phase_tick(void);
 namespace jet2::device {
 
 extern Tracker tracker;
-extern ab::Switch sample_later;   // JET2_M33_SAMPLE: a kept draw's sample words are read by the worker (tracker.h)
-extern ab::Switch half_looks;     // JET2_M45_LOOKS: a kept draw's sample words are looked at every second frame
-extern ab::Switch kept_hot;       // JET2_M33_TABLE: a kept draw is looked up in a table of two lines (kept_table.h)
-extern ab::Switch pixel_memo;     // JET2_M33_PIXELKEY: a state's pixel shader by the words it is made from
-extern ab::Switch scalar_compare; // JET2_M33_SCALAR: small compares in core registers, no NEON-to-core move
-extern ab::Switch digest_memo;    // JET2_M33_PIXELDIGEST: the pixel key memo by a digest of the words
-extern ab::Switch changed_windows;   // JET2_M47_DIGEST: only the windows with a written word are digested again
-extern ab::Switch one_barrier;    // JET2_M47_BARRIER: a kept draw's buffer generations behind one fence
-extern ab::Switch prepare_fast;   // JET2_M33_PREPARE: the short ways of PlaceQuick, CurrentTargets, Prepare and DrawPlaced
-extern ab::Switch quick_inputs;   // JET2_M56_INPUTS: Prepare's change tests first read their inputs where they lie
 extern bool timing;        // --device-timing
 extern bool sampled;       // the draw being made is one that is timed (counters.h)
 extern uint64_t heavy_us;  // time of hashing and texture creation so far, left out of the sampled times

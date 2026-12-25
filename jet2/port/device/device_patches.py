@@ -145,7 +145,7 @@ GEOMETRY = [
     # buffer the game has rewritten before (changes), where a stale frame would show.
     ('device.cpp',
      'uint64_t sample = Sample(vertices, vertexBytes) ^ (indices ? Sample(indices, indexBytes) * 3 : 0);\n\tif (',
-     'const bool sampleSame = (jet2::device::sample_later.on() && !e.changes &&\n\t\t\t'
+     'const bool sampleSame = (!e.changes &&\n\t\t\t'
      'jet2::device::tracker.look_later(e.samples, e.verify, { vertices, vertexBytes }, { indices, indexBytes }, '
      'buffer->Data, vertexWritten)) ||\n\t\te.samples.same_at_next_place(vertices, vertexBytes, indices, '
      'indexBytes);\n\tif (', 1,
@@ -305,29 +305,20 @@ DRAW_HOT = (
     '\tGeometryEntry * e = s_kept.full(slot);\n'
     '\tstatic jet2::device::GenerationMemo indexGeneration, vertexGeneration;\n'
     '\tconst uintptr_t vertexBase = key.vertices;\n'
-    '\tuint32_t indexWritten, vertexWritten;\n'
-    '\tif (jet2::device::one_barrier.on()) {\n'
-    '\t\tconst jet2::device::BufferGenerations both = jet2::device::BufferGenerations::of('
+    '\tconst jet2::device::BufferGenerations both = jet2::device::BufferGenerations::of('
     'jet2::device::tracker.generations,\n'
-    '\t\t\tjet2::device::tracker.announced, indexGeneration, indices != nullptr, (uintptr_t)D3D__IndexData, '
+    '\t\tjet2::device::tracker.announced, indexGeneration, indices != nullptr, (uintptr_t)D3D__IndexData, '
     'vertexGeneration, vertexBase);\n'
-    '\t\tindexWritten = both.index, vertexWritten = both.vertex;\n'
-    '\t} else {\n'
-    '\t\tindexWritten = indices ? indexGeneration.of(jet2::device::tracker.generations, '
-    'jet2::device::tracker.announced, (uintptr_t)D3D__IndexData) : 1;\n'
-    '\t\tvertexWritten = vertexGeneration.of(jet2::device::tracker.generations, '
-    'jet2::device::tracker.announced, vertexBase);\n'
-    '\t}\n'
+    '\tconst uint32_t indexWritten = both.index, vertexWritten = both.vertex;\n'
     '\tif (indexWritten != hot.index_written || vertexWritten != hot.vertex_written ||\n'
     '\t    (int32_t)(jet2::device::tracker.schedule.frame() - hot.turn) >= 0 ||\n'
     '\t    jet2::device::tracker.suspected(e->verify)) return -1;\n'
     '\tconst BYTE * vertices = (const BYTE *)vertexBase + (size_t)(first + hot.low) * stride;\n'
     '\tconst size_t vertexBytes = (size_t)hot.vertex_count * stride, indexBytes = (size_t)count * 2;\n'
     '\tconst jet2::device::GeometrySample::Words & words = s_kept.words(slot);\n'
-    '\tconst bool looks = !jet2::device::half_looks.on() || '
-    's_kept.looks_in(slot, jet2::device::tracker.schedule.frame());\n'
-    '\tif (looks && !(jet2::device::sample_later.on() && jet2::device::tracker.look_later(words, hot.next_place, e->verify, '
-    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten)) &&\n'
+    '\tconst bool looks = s_kept.looks_in(slot, jet2::device::tracker.schedule.frame());\n'
+    '\tif (looks && !jet2::device::tracker.look_later(words, hot.next_place, e->verify, '
+    '{ vertices, vertexBytes }, { indices, indexBytes }, vertexBase, vertexWritten) &&\n'
     '\t    !jet2::device::GeometrySample::same_next(words, hot.next_place, vertices, vertexBytes, indices, indexBytes)) {\n'
     '\t\t// the long way looks at the same place, and hashes\n'
     '\t\te->samples = jet2::device::GeometrySample(words, (uint8_t)(hot.next_place - 1));\n'
@@ -352,20 +343,20 @@ DRAW_HOT = (
     '\ts_kept.fill(key, hot, &e, e.samples);\n'
     '}\n\n')
 
-# The hot copies beside the map: s_keptOn follows the switch, and a copy never outlives a change of its entry.
+# The hot copies beside the map: a copy never outlives a change of its entry.
 KEPT_HOT = [
     after('device.cpp', 'static jet2::device::Recent<decltype(s_geometry), 2048> s_recentGeometry;\n',
-          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\nstatic bool s_keptOn;\n',
+          'static jet2::device::KeptTable<GeometryKey, GeometryEntry> s_kept;\n',
           'the copies of the entries a draw reads'),
     before('device.cpp', 's_recentGeometry.forget();   // the sweep erases entries', 's_kept.clear();\n\t',
            'the sweep sees the frames the copies were drawn in, and erases what none points to'),
     before('device.cpp', 'GeometryEntry & e = s_recentGeometry.of(s_geometry, key, GeometryKeyHash()(key));',
-           'if (jet2::device::kept_hot.on() != s_keptOn) {\n\t\ts_kept.clear();\n\t\ts_keptOn = !s_keptOn;\n\t}\n'
-           '\tif (s_keptOn) {\n\t\tconst int hot = DrawHot(key, count, indices, first, stride);\n'
-           '\t\tif (hot >= 0) return hot != 0;\n\t\ts_kept.forget(key);   // the long way may change the entry\n\t}\n\t',
+           'const int jet2_hot = DrawHot(key, count, indices, first, stride);\n'
+           '\tif (jet2_hot >= 0) return jet2_hot != 0;\n'
+           '\ts_kept.forget(key);   // the long way may change the entry\n\t',
            'a kept draw of an unchanged entry'),
     before('device.cpp', 'Place place = PlaceQuick(e.vertexCount);\n\tif (place == PLACE_UNKNOWN) place = PlaceFromFirstVertex(',
-           'if (s_keptOn) KeepHot(key, e);\n\t', 'copied once all is well'),
+           'KeepHot(key, e);\n\t', 'copied once all is well'),
 ]
 
 # The state half of the placement, asked by PlaceOf and by PlaceFromFirstVertex.
@@ -787,10 +778,8 @@ PARTS_FIXED_SHADER = (
     '\t// [jet2/port] The keys asked before the last are kept by their hash, so that fixed-function draws alternating\n'
     '\t// between a few cost no walk of the map and no division (the map stays, for every other key)\n'
     '\tstatic std::pair<FixedKey, gpu::Shader *> known[16];\n'
-    '\t// (JET2_M33_SCALAR: the place is one multiply of each word, not FixedKeyHash\'s three of 64 bits)\n'
-    '\tconst bool jet2_few = jet2::device::scalar_compare.on();\n'
-    '\tconst auto jet2_at = [jet2_few](const FixedKey & key) -> unsigned {\n'
-    '\t\tif (!jet2_few) return FixedKeyHash()(key) & 15;\n'
+    '\t// the place is one multiply of each word, not FixedKeyHash\'s three of 64 bits\n'
+    '\tconst auto jet2_at = [](const FixedKey & key) -> unsigned {\n'
     '\t\treturn (key.fixed[0] * 2654435761u ^ key.fixed[1] * 2246822519u ^ key.fixed[2] * 3266489917u ^\n'
     '\t\t        key.fixed[3] * 668265263u ^ key.attributes * 374761393u) >> 28;\n'
     '\t};\n'
@@ -876,7 +865,6 @@ __attribute__((noinline)) static bool PrepareChecked(uint16_t attributes, Place 
 static bool PrepareDraw(uint16_t attributes, Place place, DrawRecord & r) {
 	jet2::device::PreparedParts & parts = jet2::device::prepared_parts;
 	parts.prepared_a_draw();
-	parts.few_words = jet2::device::scalar_compare.on();
 	if (parts.mode != jet2::device::PrepareMode::kParts) {
 		if (parts.mode == jet2::device::PrepareMode::kCheck) return PrepareChecked(attributes, place, r);
 		parts.everything_changed();
@@ -899,9 +887,9 @@ PARTS = [
            '\tstatic VertexHeader jet2_screen;\n'
            '\tuint32_t jet2_geometry[12];\n'
            '\tstatic_assert(sizeof s_viewport == 6 * 4, "[jet2/port] the viewport\'s six words");\n'
-           '\t// [jet2/port] (JET2_M56_INPUTS) the twelve words are first compared where they lie: a draw placed as the\n'
-           '\t// one before builds no array of them\n'
-           '\tconst bool jet2_same = jet2_quick && jet2::device::prepared_parts.geometry_unchanged(\n'
+           '\t// [jet2/port] the twelve words are first compared where they lie: a draw placed as the one before builds\n'
+           '\t// no array of them\n'
+           '\tconst bool jet2_same = jet2::device::prepared_parts.geometry_unchanged(\n'
            '\t\t(uint32_t)(uintptr_t)b.colour, s_targetEpoch, (uint32_t)place, jet2::device::core_word(&s_viewport.X),\n'
            '\t\tjet2::device::core_word(&s_viewport.Y), jet2::device::core_word(&s_viewport.Width),\n'
            '\t\tjet2::device::core_word(&s_viewport.Height), jet2::device::core_word(&s_viewport.MinZ),\n'
@@ -957,18 +945,18 @@ PARTS = [
     before('device.cpp', '\tstatic struct PixelInputs {\n',
            '\t// [jet2/port] their inputs are read again only when a state word of theirs or a texture\'s scale or blur '
            'changed\n'
-           '\t// (JET2_M56_INPUTS: a draw of no scaled and no blurred texture after another is known so without them)\n'
-           '\tif (!(jet2_quick && jet2::device::prepared_parts.pixel_constants_unchanged(jet2_scaled != 0))) {\n'
+           '\t// (a draw of no scaled and no blurred texture after another is known so without them)\n'
+           '\tif (!jet2::device::prepared_parts.pixel_constants_unchanged(jet2_scaled != 0)) {\n'
            '\tuint32_t jet2_scales[16];\n'
            '\tstatic_assert(sizeof scales == 32 && sizeof blur == 32, "[jet2/port] sixteen floats");\n'
            '\tmemcpy(jet2_scales, scales, 32);\n'
            '\tmemcpy(jet2_scales + 8, blur, 32);\n'
-           '\tif (jet2::device::prepared_parts.pixel_constants(jet2_scales, jet2_quick && !jet2_scaled)) {\n', 'the part'),
+           '\tif (jet2::device::prepared_parts.pixel_constants(jet2_scales, !jet2_scaled)) {\n', 'the part'),
     before('device.cpp', '\td.pixelConstants = &s_pixelConstants;\n', '\t}\n\t}\n', 'its end'),
     # whether any stage has a scale or a blur other than the default, at the three places that give one
     after('device.cpp', 'float scales[4][2] = { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 1, 1 } };\n',
-          '\tuint32_t jet2_scaled = 0;   // [jet2/port] non-zero: a stage\'s scale or blur is not the default\n'
-          '\tconst bool jet2_quick = jet2::device::quick_inputs.on();\n', 'whether a stage is scaled'),
+          '\tuint32_t jet2_scaled = 0;   // [jet2/port] non-zero: a stage\'s scale or blur is not the default\n',
+          'whether a stage is scaled'),
     before('device.cpp', 'scales[i][0] = 1.0f / info.width;', 'jet2_scaled = 1;\n\t\t\t\t\t\t', 'a linear target'),
     before('device.cpp', 'blur[i][0] = 1.0f / target->hostWidth;', 'jet2_scaled = 1;\n\t\t\t\t\t\t\t', 'a blurred one'),
     after('device.cpp', 'scales[i][1] = memo.host.scaleV;\n',
@@ -1010,8 +998,8 @@ PARTS = [
 # They change text the GXM list brings in (GxmSet, the generations), so they are AFTER_GXM's.
 AFTER_GXM += PARTS
 
-# The pixel shader of a state seen before, by the words it is made from (pixel_key_memo.h): the pixel key is changed
-# some 600 times a frame between few states. These change text PARTS brings in, so they come after it.
+# The pixel shader of a state seen before, by a digest of the words it is made from (pixel_key_memo.h): the pixel key
+# is changed some 600 times a frame between few states. These change text PARTS brings in, so they come after it.
 PIXEL_MEMO = [
     ('device.cpp',
      '\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
@@ -1020,26 +1008,21 @@ PIXEL_MEMO = [
      '\t\t\tjet2::device::prepared_parts.pixel_key_failed();\n'
      '\t\t\treturn false;\n'
      '\t\t}\n',
-     '\t\t// [jet2/port] a state seen before has its shader found by the words it is made from (pixel_key_memo.h); '
-     'not in a full\n\t\t// pass, which the parts are checked against, nor while drawing is dumped, which reads the key\n'
-     '\t\tstatic jet2::device::PixelKeyMemo jet2_memo;\n'
-     '\t\tconst bool jet2_ask = jet2::device::pixel_memo.on() && jet2::device::prepared_parts.memos() && !Dumping();\n'
+     '\t\t// [jet2/port] a state seen before has its shader found by a digest of the words it is made from\n'
+     '\t\t// (pixel_key_memo.h); not in a full pass, which the parts are checked against, nor while drawing is dumped,\n'
+     '\t\t// which reads the key\n'
+     '\t\tconst bool jet2_ask = jet2::device::prepared_parts.memos() && !Dumping();\n'
      '\t\tconst uint32_t * jet2_render = reinterpret_cast<const uint32_t *>(D3D__RenderState);\n'
      '\t\tconst uint32_t * jet2_stages = reinterpret_cast<const uint32_t *>(&D3D__TextureState[0][0]);\n'
      '\t\tstatic jet2::device::PixelDigestMemo jet2_digests;\n'
-     '\t\tconst bool jet2_byDigest = jet2::device::digest_memo.on();\n'
+     '\t\tstatic jet2::device::PixelKeyDigester jet2_digester;   // digests again only the windows written since\n'
      '\t\tjet2::device::PixelDigest jet2_digest;\n'
      '\t\tconst void * jet2_known = nullptr;\n'
-     '\t\tif (jet2_ask && jet2_byDigest) {\n'
-     '\t\t\t// (JET2_M47_DIGEST: only the windows with a word written since the last digest are made again)\n'
-     '\t\t\tstatic jet2::device::PixelKeyDigester jet2_digester;\n'
-     '\t\t\tjet2_digest = jet2::device::changed_windows.on()\n'
-     '\t\t\t                  ? jet2_digester.of(jet2_render, jet2_stages, jet2_keyInputs,\n'
-     '\t\t\t                                     jet2::device::prepared_parts.take_key_windows())\n'
-     '\t\t\t                  : jet2::device::pixel_key_digest(jet2_render, jet2_stages, jet2_keyInputs);\n'
+     '\t\tif (jet2_ask) {\n'
+     '\t\t\tjet2_digest = jet2_digester.of(jet2_render, jet2_stages, jet2_keyInputs,\n'
+     '\t\t\t                               jet2::device::prepared_parts.take_key_windows());\n'
      '\t\t\tjet2_known = jet2_digests.find(jet2_digest);\n'
-     '\t\t} else if (jet2_ask)\n'
-     '\t\t\tjet2_known = jet2_memo.find(jet2_render, jet2_stages, jet2_keyInputs);\n'
+     '\t\t}\n'
      '\t\tif (jet2_known) {\n'
      '\t\t\tjet2_pixel = static_cast<gpu::Shader *>(const_cast<void *>(jet2_known));\n'
      '\t\t} else {\n'
@@ -1049,8 +1032,7 @@ PIXEL_MEMO = [
      '\t\t\t\tjet2::device::prepared_parts.pixel_key_failed();\n'
      '\t\t\t\treturn false;\n'
      '\t\t\t}\n'
-     '\t\t\tif (jet2_ask && jet2_byDigest) jet2_digests.put(jet2_digest, jet2_pixel);\n'
-     '\t\t\telse if (jet2_ask) jet2_memo.put(jet2_render, jet2_stages, jet2_keyInputs, jet2_pixel);\n'
+     '\t\t\tif (jet2_ask) jet2_digests.put(jet2_digest, jet2_pixel);\n'
      '\t\t}\n', 1, 'a state seen before costs one compare'),
     ('device.cpp', '\tparts.everything_changed();\n\tconst bool full = Prepare(attributes, place, r);\n',
      '\tparts.everything_changed();\n\tparts.full_pass = true;\n\tconst bool full = Prepare(attributes, place, r);\n'
@@ -1064,7 +1046,7 @@ PIXEL_MEMO = [
 ]
 AFTER_GXM += PIXEL_MEMO
 
-# What every draw paid beside its parts, found the short way (JET2_M33_PREPARE, one switch for them all).
+# What every draw paid beside its parts, found the short way.
 PREPARE_FAST = [
     # CurrentTargets is asked twice a draw: the compare of the draw before in line, the search (which inlines the
     # making of targets, and saves registers for it) a call
@@ -1078,7 +1060,7 @@ PREPARE_FAST = [
      '// [jet2/port] the draw before\'s targets while its surfaces are as they were; else FindTargets, which checks it all\n'
      'static inline __attribute__((always_inline)) Bound CurrentTargets() {\n'
      '\tconst XPixelContainer * c = s_renderTarget, * d = s_depthStencil;\n'
-     '\tif (jet2::device::prepare_fast.on() && jet2_boundOf.colour == c && jet2_boundOf.depth == d &&\n'
+     '\tif (jet2_boundOf.colour == c && jet2_boundOf.depth == d &&\n'
      '\t    jet2_boundOf.colourData == c->Data && jet2_boundOf.colourFormat == c->Format && jet2_boundOf.colourSize == c->Size &&\n'
      '\t    jet2_boundOf.depthData == (d ? d->Data : 0) && jet2_boundOf.epoch == s_targetEpoch)\n'
      '\t\treturn jet2_bound;\n'
@@ -1091,7 +1073,7 @@ PREPARE_FAST = [
      '\tif (count <= 24 && TitleDraw())',
      's_placeMove = 0;\n'
      '\t// [jet2/port] every path below answers this for a larger draw; its targets Prepare finds right after\n'
-     '\tif (count > 24 && jet2::device::prepare_fast.on()) return PLACE_MIDDLE;\n'
+     '\tif (count > 24) return PLACE_MIDDLE;\n'
      '\tif (s_wideScale >= 1.0f || !count || !CurrentTargets().colour->wide) return PLACE_MIDDLE;\n'
      '\tif (count <= 24 && TitleDraw())', 1, 'most draws are larger than any the title or a bar moves'),
     # the constants' generation: the header's screen fields by the serial of their content, not 64 bytes of them
@@ -1106,33 +1088,23 @@ PREPARE_FAST = [
           '\tstatic uint32_t jet2_screenSerial;\n', 'their serial'),
     ('device.cpp', 'memcpy(key.head, &head, sizeof key.head);',
      '// [jet2/port] by the serial and the reversed depth alone: the other fields are the screen\'s, copied above\n'
-     '\t\tif (jet2_bySerial) {\n'
-     '\t\t\tmemcpy(&key.head[0], &jet2_screenSerial, 4);\n'
-     '\t\t\tmemcpy(&key.head[1], head.reverse, sizeof head.reverse);\n'
-     '\t\t} else\n'
-     '\t\t\tmemcpy(key.head, &head, sizeof key.head);', 1, 'a key of three registers'),
+     '\t\tmemcpy(&key.head[0], &jet2_screenSerial, 4);\n'
+     '\t\tmemcpy(&key.head[1], head.reverse, sizeof head.reverse);', 1, 'a key of three registers'),
     ('device.cpp', 'if (jet2::device::words_differ(&key, &last, sizeof key)) {\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;',
-     'if (jet2_bySerial != jet2_bySerialLast || (jet2_bySerial && jet2::device::scalar_compare.on()\n'
-     '\t\t\t? jet2::device::words_differ_few<12>(&key, &last)\n'
-     '\t\t\t: jet2::device::words_differ(&key, &last, jet2_bySerial ? 48 : sizeof key))) {\n'
-     '\t\t\tjet2_bySerialLast = jet2_bySerial;\n\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;', 1,
+     'if (jet2::device::words_differ_few<12>(&key, &last)) {   // the words the key\'s twelve fill\n'
+     '\t\t\tlast = key;\n\t\t\ts_gxmVertexGeneration++;', 1,
      'and compared as such'),
-    # (JET2_M56_INPUTS: the twelve words are first compared where they lie; the key is made when one differs)
+    # the twelve words are first compared where they lie; the key is made when one differs
     before('device.cpp', 'GxmKey key = { s_gxmState, d.vertexConstantBytes, s_constantMode, fixed[0], rs[RS_AMBIENT], '
            'programmed, {} };',
-           '// [jet2/port] by the screen\'s serial? and (JET2_M56_INPUTS) the twelve words first compared where they lie\n'
-           '\t\tstatic bool jet2_bySerialLast;\n'
-           '\t\tconst bool jet2_bySerial = jet2::device::prepare_fast.on();\n'
-           '\t\tif (!(jet2_quick && jet2_bySerial && jet2_bySerialLast && jet2::device::vertex_key_unchanged(&last,\n'
-           '\t\t      s_gxmState, d.vertexConstantBytes, s_constantMode, fixed[0], rs[RS_AMBIENT], programmed,\n'
-           '\t\t      jet2_screenSerial, head.reverse))) {\n\t\t', 'the key left unmade'),
+           '// [jet2/port] the twelve words are first compared where they lie\n'
+           '\t\tif (!jet2::device::vertex_key_unchanged(&last, s_gxmState, d.vertexConstantBytes, s_constantMode, fixed[0],\n'
+           '\t\t      rs[RS_AMBIENT], programmed, jet2_screenSerial, head.reverse)) {\n\t\t', 'the key left unmade'),
     before('device.cpp', 'd.vertexConstantsGeneration = s_gxmVertexGeneration;\n', '}\n\t\t', 'its end'),
     # the stride of a fetched vertex: four floats an attribute
     ('device.cpp', 'UINT indexCount) {\n\tUINT width = 0;\n\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n',
-     'UINT indexCount) {\n\tUINT width = 0;\n'
-     '\tif (jet2::device::prepare_fast.on()) width = 4u * (UINT)__builtin_popcount(attributes);   // [jet2/port]\n'
-     '\telse\n'
-     '\tfor (int i = 0; i < 16; i++)\n\t\tif (attributes & (1 << i)) width += 4;\n', 1, 'counted, not looped over'),
+     'UINT indexCount) {\n\tUINT width = 4u * (UINT)__builtin_popcount(attributes);   // [jet2/port]\n',
+     1, 'counted, not looped over'),
 ]
 AFTER_GXM += PREPARE_FAST
 
@@ -1141,9 +1113,8 @@ AFTER_GXM.append(
     ('device.cpp', 'uint32_t fixed[4], attributes;\n\tbool operator==(const FixedKey & o) const { return '
      '!jet2::device::words_differ(this, &o, sizeof *this); }',
      'uint32_t fixed[4], attributes;\n\tbool operator==(const FixedKey & o) const {\n'
-     '\t\t// [jet2/port] without a move from a NEON register (JET2_M33_SCALAR)\n'
-     '\t\treturn jet2::device::scalar_compare.on() ? !jet2::device::words_differ_few<5>(this, &o)\n'
-     '\t\t                                           : !jet2::device::words_differ(this, &o, sizeof *this);\n'
+     '\t\t// [jet2/port] without a move from a NEON register\n'
+     '\t\treturn !jet2::device::words_differ_few<5>(this, &o);\n'
      '\t}', 1, 'the fixed pipeline\'s key'))
 
 # What the renderer is told of a draw's parts, so that it takes to its encode thread only what changed (gxm/packets.h):

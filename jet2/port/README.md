@@ -146,16 +146,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 
 | Switch | Thread | What it changes |
 |---|---|---|
-| `JET2_M33_SAMPLE` | device | a kept draw's two sample words are compared by the verify worker, not at the draw |
-| `JET2_M45_LOOKS` | device | a kept draw's sample words are looked at every second frame, half of the table in each |
-| `JET2_M33_TABLE` | device | a kept draw of an unchanged entry is found in a two-line table (`device/kept_table.h`) |
-| `JET2_M33_PIXELKEY` | device | a state's pixel shader seen before is found by comparing the words it is made from (`device/pixel_key_memo.h`); not used by `JET2_PREPARE=full` or check mode's full pass |
-| `JET2_M33_PREPARE` | device | short ways in PlaceQuick, CurrentTargets, the constants' generation and DrawPlaced |
 | `JET2_M33_READAHEAD` | device | the replay preloads the call ring's lines ahead of the record it plays |
-| `JET2_M33_PIXELDIGEST` | device | the pixel key memo compares a digest of the live words, one line per way (`device/pixel_key_memo.h`) |
-| `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
-| `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
-| `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
 | `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
@@ -175,7 +166,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
-| `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
 | `JET2_M34_RUNS` | device | while the runs are tested (`JET2_GXM_RUNS`), only the runs of a kept mesh that may show are drawn |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
