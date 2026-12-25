@@ -347,7 +347,7 @@ HALF_UNITS = sorted(list(range(1024)) + [(1024 + f) << s for s in range(14) for 
 HALVES = [units / 2 ** 24 for units in HALF_UNITS]
 OPERATORS = ('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')
 HALF_BOUND = re.compile(r'max\(\(half\)intBitsToFloat\(\(floatToRawIntBits\(\(alphaReference\.x ([+-]) 0\.5\) / 255\) '
-                        r'\+ (0x[0-9A-F]+)\) & ~(0x[0-9A-F]+)\), \(half\)0\)$')
+                        r'\+ (0x[0-9A-F]+)\) & ~(0x[0-9A-F]+)\), \(half\)-1\)$')
 FLOAT_BOUND = re.compile(r'\(alphaReference\.x ([+-]) 0\.5\) / 255 \* (0\.\d+)$')
 
 
@@ -397,7 +397,7 @@ def emitted_test(cg):
 
             def bound(model, r, k=0.5 if sign == '+' else -0.5, add=int(add, 16), mask=int(mask, 16)):
                 rounded = f32_from_bits((f32_bits(model(r, k)) + add) & ~mask)
-                return max(rounded, 0.0)   # exact: the low 13 bits of the fraction are 0, as in a half
+                return max(rounded, -1.0)   # exact: the low 13 bits of the fraction are 0, as in a half
         else:
             sign, factor = FLOAT_BOUND.match(right).groups()
 
@@ -463,8 +463,8 @@ class AlphaCompareTest(unittest.TestCase):
             return translate.translate(source, half=True).cg
         cg = cg_of('a >= r')
         self.assertIn('half bound = max((half)intBitsToFloat((floatToRawIntBits((alphaReference.x - 0.5) / 255) '
-                      '+ 0x1FF0) & ~0x1FFF), (half)0);', cg)
-        self.assertIn('if (saturate(result.a) < bound) discard;', cg)
+                      '+ 0x1FF0) & ~0x1FFF), (half)-1);', cg)
+        self.assertIn('if (result.a < bound) discard;', cg)   # v0 is proven to need no saturate (ranges.py)
         self.assertNotIn('(int)', cg)
         self.assertEqual(cg.count('if ('), 1)
 
@@ -493,6 +493,19 @@ class AlphaCompareTest(unittest.TestCase):
             cg = translate.translate(source).cg
             self.assertIn('if (%s < bound) discard;' % left, cg)
             self.assertNotIn('(int)', cg)
+
+    def test_an_alpha_just_under_zero_is_taken_as_zero(self):
+        # ranges.py drops the saturate of 1 - an interpolated colour, which may then be a few units under 0: with
+        # r = 0 it must still pass `>=` and fail `<`, as 0 does
+        for compare in ('a >= r', 'a < r'):
+            for source, half in ((alpha_tested(compare), False),
+                                 (pixel_program(REGISTERS + '\tfloat4 result = 1 - v0;\n' + alpha_block(compare)
+                                                + '\treturn result;\n'), True)):
+                bounds, condition = emitted_test(translate.translate(source, half=half).cg)
+                values = {name: bound(quotient, 0) for name, bound in bounds.items()}
+                for a in (-2.0 ** -24, -3e-7, -1e-4, 0.0):
+                    self.assertEqual(bool(eval(condition, dict(values, a=a, s=max(a, 0.0)))),
+                                     exact_discards(compare, 0.0, 0), (compare, half, a))
 
     def test_never_and_always_stay_as_written(self):
         for compare in ('false', 'true'):

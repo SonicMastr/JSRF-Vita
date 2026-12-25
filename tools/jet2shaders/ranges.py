@@ -10,7 +10,16 @@ single open side is one. The proof is interval arithmetic over the statements of
     from a D3DCOLOR, a byte divided by 255 (Jet2 host/device.cpp Unpack, lines 2586-2591 and 3198-3204);
   - a saturated value, a product of two values in [0, 1], a lerp between two by a third and 1 - x of one are in [0, 1];
     a sum has a lower bound and no upper one;
-  - the interpolated colours v0 and v1 and everything else are unknown.
+  - an input of the pixel program declared COLOR0 or COLOR1 (the interpolated colours v0 and v1) is in [0, 1]: a vertex
+    output of that semantic is kept in the parameter buffer as unsigned char4 (guide 5.5, references/dialogs-and-misc/
+    Graphics_Internals_Guide.md:1063-1075), so at every vertex it is a byte over 255, and it is interpolated at full
+    precision (line 1071), which gives an average of those;
+  - everything else is unknown.
+
+An average of bytes may be a few units in the last place over 1. No form of the generator's lets that grow into
+something an 8-bit output shows (a scale by 4 of a few units is a few units), but 1 - such a colour may be just under
+0, which a root, a power or a floor turns into a different number. A program that computes one of those from anything
+but the fog distance is left as it is.
 
 The program is read with the small grammar of the generator's main (declarations, assignments, discards, clip and
 return). A statement it does not know leaves the whole program as it is, so a wrong proof is not possible from a form
@@ -28,6 +37,11 @@ SWIZZLE = re.compile(r'[xyzw]{1,4}$|[rgba]{1,4}$')
 COMPONENT = {'x': 0, 'y': 1, 'z': 2, 'w': 3, 'r': 0, 'g': 1, 'b': 2, 'a': 3}
 
 MAIN = re.compile(r'\b(?:float4|half4)\s+main\s*\([^)]*\)\s*:\s*SV_Target\s*\{')
+MAIN_PARAMETER = re.compile(r'\bmain\s*\(\s*(\w+)\s+(\w+)')   # the struct and the name of main's input
+COLOUR_MEMBER = re.compile(r'\b(?:float4|half4)\s+(\w+)\s*:\s*COLOR[01]\s*;')
+# The functions that have no value, or jump, just under 0, and what one may take and stay safe: the fog's numbers.
+REACH = re.compile(r'\b(?:pow|sqrt|rsqrt|log|log2|log10|floor|ceil|frac|fmod|step|sign)\s*\(')
+FOG_NUMBERS = re.compile(r'\bi\.fog\b|\balphaReference\.[xyzw]\b|\b\d+\.?\d*(?:[eE][-+]?\d+)?[fh]?')
 SINGLE_FETCH = re.compile(r'float4\s+(Fetch\d)\s*\(float2 uv\)\s*\{\s*return\s+\w+\.Sample\(\w+,\s*uv\);\s*\}')
 TOKEN = re.compile(r'(?P<space>\s+|//[^\n]*|/\*.*?\*/)'
                    r'|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?[fh]?)'
@@ -118,10 +132,11 @@ def interpolated(a, b, t):
 # The reader of main.
 
 class Body:
-    def __init__(self, source, tokens, fetches):
+    def __init__(self, source, tokens, fetches, colours):
         self.source = source
         self.tokens = tokens
         self.fetches = fetches
+        self.colours = colours   # {(input's name, member)} of the interpolated colours
         self.at = 0
         self.values = {}
         self.widths = {}
@@ -251,6 +266,7 @@ class Body:
         return self.postfix()
 
     def postfix(self):
+        start, name = self.at, self.peek()
         value = self.primary()
         while self.peek() in ('.', '['):
             if self.take().text == '[':
@@ -258,7 +274,9 @@ class Body:
                 self.take(']')
                 continue
             member = self.take().text
-            if self.peek() == '(':
+            if self.at == start + 3 and (name, member) in self.colours:   # the name, the dot and the member
+                value = [UNIT] * 4
+            elif self.peek() == '(':
                 self.arguments()
                 value = [UNIT] * 4 if member in ('Sample', 'SampleLevel') else None
             elif SWIZZLE.match(member):
@@ -356,6 +374,31 @@ class Body:
         return [(low, high)] if value is None else clamped(value, low, high)
 
 
+def colour_inputs(source):
+    """{(input's name, member)} of the pixel program's inputs of semantic COLOR0 or COLOR1."""
+    parameter = MAIN_PARAMETER.search(source)
+    if parameter is None:
+        return frozenset()
+    struct = re.search(r'\bstruct\s+%s\s*\{([^}]*)\}' % parameter.group(1), source)
+    if struct is None:
+        return frozenset()
+    members = re.sub(r'//[^\n]*', '', struct.group(1))
+    return frozenset((parameter.group(2), member.group(1)) for member in COLOUR_MEMBER.finditer(members))
+
+
+def reaches_below_zero(body):
+    """Whether main computes a root, a power, a floor or the like of anything but the fog's numbers."""
+    body = re.sub(r'//[^\n]*|/\*.*?\*/', '', body, flags=re.S)
+    for call in REACH.finditer(body):
+        depth, end = 1, call.end()
+        while depth and end < len(body):
+            depth += 1 if body[end] == '(' else -1 if body[end] == ')' else 0
+            end += 1
+        if re.search(r'[A-Za-z_]', FOG_NUMBERS.sub('', body[call.end():end - 1])):
+            return True
+    return False
+
+
 def drop_proven_saturates(source):
     """`source` with every saturate and clamp of a pixel program's main that is proven to do nothing removed, and
     every one with a single open side cut to its min or max."""
@@ -366,9 +409,12 @@ def drop_proven_saturates(source):
     while depth and end < len(source):
         depth += 1 if source[end] == '{' else -1 if source[end] == '}' else 0
         end += 1
+    colours = colour_inputs(source)
+    if colours and reaches_below_zero(source[match.end():end - 1]):
+        return source
     try:
         body = Body(source, tokens_of(source, match.end(), end - 1),
-                    frozenset(m.group(1) for m in SINGLE_FETCH.finditer(source)))
+                    frozenset(m.group(1) for m in SINGLE_FETCH.finditer(source)), colours)
         body.statements()
     except Unknown:
         return source

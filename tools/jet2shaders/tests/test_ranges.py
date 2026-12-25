@@ -44,7 +44,7 @@ class SaturateTest(unittest.TestCase):
     def test_a_product_of_two_texture_reads_needs_no_saturate(self):
         self.check('saturate(t0 * t0)', '(t0 * t0)')
 
-    def test_an_interpolated_colour_is_not_known(self):
+    def test_a_colour_input_without_its_declaration_is_not_known(self):
         self.check('saturate(t0 * v0)', 'saturate(t0 * v0)')
 
     def test_a_sum_is_not_in_range_but_bounds_one_side(self):
@@ -87,6 +87,52 @@ class SaturateTest(unittest.TestCase):
         before = program('\tfloat4 result = saturate(cube.Sample(s, (i.t1).xyz) * t0);\n',
                          'TextureCube cube : register(t1);\n' + PLAIN_FETCH)
         self.assertIn('float4 result = (cube.Sample(s, (i.t1).xyz) * t0);', ranges.drop_proven_saturates(before))
+
+
+def struct(semantics=('COLOR0', 'COLOR1'), kind='float4'):
+    """The pixel input struct with the two colours under these semantics."""
+    return 'struct V2P {\n\t%s d0 : %s;\n\t%s d1 : %s;\n};\n' % (kind, semantics[0], kind, semantics[1])
+
+
+class ColourInputTest(unittest.TestCase):
+    """A vertex output of semantic COLOR0 or COLOR1 is kept in the parameter buffer as unsigned char4 (guide 5.5,
+    Graphics_Internals_Guide.md:1068), so at every vertex it is a byte over 255, and interpolation is at full
+    precision (1071): between vertices an average of such values."""
+
+    def check(self, statements, expected, header=struct()):
+        before = header + program(statements)
+        self.assertEqual(main_of(ranges.drop_proven_saturates(before)), main_of(header + program(expected)))
+
+    def test_both_colours_are_units_by_their_semantics(self):
+        text = '\tfloat4 result = saturate(v0 * t0);\n\tfloat4 other = saturate(v1);\n'
+        for kind in ('float4', 'half4'):
+            self.check(text, text.replace('saturate', ''), struct(kind=kind))
+
+    def test_another_semantic_is_not_known(self):
+        text = '\tfloat4 result = saturate(v0 * t0);\n\tfloat4 other = saturate(v1);\n'
+        self.check(text, text, struct(('TEXCOORD0', 'TEXCOORD1')))
+
+    def test_each_colour_by_its_own(self):
+        self.check('\tfloat4 result = saturate(v0);\n\tfloat4 other = saturate(v1);\n',
+                   '\tfloat4 result = (v0);\n\tfloat4 other = saturate(v1);\n', struct(('COLOR0', 'TEXCOORD1')))
+
+    def test_a_read_of_the_member_itself_is_one_too(self):
+        self.check('\tfloat4 result = saturate(i.d0.rgba);\n', '\tfloat4 result = (i.d0.rgba);\n')
+
+    def test_a_form_that_can_grow_keeps_its_upper_bound(self):
+        self.check('\tfloat4 result = saturate(v0 * t0 * 4);\n\tfloat4 sum = saturate(v0 + t0);\n',
+                   '\tfloat4 result = min(v0 * t0 * 4, 1);\n\tfloat4 sum = min(v0 + t0, 1);\n')
+        self.check('\tfloat4 result = saturate((v0 - 0.5) * 2);\n', '\tfloat4 result = max((v0 - 0.5) * 2, 0);\n')
+
+    def test_a_value_that_reaches_a_function_of_positive_numbers_leaves_the_program_as_it_is(self):
+        # an interpolated colour may be a few units in the last place over 1, so 1 - it may be just under 0
+        for call in ('pow(saturate(1 - v0.a), 2)', 'sqrt(1 - v0.a)', 'log2(t0.a)'):
+            text = '\tfloat4 result = saturate(v0);\n\tfloat x = %s;\n' % call
+            self.check(text, text)
+
+    def test_a_function_of_the_fog_distance_is_no_such_reach(self):
+        text = '\tfloat f = saturate(exp(-pow(i.fog * alphaReference.w, 2)));\n\tfloat4 result = saturate(v0);\n'
+        self.check(text, text.replace('saturate(v0)', '(v0)'))
 
 
 class StatementTest(unittest.TestCase):

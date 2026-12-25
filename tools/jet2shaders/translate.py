@@ -547,12 +547,13 @@ def alpha_bound(name, sign, halved):
     the float's bits are rounded up to a fraction of 10 bits: no conversion's rounding mode is left to matter. The
     0x1FF0 (15 units in the last place short of the 0x1FFF of a full round up) keeps a quotient computed a few units
     above a half (r = 127, whose bound is 0.5) from going up to the next one; every other bound is at least 32 units
-    above the half below it. max() holds the bound of r - 0.5 at 0, and makes the conversion to half.
+    above the half below it. max() makes the conversion to half; -1 holds nothing back, and must not: an alpha of
+    1 - an interpolated colour may be a few units under 0 (ranges.py), and with r = 0 it passes `>=` as 0 does.
     A float program compares in floats and takes the bound a few units low instead (0.999998 of it), so that r = 127
     keeps an alpha of exactly 0.5; no half lies that close under another bound."""
     value = '(alphaReference.x %s 0.5) / 255' % sign
     if halved:
-        value = 'max((half)intBitsToFloat((floatToRawIntBits(%s) + 0x1FF0) & ~0x1FFF), (half)0)' % value
+        value = 'max((half)intBitsToFloat((floatToRawIntBits(%s) + 0x1FF0) & ~0x1FFF), (half)-1)' % value
     else:
         value += ' * 0.999998'
     return '\t\t%s %s = %s;\n' % ('half' if halved else 'float', name, value)
