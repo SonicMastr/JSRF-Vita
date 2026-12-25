@@ -168,10 +168,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
-| `JET2_M33_MIX_VOICE` | mixer | a voice's 32 samples are made at once (`audio/sinc_frame.h`) |
-| `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
-| `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
-| `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
 | `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)

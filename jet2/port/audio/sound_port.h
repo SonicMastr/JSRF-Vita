@@ -18,7 +18,7 @@ void LetLockWaiterIn(const volatile int * waiting);   // the LONG of platform/in
 void ImageLoaded();                  // a new effects image
 void EffectDataWritten();            // the game's SetEffectData; on the game's thread
 bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
-	uint32_t written = 0xFFFFFFFF, bool inRegisters = false);   // the last two: effects_path.h
+	uint32_t written = 0xFFFFFFFF);   // written: effects_path.h
 void EngineRan(const float * bins, const float * speakers);
 
 // The parts of one frame, for --sound-timing (sound_timing.h).

@@ -148,7 +148,7 @@ void EffectsPath::Say(Reason reason, int bin, int room) {
 }
 
 bool EffectsPath::Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines,
-	int room, uint32_t written, bool inRegisters) {
+	int room, uint32_t written) {
 	if (mode_ == EffectsMode::Engine) return false;
 	if (mode_ == EffectsMode::Auto) {
 		int bin = 0;
@@ -162,10 +162,7 @@ bool EffectsPath::Direct(const float * bins, float * speakers, GpEngine & gp, ui
 		frameQuiet_ = reason == NONE;
 		if (engine_) return false;
 	}
-	if (inRegisters)
-		DirectSpeakersInRegisters(bins, speakers);
-	else
-		DirectSpeakers(bins, speakers);
+	DirectSpeakersInRegisters(bins, speakers);
 	directFrames_++;
 	return true;
 }

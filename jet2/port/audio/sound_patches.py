@@ -81,7 +81,6 @@ def host_edits():
         (FILE, '\t\ts_stats.frames++;\n\t}\n}\n',
          '\t\ts_stats.frames++;\n\t}\n\tjet2audio::sound::FrameEnd();\n}\n', 1, 'timing'),
         # the mixer's float loops four at a time (audio/mixer_math.h)
-        (FILE, RESAMPLE_OLD, RESAMPLE_NEW, 1, "the resampler's dot products in vectors"),
         (FILE, '\t\tfor (int bin = 0; bin < BINS; bin++)\n'
          '\t\t\tfor (int i = 0; i < FRAME; i++) x[bin * FRAME + i] = (uint32_t)To24(bins[bin][i] * 0.5f) & 0xFFFFFF;\n',
          '\t\tjet2audio::To24Scaled(&bins[0][0], 0.5f, x, BINS * FRAME);\n', 1,
@@ -122,34 +121,6 @@ def host_edits():
          '\tstatic jet2audio::Attenuations gains;   // [jet2/port/audio] no powf for a register that has not changed\n'
          '\treturn gains.of(value);\n}\n', 1, 'no powf of the same register'),
     ]
-
-
-RESAMPLE_OLD = (
-    '\t\tfloat left = 0.0f, right = 0.0f;\n'
-    '\t\tif (mono) {\n'
-    '\t\t\tfor (int tap = 0; tap < kernel.taps; tap++)\n'
-    '\t\t\t\tleft += b.history[0][(first + tap) & (HISTORY - 1)] * (now[tap] + (next[tap] - now[tap]) * between);\n'
-    '\t\t\tright = left;\n'
-    '\t\t} else {\n'
-    '\t\t\tfor (int tap = 0; tap < kernel.taps; tap++) {\n'
-    '\t\t\t\tfloat w = now[tap] + (next[tap] - now[tap]) * between;\n'
-    '\t\t\t\tDWORD i = (DWORD)((first + tap) & (HISTORY - 1));\n'
-    '\t\t\t\tleft += b.history[0][i] * w;\n'
-    '\t\t\t\tright += b.history[1][i] * w;\n'
-    '\t\t\t}\n'
-    '\t\t}\n')
-
-RESAMPLE_NEW = (
-    '\t\tfloat left, right;\n'
-    '\t\tstatic_assert(HISTORY / 2 <= jet2audio::WINDOW_MAX);\n'
-    '\t\tif (mono) {\n'
-    '\t\t\tleft = right = jet2audio::SincDot(b.history[0], HISTORY - 1, first, now, next, between, kernel.taps);\n'
-    '\t\t} else {\n'
-    '\t\t\tfloat both[2];\n'
-    '\t\t\tjet2audio::SincDot2(b.history[0], b.history[1], HISTORY - 1, first, now, next, between, kernel.taps, both);\n'
-    '\t\t\tleft = both[0];\n'
-    '\t\t\tright = both[1];\n'
-    '\t\t}\n')
 
 
 # Lines of the log for CRI's streams (audio/stream_watch.h), in the game's CRI: CRI says nothing when a stream ends,

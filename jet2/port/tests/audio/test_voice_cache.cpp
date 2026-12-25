@@ -125,7 +125,7 @@ TEST_CASE("the step of the same register is not computed again") {
 	CHECK(kept.of(1235) != 42.0);  // another register is
 }
 
-TEST_CASE("the comparison in words says what memcmp says") {
+TEST_CASE("the comparison in words finds every changed byte, in data that is not aligned") {
 	for (uint32_t channels : { 1u, 2u }) {
 		for (uint32_t changed = 0; changed < channels * BLOCK_BYTES; changed++) {
 			std::vector<uint8_t> data = Blocks(4, channels);
@@ -133,13 +133,13 @@ TEST_CASE("the comparison in words says what memcmp says") {
 			DecodedFrom from;
 			from.remember(&data[1 + 2 * channels * BLOCK_BYTES], channels);
 			const uint32_t bytes = 4 * channels * BLOCK_BYTES;
-			CHECK(from.stillWords(data.data() + 1, bytes, 2, channels));
-			CHECK_FALSE(from.stillWords(data.data() + 1, bytes, 1, channels));
-			CHECK_FALSE(from.stillWords(data.data() + 1, bytes, -1, channels));
-			CHECK_FALSE(from.stillWords(data.data() + 1, 3 * channels * BLOCK_BYTES - 1, 2, channels));
+			CHECK(from.still(data.data() + 1, bytes, 2, channels));
+			CHECK_FALSE(from.still(data.data() + 1, bytes, 1, channels));
+			CHECK_FALSE(from.still(data.data() + 1, bytes, -1, channels));
+			CHECK_FALSE(from.still(data.data() + 1, 3 * channels * BLOCK_BYTES - 1, 2, channels));
 			data[1 + 2 * channels * BLOCK_BYTES + changed] ^= 0x10;
 			INFO("byte " << changed << " of " << channels << " channels");
-			CHECK_FALSE(from.stillWords(data.data() + 1, bytes, 2, channels));
+			CHECK_FALSE(from.still(data.data() + 1, bytes, 2, channels));
 		}
 	}
 }
