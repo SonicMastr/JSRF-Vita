@@ -17,6 +17,7 @@ Rule list, in the order translate() applies them:
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
   rule_drop_blur               (variant) texture reads without the blur taps
   rule_plain_reads             (variant) 2D reads of a pixel input without the texture scale (guide 307)
+  ranges.py                    (not in the reference) saturates and clamps proven to do nothing removed (cost)
   rule_constant_blocks         cbuffer -> uniforms of user uniform buffer 0 (guide 5.6)
   rule_texture_declarations    Texture2D/TextureCube/Texture3D -> sampler on TEXUNIT (guide 5.6)
   rule_sampler_states          SamplerState declarations removed
@@ -36,6 +37,8 @@ scalar swizzles, a scalar assigned to a vector, clip(), discard, and saturate/le
 import argparse
 import re
 import sys
+
+import ranges
 
 BLOCK_BYTES = '__bytes__'      # the key of block_layout() that holds the size of the whole block
 ROW_BYTES = 16                 # every member of the blocks is made of 16-byte rows (float4, float4x4)
@@ -1013,6 +1016,8 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
         cg = rule_drop_blur(cg)
     if not scale:
         cg = rule_plain_reads(cg)
+    if not reference:
+        cg = ranges.drop_proven_saturates(cg)   # after the variant rules: a blurred read is not known
     cg = rule_constant_blocks(cg)
     cg, samplers = rule_texture_declarations(cg)
     cg = rule_sampler_states(cg)
