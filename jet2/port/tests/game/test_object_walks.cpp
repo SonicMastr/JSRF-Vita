@@ -121,6 +121,9 @@ static int jet2_flags_kept() { return g_late; }
     static Progress * g_miscFile1Pointers[18];                                                                        \
     static Motion g_motionRecords[9];                                                                                 \
     static Motion * g_miscFile4Pointers[9];                                                                           \
+    /* pickup_repeat_game.h (M73, test_pickup_repeat.py) draws the same as the game's call */                        \
+    static void jet2_pickup_begin() {}                                                                               \
+    static void jet2_pickup_draw(Progress * model, Motion * motion, float frame) { model->Draw(motion, frame); }     \
     struct Results {};                                                                                                \
     struct ColliderSphereQuery { int mask; void * a, * b; Results * results; };                                       \
     struct Pickup {                                                                                                   \

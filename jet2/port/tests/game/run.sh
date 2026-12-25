@@ -28,6 +28,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_mesh_draw.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_stage_list.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_collision_far.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_particle_batch.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_pickup_repeat.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_file_reads.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
@@ -39,6 +40,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" 
     "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
 # one draw for a particle system (game/particle_batch.h)
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_particle_batch.cpp" -o "$out/particle_batch.o"
+# which pickups are played again (game/pickup_repeat.h)
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_pickup_repeat.cpp" -o "$out/pickup_repeat.o"
 # a mesh's box against the view volume (engine/view_box.h), its NEON form over the shim
 g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -I "$tests_dir/neon_shim" -I "$doctest" -c \
     "$tests_dir/test_view_box.cpp" -o "$out/view_box.o"
@@ -50,7 +53,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_butto
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_button_pictures.cpp" -o "$out/button_pictures.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
     "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
-    "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \
+    "$out/particle_batch.o" "$out/pickup_repeat.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \
     "$out/button_pictures.o" \
     "$repo/jet2/port/game/button_names.cpp" -o "$out/tests"
 "$out/tests"
