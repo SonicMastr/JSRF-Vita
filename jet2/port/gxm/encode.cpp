@@ -8,7 +8,6 @@
 #include <new>
 
 #include "../device/compare.h"
-#include "../profile/ab_switch.h"
 #include "texture_data.h"
 
 namespace jet2::gxm {
@@ -23,38 +22,8 @@ constexpr uint32_t kLineBytes = 64;   // of the GPU's cache (RowSet::whole_lines
 constexpr uint32_t aligned(uint32_t bytes) { return (bytes + kBlockAlignment - 1) & ~(kBlockAlignment - 1); }
 constexpr uint32_t whole_lines(uint32_t bytes) { return (bytes + kLineBytes - 1) & ~(kLineBytes - 1); }
 
-// M33a's speed switches (profile/ab_switch.h). Each way writes and draws the same, so each may turn at any draw.
-// Draws are published in the ring's groups (Ring::commit), not one by one: the release store of the head waits for the
-// writes to the uncached slot memory to finish (a barrier).
-jet2::ab::Switch group_publish("JET2_M33_GXM_PUBLISH");
-// A draw record leaves out what is the same as the draw before (records.h DrawRecord).
-jet2::ab::Switch record_as_before("JET2_M33_GXM_RECORD");
-// The vertex constants' rows are written from the runs of lines their maker made once (DrawInfo::vertex_spans), and the
-// block's lines are kept in one word; else the rows are walked bit by bit each draw (constant_rows.h).
-jet2::ab::Switch from_row_spans("JET2_M49_ROW_SPANS");
-// A draw record's writer does not compare a part whose generation it has seen (DrawInfo), compares the others in core
-// registers, and asks for the record's lines in the ring before it works out what goes into them.
-jet2::ab::Switch quick_record("JET2_M49_RECORD");
-
 // A check of the row copies has failed (check_row_copies): written at start-up, before the recording thread begins.
 bool row_copies_failed = false;
-
-// Whether `words` 32-bit words are the same, without a call of memcmp.
-template <uint32_t Words>
-bool same_words(const void* a, const void* b) {
-    uint32_t x[Words], y[Words], difference = 0;
-    std::memcpy(x, a, sizeof x);
-    std::memcpy(y, b, sizeof y);
-    for (uint32_t i = 0; i < Words; i++) difference |= x[i] ^ y[i];
-    return difference == 0;
-}
-
-// Whether `words` words differ. In core registers, or as same_words, which clang makes a NEON compare of: the answer's
-// move to a core register then waits for the NEON pipeline (device/compare.h).
-template <uint32_t Words>
-__attribute__((always_inline)) inline bool differ(const void* a, const void* b, bool in_core) {
-    return in_core ? jet2::device::words_differ_few<Words>(a, b) : !same_words<Words>(a, b);
-}
 
 // 32-bit indices narrowed to 16, two to a store: the slot is uncached memory, where whole words go out fastest.
 void write_indices16(uint8_t* to, const uint32_t* from, uint32_t count) {
@@ -219,11 +188,12 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
     assert(vertex_size <= 0xFFFF && pixel_size <= 0xFFFF);
     const bool checked = info.check_rows && info.vertex_rows != nullptr && by_rows(vertex_size);
     if (checked) vertex_constants = nullptr;   // two blocks of its own
-    // The draw's rows from its spans, unless the block it would reuse was written from a set, or has another size (its
-    // lines were clipped to its own rows): then the set is walked for it, as with the switch off.
+    // The draw's rows from its spans, whose maker made the runs of lines of its set once (constant_rows.h): the block's
+    // lines are kept in one word. Not where the block it would reuse was written from a set, or has another size (its
+    // lines were clipped to its own rows): then the set is walked for it.
     const uint32_t block_rows = vertex_size / kRowBytes;
     const RowSpans* spans = nullptr;
-    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && row_spans_usable() && from_row_spans.on() &&
+    if (info.vertex_spans != nullptr && !checked && by_rows(vertex_size) && row_spans_usable() &&
         (vertex_constants == nullptr || held_.all || (held_.by_lines && held_.block_rows == block_rows)))
         spans = info.vertex_spans;
     // The rows the slot's block lacks of those this draw reads: written into it while the GPU cannot have read it,
@@ -348,11 +318,12 @@ bool Recorder::submit(const gpu::Draw& d, const DrawInfo& info) {
 
     finish(write_draw(d, info, DrawValues{index32, strip, index_count, vertex_size, pixel_size, vertices, indices,
                                           vertex_constants, pixel_constants, whole_constants}));
-    // Published one by one, the render thread sees a draw at once. In groups, it sees at once the draw of a new target,
-    // which is what ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry
-    // at a scene's end. The rest it sees with its group, every eight records (ring.h, a few draws later), and all of
-    // them at once at the frame's end and before this thread waits for anything (Ring::wake; spec M30-D17).
-    if (!group_publish.on() || new_scene) ring_.publish();
+    // Draws reach the render thread in the ring's groups, not one by one: the release store of the head waits for the
+    // writes to the uncached slot memory to finish (a barrier). It sees at once the draw of a new target, which is what
+    // ends the scene before it (and the GPU starts on a scene only at its end), so it does not run dry at a scene's end.
+    // The rest it sees with its group, every eight records (ring.h, a few draws later), and all of them at once at the
+    // frame's end and before this thread waits for anything (Ring::wake; spec M30-D17).
+    if (new_scene) ring_.publish();
     stats_.draws++;
     return true;
 }
@@ -382,13 +353,12 @@ PixelFacts pixel_facts(const void* constants, uint32_t bytes) {
 RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, const DrawValues& v) {
     gpu::State state = d.state;
     if (v.strip) state.topology = gpu::TOPOLOGY_LINES;
-    const bool compare = sent_any_ && record_as_before.on();
-    const bool quick = quick_record.on();
-    if (quick) ring_.expect_write();
+    const bool compare = sent_any_;   // the first draw has nothing before it: all of it goes
+    ring_.expect_write();   // the record's lines in the ring are asked for before what goes into them is worked out
     // What the generations say is already in sent_.
-    const auto sent_already = [quick](uint32_t generation, uint32_t sent) {
-        return quick && generation != 0 && generation == sent;
-    };
+    const auto sent_already = [](uint32_t generation, uint32_t sent) { return generation != 0 && generation == sent; };
+    // The other parts are compared in core registers (device/compare.h).
+    using jet2::device::words_differ_few;
     uint8_t parts = v.whole_constants ? kDrawWholeConstants : 0;
     // Without a byte of them the decisions read nothing of them, as when there are none.
     const bool given = d.pixelConstants != nullptr && d.pixelConstantBytes != 0;
@@ -398,15 +368,15 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (!compare || d.colour != sent_.colour || d.depth != sent_.depth) parts |= kDrawTargets;
     static_assert(sizeof(gpu::State) % 4 == 0 && sizeof(RECT) % 4 == 0 && sizeof(gpu::Sampler) % 4 == 0, "");
     if (!compare || (!sent_already(info.view_generation, sent_view_generation_) &&
-                     (differ<4>(d.viewport, sent_.view.viewport, quick) ||
-                      differ<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor, quick))))
+                     (words_differ_few<4>(d.viewport, sent_.view.viewport) ||
+                      words_differ_few<sizeof(RECT) / 4>(&d.scissor, &sent_.view.scissor))))
         parts |= kDrawView;
     const bool same_state = compare && sent_already(info.state_generation, sent_state_generation_);
     // the topology is not the generation's: the draw's own, and a strip's is changed here
     if (!compare || (same_state ? state.topology != sent_.state.topology
-                                : differ<sizeof state / 4>(&state, &sent_.state, quick)))
+                                : words_differ_few<sizeof state / 4>(&state, &sent_.state)))
         parts |= kDrawState;
-    if (!compare || (!same_state && differ<4>(d.blendFactor, sent_.blend_factor, quick))) parts |= kDrawBlend;
+    if (!compare || (!same_state && words_differ_few<4>(d.blendFactor, sent_.blend_factor))) parts |= kDrawBlend;
     uint32_t mask = 0, samplers = 0;
     uint32_t bytes = sizeof(DrawRecord);
     for (uint32_t i = 0; i < 4; i++) {
@@ -415,7 +385,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
         bytes += sizeof(RecordPtr<gpu::Texture>);
         if (!compare || !(sent_samplers_ >> i & 1) ||
             (!sent_already(info.sampler_generation[i], sent_sampler_generation_[i]) &&
-             differ<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i], quick))) {
+             words_differ_few<sizeof(gpu::Sampler) / 4>(info.samplers[i], &sent_.samplers[i]))) {
             samplers |= 1u << i;
             bytes += sizeof(gpu::Sampler);
         }
@@ -508,7 +478,7 @@ RecordHeader* Recorder::write_draw(const gpu::Draw& d, const DrawInfo& info, con
     if (parts & kDrawRuns) part(info.runs, list_bytes(*info.runs));   // with its ranges, which follow it
     assert(at == reinterpret_cast<uint8_t*>(r) + bytes);
     sent_any_ = true;
-    // sent_ holds this draw's parts now, sent or found the same, with the switch either way.
+    // sent_ holds this draw's parts now, sent or found the same.
     sent_view_generation_ = info.view_generation;
     sent_state_generation_ = info.state_generation;
     for (uint32_t i = 0; i < 4; i++)

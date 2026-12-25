@@ -71,7 +71,7 @@ struct DrawInfo {
     uint32_t vertex_generation = 0, pixel_generation = 0;
     // And of the view (viewport and scissor), the fixed state (all of state but its topology, and the blend factor) and
     // each sampler in samplers[]: the same non-zero number again means the same bytes, which the draw record's writer
-    // then does not compare with what it sent (M49, JET2_M49_RECORD). 0: unknown, compare.
+    // then does not compare with what it sent. 0: unknown, compare.
     uint32_t view_generation = 0, state_generation = 0, sampler_generation[4] = {};
     // The uniform buffer the program reads (objects.h Shader::buffer_bytes): the block is at least this large, zero
     // past the draw's constants.
@@ -79,7 +79,7 @@ struct DrawInfo {
     // The rows of the vertex program's buffer the draw reads (constant_plan.h): only they are written into its block.
     // Null: every row. None may lie past vertex_buffer_bytes. Valid during submit.
     const RowSet* vertex_rows = nullptr;
-    // The same rows made into spans once (constant_rows.h row_spans, M49), by whoever made the set. Null: the recorder
+    // The same rows made into spans once (constant_rows.h row_spans), by whoever made the set. Null: the recorder
     // walks vertex_rows. Valid during submit.
     const RowSpans* vertex_spans = nullptr;
     bool whole_palette = false;   // vertex_rows holds all of c[] for want of a narrower set: counted
@@ -100,11 +100,10 @@ struct DrawInfo {
     const gpu::Sampler* samplers[4] = {};       // for each texture that is set; valid during submit
 };
 
-// The two row copies of JET2_M49_ROW_SPANS (constant_rows.h) against write_rows of the same whole lines, in cached
+// The two row copies from spans (constant_rows.h) against write_rows of the same whole lines, in cached
 // memory with guard bytes on both sides. Their loop is the Vita's assembly (copy_lines), which no PC test runs and which
 // JET2_GXM_ROWS=check does not reach (a checked draw is written row by row), so a boot runs this once and logs it
-// (gpu_gxm.cpp), before any draw is recorded. After a failure the Recorder walks the rows, as with the switch off, until
-// a check passes. The copies are arguments for the tests.
+// (gpu_gxm.cpp), before any draw is recorded. After a failure the Recorder walks the rows until a check passes. The copies are arguments for the tests.
 struct RowCopies {
     uint32_t (*spans)(uint8_t*, const void*, uint32_t, const RowSpans&, uint32_t) = write_spans;
     uint32_t (*lines)(uint8_t*, const void*, uint32_t, uint64_t, uint32_t) = write_lines;
@@ -190,7 +189,7 @@ private:
         bool all = true;
         uint32_t scene = 0;   // scene_ when the block was taken
         // A block written from a draw's spans holds whole lines, clipped to its own rows: its lines stand here in place
-        // of `rows` (M49, JET2_M49_ROW_SPANS).
+        // of `rows`.
         bool by_lines = false;
         uint64_t lines = 0;
         uint32_t block_rows = 0;

@@ -1,11 +1,9 @@
 // A voice's source frames into the resampler's history, as many as a mix block needs in one go.
 //
-// Jet2's Take (host/sound.cpp) fetches one frame: it looks at the loop, the end of the buffer and the format, and stores
-// into the ring. Here the loop's end, the buffer's end, the end of an ADPCM block and the ring's end bound runs, and a
-// run is converted four frames at a time. The values are the same: a 16-bit or 8-bit sample times a power of two is
-// exact as a float. The history ring is HISTORY frames with the first HISTORY_MIRROR of them a second time behind it, so
-// that a kernel reads its window in place from any start (sinc_frame.h). Jet2's Take writes the copy too (PutFrame), so
-// the two ways may take turns on a voice. A mono voice's history[1] is never read, and not written here.
+// The loop's end, the buffer's end, the end of an ADPCM block and the ring's end bound runs, and a run is converted four
+// frames at a time. The values are exact: a 16-bit or 8-bit sample times a power of two is exact as a float. The history
+// ring is HISTORY frames with the first HISTORY_MIRROR of them a second time behind it, so that a kernel reads its window
+// in place from any start (sinc_frame.h). A mono voice's history[1] is never read, and not written here.
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -18,18 +16,6 @@ constexpr int HISTORY_FRAMES = 512;    // host/sound.cpp's HISTORY, a power of t
 constexpr int HISTORY_MIRROR = 128;    // at least the longest kernel's taps: 96, a step of four (KernelFor)
 constexpr uint16_t XBOX_ADPCM_TAG = 0x0069;   // host/sound.cpp's XBOX_ADPCM
 constexpr int ADPCM_BLOCK_FRAMES = 64;
-
-// One frame into the ring and its copy, as Jet2's Take puts it.
-template <class History>
-inline void PutFrame(History & history, long long taken, float left, float right) {
-	const unsigned at = static_cast<unsigned>(taken) & (HISTORY_FRAMES - 1);
-	history[0][at] = left;
-	history[1][at] = right;
-	if (at < HISTORY_MIRROR) {
-		history[0][HISTORY_FRAMES + at] = left;
-		history[1][HISTORY_FRAMES + at] = right;
-	}
-}
 
 typedef int16_t Shorts __attribute__((vector_size(8)));
 
@@ -116,8 +102,8 @@ void IntoHistory(Buffer & b, unsigned count, bool mono, Write write) {
 	}
 }
 
-// The next `count` frames of the buffer into the history, as count calls of Jet2's Take would put them there. region is
-// host/sound.cpp's Region (total, loopStart, loopEnd, looping).
+// The next `count` frames of the buffer into the history, from `ahead`, following its loop, with silence before the
+// buffer's start and past its end. region is host/sound.cpp's Region (total, loopStart, loopEnd, looping).
 template <class Buffer, class Region, class Decode>
 void TakeFrames(Buffer & b, const Region & region, long long count, Decode decode) {
 	const bool mono = b.channels == 1;

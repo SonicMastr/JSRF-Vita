@@ -11,7 +11,6 @@
 #include <unordered_map>
 #include <utility>
 
-#include "../profile/ab_switch.h"
 #include "backend.h"
 #include "create_times.h"
 #include "decider.h"
@@ -110,11 +109,6 @@ struct KeptMeshes {
                std::to_string(bytes - cdram_bytes) + " in main memory";
     }
 };
-
-// M33a: a draw does not note the frame its textures, targets and geometry are read in. Only the memory of released
-// objects looks at it (retire), and Release notes the frame it records the release in, which no earlier draw's is past
-// (frames only count up), so a draw's note changes nothing (tests/device: a draw's memory outlives its release).
-jet2::ab::Switch release_notes_use("JET2_M33_GXM_NOTE_USE");
 
 // M33a: where the device's calls are recorded, the draws' decisions with them (backend.h): here, on a thread of their
 // own behind a ring of packets (packets.h), or there with every draw also sent whole and compared. Read once at start.
@@ -388,7 +382,7 @@ void GxmDevice::read_rows_mode() {
                                           : "gxm: constants: only the rows a draw reads are written");
     const RowCheck copied = check_row_copies();
     log("gxm: row copy check: " + std::to_string(copied.cases) + " cases, " + std::to_string(copied.failures) +
-        " failures" + (copied.failures != 0 ? "; JET2_M49_ROW_SPANS is off for this run" : ""));
+        " failures" + (copied.failures != 0 ? "; the rows are walked for this run" : ""));
 }
 
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
@@ -493,7 +487,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
-    i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.bank, i.white_2d, i.white_cube,
+    i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.white_2d, i.white_cube,
                                                        &i.stand_in_sampler, i.rows_mode, i.checked_frames,
                                                        i.runs});
     i.calls = i.backend.get();
@@ -900,12 +894,9 @@ void GxmDevice::Release(gpu::Geometry* geometry) {
 // The path every draw takes. What is made of it is the recording half's (backend.cpp).
 void GxmDevice::Submit(const gpu::Draw& draw) {
     if (!draw.vertexShader || !draw.pixelShader) return;  // device.cpp sends no such draw
-    if (!release_notes_use.on()) {
-        note_use(draw.colour);
-        note_use(draw.depth);
-        for (gpu::Texture* texture : draw.textures) note_use(texture);
-        note_use(draw.geometry);
-    }
+    // A draw does not note the frame its textures, targets and geometry are read in. Only the memory of released
+    // objects looks at that (retire), and Release notes the frame it records the release in, which no earlier draw's is
+    // past (frames only count up), so a draw's note would change nothing.
     impl_->calls->draw(draw);
 }
 

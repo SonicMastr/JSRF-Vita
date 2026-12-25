@@ -1,9 +1,8 @@
-// The decider's answers kept with the mesh (decider_memo.h, JET2_M55_KEPT_ANSWERS): every input a decision reads is in
+// The decider's answers kept with the mesh (decider_memo.h): every input a decision reads is in
 // the key, so a change of any one of them gives a new answer. Draw records are written by hand as records.h lays them
 // out and completed as the recording thread completes them.
 #include <doctest.h>
 
-#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -11,7 +10,6 @@
 #include <new>
 #include <vector>
 
-#include "../../profile/ab_switch.h"
 #include "decider.h"
 #include "draw_census.h"
 #include "objects.h"
@@ -539,23 +537,6 @@ TEST_CASE("decider: check mode decides both ways and counts a kept answer that d
     CHECK(decider.counts().differing == 1);
     CHECK(world.draw(decider) == decided(D::kKeptTexture));
     CHECK(decider.counts().differing == 1);
-}
-
-TEST_CASE("decider: with JET2_M55_KEPT_ANSWERS=0 every draw is decided") {
-    setenv("JET2_M55_KEPT_ANSWERS", "0", 1);
-    jet2::ab::start([](const char*) {});
-    World world;
-    Decider decider(counting());
-    CHECK(world.draw(decider) == decided(D::kRemovedOpaque));
-    world.texture.min_alpha = 0;   // behind the key's back: a kept answer would not see it
-    CHECK(world.draw(decider) == decided(D::kKeptTexture));
-    CHECK(decider.counts().answered == 0);
-    unsetenv("JET2_M55_KEPT_ANSWERS");
-    jet2::ab::start([](const char*) {});
-    // and on again, answers are kept again
-    CHECK(world.draw(decider) == decided(D::kKeptTexture));
-    CHECK(world.draw(decider) == decided(D::kKeptTexture));
-    CHECK(decider.counts().answered == 1);
 }
 
 TEST_CASE("decider: many draws of one mesh with inputs that come back give the decisions' answers") {

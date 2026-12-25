@@ -171,7 +171,7 @@ private:
     alignas(64) uint32_t read_ = 0;  // the consumer's own
     uint32_t head_seen_ = 0;         // head_ as the consumer last read it
     uint32_t unpublished_pops_ = 0;  // records and padding popped and not yet in tail_
-    uint32_t front_bytes_ = 0;       // of front()'s record, from its header while it was at hand (JET2_M41_RING)
+    uint32_t front_bytes_ = 0;       // of front()'s record, from its header while it was at hand
 };
 
 }  // namespace jet2::gxm

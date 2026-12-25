@@ -7,7 +7,6 @@
 #include <thread>
 #include <vector>
 
-#include "../../profile/ab_switch.h"
 #include "doctest.h"
 #include "ring_test_support.h"
 
@@ -58,26 +57,19 @@ TEST_CASE("ring: records come out in the order and with the bytes they went in")
     CHECK(f.ring.front() == nullptr);
 }
 
-TEST_CASE("ring: JET2_M41_RING: pop() steps by the size front() saw, not by the header read again") {
-    for (const bool kept : {true, false}) {
-        CAPTURE(kept);
-        setenv("JET2_M41_RING", kept ? "1" : "0", 1);
-        jet2::ab::start([](const char*) {});
-        Fixture f(1024);
-        write_record(f.ring, 1, 16);
-        write_record(f.ring, 2, 8);
-        write_record(f.ring, 3, 8);
-        const RecordHeader* first = f.ring.front();
-        REQUIRE(first != nullptr);
-        // what the consumer may not do, to see which of the two pop() uses
-        const_cast<RecordHeader*>(first)->size = 24;
-        f.ring.pop();
-        const RecordHeader* next = f.ring.front();
-        REQUIRE(next != nullptr);
-        CHECK(record_is(next, kept ? 2 : 3, 8));
-    }
-    unsetenv("JET2_M41_RING");
-    jet2::ab::start([](const char*) {});
+TEST_CASE("ring: pop() steps by the size front() saw, not by the header read again") {
+    Fixture f(1024);
+    write_record(f.ring, 1, 16);
+    write_record(f.ring, 2, 8);
+    write_record(f.ring, 3, 8);
+    const RecordHeader* first = f.ring.front();
+    REQUIRE(first != nullptr);
+    // what the consumer may not do, to see which of the two pop() uses
+    const_cast<RecordHeader*>(first)->size = 24;
+    f.ring.pop();
+    const RecordHeader* next = f.ring.front();
+    REQUIRE(next != nullptr);
+    CHECK(record_is(next, 2, 8));
 }
 
 TEST_CASE("ring: room_for() is where the next record will lie, or null where reserve() would pad or wait") {

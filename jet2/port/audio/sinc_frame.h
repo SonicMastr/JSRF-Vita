@@ -1,5 +1,5 @@
-// A voice's 32 output samples of a mix block through its resampler's kernel at once, in place of Jet2's loop of one
-// sample (host/sound.cpp's MixVoice): the positions in fixed point (voice_position.h), the source frames the whole block
+// A voice's 32 output samples of a mix block through its resampler's kernel at once (in host/sound.cpp's MixVoice):
+// the positions in fixed point (voice_position.h), the source frames the whole block
 // needs taken first (source_frames.h), then the kernel's dot products with the weights, the frames and the sums in
 // vector registers.
 //

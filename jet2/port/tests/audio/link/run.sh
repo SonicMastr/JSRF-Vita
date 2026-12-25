@@ -15,7 +15,7 @@ mkdir -p "$out"
 trap 'rm -f "$out/sound_new.cpp" "$out/sound_today.cpp" "$out/sound_before.cpp" "$out/spatial_new.cpp"' EXIT
 
 export JET2
-# new: as the port builds it; today: without the mixer's faster ways (audio/mixer_patches.py); before: without the link
+# new: as the port builds it; today: with Jet2's own loops (no audio/mixer_patches.py); before: without the link
 python3 -B "$here/patched_sound.py" "$out/sound_new.cpp"
 python3 -B "$here/patched_sound.py" "$out/spatial_new.cpp"
 python3 -B "$here/patched_sound.py" "$out/sound_today.cpp" --today
@@ -29,7 +29,7 @@ common=(-std=c++17 -w -pthread -I"$here/shim" -I"$port/include" -I"$audio" -I"$J
 build() {
     local name="$1" sound="$2" spatial="$3" driver="$4"
     shift 4
-    local sources=("$driver" "$spatial" "$port/profile/ab_switch.cpp")
+    local sources=("$driver" "$spatial")
     for part in "${engine[@]}"; do sources+=("$audio/$part.cpp"); done
     g++ "${common[@]}" "$@" -DSOUND_SOURCE="\"$sound\"" "${sources[@]}" -o "$out/$name"
 }
@@ -63,30 +63,24 @@ for case in "0 0" "1 0" "3 0" "0 1"; do
 done
 rm -f "$out/before.bin" "$out/new.bin"   # the game's sound code made them
 
-# The mixer's faster ways against the mixer without them: the same play positions and states, and the sound within
-# -90 dB, with every switch on, with every one off (the same bytes), and with all of them turning every few frames.
+# The mixer as the port builds it against Jet2's own loops (without audio/mixer_patches.py): the same play positions and
+# states, and the sound within -90 dB.
 build mixer_today "$out/sound_today.cpp" "$JET2/host/spatial.cpp" "$here/test_mixer_compare.cpp" -O2
-build mixer_new "$out/sound_new.cpp" "$out/spatial_new.cpp" "$here/test_mixer_compare.cpp" -O2 -DMIXER_SWITCHES
+build mixer_new "$out/sound_new.cpp" "$out/spatial_new.cpp" "$here/test_mixer_compare.cpp" -O2
 
-# compare <frames> <voice> <output> <xboxdsp> <switches>
+# compare <frames> <voice> <output> <xboxdsp>
 compare() {
-    "$out/mixer_today" "$out/before.bin" "$out/before.pos" "$1" "$2" "$3" "$4" on
-    "$out/mixer_new" "$out/new.bin" "$out/new.pos" "$1" "$2" "$3" "$4" "$5"
+    "$out/mixer_today" "$out/before.bin" "$out/before.pos" "$1" "$2" "$3" "$4"
+    "$out/mixer_new" "$out/new.bin" "$out/new.pos" "$1" "$2" "$3" "$4"
     cmp "$out/before.pos" "$out/new.pos"
-    echo "voice $2, output $3, xboxdsp $4, switches $5: the same positions"
-    if [ "$5" = off ]; then
-        cmp "$out/before.bin" "$out/new.bin"
-        echo "  and the same samples"
-    else
-        python3 -B "$here/compare_mixers.py" "$out/before.bin" "$out/new.bin"
-    fi
+    echo "voice $2, output $3, xboxdsp $4: the same positions"
+    python3 -B "$here/compare_mixers.py" "$out/before.bin" "$out/new.bin"
 }
 for case in "0 0" "1 0" "3 0" "0 1"; do
     read -r output xbox <<<"$case"
-    for switches in on off turn; do compare 12000 -1 "$output" "$xbox" "$switches"; done
+    compare 12000 -1 "$output" "$xbox"
 done
-for voice in $(seq 0 12); do compare 4000 "$voice" 0 0 on; done
-compare 4000 9 0 0 turn
+for voice in $(seq 0 12); do compare 4000 "$voice" 0 0; done
 # loud: the limiter turns the sum down now and then
-for switches in on off turn; do compare 8000 -2 0 0 "$switches"; done
+compare 8000 -2 0 0
 rm -f "$out/before.bin" "$out/new.bin" "$out/before.pos" "$out/new.pos"   # the game's sound code made them

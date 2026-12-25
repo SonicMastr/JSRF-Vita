@@ -80,8 +80,8 @@ void ImageLoaded() { s_path.ImageLoaded(); }
 void EffectDataWritten() { s_path.EffectDataWritten(); }
 
 bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
-	uint32_t written, bool inRegisters) {
-	s_direct = s_path.Direct(bins, speakers, gp, reverbGainsWord, delayLines, room, written, inRegisters);
+	uint32_t written) {
+	s_direct = s_path.Direct(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
 	if (const char * line = s_path.Message()) HostLog("%s", line);
 	return s_direct;
 }

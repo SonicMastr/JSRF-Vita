@@ -4,19 +4,16 @@
 #include <cstring>
 
 #include "../device/compare.h"
-#include "../profile/ab_switch.h"
 
 namespace jet2::gxm {
 namespace {
 
-// M41: the compares each draw makes of its state, viewport and samplers are words in core registers, not calls of
-// newlib's memcmp (a loop with a branch a word). Off: memcmp.
-jet2::ab::Switch compare_words("JET2_M41_COMPARE");
-
+// The compares each draw makes of its state, viewport and samplers are of words in core registers, not calls of
+// newlib's memcmp (a loop with a branch a word).
 template <uint32_t Size>
 bool same_bytes(const void* a, const void* b) {
     static_assert(Size % 4 == 0, "");
-    return compare_words.on() ? !jet2::device::words_differ_few<Size / 4>(a, b) : std::memcmp(a, b, Size) == 0;
+    return !jet2::device::words_differ_few<Size / 4>(a, b);
 }
 
 uint32_t address_word(uint8_t mode, const TextureShapeFacts& texture, Gaps& gaps) {

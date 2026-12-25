@@ -9,10 +9,6 @@ static_assert(static_cast<int>(ShaderStage::kVertex) == gpu::STAGE_VERTEX &&
                   static_cast<int>(ShaderStage::kPixel) == gpu::STAGE_PIXEL,
               "the bank numbers stages as gpu.h does");
 
-// textureScale of the pixel constants, a float4 a stage (tools/jet2shaders/translate.py lays the block out).
-constexpr size_t kTextureScaleOffset = 336;
-constexpr unsigned kTextureStages = 4;
-
 BlendFactor blend_factor(uint8_t value, bool alpha_channel, bool* approximated) {
     switch (value) {
         case gpu::BLEND_ZERO: return BlendFactor::kZero;
@@ -136,36 +132,6 @@ ShaderRef resolve_reference(const Bank& bank, const Bank& reference, const Shade
     found.noblur_noscale = if_held(main.noblur_noscale, ShaderVariant::kNoBlurNoScale);
     found.noblur_notest_noscale = if_held(main.noblur_notest_noscale, ShaderVariant::kNoBlurNoTestNoScale);
     return found;
-}
-
-bool blur_is_off(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
-    if (pixel.noblur < 0 || pixel_constants == nullptr || bytes < kTextureScaleOffset + kTextureStages * 16)
-        return false;
-    const uint8_t sampled = bank.at(static_cast<uint32_t>(pixel.full)).samplers;
-    const uint8_t* constants = static_cast<const uint8_t*>(pixel_constants);
-    for (unsigned stage = 0; stage < kTextureStages; ++stage) {
-        if (!(sampled >> stage & 1)) continue;
-        float step;   // textureScale[stage].z
-        std::memcpy(&step, constants + kTextureScaleOffset + 16 * stage + 8, sizeof step);
-        if (step != 0.0f) return false;
-    }
-    return true;
-}
-
-bool scale_is_one(const Bank& bank, const ShaderRef& pixel, const void* pixel_constants, size_t bytes) {
-    if (pixel.noblur_noscale < 0 || pixel_constants == nullptr ||
-        bytes < kTextureScaleOffset + kTextureStages * 16)
-        return false;
-    const BankProgram program = bank.at(static_cast<uint32_t>(pixel.full));
-    const unsigned sampled = program.samplers & ~program.cubes;
-    const uint8_t* constants = static_cast<const uint8_t*>(pixel_constants);
-    for (unsigned stage = 0; stage < kTextureStages; ++stage) {
-        if (!(sampled >> stage & 1)) continue;
-        float scale[2];   // textureScale[stage].xy
-        std::memcpy(scale, constants + kTextureScaleOffset + 16 * stage, sizeof scale);
-        if (scale[0] != 1.0f || scale[1] != 1.0f) return false;
-    }
-    return true;
 }
 
 FragmentPatch fragment_patch(const gpu::State& state, gpu::Format target, bool* approximated) {

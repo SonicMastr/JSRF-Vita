@@ -156,16 +156,8 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
 | `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
-| `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
-| `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
-| `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
-| `JET2_M33_MIX_VOICE` | mixer | a voice's 32 samples are made at once (`audio/sinc_frame.h`) |
-| `JET2_M33_MIX_WALK` | mixer | only the buffers that can need it are looked at (`audio/awake_voices.h`) |
-| `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
-| `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
 | `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
-| `JET2_M34_RUNS` | device | while the runs are tested (`JET2_GXM_RUNS`), only the runs of a kept mesh that may show are drawn |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 
@@ -190,7 +182,7 @@ Set it with `--env JET2_GXM_RUNS=<value>`.
 |---|---|
 | `0` | no runs are made; every draw is whole |
 | `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
-| `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
+| `1` | the runs are made and only the ranges that may show are drawn |
 | unset (default) or `auto` | as `1` while the GPU's vertex job is what costs: the runs are tested while the mean of the last 30 frames' vertex jobs is above 15 ms, and not again below 11 ms; while off, a draw costs one look at a flag. The picture is the same either way |
 | `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
 
@@ -256,18 +248,15 @@ m52: a particle system takes the game's path: no program in the shader bank
 With them the first line reads `is in the shader bank`, once for each of the four a stage uses. A system the batch
 does not take for another reason logs its own `takes the game's path:` line, once a reason.
 
-## What a draw takes over from the one before (`JET2_M41_*`, `JET2_GXM_CHANGES`)
+## What a draw takes over from the one before (`JET2_GXM_CHANGES`)
 
 Most of a frame's draws are like the one before them in most parts. The render thread skips the work of a part that is
-made of the same values as the last draw's; the calls libgxm gets are the same either way (`tests/sink`). Each step has
-a speed switch (on unless `=0`):
-
-| Switch | What it keeps |
-|---|---|
-| `JET2_M41_PROGRAMS` | a draw whose programs are made of what the last one's were (shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's key (`gxm_sink.h` `ProgramsKey`) |
-| `JET2_M41_COMPARE` | each draw's compares of its state, viewport and samplers with the last ones are words in core registers, not calls of `memcmp` (`device/compare.h`) |
-| `JET2_M41_GEOMETRY` | a draw of a kept mesh takes its counts and addresses from the line of the mesh's handle that it reads anyway, not from a second line behind it (`gxm/geometry.h` `GeometryWords`) |
-| `JET2_M41_RING` | the ring's consumer steps past a record by the size it read when it took it, not by the record's header read again after the draw (`gxm/ring.cpp`) |
+made of the same values as the last draw's (`tests/sink`): a draw whose programs are made of what the last one's were
+(shaders, state, vertex form, target format, variants) takes them without building the fragment patch and the cache's
+key (`gxm_sink.h` `ProgramsKey`); the compares of its state, viewport and samplers with the last ones are of words in
+core registers (`device/compare.h`); a draw of a kept mesh takes its counts and addresses from the line of the mesh's
+handle that it reads anyway (`gxm/geometry.h` `GeometryWords`); and the ring's consumer steps past a record by the size
+it read when it took it (`gxm/ring.cpp`).
 
 `JET2_GXM_CHANGES=1` counts, for every draw, which parts are as the draw before had them, and logs the means a frame
 once a second (`gxm/draw_changes.h`):
@@ -298,27 +287,23 @@ are held back until a draw, and only the rows and stages that changed are record
 `held_textures.h`). A draw calls the frame
 phases' first-draw mark only while a frame's first draw is waited for.
 
-## The speed switches of M49 (`JET2_M49_*`)
+## The encode thread's work on a draw (`JET2_M49_COUNT`)
 
-The encode thread's work on a draw, done another way with the same records and constant blocks; on by default,
-`--env <NAME>=0` or `JET2_AB=<name>` as for M33.
-
-| Switch | What it changes |
-|---|---|
-| `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
-| `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |
-| `JET2_M49_ANSWERS` | the blur and scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units are filled and looked at for a target in one walk |
+The vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the
+lines a block holds are one 64-bit word (`gxm/constant_rows.h`). The draw record's writer does not compare a part whose
+generation it has sent, compares the rest in core registers and asks for the record's ring lines ahead. The blur and
+scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units
+are filled and looked at for a target in one walk.
 
 `--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
 runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.
 
-## The decider's answers kept with the mesh (`JET2_M55_KEPT_ANSWERS`)
+## The decider's answers kept with the mesh
 
 Whether a draw keeps its alpha test, is drawn without blending or is left out is decided on the encode thread
 (`gxm/decider.h`). A kept mesh remembers the answer for its last two sets of inputs (`gxm/decider_memo.h`): programs,
 textures and what is known of their alpha, sampler modes, the state the decisions read, the pixel and vertex alpha facts.
-A draw with the same inputs takes the answer. On by default, `=0` off, `JET2_AB=JET2_M55_KEPT_ANSWERS` in turns. A draw
-with a border sampler is always decided.
+A draw with the same inputs takes the answer. A draw with a border sampler is always decided.
 
 `JET2_GXM_DECIDER=check` decides every draw both ways and logs a line a second; anything but 0 is a fault:
 

@@ -228,8 +228,7 @@ TEST_CASE("bins known to hold nothing need no look, and the choice stays the sam
 		}
 		if (frame % 5 == 0) written |= seed;   // a bin marked and still empty
 		const bool direct = plain.Direct();
-		REQUIRE(marked.path.Direct(marked.bins.data(), marked.speakers.data(), marked.gp, GAINS, DELAYS, -10000, written,
-			true) == direct);
+		REQUIRE(marked.path.Direct(marked.bins.data(), marked.speakers.data(), marked.gp, GAINS, DELAYS, -10000, written) == direct);
 		if (direct) REQUIRE(memcmp(plain.speakers.data(), marked.speakers.data(), 6 * 32 * sizeof(float)) == 0);
 	}
 }

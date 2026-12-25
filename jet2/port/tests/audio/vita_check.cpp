@@ -12,11 +12,9 @@ double UseVoiceCache(const uint8_t * data, uint32_t bytes, long long block, long
 	return from.still(data, bytes, block, 2) ? step.of(pitch_register) : 0.0;
 }
 
-float UseMixerMath(const float * ring, const float * weights, uint32_t * words) {
-	float both[2];
-	jet2audio::SincDot2(ring, ring, 511, 3, weights, weights, 0.5f, 64, both);
-	jet2audio::To24Scaled(ring, 0.5f, words, 1024);
-	return both[0] + jet2audio::SincDot(ring, 511, 3, weights, weights, 0.5f, 64) + jet2audio::Lowest64(weights);
+float UseMixerMath(const float * bins, const float * gains, uint32_t * words) {
+	jet2audio::To24Scaled(bins, 0.5f, words, 1024);
+	return jet2audio::Lowest64(gains);
 }
 
 // A stand-in for host/sound.cpp's Buffer with what voice_link.h names, so that its templates are compiled for the Vita.

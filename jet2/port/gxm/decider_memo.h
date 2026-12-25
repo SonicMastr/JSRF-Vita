@@ -1,4 +1,4 @@
-// What the decider answered for a kept mesh, kept with the mesh (JET2_M55_KEPT_ANSWERS): a mesh drawn again with the same
+// What the decider answered for a kept mesh, kept with the mesh: a mesh drawn again with the same
 // programs, textures, samplers, state and the few constants the decisions read gets the same answer, and that is nearly
 // every draw of nearly every frame. DecisionKey is everything the decisions read of a draw of kept geometry that can
 // differ from one draw of the mesh to the next; decider.cpp make_key fills it.

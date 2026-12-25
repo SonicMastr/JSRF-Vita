@@ -1,6 +1,6 @@
 // The mixer's loops after a voice's samples are made (host/sound.cpp's MixVoice and Frame, host/spatial.cpp) in vector
 // registers: a volume ramping into a mix bin, a 3D voice's low passes, the fold of the game's six speaker channels into
-// two, and the limiter while it has nothing to do (JET2_M33_MIX_BUS).
+// two, and the limiter while it has nothing to do.
 #pragma once
 #include <stdint.h>
 

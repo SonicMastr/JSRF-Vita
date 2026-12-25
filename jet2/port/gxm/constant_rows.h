@@ -112,7 +112,7 @@ inline uint32_t write_rows(uint8_t* to, const void* from, uint32_t from_bytes, c
     return written;
 }
 
-// ---- the same rows made into spans once (M49, JET2_M49_ROW_SPANS) ----------------------------------------------------
+// ---- the same rows made into spans once -----------------------------------------------------------------------------
 // A program's rows are the same draw after draw, so the walk over their bits is done once: which lines of the GPU's
 // cache they lie in (a word, bit n for rows 4n to 4n + 3), and the runs of those lines. A draw then copies the runs and
 // compares words, and no RowSet goes through the stack. write_spans writes the bytes write_rows writes for the whole

@@ -6,16 +6,12 @@
 #include <new>
 
 #include "geometry.h"
-#include "../profile/ab_switch.h"
 #include "objects.h"
 #include "region.h"
 
 namespace jet2::gxm {
 
 namespace {
-
-// A mesh's draw with the inputs of an earlier one takes its answer (decider_memo.h); else every draw is decided.
-jet2::ab::Switch kept_answers("JET2_M55_KEPT_ANSWERS");
 
 // A draw as the decisions see it: what its record says, with what the records before it left out filled in.
 struct DecisionDraw {
@@ -268,10 +264,10 @@ void Decider::draw(DrawRecord& r) {
     DrawFound found;
     read_draw_record(r, parts_, found);
     if (found.pixel_facts) take_pixel_facts(found.pixel_facts);
-    const bool keep_answers = kept_answers.on();
     const bool examine = options_.count || options_.check;
     DecisionKey key;
-    if (geometry == nullptr || !(keep_answers || examine) || !make_key(r, found, key)) {
+    // A mesh's draw with the inputs of an earlier one takes its answer (decider_memo.h).
+    if (geometry == nullptr || !make_key(r, found, key)) {
         if (examine && geometry != nullptr) {   // a border sampler
             ++counts_.kept;
             ++counts_.bordered;
@@ -281,7 +277,7 @@ void Decider::draw(DrawRecord& r) {
     }
     if (examine) {
         if (options_.count) count_inputs(geometry, key);
-        give(r, examined(r, found, geometry->decision_memo, key, keep_answers));
+        give(r, examined(r, found, geometry->decision_memo, key));
         return;
     }
     if (const DecisionAnswer* const kept = geometry->decision_memo.find(key)) {
@@ -384,14 +380,14 @@ void Decider::give(DrawRecord& r, DecisionAnswer answer) {
 }
 
 DecisionAnswer Decider::examined(const DrawRecord& r, const DrawFound& found, DecisionMemo& memo,
-                                 const DecisionKey& key, bool keep_answers) {
+                                 const DecisionKey& key) {
     ++counts_.kept;
     const DecisionAnswer* const kept = memo.find(key);
-    if (kept && (keep_answers || options_.check)) ++counts_.answered;
-    if (kept && keep_answers && !options_.check) return *kept;
+    if (kept) ++counts_.answered;
+    if (kept && !options_.check) return *kept;
     const DecisionAnswer answer = decide(r, found);
     if (kept && options_.check && !(*kept == answer)) ++counts_.differing;
-    if (keep_answers || options_.check) memo.keep(key, answer);
+    memo.keep(key, answer);
     return answer;
 }
 

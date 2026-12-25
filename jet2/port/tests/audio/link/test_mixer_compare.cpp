@@ -4,19 +4,9 @@
 // every frame to another: the second must be the same byte for byte, the first within -90 dB.
 //
 //   mixer_compare <samples> <positions> <frames> <voice, -1 for all, -2 for all of them loud> <spatial output> <xboxdsp>
-//       <switches>
 //
 // Loud: every voice at full volume, the 2D ones into the front pair four times over, so that the limiter turns the sum down now and then and lets it back up.
-//
-// switches, of the build with the faster ways (-DMIXER_SWITCHES): on, off (every one of them off) or turn (they all
-// turn every few frames, so that a voice's state goes back and forth between the two ways).
 #include "harness.h"
-
-#include <string>
-
-#ifdef MIXER_SWITCHES
-#include "../../../audio/mixer_switches.h"
-#endif
 
 namespace {
 
@@ -165,8 +155,8 @@ void Call(int kind, long frame) {
 }  // namespace
 
 int main(int argc, char ** argv) {
-	if (argc != 8) {
-		fprintf(stderr, "usage: mixer_compare <samples> <positions> <frames> <voice> <output> <xboxdsp> <on|off|turn>\n");
+	if (argc != 7) {
+		fprintf(stderr, "usage: mixer_compare <samples> <positions> <frames> <voice> <output> <xboxdsp>\n");
 		return 2;
 	}
 	FILE * samples = fopen(argv[1], "wb"), * positions = fopen(argv[2], "wb");
@@ -175,15 +165,6 @@ int main(int argc, char ** argv) {
 	s_loud = voice == -2;
 	const spatial::Output output = (spatial::Output)atoi(argv[5]);
 	g_options.xboxDsp = atoi(argv[6]);
-	const std::string switches = argv[7];
-#ifdef MIXER_SWITCHES
-	const char * const names = "JET2_M33_MIX_VOICE,JET2_M33_MIX_BUS,JET2_M33_MIX_WALK,JET2_M33_MIX_DIRECT";
-	if (switches == "off")
-		for (const char * name : { "JET2_M33_MIX_VOICE", "JET2_M33_MIX_BUS", "JET2_M33_MIX_WALK", "JET2_M33_MIX_DIRECT" })
-			setenv(name, "0", 1);
-	if (switches == "turn") setenv("JET2_AB", names, 1), setenv("JET2_AB_SECONDS", "1", 1);
-	jet2::ab::start([](const char *) {});
-#endif
 	spatial::Configure(output);
 	const int channels = spatial::Channels(output);
 
@@ -199,9 +180,6 @@ int main(int argc, char ** argv) {
 	static float out[FRAME * spatial::MAX_CHANNELS];
 	long heard = 0, limited = 0;
 	for (long frame = 0; frame < frames; frame++) {
-#ifdef MIXER_SWITCHES
-		jet2::ab::frame_end((uint64_t)(frame + 1) * 150000);   // a turn every seven frames
-#endif
 		if (Random(3) == 0) {
 			const int kind = only >= 0 ? only : (int)Random(KINDS);
 			Call(kind, frame);

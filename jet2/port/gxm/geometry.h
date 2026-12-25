@@ -49,7 +49,7 @@ struct KeptGeometry {
 };
 
 // What a draw reads of a kept mesh. The mesh's gpu::Geometry holds a copy of it in the line the render thread reads at
-// every draw anyway, so that the draw does not read the KeptGeometry's (M41). Fixed once the mesh is reserved.
+// every draw anyway, so that the draw does not read the KeptGeometry's. Fixed once the mesh is reserved.
 struct GeometryWords {
     const uint8_t* vertices = nullptr;
     const uint8_t* indices = nullptr;

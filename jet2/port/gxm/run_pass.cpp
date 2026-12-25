@@ -8,7 +8,6 @@
 #include <functional>
 #include <new>
 
-#include "../profile/ab_switch.h"
 #include "encode.h"
 #include "geometry.h"
 #include "objects.h"
@@ -18,9 +17,6 @@
 namespace jet2::gxm {
 
 namespace {
-
-// M34: whether the runs of kept meshes are tested and only what may show drawn, with JET2_GXM_RUNS=1.
-jet2::ab::Switch draw_runs("JET2_M34_RUNS");
 
 constexpr uint32_t kConstantBytes = 4096;   // past every program's block: a header of 320 bytes and c[192]
 
@@ -148,7 +144,6 @@ void RunPass::attach(const gpu::Draw& draw, DrawInfo& info) {
     if (!testing_) return;   // no mode, or auto while the GPU's vertex job is light
     const gpu::Geometry* const geometry = draw.geometry;
     if (geometry == nullptr) return;
-    if (mode_ != RunsMode::kCount && !draw_runs.on()) return;
     // A draw that will not be tested is refused at once, from what every draw reads of its objects: the geometry's
     // box says whether it has runs and of which triangles (none: a mesh of one run, too).
     const CellOrder order = cell_order(draw.state);

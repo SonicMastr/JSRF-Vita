@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <thread>
 
-#include "../../profile/ab_switch.h"
 #include "alpha.h"
 #include "pass_type.h"
 #include "sink_rig.h"
@@ -1151,23 +1150,10 @@ TEST_CASE("kept geometry whose runs were tested is drawn a range at a time, and 
 
 namespace {
 
-// A speed switch set for one test (profile/ab_switch.h reads the environment at start).
-struct Switched {
-    Switched(const char* name, const char* value) : name_(name) {
-        setenv(name, value, 1);
-        jet2::ab::start([](const char*) {});
-    }
-    ~Switched() {
-        unsetenv(name_);
-        jet2::ab::start([](const char*) {});
-    }
-    const char* const name_;
-};
-
 // Draws in which one thing the programs are made of changes at a time, and some that change nothing of them; the log of
-// the calls, and in `kept` the draws that took the programs of the one before.
-Lines varied_draws(bool keep, uint32_t& kept) {
-    const Switched switched("JET2_M41_PROGRAMS", keep ? "1" : "0");
+// the calls, and in `kept` the draws that took the programs of the one before. With `ask_always` the sink forgets the
+// last draw's programs before each draw (release_shader), so every draw asks the cache.
+Lines varied_draws(bool ask_always, uint32_t& kept) {
     Rig rig;
     MainTargets main(rig);
     gpu::Texture half, half_depth;
@@ -1202,57 +1188,62 @@ Lines varied_draws(bool keep, uint32_t& kept) {
 
     fake_gxm::clear_log();
     const uint32_t before = rig.sink->programs_kept();
+    const auto submit = [&](const gpu::Draw& draw, bool without_blur = false, bool blend_off = false,
+                            bool without_scale = false) {
+        if (ask_always) rig.sink->release_shader(nullptr);
+        rig.submit(draw, without_blur, blend_off, without_scale);
+    };
     gpu::Draw d = rig.draw(&main.colour, &main.depth);
-    rig.submit(d);
-    rig.submit(d);                                   // kept
+    submit(d);
+    submit(d);                                       // kept
     d.state.cull = gpu::CULL_NONE;
-    rig.submit(d);
-    rig.submit(d);                                   // kept
+    submit(d);
+    submit(d);                                       // kept
     d.state.blendEnable = 1;
     d.state.srcColour = gpu::BLEND_SRC_ALPHA;
     d.state.dstColour = gpu::BLEND_INV_SRC_ALPHA;
-    rig.submit(d);
-    rig.submit(d, false, true);                      // drawn opaque
+    submit(d);
+    submit(d, false, true);                          // drawn opaque
     d.pixelShader = &rig.cut_shader;
-    rig.submit(d);
+    submit(d);
     rig.alpha = static_cast<uint8_t>(AlphaDecision::kRemovedOpaque);
-    rig.submit(d);                                   // without the alpha test
+    submit(d);                                       // without the alpha test
     rig.alpha = 0;
     d.pixelShader = &rig.pixel_shader;
-    rig.submit(d, true);                             // without the blur taps
-    rig.submit(d, true, false, true);                // and without the texture scale
-    rig.submit(d, true, false, true);                // kept
+    submit(d, true);                                 // without the blur taps
+    submit(d, true, false, true);                    // and without the texture scale
+    submit(d, true, false, true);                    // kept
     std::vector<float> wider(3 * 10);
     d.vertices = wider.data();
     d.stride = 40;
-    rig.submit(d);
+    submit(d);
     d.viewport[2] = 320;
-    rig.submit(d);                                   // kept: a viewport is no part of the programs
+    submit(d);                                       // kept: a viewport is no part of the programs
     d.pixelShader = &rig.cut_shader;                 // only the pixel shader, and back
-    rig.submit(d);
+    submit(d);
     d.pixelShader = &rig.pixel_shader;
-    rig.submit(d);
+    submit(d);
     d.vertexShader = &missing;                       // only the vertex shader (the fallback's), and back
-    rig.submit(d);
+    submit(d);
     d.vertexShader = &rig.vertex_shader;
-    rig.submit(d);
+    submit(d);
     d.colour = &half;                                // kept: another target, the same format
     d.depth = &half_depth;
-    rig.submit(d);
+    submit(d);
     d.colour = &main.colour;
     d.depth = &main.depth;
-    rig.submit(d);                                   // kept
+    submit(d);                                       // kept
     d.vertices = nullptr;
     d.indices = nullptr;
     d.indexCount = 0;
     d.stride = 0;
     d.geometry = &packed;
-    rig.submit(d);
+    submit(d);
     d.geometry = &repacked;                          // the same stride, other attribute formats
-    rig.submit(d);
-    rig.submit(d);                                   // kept
+    submit(d);
+    submit(d);                                       // kept
     d.geometry = &large;                             // 32-bit indices
-    rig.submit(d);
+    submit(d);
     kept = rig.sink->programs_kept() - before;
     return Rig::normalized();
 }
@@ -1261,8 +1252,8 @@ Lines varied_draws(bool keep, uint32_t& kept) {
 
 TEST_CASE("a draw takes the programs of the one before when all they are made of is the same, with the same calls") {
     uint32_t kept = 0, asked = 0;
-    const Lines with = varied_draws(true, kept);
-    const Lines without = varied_draws(false, asked);
+    const Lines with = varied_draws(false, kept);
+    const Lines without = varied_draws(true, asked);
     CHECK(kept == 7);
     CHECK(asked == 0);
     CHECK(with == without);
@@ -1322,7 +1313,7 @@ TEST_CASE("JET2_GXM_CHANGES logs the counts once a second, and nothing without i
     }
 }
 
-TEST_CASE("JET2_M41_GEOMETRY: a draw of a kept mesh reads it from the mesh's own line, with the same calls") {
+TEST_CASE("a draw of a kept mesh reads it from the mesh's own line") {
     static_assert(alignof(gpu::Geometry) == 32, "");
     Rig rig;
     MainTargets main(rig);
@@ -1339,20 +1330,16 @@ TEST_CASE("JET2_M41_GEOMETRY: a draw of a kept mesh reads it from the mesh's own
     d.indexCount = 0;
     d.stride = 0;
     jet2gxm::KeptGeometry* const kept = quad.kept;
-    for (const bool line : {true, false}) {
-        CAPTURE(line);
-        const Switched switched("JET2_M41_GEOMETRY", line ? "1" : "0");
-        rig.submit(d);   // whatever is set once is set
-        fake_gxm::clear_log();
-        rig.submit(d);
-        const Lines own = Rig::normalized();
-        CHECK(fake_gxm::lines("draw")[0].find(" n=6") != std::string::npos);
-        // the KeptGeometry behind the handle changed for another mesh's: the line does not notice, the pointer does
-        quad.kept = other.kept;
-        fake_gxm::clear_log();
-        rig.submit(d);
-        CHECK((Rig::normalized() == own) == line);
-        CHECK(fake_gxm::lines("draw")[0].find(line ? " n=6" : " n=3") != std::string::npos);
-        quad.kept = kept;
-    }
+    rig.submit(d);   // whatever is set once is set
+    fake_gxm::clear_log();
+    rig.submit(d);
+    const Lines own = Rig::normalized();
+    CHECK(fake_gxm::lines("draw")[0].find(" n=6") != std::string::npos);
+    // the KeptGeometry behind the handle changed for another mesh's: the line does not notice
+    quad.kept = other.kept;
+    fake_gxm::clear_log();
+    rig.submit(d);
+    CHECK(Rig::normalized() == own);
+    CHECK(fake_gxm::lines("draw")[0].find(" n=6") != std::string::npos);
+    quad.kept = kept;
 }
