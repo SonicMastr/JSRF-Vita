@@ -213,7 +213,10 @@ class PatchedDevice(unittest.TestCase):
         device = patched('device.cpp')
         self.assertIn('static_assert(PIXEL_KEY_USED == 48', device)
         self.assertIn('\tstatic uint32_t pixelKey[PIXEL_KEY_SIZE];', device)
-        self.assertEqual(device.count('MakePixelKey('), 1)
+        # by the draw that needs a new shader, and for a dump that prints the key of a shader the memo knew
+        self.assertEqual(device.count('MakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);'), 2)
+        self.assertEqual(device.count('MakePixelKey('), 2)
+        self.assertIn('if (Dumping() && !jet2_keyMade) {', device)
 
     def test_every_tick_is_asked_before_the_skip_rule(self):
         body = function(patched('device.cpp'), 'extern "C" int HostSkipDraw(void) {')

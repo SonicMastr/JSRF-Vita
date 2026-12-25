@@ -1032,6 +1032,7 @@ PIXEL_MEMO = [
      '\t\t\t                               jet2::device::prepared_parts.take_key_windows());\n'
      '\t\t\tjet2_known = jet2_digests.find(jet2_digest);\n'
      '\t\t}\n'
+     '\t\tjet2_keyMade = !jet2_known;\n'
      '\t\tif (jet2_known) {\n'
      '\t\t\tjet2_pixel = static_cast<gpu::Shader *>(const_cast<void *>(jet2_known));\n'
      '\t\t} else {\n'
@@ -1043,6 +1044,14 @@ PIXEL_MEMO = [
      '\t\t\t}\n'
      '\t\t\tif (jet2_ask) jet2_digests.put(jet2_digest, jet2_pixel);\n'
      '\t\t}\n', 1, 'a state seen before costs one compare'),
+    ('device.cpp', '\tif (jet2::device::prepared_parts.pixel_key(jet2_keyInputs)) {\n',
+     '\tstatic bool jet2_keyMade;   // pixelKey is the last state\'s: a memo\'s answer leaves an older one there\n'
+     '\tif (jet2::device::prepared_parts.pixel_key(jet2_keyInputs)) {\n', 1, 'the key a dump prints'),
+    before('device.cpp', 'DumpDraw(programmed ? object : nullptr, fixed, attributes, pixelKey, place);',
+           'if (Dumping() && !jet2_keyMade) {\n'
+           '\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
+           '\t\tjet2_keyMade = true;\n'
+           '\t}\n\t', 'the first draws of a dumped frame'),
     ('device.cpp', '\tparts.everything_changed();\n\tconst bool full = Prepare(attributes, place, r);\n',
      '\tparts.everything_changed();\n\tparts.full_pass = true;\n\tconst bool full = Prepare(attributes, place, r);\n'
      '\tparts.full_pass = false;\n', 1, 'the full run asks no memo'),
