@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""hot_functions.py <cpu.db> <elf> <image base> <out.txt>: the functions a Razor CPU capture found busy, by the thread
-they run on, for the linker to put together (jet2/port/build/layout.py; the list is jet2/port/build/hot_functions.txt).
+"""hot_functions.py <elf> <out.txt> <cpu.db> <image base> [<cpu.db> <image base>...]: the functions Razor CPU captures
+found busy, by the thread they run on, for the linker to put together (jet2/port/build/layout.py; the list is
+jet2/port/build/hot_functions.txt).
 
-    python3 tools/razor/hot_functions.py <capture>/cpu.db <capture>/jet2.elf 0x81034000 jet2/port/build/hot_functions.txt
+    python3 tools/razor/hot_functions.py <street>/jet2.elf jet2/port/build/hot_functions.txt \\
+        <street>/cpu.db 0x81034000 <market>/cpu.db 0x81044000
 
-elf is the captured build's link/jet2.elf. The image base is where the program lay during the capture (an address of the
-capture less the same one of the ELF, plus 0x81000000). A capture does not say which thread a sample was of, so a
-function's file does (THREADS). Of each thread the functions with the most samples a byte come first, up to KEPT of its
-samples; the few after those are not worth their place."""
+elf is the captured build's link/jet2.elf, one for all the captures, whose samples are added. The image base is where the
+program lay during a capture (an address of the capture less the same one of the ELF, plus 0x81000000). A capture does
+not say which thread a sample was of, so a function's file does (THREADS). Of each thread the functions with the most
+samples a byte come first, up to KEPT of its samples; the few after those are not worth their place."""
 import bisect
 import re
 import sqlite3
@@ -80,13 +82,20 @@ def text_of(threads):
     return head + ''.join(f'\n[{name}]\n' + ''.join(f'{f}\n' for f in functions) for name, functions in threads)
 
 
+def captures_of(arguments):
+    """[(database, how far the program lay from its ELF's addresses)] of <cpu.db> <image base> pairs."""
+    return [(database, int(base, 16) - ELF_BASE) for database, base in zip(arguments[::2], arguments[1::2])]
+
+
 def main(arguments):
-    if len(arguments) != 4:
+    if len(arguments) < 4 or len(arguments) % 2:
         raise SystemExit(__doc__)
-    database, elf, base, out = arguments
+    elf, out = arguments[:2]
     functions = symbols(subprocess.run([TOOLS + 'nm', '-S', '-n', elf], capture_output=True, text=True, check=True).stdout)
-    with closing(sqlite3.connect(f'file:{Path(database).resolve()}?mode=ro&immutable=1', uri=True)) as db:
-        counts = samples(functions, db.execute('select Address, HitCount from HitCount'), int(base, 16) - ELF_BASE)
+    counts = Counter()
+    for database, slide in captures_of(arguments[2:]):
+        with closing(sqlite3.connect(f'file:{Path(database).resolve()}?mode=ro&immutable=1', uri=True)) as db:
+            counts += samples(functions, db.execute('select Address, HitCount from HitCount'), slide)
     indexes = sorted(counts)
     sources = subprocess.run([TOOLS + 'addr2line', '-e', elf], input='\n'.join(hex(functions[i][0]) for i in indexes),
                              capture_output=True, text=True, check=True).stdout.splitlines()

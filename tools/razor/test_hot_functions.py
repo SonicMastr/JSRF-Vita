@@ -25,6 +25,10 @@ class HotFunctions(unittest.TestCase):
         hits = [(0x81034100, 5), (0x8103410F, 1), (0x81034110, 7), (0x81034180, 9), (0x810342FF, 2), (0x81034300, 4)]
         self.assertEqual(hot_functions.samples(functions, hits, 0x34000), {0: 6, 1: 7, 2: 2})
 
+    def test_a_capture_each_with_its_own_place(self):
+        self.assertEqual(hot_functions.captures_of(['a.db', '0x81034000', 'b.db', '0x81044000']),
+                         [('a.db', 0x34000), ('b.db', 0x44000)])
+
     def test_the_file_says_the_thread(self):
         for source, thread in [('/x/host_patched/device.cpp:12', 'device'), ('/x/jet2/port/gxm/encode.cpp:1', 'device'),
                                ('/x/jet2/port/gxm/decider.cpp:1', 'encode'), ('/x/jet2/port/calls/engine.cpp:1', 'game'),
