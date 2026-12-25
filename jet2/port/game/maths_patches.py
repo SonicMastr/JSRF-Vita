@@ -22,6 +22,25 @@ GAME_EDITS = [
      1, 'the volume test without a call for each plane\'s difference and dot product'),
 ]
 
+# --- CColourPacker: a material's colours (colour_pack.h) ---
+COLOUR_PACK = (GAME / 'colour_pack.h').as_posix()
+CAPS = 'MUSASHI/DeviceCaps.cpp'
+CAPS_INCLUDE = '#include "GraphicsInitialize.hpp"\n'
+PACK_4 = 'DWORD CColourPacker::PackColour(D3DVECTOR4 * v) {\n'
+PACK_3 = 'DWORD CColourPacker::scalePack(D3DVECTOR * v) {\n'
+
+
+def packed_by(function):
+    return f'\tuint32_t jet2_packed;\n\tif ({function}(&v->x, &jet2_packed)) return jet2_packed;{MARK}\n'
+
+
+GAME_EDITS += [
+    (CAPS, CAPS_INCLUDE, CAPS_INCLUDE + f'#include "{COLOUR_PACK}"{MARK} colours packed in NEON\n', 1,
+     'the header of the colours packed in NEON'),
+    (CAPS, PACK_4, PACK_4 + packed_by('jet2_pack_colour'), 1, 'four numbers of a colour at once'),
+    (CAPS, PACK_3, PACK_3 + packed_by('jet2_pack_colour3'), 1, 'three numbers of a colour at once'),
+]
+
 # --- MarkSeen: Jet2's table of regions in sight, read by the camera's region (seen_index.h) ---
 SEEN = (GAME / 'seen_index.h').as_posix()
 STAGE = 'JSRF/Files/StageBin.cpp'
