@@ -31,6 +31,7 @@ int s_counted[3];   // the ends of a present, by the thread of cpu_counters.h
 // What the marks call that the port defines elsewhere (the call engine, hooks.cpp and the actors' timers).
 namespace jet2::calls {
 StackBounds game_stack{0, 0};
+bool first_draw_due = false;
 }
 namespace jet2::device {
 uint64_t now_us() { return s_now_us; }
@@ -76,10 +77,13 @@ TEST_CASE("phase marks: only the game thread's change anything") {
     // the same frames as test_phases.cpp, with marks of the device thread in between
     here(1000, jet2_phase_present_begin);
     here(2000, jet2_phase_present_end);   // only starts the clock
+    CHECK(jet2::calls::first_draw_due);   // the game thread's next draw is asked for (JET2_M61_MARK)
     here(3000, jet2_phase_tick);
     elsewhere(5000, jet2_phase_first_draw);
+    CHECK(jet2::calls::first_draw_due);
     elsewhere(6000, jet2_phase_tick);
     here(12000, jet2_phase_first_draw);
+    CHECK_FALSE(jet2::calls::first_draw_due);
     elsewhere(13000, jet2_phase_present_begin);
     elsewhere(14000, jet2_phase_present_end);
     here(20000, jet2_phase_first_draw);   // a later draw changes nothing
