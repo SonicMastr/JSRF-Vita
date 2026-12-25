@@ -159,7 +159,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
 | `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
-| `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
