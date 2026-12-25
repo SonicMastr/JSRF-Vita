@@ -18,6 +18,9 @@ int live_mutexes();
 // Every file read and write first sleeps this long (overlapped I/O tests).
 void set_io_delay(unsigned us);
 
+// The questions about a path (path_info, list_directory) since the last call of this.
+int count_path_questions();
+
 // What a suspend does on the Vita: every file open now fails each call from here on, but for file_close (file_gone).
 void lose_open_files();
 

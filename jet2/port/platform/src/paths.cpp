@@ -1,15 +1,12 @@
-// Path mapping. The Vita's own file systems ignore case already; the case lookup is for those that do not (and costs
-// nothing when the exact name is there).
+// Path mapping. A name goes to the system as it is written: the Vita's file systems take it whatever its case (1st_read
+// guide, app0: "UTF-8, case-insensitive"; SDK Tools guide, file serving: insensitive by default).
 #include "paths.h"
 
 #include <ctype.h>
-#include <strings.h>
 
-#include <map>
 #include <vector>
 
 #include "os.h"
-#include "os_files.h"
 
 namespace jet2 {
 namespace {
@@ -17,7 +14,6 @@ namespace {
 struct State {
     os::Mutex* mutex = os::mutex_create();
     Roots roots{"ux0:data/jsrf", "ux0:data/jsrf/game", "ux0:data/jsrf/save", "ux0:data/jsrf/cache"};
-    std::map<std::string, std::vector<std::string>> listings;
 };
 
 State& state() {
@@ -86,41 +82,11 @@ std::string join(const std::string& folder, const std::string& name) {
     return folder + "/" + name;
 }
 
-bool exists(const std::string& path) {
-    os::FileInfo info;
-    return os::path_info(path.c_str(), info);
-}
-
-// The name in folder that is name but for case; empty when there is none.
-std::string match(const std::string& folder, const std::string& name) {
-    std::vector<std::string> names;
-    {
-        Locked locked;
-        const auto found = state().listings.find(folder);
-        if (found != state().listings.end()) names = found->second;
-    }
-    const auto in = [&name](const std::vector<std::string>& list) {
-        for (const std::string& candidate : list)
-            if (strcasecmp(candidate.c_str(), name.c_str()) == 0) return candidate;
-        return std::string();
-    };
-    std::string found = in(names);
-    if (!found.empty() && exists(join(folder, found))) return found;
-    // Not remembered (or something else changed the folder): read it again.
-    names.clear();
-    if (!os::list_directory(folder.c_str(), names)) return std::string();
-    found = in(names);
-    Locked locked;
-    state().listings[folder] = std::move(names);
-    return found;
-}
-
 }  // namespace
 
 void set_roots(const Roots& roots) {
     Locked locked;
     state().roots = roots;
-    state().listings.clear();
 }
 
 Roots roots() {
@@ -137,34 +103,6 @@ std::string native_path(const std::string& path) {
     while (result.size() > 1 && result.back() == '/') result.pop_back();
     for (const std::string& part : split(text, rest)) result = join(result, part);
     return result;
-}
-
-std::string find_path(const std::string& path) {
-    const std::string native = native_path(path);
-    if (exists(native)) return native;
-    // The part before the first name to look up: the device, or "/".
-    const size_t device = device_length(native);
-    std::string current = device ? native.substr(0, device) : native.substr(0, 1) == "/" ? "/" : "";
-    const std::vector<std::string> parts = split(native, current.size());
-    for (size_t i = 0; i < parts.size(); ++i) {
-        const std::string next = join(current, parts[i]);
-        if (exists(next)) {
-            current = next;
-            continue;
-        }
-        const std::string found = match(current, parts[i]);
-        if (found.empty()) {
-            for (; i < parts.size(); ++i) current = join(current, parts[i]);
-            break;
-        }
-        current = join(current, found);
-    }
-    return current;
-}
-
-void forget_listings() {
-    Locked locked;
-    state().listings.clear();
 }
 
 }  // namespace jet2

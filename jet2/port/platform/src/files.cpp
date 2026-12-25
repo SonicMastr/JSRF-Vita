@@ -22,7 +22,6 @@ File::~File() {
     if (delete_on_close) {
         os::FileError error;
         os::remove_file(path.c_str(), &error);
-        forget_listings();
     }
     os::mutex_destroy(position_mutex);
 }
@@ -89,6 +88,28 @@ BOOL transfer(File& file, void* buffer, DWORD bytes, DWORD* done, OVERLAPPED* at
     return TRUE;
 }
 
+// CreateFile of a file to read that should be there: opened at once, since a question about the path first goes through
+// the same folders as the open. False for what is no file, which CreateFileW looks at in full.
+bool open_to_read(const std::string& path, DWORD flags, HANDLE* handle) {
+    os::FileError error = os::FileError::Other;
+    const int descriptor = os::file_open(path.c_str(), os::kFileRead, &error);
+    if (descriptor < 0) {
+        if (error != os::FileError::NotFound) return false;
+        jet2::trace_failed_open(path.c_str(), "not there");
+        SetLastError(not_found(path));
+        *handle = INVALID_HANDLE_VALUE;
+        return true;
+    }
+    os::FileInfo info;
+    if (os::file_info(descriptor, info) && info.directory) {
+        os::file_close(descriptor);
+        return false;
+    }
+    *handle = jet2::open_handle(new File(descriptor, path, os::kFileRead, flags));
+    SetLastError(ERROR_SUCCESS);
+    return true;
+}
+
 BOOL seek(HANDLE handle, long long distance, DWORD method, long long* now) {
     jet2::Ref<File> file = file_of(handle);
     if (!file) return FALSE;
@@ -117,8 +138,11 @@ extern "C" {
 
 HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES*, DWORD creation, DWORD flags,
                    HANDLE) {
-    const std::string path = jet2::find_path(jet2::to_utf8(name));
+    const std::string path = jet2::native_path(jet2::to_utf8(name));
     os::FileInfo info;
+    HANDLE there;
+    if (creation == OPEN_EXISTING && !(access & (GENERIC_WRITE | GENERIC_ALL)) && open_to_read(path, flags, &there))
+        return there;
     const bool exists = os::path_info(path.c_str(), info);
     if (exists && info.directory) {
         SetLastError(ERROR_ACCESS_DENIED);
@@ -148,7 +172,6 @@ HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD, SECURITY_ATTRIBUTES
         SetLastError(error == os::FileError::NotFound ? not_found(path) : jet2::win32_error(error));
         return INVALID_HANDLE_VALUE;
     }
-    if (!exists) jet2::forget_listings();
     const bool said_exists = exists && (creation == CREATE_ALWAYS || creation == OPEN_ALWAYS);
     HANDLE handle = jet2::open_handle(new File(descriptor, path, open, flags));
     SetLastError(said_exists ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);

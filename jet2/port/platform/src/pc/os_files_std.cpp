@@ -31,6 +31,8 @@ void io_delay() {
 std::mutex g_files_mutex;
 std::set<int> g_open, g_lost;
 
+std::atomic<int> g_path_questions{0};
+
 bool lost(int file) {
     std::lock_guard<std::mutex> lock(g_files_mutex);
     return g_lost.count(file) != 0;
@@ -125,7 +127,10 @@ bool file_info(int file, FileInfo& info) {
 bool file_sync(int file) { return !lost(file) && fsync(file) == 0; }
 bool file_gone(int file) { return lost(file); }
 
+int count_path_questions() { return g_path_questions.exchange(0); }
+
 bool path_info(const char* path, FileInfo& info) {
+    ++g_path_questions;
     struct stat status;
     if (stat(path, &status)) return false;
     fill(status, info);
@@ -138,6 +143,7 @@ bool remove_file(const char* path, FileError* error) { return done(unlink(path),
 bool rename_path(const char* from, const char* to, FileError* error) { return done(rename(from, to), error); }
 
 bool list_directory(const char* path, std::vector<std::string>& names) {
+    ++g_path_questions;
     DIR* dir = opendir(path);
     if (!dir) return false;
     while (const dirent* entry = readdir(dir))

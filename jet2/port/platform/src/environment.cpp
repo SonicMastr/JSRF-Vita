@@ -50,7 +50,7 @@ const char* value_of(const char* name) {
 
 }  // namespace
 
-std::string HostNativePath(const wchar_t* path) { return jet2::find_path(jet2::to_utf8(path)); }
+std::string HostNativePath(const wchar_t* path) { return jet2::native_path(jet2::to_utf8(path)); }
 
 std::string HostRealExecutable() { return program_path(); }
 
@@ -59,7 +59,6 @@ FILE* _wfopen(const wchar_t* path, const wchar_t* mode) {
     const std::string native = HostNativePath(path);
     FILE* file = fopen(native.c_str(), how.c_str());
     if (!file) jet2::trace_failed_open(native.c_str(), "fopen");
-    if (file && how.find_first_of("wa+") != std::string::npos) jet2::forget_listings();
     return file;
 }
 

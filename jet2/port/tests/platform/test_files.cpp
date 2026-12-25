@@ -63,28 +63,29 @@ TEST_CASE("device paths pass through, relative ones are under the base folder, a
     CHECK(HostNativePath(L"D:\\..\\..\\x") == tree.path("game/x"));
 }
 
-TEST_CASE("a path is found whatever its case") {
+// A folder of the game's holds up to 622 files, and the memory card's file system goes through a folder for each name:
+// listing one, or asking for a name again, cost the game 35 ms a file while it played (2026-12-24). Its names are the
+// same whatever their case (1st_read guide, app0: "UTF-8, case-insensitive"), so nothing needs to be looked for.
+TEST_CASE("a file is opened by its name as it is written, without a question about it first") {
     TempTree tree;
     tree.make("game/Media");
-    tree.make("game/Media/Player");
-    tree.write("game/Media/Player/Beat.dat", "beat");
-    HANDLE file = open(L"D:\\MEDIA\\player\\BEAT.DAT");
+    tree.write("game/Media/Beat.dat", "beat");
+    jet2::os::count_path_questions();
+    HANDLE file = open(L"D:\\Media\\Beat.dat");
     REQUIRE(file != INVALID_HANDLE_VALUE);
+    CHECK(jet2::os::count_path_questions() == 0);
     CHECK(read_all(file) == "beat");
     CloseHandle(file);
-    CHECK(GetFileAttributesW(L"d:\\media\\PLAYER") == FILE_ATTRIBUTE_DIRECTORY);
-    // Writing to an existing file with another case writes that file.
-    HANDLE out = open(L"D:\\media\\player\\beat.DAT", GENERIC_WRITE, CREATE_ALWAYS);
-    REQUIRE(out != INVALID_HANDLE_VALUE);
-    CloseHandle(out);
-    CHECK(find_names(L"D:\\Media\\Player\\*") == std::set<std::wstring>{L"Beat.dat"});
+    CHECK(HostNativePath(L"D:\\MEDIA\\beat.DAT") == tree.path("game/MEDIA/beat.DAT"));
 }
 
-TEST_CASE("a file made by someone else is found too") {
+TEST_CASE("a file that is not there costs one question, about its folder") {
     TempTree tree;
-    CHECK(GetFileAttributesW(L"D:\\late.bin") == INVALID_FILE_ATTRIBUTES);
-    tree.write("game/Late.bin", "x");
-    CHECK(GetFileAttributesW(L"D:\\Late.bin") != INVALID_FILE_ATTRIBUTES);
+    tree.make("game/Media");
+    jet2::os::count_path_questions();
+    CHECK(open(L"D:\\Media\\none.dat") == INVALID_HANDLE_VALUE);
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(jet2::os::count_path_questions() == 1);
 }
 
 TEST_CASE("creation dispositions and their errors") {
@@ -187,7 +188,7 @@ TEST_CASE("directories: create, remove and their errors") {
     CHECK(GetLastError() == ERROR_DIR_NOT_EMPTY);
     CHECK(DeleteFileW(L"T:\\a") == FALSE);
     CHECK(GetLastError() == ERROR_ACCESS_DENIED);
-    CHECK(DeleteFileW(L"T:\\A\\F") == TRUE);
+    CHECK(DeleteFileW(L"T:\\a\\f") == TRUE);
     CHECK(DeleteFileW(L"T:\\a\\f") == FALSE);
     CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
     CHECK(RemoveDirectoryW(L"T:\\a") == TRUE);
@@ -224,7 +225,7 @@ TEST_CASE("find lists what matches, without dot entries") {
     CHECK(find_names(L"U:\\g\\*.*") == std::set<std::wstring>{L"a.xbx", L"B.XBX", L"c.txt", L"Sub"});
     CHECK(find_names(L"U:\\g\\*.xbx") == std::set<std::wstring>{L"a.xbx", L"B.XBX"});
     CHECK(find_names(L"U:\\g\\?.TXT") == std::set<std::wstring>{L"c.txt"});
-    CHECK(find_names(L"U:\\G\\A.XBX") == std::set<std::wstring>{L"a.xbx"});
+    CHECK(find_names(L"U:\\g\\a.xbx") == std::set<std::wstring>{L"a.xbx"});
 
     WIN32_FIND_DATAW data;
     HANDLE find = FindFirstFileW(L"U:\\g\\a.xbx", &data);

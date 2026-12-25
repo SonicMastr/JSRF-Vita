@@ -16,7 +16,7 @@ namespace os = jet2::os;
 
 namespace {
 
-std::string resolve(const wchar_t* path) { return jet2::find_path(jet2::to_utf8(path)); }
+std::string resolve(const wchar_t* path) { return jet2::native_path(jet2::to_utf8(path)); }
 
 FILETIME file_time(const os::CivilTime& time) {
     // Days since 1601-01-01 (H. Hinnant's days_from_civil), then 100 ns ticks.
@@ -83,7 +83,7 @@ void add_entry(Find& find, const std::string& name, const os::FileInfo& info) {
 // for the size of a sound this way while the game waits (Jet2 src/CRI/wxci.c, wxci_filesize_lower), and listing the
 // folder of Professor K's 243 voices for it took 50 ms each time (Razor, 2026-12-23).
 HANDLE find_one(const std::string& path, WIN32_FIND_DATAW* data) {
-    const std::string where = jet2::find_path(path);
+    const std::string where = jet2::native_path(path);
     os::FileInfo info;
     if (!os::path_info(where.c_str(), info)) {
         const size_t slash = where.find_last_of('/');
@@ -95,11 +95,6 @@ HANDLE find_one(const std::string& path, WIN32_FIND_DATAW* data) {
     add_entry(*find, where.substr(where.find_last_of("/:") + 1), info);
     *data = find->entries[find->next++];
     return jet2::open_handle(find);
-}
-
-BOOL changed() {
-    jet2::forget_listings();
-    return TRUE;
 }
 
 }  // namespace
@@ -129,13 +124,13 @@ BOOL CreateDirectoryW(const wchar_t* path, SECURITY_ATTRIBUTES*) {
     os::FileInfo info;
     if (os::path_info(where.c_str(), info)) return report(os::FileError::Exists);
     os::FileError error = os::FileError::Other;
-    if (os::make_directory(where.c_str(), &error)) return changed();
+    if (os::make_directory(where.c_str(), &error)) return TRUE;
     return report(error == os::FileError::NotFound ? os::FileError::PathNotFound : error);
 }
 
 BOOL RemoveDirectoryW(const wchar_t* path) {
     os::FileError error = os::FileError::Other;
-    return os::remove_directory(resolve(path).c_str(), &error) ? changed() : report(error);
+    return os::remove_directory(resolve(path).c_str(), &error) ? TRUE : report(error);
 }
 
 BOOL DeleteFileW(const wchar_t* path) {
@@ -143,7 +138,7 @@ BOOL DeleteFileW(const wchar_t* path) {
     os::FileInfo info;
     if (os::path_info(where.c_str(), info) && info.directory) return report(os::FileError::Access);
     os::FileError error = os::FileError::Other;
-    return os::remove_file(where.c_str(), &error) ? changed() : report(error);
+    return os::remove_file(where.c_str(), &error) ? TRUE : report(error);
 }
 
 BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags) {
@@ -160,7 +155,7 @@ BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags) {
         os::remove_file(target.c_str(), &error);  // sceIoRename does not replace
     }
     os::FileError error = os::FileError::Other;
-    return os::rename_path(source.c_str(), target.c_str(), &error) ? changed() : report(error);
+    return os::rename_path(source.c_str(), target.c_str(), &error) ? TRUE : report(error);
 }
 
 BOOL CopyFileW(const wchar_t* from, const wchar_t* to, BOOL fail_if_exists) {
@@ -189,7 +184,6 @@ BOOL CopyFileW(const wchar_t* from, const wchar_t* to, BOOL fail_if_exists) {
     }
     os::file_close(in);
     os::file_close(out);
-    jet2::forget_listings();
     if (!ok) return report(os::FileError::Other);
     return TRUE;
 }
@@ -202,7 +196,7 @@ HANDLE FindFirstFileW(const wchar_t* pattern, WIN32_FIND_DATAW* data) {
     if (!mask.empty() && mask.find_first_of("*?") == std::string::npos) return find_one(text, data);
     if (mask == "*.*") mask = "*";
     const std::string folder =
-        jet2::find_path(slash == std::string::npos ? std::string() : text.substr(0, slash + (text[slash] == ':')));
+        jet2::native_path(slash == std::string::npos ? std::string() : text.substr(0, slash + (text[slash] == ':')));
     std::vector<std::string> names;
     if (!os::list_directory(folder.c_str(), names)) {
         SetLastError(ERROR_PATH_NOT_FOUND);
