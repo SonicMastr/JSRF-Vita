@@ -1,12 +1,13 @@
 // An object like the one before, played again from one record (spec M73): for the game's loops that draw many objects
 // of one model. C declarations only, so that the game's units (which include no port C++) can call them.
 //
-// The second object of a run is kept: its calls are made as always between jet2_calls_keep_begin() and
-// jet2_calls_keep_end(), and the device thread copies their records. For each later object that would make the same
-// calls with other world matrices, jet2_calls_repeat() writes one record with the matrices, and the device thread
-// plays the kept records again with them. The caller knows that the objects are the same otherwise: the same model and
-// material values, the same meshes seen, nothing else drawn and no state written between them (game/pickup_repeat.h).
-// The first object of a run is not the one to keep: it starts from whatever was before the run.
+// One object of a run is kept: its calls are made as always between jet2_calls_keep_begin() and jet2_calls_keep_end(),
+// and the device thread copies their records. For each later object that would make the same calls with other world
+// matrices, jet2_calls_repeat() writes one record with the matrices, and the device thread plays the kept records again
+// with them. The caller knows that the objects are the same otherwise: the same model and material values, the same
+// meshes seen, nothing else drawn and no state written between them (game/pickup_repeat.h).
+// The third of a run is the first to keep: the first starts from whatever was before the run, and the second's records
+// may still say a word that the first wrote after its last draw.
 //
 // Thread mode only; inline and check mode make every call at once, and every function here answers so.
 #pragma once
