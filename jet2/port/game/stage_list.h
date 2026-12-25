@@ -12,6 +12,13 @@
 // camera's first draw passes. The job walks those first and hands each object's answers over as soon as they are made;
 // the draws take them in the walk's order, waiting for the next one when they are ahead (stage_list_skip.h).
 //
+// Boxes (M68). A mesh's sphere reaches far past a long flat mesh of a street, so the job also tests the box around the
+// mesh's vertices (mesh_boxes.h, engine/view_box.h) under the matrix they are drawn with, and a mesh that is wholly
+// outside the view volume is answered as one whose sphere is: not visible. That matrix is the one the draw has on top
+// of the stack when its parts are drawn (CBufferEntryList::DrawEntryRange sends it to the device): in DrawMode2's
+// DrawMesh3 the object's product itself (IsMeshVisible's push of the node's translation is for its sphere test and is
+// popped before anything is drawn), in DrawMesh4 the pushed one with the node's translation.
+//
 // The inputs. The job starts when a camera's draw passes start (CActMan::drawMany): then the matrix on top of the stack
 // is the camera's view and g_stageRegions holds the camera's visible regions. They are copied into the job with the view
 // volume's constants, and when the list is asked for they are compared bit for bit with the real ones; if anything
@@ -27,7 +34,12 @@
 #include <string.h>
 
 #include "../engine/matrix_ops.h"
+#include "../engine/view_box.h"
+#ifdef __ARM_NEON
+#include "../engine/view_box_neon.h"
+#endif
 #include "../engine/view_volume.h"
+#include "mesh_boxes.h"
 #include "stage_list_glue.h"
 #include "stage_list_known.h"
 
@@ -46,6 +58,7 @@ struct Jet2ListInputs {
     DWORD visible[8];        // g_stageRegions.visible
     float volume[4][2];
     float near_plane, far_plane;
+    int boxes;               // test the meshes' boxes too (M68): the switch as it was when the job started
 };
 
 // One object of the list, in the order ListSorted appends them (draws[index]).
@@ -60,6 +73,7 @@ struct Jet2ListEntry {
     UINT meshCount;
     UINT answers;            // the index of its first answer, or JET2_LIST_NO_ANSWERS
     UINT hidden;             // nothing of it would be drawn: DrawSorted may leave it out (stage_list_skip.h)
+    UINT boxed;              // meshes of it that only their box hid
 };
 
 struct Jet2ListJob {
@@ -82,6 +96,7 @@ struct Jet2ListJob {
     UINT staticsMade;         // published: entries below this are written, and their answers (jet2_list_publish)
     UINT staticsDone;         // ... and no more come
     UINT staticMeshes, staticMeshesHidden, staticHidden;
+    UINT boxedMeshes, boxedParts, boxlessMeshes;   // of the sorted and the static objects (M68, stage_list_glue.h)
 };
 
 static Jet2ListJob s_jet2Job;
@@ -98,6 +113,47 @@ static DWORD s_jet2StaticType;            // ... and the draw's object type
 static const Jet2ListEntry * s_jet2StaticEntry;   // of the object being drawn
 static Jet2ListNumbers s_jet2Numbers;
 static unsigned long long s_jet2Reported;  // when the last line was written
+static jet2::boxes::Table s_jet2Boxes;     // the loaded models' boxes (M68)
+
+// ---- the boxes (M68), made and freed with the models ----
+
+// Whether DrawMesh3 (JSRF/Mission/ProgressMeshDraw.cpp) ends the mesh's draw with a draw of its own, the one point of
+// g_lpMusashi->buffer at (-1, -1, -1): it does when a part's material moves its texture (its specular colour's mode is
+// 7). That point is no vertex of the mesh, so such a mesh keeps no box.
+static int jet2_list_draws_point(const ProgressMesh * mesh) {
+    const ProgressMeshPart * part = mesh->parts;
+    for (UINT i = 0; part != NULL && i < mesh->partCount; i++, part++) {
+        DWORD material[5];
+        g_pMGameGLInterface->GetMaterialPart(part->texture, 0x20, material);
+        const DWORD colour = material[1] & 0xFFFFFF;
+        if (colour != 0xFFFFFF && colour != 0xFF0000 && ((material[1] >> 16) & 7) == 7) return 1;
+    }
+    return 0;
+}
+
+// A model has just been loaded (StageBin::LoadModelSet, after Progress::Create made mesh i from node i, and with its
+// drawMode set): the boxes of its meshes. A mesh without one is drawn as before.
+extern "C" void jet2_list_boxes_keep(void * progressPointer, const void * nodePointer) {
+    const Progress * progress = (const Progress *)progressPointer;
+    const ProgressNode * nodes = (const ProgressNode *)nodePointer;
+    engine::Box * boxes = NULL;
+    // with flags 2 or 0x40 the vertices go through vertex shaders, which may draw a position elsewhere
+    if (progress->meshes != NULL && !(progress->flags & (0x02 | 0x40))) {
+        boxes = (engine::Box *)malloc(progress->matrixCount * sizeof *boxes);   // without memory: no boxes
+    }
+    if (boxes != NULL) {
+        for (UINT i = 0; i < progress->matrixCount; i++) {
+            jet2::boxes::mesh_box(nodes[i].model, &boxes[i]);
+            if (progress->drawMode == 2 && jet2_list_draws_point(&progress->meshes[i])) {
+                memset(&boxes[i], 0, sizeof boxes[i]);
+            }
+        }
+    }
+    s_jet2Boxes.keep(progress, progress->meshes, progress->matrixCount, boxes);
+}
+
+// The model goes (StageBin::ReleaseGroup): one made later at its address finds no box of it.
+extern "C" void jet2_list_boxes_forget(void * progress) { s_jet2Boxes.forget(progress); }
 
 // ---- the job ----
 
@@ -127,8 +183,9 @@ static void jet2_list_mesh4(const Jet2ListInputs & in, const float * product, fl
     D3DVECTOR4 sphere = mesh->sphere;
     engine::matrix::transform_vertex(&sphere.x, product, &sphere.x);
     answer->visible = engine::sphere_visibility(sphere, in.volume, in.near_plane, in.far_plane) != 0;
-    if (!answer->visible || mesh->partCount > 64) return;
-    engine::matrix::translate_transformed_row(pushed, product, mesh->nodeMatrix.m);
+    if (!answer->visible) return;
+    engine::matrix::translate_transformed_row(pushed, product, mesh->nodeMatrix.m);   // the parts are drawn with it
+    if (mesh->partCount > 64) return;
     const ProgressMeshPart * part = mesh->parts;
     for (UINT i = 0; i < mesh->partCount; i++, part++) {
         if (part->partSphere == NULL) continue;
@@ -144,6 +201,34 @@ static void jet2_list_mesh4(const Jet2ListInputs & in, const float * product, fl
     answer->parts_known = 1;
 }
 
+// The draws a seen mesh makes: one for each part, and in DrawMesh4 none for a part whose own sphere is not seen.
+static UINT jet2_list_parts_drawn(UINT drawMode, const ProgressMesh * mesh, const Jet2MeshAnswer * answer) {
+    if (drawMode != 6 || !answer->parts_known) return mesh->partCount;
+    UINT drawn = 0;
+    for (UINT i = 0; i < mesh->partCount; i++) drawn += mesh->parts[i].partSphere == NULL || jet2_known_part(answer, i);
+    return drawn;
+}
+
+// A mesh whose sphere is seen: its box under drawn, the matrix its vertices are drawn with, may still be wholly outside.
+static void jet2_list_box(Jet2ListJob & job, Jet2ListEntry & entry, const ProgressMesh * mesh, const engine::Box * box,
+                          const float * drawn, Jet2MeshAnswer * answer) {
+    if (box == NULL || box->centre[3] == 0.0f) {
+        job.boxlessMeshes++;
+        return;
+    }
+    const Jet2ListInputs & in = job.in;
+#ifdef __ARM_NEON
+    if (!engine::box_outside_neon(*box, drawn, in.volume, &in.near_plane, &in.far_plane)) return;
+#else
+    if (!engine::box_outside(*box, drawn, in.volume, in.near_plane, in.far_plane)) return;
+#endif
+    answer->visible = 0;
+    answer->boxed = 1;
+    entry.boxed++;
+    job.boxedMeshes++;
+    job.boxedParts += jet2_list_parts_drawn(entry.drawMode, mesh, answer);
+}
+
 // The answers of one object's meshes drawn under matrix, for the drawModes whose tests are made here. The stage's models
 // have 2 or 6 (StageBin::LoadModelSet).
 static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress * progress, const float * matrix) {
@@ -153,6 +238,7 @@ static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress 
     entry.meshCount = progress->matrixCount;
     entry.answers = JET2_LIST_NO_ANSWERS;
     entry.hidden = 0;
+    entry.boxed = 0;
     if (progress->entryList == NULL || (entry.drawMode != 2 && entry.drawMode != 6)) return;
     if (entry.meshCount > job.answerCapacity - job.answerCount) return;
     entry.answers = job.answerCount;
@@ -160,6 +246,7 @@ static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress 
 
     float pushed[16];
     engine::matrix::copy_matrix(pushed, matrix);   // PushMatrix
+    const engine::Box * boxes = job.in.boxes ? s_jet2Boxes.find(progress, entry.meshes, entry.meshCount) : NULL;
     UINT asked = 0, seen = 0;
     for (UINT i = 0; i < entry.meshCount; i++) {
         const ProgressMesh * mesh = &entry.meshes[i];
@@ -173,6 +260,11 @@ static void jet2_list_meshes(Jet2ListJob & job, Jet2ListEntry & entry, Progress 
         }
         answer->computed = 1;
         asked++;
+        // Without flags 0x08 IsMeshVisible makes no test and the draw asks for no answer: the mesh is always drawn.
+        if (job.in.boxes && answer->visible && (entry.drawMode == 6 || (entry.flags & 0x08))) {
+            jet2_list_box(job, entry, mesh, boxes == NULL ? NULL : &boxes[i],
+                          entry.drawMode == 2 ? matrix : pushed, answer);
+        }
         seen += answer->visible;
     }
     job.meshesAsked += asked;
@@ -243,6 +335,7 @@ static void jet2_list_run(void * argument) {
     job.answerCount = 0;
     job.hiddenObjects = job.meshesAsked = job.meshesHidden = 0;
     job.staticMeshes = job.staticMeshesHidden = job.staticHidden = 0;
+    job.boxedMeshes = job.boxedParts = job.boxlessMeshes = 0;
     jet2_list_statics(job);
     jet2_list_publish(&job.staticsDone, 1);
     for (UINT i = 0; i < in.visuals->count; i++) {
@@ -338,6 +431,7 @@ extern "C" void jet2_list_begin(unsigned filter) {
     memcpy(in.volume, g_viewVolume, sizeof in.volume);
     in.near_plane = g_someMin;
     in.far_plane = g_someMax;
+    in.boxes = jet2_list_boxes();
     job.overflow = 0;
     job.staticsMade = 0;
     job.staticsDone = 0;
@@ -412,6 +506,9 @@ static const Jet2ListJob * jet2_list_job_for(StageBin * stage) {
         s_jet2Numbers.static_hidden += job.staticHidden;
         s_jet2Numbers.static_meshes += job.staticMeshes;
         s_jet2Numbers.static_hidden_meshes += job.staticMeshesHidden;
+        s_jet2Numbers.box_hidden += job.boxedMeshes;
+        s_jet2Numbers.box_parts += job.boxedParts;
+        s_jet2Numbers.no_box += job.boxlessMeshes;
         s_jet2Numbers.job_us += job.job_us;
         if (job.job_us > s_jet2Numbers.job_us_most) s_jet2Numbers.job_us_most = job.job_us;
         return &job;
@@ -512,7 +609,7 @@ extern "C" int jet2_list_hidden(void * stage, void * entryOfList) {
 static void jet2_list_know(const Jet2ListJob & job, const Jet2ListEntry & entry, const Progress * progress) {
     if (entry.answers == JET2_LIST_NO_ANSWERS || !jet2_list_same_model(entry, progress)) return;
     const int checking = jet2_list_checking();
-    if (checking && entry.hidden) {
+    if (checking && entry.hidden && entry.boxed == 0) {   // (checking draws what only its box hid)
         s_jet2MustHide = 1;
         s_jet2CountWas = g_objectCount;
     }

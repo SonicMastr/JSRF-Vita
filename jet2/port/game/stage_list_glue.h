@@ -33,6 +33,10 @@ struct Jet2ListNumbers {
     unsigned static_skipped; // ... left out of DrawStatic and DrawTransparent
     unsigned static_other;   // static draws of other inputs than the job's
     unsigned static_late;    // ... that went on without it, as it had not made their next object in time
+    // meshes with a visible sphere, of the sorted and the static objects together (M68, JET2_M68_BOXES)
+    unsigned box_hidden;     // ... that their box hid (they count in hidden_meshes and static_hidden_meshes too)
+    unsigned box_parts;      // ... and the draws those would have made, one for each part
+    unsigned no_box;         // ... that have no box
 };
 
 extern "C" {
@@ -47,5 +51,6 @@ unsigned jet2_list_published(const unsigned * cell);
 unsigned long long jet2_list_now_us(void);
 int jet2_list_counting(void);           // JET2_M35_COUNT=1
 int jet2_list_checking(void);           // JET2_M35_CHECK=1
+int jet2_list_boxes(void);              // whether meshes are tested by their boxes too: JET2_M68_BOXES, on unless =0
 void jet2_list_report(const Jet2ListNumbers * numbers);   // the log's line
 }

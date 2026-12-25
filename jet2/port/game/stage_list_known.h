@@ -7,10 +7,11 @@
 
 // One mesh of the object.
 struct Jet2MeshAnswer {
-    unsigned char visible;      // the answer of the mesh's sphere test
+    unsigned char visible;      // whether the mesh is to be drawn: its sphere test's answer, but 0 when boxed
     unsigned char parts_known;  // DrawMesh4: parts_low and parts_high hold the parts' answers
     unsigned char computed;     // the job asked about this mesh (it asks about those Progress::DrawMeshes draws)
-    unsigned char unused;
+    unsigned char boxed;        // the sphere is seen and the box around the vertices is outside the view (M68):
+                                // the game's own test would say visible, so checking leaves this mesh out
     unsigned int parts_low;     // bit i: part i with a sphere of its own is visible
     unsigned int parts_high;    // parts 32 to 63
 };
