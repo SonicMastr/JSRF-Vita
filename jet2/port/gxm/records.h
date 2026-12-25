@@ -117,7 +117,7 @@ struct ReadResult {
 // program takes it from the constants. The decisions then change alpha, blend_off, blend_off_by_region and left_out
 // in the record, in place, before the render thread may read it.
 //
-// "samplers of the stages with a texture: the others' are not looked at" (:72).
+// A stage without a texture has no sampler here: by gpu.h's Draw (line 72) nobody may read one.
 // Vertices, indices and constants are in the frame slot; they stay valid until the frame's fragment notification
 // (SDK reference, Graphics Internals Guide 3.7: vertex data until vertex processing ends, uniform buffers read by the
 // fragment program until fragment processing ends).

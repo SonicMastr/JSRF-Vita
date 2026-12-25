@@ -64,8 +64,8 @@ inline void LowPasses(const float * from, float & directState, float & reverbSta
 	reverbState = state[1];
 }
 
-// spatial::Bed's stereo downmix of the six speaker channels (speakers[6][32]), bit for bit: the centre and a surround
-// at rootHalf to each side, the low frequency channel left out.
+// spatial::Bed's stereo downmix of the six speaker channels (speakers[6][32]), bit for bit. A side gets its front
+// speaker whole and, times rootHalf, its surround speaker and the centre; the fourth channel, the bass, goes nowhere.
 inline void FoldBed(const float * speakers, float * left, float * right, float rootHalf) {
 	const float * frontLeft = speakers, * frontRight = speakers + RAMP_SAMPLES, * centre = speakers + 2 * RAMP_SAMPLES;
 	const float * rearLeft = speakers + 4 * RAMP_SAMPLES, * rearRight = speakers + 5 * RAMP_SAMPLES;

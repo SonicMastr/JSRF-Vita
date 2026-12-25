@@ -2,9 +2,9 @@
 // StageBin::ListSorted (JSRF/Mission/TalkTriggers.cpp, game/stage_list_patches.py), after its includes: it reads the
 // game's own types and calls the game's fmin.
 //
-// ListSorted lists the sorted objects (type 1) of the visible regions by depth: for each, the product of the view and
-// the object's matrix and the model's bounding sphere's centre through it; then StageBin::DrawSorted multiplies the
-// same matrices again, and its mesh functions test each mesh's sphere against the view volume. The job does all of it
+// ListSorted puts the objects of type 1 in the regions in view in the order of their depth. For that it multiplies each
+// object's matrix with the view's and sends its bounding sphere's centre through the product. StageBin::DrawSorted then
+// multiplies the same matrices again, and its mesh functions test each mesh's sphere against the view volume. The job does all of it
 // on matrices of its own, with the matrix stack's sums (engine/matrix_ops.h) and the view volume's test
 // (engine/view_volume.h), so every value is the game's bit for bit.
 //

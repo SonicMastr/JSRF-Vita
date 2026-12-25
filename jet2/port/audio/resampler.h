@@ -6,8 +6,8 @@
 // took 50 us of the 667 us a mix frame lasts, so a crowd of a dozen voices needed more than a core. Rows of 24 weights
 // and 64 phases are 6 KB, which stay in the cache.
 //
-// What the long kernel was for stays true (tests/audio/test_resampler.cpp): a 22.05 kHz effect leaves no mirror image
-// of its top octave above 12 kHz that can be heard, 50 dB down or more, and is flat to 7 kHz. Header only.
+// What the long kernel was for stays true (tests/audio/test_resampler.cpp): a 22.05 kHz effect is
+// flat to 7 kHz, and the images that resampling makes of it above 12 kHz are 50 dB down or more, which nobody hears. Header only.
 #pragma once
 #include <math.h>
 #include <stdint.h>

@@ -1,7 +1,6 @@
 // The first thing every unit of the assembly tests sees (run.sh and run_masm.sh include it; a 32-bit x86 build).
 //
-// The game and the XDK's headers were written for Microsoft's x86 compiler of 2002. This header says what that
-// compiler said about itself, so the XDK's headers take their x86 Xbox branch.
+// It says of the compiler what Microsoft's of 2002 said of itself, so that the XDK's headers take their x86 Xbox branch.
 
 #pragma once
 

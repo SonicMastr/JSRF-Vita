@@ -60,8 +60,8 @@ struct VoiceRegisters {
 	int32_t directIir = 0, reverbIir = 0;
 	uint8_t mixBins[8] = {};
 	uint32_t mixBinCount = 0;
-	// the console's own path of a 3D sound (jsrf.ini's xboxdsp=1): the pair of filters of its direction, as last
-	// committed (the committed mode, mode3D)
+	// for jsrf.ini's xboxdsp=1, where a 3D sound goes the way it did on the Xbox: its direction's two filters, at the
+	// game's last commit (as mode3D is)
 	Pair filterPair{};
 	float azimuth = 0;
 	uint32_t mode = 0;
