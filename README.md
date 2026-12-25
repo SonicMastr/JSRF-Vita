@@ -105,14 +105,14 @@ start-up picture and LiveArea come from [`livearea/`](livearea); `JET2_LIVEAREA`
 folder of your own. The head of `scripts/jet2_port_build.sh` lists the other variables.
 
 The bank's programs are made from the game's shaders, so a package holds something of the game, though none of its
-files. Neither is committed to this repository.
+files. Neither is committed to this repository; the finished package is on its releases page.
 
 ## Prepare the game files
 
-On Windows, double-click `tools\prepare_game\PrepareGame.cmd`. Choose your own disc image or its extracted folder, then
-your Vita's memory card (or any folder), and press Copy files. The program checks that it is the right game, copies what
-the port reads and reads every file back. [tools/prepare_game/README.md](tools/prepare_game/README.md) has the details and
-the command line.
+On Windows, start `PrepareGame.exe` from the releases page, or double-click `tools\prepare_game\PrepareGame.cmd`, which
+builds it. Choose your own disc image or its extracted folder, then your Vita's memory card (or any folder), and press
+Copy files. The program checks that it is the right game, copies what the port reads and reads every file back.
+[tools/prepare_game/README.md](tools/prepare_game/README.md) has the details and the command line.
 
 ## Install and run
 
@@ -121,7 +121,7 @@ On the Vita, `ux0:data/jsrf/` holds:
 | File | What it is |
 |---|---|
 | `game/default.xbe`, `game/Media/` | your game files |
-| `jet2.cfg` | optional: the port's options, one `--name value` a line |
+| `jet2.cfg` | optional: the port's options, one `--name value` a line ([an example](jet2/port/jet2.cfg)) |
 
 The options are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/README.md` explains some of
 them.
