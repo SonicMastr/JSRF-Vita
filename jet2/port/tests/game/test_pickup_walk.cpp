@@ -126,8 +126,10 @@ static void (Progress::* g_progressDrawFuncs[4])(Motion *, float) = {&Progress::
 static int s_on = 1, s_plan = JET2_PICKUP_DRAW;
 static std::vector<std::string> s_port;
 static Jet2PickupObject s_seen;
-extern "C" int jet2_pickup_on(void) { return s_on; }
-extern "C" void jet2_pickup_list_begin(void) { s_port.push_back("begin"); }
+extern "C" int jet2_pickup_list_begin(void) {
+    s_port.push_back("begin");
+    return s_on;
+}
 extern "C" void jet2_pickup_other(void) { s_port.push_back("other"); }
 extern "C" int jet2_pickup_plan(const Jet2PickupObject * object, Jet2PickupCounts * repeated) {
     s_seen = *object;
@@ -251,6 +253,7 @@ int main() {
     model.matrixCount = 2;
     s_on = 1;
     s_plan = JET2_PICKUP_DRAW;
+    jet2_pickup_begin();
     s_port.clear();
     s_log.clear();
     g_objectCount = 100;
@@ -290,16 +293,22 @@ int main() {
     CHECK(s_port == std::vector<std::string>{"other"});
     CHECK(s_log == std::vector<std::string>{"other"});
 
+    // The switch may turn over at any moment (JET2_AB, on the device thread): a list keeps to the way it began, and each
+    // begins on the port's side too, so that no run outlives the lists drawn with the switch off.
+    s_plan = JET2_PICKUP_DRAW;
     s_port.clear();
     s_on = 0;
     s_log.clear();
     jet2_pickup_begin();
-    jet2_pickup_draw(&model, &motion, 0.0f);
-    CHECK(s_port.empty());
-    CHECK(s_log.size() == 2);
     s_on = 1;
-    jet2_pickup_begin();
+    jet2_pickup_draw(&model, &motion, 0.0f);
     CHECK(s_port == std::vector<std::string>{"begin"});
+    CHECK(s_log.size() == 2);
+    s_port.clear();
+    jet2_pickup_begin();
+    s_on = 0;
+    jet2_pickup_draw(&model, &motion, 0.0f);
+    CHECK(s_port == (std::vector<std::string>{"begin", "plan 2"}));
 
     if (s_failures) {
         printf("pickup walk: %d checks failed\n", s_failures);

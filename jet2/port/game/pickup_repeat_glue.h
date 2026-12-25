@@ -31,10 +31,11 @@ struct Jet2PickupCounts {
 extern "C" {
 #endif
 
-// Whether the pickups go this way at all (the switch JET2_M73_REPEAT, or the count lines).
-int jet2_pickup_on(void);
-// A list of pickups begins: no run carries over.
-void jet2_pickup_list_begin(void);
+// A list of pickups begins, also one that goes the game's way: no run carries over. Returns whether this list's pickups go
+// this way (the switch JET2_M73_REPEAT, or the count lines). The answer holds for the whole list: JET2_AB turns the switch
+// over on the device thread, in the middle of a list too, and a run counted from there would keep a pickup whose records
+// lean on state that another model set.
+int jet2_pickup_list_begin(void);
 // A pickup drawn by another way (a model this does not take): the run ends.
 void jet2_pickup_other(void);
 // Before an object's draw.

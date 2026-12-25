@@ -63,12 +63,11 @@ void log_line_once_a_second() {
 
 extern "C" {
 
-int jet2_pickup_on(void) { return s_switch.on() || modes().count; }
-
-void jet2_pickup_list_begin(void) {
+int jet2_pickup_list_begin(void) {
     s_repeating = s_switch.on();
     if (modes().count) log_line_once_a_second();   // the numbers of the lists before this one
     s_decision.list_begin();
+    return s_repeating || modes().count;
 }
 
 void jet2_pickup_other(void) { s_decision.other(); }

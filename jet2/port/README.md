@@ -275,7 +275,7 @@ run is made in full and its records are copied by the device thread; each later 
 device thread plays the copied records again with them, in the same order with the same arguments. The first two are
 made in full: the second's records can still name a state word that the first wrote only after its last draw. A wait, a
 buffer change, anything else recorded in between, or matrices that would be left out differently: the pickup is made in
-full. Thread mode only. `--env JET2_M73_REPEAT=0` draws every pickup as the game does (and `JET2_AB=M73_REPEAT`
+full. Thread mode only. `--env JET2_M73_REPEAT=0` draws every pickup as the game does (and `JET2_AB=JET2_M73_REPEAT`
 switches it during a run).
 
 `--env JET2_M73_COUNT=1` adds a line a second, the numbers of the lists since the one before:

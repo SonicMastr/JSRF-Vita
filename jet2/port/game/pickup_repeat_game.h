@@ -51,14 +51,16 @@ static bool jet2_pickup_takes(const Progress * model) {
 	       model->entryList != 0 && (model->drawMode == 0 || model->drawMode == 2) && !(model->flags & (0x10 | 0x40));
 }
 
+static int jet2_pickup_list;   // whether the list being drawn goes this way
+
 // Before the list's loop.
 static void jet2_pickup_begin() {
-	if (jet2_pickup_on()) jet2_pickup_list_begin();
+	jet2_pickup_list = jet2_pickup_list_begin();
 }
 
 // In Progress::Draw's place, inside the pickup's PushMatrix, with its light in the model.
 static void jet2_pickup_draw(Progress * model, Motion * anim, float frame) {
-	if (!jet2_pickup_on()) {
+	if (!jet2_pickup_list) {
 		model->Draw(anim, frame);
 		return;
 	}
