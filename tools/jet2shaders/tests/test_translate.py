@@ -508,6 +508,117 @@ class AlphaCompareTest(unittest.TestCase):
         self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
 
 
+# The end of the generator's transforming vertex programs (the guest viewport, the widescreen scale, the depth).
+SCREEN_TAIL = ('\tfloat sx = clip.x * screenView.z * 0.5 + clip.w * (screenView.x + screenView.z * 0.5);\n'
+               '\tfloat sy = -clip.y * screenView.w * 0.5 + clip.w * (screenView.y + screenView.w * 0.5);\n'
+               '\tfloat cx = sx * screen.x - clip.w;\n'
+               '\tfloat cy = clip.w - sy * screen.y;\n'
+               '\t// a comment between\n'
+               '\tfloat zr = reverse.z != 0 ? reverse.x * clip.w + reverse.y : clip.w - clip.z;\n'
+               '\tfloat z = clip.w * (1 - depthRange.y) + (depthRange.y - depthRange.x) * zr + reverse.w * clip.w;\n'
+               '\to.pos = float4(cx * screen.z + screen.w * clip.w, cy, z, clip.w);\n')
+
+
+class ScreenTailTest(unittest.TestCase):
+    ONE_LIGHT = '\to.d0 = lights[0].diffuse;\n'
+    DIRECTIONAL_PAIR = ('\tfloat3 specular = lights[0].specular.rgb + lights[1].position.xyz;\n'
+                        '\tspecular += lights[1].specular.rgb;\n')
+
+    def program(self, rest=''):
+        # the declaration of the array of lights is not one of the program's lights
+        return 'cbuffer C { Light lights[8]; };\nV2P main(VIn i) {\n' + SCREEN_TAIL + rest + '\treturn o;\n}\n'
+
+    def folded(self, rest=''):
+        return translate.rule_screen_tail(self.program(rest))
+
+    def numbers(self, cg):
+        """The scale and the shift the folded program computes, for one viewport."""
+        pair = re.search(r'float2 screenScale = float2\(([^;]*)\);\s*float2 screenShift = float2\(([^;]*)\);', cg)
+        text = '%s, %s' % pair.groups() if pair else re.search(r'float4 screenTail = float4\(([^;]*)\);', cg).group(1)
+        return eval('(%s)' % text, {'screen': Four((2 / 960, 2 / 544, 0.75, 0.125)),
+                                    'screenView': Four((64.0, 32.0, 640.0, 480.0))})
+
+    def test_x_and_y_are_one_multiply_add_with_uniform_coefficients(self):
+        cg = self.folded(self.ONE_LIGHT)
+        self.assertNotIn('float sx', cg)
+        self.assertIn('o.pos = float4(clip.xy * screenScale + clip.w * screenShift, z, clip.w);', cg)
+        # the depth stays exactly as written: a game's own vertex program computes it the same way, and two programs
+        # drawing one surface must give it the same depth
+        for line in SCREEN_TAIL.splitlines():
+            if line.startswith(('\tfloat zr', '\tfloat z ')):
+                self.assertIn(line + '\n', cg)
+
+    def test_the_folded_position_is_the_same_point_in_either_packing(self):
+        screen = (2 / 960, 2 / 544, 0.75, 0.125)
+        view = (64.0, 32.0, 640.0, 480.0)
+        clip = (13.5, -7.25, 3.0, 11.0)
+        sx = clip[0] * view[2] * 0.5 + clip[3] * (view[0] + view[2] * 0.5)
+        sy = -clip[1] * view[3] * 0.5 + clip[3] * (view[1] + view[3] * 0.5)
+        cx, cy = sx * screen[0] - clip[3], clip[3] - sy * screen[1]
+        for rest in ('', self.DIRECTIONAL_PAIR):
+            a, b, c, d = self.numbers(self.folded(rest))
+            self.assertAlmostEqual(clip[0] * a + clip[3] * c, cx * screen[2] + screen[3] * clip[3], delta=1e-9)
+            self.assertAlmostEqual(clip[1] * b + clip[3] * d, cy, delta=1e-9)
+
+    def test_a_program_of_two_lights_or_more_packs_them_in_one_where_that_is_cheaper(self):
+        self.assertIn('float4 screenTail', self.folded(self.DIRECTIONAL_PAIR))
+        for rest in ('', self.ONE_LIGHT,
+                     self.DIRECTIONAL_PAIR.replace('.specular', '.diffuse'),   # no specular
+                     self.DIRECTIONAL_PAIR + '\to.d1 = lights[0].position;\n'):   # the first light is a point light
+            self.assertIn('float2 screenScale', self.folded(rest), rest)
+
+    def test_a_program_that_uses_the_parts_elsewhere_stays(self):
+        source = self.program('\to.t0 = float2(cx, cy);\n')
+        self.assertEqual(translate.rule_screen_tail(source), source)
+
+    def test_translate_folds_it_except_in_the_reference(self):
+        source = ('cbuffer C : register(b0) { float4 screen; float4 screenView; float4 depthRange; float4 reverse; };\n'
+                  'struct V2P { float4 pos : SV_Position; };\n'
+                  'V2P main(float4 p : ATTR0) {\n\tV2P o;\n\tfloat4 clip = p;\n' + SCREEN_TAIL + '\treturn o;\n}\n')
+        self.assertNotIn('float sx', translate.translate(source).cg)
+        self.assertIn('float sx', translate.translate(source, reference=True).cg)
+
+
+# The end of a game vertex program: window coordinates in r12 to the target's clip space.
+PROGRAM_TAIL = ('\tfloat w = r12.w;\n'
+                '\tfloat2 ndc = float2(r12.x * screen.x - 1 + depthRange.z, 1 - r12.y * screen.y - depthRange.w);\n'
+                '\t// the depth\n'
+                '\tfloat zr = (1 - r12.z) * w;\n'
+                '\to.pos = float4((ndc.x * screen.z + screen.w) * w, ndc.y * w, zr + reverse.w * w, w);\n')
+
+
+class ProgramTailTest(unittest.TestCase):
+    def folded(self, rest=''):
+        return translate.rule_screen_tail('V2P main(VIn i) {\n' + PROGRAM_TAIL + rest + '\treturn o;\n}\n')
+
+    def test_x_and_y_are_a_multiply_add_of_the_window_position(self):
+        cg = self.folded()
+        self.assertNotIn('ndc', cg)
+        self.assertIn('o.pos = float4((r12.xy * screenScale + screenShift) * w, zr + reverse.w * w, w);', cg)
+        self.assertIn('\tfloat zr = (1 - r12.z) * w;\n', cg)
+
+    def test_the_folded_position_is_the_same_point(self):
+        cg = self.folded()
+        names = {'screen': Four((2 / 960, 2 / 544, 0.75, 0.125)), 'depthRange': Four((0, 1, 1 / 960, 1 / 544))}
+        scale = eval('(%s)' % re.search(r'float2 screenScale = float2\(([^;]*)\);', cg).group(1), names)
+        shift = eval('(%s)' % re.search(r'float2 screenShift = float2\(([^;]*)\);', cg).group(1), names)
+        screen, edges = names['screen'], names['depthRange']
+        for x, y in ((0.0, 0.0), (320.5, 240.5), (-100.0, 900.0)):
+            ndc = (x * screen.x - 1 + edges.z, 1 - y * screen.y - edges.w)
+            self.assertAlmostEqual(x * scale[0] + shift[0], ndc[0] * screen.z + screen.w, delta=1e-12)
+            self.assertAlmostEqual(y * scale[1] + shift[1], ndc[1], delta=1e-12)
+
+    def test_a_program_that_reads_ndc_elsewhere_stays(self):
+        source = 'V2P main(VIn i) {\n' + PROGRAM_TAIL + '\to.t0 = ndc;\n\treturn o;\n}\n'
+        self.assertEqual(translate.rule_screen_tail(source), source)
+
+
+class Four:
+    """A float4 uniform by the names of its parts."""
+    def __init__(self, values):
+        self.x, self.y, self.z, self.w = values
+
+
 class F32(float):
     """A float32 whose operations round as one, with the infinities of a division by zero."""
     def __new__(cls, value):

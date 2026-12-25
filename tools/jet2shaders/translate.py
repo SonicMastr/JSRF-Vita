@@ -11,6 +11,7 @@ Rule list, in the order translate() applies them:
 
   rule_drop_repeated_saturate  (not in the reference) a texture stage that only saturates again removed (cost)
   rule_parallel_vertex         (not in the reference) vertex programs without dynamic flow control (guide 236-237)
+  rule_screen_tail             (not in the reference) the position's viewport arithmetic as a multiply-add (cost)
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
@@ -577,6 +578,77 @@ def rule_alpha_compare(source, halves=True):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The end of a transforming vertex program: clip space to the target's
+
+# As Jet2 host/shaders.cpp writes it in every transforming ff program. The two depth lines between are kept.
+SCREEN_TAIL = re.compile(
+    r'\tfloat sx = clip\.x \* screenView\.z \* 0\.5 \+ clip\.w \* \(screenView\.x \+ screenView\.z \* 0\.5\);\r?\n'
+    r'\tfloat sy = -clip\.y \* screenView\.w \* 0\.5 \+ clip\.w \* \(screenView\.y \+ screenView\.w \* 0\.5\);\r?\n'
+    r'\tfloat cx = sx \* screen\.x - clip\.w;\r?\n'
+    r'\tfloat cy = clip\.w - sy \* screen\.y;\r?\n'
+    r'(?P<depth>(?:\t//[^\n]*\n)*\tfloat zr = [^\n]*\n\tfloat z = [^\n]*\n)'
+    r'\to\.pos = float4\(cx \* screen\.z \+ screen\.w \* clip\.w, cy, z, clip\.w\);\r?\n')
+
+# The same for a game's vertex program, whose position r12 is in window coordinates (Jet2 host/shaders.cpp).
+PROGRAM_TAIL = re.compile(
+    r'\tfloat2 ndc = float2\(r12\.x \* screen\.x - 1 \+ depthRange\.z, 1 - r12\.y \* screen\.y - depthRange\.w\);\r?\n'
+    r'(?P<depth>(?:\t[^\n]*\n)*?)'
+    r'\to\.pos = float4\(\(ndc\.x \* screen\.z \+ screen\.w\) \* w, ndc\.y \* w, zr \+ reverse\.w \* w, w\);\r?\n')
+
+FOLDED_PROGRAM = (
+    '\tfloat2 screenScale = float2(screen.x * screen.z, -screen.y);\n'
+    '\tfloat2 screenShift = float2((depthRange.z - 1) * screen.z + screen.w, 1 - depthRange.w);\n'
+    '%s'
+    '\to.pos = float4((r12.xy * screenScale + screenShift) * w, zr + reverse.w * w, w);\n')
+
+# The four numbers as one float4, or as two float2: the same arithmetic on the same values, packed for the compiler.
+FOLDED_SCREEN = {
+    False: ('\tfloat2 screenScale = float2(%(sx)s, %(sy)s);\n\tfloat2 screenShift = float2(%(tx)s,\n\t\t%(ty)s);\n',
+            'clip.xy * screenScale + clip.w * screenShift'),
+    True: ('\tfloat4 screenTail = float4(%(sx)s, %(sy)s,\n\t\t%(tx)s,\n\t\t%(ty)s);\n',
+           'clip.xy * screenTail.xy + clip.w * screenTail.zw'),
+}
+SCREEN_NUMBERS = {'sx': 'screenView.z * 0.5 * screen.x * screen.z', 'sy': 'screenView.w * 0.5 * screen.y',
+                  'tx': '((screenView.x + screenView.z * 0.5) * screen.x - 1) * screen.z + screen.w',
+                  'ty': '1 - (screenView.y + screenView.w * 0.5) * screen.y'}
+
+
+def packed_in_one(source):
+    """Whether the float4 is the cheaper packing. A lit program's secondary program is full, and what the compiler
+    still takes into it depends on the packing. Measured on every program of the bank: the float4 is cheaper (never
+    dearer) where the first light is directional (it reads no position) and there are three lights or more, or two
+    with specular; the two float2 are everywhere else."""
+    body = source[source.find(' main('):]   # not the declaration of the array of lights
+    lights = len(set(re.findall(r'\blights\[(\d+)\]\.', body)))
+    directional = 'lights[0].position' not in body
+    return directional and (lights >= 3 or (lights == 2 and '.specular' in body))
+
+
+def fold_program_tail(source):
+    """A game vertex program's x and y: (r12.xy * scale + shift) * w, with scale and shift from uniforms."""
+    match = PROGRAM_TAIL.search(source)
+    if match is None or re.search(r'\bndc\b', source[:match.start()] + match.group('depth') + source[match.end():]):
+        return source
+    return source[:match.start()] + FOLDED_PROGRAM % match.group('depth') + source[match.end():]
+
+
+def rule_screen_tail(source):
+    """x and y of the position are linear in clip.xy and clip.w with coefficients made of uniforms, so those are
+    worked out in the secondary program and each vertex does one multiply-add. z keeps its own expression: the game's
+    vertex programs work out theirs the same way (as Jet2 writes both), and two programs drawing one surface must give
+    it the same depth. A program that reads sx, sy, cx or cy anywhere else stays as it is."""
+    source = fold_program_tail(source)
+    match = SCREEN_TAIL.search(source)
+    if match is None or re.search(r'\b(sx|sy|cx|cy)\b', source[:match.start()] + source[match.end():]):
+        return source
+    declarations, position = FOLDED_SCREEN[packed_in_one(source)]
+    folded = ('\t// the guest viewport inside the whole target, then the widescreen scale about its centre: a scale and '
+              'a shift\n' + declarations % SCREEN_NUMBERS + match.group('depth')
+              + '\to.pos = float4(%s, z, clip.w);\n' % position)
+    return source[:match.start()] + folded + source[match.end():]
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # The linear fog factor
 
 # As Jet2 host/shaders.cpp writes it (FOGTABLEMODE 3): alphaReference.y and .z are the fog's start and end.
@@ -1064,6 +1136,7 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
     if not reference:
         cg = rule_drop_repeated_saturate(cg)
         cg = rule_parallel_vertex(cg)
+        cg = rule_screen_tail(cg)
     cg = rule_relative_reads(cg, branchless=not reference)
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
