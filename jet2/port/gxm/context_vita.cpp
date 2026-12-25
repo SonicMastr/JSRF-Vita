@@ -79,6 +79,11 @@ bool VitaContext::create(const ContextSizes& sizes, Log log_function, void* log_
     init.displayQueueMaxPendingCount = sizes.display_queue_pending;
     init.displayQueueCallback = &flip_display;
     init.displayQueueCallbackDataSize = sizeof(DisplayEntry);
+    // The library's limit on the queue's data (Graphics guide 3.1).
+    if (init.displayQueueMaxPendingCount * init.displayQueueCallbackDataSize > 512) {
+        err = "gxm: the display queue's data is over 512 bytes";
+        return false;
+    }
     init.parameterBufferSize = sizes.parameter_buffer;
     if (!gxm_ok(sceGxmInitialize(&init), "sceGxmInitialize", err)) return false;
     initialized_ = true;

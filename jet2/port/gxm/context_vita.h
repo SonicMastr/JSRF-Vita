@@ -29,7 +29,10 @@ struct ContextSizes {
     uint32_t patcher_buffer = jet2gxm::kPatcherBufferBytes;
     uint32_t patcher_vertex_usse = jet2gxm::kPatcherVertexUsseBytes;
     uint32_t patcher_fragment_usse = jet2gxm::kPatcherFragmentUsseBytes;
-    uint32_t display_queue_pending = 2;   // of 3 buffers: one shown, two queued
+    // Flips that may be queued, counting the frame the GPU still draws: all 3 buffers. With 2 the render thread waited in
+    // sceGxmDisplayQueueAddEntry (7.8 ms a frame in the Skyscraper district, 4,70) while the GPU ran out of work: 54.7
+    // frames a second against 56.9. Where the GPU keeps up, the queue does not fill and nothing is shown later.
+    uint32_t display_queue_pending = 3;
     // Where the four rings are; the reason, and the budget's entries, are with kRingMemory (memory.h). Set Cdram to
     // compare on the device.
     jet2gxm::MemoryKind ring_memory = jet2gxm::kRingMemory;
