@@ -27,11 +27,8 @@ namespace PrepareGame
         private readonly TextBox targetText = new TextBox();
         private readonly Button browseTargetButton = new Button();
         private readonly Label targetPreview = new Label();
-        private readonly TextBox bankText = new TextBox();
-        private readonly Button browseBankButton = new Button();
         private readonly ProgressBar progressBar = new ProgressBar();
         private readonly Label status = new Label();
-        private readonly Label note = new Label();
         private readonly Button openButton = new Button();
         private readonly Button copyButton = new Button();
         private readonly Button cancelButton = new Button();
@@ -51,15 +48,13 @@ namespace PrepareGame
             Font = SystemFonts.MessageBoxFont;
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(640, 500);
-            MinimumSize = new Size(560, 520);
+            ClientSize = new Size(640, 444);
+            MinimumSize = new Size(560, 464);
             StartPosition = FormStartPosition.CenterScreen;
 
             BuildLayout();
             Connect();
             RefreshDrives();
-            string bankBeside = Path.Combine(Application.StartupPath, "bank.jet2gxm");
-            if (File.Exists(bankBeside)) bankText.Text = bankBeside;
             if (source != null) SetSource(source);
             else ShowSourceStatus("Choose the disc image (.iso) or folder of your own game, or drop it on this window.",
                                   SystemColors.GrayText);
@@ -117,24 +112,14 @@ namespace PrepareGame
             SetNote(targetPreview);
             page.Controls.Add(targetPreview);
 
-            AddHeading(page, "3. Shader bank (bank.jet2gxm), if you have one");
-            bankText.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            SetButton(browseBankButton, "Bro&wse...");
-            AddRow(page, bankText, browseBankButton);
-
             progressBar.Maximum = 1000;
             progressBar.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             progressBar.Margin = new Padding(3, 8, 3, 3);
             page.Controls.Add(progressBar);
-            SetNote(status);
+            // The status's row takes the room that is left, which keeps the buttons at the bottom of the window.
+            status.Dock = DockStyle.Fill;
+            status.UseMnemonic = false;
             page.Controls.Add(status);
-
-            // What is still missing after a copy. Its row takes the room that is left, which keeps the buttons at the
-            // bottom of the window.
-            note.Dock = DockStyle.Fill;
-            note.UseMnemonic = false;
-            note.ForeColor = Caution;
-            page.Controls.Add(note);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel
             {
@@ -155,9 +140,10 @@ namespace PrepareGame
             own.Margin = new Padding(3, 4, 3, 0);
             page.Controls.Add(own);
 
-            // Every row is as high as its content, except the note's, which gets the rest.
+            // Every row is as high as its content, except the status's, which gets the rest.
             foreach (Control control in page.Controls)
-                page.RowStyles.Add(control == note ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+                page.RowStyles.Add(control == status ? new RowStyle(SizeType.Percent, 100)
+                                                     : new RowStyle(SizeType.AutoSize));
             Controls.Add(page);
 
             // Buttons in a right-to-left panel would otherwise be tabbed through backwards.
@@ -218,13 +204,11 @@ namespace PrepareGame
             imageButton.Click += (s, e) => ChooseImage();
             folderButton.Click += (s, e) => ChooseFolder("Choose the folder with default.xbe and Media", SetSource);
             browseTargetButton.Click += (s, e) => ChooseFolder("Choose where the files go", SetTargetFolder);
-            browseBankButton.Click += (s, e) => ChooseBank();
             refreshButton.Click += (s, e) => RefreshDrives();
             // A choice the user makes puts the last copy's outcome away. (A drive that comes or goes does not.)
             driveChoice.Click += (s, e) => ForgetResult();
             folderChoice.Click += (s, e) => ForgetResult();
             drives.SelectionChangeCommitted += (s, e) => ForgetResult();
-            bankText.TextChanged += (s, e) => ForgetResult();
             driveChoice.CheckedChanged += (s, e) => UpdateButtons();
             folderChoice.CheckedChanged += (s, e) => UpdateButtons();
             drives.SelectedIndexChanged += (s, e) => UpdateButtons();
@@ -278,9 +262,7 @@ namespace PrepareGame
         private void Dropped(string[] paths)
         {
             if (running != null || paths == null || paths.Length == 0) return;
-            string path = paths[0];
-            if (path.EndsWith(".jet2gxm", StringComparison.OrdinalIgnoreCase)) bankText.Text = path;
-            else SetSource(path);
+            SetSource(paths[0]);
         }
 
         internal void SetSource(string path)
@@ -294,11 +276,6 @@ namespace PrepareGame
         {
             targetText.Text = path;
             folderChoice.Checked = true;
-        }
-
-        internal void SetBank(string path)
-        {
-            bankText.Text = path;
         }
 
         // Reads the source's file list and checks that it is the game, on a worker thread.
@@ -380,16 +357,6 @@ namespace PrepareGame
             {
                 dialog.Description = title;
                 if (dialog.ShowDialog(this) == DialogResult.OK) chosen(dialog.SelectedPath);
-            }
-        }
-
-        private void ChooseBank()
-        {
-            using (OpenFileDialog dialog = new OpenFileDialog())
-            {
-                dialog.Title = "Choose the shader bank";
-                dialog.Filter = "Shader bank (*.jet2gxm)|*.jet2gxm|All files (*.*)|*.*";
-                if (dialog.ShowDialog(this) == DialogResult.OK) bankText.Text = dialog.FileName;
             }
         }
 
@@ -498,7 +465,7 @@ namespace PrepareGame
             foreach (Control control in new Control[]
                      {
                          sourceText, imageButton, folderButton, driveChoice, folderChoice, drives, refreshButton,
-                         targetText, browseTargetButton, bankText, browseBankButton,
+                         targetText, browseTargetButton,
                      })
                 control.Enabled = enabled;
         }
@@ -513,11 +480,7 @@ namespace PrepareGame
                                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
 
-            string bank = bankText.Text.Trim().Trim('"');
-            Job job = new Job
-            {
-                From = sourceText.Text.Trim().Trim('"'), To = target, Bank = bank.Length == 0 ? null : bank,
-            };
+            Job job = new Job { From = sourceText.Text.Trim().Trim('"'), To = target };
             running = new CancellationTokenSource();
             CancellationToken token = running.Token;
             latest = null;
@@ -572,7 +535,6 @@ namespace PrepareGame
             SetInputsEnabled(true);
             RefreshDrives();
 
-            string text = result.Message;
             Color color = Bad;
             if (result.Outcome == Outcome.Ready)
             {
@@ -584,8 +546,7 @@ namespace PrepareGame
             {
                 color = SystemColors.ControlText;
             }
-            ShowStatus(text, color);
-            if (result.Note != null) note.Text = result.Note;
+            ShowStatus(result.Message, color);
             UpdateButtons();
             if (closeWhenStopped) Close();
         }
@@ -594,7 +555,6 @@ namespace PrepareGame
         {
             status.Text = text;
             status.ForeColor = color;
-            note.Text = "";
         }
 
         // Closing while files are being written first stops the copy, so that no half file is left.

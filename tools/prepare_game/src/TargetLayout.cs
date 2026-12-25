@@ -1,6 +1,6 @@
-// Where the files go: the port reads ux0:data/jsrf/game/default.xbe, ux0:data/jsrf/game/Media/... and its shader bank
-// ux0:data/jsrf/bank.jet2gxm (jet2/port/platform/src/paths.cpp, jet2/port/host/renderer.cpp). The same layout is made
-// below a drive (a Vita's memory card over USB is ux0:) or below a folder that is copied to ux0: later.
+// Where the files go: the port reads ux0:data/jsrf/game/default.xbe and ux0:data/jsrf/game/Media/...
+// (jet2/port/platform/src/paths.cpp). The same layout is made below a drive (a Vita's memory card over USB is ux0:) or
+// below a folder that is copied to ux0: later.
 using System;
 using System.IO;
 
@@ -15,7 +15,6 @@ namespace PrepareGame
 
         public string Root { get; private set; }  // ...\data\jsrf
         public string GameFolder { get { return Path.Combine(Root, "game"); } }
-        public string BankFile { get { return Path.Combine(Root, "bank.jet2gxm"); } }
 
         // chosen is a drive or a folder. A folder that already is data, or data\jsrf, is used as that.
         public static TargetLayout For(string chosen)

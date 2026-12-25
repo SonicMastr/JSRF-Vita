@@ -11,18 +11,16 @@ You need your own copy of the game. This program holds and downloads no game dat
 3. **Where the files go:**
    - a Vita memory card connected over USB (in VitaShell): pick the drive, or
    - a folder on your PC. Afterwards copy the `data` folder in it to `ux0:` on the Vita.
-4. **Shader bank:** if you have `bank.jet2gxm`, choose it. A file of that name beside `PrepareGame.exe` is filled in for you.
-5. Press **Copy files**. When it says **Ready**, eject the drive before you disconnect the Vita.
+4. Press **Copy files**. When it says **Ready**, eject the drive before you disconnect the Vita.
 
 You get this:
 
 ```
 data\jsrf\game\default.xbe
 data\jsrf\game\Media\...
-data\jsrf\bank.jet2gxm      (only if you gave one)
 ```
 
-The shader bank cannot be made by this program, because it needs Sony's shader compiler. It is built with `tools/jet2shaders/build_bank.py`, and the port does not draw without it.
+The port's shader bank is part of `JSRF-Vita.vpk`, so nothing else has to be copied.
 
 **If the copy stops** (cancelled, cable pulled, drive full), start it again with the same choices. Files that are already there and whole are skipped.
 
@@ -40,7 +38,7 @@ It never changes your image or folder. In the target it replaces a file of the s
 ## Command line
 
 ```
-PrepareGame.exe --from <image or folder> --to <folder> [--bank <bank.jet2gxm>] [--check]
+PrepareGame.exe --from <image or folder> --to <folder> [--check]
 ```
 
 - `--to` takes a drive (`E:`) or a folder. The files go to `data\jsrf` in it. A folder that already is `data` or `data\jsrf` is used as that.
@@ -53,7 +51,7 @@ PrepareGame.exe --from <image or folder> --to <folder> [--bank <bank.jet2gxm>] [
 | 0 | Ready |
 | 1 | Something unexpected went wrong |
 | 2 | Wrong command line |
-| 3 | The source (or the shader bank) cannot be used: not found, not an Xbox image, damaged or cut off |
+| 3 | The source cannot be used: not found, not an Xbox image, damaged or cut off |
 | 4 | It is another game |
 | 5 | Not enough free space |
 | 6 | Writing or checking the files failed |

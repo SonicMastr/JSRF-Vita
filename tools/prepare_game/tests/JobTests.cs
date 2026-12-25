@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 
 namespace PrepareGame.Tests
@@ -72,8 +71,8 @@ namespace PrepareGame.Tests
                         File.ReadAllBytes(Path.Combine(target, GameRoot + "Media\\Sub\\x.dat")), "x.dat");
             Check.Equal(0L, new FileInfo(Path.Combine(target, GameRoot + "Media\\zero.dat")).Length, "zero.dat");
             Check.True(Directory.Exists(Path.Combine(target, GameRoot + "Media\\Empty")), "the empty folder is there");
-            Check.Equal(Written.Length, Directory.GetFiles(Path.Combine(target, "data"), "*", SearchOption.AllDirectories)
-                                                 .Count(f => !f.EndsWith("bank.jet2gxm")), "number of files");
+            Check.Equal(Written.Length, Directory.GetFiles(target, "*", SearchOption.AllDirectories).Length,
+                        "number of files");
         }
 
         [Test]
@@ -91,47 +90,14 @@ namespace PrepareGame.Tests
         }
 
         [Test]
-        public static void SaysThatTheShaderBankIsMissing()
-        {
-            JobResult result = Run(NewJob(Image(), TestMain.NewFolder()));
-            Check.Contains("bank.jet2gxm", result.Note, "note");
-        }
-
-        private static string Bank()
-        {
-            string path = Path.Combine(TestMain.NewFolder(), "my bank.jet2gxm");
-            byte[] bytes = Node.Pattern("bank", 5000);
-            Encoding.ASCII.GetBytes("JET2GXMB").CopyTo(bytes, 0);
-            File.WriteAllBytes(path, bytes);
-            return path;
-        }
-
-        [Test]
-        public static void CopiesTheShaderBankBesideTheGame()
-        {
-            string target = TestMain.NewFolder(), bank = Bank();
-            Job job = NewJob(Image(), target);
-            job.Bank = bank;
-            JobResult result = Run(job);
-            CheckReady(result);
-            Check.Equal(null, result.Note, "nothing is missing");
-            Check.Bytes(File.ReadAllBytes(bank), File.ReadAllBytes(Path.Combine(target, "data\\jsrf\\bank.jet2gxm")),
-                        "bank");
-            // A bank that is on the card already is not missing either.
-            Check.Equal(null, Run(NewJob(job.From, target)).Note, "note of the second run");
-        }
-
-        [Test]
-        public static void RefusesAShaderBankThatIsNone()
+        public static void WritesTheGamesFilesAndNothingElse()
         {
             string target = TestMain.NewFolder();
-            Job job = NewJob(Image(), target);
-            job.Bank = Path.Combine(TestMain.NewFolder(), "bank.jet2gxm");
-            File.WriteAllText(job.Bank, "something else");
-            Check.Equal(Outcome.BadSource, Run(job).Outcome, "outcome");
-            job.Bank = Path.Combine(target, "not there");
-            Check.Equal(Outcome.BadSource, Run(job).Outcome, "outcome of a missing bank");
-            Check.True(!Directory.Exists(Path.Combine(target, "data")), "nothing was written");
+            CheckReady(Run(NewJob(Image(), target)));
+            IEnumerable<string> found = Directory.GetFiles(target, "*", SearchOption.AllDirectories)
+                                                 .Select(f => f.Substring(target.Length + 1));
+            Check.Equal(string.Join("|", Written.Select(f => GameRoot + f).OrderBy(f => f, StringComparer.Ordinal)),
+                        string.Join("|", found.OrderBy(f => f, StringComparer.Ordinal)), "the files in the target");
         }
 
         [Test]
