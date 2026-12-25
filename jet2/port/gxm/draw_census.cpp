@@ -206,17 +206,18 @@ void DrawCensus::add_small(const SmallDraw& draw) {
 
 void DrawCensus::report_scenes(void (*log)(void* context, const char* line), void* context) const {
     static const char* const kNames[] = {"opaque", "opaque with discard", "blended", "blended with discard"};
-    for (size_t s = 0; s < scenes_.size(); ++s) {
+    // %u, not %zu: the Vita's printf does not take the z
+    for (unsigned s = 0; s < scenes_.size(); ++s) {
         const Scene& scene = scenes_[s];
         char line[512];
-        std::snprintf(line, sizeof line, "gxm census scene %zu: %ux%u, %u draws", s, scene.width, scene.height,
+        std::snprintf(line, sizeof line, "gxm census scene %u: %ux%u, %u draws", s, scene.width, scene.height,
                       scene.draws);
         log(context, line);
         if (scene.draws > kSmallScene) continue;
-        for (size_t i = 0; i < scene.few.size(); ++i) {
+        for (unsigned i = 0; i < scene.few.size(); ++i) {
             const SmallDraw& draw = scene.few[i];
             int used = std::snprintf(line, sizeof line,
-                                     "gxm census scene %zu draw %zu: vertex %016llx pixel %016llx%s%s, %s", s, i,
+                                     "gxm census scene %u draw %u: vertex %016llx pixel %016llx%s%s, %s", s, i,
                                      static_cast<unsigned long long>(draw.vertex),
                                      static_cast<unsigned long long>(draw.pixel), draw.noblur ? " noblur" : "",
                                      draw.noscale ? " noscale" : "", kNames[static_cast<int>(draw.pass)]);
