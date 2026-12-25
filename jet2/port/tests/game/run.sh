@@ -39,6 +39,19 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" 
     "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
 # one draw for a particle system (game/particle_batch.h)
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_particle_batch.cpp" -o "$out/particle_batch.o"
+# the matrix stack's NEON form, over the shim, beside its SSE form (which asm_diff holds to the assembly): one unit
+# compiled twice, its namespaces renamed so that neither takes the other's inline functions
+matrix_flags=(-std=c++17 -O2 -ffp-contract=off -w -D__fastcall= -DJET2_ENGINE_TEST -I "$tests_dir/bone_stubs"
+    -I "$repo/jet2/port/engine")
+g++ "${matrix_flags[@]}" -Dengine=engine_sse -Dengine_under_test=sse_form -c \
+    "$repo/jet2/port/engine/MatrixStack.cpp" -o "$out/matrix_sse.o"
+# (-fpermissive: without __x86_64__ uintptr_t has 32 bits, enough for the strides it holds)
+g++ "${matrix_flags[@]}" -U__x86_64__ -fpermissive -I "$tests_dir/neon_shim" -Dengine_under_test=neon_form -c \
+    "$repo/jet2/port/engine/MatrixStack.cpp" -o "$out/matrix_neon.o"
+g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -D__fastcall= -I "$tests_dir/neon_shim" \
+    -I "$tests_dir/bone_stubs" "$tests_dir/test_matrix_lanes.cpp" "$out/matrix_sse.o" "$out/matrix_neon.o" \
+    -o "$out/matrix_lanes"
+"$out/matrix_lanes"
 # a mesh's box against the view volume (engine/view_box.h), its NEON form over the shim
 g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -I "$tests_dir/neon_shim" -I "$doctest" -c \
     "$tests_dir/test_view_box.cpp" -o "$out/view_box.o"
