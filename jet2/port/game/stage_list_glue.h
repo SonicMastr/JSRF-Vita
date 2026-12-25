@@ -1,9 +1,9 @@
 // What the stage's list job (stage_list.h, in a unit of the game) asks of the port (stage_list_glue.cpp): the thread
-// it runs on, the clock, the switches and the log. Game units include no header of the port's C++, so this is C.
+// it runs on, the clock, the count and check modes and the log. Game units include no header of the port's C++, so this is C.
 #pragma once
 
 // What the job did, summed since the last line (every second with JET2_M35_COUNT=1 or JET2_M35_CHECK=1). The list is
-// compared with the game's (differ_list) only where the game's walk runs: with JET2_M35_CHECK=1 or JET2_M35_LIST=0.
+// compared with the game's (differ_list) only where the game's walk runs: with JET2_M35_CHECK=1.
 struct Jet2ListNumbers {
     unsigned lists;          // lists of the game that a job had made
     unsigned not_started;    // ... and that no job was started for
@@ -45,11 +45,6 @@ void jet2_list_wait(void);              // until the posted job is done
 void jet2_list_publish(unsigned * cell, unsigned value);
 unsigned jet2_list_published(const unsigned * cell);
 unsigned long long jet2_list_now_us(void);
-int jet2_list_takes(void);              // JET2_M35_LIST (on unless 0): ListSorted takes the job's list
-int jet2_list_draws(void);              // JET2_M35_DRAW (on unless 0): DrawSorted takes the job's matrices
-int jet2_list_answers(void);            // JET2_M35_ANSWERS (on unless 0): the mesh functions take the job's tests
-int jet2_list_skips(void);              // JET2_M35_SKIP (on unless 0): DrawSorted leaves out what draws nothing
-int jet2_list_statics_on(void);         // JET2_M35_STATIC (on unless 0): DrawStatic and DrawTransparent too
 int jet2_list_counting(void);           // JET2_M35_COUNT=1
 int jet2_list_checking(void);           // JET2_M35_CHECK=1
 void jet2_list_report(const Jet2ListNumbers * numbers);   // the log's line

@@ -1,5 +1,5 @@
 // The port's side of the stage's list job (stage_list_glue.h, M35): its thread on core 2 (role StageList,
-// platform/src/placement.cpp), its switches and its line in the log. Without the fourth core (no CapUnlocker) there is
+// platform/src/placement.cpp), its count and check modes and its line in the log. Without the fourth core (no CapUnlocker) there is
 // no thread and the job runs on the game thread, where the old code would have run.
 #include <psp2/kernel/processmgr.h>
 #include <windows.h>
@@ -12,7 +12,6 @@
 #include <string>
 
 #include "../gxm/wake_vita.h"
-#include "../profile/ab_switch.h"
 #include "host.h"
 #include "stage_list_glue.h"
 #include "stage_list_known.h"
@@ -21,12 +20,6 @@
 Jet2KnownMeshes jet2_known_meshes;
 
 namespace {
-
-jet2::ab::Switch s_take_list("JET2_M35_LIST");
-jet2::ab::Switch s_take_draw("JET2_M35_DRAW");
-jet2::ab::Switch s_take_answers("JET2_M35_ANSWERS");
-jet2::ab::Switch s_skip("JET2_M35_SKIP");
-jet2::ab::Switch s_statics("JET2_M35_STATIC");
 
 jet2::gxm::SemaWake s_work, s_finished;
 jet2::stage_list::HandOver s_hand_over(s_work, s_finished);
@@ -92,12 +85,6 @@ extern "C" void jet2_list_publish(unsigned * cell, unsigned value) { __atomic_st
 extern "C" unsigned jet2_list_published(const unsigned * cell) { return __atomic_load_n(cell, __ATOMIC_ACQUIRE); }
 
 extern "C" unsigned long long jet2_list_now_us(void) { return sceKernelGetProcessTimeWide(); }
-
-extern "C" int jet2_list_takes(void) { return s_take_list.on(); }
-extern "C" int jet2_list_draws(void) { return s_take_draw.on(); }
-extern "C" int jet2_list_answers(void) { return s_take_answers.on(); }
-extern "C" int jet2_list_skips(void) { return s_skip.on(); }
-extern "C" int jet2_list_statics_on(void) { return s_statics.on(); }
 
 extern "C" int jet2_list_counting(void) {
     static const bool on = env_on("JET2_M35_COUNT");
