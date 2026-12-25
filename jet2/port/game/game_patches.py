@@ -21,6 +21,9 @@ GAME_EDITS = [
     ('JSRF/Menu/CTitleScreen.cpp',
      '\tPauseSettingsOverlay();   // the hint, while the settings are closed\n', '', 1,
      "no hint of the settings' button on the title"),
+    # Jet2 prints the skater's speed as a number to the right of the speed bar (SpeedText, JSRF/Hud/FillBar.cpp), which the
+    # disc's game has not. The bar stays.
+    ('JSRF/Event/ActMan.cpp', '\t\tSpeedText();\n', '', 1, 'no number beside the speed bar'),
 
     # CActMan::IdleSub waits for the next blank with `while (getVblankCount() == this->m_dwFrameCount_MAYBE) {}`. The
     # getter is in another unit: once ThinLTO inlines it, the count is loaded once, C++ lets the empty loop be assumed
