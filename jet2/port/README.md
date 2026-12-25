@@ -222,14 +222,13 @@ They test in registers and give the core one word: `IsMeshVisible` and `TestMode
 `CMGameGL::SphereVisibility` with `engine/view_volume_neon.h`; and a pickup that its draw would turn down is passed by
 before its matrix is made. The same test holds each answer to the game's and the NEON sphere test to the scalar one.
 
-## A particle system's quads are one draw (`JET2_M52_BATCH`)
+## A particle system's quads are one draw
 
 The game draws a system of mesh particles with one mesh draw a particle (168 quads in 12 systems at 99th Street).
 `CParticleSystem::DrawKind3` now takes the particles of a system whose mesh is one quad (drawing mode 4, one node, one
 part of two triangles) into one draw of up to 21 particles (`game/particle_batch.h`, `game/particle_batch_game.h`):
 the same corners in the same order, each particle's matrix in the constants the game's skinning uses, and its alpha in
-the vertex. Any other system takes the game's path. On by default; `--env JET2_M52_BATCH=0` for the game's draws, or
-`JET2_AB=JET2_M52_BATCH` to alternate in one run.
+the vertex. Any other system takes the game's path.
 
 The draw needs four vertex programs in the shader bank: the game's progress programs of draw mode 4
 (`g_progressProgram04`, `14`, `24`, `34`), changed to take the colour from the vertex (`tools/jet2shaders/extract.py`

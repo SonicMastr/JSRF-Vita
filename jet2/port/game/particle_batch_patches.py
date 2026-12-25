@@ -1,6 +1,5 @@
 """M52 step 1 (particle_batch.h, particle_batch_game.h): a particle system of kind 3 in one draw, in the game's copy,
-config.PATCH_LISTS. With JET2_M52_BATCH off, or for a system the batch does not take,
-DrawKind3 draws as before."""
+config.PATCH_LISTS. For a system the batch does not take, DrawKind3 draws as before."""
 from pathlib import Path
 
 GAME = Path(__file__).resolve().parent
