@@ -29,10 +29,10 @@ def check_list_sorted_only_asks():
             assert plain.count(new) == count, why
             plain = plain.replace(new, old)
     patched, plain = function_text(text, signature), function_text(plain, signature)
-    assert '__builtin_prefetch' in patched and 'jet2_list_asks()' in patched, 'no asks'
+    assert '__builtin_prefetch' in patched, 'no asks'
     assert 'jet2' not in plain and '__builtin' not in plain, plain
     added = [line for line in patched.splitlines() if line not in plain.splitlines()]
-    assert not any(re.search(r'(?<![=!<>])=(?!=)', line) for line in added if 'const int jet2_asks' not in line), added
+    assert not any(re.search(r'(?<![=!<>])=(?!=)', line) for line in added), added
 
 
 def check_draw_mesh_3_reads_one_word():
@@ -40,7 +40,7 @@ def check_draw_mesh_3_reads_one_word():
     declared = function.index('DWORD material[5];')
     asked = function[declared:function.index('UINT bits', declared)]
     assert 'GetMaterialPart(part->texture, 2, &material[1])' in asked, asked
-    assert 'GetMaterialPart(part->texture, 0x20, material)' in asked, 'the switch off asks for all, as the game does'
+    assert asked.count('GetMaterialPart') == 1, 'one ask'
     after = function[function.index('UINT bits', declared):]
     uses = re.findall(r'\bmaterial\b(\[\w+\])?', after)
     assert uses and set(uses) == {'[1]'}, f'DrawMesh3 reads more of the material than the specular colour: {uses}'
