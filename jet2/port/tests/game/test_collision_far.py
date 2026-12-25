@@ -1,7 +1,7 @@
 """The collision walks' NEON filter (game/collision_far.h, M40), checked against the game's own text: CSysColiManager's
 RunQueries, CollectObjectTriangles, QueryObjects and the list functions, without and with the edits of
 game/collision_patches.py, give the same result arrays byte for byte on random stages, objects and queries, with the
-filter on, off, and checked (test_collision_far.cpp), with AddressSanitizer and UBSan.
+filter and with it checked (test_collision_far.cpp), with AddressSanitizer and UBSan.
 
 The texts are Jet2's, so they are written into a temporary folder under $HOME/.cache, never inside the repository, and
 deleted."""

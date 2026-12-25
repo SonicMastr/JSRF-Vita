@@ -135,7 +135,6 @@ are the game's byte for byte.
 
 | Variable | What it does |
 |---|---|
-| `JET2_M40_TRIANGLES` | a speed switch, on by default (`=0` the game's own tests; `JET2_AB` compares) |
 | `JET2_M40_COUNT=1` | a line a second (`m40:`): the walks' time a step and what they tested |
 | `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the filter would have thrown out, and must be 0 |
 

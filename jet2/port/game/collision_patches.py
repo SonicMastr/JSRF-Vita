@@ -22,8 +22,7 @@ GAME_EDITS = [
     # RunQueries: the stage's collision models, their vertices just transformed into the scratch pad
     (MANAGER, 'void CSysColiManager::RunQueries() {\n',
      f'#include "{HEADER}"   // jet2/port/game: far triangles thrown out in NEON\n'
-     'void CSysColiManager::RunQueries() {\n'
-     f'\tconst bool jet2_triangles = jet2_far::start();{MARK}\n', 1, FAR),
+     'void CSysColiManager::RunQueries() {\n', 1, FAR),
     (MANAGER,
      lines(7, 'TransformVertices(&this->transform, model->vertexCnt);', 'PopMatrix();'),
      lines(7, 'TransformVertices(&this->transform, model->vertexCnt);', 'PopMatrix();',
@@ -35,7 +34,7 @@ GAME_EDITS = [
     (MANAGER,
      lines(8, 'if ((triangle->flags & query->mask & 0xFFFF) != 0) {') + lines(9, 'UINT index[3];'),
      lines(8, 'if ((triangle->flags & query->mask & 0xFFFF) != 0) {')
-     + lines(9, 'const bool jet2_outside = jet2_triangles && jet2_far::stage_outside(&this->stageCollisionVertices[0].x, '
+     + lines(9, 'const bool jet2_outside = jet2_far::stage_outside(&this->stageCollisionVertices[0].x, '
              'triangle->vertexIndices, triangle->flags, jet2_box);' + MARK,
              'if (jet2_outside && !jet2_far::checking()) {',
              '\tjet2_last = triangle;',
@@ -59,12 +58,6 @@ GAME_EDITS = [
 
     # CollectObjectTriangles: the objects' models, whose vertices are already posed
     (MANAGER,
-     'void CSysColiManager::CollectObjectTriangles(CollisionQuery * query, ObjectModelNode * node, UINT collisionId, '
-     'UINT objectNumber) {\n',
-     'void CSysColiManager::CollectObjectTriangles(CollisionQuery * query, ObjectModelNode * node, UINT collisionId, '
-     'UINT objectNumber) {\n'
-     f'\tconst bool jet2_triangles = jet2_far::start();{MARK}\n', 1, FAR),
-    (MANAGER,
      lines(3, 'D3DVECTOR * previous = model->vertices[(model->frame - 1) & 1];'),
      lines(3, 'D3DVECTOR * previous = model->vertices[(model->frame - 1) & 1];',
            'const jet2_far::Box jet2_box = jet2_far::box(&query->bounds.min.x, &query->bounds.max.x);' + MARK,
@@ -72,7 +65,7 @@ GAME_EDITS = [
     (MANAGER,
      lines(5, 'UINT c = triangle->vertexC >> 16;'),
      lines(5, 'UINT c = triangle->vertexC >> 16;',
-           'const bool jet2_outside = jet2_triangles && jet2_far::object_outside(&current[0].x, a, b, c, jet2_box);' + MARK,
+           'const bool jet2_outside = jet2_far::object_outside(&current[0].x, a, b, c, jet2_box);' + MARK,
            'if (jet2_outside && !jet2_far::checking()) {',
            '\tjet2_last = triangle;',
            '\tjet2_far::numbers.object_out++;',

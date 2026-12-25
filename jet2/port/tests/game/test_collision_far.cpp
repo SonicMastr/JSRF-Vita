@@ -1,5 +1,5 @@
 // The collision walks with their NEON filter (game/collision_far.h) beside the game's own: random stages, objects and
-// queries, the whole result arrays and the scratch pad the same byte for byte, with the filter on, off and checked; the
+// queries, the whole result arrays and the scratch pad the same byte for byte, with the filter and with it checked; the
 // filter itself on random triangles, special values included; and counts at their most. test_collision_far.py writes
 // the game's functions (the .inc files) without and with the edits of game/collision_patches.py.
 #include <math.h>
@@ -19,9 +19,7 @@
 #include "walk_ahead.h"
 
 // --- the port's side (profile/collision_numbers.cpp) ---
-static int g_on = 1;
 static std::vector<std::string> g_lines;
-extern "C" int jet2_far_triangles_on(void) { return g_on; }
 extern "C" unsigned long long jet2_far_now_us(void) {
     using namespace std::chrono;
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
@@ -360,15 +358,14 @@ static void same_as_game(Manager & manager, const std::vector<CollisionQuery> & 
     CHECK(memcmp(o.objectQueryResults, manager.objectQueryResults, kObjectBytes) == 0);
 }
 
-enum class Side { kOn, kOff, kCheck, kPlanted };
+enum class Side { kOn, kCheck, kPlanted };
 
 static void run_world(World & world, std::vector<CollisionQuery> & queries) {
     std::vector<CollisionQuery> game = queries;
     step(original::g_collisionManager, world, game);
     memcpy(g_scratch_copy.data(), g_scratchPad, sizeof g_scratchPad);
-    for (Side side : {Side::kOn, Side::kOff, Side::kCheck, Side::kPlanted}) {
+    for (Side side : {Side::kOn, Side::kCheck, Side::kPlanted}) {
         std::vector<CollisionQuery> other = queries;
-        g_on = side != Side::kOff;
         jet2_far::mode = jet2_far::kCount | (side == Side::kCheck || side == Side::kPlanted ? jet2_far::kCheck : 0);
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = jet2_far_now_us();   // no line within the second: the numbers stay to be read
@@ -511,7 +508,6 @@ int main() {
         queries[0].objectId = -1;
         queries[0].bounds = around(D3DVECTOR{60, 60, 60}, 20);
         world->stages[0].header->groups[0].modelCnt = 4;
-        g_on = 1;
         jet2_far::mode = jet2_far::kCount;
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = jet2_far_now_us();
