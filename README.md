@@ -122,6 +122,9 @@ are listed at the head of `jet2/port/host/platform_main.cpp`, and `jet2/port/REA
 
 On a development kit, run `eboot.bin`.
 
+Builds before 2026-12-24 copied the disc files they read to `ux0:data/jsrf/cache/Media`. Nothing reads those copies now: if
+you ran one, everything in that folder but `Mark` may be deleted.
+
 Saves go to `ux0:data/jsrf/save` and the log to `ux0:data/jsrf/jet2.log`. Two kinds of line in the log to know:
 
 - `THE GAME STOPPED ITSELF`: the game did what it does for a damaged disc, because a file took more than 15 seconds or a

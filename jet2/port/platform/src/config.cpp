@@ -59,8 +59,8 @@ void apply_config(const Config& config) {
     folders.base = native_path(config.base);
     folders.data = config.data.empty() ? folders.base + "/game" : native_path(config.data);
     folders.userdata = config.userdata.empty() ? folders.base + "/save" : native_path(config.userdata);
-    // The cache is on the card whatever the save folder is: the saves may be on the PC (host0:), and every file the
-    // game looks for in its cache would then be asked of the PC.
+    // The cache is on the card whatever the save folder is: the saves may be on the PC (host0:), and the pictures the
+    // game makes of the player's graffiti, which it keeps there, would then be read from the PC.
     folders.cache = !config.cache.empty() ? native_path(config.cache) : folders.base + "/cache";
     set_roots(folders);
     if (!config.data.empty()) setenv("JSRF_DATA", folders.data.c_str(), 1);

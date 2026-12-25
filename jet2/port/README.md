@@ -64,13 +64,18 @@ many draws differed).
 `--env JET2_CORE_LOAD=1` logs a line for each core once a second: its idle time, each of the port's threads that ran on
 it, and `other`, which is the system's threads and those the port does not name; `most` is the worst tenth of the second.
 
-    core 3: 1011 ms: idle 104, other 252 (most 29 of 100), encode 508, vblank 3, sound mixer 116
+    core 0: 1011 ms: idle 95, other 21 (most 6 of 100), game 895, any core: gxm-encode 508
+    core 3: 1011 ms: idle 104, other 252 (most 29 of 100), vblank 3, sound mixer 116
 
-The fourth core is the system's own and only lent (CapUnlocker). Every thread of the port that may run there has a name in
-the report, so its `other` is not the port's. In two runs of 100 s that was 230 to 340 ms of a normal second, 270 to 590 in
-six slow ones, and 825 to 890 for 35 s on end, with one to six frames a second while the encode thread was pinned there.
-What the system did in that time is not known. So nothing a frame waits for may be pinned there: with the encode thread
-free to move, 99th Street lost two to five of its then 51 frames a second with 88 % of the core taken by `JET2_CORE_HOG`.
+(The numbers of the first line are made up.) A thread that may use several cores is listed on core 0's line only, as
+`any core`, with its time on all of them. The kernel says which core it ran on last, so each tenth of a second of it is
+counted for that core: a core's `other` can hold some of its time, or lack as much.
+
+The fourth core is the system's own and only lent (CapUnlocker). With the encode thread pinned there, so that `other` was
+the system's alone, it was 230 to 340 ms of a normal second in two runs of 100 s, 270 to 590 in six slow ones, and 825 to
+890 for 35 s on end, with one to six frames a second. What the system did in that time is not known. So nothing a frame
+waits for may be pinned there: with the encode thread free to move, 99th Street lost two to five of its then 51 frames a
+second with 88 % of the core taken by `JET2_CORE_HOG`.
 `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from that second of the run on, to see what the game
 does then.
 
@@ -221,6 +226,11 @@ m52: a particle system takes the game's path: no program in the shader bank
 
 With them the first line reads `is in the shader bank`, once for each of the four a stage uses. A system the batch
 does not take for another reason logs its own `takes the game's path:` line, once a reason.
+
+## One frame's draws counted (`JET2_GXM_CENSUS`)
+
+`--env JET2_GXM_CENSUS=<seconds>` counts one frame in so many seconds and describes it in the log: its passes, blending,
+depth, alpha tests and shaders, with the pixels each shades (`gxm/draw_census.h`). The counted frame takes longer.
 
 ## What a draw takes over from the one before (`JET2_GXM_CHANGES`)
 

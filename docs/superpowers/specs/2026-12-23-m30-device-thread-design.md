@@ -39,8 +39,10 @@ device layer's.
 
 ```
 core 0   game thread     update, the draw traversal; records each Direct3D call into the call ring
-core 1   device thread   plays the call ring into Jet2's device layer (host/device.cpp), which records GXM draws
-core 2   render thread   plays the GXM ring into libgxm (as today, moved from core 1); CRI's and the file threads
+core 1   device thread   plays the call ring into Jet2's device layer (host/device.cpp), which hands each GXM draw on
+any but 0 encode thread   decides each draw and records it into the GXM ring (2026-12-24, D25)
+core 2   render thread   plays the GXM ring into libgxm (as today, moved from core 1); CRI's and the file threads; the
+                         stage list job (2026-12-24, D26)
 core 3   mixer, vblank, watchdog
 ```
 
@@ -233,8 +235,9 @@ With the fourth core:
 |---|---|
 | 0 | game (96) |
 | 1 | device (96) |
-| 2 | display queue (64), ADX vsync (81, 82), ADX idle (85), render (96), ADX safe (103), file stream (112), file io (112) |
+| 2 | display queue (64), ADX vsync (81, 82), ADX idle (85), stage list (92), render (96), ADX safe (103), file stream (112), file io (112) |
 | 3 | vblank (70), mixer (72), watchdog (90) |
+| 1, 2 or 3 | encode (128) |
 | 2 or 3 | worker (140: the verify worker and the event thread) |
 
 CRI's threads and the file threads were on core 3 until 2026-12-24. There is no time slicing, so they ran only when the
@@ -567,3 +570,25 @@ for it were eight waits a frame. None is left:
   (`jet2game_take_parent`); every other last release waits as D14 says.
 - The quad of the ripple keeps its buffers and is written in place (`game_patches.py`), so it is a dynamic buffer
   (D13). Its two buffers were freed and made again every frame.
+
+## 14. Two more threads (2026-12-24)
+
+### D25. The encode thread records the GXM draws
+
+The device layer's `gpu.h` calls used to decide a draw's alpha test and blending, place its constants and write its
+record, all on the device thread. Now the device thread writes a packet with what changed since the draw before into a
+second ring of the same kind (`gxm/packets.h`), and the encode thread does the rest (`gxm/backend.h`). The packet carries
+copies of everything the encode thread reads that the device thread may change later. `JET2_GXM_ENCODE` chooses between
+`thread`, `inline` (the device thread records its draws itself) and `check`, which also sends every draw whole and
+compares.
+
+The frame waits for this thread, so it is not pinned to the fourth core: the system's own threads run above ours there
+and took nine tenths of it for 35 seconds of a run. It may run on every core but the game's. Without CapUnlocker the
+device thread records.
+
+### D26. The stage's list is made by a job
+
+`StageBin::ListSorted` and the visibility tests of the stage's object walks run as a job on core 2, started when a
+camera's draw passes begin (`game/stage_list.h`). The job works on copies of the view, the visible regions and the view
+volume. When the game asks for the list, those are compared bit for bit with the real ones; if one differs, the game's own
+code runs. The job ends at the latest with the camera's draw passes, and whatever frees a stage's data ends it first.
