@@ -177,6 +177,12 @@ inline float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) {
 }
 inline float vgetq_lane_f32(float32x4_t v, int i) { return v.lane[i]; }
 inline float32x2_t vrev64_f32(float32x2_t v) { return { { v.lane[1], v.lane[0] } }; }
+inline float32x4_t vmulq_lane_f32(float32x4_t a, float32x2_t v, int i) { return vmulq_f32(a, vdupq_n_f32(v.lane[i])); }
+inline float32x2_t vneg_f32(float32x2_t v) { return { { -v.lane[0], -v.lane[1] } }; }
+struct float32x2x2_t { float32x2_t val[2]; };
+inline float32x2x2_t vzip_f32(float32x2_t a, float32x2_t b) {
+    return { { { { a.lane[0], b.lane[0] } }, { { a.lane[1], b.lane[1] } } } };
+}
 inline float32x4x2_t vld2q_f32(const float * p) {
     float32x4x2_t v;
     for (int i = 0; i < 8; i++) memcpy(&v.val[i % 2].lane[i / 2], p + i, 4);

@@ -11,7 +11,7 @@ struct D3DVECTOR4 {
 };
 
 struct MGLSINCOS {
-    float cos, sin;
+    float sin, cos;
 };
 
 struct MGLTRANSFORMVERTICES {

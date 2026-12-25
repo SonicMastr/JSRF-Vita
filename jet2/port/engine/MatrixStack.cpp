@@ -1,6 +1,8 @@
 // MUSASHI/MatrixStack.asm (0x001BA8A0-0x001BB670) in C++: Smilebit's matrix stack. A matrix is sixteen floats,
 // four rows of four (row 3 is the translation), and *g_lplpCurrentMatrix is the top of the stack. Each comment gives
 // the assembly's order of operations where it matters; the C++ keeps it.
+#include <cstddef>
+
 #include "engine.h"
 #include "matrix_ops.h"
 #include "view_volume.h"
@@ -59,19 +61,19 @@ inline void write_identity(float * m) {
 // A turn by `entry`'s angle in the plane of two rows: a = cos * a + sin * b, b = cos * b - sin * a. RotateZ turns rows
 // 0 and 1, RotateX rows 1 and 2, RotateY rows 2 and 0.
 inline void turn(Row & a, Row & b, const MGLSINCOS & entry) {
-    const Row c = splat(entry.cos);
-    const Row s = splat(entry.sin);
+    static_assert(offsetof(MGLSINCOS, sin) == 0 && offsetof(MGLSINCOS, cos) == 4, "a pair: the sine, then the cosine");
+    const Row sine_cosine = load_pair(&entry.sin);
     const Row first = a;
-    a = add(mul(c, first), mul(s, b));
-    b = sub(mul(c, b), mul(s, first));
+    a = add(mul_lane<1>(sine_cosine, first), mul_lane<0>(sine_cosine, b));
+    b = sub(mul_lane<1>(sine_cosine, b), mul_lane<0>(sine_cosine, first));
 }
 
-// Rows 0 to 2 times x, y and z.
-inline void scale_rows(float x, float y, float z) {
+// Rows 0 to 2 times lanes 0 to 2 of `scale`.
+inline void scale_rows(Row scale) {
     float * m = current_matrix();
-    const Row row0 = mul(splat(x), load_row(m));
-    const Row row1 = mul(splat(y), load_row(m + 4));
-    const Row row2 = mul(splat(z), load_row(m + 8));
+    const Row row0 = mul_lane<0>(scale, load_row(m));
+    const Row row1 = mul_lane<1>(scale, load_row(m + 4));
+    const Row row2 = mul_lane<2>(scale, load_row(m + 8));
     store_row(m, row0);
     store_row(m + 4, row1);
     store_row(m + 8, row2);
@@ -92,7 +94,7 @@ template <int N> inline void eliminate_column(float * m) {
     for (int i = 0; i < 4; i++) {
         if (i == N) continue;
         const Row row = swap_with_lane0<N>(load_row(m + 4 * i));
-        const Row reduced = sub(with_lane0(row, 0.0f), mul(splat(lane0(row)), pivot));
+        const Row reduced = sub(with_lane0(row, 0.0f), mul_lane<0>(row, pivot));
         store_row(m + 4 * i, swap_with_lane0<N>(reduced));
     }
     store_row(m + 4 * N, swap_with_lane0<N>(pivot));
@@ -133,6 +135,35 @@ inline void turn_coord(Row & row0, Row & row1, Row & row2, const int * angles) {
     if (y != 0) turn(row2, row0, sin_cos(y));
     if (x != 0) turn(row1, row2, sin_cos(x));
 }
+
+// Rotate's three rows of factors, from axis[i] * ((1 - cos) * axis) in `rows` and s = sin * axis: they get
+//      cos  s[2] -s[1]
+//    -s[2]   cos  s[0]
+//     s[1] -s[0]   cos
+// added, a minus being a subtraction. Lane 3 is not used.
+#if defined(__i386__) || defined(__x86_64__)
+inline void add_sine_and_cosine(Row (&rows)[3], Row sine_axis, float cosine) {
+    float s[4], r[3][4];
+    store_row(s, sine_axis);
+    for (int i = 0; i < 3; i++) store_row(r[i], rows[i]);
+    rows[0] = xyz_row(r[0][0] + cosine, r[0][1] + s[2], r[0][2] - s[1]);
+    rows[1] = xyz_row(r[1][0] - s[2], r[1][1] + cosine, r[1][2] + s[0]);
+    rows[2] = xyz_row(r[2][0] + s[1], r[2][1] - s[0], r[2][2] + cosine);
+}
+#else
+// In vector registers: read back as floats, the rows that NEON has just stored would stall the core. a + (-b) is a - b
+// bit for bit.
+inline void add_sine_and_cosine(Row (&rows)[3], Row sine_axis, float cosine) {
+    const float32x2_t c = vdup_n_f32(cosine);
+    const float32x2_t s01 = vget_low_f32(sine_axis);
+    const float32x2_t s23 = vget_high_f32(sine_axis);
+    const float32x2_t minus_s01 = vneg_f32(s01);
+    const float32x2_t minus_s23 = vneg_f32(s23);
+    rows[0] = add(rows[0], vcombine_f32(vzip_f32(c, s23).val[0], vrev64_f32(minus_s01)));
+    rows[1] = add(rows[1], vcombine_f32(vzip_f32(minus_s23, c).val[0], s01));
+    rows[2] = add(rows[2], vcombine_f32(vzip_f32(vrev64_f32(s01), minus_s01).val[0], c));
+}
+#endif
 
 // engine::sphere_visibility for a sphere held in a register.
 inline unsigned view_visibility(Row sphere) {
@@ -192,7 +223,7 @@ void __fastcall PopMatrix() {
 // 0x001BAA60. row3 = (x * row0 + row3) + (y * row1 + z * row2), all four lanes.
 void SetTranslateTransformed(float x, float y, float z) {
     float * m = current_matrix();
-    store_row(m + 12, transform_point(m, x, y, z));
+    store_row(m + 12, transform_point(m, xyz_row(x, y, z)));
 }
 
 // 0x001BAAA0. The same, from a vector.
@@ -204,9 +235,10 @@ void __fastcall SetTranslateTransformedCoord(float * v) {
 // 0x001BAAE0. row3 = (row3 - x * row0) - (y * row1 + z * row2).
 void __fastcall TranslateTransformed(float * v) {
     float * m = current_matrix();
-    const Row xr = mul(splat(v[0]), load_row(m));
-    const Row yr = mul(splat(v[1]), load_row(m + 4));
-    const Row zr = mul(splat(v[2]), load_row(m + 8));
+    const Row xyz = load_xyz(v);
+    const Row xr = mul_lane<0>(xyz, load_row(m));
+    const Row yr = mul_lane<1>(xyz, load_row(m + 4));
+    const Row zr = mul_lane<2>(xyz, load_row(m + 8));
     store_row(m + 12, sub(sub(load_row(m + 12), xr), add(yr, zr)));
 }
 
@@ -230,8 +262,7 @@ void __fastcall TransformVertices(MGLTRANSFORMVERTICES * srcDst, DWORD n) {
     const float * m = current_matrix();
     do {
         __builtin_prefetch(src + 96);   // the source points come in order: three lines ahead
-        const float * v = (const float *)src;
-        store_row((float *)dst, transform_point(m, v[0], v[1], v[2]));
+        store_row((float *)dst, transform_point(m, load_xyz((const float *)src)));
         src += src_stride;
         dst += dst_stride;
     } while (--n != 0);
@@ -246,37 +277,34 @@ void __fastcall TransformNormal(float * out, float * v) {
 // 0x001BB2E0. Turns rows 1 and 2 (see turn). At angle 0 nothing is written.
 void __fastcall RotateX(int angle) {
     if (angle == 0) return;
-    const float c = sin_cos(angle).cos;
-    const float s = sin_cos(angle).sin;
     float * m = current_matrix();
-    const Row row1 = load_row(m + 4);
-    const Row row2 = load_row(m + 8);
-    store_row(m + 4, add(mul(splat(c), row1), mul(splat(s), row2)));
-    store_row(m + 8, sub(mul(splat(c), row2), mul(splat(s), row1)));
+    Row row1 = load_row(m + 4);
+    Row row2 = load_row(m + 8);
+    turn(row1, row2, sin_cos(angle));
+    store_row(m + 4, row1);
+    store_row(m + 8, row2);
 }
 
 // 0x001BB330. Turns rows 2 and 0, in this order: the sine is subtracted in row 0.
 void __fastcall RotateY(int angle) {
     if (angle == 0) return;
-    const float c = sin_cos(angle).cos;
-    const float s = sin_cos(angle).sin;
     float * m = current_matrix();
-    const Row row0 = load_row(m);
-    const Row row2 = load_row(m + 8);
-    store_row(m, sub(mul(splat(c), row0), mul(splat(s), row2)));
-    store_row(m + 8, add(mul(splat(c), row2), mul(splat(s), row0)));
+    Row row0 = load_row(m);
+    Row row2 = load_row(m + 8);
+    turn(row2, row0, sin_cos(angle));
+    store_row(m, row0);
+    store_row(m + 8, row2);
 }
 
 // 0x001BB380. Turns rows 0 and 1.
 void __fastcall RotateZ(int angle) {
     if (angle == 0) return;
-    const float c = sin_cos(angle).cos;
-    const float s = sin_cos(angle).sin;
     float * m = current_matrix();
-    const Row row0 = load_row(m);
-    const Row row1 = load_row(m + 4);
-    store_row(m, add(mul(splat(c), row0), mul(splat(s), row1)));
-    store_row(m + 4, sub(mul(splat(c), row1), mul(splat(s), row0)));
+    Row row0 = load_row(m);
+    Row row1 = load_row(m + 4);
+    turn(row0, row1, sin_cos(angle));
+    store_row(m, row0);
+    store_row(m + 4, row1);
 }
 
 // 0x001BAC50. About z by angles[2], then y by angles[1], then x by angles[0]; all three are read first. The second
@@ -306,26 +334,20 @@ void __fastcall Rotate(MGLROTATE * rotation) {
     const Row axis = load_row(rotation->axis);
     const Row sine_axis = mul(splat(s), axis);
     const Row versine_axis = mul(sub(one_row, splat(c)), axis);
+    Row rows[3] = {mul_lane<0>(axis, versine_axis), mul_lane<1>(axis, versine_axis), mul_lane<2>(axis, versine_axis)};
     store_row(base + 12, sine_axis);
-    float components[4];
-    store_row(components, axis);
-    store_row(base, mul(splat(components[0]), versine_axis));
-    store_row(base + 4, mul(splat(components[1]), versine_axis));
-    store_row(base + 8, mul(splat(components[2]), versine_axis));
+    store_row(base, rows[0]);
+    store_row(base + 4, rows[1]);
+    store_row(base + 8, rows[2]);
+    add_sine_and_cosine(rows, sine_axis, c);
 
     float * m = current_matrix();
     const Row row0 = load_row(m);
     const Row row1 = load_row(m + 4);
     const Row row2 = load_row(m + 8);
-    const Row out0 = combine3(base[0] + g_MMatrixScratchVectors[0][0], row0,
-                              base[1] + base[14], row1,
-                              base[2] - base[13], row2);
-    const Row out1 = combine3(base[4] - base[14], row0,
-                              base[5] + g_MMatrixScratchVectors[0][0], row1,
-                              base[6] + base[12], row2);
-    const Row out2 = combine3(base[8] + base[13], row0,
-                              base[9] - base[12], row1,
-                              base[10] + g_MMatrixScratchVectors[0][0], row2);
+    const Row out0 = combine3(rows[0], row0, row1, row2);
+    const Row out1 = combine3(rows[1], row0, row1, row2);
+    const Row out2 = combine3(rows[2], row0, row1, row2);
     store_row(m, out0);
     store_row(m + 4, out1);
     store_row(m + 8, out2);
@@ -347,12 +369,10 @@ void __fastcall MultiMatrixReverse(float * m) {
     const Row row1 = load_row(m + 4);
     const Row row2 = load_row(m + 8);
     const Row row3 = load_row(m + 12);
-    store_row(out, combine3(out[0], row0, out[1], row1, out[2], row2));
-    store_row(out + 4, combine3(out[4], row0, out[5], row1, out[6], row2));
-    store_row(out + 8, combine3(out[8], row0, out[9], row1, out[10], row2));
-    const Row first = add(mul(splat(out[12]), row0), mul(splat(out[13]), row1));
-    const Row second = add(mul(splat(out[14]), row2), mul(splat(out[15]), row3));
-    store_row(out + 12, add(first, second));
+    store_row(out, combine3(load_row(out), row0, row1, row2));
+    store_row(out + 4, combine3(load_row(out + 4), row0, row1, row2));
+    store_row(out + 8, combine3(load_row(out + 8), row0, row1, row2));
+    store_row(out + 12, combine4(load_row(out + 12), row0, row1, row2, row3));
 }
 
 // 0x001BAF70. Takes "from" off the current translation, then turns the current matrix (on the right) toward "to"
@@ -422,17 +442,17 @@ void __fastcall LookAt(float * from, float * to, int angle) {
 
 // 0x001BB230. Rows 0, 1 and 2 times x, y and z.
 void Scale(float x, float y, float z) {
-    scale_rows(x, y, z);
+    scale_rows(xyz_row(x, y, z));
 }
 
 // 0x001BB270. The same, from a vector.
 void __fastcall ScaleCoord(float * v) {
-    scale_rows(v[0], v[1], v[2]);
+    scale_rows(load_xyz(v));
 }
 
 // 0x001BB2B0.
 void ProportionalScale(float a) {
-    scale_rows(a, a, a);
+    scale_rows(splat(a));
 }
 
 // 0x001BB3D0. Rows 0 to 2 become the identity's; the translation stays.
@@ -524,15 +544,16 @@ void jet2_push_placed(const float * translation, const float * lift, const int *
     top += 16;
     *g_lplpCurrentMatrix = top;
 
-    row3 = point_through(splat(translation[0]), splat(translation[1]), splat(translation[2]), row0, row1, row2, row3);
+    row3 = point_through(load_xyz(translation), row0, row1, row2, row3);
     if (lift) row3 = add(mul(splat(*lift), row1), row3);
     if (first) turn_coord(row0, row1, row2, first);
     if (second) turn_coord(row0, row1, row2, second);
     if (third) turn_coord(row0, row1, row2, third);
     if (scale) {
-        row0 = mul(splat(scale[0]), row0);
-        row1 = mul(splat(scale[1]), row1);
-        row2 = mul(splat(scale[2]), row2);
+        const Row factors = load_xyz(scale);
+        row0 = mul_lane<0>(factors, row0);
+        row1 = mul_lane<1>(factors, row1);
+        row2 = mul_lane<2>(factors, row2);
     }
     store_row(top, row0);
     store_row(top + 4, row1);
@@ -550,15 +571,13 @@ void jet2_push_placed(const float * translation, const float * lift, const int *
 // PopMatrix() write to out. The stack is left as it was (above the top it keeps what was there, which no one reads).
 void jet2_billboard_bone(float * out, const float * v) {
     const float * top = current_matrix();
-    const Row x = splat(v[0]);
-    const Row y = splat(v[1]);
-    const Row z = splat(v[2]);
-    Row row3 = point_through(x, y, z, load_row(top), load_row(top + 4), load_row(top + 8), load_row(top + 12));
+    const Row xyz = load_xyz(v);
+    Row row3 = transform_point(top, xyz);
     static const float kIdentity[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     const Row row0 = load_row(kIdentity);
     const Row row1 = load_row(kIdentity + 4);
     const Row row2 = load_row(kIdentity + 8);
-    row3 = sub(sub(row3, mul(x, row0)), add(mul(y, row1), mul(z, row2)));
+    row3 = sub(sub(row3, mul_lane<0>(xyz, row0)), add(mul_lane<1>(xyz, row1), mul_lane<2>(xyz, row2)));
     store_row(out, row0);
     store_row(out + 4, row1);
     store_row(out + 8, row2);
@@ -574,12 +593,11 @@ unsigned jet2_node_visible(const float * translation, const float * centre, floa
     const Row row0 = load_row(top);
     const Row row1 = load_row(top + 4);
     const Row row2 = load_row(top + 8);
-    const Row row3 = point_through(splat(translation[0]), splat(translation[1]), splat(translation[2]), row0, row1,
-                                   row2, load_row(top + 12));
-    const Row point = point_through(splat(centre[0]), splat(centre[1]), splat(centre[2]), row0, row1, row2, row3);
+    const Row row3 = point_through(load_xyz(translation), row0, row1, row2, load_row(top + 12));
+    const Row point = point_through(load_xyz(centre), row0, row1, row2, row3);
     if (scaled) {
         D3DVECTOR normal;
-        store_xyz(&normal.x, combine3(0.0f, row0, 0.0f, row1, radius, row2));
+        store_xyz(&normal.x, combine3(xyz_row(0.0f, 0.0f, radius), row0, row1, row2));
         radius = vNorm(&normal);
     }
     return view_visibility(with_lane3(point, radius));
@@ -589,7 +607,7 @@ unsigned jet2_node_visible(const float * translation, const float * centre, floa
 // TransformVertex(&sphere, &sphere), *z = sphere.z and SphereVisibility(&sphere) do, except that the transformed
 // centre is not written back (TestModelVisible reads nothing of it but *z).
 unsigned jet2_transformed_visible(const float * sphere, float * z) {
-    const Row point = transform_point(current_matrix(), sphere[0], sphere[1], sphere[2]);
+    const Row point = transform_point(current_matrix(), load_xyz(sphere));
     const float radius = sphere[3];
     store_lane2(z, point);
     return view_visibility(with_lane3(point, radius));
@@ -598,7 +616,7 @@ unsigned jet2_transformed_visible(const float * sphere, float * z) {
 // The test that GetFadeInView would make behind SetTranslateTransformedCoord(translation), with its radius: the point
 // is the translation's row, so a caller can ask before it places anything. *z is that row's z.
 unsigned jet2_translated_visible(const float * translation, float radius, float * z) {
-    const Row point = transform_point(current_matrix(), translation[0], translation[1], translation[2]);
+    const Row point = transform_point(current_matrix(), load_xyz(translation));
     store_lane2(z, point);
     return view_visibility(with_lane3(point, radius));
 }
@@ -623,25 +641,21 @@ void jet2_push_bone(float * out, const float * offset, const float * translation
     top += 16;
     *g_lplpCurrentMatrix = top;
 
-    const Row x = splat(offset[0]);
-    const Row y = splat(offset[1]);
-    const Row z = splat(offset[2]);
-    row3 = point_through(x, y, z, row0, row1, row2, row3);
-    if (translation) {
-        row3 = point_through(splat(translation[0]), splat(translation[1]), splat(translation[2]), row0, row1, row2,
-                             row3);
-    }
+    const Row xyz = load_xyz(offset);
+    row3 = point_through(xyz, row0, row1, row2, row3);
+    if (translation) row3 = point_through(load_xyz(translation), row0, row1, row2, row3);
     if (angles) {
         if (angles[2] != 0) turn(row0, row1, sin_cos(angles[2]));
         if (angles[1] != 0) turn(row2, row0, sin_cos(angles[1]));
         if (angles[0] != 0) turn(row1, row2, sin_cos(angles[0]));
     }
     if (scale) {
-        row0 = mul(splat(scale[0]), row0);
-        row1 = mul(splat(scale[1]), row1);
-        row2 = mul(splat(scale[2]), row2);
+        const Row factors = load_xyz(scale);
+        row0 = mul_lane<0>(factors, row0);
+        row1 = mul_lane<1>(factors, row1);
+        row2 = mul_lane<2>(factors, row2);
     }
-    row3 = sub(sub(row3, mul(x, row0)), add(mul(y, row1), mul(z, row2)));
+    row3 = sub(sub(row3, mul_lane<0>(xyz, row0)), add(mul_lane<1>(xyz, row1), mul_lane<2>(xyz, row2)));
 
     store_row(top, row0);
     store_row(top + 4, row1);

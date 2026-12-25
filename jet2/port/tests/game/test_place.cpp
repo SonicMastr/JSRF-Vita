@@ -421,7 +421,7 @@ void check_sphere(unsigned trial) {
 
 int main() {
     for (int i = 0; i < 4096; i++) {
-        g_table[i] = {cosf(i * 6.2831853f / 4096.0f), sinf(i * 6.2831853f / 4096.0f)};
+        g_table[i] = {sinf(i * 6.2831853f / 4096.0f), cosf(i * 6.2831853f / 4096.0f)};
     }
     unsigned trial = 0;
     for (; trial < 20000 && g_failures < 20; trial++) {
