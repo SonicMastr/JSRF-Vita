@@ -45,6 +45,13 @@ TEST_CASE("init makes the white textures and a depth buffer for scenes without o
     CHECK(fake_gxm::lines("depth_surface d1 960x544").size() == 1);
 }
 
+TEST_CASE("init makes the render targets of the screen and of a boost's pictures: a boost's first frame makes none") {
+    Rig rig;
+    CHECK(fake_gxm::target_scenes(960, 544) == 4);
+    CHECK(fake_gxm::target_scenes(768, 580) == 4);
+    CHECK(fake_gxm::target_scenes(192, 145) == 4);
+}
+
 TEST_CASE("targets are made from their records") {
     Rig rig;
     fake_gxm::clear_log();

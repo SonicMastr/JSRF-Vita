@@ -219,6 +219,7 @@ private:
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
+    bool make_render_targets();
     void check(int result);
     void count_reference_draw(DrawSetup setup, const DrawPrograms& taken, const SinkDraw& draw);
 

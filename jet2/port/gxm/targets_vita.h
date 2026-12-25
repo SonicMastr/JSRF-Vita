@@ -23,7 +23,8 @@ bool init_display_texture(SceGxmTexture& out, const uint8_t* pixels, uint32_t wi
 bool init_depth_surface(SceGxmDepthStencilSurface& out, const DepthLayout& layout, uint8_t* memory, std::string& err);
 void set_depth_persistence(SceGxmDepthStencilSurface& surface, bool load, bool store);
 
-// One SceGxmRenderTarget per size, made on first use (creation is expensive: guide 3.4). Its driver memory is an
+// One SceGxmRenderTarget per size, made when it is first asked for (creation is slow, guide 3.4: the sink asks for the sizes
+// a stage needs at its start, GxmSink::make_render_targets). Its driver memory is an
 // uncached contiguous block we allocate (M17's choice; the guide allows SCE_UID_INVALID_UID instead), never mapped.
 class RenderTargetCache {
 public:
