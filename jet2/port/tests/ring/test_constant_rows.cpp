@@ -305,7 +305,7 @@ TEST_CASE("rows: a shot frame compared for the rows is drawn again with the whol
     CHECK(path.sink.draws.at(1).vertex_constants_whole == block(d.constants, RowSet::first(kRows)));
 }
 
-// ---- the rows as spans of lines (M49, JET2_M49_ROW_SPANS) -----------------------------------------------------------
+// ---- the rows as spans of lines -------------------------------------------------------------------------------------
 
 namespace {
 

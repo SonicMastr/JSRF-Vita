@@ -191,35 +191,29 @@ TEST_CASE("records: a record leaves out what the draw before left, and the sink 
     CHECK(bytes[14] == plain + pointer);
 }
 
-// M49 (JET2_M49_RECORD): a part whose generation the record writer has seen is not compared again.
-TEST_CASE("records: a part of the generation sent last is not compared; with the switch off it is") {
-    for (const bool quick : {true, false}) {
-        CAPTURE(quick);
-        std::unique_ptr<SwitchOff> off;
-        if (!quick) off = std::make_unique<SwitchOff>("JET2_M49_RECORD");
-        Path path;
-        SampleDraw sample;
-        sample.draw.geometry = &g_geometry;
-        jet2::gxm::DrawInfo info(sample.draw);
-        info.view_generation = 1;
-        info.state_generation = 2;
-        for (int i = 0; i < 4; i++) info.sampler_generation[i] = 3 + i;
-        const gpu::Draw first = sample.draw;
-        path.recorder.submit(sample.draw, info);
-        // changed bytes under the same generations: a broken promise, which only the comparison sees
-        sample.draw.viewport[2] = 100;
-        sample.draw.state.stencilFunc ^= 1;
-        sample.draw.blendFactor[3] = 2;
-        sample.draw.samplers[2].lodBias = 3;
-        path.recorder.submit(sample.draw, info);
-        path.play();
-        REQUIRE(path.sink.draws.size() == 2);
-        const gpu::Draw& want = quick ? first : sample.draw;
-        CHECK(std::memcmp(path.sink.draws[1].viewport, want.viewport, 16) == 0);
-        CHECK(same_bytes(path.sink.draws[1].state, want.state));
-        CHECK(std::memcmp(path.sink.draws[1].blend_factor, want.blendFactor, 16) == 0);
-        CHECK(same_bytes(path.sink.draws[1].samplers[2], want.samplers[2]));
-    }
+// A part whose generation the record writer has seen is not compared again.
+TEST_CASE("records: a part of the generation sent last is not compared") {
+    Path path;
+    SampleDraw sample;
+    sample.draw.geometry = &g_geometry;
+    jet2::gxm::DrawInfo info(sample.draw);
+    info.view_generation = 1;
+    info.state_generation = 2;
+    for (int i = 0; i < 4; i++) info.sampler_generation[i] = 3 + i;
+    const gpu::Draw first = sample.draw;
+    path.recorder.submit(sample.draw, info);
+    // changed bytes under the same generations: a broken promise, which only a comparison would see
+    sample.draw.viewport[2] = 100;
+    sample.draw.state.stencilFunc ^= 1;
+    sample.draw.blendFactor[3] = 2;
+    sample.draw.samplers[2].lodBias = 3;
+    path.recorder.submit(sample.draw, info);
+    path.play();
+    REQUIRE(path.sink.draws.size() == 2);
+    CHECK(std::memcmp(path.sink.draws[1].viewport, first.viewport, 16) == 0);
+    CHECK(same_bytes(path.sink.draws[1].state, first.state));
+    CHECK(std::memcmp(path.sink.draws[1].blend_factor, first.blendFactor, 16) == 0);
+    CHECK(same_bytes(path.sink.draws[1].samplers[2], first.samplers[2]));
 }
 
 TEST_CASE("records: the topology is compared whatever the state's generation says") {
@@ -287,13 +281,14 @@ TEST_CASE("records: with generations that change when the bytes do, the records 
             info.samplers[replaced] = &stand_in;
             info.sampler_generation[replaced] = jet2::gxm::kStandInSamplerGeneration;
         }
+        jet2::gxm::DrawInfo unknown = info;   // without a generation every part is compared with what was sent
+        unknown.view_generation = unknown.state_generation = 0;
+        for (uint32_t& g : unknown.sampler_generation) g = 0;
         uint64_t bytes[2];
         for (int way = 0; way < 2; way++) {
-            std::unique_ptr<SwitchOff> off;
-            if (way == 1) off = std::make_unique<SwitchOff>("JET2_M49_RECORD");
             Path& path = way ? compared : quick;
             const uint64_t before = path.recorder.stats().draw_record_bytes;
-            path.recorder.submit(d, info);
+            path.recorder.submit(d, way ? unknown : info);
             bytes[way] = path.recorder.stats().draw_record_bytes - before;
             path.play();
         }

@@ -62,7 +62,6 @@ public:
 // What the backend reads besides the calls' own, all made before the first draw.
 struct BackendSetup {
     Recorder& recorder;
-    const Bank& bank;
     gpu::Texture* const& white_2d;   // what a sampled unit gets when the game bound nothing the program can sample
     gpu::Texture* const& white_cube;
     const gpu::Sampler* stand_in_sampler;
@@ -120,12 +119,12 @@ public:
     void shutdown() override { setup_.recorder.shutdown(); }
 
 private:
-    void fill_sampled_units(const gpu::Shader& pixel, DrawInfo& info) const;
-    // fill_sampled_units, and DrawInfo::samples_target, in one look at each texture.
+    // The units the program samples are filled with white where the game bound nothing it can take, and
+    // DrawInfo::samples_target is set, in one look at each texture.
     void sample_units(const gpu::Shader& pixel, DrawInfo& info) const;
 
     const BackendSetup setup_;
-    // The masks of the pixel constants of the generation and size last asked for (M49, JET2_M49_ANSWERS).
+    // The masks of the pixel constants of the generation and size last asked for.
     ScaleMasks masks_;
     uint32_t masks_generation_ = 0, masks_bytes_ = 0;
 };

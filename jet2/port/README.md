@@ -305,16 +305,13 @@ records are the same. Each is on unless `=0`, and `--env JET2_AB=<name>` turns i
 | `JET2_M61_FLUSH` | the changed state words of a draw and its textures are written straight into the ring, in one inline pass over the marked words, in place of runs made on the stack and copied (`calls/engine.cpp`, `calls/state_words.h`). Near the ring's end, and with `JET2_M33_STATE_ONE` or `JET2_M33_STATE_WORDS` off, the older way is taken |
 | `JET2_M61_MARK` | a draw calls the frame phases' first-draw mark only while a frame's first draw is waited for, not every time |
 
-## The speed switches of M49 (`JET2_M49_*`)
+## The encode thread's work on a draw (`JET2_M49_COUNT`)
 
-The encode thread's work on a draw, done another way with the same records and constant blocks; on by default,
-`--env <NAME>=0` or `JET2_AB=<name>` as for M33.
-
-| Switch | What it changes |
-|---|---|
-| `JET2_M49_ROW_SPANS` | the vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the lines a block holds are one 64-bit word; else the rows' bits are walked each draw (`gxm/constant_rows.h`) |
-| `JET2_M49_RECORD` | the draw record's writer does not compare a part whose generation it has sent, compares the rest in core registers, and asks for the record's ring lines ahead |
-| `JET2_M49_ANSWERS` | the blur and scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units are filled and looked at for a target in one walk |
+The vertex constants' rows are written from the runs of cache lines made once for a program or a kept mesh, and the
+lines a block holds are one 64-bit word (`gxm/constant_rows.h`). The draw record's writer does not compare a part whose
+generation it has sent, compares the rest in core registers and asks for the record's ring lines ahead. The blur and
+scale answers come from masks of the pixel constants made when they change (`gxm/scale_masks.h`), and the sampled units
+are filled and looked at for a target in one walk.
 
 `--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
 runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.

@@ -130,7 +130,7 @@ struct DrawRecord {
     // Of the slot's indices: SCE_GXM_INDEX_FORMAT_U32, else _U16; also part of the vertex program (its streams'
     // indexSource). For kept geometry the device knows its own.
     uint8_t index32;
-    // Draw with the pixel program's variant without blur taps (programs.h blur_is_off, DrawSetup::without_blur), and of
+    // Draw with the pixel program's variant without blur taps (scale_masks.h blur_is_off, DrawSetup::without_blur), and of
     // that one the variant without the texture scale (scale_is_one). The device layer's thread decides both, from the
     // constants while they are still in cached memory. blend_off (below) was proven only by the region the draw can
     // read (region.h), which the census counts.

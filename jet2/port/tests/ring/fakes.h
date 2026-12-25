@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -13,7 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "../../profile/ab_switch.h"
 #include "decode.h"
 #include "encode.h"
 #include "frame_memory.h"
@@ -37,23 +35,6 @@ struct Geometry {
 }  // namespace gpu
 
 namespace ring_test {
-
-// A speed switch (profile/ab_switch.h) turned off while this stands.
-class SwitchOff {
-public:
-    explicit SwitchOff(const char* name) : name_(name) {
-        setenv(name, "0", 1);
-        jet2::ab::start(&ignore);
-    }
-    ~SwitchOff() {
-        unsetenv(name_);
-        jet2::ab::start(&ignore);
-    }
-
-private:
-    static void ignore(const char*) {}
-    const char* name_;
-};
 
 // Three slots of host memory, as the GPU-mapped frame slots are, filled with 0xCD so that bytes left unwritten show.
 class SlotMemory {

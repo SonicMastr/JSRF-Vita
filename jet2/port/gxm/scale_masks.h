@@ -1,6 +1,6 @@
 // What a draw's pixel constants say about the texture scales, which changes only when the constants do: per stage,
-// whether its blur step is 0 and whether its scale is (1, 1). blur_is_off and scale_is_one (programs.h) read the four
-// stages and the shader's bank entry at every draw; with these a draw answers from two bytes (M49, JET2_M49_ANSWERS).
+// whether its blur step is 0 and whether its scale is (1, 1). Made once when the constants change, so that a draw
+// answers from two bytes rather than reading the four stages and the shader's bank entry.
 #pragma once
 
 #include <cstddef>
@@ -31,12 +31,16 @@ inline ScaleMasks scale_masks(const void* pixel_constants, size_t bytes) {
     return masks;
 }
 
-// blur_is_off, of a pixel shader that has a program without the blur taps and whose full program samples `samplers`.
+// Whether a draw with this pixel shader may use the program without blur taps: every stage its full program samples
+// (`samplers`) has textureScale[stage].z == 0 (byte 336 + 16 * stage + 8 of the constants). Asked of a pixel shader that
+// has such a program.
 inline bool blur_is_off(const ScaleMasks& masks, uint8_t samplers) {
     return masks.given && (samplers & 0xFu & ~masks.no_step) == 0;
 }
 
-// scale_is_one, of a pixel shader that has a program without the scale; `cubes`: a cube's coordinate is not scaled.
+// Whether a draw that takes the program without blur taps may also take it without the texture scale: every 2D unit the
+// program samples has textureScale[unit].xy == (1, 1) (`cubes`: a cube's coordinate is not scaled). Asked of a pixel
+// shader that has such a program.
 inline bool scale_is_one(const ScaleMasks& masks, uint8_t samplers, uint8_t cubes) {
     return masks.given && (samplers & ~cubes & 0xFu & ~masks.unscaled) == 0;
 }

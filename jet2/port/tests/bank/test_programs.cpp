@@ -184,11 +184,44 @@ TEST_CASE("a source not in the bank gets the fallback that fits it, and counts a
     CHECK(resolve_shader(f.bank, f.log, gpu::STAGE_VERTEX, kVertexSource, 0x000B).fallback);
 }
 
+// The answers of scale_masks.h made the long way, from the constants and the samplers of the full program: every stage
+// it samples has textureScale[stage].z == 0 (no blur step), or textureScale[stage].xy == (1, 1) (a cube's is not
+// scaled). textureScale is a float4 a stage from byte 336 (tools/jet2shaders/translate.py lays the block out).
+static bool plain_blur_is_off(const BankProgram& full, const void* constants, size_t bytes) {
+    if (constants == nullptr || bytes < 336 + 4 * 16) return false;
+    for (unsigned stage = 0; stage < 4; ++stage) {
+        float step;
+        std::memcpy(&step, static_cast<const uint8_t*>(constants) + 336 + 16 * stage + 8, sizeof step);
+        if ((full.samplers >> stage & 1) && step != 0.0f) return false;
+    }
+    return true;
+}
+
+static bool plain_scale_is_one(const BankProgram& full, const void* constants, size_t bytes) {
+    if (constants == nullptr || bytes < 336 + 4 * 16) return false;
+    for (unsigned stage = 0; stage < 4; ++stage) {
+        float scale[2];
+        std::memcpy(scale, static_cast<const uint8_t*>(constants) + 336 + 16 * stage, sizeof scale);
+        if ((full.samplers & ~full.cubes) >> stage & 1 && (scale[0] != 1.0f || scale[1] != 1.0f)) return false;
+    }
+    return true;
+}
+
+// The masks' answers for the fixture's pixel program.
+static bool blur_off(const Fixture& f, const void* constants, size_t bytes) {
+    return blur_is_off(scale_masks(constants, bytes), f.bank.at(static_cast<uint32_t>(f.pixel.full)).samplers);
+}
+
+static bool one_scale(const Fixture& f, const void* constants, size_t bytes) {
+    const BankProgram full = f.bank.at(static_cast<uint32_t>(f.pixel.full));
+    return scale_is_one(scale_masks(constants, bytes), full.samplers, full.cubes);
+}
+
 TEST_CASE("blur is off only when every sampled stage has no blur step") {
     Fixture f;
     std::vector<float> constants(528 / 4, 0.0f);
     float* texture_scale = constants.data() + 336 / 4;
-    auto off = [&] { return blur_is_off(f.bank, f.pixel, constants.data(), constants.size() * 4); };
+    auto off = [&] { return blur_off(f, constants.data(), constants.size() * 4); };
     CHECK(off());
     texture_scale[4 * 1 + 2] = 0.5f;   // stage 1 is sampled
     CHECK_FALSE(off());
@@ -196,9 +229,8 @@ TEST_CASE("blur is off only when every sampled stage has no blur step") {
     texture_scale[4 * 2 + 2] = 0.5f;   // stage 2 is not
     texture_scale[4 * 0 + 3] = 0.5f;   // and .w alone does not blur
     CHECK(off());
-    CHECK_FALSE(blur_is_off(f.bank, f.pixel, constants.data(), 336));   // the constants stop short
-    CHECK_FALSE(blur_is_off(f.bank, f.pixel, nullptr, 0));
-    CHECK_FALSE(blur_is_off(f.bank, f.vertex, constants.data(), constants.size() * 4));   // no such variant
+    CHECK_FALSE(blur_off(f, constants.data(), 336));   // the constants stop short
+    CHECK_FALSE(blur_off(f, nullptr, 0));
 }
 
 TEST_CASE("the blend patch") {
@@ -527,15 +559,14 @@ TEST_CASE("the scale is one only when every sampled 2D unit has textureScale.xy 
     Fixture f{programs_with_noscale()};
     std::vector<float> constants = unscaled_constants();
     float* texture_scale = constants.data() + 336 / 4;
-    auto one = [&] { return scale_is_one(f.bank, f.pixel, constants.data(), constants.size() * 4); };
+    auto one = [&] { return one_scale(f, constants.data(), constants.size() * 4); };
     CHECK(one());
     texture_scale[4 * 2] = 0.5f;             // stage 2 is not sampled (samplers 0x3)
     CHECK(one());
     texture_scale[4 * 1 + 1] = 1.0f / 64;    // stage 1 is
     CHECK_FALSE(one());
     texture_scale[4 * 1 + 1] = 1.0f;
-    CHECK_FALSE(scale_is_one(f.bank, f.pixel, constants.data(), 336));   // the constants stop short
-    CHECK_FALSE(scale_is_one(f.bank, f.vertex, constants.data(), constants.size() * 4));   // no such variant
+    CHECK_FALSE(one_scale(f, constants.data(), 336));   // the constants stop short
 }
 
 TEST_CASE("a cube unit's scale is not read") {
@@ -544,11 +575,11 @@ TEST_CASE("a cube unit's scale is not read") {
     Fixture f{programs};
     std::vector<float> constants = unscaled_constants();
     constants[336 / 4 + 4 * 1] = 0.0f;
-    CHECK(scale_is_one(f.bank, f.pixel, constants.data(), constants.size() * 4));
+    CHECK(one_scale(f, constants.data(), constants.size() * 4));
 }
 
-// M49: the answers from the constants' masks (scale_masks.h) are those of the walk over the stages.
-TEST_CASE("the masks of the pixel constants answer as blur_is_off and scale_is_one do") {
+// The answers from the constants' masks (scale_masks.h) are those of the walk over the stages.
+TEST_CASE("the masks of the pixel constants answer as the walk over the stages does") {
     uint32_t random = 2463534242u;
     const auto below = [&random](uint32_t n) {
         random ^= random << 13;
@@ -563,19 +594,17 @@ TEST_CASE("the masks of the pixel constants answer as blur_is_off and scale_is_o
         programs[1].samplers = static_cast<uint8_t>(samplers);
         programs[1].cubes = static_cast<uint8_t>(samplers & 0x6 & below(8));
         Fixture f{programs};
-        const jet2::gxm::BankProgram full = f.bank.at(static_cast<uint32_t>(f.pixel.full));
+        const BankProgram full = f.bank.at(static_cast<uint32_t>(f.pixel.full));
         for (int turn = 0; turn < 200; turn++) {
             std::vector<float> constants = unscaled_constants();
             for (uint32_t n = below(5); n != 0; n--) constants[336 / 4 + below(16)] = values[below(6)];
             const size_t bytes = below(8) == 0 ? 336 + below(65) : constants.size() * 4;
-            const jet2::gxm::ScaleMasks masks = jet2::gxm::scale_masks(constants.data(), bytes);
-            CHECK(jet2::gxm::blur_is_off(masks, full.samplers) ==
-                  blur_is_off(f.bank, f.pixel, constants.data(), bytes));
-            CHECK(jet2::gxm::scale_is_one(masks, full.samplers, full.cubes) ==
-                  scale_is_one(f.bank, f.pixel, constants.data(), bytes));
+            const ScaleMasks masks = scale_masks(constants.data(), bytes);
+            CHECK(blur_is_off(masks, full.samplers) == plain_blur_is_off(full, constants.data(), bytes));
+            CHECK(scale_is_one(masks, full.samplers, full.cubes) == plain_scale_is_one(full, constants.data(), bytes));
         }
     }
-    CHECK_FALSE(jet2::gxm::blur_is_off(jet2::gxm::scale_masks(nullptr, 0), 0));
+    CHECK_FALSE(blur_is_off(scale_masks(nullptr, 0), 0));
 }
 
 TEST_CASE("a draw without blur whose scale is one takes the program without the scale, with and without the test") {

@@ -382,7 +382,7 @@ void GxmDevice::read_rows_mode() {
                                           : "gxm: constants: only the rows a draw reads are written");
     const RowCheck copied = check_row_copies();
     log("gxm: row copy check: " + std::to_string(copied.cases) + " cases, " + std::to_string(copied.failures) +
-        " failures" + (copied.failures != 0 ? "; JET2_M49_ROW_SPANS is off for this run" : ""));
+        " failures" + (copied.failures != 0 ? "; the rows are walked for this run" : ""));
 }
 
 // JET2_GXM_ENCODE: where the calls are recorded from here on (backend.h).
@@ -487,7 +487,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     i.slots = std::make_unique<jet2gxm::FrameSlots>(i.slot_block.base, i.options.slot_bytes);
     i.progress = std::make_unique<GpuProgress>(*i.gpu_wake);
     i.recorder = std::make_unique<Recorder>(*i.ring, *i.slots, i.staging, *i.progress);
-    i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.bank, i.white_2d, i.white_cube,
+    i.backend = std::make_unique<Backend>(BackendSetup{*i.recorder, i.white_2d, i.white_cube,
                                                        &i.stand_in_sampler, i.rows_mode, i.checked_frames,
                                                        i.runs});
     i.calls = i.backend.get();
