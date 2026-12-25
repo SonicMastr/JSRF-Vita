@@ -36,10 +36,12 @@ void jet2_phase_present_end(void) {
     char line[200];
     if (jet2::device::frame_phases && jet2::device::phases.present_end(jet2::device::now_us(), line, sizeof line))
         jet2::device::log_line(line);
+    jet2::calls::first_draw_due = jet2::device::frame_phases;   // the next draw is a frame's first
 }
 
 void jet2_phase_first_draw(void) {
     if (!jet2::calls::is_game_thread()) return;
+    jet2::calls::first_draw_due = false;
     if (jet2::device::frame_phases && jet2::device::phases.waiting_for_draw())
         jet2::device::phases.first_draw(jet2::device::now_us());
 }

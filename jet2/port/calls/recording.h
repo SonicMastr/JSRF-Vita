@@ -130,6 +130,12 @@ __attribute__((always_inline)) inline bool recorded_words(const Record& record, 
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);
 void commit_record();
 
+// ---- the frame's first draw ------------------------------------------------------------------------------------------
+
+// True while the frame's first draw is waited for: device/phase_marks.cpp sets it at a present's end and clears it in
+// the mark. A draw asks before it calls jet2_phase_first_draw (JET2_M61_MARK, entry_points.cpp). Game thread only.
+extern bool first_draw_due;
+
 // ---- what is already said (spec M33) --------------------------------------------------------------------------------
 
 // What the game thread last recorded of the state whose calls only store (recorded_state.h). Game thread only.

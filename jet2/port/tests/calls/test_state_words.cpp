@@ -254,6 +254,49 @@ TEST_CASE("state words: the runs of one flush, one after the other, are what flu
     }
 }
 
+TEST_CASE("state words: write_runs() writes what flush_runs() writes, over random writes and marks") {
+    std::minstd_rand random(61);
+    StateShadow by_flush, in_place;
+    Arrays game;
+    StateMarks flush_marks, place_marks;   // everything marked, as before the first flush
+    const auto mark_both = [&](uint32_t word) {
+        for (StateMarks* marks : {&flush_marks, &place_marks}) {
+            uint32_t* array = word < kRenderStateWords ? marks->render : marks->texture;
+            const uint32_t at = word < kRenderStateWords ? word : word - kRenderStateWords;
+            array[at / kMarkBits] |= 1u << (at % kMarkBits);
+        }
+    };
+    for (int round = 0; round < 20000; round++) {
+        CAPTURE(round);
+        // none or a few stretches, across mark words and across the two arrays; values from a small set, so that a
+        // word is often written back to what was sent
+        const int changes = static_cast<int>(random() % 6);
+        for (int change = 0; change < changes; change++) {
+            const uint32_t at = random() % kStateWords;
+            const uint32_t length = random() % 8 == 0 ? 1 + random() % 70 : 1 + random() % 3;
+            // one stretch in sixteen is written without its marks: a run that starts before it still takes it in
+            const bool marked_write = random() % 16 != 0;
+            for (uint32_t i = at; i < at + length && i < kStateWords; i++) {
+                word_at(game, i) = random() % 3;
+                if (marked_write) mark_both(i);
+            }
+        }
+        if (random() % 4 == 0) mark_both(random() % kStateWords);   // a mark on a word that did not change
+        if (round % 1000 == 999) flush_marks = place_marks = StateMarks{};   // an address taken
+        uint32_t staged[kRunWords], written[kRunWords + 1];
+        uint32_t staged_runs = 0, written_runs = 0;
+        const uint32_t used =
+            by_flush.flush_runs(game.render, game.texture, flush_marks, staged, false, &staged_runs);
+        written[used < kRunWords ? used : kRunWords] = 0xABABABAB;
+        const uint32_t* end = in_place.write_runs(game.render, game.texture, place_marks, written, written_runs);
+        REQUIRE(end - written == static_cast<ptrdiff_t>(used));
+        REQUIRE(written_runs == staged_runs);
+        REQUIRE(std::vector<uint32_t>(written, written + used) == std::vector<uint32_t>(staged, staged + used));
+        if (used < kRunWords) REQUIRE(written[used] == 0xABABABAB);   // nothing past the end
+        REQUIRE(memcmp(&place_marks, &flush_marks, sizeof flush_marks) == 0);
+    }
+}
+
 TEST_CASE("state words: no mark, no run") {
     StateShadow shadow;
     Arrays game;

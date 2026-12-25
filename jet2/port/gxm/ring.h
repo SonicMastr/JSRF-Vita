@@ -105,6 +105,23 @@ public:
         if (++since_wake_ >= wake_every_) wake();   // publishes too
         else if (since_publish_ >= publish_every_) publish();
     }
+    // For a record whose size is known only once it is written (calls/engine.cpp, the state words of a draw): where it
+    // will lie, if up to `bytes` fit there as they are, or null where reserve() would add a padding record or look at
+    // the consumer's position again: the caller then writes it elsewhere first and reserves what it needs. Nothing is
+    // reserved: the caller writes from the answer on and commit_written()s the bytes it wrote (none: nothing to call).
+    // The records that result are those of reserve() and commit().
+    __attribute__((always_inline)) void* room_for(uint32_t bytes) {
+        assert(reserved_ == 0);
+        const uint32_t offset = head_local_ & mask_;
+        if (bytes > capacity_ - offset || capacity_ - (head_local_ - tail_seen_) < bytes) return nullptr;
+        return memory_ + offset;
+    }
+    // commit()s the record written at room_for()'s answer: `bytes` of it, a multiple of 4, at most what was asked for.
+    __attribute__((always_inline)) void commit_written(uint32_t bytes) {
+        assert(bytes % 4 == 0 && bytes >= sizeof(RecordHeader) && bytes <= max_record_bytes());
+        reserved_ = bytes;
+        commit();
+    }
     // The consumer sees every committed record now; does not wake it.
     void publish() {
         since_publish_ = 0;
