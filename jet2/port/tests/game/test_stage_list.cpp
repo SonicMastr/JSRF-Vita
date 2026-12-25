@@ -64,6 +64,8 @@ static void PopMatrix() { g_top -= 16; }
 static void LoadMatrix(float * m) { engine::matrix::copy_matrix(g_top, m); }
 static void MultiMatrix(float * m) { engine::matrix::multiply(g_top, m, g_top); }
 static void SetTranslateTransformedCoord(float * v) { engine::matrix::translate_transformed_row(g_top, g_top, v); }
+static void SetTranslate(float * place) { memcpy(g_top + 12, place, 3 * sizeof(float)); }
+static void v4Copy(float * to, float * from) { memcpy(to, from, 4 * sizeof(float)); }
 static void TransformVertex(float * out, float * v) { engine::matrix::transform_vertex(out, g_top, v); }
 static void TransformNormal(float * out, float * v) { engine::matrix::transform_normal(out, g_top, v); }
 static float vNorm(D3DVECTOR * v) { return sqrtf(v->x * v->x + v->y * v->y + v->z * v->z); }
@@ -85,7 +87,7 @@ static DWORD g_materials[17];            // the specular colour of texture -1 to
 static std::vector<int> g_answers;       // what each sphere test answered, in order
 // The state the game's setters leave on the device, which every draw sees.
 struct Device {
-    int lighting, specular, texture[2], textureOps[2], addressMode[2], texCoordIndex[2], fog, alphaBlend;
+    int lighting, specular, texture[2], textureOps[2], addressMode[2], texCoordIndex[2], fog, alphaBlend, cull;
 };
 static Device g_device;
 struct GLInterface {
@@ -98,6 +100,7 @@ struct GLInterface {
     void setFogEnable(BOOL on) { g_device.fog = on; }
     void setAlphaBlendEnabled(BOOL on) { g_device.alphaBlend = on; }
     void setSpecularEnable(BOOL on) { g_device.specular = on; }
+    void SetCullMode(int mode) { g_device.cull = mode; }
     void setTextureByIndex(int stage, int index) { g_device.texture[stage] = index; }
     void setTextureOps(int stage, int setting) { g_device.textureOps[stage] = setting; }
     void SetAddressMode(int stage, int value) { g_device.addressMode[stage] = value; }
@@ -169,6 +172,7 @@ struct EntryList {
         record.length = g_draw.size() - record.at;
         g_records.push_back(record);
     }
+    void DrawBufferEntry(void * entry) { DrawEntryRange(entry, 0, 0); }   // the whole buffer
 };
 struct Progress {
     DWORD flags;
@@ -180,6 +184,7 @@ struct Progress {
     UINT stage1Key;
     ProgressMatrix * matrices;
     ProgressMesh * secondMesh;
+    float height = 0.25f;   // DrawFlat's meshes are drawn this much above their matrices
     int GetPartTexture(UINT index) { return (int)index * 3; }
     void Draw(Motion * anim, float frame);
     void DrawMeshes(ProgressMesh * mesh, int function);
@@ -361,7 +366,7 @@ static int g_failures;
     } while (0)
 
 // The mesh functions, with or without the edits. drawMode 2's (DrawMesh3 and 6) draw their parts when IsMeshVisible says
-// so; drawMode 6's is DrawMesh4's text. Progress::Draw, DrawMeshes, DrawMode2 and DrawMode6 are the game's text.
+// so; drawMode 6's is DrawMesh4's text. Progress::Draw, DrawMeshes, DrawMode2, DrawMode6 and DrawFlat are the game's text.
 static bool g_patchedMeshes;
 static uint32_t bits_of(float value) {
     uint32_t bits;
@@ -411,25 +416,6 @@ static void mesh_function_4(Progress * progress, ProgressMesh * mesh) {
     if (g_patchedMeshes) DrawMesh4Patched(progress, mesh);
     else DrawMesh4(progress, mesh);
     count_call(recordsWere);
-}
-void Progress::DrawFlat(ProgressMesh * flat, ProgressMesh *) {
-    PushMatrix();
-    if (g_lighting != FALSE) {
-        g_lighting = FALSE;
-        g_pMGameGLInterface->setLighting(FALSE);
-    }
-    if (g_texIndexPerStage[0] != -1) {
-        g_texIndexPerStage[0] = -1;
-        g_pMGameGLInterface->setTextureByIndex(0, -1);
-    }
-    for (UINT i = 0; i < matrixCount; i++, flat++) {
-        if (flat->colouredEntry != 0) {
-            LoadMatrix(matrices[i].m);
-            entryList->DrawEntryRange(flat->colouredEntry, 1, 0);
-            g_objectCount++;
-        }
-    }
-    PopMatrix();
 }
 
 // The state a DrawSorted starts from: random, the device's as the game's shadows say (which the game keeps them as), but

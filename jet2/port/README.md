@@ -160,7 +160,9 @@ volume under the matrix its vertices are drawn with (`engine/view_box.h`): nothi
 the same. It works where the stage's list job does (the static, sorted and transparent objects of drawMode 2 and 6).
 A mesh has no box when its positions are not three floats drawn as they stand (screen-space and blended vertex kinds,
 models drawn through vertex shaders), and when a part's material moves its texture, as such a mesh's draw ends with a
-point of its own that is no part of it. `--env JET2_M68_BOXES=0` leaves the meshes to the sphere test alone. With
+point of its own that is no part of it. It hides little: at the slowest place known, the end of a skate through 99th
+Street, 10 of about 1270 draws, which saves no time that could be measured. A box for each part would hide at most 32
+there, so none are made. `--env JET2_M68_BOXES=0` leaves the meshes to the sphere test alone. With
 `JET2_M35_COUNT=1` the `stage list:` line says how many meshes and draws the boxes hid in a list and how many seen
 meshes have no box.
 

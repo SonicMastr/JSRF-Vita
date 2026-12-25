@@ -31,7 +31,8 @@ WANTED = [
                  'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {'], 'mesh'),
     (PROGRESS, ['void Progress::Draw(Motion * anim, float frame) {', 'void Progress::DrawMeshes(ProgressMesh * mesh, int function) {',
                 'void Progress::DrawMode2(Motion * anim, float frame) {',
-                'void Progress::DrawMode6(Motion * anim, float frame) {'], 'progress'),
+                'void Progress::DrawMode6(Motion * anim, float frame) {',
+                'void Progress::DrawFlat(ProgressMesh * meshes, ProgressMesh * secondMesh_MAYBE) {'], 'progress'),
 ]
 
 
