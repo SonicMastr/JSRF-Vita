@@ -2,8 +2,12 @@
 
 #include <assert.h>
 
+#include <atomic>
+
 #include "device_layer.h"
 #include "device_side.h"
+#include "kept_records.h"
+#include "sizes.h"
 #include "state_words.h"
 
 namespace jet2::calls {
@@ -16,6 +20,8 @@ void* s_object = nullptr;
 void* s_caller = nullptr;
 uint32_t s_draws = 0;
 uint32_t s_ticks = 0;
+KeptRecords s_kept;   // an object to play again (spec M73)
+std::atomic<uint32_t> s_differing{0};
 
 // A record read as its type, and the bytes that follow it in the ring.
 template <class Record>
@@ -32,9 +38,28 @@ const void* tail_or_null(const Record& record, uint32_t bytes) {
     return bytes != 0 ? tail_of(record) : nullptr;
 }
 
+// The kept object's records once more, with the given matrices in place of its world matrices.
+__attribute__((noinline)) void play_repeat(const Repeat& repeat) {
+    const uint8_t* matrix = static_cast<const uint8_t*>(tail_of(repeat));
+    uint32_t left = repeat.count;
+    s_kept.for_each([&](const RecordHeader& record) {
+        if (static_cast<RecordType>(record.type) == RecordType::kSetTransform &&
+            as<SetTransform>(record).state == kWorldState) {
+            assert(left > 0);
+            jet2dev_D3DDevice_SetTransform(kWorldState, matrix);
+            matrix += kMatrixBytes;
+            left--;
+            return;
+        }
+        play(record);
+    });
+}
+
 }  // namespace
 
 void play(const RecordHeader& header) {
+    // copied or compared before it is played: playing changes nothing in it
+    if (s_kept.open() && static_cast<RecordType>(header.type) != RecordType::kKeepEnd) s_kept.add(header);
     switch (static_cast<RecordType>(header.type)) {
     case RecordType::kStateRuns: {
         const StateRuns& r = as<StateRuns>(header);
@@ -195,6 +220,15 @@ void play(const RecordHeader& header) {
         jet2dev_HostBoostPicture(r.bump, r.ghost, r.scene, r.fade, r.alpha, r.matrix, r.depth, r.address);
         break;
     }
+    case RecordType::kKeepBegin:
+        s_kept.begin(as<KeepBegin>(header).compare != 0);
+        break;
+    case RecordType::kKeepEnd:
+        if (s_kept.end()) s_differing.fetch_add(1, std::memory_order_relaxed);
+        break;
+    case RecordType::kRepeat:
+        play_repeat(as<Repeat>(header));
+        break;
     case RecordType::kReleaseSurface:
         jet2dev_D3DResource_Release(as<ReleaseSurface>(header).surface);
         break;
@@ -211,11 +245,14 @@ void play_context(int32_t action, void* vtable, void* object) {
 
 void play_ticks(uint32_t ticks) { s_ticks = ticks; }
 uint32_t played_ticks() { return s_ticks; }
+uint32_t differing_objects() { return s_differing.load(std::memory_order_relaxed); }
 
 void reset_played() {
     play_context(-1, nullptr, nullptr);
     s_caller = nullptr;
     s_ticks = 0;
+    s_kept.clear();
+    s_differing.store(0, std::memory_order_relaxed);
 }
 
 PlayedDraw::PlayedDraw(void* caller) {   // draws do not nest

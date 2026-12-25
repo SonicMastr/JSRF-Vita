@@ -34,6 +34,7 @@ HeldTextures held_textures;
 namespace detail {
 EngineState engine;
 std::atomic<uint32_t> buffer_generation{0};
+bool keeping = false;
 alignas(32) uint8_t transforms[kTransforms][kMatrixBytes];   // the game thread's copy (spec M30-D5)
 }  // namespace detail
 
@@ -61,6 +62,7 @@ bool s_call_types = false;         // JET2_CALL_TYPES=1: the calls line is follo
 StateShadow s_shadow;
 DrawAction s_sent_action;
 uint32_t s_sent_ticks = 0;         // the game's ticks as last sent to the device thread (spec M30-D19)
+uint32_t s_too_large = 0;          // records too large for the ring, since start()
 DeviceThread s_device;
 ReadCheck s_reads;   // check mode
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
@@ -281,7 +283,10 @@ void take_initial_state() {
 }  // namespace
 
 namespace detail {
-void wait_for_a_record_too_large() { s_device.wait_until_played(); }
+void wait_for_a_record_too_large() {
+    s_too_large++;
+    s_device.wait_until_played();
+}
 }  // namespace detail
 
 void start(const Options& options, Platform* platform) {
@@ -292,6 +297,8 @@ void start(const Options& options, Platform* platform) {
     s_unmarked_logged = 0;
     s_sent_action = DrawAction{};
     s_sent_ticks = 0;
+    s_too_large = 0;
+    reset_repeat();
     reset_played();
     s_reads.clear();
     memset(detail::transforms, 0, sizeof detail::transforms);
@@ -383,6 +390,13 @@ void sync_point() {
     send_draw_action();
     send_ticks();
 }
+
+void send_context_and_ticks() {
+    send_draw_action();
+    send_ticks();
+}
+
+uint32_t too_large_records() { return s_too_large; }
 
 bool frames_in_flight() { return s_flight; }
 void end_device_frame() { s_device.end_frame(); }

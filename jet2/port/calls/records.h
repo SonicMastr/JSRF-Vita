@@ -51,6 +51,9 @@ enum class RecordType : uint16_t {
     kReleaseSurface,
     kStateRuns,
     kDrawMesh,
+    kKeepBegin,
+    kKeepEnd,
+    kRepeat,
     kRecordTypes   // one past the last
 };
 
@@ -322,6 +325,27 @@ struct ReleaseSurface {
     void* surface;
 };
 
+// An object of a list is kept (spec M73, repeat.h): the records from here to KeepEnd are copied by the device thread.
+// With `compare`, they are instead compared with the ones kept before, world matrices apart.
+struct KeepBegin {
+    static constexpr RecordType kType = RecordType::kKeepBegin;
+    RecordHeader header;
+    uint32_t compare;
+};
+
+struct KeepEnd {
+    static constexpr RecordType kType = RecordType::kKeepEnd;
+    RecordHeader header;
+};
+
+// The kept records played once more, with the tail's `count` matrices in place of their world matrices, in order. The
+// tail: count * 64 bytes.
+struct Repeat {
+    static constexpr RecordType kType = RecordType::kRepeat;
+    RecordHeader header;
+    uint32_t count;
+};
+
 // The records' struct names by type, for the line of records by type (report.h). 0 is the ring's padding, which is never
 // counted.
 constexpr const char* kRecordNames[] = {
@@ -330,7 +354,7 @@ constexpr const char* kRecordNames[] = {
     "SetVertexShader", "SetVertexShaderConstant", "SetShaderConstantMode", "SetLight", "LightEnable", "SetMaterial",
     "SetViewport", "Clear", "Backdrop", "EndScene", "PixelShader", "LockVertexBuffer", "DrawIndexedVerticesUP",
     "BindTargets", "PresentFrame", "FrameFlags", "Ticks", "ShrinkScene", "BoostPicture", "ReleaseSurface",
-    "StateRuns", "DrawMesh",
+    "StateRuns", "DrawMesh", "KeepBegin", "KeepEnd", "Repeat",
 };
 static_assert(sizeof kRecordNames / sizeof kRecordNames[0] == kRecordTypeCount, "a name for every record type");
 
@@ -344,7 +368,7 @@ constexpr uint64_t record_size(uint32_t record_bytes, uint64_t tail_bytes) {
     return (uint64_t(record_bytes) + tail_bytes + 3) & ~uint64_t(3);
 }
 
-static_assert(static_cast<int>(RecordType::kRecordTypes) == 35, "34 record types");
+static_assert(static_cast<int>(RecordType::kRecordTypes) == 38, "37 record types");
 
 template <class... Record>
 constexpr bool sizes_are_multiples_of_four() {
@@ -356,7 +380,7 @@ static_assert(sizes_are_multiples_of_four<Context, DrawVertices, DrawIndexedVert
                                           SetLight, LightEnable, SetMaterial, SetViewport, Clear, Backdrop, EndScene,
                                           PixelShader, LockVertexBuffer, BindTargets, DrawIndexedVerticesUP,
                                           PresentFrame, FrameFlags, Ticks, ShrinkScene, BoostPicture, ReleaseSurface,
-                                          StateRuns, DrawMesh>(),
+                                          StateRuns, DrawMesh, KeepBegin, KeepEnd, Repeat>(),
               "a record's size is a multiple of 4");
 
 }  // namespace jet2::calls

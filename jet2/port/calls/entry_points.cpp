@@ -401,6 +401,7 @@ void D3DDevice_SetTransform(uint32_t state, const void* matrix) {
     // the matrix it has already, which the game says with every range of a mesh: the copy and the device layer keep it
     if (recorded_state.transform(state, matrix, kept_transform(state)) && records_for_device_thread()) return;
     keep_transform(state, matrix);
+    if (detail::keeping && state == kWorldState) note_kept_matrix(matrix);
     if (!recorded(SetTransform{{}, state}, matrix, kMatrixBytes)) jet2dev_D3DDevice_SetTransform(state, matrix);
     // the game's culling reads what a projection widens before the replay would get there (spec M30-D5)
     jet2_SetTransform_game(state, matrix);

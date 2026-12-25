@@ -200,6 +200,20 @@ public:
     UnnotedReads& operator=(const UnnotedReads&) = delete;
 };
 
+// ---- an object played again (spec M73, repeat.h) ----------------------------------------------------------------------
+
+namespace detail {
+extern bool keeping;   // engine.cpp: an object is being kept; its world matrices are noted
+}
+// A world matrix that SetTransform records while an object is kept (repeat.cpp).
+void note_kept_matrix(const void* matrix);
+// The draw's action and the ticks, when they changed since the last sync point (engine.cpp).
+void send_context_and_ticks();
+// Records too large for the ring since start(): their call was made by the game thread.
+uint32_t too_large_records();
+// Clears what a repeat keeps (start(), repeat.cpp).
+void reset_repeat();
+
 // The game thread's copy of the transforms it gave SetTransform (spec M30-D5).
 void keep_transform(uint32_t state, const void* matrix);
 namespace detail {

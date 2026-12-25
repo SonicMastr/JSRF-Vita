@@ -89,6 +89,9 @@ public:
         transforms_known_ |= 1u << state;
         return false;
     }
+    // Whether a matrix equal to the kept one would be left out (the repeat of an object computes what its own calls
+    // would record, repeat.cpp).
+    bool transform_known(uint32_t state) const { return state < kTransforms && (transforms_known_ & 1u << state) != 0; }
     bool vertex_shader(uint32_t handle) {
         if (vertex_shader_known_ && vertex_shader_ == handle) return true;
         vertex_shader_known_ = true;
