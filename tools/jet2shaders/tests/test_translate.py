@@ -3,8 +3,10 @@
 The inputs are written here by hand in the shape of the dialect (never copied from a generated or a game shader): AGENTS
 rule 3 keeps game data out of the repository.
 """
-import math
+import bisect
 import os
+import re
+import struct
 import sys
 import unittest
 
@@ -328,39 +330,169 @@ class TranslateTest(unittest.TestCase):
             translate.translate('float4 main(float4 p : SV_Position) : SV_Target { uint2 q; Buffer<float4> b; }')
 
 
+def alpha_block(compare):
+    """The generator's alpha test of `compare`, written here by hand."""
+    return ('\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+            '\t\tif (!(%s)) discard;\n\t}\n' % compare)
+
+
 def alpha_tested(compare):
-    """A pixel program with the generator's alpha test of `compare`, written here by hand."""
+    """A pixel program with the generator's alpha test of `compare`."""
     return ('float4 main(float4 tint : COLOR0) : SV_Target {\n'
-            '\tfloat4 result = tint;\n'
-            '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
-            '\t\tif (!(%s)) discard;\n\t}\n'
-            '\treturn result;\n}\n' % compare)
+            '\tfloat4 result = tint;\n' + alpha_block(compare) + '\treturn result;\n}\n')
+
+
+# Every number a half can hold in [0, 1], as a multiple of 2^-24.
+HALF_UNITS = sorted(list(range(1024)) + [(1024 + f) << s for s in range(14) for f in range(1024)] + [1 << 24])
+HALVES = [units / 2 ** 24 for units in HALF_UNITS]
+OPERATORS = ('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')
+HALF_BOUND = re.compile(r'max\(\(half\)intBitsToFloat\(\(floatToRawIntBits\(\(alphaReference\.x ([+-]) 0\.5\) / 255\) '
+                        r'\+ (0x[0-9A-F]+)\) & ~(0x[0-9A-F]+)\), \(half\)0\)$')
+FLOAT_BOUND = re.compile(r'\(alphaReference\.x ([+-]) 0\.5\) / 255 \* (0\.\d+)$')
+
+
+def f32(value):
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+def f32_bits(value):
+    return struct.unpack('<i', struct.pack('<f', value))[0]
+
+
+def f32_from_bits(bits):
+    return struct.unpack('<f', struct.pack('<i', bits))[0]
+
+
+def moved(value, ulps):
+    """The float32 `ulps` steps from `value` away from zero (towards it when negative)."""
+    return f32_from_bits(f32_bits(value) + ulps) if value else value
+
+
+def quotient(r, k):
+    return f32(f32(r + k) / 255)
+
+
+def product_and_sum(r, k):
+    return f32(f32(r * f32(1 / 255)) + f32(k / 255))
+
+
+def fused(r, k):
+    return f32(r * f32(1 / 255) + f32(k / 255))
+
+
+# How the compiler may compute (r + k) / 255 in the secondary program, and errors of a few units in the last place.
+BOUND_MODELS = [quotient, product_and_sum, fused] + [
+    (lambda r, k, model=model, ulps=ulps: moved(model(r, k), ulps))
+    for model in (quotient, fused) for ulps in (-8, 8)]
+
+
+def emitted_test(cg):
+    """(bounds, condition) of the alpha test in `cg`: {name: function of (model, r)} and the discard condition as a
+    Python expression over the names, `a` (result.a) and `s` (saturate(result.a))."""
+    block = re.search(r'\t\{\n((?:\t\t(?:half|float) \w+ = [^\n]*;\n)+)\t\tif \(([^\n]*)\) discard;\n\t\}\n', cg)
+    bounds = {}
+    for kind, name, right in re.findall(r'(half|float) (\w+) = ([^\n]*);', block.group(1)):
+        if kind == 'half':
+            sign, add, mask = HALF_BOUND.match(right).groups()
+
+            def bound(model, r, k=0.5 if sign == '+' else -0.5, add=int(add, 16), mask=int(mask, 16)):
+                rounded = f32_from_bits((f32_bits(model(r, k)) + add) & ~mask)
+                return max(rounded, 0.0)   # exact: the low 13 bits of the fraction are 0, as in a half
+        else:
+            sign, factor = FLOAT_BOUND.match(right).groups()
+
+            def bound(model, r, k=0.5 if sign == '+' else -0.5, factor=f32(float(factor))):
+                return f32(model(r, k) * factor)
+        bounds[name] = bound
+    condition = block.group(2).replace('saturate(result.a)', 's').replace('result.a', 'a')
+    return bounds, compile(condition.replace('&&', 'and').replace('!(', 'not ('), 'alpha test', 'eval')
+
+
+def exact_discards(compare, a, r):
+    """!(a_int OP r) with a_int = round(saturate(a) * 255) in exact arithmetic."""
+    units = min(max(int(a * 2 ** 24), 0), 1 << 24)
+    return not eval(compare, {'a': (255 * units + (1 << 23)) >> 24, 'r': r})
+
+
+def exact_boundaries(r):
+    """The indices in HALVES where the exact integer passes r and passes r + 1."""
+    return [bisect.bisect_left(HALF_UNITS, -((-((n << 24) - (1 << 23))) // 255)) for n in (r, r + 1)]
 
 
 class AlphaCompareTest(unittest.TestCase):
-    def check(self, compare, discard):
-        cg = translate.translate(alpha_tested(compare)).cg
-        self.assertIn('float y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;', cg)
-        self.assertIn('if (%s) discard;' % discard, cg)
+    def differences(self, compare, cg, models):
+        """How many (a, r), a a half in [0, 1], the emitted test treats unlike the exact one. Both are constant
+        between the boundaries of either, so each stretch is tried once."""
+        bounds, condition = emitted_test(cg)
+        count = 0
+        for model in models:
+            for r in range(256):
+                values = {name: bound(model, r) for name, bound in bounds.items()}
+                edges = {0, len(HALVES)}
+                edges.update(bisect.bisect_left(HALVES, value) for value in values.values())
+                edges.update(exact_boundaries(r))
+                edges = sorted(edges)
+                for start, end in zip(edges, edges[1:]):
+                    a = HALVES[start]
+                    if bool(eval(condition, dict(values, a=a, s=a))) != exact_discards(compare, a, r):
+                        count += end - start
+        return count
+
+    def check_exact(self, source, half):
+        for compare in OPERATORS:
+            cg = translate.translate(source(compare), half=half).cg
+            self.assertEqual(self.differences(compare, cg, BOUND_MODELS), 0, (compare, cg))
+
+    def test_the_halved_test_is_exact_on_every_half_and_reference(self):
+        def source(compare):
+            return ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                    'SamplerState ps : register(s0);\nTexture2D paint : register(t0);\n'
+                    + pixel_program(REGISTERS + '\tfloat4 result = paint.Sample(ps, (i.t0).xy) * v0;\n'
+                                    + alpha_block(compare) + '\treturn result;\n'))
+        self.assertIn('half4 result', translate.translate(source('a > r'), half=True).cg)
+        self.check_exact(source, True)
+
+    def test_the_float_test_is_exact_on_every_half_and_reference(self):
+        self.check_exact(alpha_tested, False)
+
+    def test_the_bound_of_a_halved_program_is_a_half_so_one_compare_of_halves(self):
+        def cg_of(compare):
+            source = ('cbuffer C : register(b1) { float4 alphaReference; };\n'
+                      + pixel_program(REGISTERS + '\tfloat4 result = v0;\n' + alpha_block(compare)
+                                      + '\treturn result;\n'))
+            return translate.translate(source, half=True).cg
+        cg = cg_of('a >= r')
+        self.assertIn('half bound = max((half)intBitsToFloat((floatToRawIntBits((alphaReference.x - 0.5) / 255) '
+                      '+ 0x1FF0) & ~0x1FFF), (half)0);', cg)
+        self.assertIn('if (saturate(result.a) < bound) discard;', cg)
         self.assertNotIn('(int)', cg)
+        self.assertEqual(cg.count('if ('), 1)
 
-    def test_greater(self):
-        self.check('a > r', 'y < r + 1')
+    def test_a_proven_alpha_needs_no_saturate(self):
+        source = ('float4 main(float4 tint : COLOR0) : SV_Target {\n\tfloat4 result = saturate(tint);\n'
+                  + alpha_block('a > r') + '\treturn result;\n}\n')
+        cg = translate.translate(source).cg
+        self.assertIn('if (result.a < bound) discard;', cg)
 
-    def test_greater_or_equal(self):
-        self.check('a >= r', 'y < r')
+    def test_an_unknown_alpha_is_saturated_before_it_is_compared(self):
+        cg = translate.translate(alpha_tested('a < r')).cg
+        bounds, condition = emitted_test(cg)
+        for a, saturated in ((-2.0, 0.0), (1.5, 1.0)):
+            for r in (0, 1, 255):
+                values = {name: bound(quotient, r) for name, bound in bounds.items()}
+                self.assertEqual(bool(eval(condition, dict(values, a=a, s=saturated))),
+                                 exact_discards('a < r', saturated, r), (a, r))
+        self.assertIn('saturate(result.a)', cg)
 
-    def test_less(self):
-        self.check('a < r', '!(y < r)')
-
-    def test_less_or_equal(self):
-        self.check('a <= r', '!(y < r + 1)')
-
-    def test_equal(self):
-        self.check('a == r', '!(y >= r && y < r + 1)')
-
-    def test_not_equal(self):
-        self.check('a != r', 'y >= r && y < r + 1')
+    def test_an_alpha_bounded_on_one_side_only_is_still_compared(self):
+        # what ranges.py leaves of the saturate: a min or a max
+        for value, left in (('saturate(tint) + saturate(tint)', 'min(result.a, 1)'),
+                            ('1 - saturate(tint) - saturate(tint)', 'max(result.a, 0)')):
+            source = ('float4 main(float4 tint : COLOR0) : SV_Target {\n\tfloat4 result = %s;\n' % value
+                      + alpha_block('a > r') + '\treturn result;\n}\n')
+            cg = translate.translate(source).cg
+            self.assertIn('if (%s < bound) discard;' % left, cg)
+            self.assertNotIn('(int)', cg)
 
     def test_never_and_always_stay_as_written(self):
         for compare in ('false', 'true'):
@@ -374,15 +506,6 @@ class AlphaCompareTest(unittest.TestCase):
         source = alpha_tested('a >= r')
         self.assertTrue(translate.has_alpha_test(source))
         self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
-
-    def test_each_form_discards_exactly_when_the_integers_do(self):
-        values = [k + d for k in range(256) for d in (0.0, 0.001, 0.25, 0.5, 0.999)]
-        for compare, discard in translate.ALPHA_DISCARD.items():
-            new = discard.replace('!', 'not ').replace('&&', 'and')
-            for r in range(256):
-                for y in values[max(0, 5 * (r - 2)):5 * (r + 3)]:
-                    old = not eval(compare, {'a': math.floor(y), 'r': r})
-                    self.assertEqual(eval(new, {'y': y, 'r': r}), old, (compare, r, y))
 
 
 def stage(colour, alpha, target='current'):

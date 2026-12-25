@@ -9,7 +9,6 @@ References are to the Vita SDK reference, Graphics_Internals_Guide.md ("guide" b
 
 Rule list, in the order translate() applies them:
 
-  rule_alpha_compare           (not in the reference) the alpha test as a float compare (cost)
   rule_drop_repeated_saturate  (not in the reference) a texture stage that only saturates again removed (cost)
   rule_parallel_vertex         (not in the reference) vertex programs without dynamic flow control (guide 236-237)
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
@@ -29,6 +28,8 @@ Rule list, in the order translate() applies them:
   rule_vertex_index            uint id : SV_VertexID -> unsigned int id : INDEX (guide 5.5)
   rule_unsigned_types          uint -> unsigned int
   rule_unroll                  [unroll] -> #pragma loop (unroll: always) (guide 5.8)
+  rule_half_precision          (pixel, half) colour arithmetic in half4 (cost)
+  rule_alpha_compare           (not in the reference) the alpha test as one compare with a uniform bound (cost)
 
 What needs no rule, because psp2cgc takes it as HLSL writes it (checked with hand-written probes): struct inputs and
 outputs with ATTRn, COLORn and TEXCOORDn semantics, mul() with float4x4 and a (float3x3) cast, (float4)(a < b),
@@ -516,31 +517,61 @@ def rule_drop_alpha_test(source):
 
 # The alpha test with any of the generator's compare functions (Jet2 host/shaders.cpp, tests[]: "false", "a < r",
 # "a == r", "a <= r", "a > r", "a != r", "a >= r", "true"). "false" and "true" compare nothing and stay as written.
+# ranges.py may have taken the saturate off an alpha it proved to be in [0, 1], or left a min or a max of it.
 ALPHA_COMPARE = re.compile(
-    r'\t\{\r?\n\t\tint a = \(int\)round\(saturate\(result\.a\) \* 255\), r = \(int\)alphaReference\.x;\r?\n'
-    r'\t\tif \(!\((a (?:<=?|==|!=|>=?) r)\)\) discard;\r?\n\t\}\r?\n')
-# For each compare function, when the fragment is discarded: !(a OP r) with a = floor(y) (rule_alpha_compare).
+    r'\t\{\r?\n\t\tint a = \(int\)round\((saturate\(result\.a\)|\(result\.a\)|min\(result\.a, 1\)|max\(result\.a, 0\))'
+    r' \* 255\), r = \(int\)alphaReference\.x;\r?\n'
+    r'\t\tif \(!\(a (<=?|==|!=|>=?) r\)\) discard;\r?\n\t\}\r?\n')
+
+# For each compare function: the bounds it needs, as (name, sign of the half), and when the fragment is discarded.
+# The integer a = round(saturate(x) * 255) is r or more exactly when x >= (r - 0.5) / 255, and more than r exactly
+# when x >= (r + 0.5) / 255, so every test is one or two compares of x with such a bound.
 ALPHA_DISCARD = {
-    'a > r': 'y < r + 1',
-    'a >= r': 'y < r',
-    'a < r': '!(y < r)',
-    'a <= r': '!(y < r + 1)',
-    'a == r': '!(y >= r && y < r + 1)',
-    'a != r': 'y >= r && y < r + 1',
+    '>': ((('bound', '+'),), '{a} < bound'),
+    '>=': ((('bound', '-'),), '{a} < bound'),
+    '<': ((('bound', '-'),), '{a} >= bound'),
+    '<=': ((('bound', '+'),), '{a} >= bound'),
+    '==': ((('low', '-'), ('high', '+')), '!({a} >= low && {a} < high)'),
+    '!=': ((('low', '-'), ('high', '+')), '{a} >= low && {a} < high'),
 }
 
 
-def rule_alpha_compare(source):
+def alpha_bound(name, sign, halved):
+    """The declaration of the bound (alphaReference.x +- 0.5) / 255, worked out from the uniform alone so that the
+    compiler puts it in the secondary program, once a draw.
+
+    A halved program compares in halves, and the bound must be the smallest half not under the exact one (rounded to
+    the nearest half, (0 + 0.5) / 255 goes down, and an alpha of exactly that half would pass a test it fails). So
+    the float's bits are rounded up to a fraction of 10 bits: no conversion's rounding mode is left to matter. The
+    0x1FF0 (15 units in the last place short of the 0x1FFF of a full round up) keeps a quotient computed a few units
+    above a half (r = 127, whose bound is 0.5) from going up to the next one; every other bound is at least 32 units
+    above the half below it. max() holds the bound of r - 0.5 at 0, and makes the conversion to half.
+    A float program compares in floats and takes the bound a few units low instead (0.999998 of it), so that r = 127
+    keeps an alpha of exactly 0.5; no half lies that close under another bound."""
+    value = '(alphaReference.x %s 0.5) / 255' % sign
+    if halved:
+        value = 'max((half)intBitsToFloat((floatToRawIntBits(%s) + 0x1FF0) & ~0x1FFF), (half)0)' % value
+    else:
+        value += ' * 0.999998'
+    return '\t\t%s %s = %s;\n' % ('half' if halved else 'float', name, value)
+
+
+def rule_alpha_compare(source, halves=True):
     """The generator rounds alpha to an integer and compares integers, which psp2cgc builds as a chain of conversions
-    (the title's main pixel program: 41 cycles as written, 28 with this rule, where the rounding's multiply-add feeds
-    one compare). The integers are not needed. Cg's round(x) is floor(x + 0.5) (seen in the disassembly: one
-    multiply-add, one floor), so with y = saturate(result.a) * 255 + 0.5 the integer a is floor(y). alphaReference.x is
-    a whole number from 0 to 255 (Jet2 host/device.cpp:3205 writes (float)(rs[RS_ALPHAREF] & 255)), and for a whole r:
-    floor(y) > r is y >= r + 1, floor(y) >= r is y >= r, and floor(y) == r is r <= y < r + 1. The proof is for numbers:
-    only a NaN alpha, which no finite combiner input makes, could differ."""
+    (the title's main pixel program: 41 cycles as written). The integers are not needed: the test is one compare of
+    result.a with a bound made from alphaReference.x, a whole number from 0 to 255 (Jet2 host/device.cpp:3205 writes
+    (float)(rs[RS_ALPHAREF] & 255)). The proof is for numbers: only a NaN alpha, which no finite combiner input makes,
+    could differ. Applied after rule_half_precision, whose half4 main says which kind of compare the program has.
+
+    halves=False keeps a float compare in a halved program: a program with the blur taps computes nothing of this in
+    its secondary program, so the bound's bits would be rounded for every pixel, and the float compare is cheaper."""
+    halved = halves and 'half4 main(' in source
+
     def compare(match):
-        return ('\t{\n\t\tfloat y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;\n'
-                '\t\tif (%s) discard;\n\t}\n' % ALPHA_DISCARD[match.group(1)])
+        bounds, discard = ALPHA_DISCARD[match.group(2)]
+        alpha = 'result.a' if match.group(1) == '(result.a)' else match.group(1)
+        return ('\t{\n' + ''.join(alpha_bound(name, sign, halved) for name, sign in bounds)
+                + '\t\tif (%s) discard;\n\t}\n' % discard.format(a=alpha))
     return ALPHA_COMPARE.sub(compare, source)
 
 
@@ -1006,7 +1037,6 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
     layout = block_layout(source)
     cg = source if alpha_test else rule_drop_alpha_test(source)
     if not reference:
-        cg = rule_alpha_compare(cg)
         cg = rule_drop_repeated_saturate(cg)
         cg = rule_parallel_vertex(cg)
     cg = rule_relative_reads(cg, branchless=not reference)
@@ -1033,6 +1063,9 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
     cg = rule_unroll(cg)
     if half and stage == 'pixel':
         cg = rule_half_precision(cg)
+    if not reference:
+        # after the halving, which decides what the bound is
+        cg = rule_alpha_compare(cg, halves=not (blur and has_blur(source)))
     left = LEFT_OVER.search(strip_comments(cg))
     if left:
         raise TranslateError('HLSL left over after the rules: %r' % left.group(0))
