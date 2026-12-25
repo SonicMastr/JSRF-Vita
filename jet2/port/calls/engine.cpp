@@ -72,6 +72,7 @@ VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
 ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
 ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
 ab::Switch s_write_compare("JET2_M38_WRITE_COMPARE");   // marks_only_changes (state_marks.h)
+ab::Switch s_flush_into_ring("JET2_M61_FLUSH");         // the record of runs written where it will lie
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -98,15 +99,15 @@ void send_state_runs(const uint32_t* runs, uint32_t used) {
     apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
 }
 
-// The held textures that differ from what was last recorded, as runs after `used` words; answers the words then.
-uint32_t append_textures(uint32_t* runs, uint32_t used) {
+// The held textures that differ from what was last recorded, as runs written from `out` on; answers their end.
+__attribute__((always_inline)) inline uint32_t* append_textures(uint32_t* out) {
     held_textures.flush([&](uint32_t stage, void* texture) {
         if (recorded_state.texture(stage, texture)) return;
-        runs[used] = (kStateWords + stage) | kPointerWords << 16;
-        memcpy(runs + used + 1, &texture, sizeof texture);
-        used += 1 + kPointerWords;
+        *out = (kStateWords + stage) | kPointerWords << 16;
+        memcpy(out + 1, &texture, sizeof texture);
+        out += 1 + kPointerWords;
     });
-    return used;
+    return out;
 }
 
 // The same as records of their own, for where no record of runs goes.
@@ -117,9 +118,41 @@ void send_textures() {
     });
 }
 
-// sync_point()'s flush of the state words. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the
-// marks of lines did; what is sent is the same either way, since every word that differs is marked.
-void flush_state_words() {
+// The most a record of a draw's runs takes: every state word in a run of its own, and every stage's texture.
+constexpr uint32_t kMostRunsBytes =
+    sizeof(StateRuns) + (kRunWords + HeldTextures::kStages * (1 + kPointerWords)) * sizeof(uint32_t);
+
+// JET2_M61_FLUSH: flush_state_words()'s record of runs written where it will lie in the ring, in place of runs made on
+// the stack, walked again and copied. The record is the same, byte for byte. False, with nothing done, where that way
+// is not taken: not thread mode, a switch of the older ways off, or the ring's place for the next record cannot take
+// the largest one (at its end, or in a ring smaller than twice that).
+__attribute__((always_inline)) inline bool write_state_runs_in_ring() {
+    if (!s_flush_into_ring.on() || s_mode != Mode::Thread || !s_one_record.on() || !s_word_marks.on()) return false;
+    gxm::Ring& ring = *detail::engine.ring;
+    if (kMostRunsBytes > ring.max_record_bytes()) return false;
+    uint8_t* const at = static_cast<uint8_t*>(ring.room_for(kMostRunsBytes));
+    if (!at) return false;
+    uint32_t* const tail = reinterpret_cast<uint32_t*>(at + sizeof(StateRuns));
+    uint32_t run_count = 0;
+    uint32_t* out = s_shadow.write_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, tail, run_count);
+    // the log line's counts, from the flush itself
+    s_counters.state_words += static_cast<uint32_t>(out - tail) - run_count;
+    s_counters.state_word_runs += run_count;
+    if (held_textures.pending()) out = append_textures(out);
+    if (out == tail) return true;
+    const uint32_t bytes = static_cast<uint32_t>(reinterpret_cast<uint8_t*>(out) - at);
+    const RecordHeader header{static_cast<uint16_t>(StateRuns::kType), static_cast<uint16_t>(bytes)};
+    memcpy(at, &header, sizeof header);
+    ring.commit_written(bytes);
+    detail::count_record(StateRuns::kType, bytes);
+    return true;
+}
+
+// flush_state_words() by runs made on the stack or one record a run: inline and check mode, the older switches' ways,
+// and a draw near the ring's end. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the marks of
+// lines did; what is sent is the same either way, since every word that differs is marked. Out of line, so that the
+// 2 KB of its runs are not in the frame of the way every draw takes.
+__attribute__((noinline)) void flush_state_words_staged() {
     if (s_one_record.on()) {
         uint32_t runs[kRunWords + HeldTextures::kStages * (1 + kPointerWords)];
         uint32_t run_count = 0;
@@ -127,7 +160,7 @@ void flush_state_words() {
                                             !s_word_marks.on(), &run_count);
         s_counters.state_words += used - run_count;   // the log line's counts, from the flush itself
         s_counters.state_word_runs += run_count;
-        if (held_textures.pending()) used = append_textures(runs, used);
+        if (held_textures.pending()) used = static_cast<uint32_t>(append_textures(runs + used) - runs);
         if (used) send_state_runs(runs, used);
     } else {
         if (held_textures.pending()) send_textures();
@@ -137,6 +170,11 @@ void flush_state_words() {
                        },
                        !s_word_marks.on());
     }
+}
+
+// sync_point()'s flush of the state words.
+__attribute__((always_inline)) inline void flush_state_words() {
+    if (!write_state_runs_in_ring()) flush_state_words_staged();
 }
 
 // check mode: a word that differs without a mark was written past the names of state_names.h, and thread mode

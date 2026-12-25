@@ -59,6 +59,68 @@ public:
         if (counted) *counted = run_count;
         return used;
     }
+    // What flush_runs() writes, without by_lines, from `out` on (JET2_M61_FLUSH): answers the end of what it wrote and
+    // adds the runs to `run_count`. `out` has room for kRunWords. Written for the record in the ring (engine.cpp):
+    // inline, one pass (each word goes out as it is compared, and its run's first word is filled in after), no vector
+    // registers and nothing on the stack. Out of line with its own register saves, and with the copy of each run made
+    // by a vectorised loop with alias checks, the flush was 0.75 ms of a frame of 1168 draws (capture m3320-street).
+    __attribute__((always_inline)) inline uint32_t* write_runs(const uint32_t* render, const uint32_t* texture,
+                                                               StateMarks& marks, uint32_t* out,
+                                                               uint32_t& run_count) {
+        static_assert(sizeof(StateMarks) == (kRenderMarks + kTextureMarks) * sizeof(uint32_t),
+                      "the render states' marks and then the texture states', nothing between");
+        uint32_t* const mark_words = reinterpret_cast<uint32_t*>(&marks);
+        // The mark words with a mark, as a bit each, in core registers: in NEON ones, as the compiler makes the same
+        // loop of its own, moving the answer back stalls the Cortex-A9.
+        uint32_t marked = 0;
+        for (uint32_t i = 0; i < kRenderMarks + kTextureMarks; i++) {
+            uint32_t word = mark_words[i];
+            asm("" : "+r"(word));
+            if (word) marked |= 1u << i;
+        }
+        for (; marked; marked &= marked - 1) {
+            const uint32_t mark = static_cast<uint32_t>(__builtin_ctz(marked));
+            // where this mark word's array, its shadow and its place in the index space are, and how many words are
+            // left of the array from there on: a run may pass the mark word's end but not the array's
+            const uint32_t* now;
+            uint32_t* shadow;
+            uint32_t first, room;
+            if (mark < kRenderMarks) {
+                first = mark * kMarkBits;
+                now = render + first;
+                shadow = render_ + first;
+                room = kRenderStateWords - first;
+            } else {
+                const uint32_t at = (mark - kRenderMarks) * kMarkBits;
+                first = kRenderStateWords + at;
+                now = texture + at;
+                shadow = texture_ + at;
+                room = kTextureStateWords - at;
+            }
+            uint32_t bits = mark_words[mark];
+            mark_words[mark] = 0;
+            if (room < kMarkBits) bits &= (1u << room) - 1;   // the render states' last mark word has bits past them
+            while (bits) {
+                const uint32_t at = static_cast<uint32_t>(__builtin_ctz(bits));
+                bits &= bits - 1;
+                uint32_t value = now[at];
+                if (value == shadow[at]) continue;
+                uint32_t* const head = out++;
+                uint32_t end = at;
+                for (;;) {
+                    shadow[end] = value;
+                    *out++ = value;
+                    if (++end == room) break;
+                    value = now[end];
+                    if (value == shadow[end]) break;
+                }
+                *head = (first + at) | (end - at) << 16;
+                run_count++;
+                bits = end < kMarkBits ? bits & (~0u << end) : 0;   // the run's own marks have nothing left to say
+            }
+        }
+        return out;
+    }
     // The shadow is these words now; nothing is emitted.
     void assume(const uint32_t* render, const uint32_t* texture);
 

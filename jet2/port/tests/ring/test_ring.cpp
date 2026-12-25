@@ -1,6 +1,7 @@
 // The byte ring on its own: order, wrap-around, back-pressure, the one-frame-ahead rule, drain, the batched wake and
 // the groups in which records and pops are published (spec M30-D17).
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <thread>
@@ -77,6 +78,40 @@ TEST_CASE("ring: JET2_M41_RING: pop() steps by the size front() saw, not by the 
     }
     unsetenv("JET2_M41_RING");
     jet2::ab::start([](const char*) {});
+}
+
+TEST_CASE("ring: room_for() is where the next record will lie, or null where reserve() would pad or wait") {
+    Fixture f(256);
+    // an empty ring: the record's place, at the start, and nothing is committed by asking
+    void* at = f.ring.room_for(100);
+    REQUIRE(at == static_cast<void*>(f.memory.data()));
+    CHECK(f.ring.drained());
+    // fewer bytes than asked for are written and committed: one record of that size
+    const RecordHeader header{7, 12};
+    std::memcpy(at, &header, sizeof header);
+    f.ring.commit_written(12);
+    const RecordHeader* record = f.ring.front();
+    REQUIRE(record != nullptr);
+    CHECK(record->type == 7);
+    CHECK(record->size == 12);
+    f.ring.pop();
+    CHECK(f.ring.front() == nullptr);
+    // the next one lies behind it
+    CHECK(f.ring.room_for(100) == static_cast<void*>(f.memory.data() + 3));
+    // what would not fit before the end of the memory is not given a place: reserve() pads for it
+    CHECK(f.ring.room_for(256 - 12) != nullptr);
+    CHECK(f.ring.room_for(256 - 8) == nullptr);
+    // and what the room last seen does not take is not either, though no padding would be needed
+    Fixture full(256);
+    write_record(full.ring, 1, 100);
+    write_record(full.ring, 2, 100);
+    for (int popped = 0; popped < 2; popped++) {
+        REQUIRE(full.ring.front() != nullptr);
+        full.ring.pop();
+    }
+    write_record(full.ring, 3, 64);   // behind a padding record of 56 bytes, at the start: 136 bytes are left free
+    CHECK(full.ring.room_for(136) == static_cast<void*>(full.memory.data() + 16));
+    CHECK(full.ring.room_for(140) == nullptr);   // 192 bytes before the end
 }
 
 TEST_CASE("ring: a record is never split, wherever in the ring it starts") {
