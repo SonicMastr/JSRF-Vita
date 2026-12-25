@@ -308,9 +308,11 @@ HOST_EDITS = [
     # --- settings and memory ---
     ('window.cpp', '\tFILE * file = fopen(IniPath(), "r");\n',
      '#ifdef __vita__\n'
-     '\tg_options.logic = 60;   // the game\'s own rate; Jet2\'s default of 240 is for a PC. jsrf.ini can still set it\n'
+     '\tg_options.logic = 60;   // the game\'s own rate; Jet2\'s default of 240 is for a PC\n'
+     '\tg_options.freeLook = false;   // the camera is the disc\'s\n'
+     '\tg_options.customMusic = 0;\n'
      '#endif\n'
-     '\tFILE * file = fopen(IniPath(), "r");\n', 1, 'logic rate 60 by default'),
+     '\tFILE * file = fopen(IniPath(), "r");\n', 1, "the disc's tick rate, camera and songs"),
     ('crt.cpp', 'constexpr unsigned PLACES = 1u << 20;',
      '#ifdef __vita__\n'
      'constexpr unsigned PLACES = 1u << 16;   // 256 KB of table instead of 4 MB; further blocks are not checked\n'

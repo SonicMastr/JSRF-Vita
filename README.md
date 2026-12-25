@@ -156,6 +156,12 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 
 The Xbox controller's White and Black buttons are not on the Vita.
 
+The game's texts name the Vita's buttons: where the disc says "the A button", the port says "the Cross button".
+
+Triangle opens the settings on the title, on the pause screen and in the garage. They are the disc's three: vibration
+(the Vita itself has no motor), the music's volume and the effects' volume. The port has no other settings: the right
+stick does what it does on the Xbox, and what Jet2 adds for a PC is off.
+
 ## Checks
 
 The tests run in Linux or WSL and need the doctest submodule (`git submodule update --init external/doctest`). Set

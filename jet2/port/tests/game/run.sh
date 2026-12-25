@@ -44,7 +44,10 @@ g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -I "$tests_dir/neon_s
     "$tests_dir/test_view_box.cpp" -o "$out/view_box.o"
 # the boxes of the stage models' meshes (game/mesh_boxes.h), made at load and kept by model
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_mesh_boxes.cpp" -o "$out/mesh_boxes.o"
+# the Vita's button names in a menu's line (game/button_names.h)
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_button_names.cpp" -o "$out/button_names.o"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
     "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
-    "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" -o "$out/tests"
+    "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \
+    "$repo/jet2/port/game/button_names.cpp" -o "$out/tests"
 "$out/tests"
