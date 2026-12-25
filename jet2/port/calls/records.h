@@ -92,7 +92,7 @@ struct DrawIndexedVertices {
     void* caller;
 };
 
-// jet2_draw_mesh's calls in one (spec m48, JET2_M48_ONE_RECORD): SetStreamSource(0, vertices, stride) unless vertices is
+// jet2_draw_mesh's calls in one (spec m48): SetStreamSource(0, vertices, stride) unless vertices is
 // null, SetIndices(indices, 0) unless indices is null, then DrawIndexedVertices(type, count, at). A null one is what the
 // device layer has already.
 struct DrawMesh {

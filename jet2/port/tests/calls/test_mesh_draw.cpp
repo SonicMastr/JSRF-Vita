@@ -14,7 +14,6 @@ using jet2::calls::Mode;
 using test::Engine;
 using test::LowMemory;
 using test::Resource;
-using test::Switched;
 
 namespace {
 
@@ -96,11 +95,8 @@ void check_last_draw(const Meshes& meshes, uint32_t address, uint32_t first) {
 }  // namespace
 
 TEST_CASE("mesh draw: thread and check mode play what the three calls play, and set D3D__IndexData as they do") {
-    for (const char* one_record : {"1", "0"})
     for (Mode mode : {Mode::Thread, Mode::Check}) {
         CAPTURE(static_cast<int>(mode));
-        CAPTURE(one_record);
-        const Switched record("JET2_M48_ONE_RECORD", one_record);
         Meshes meshes;
         const std::vector<std::string> three = played(mode, meshes, false);
         const uint32_t index_data_after = index_data();
@@ -113,7 +109,7 @@ TEST_CASE("mesh draw: thread and check mode play what the three calls play, and 
     }
 }
 
-TEST_CASE("mesh draw: not inline, off the game thread, with nothing to draw, or with its switch off") {
+TEST_CASE("mesh draw: not inline, off the game thread, or with nothing to draw") {
     Meshes meshes;
     {
         Engine inline_mode(Mode::Inline);
@@ -127,10 +123,6 @@ TEST_CASE("mesh draw: not inline, off the game thread, with nothing to draw, or 
     bool elsewhere = true;
     std::thread([&] { elsewhere = mesh(meshes.vertices_a, meshes.indices_a, 6, 0); }).join();
     CHECK_FALSE(elsewhere);
-    {
-        const Switched off("JET2_M48_MESH_CALL", "0");
-        CHECK_FALSE(mesh(meshes.vertices_a, meshes.indices_a, 6, 0));
-    }
     jet2::calls::stop();
     CHECK(fake::device_calls().empty());
 }
@@ -228,23 +220,18 @@ TEST_CASE("mesh draw: a vertex buffer a lock turned dynamic is left to the game'
     CHECK(jet2::calls::counters().records == before);   // nothing was recorded for them
 }
 
-TEST_CASE("mesh draw: in thread mode a mesh is one record, or with JET2_M48_ONE_RECORD off the calls' own") {
+TEST_CASE("mesh draw: in thread mode a mesh is one record") {
     using jet2::calls::RecordType;
     const auto written = [](RecordType type) {
         return jet2::calls::counters().records_by_type[static_cast<uint32_t>(type)];
     };
     Meshes meshes;
-    for (const char* one_record : {"1", "0"}) {
-        CAPTURE(one_record);
-        const Switched record("JET2_M48_ONE_RECORD", one_record);
-        Engine engine(Mode::Thread);
-        const bool single = one_record[0] == '1';
-        CHECK(mesh(meshes.vertices_a, meshes.indices_a, 6, 0));
-        CHECK(mesh(meshes.vertices_a, meshes.indices_a, 3, 6));
-        CHECK(mesh(meshes.vertices_b, meshes.indices_b, 9, 0));
-        CHECK(written(RecordType::kDrawMesh) == (single ? 3u : 0u));
-        CHECK(written(RecordType::kDrawIndexedVertices) == (single ? 0u : 3u));
-        CHECK(written(RecordType::kSetStreamSource) == (single ? 0u : 2u));
-        CHECK(written(RecordType::kSetIndices) == (single ? 0u : 2u));
-    }
+    Engine engine(Mode::Thread);
+    CHECK(mesh(meshes.vertices_a, meshes.indices_a, 6, 0));
+    CHECK(mesh(meshes.vertices_a, meshes.indices_a, 3, 6));
+    CHECK(mesh(meshes.vertices_b, meshes.indices_b, 9, 0));
+    CHECK(written(RecordType::kDrawMesh) == 3);
+    CHECK(written(RecordType::kDrawIndexedVertices) == 0);
+    CHECK(written(RecordType::kSetStreamSource) == 0);
+    CHECK(written(RecordType::kSetIndices) == 0);
 }

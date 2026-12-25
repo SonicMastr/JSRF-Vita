@@ -56,10 +56,6 @@ void keep_stream_source(uint32_t stream, void* buffer, uint32_t stride) {
 
 // ---- the lookups of a mesh draw (jet2_draw_mesh, spec m48) ----------------------------------------------------------
 
-// JET2_M48_MESH_CALL: whether the game's meshes are drawn with one call. Off, the game makes its three.
-jet2::ab::Switch mesh_call("JET2_M48_MESH_CALL");
-// JET2_M48_ONE_RECORD: whether a mesh is one record (DrawMesh) in the ring, or the three calls' own.
-jet2::ab::Switch one_record("JET2_M48_ONE_RECORD");
 MeshRecords s_meshes;
 
 // The record of this pair of buffers, made anew if something may have changed since it was. Null when the vertex buffer
@@ -241,40 +237,38 @@ void jet2_SetBonePalette(int32_t first, const float* matrices, uint32_t count) {
 __attribute__((noinline)) bool jet2_draw_mesh(void* vertices, void* indices, uint32_t stride, uint32_t type,
                                               uint32_t count, uint32_t first_index) {
     void* caller = __builtin_return_address(0);
-    if (!mesh_call.on() || !is_game_thread() || mode() == Mode::Inline) return false;
+    if (!is_game_thread() || mode() == Mode::Inline) return false;
     if (!vertices || !indices || count == 0) return false;   // the calls' own paths have their ways with these
     const MeshRecord* mesh = mesh_record(vertices, indices);
     if (!mesh) return false;
-    // One record after the sync point, or the calls' records where the calls make them: the state words and the action
-    // that the sync point sends touch neither the streams nor the indices, so the device layer has the same at the draw.
-    const bool one = one_record.on() && mode() == Mode::Thread;
+    // In thread mode one record after the sync point (DrawMesh) says all three: the state words and the action that the
+    // sync point sends touch neither the streams nor the indices, so the device layer has the same at the draw. Check
+    // mode makes the three calls at once.
+    const bool recording = records_for_device_thread();
 
     // SetStreamSource(0, vertices, stride), the facts left to the next draw that asks for them (stream_0_facts)
-    const bool new_stream = !(recorded_state.stream(0, vertices, 0, stride) && records_for_device_thread());
+    const bool new_stream = !(recorded_state.stream(0, vertices, 0, stride) && recording);
     if (new_stream) {
         GameCopies& copies = game_copies();
         copies.stream_buffer = vertices;
         copies.stream_stride = stride;
         copies.stream_facts = nullptr;
-        if (!one && !recorded(SetStreamSource{{}, 0, vertices, stride})) {
-            jet2dev_D3DDevice_SetStreamSource(0, vertices, stride);
-        }
+        if (!recording) jet2dev_D3DDevice_SetStreamSource(0, vertices, stride);
     }
     // SetIndices(indices, 0)
     D3D__IndexData = reinterpret_cast<uint32_t*>(resource_memory(mesh->index_data));
     game_copies().base_vertex = 0;
-    const bool new_indices = !(recorded_state.indices(indices, mesh->index_data, 0) && records_for_device_thread());
-    if (new_indices && !one && !recorded(SetIndices{{}, indices, 0})) jet2dev_D3DDevice_SetIndices(indices, 0);
+    const bool new_indices = !(recorded_state.indices(indices, mesh->index_data, 0) && recording);
+    if (new_indices && !recording) jet2dev_D3DDevice_SetIndices(indices, 0);
     // DrawIndexedVertices: a vertex buffer with a record is not dynamic, so by reference
     const uint16_t* at = reinterpret_cast<const uint16_t*>(D3D__IndexData) + first_index;
     sync_point();
     mark_first_draw();
-    if (one) {   // a record of a few words always fits the ring
+    if (recording) {   // a record of a few words always fits the ring
         recorded(DrawMesh{{}, type, count, at, caller, new_stream ? vertices : nullptr, stride,
                           new_indices ? indices : nullptr});
         return true;
     }
-    if (recorded(DrawIndexedVertices{{}, type, count, at, caller})) return true;
     const PlayedDraw draw(caller);
     jet2dev_D3DDevice_DrawIndexedVertices(type, count, at);
     return true;

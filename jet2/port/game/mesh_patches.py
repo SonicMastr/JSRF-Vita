@@ -1,11 +1,11 @@
-"""A mesh of the stage drawn with one call of the port in place of the three calls for its buffers (spec m48;
+"""A mesh of the stage drawn with one call of the port for its buffers, not the game's three (spec m48;
 calls/entry_points.h jet2_draw_mesh). Read by build/edits.py as a patch list (config.PATCH_LISTS).
 
 CBufferEntryList::DrawEntryRange draws about 1200 meshes a frame, each with SetStreamSource, SetIndices and
 DrawIndexedVertices, whose look at the buffers' headers misses the cache. jet2_draw_mesh does what the three do and
-keeps what they look up. It answers false for whatever it does not do (another thread, inline mode, a dynamic buffer,
-JET2_M48_MESH_CALL off), and the game then makes its own calls. The vertex shader and the transform stay the game's own
-calls, before it, as before. tests/game/test_mesh_draw.py runs the game's function both ways.
+keeps what they look up. It answers false for whatever it does not do (another thread, inline mode, nothing to draw, a
+dynamic buffer), and the game then makes its own calls. The vertex shader and the transform stay the game's own calls,
+before it. tests/game/test_mesh_draw.py runs the game's function both ways.
 """
 
 CDRAW = 'MUSASHI/CDrawBuffer.cpp'
