@@ -163,10 +163,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_CONSTANTS` | game | vertex shader constants are held back until a draw, and only changed rows recorded (`calls/held_constants.h`) |
 | `JET2_M33_SAME_SHADER` | game | the vertex shader that is selected already is not recorded again |
 | `JET2_M33_HELD_TEXTURES` | game | textures are held back until a draw and go with its state words (`calls/held_textures.h`) |
-| `JET2_M33_STATE_WORDS` | game | a write of a state word marks that word, not the eight around it |
-| `JET2_M33_STATE_ONE` | game | the changed state words of a draw go into one record, not one a run |
 | `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
-| `JET2_M38_WRITE_COMPARE` | game | a write of a state word marks it only when it changes it (`calls/state_marks.h`) |
 | `JET2_M38_TRANSFORM` | game | `SetTransform` compares the matrix inline (`calls/recorded_state.h`) |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
@@ -302,15 +299,14 @@ transform stay the game's own calls. Each step has a speed switch (on unless `=0
 | `JET2_M48_MESH_CALL` | a mesh is drawn with `jet2_draw_mesh`, from a record of its buffers' lookups |
 | `JET2_M48_ONE_RECORD` | `jet2_draw_mesh` writes one record into the call ring (`calls/records.h` `DrawMesh`) for the stream, the indices and the draw, in place of up to three |
 
-## The game thread's recording (`JET2_M61_*`)
+## The game thread's recording
 
-The game thread writes each draw's records into the call ring for the device thread. These change how, not what: the
-records are the same. Each is on unless `=0`, and `--env JET2_AB=<name>` turns it off and on as the run goes.
-
-| Switch | What it changes |
-|---|---|
-| `JET2_M61_FLUSH` | the changed state words of a draw and its textures are written straight into the ring, in one inline pass over the marked words, in place of runs made on the stack and copied (`calls/engine.cpp`, `calls/state_words.h`). Near the ring's end, and with `JET2_M33_STATE_ONE` or `JET2_M33_STATE_WORDS` off, the older way is taken |
-| `JET2_M61_MARK` | a draw calls the frame phases' first-draw mark only while a frame's first draw is waited for, not every time |
+The game thread writes each draw's records into the call ring for the device thread. The game writes its two state arrays
+itself; a write that changes a word marks it (`calls/state_marks.h`), and before a record that can draw, the marked words
+that differ from what was sent go into one record (`StateRuns`), written where it lies in the ring in one inline pass
+over the marks (`calls/state_words.h`; near the ring's end it is made on the stack and copied). The switch
+`JET2_M61_MARK` (on unless `=0`, `--env JET2_AB=JET2_M61_MARK` turns it off and on as the run goes) has a draw call the
+frame phases' first-draw mark only while a frame's first draw is waited for.
 
 ## The speed switches of M49 (`JET2_M49_*`)
 

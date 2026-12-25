@@ -110,21 +110,6 @@ __attribute__((always_inline)) inline bool recorded(const Record& record, const 
     return detail::write(Record::kType, &record, sizeof record, tail, tail_bytes);
 }
 
-// recorded() for a tail of whole words, copied in place: a run of state words is mostly one or two, and the memcpy of a
-// tail is a call (spec M33).
-template <class Record>
-__attribute__((always_inline)) inline bool recorded_words(const Record& record, const uint32_t* words, uint32_t count) {
-    if (detail::engine.mode != Mode::Thread) return false;
-    const uint32_t bytes = static_cast<uint32_t>(sizeof record) + count * 4;
-    if (bytes > detail::engine.ring->max_record_bytes()) return recorded(record, words, uint64_t(count) * 4);
-    uint8_t* at = start_record(*detail::engine.ring, Record::kType, &record, sizeof record, bytes);
-    uint32_t* tail = reinterpret_cast<uint32_t*>(at + sizeof record);
-    for (uint32_t i = 0; i < count; i++) tail[i] = words[i];
-    detail::engine.ring->commit();
-    detail::count_record(Record::kType, bytes);
-    return true;
-}
-
 // As write_record(), for a tail the caller fills in place before commit_record(): answers where the tail starts, or
 // null where write_record() would answer false.
 uint8_t* reserve_record(RecordType type, const void* record, uint32_t record_bytes, uint64_t tail_bytes);

@@ -114,7 +114,6 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
         kNoInput,      // Prepare reads nothing it changes
     };
     const struct { RecordType type; const char * name; Reach reach; } kRecords[] = {
-        {RecordType::kStateWords, "state words", kWords},
         {RecordType::kContext, "context", kEveryDraw},               // the overlays' action
         {RecordType::kDrawVertices, "draw vertices", kCompared},     // DrawPlaced's temporary fog: noFog
         {RecordType::kDrawIndexedVertices, "draw indexed", kCompared},

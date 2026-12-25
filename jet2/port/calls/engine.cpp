@@ -70,10 +70,6 @@ DeviceThread s_device;
 ReadCheck s_reads;   // check mode
 GameCopies s_game_copies;          // the game thread's (spec M30-D13 to D15)
 VertexBuffers s_vertex_buffers;    // the game thread's (spec M30-D13)
-ab::Switch s_word_marks("JET2_M33_STATE_WORDS");
-ab::Switch s_one_record("JET2_M33_STATE_ONE");          // the runs of a flush in one record
-ab::Switch s_write_compare("JET2_M38_WRITE_COMPARE");   // marks_only_changes (state_marks.h)
-ab::Switch s_flush_into_ring("JET2_M61_FLUSH");         // the record of runs written where it will lie
 uint32_t s_unmarked_logged = 0;    // check mode: the lines find_unmarked_words() has logged
 bool s_reads_unnoted = false;      // check mode: a draw that thread mode makes at once (UnnotedReads)
 Counters s_reported;   // the counts at the last line
@@ -84,21 +80,6 @@ uint64_t s_interval_start_us = 0;
 std::atomic<const char*> s_called_before_start{nullptr};
 std::mutex s_off_thread_mutex;
 std::vector<const char*> s_off_thread_logged;
-
-// A run of them into the ring, or into the device's arrays where calls are made at once.
-__attribute__((always_inline)) inline void send_state_words(uint32_t first, const uint32_t* values, uint32_t count) {
-    s_counters.state_words += count;
-    s_counters.state_word_runs++;
-    const StateWords record{{}, static_cast<uint16_t>(first), static_cast<uint16_t>(count)};
-    if (recorded_words(record, values, count)) return;
-    apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
-}
-
-// The runs of one flush as one record, or into the device's arrays where calls are made at once.
-void send_state_runs(const uint32_t* runs, uint32_t used) {
-    if (recorded_words(StateRuns{{}}, runs, used)) return;
-    apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
-}
 
 // The held textures that differ from what was last recorded, as runs written from `out` on; answers their end.
 __attribute__((always_inline)) inline uint32_t* append_textures(uint32_t* out) {
@@ -111,7 +92,7 @@ __attribute__((always_inline)) inline uint32_t* append_textures(uint32_t* out) {
     return out;
 }
 
-// The same as records of their own, for where no record of runs goes.
+// The same as records of their own, before a wait (forget_recorded).
 void send_textures() {
     held_textures.flush([](uint32_t stage, void* texture) {
         if (recorded_state.texture(stage, texture)) return;
@@ -119,27 +100,31 @@ void send_textures() {
     });
 }
 
+// The runs of the state words that differ, and of the textures held back, written from `out` on; answers their end.
+__attribute__((always_inline)) inline uint32_t* write_draw_runs(uint32_t* out) {
+    uint32_t run_count = 0;
+    uint32_t* const end = s_shadow.write_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, out, run_count);
+    // the log line's counts, from the flush itself
+    s_counters.state_words += static_cast<uint32_t>(end - out) - run_count;
+    s_counters.state_word_runs += run_count;
+    return held_textures.pending() ? append_textures(end) : end;
+}
+
 // The most a record of a draw's runs takes: every state word in a run of its own, and every stage's texture.
 constexpr uint32_t kMostRunsBytes =
     sizeof(StateRuns) + (kRunWords + HeldTextures::kStages * (1 + kPointerWords)) * sizeof(uint32_t);
 
-// JET2_M61_FLUSH: flush_state_words()'s record of runs written where it will lie in the ring, in place of runs made on
-// the stack, walked again and copied. The record is the same, byte for byte. False, with nothing done, where that way
-// is not taken: not thread mode, a switch of the older ways off, or the ring's place for the next record cannot take
-// the largest one (at its end, or in a ring smaller than twice that).
+// The draw's record of runs written where it will lie in the ring, so that it is not made on the stack and copied.
+// False, with nothing done, where that is not possible: inline and check mode, or the ring's place for the next record
+// cannot take the largest one (at its end, or in a ring smaller than twice that).
 __attribute__((always_inline)) inline bool write_state_runs_in_ring() {
-    if (!s_flush_into_ring.on() || s_mode != Mode::Thread || !s_one_record.on() || !s_word_marks.on()) return false;
+    if (s_mode != Mode::Thread) return false;
     gxm::Ring& ring = *detail::engine.ring;
     if (kMostRunsBytes > ring.max_record_bytes()) return false;
     uint8_t* const at = static_cast<uint8_t*>(ring.room_for(kMostRunsBytes));
     if (!at) return false;
     uint32_t* const tail = reinterpret_cast<uint32_t*>(at + sizeof(StateRuns));
-    uint32_t run_count = 0;
-    uint32_t* out = s_shadow.write_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, tail, run_count);
-    // the log line's counts, from the flush itself
-    s_counters.state_words += static_cast<uint32_t>(out - tail) - run_count;
-    s_counters.state_word_runs += run_count;
-    if (held_textures.pending()) out = append_textures(out);
+    uint32_t* const out = write_draw_runs(tail);
     if (out == tail) return true;
     const uint32_t bytes = static_cast<uint32_t>(reinterpret_cast<uint8_t*>(out) - at);
     const RecordHeader header{static_cast<uint16_t>(StateRuns::kType), static_cast<uint16_t>(bytes)};
@@ -149,28 +134,13 @@ __attribute__((always_inline)) inline bool write_state_runs_in_ring() {
     return true;
 }
 
-// flush_state_words() by runs made on the stack or one record a run: inline and check mode, the older switches' ways,
-// and a draw near the ring's end. JET2_M33_STATE_WORDS=0 compares the eight words around every mark, as the marks of
-// lines did; what is sent is the same either way, since every word that differs is marked. Out of line, so that the
-// 2 KB of its runs are not in the frame of the way every draw takes.
+// The runs made on the stack, then recorded, or put into the device's arrays where calls are made at once. Out of line,
+// so that the 2 KB of them are not in the frame of the way a draw takes in thread mode.
 __attribute__((noinline)) void flush_state_words_staged() {
-    if (s_one_record.on()) {
-        uint32_t runs[kRunWords + HeldTextures::kStages * (1 + kPointerWords)];
-        uint32_t run_count = 0;
-        uint32_t used = s_shadow.flush_runs(D3D__RenderState, &D3D__TextureState[0][0], state_marks, runs,
-                                            !s_word_marks.on(), &run_count);
-        s_counters.state_words += used - run_count;   // the log line's counts, from the flush itself
-        s_counters.state_word_runs += run_count;
-        if (held_textures.pending()) used = static_cast<uint32_t>(append_textures(runs + used) - runs);
-        if (used) send_state_runs(runs, used);
-    } else {
-        if (held_textures.pending()) send_textures();
-        s_shadow.flush(D3D__RenderState, &D3D__TextureState[0][0], state_marks,
-                       [](uint32_t first, const uint32_t* values, uint32_t count) {
-                           send_state_words(first, values, count);
-                       },
-                       !s_word_marks.on());
-    }
+    uint32_t runs[kRunWords + HeldTextures::kStages * (1 + kPointerWords)];
+    const uint32_t used = static_cast<uint32_t>(write_draw_runs(runs) - runs);
+    if (used == 0 || recorded(StateRuns{{}}, runs, uint64_t(used) * sizeof(uint32_t))) return;
+    apply_state_runs(runs, used, jet2dev_RenderState, &jet2dev_TextureState[0][0], jet2dev_D3DDevice_SetTexture);
 }
 
 // sync_point()'s flush of the state words.
@@ -193,7 +163,10 @@ void find_unmarked_words() {
                                     static_cast<unsigned>(first));
                            s_platform->log(line);
                        }
-                       send_state_words(first, values, count);
+                       // check mode's calls are made at once
+                       s_counters.state_words += count;
+                       s_counters.state_word_runs++;
+                       apply_state_words(first, values, count, jet2dev_RenderState, &jet2dev_TextureState[0][0]);
                    });
 }
 
@@ -321,7 +294,6 @@ void start(const Options& options, Platform* platform) {
     // the shadow is what the device's arrays hold now, and nothing has been sent
     s_shadow.assume(jet2dev_RenderState, &jet2dev_TextureState[0][0]);
     state_marks = StateMarks{};   // the game's arrays may differ from it anywhere
-    marks_only_changes = s_write_compare.on();
     s_unmarked_logged = 0;
     s_sent_action = DrawAction{};
     s_sent_ticks = 0;
@@ -357,7 +329,6 @@ void stop() {
     s_platform = nullptr;
     s_mode = Mode::Inline;
     s_flight = false;
-    marks_only_changes = false;
 }
 
 Mode mode() { return s_mode; }
@@ -370,7 +341,6 @@ const Counters& counters() {
 void frame_end() {
     if (!is_game_thread()) return;   // before start(), after stop(), or another thread
     s_vertex_buffers.next_frame();
-    marks_only_changes = s_write_compare.on();   // either way is right at every write (state_marks.h)
     s_interval_frames++;
     const uint64_t now_us = s_platform->now_us();
     if (now_us - s_interval_start_us < kReportUs) return;

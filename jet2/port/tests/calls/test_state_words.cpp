@@ -46,12 +46,11 @@ StateMarks marked(std::initializer_list<uint32_t> words) {
 }
 
 // The runs from the marked words; without marks given, every word is marked.
-std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks = StateMarks{},
-                       bool by_lines = false) {
+std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks = StateMarks{}) {
     std::vector<Run> runs;
     shadow.flush(game.render, game.texture, marks, [&](uint32_t first, const uint32_t* values, uint32_t count) {
         runs.push_back({first, std::vector<uint32_t>(values, values + count)});
-    }, by_lines);
+    });
     CHECK(marks_are_clear(marks));
     return runs;
 }
@@ -59,6 +58,33 @@ std::vector<Run> flush(StateShadow& shadow, const Arrays& game, StateMarks marks
 // A word of the one index space: 0..145 the render states, then 146 + stage * 32 + state.
 uint32_t& word_at(Arrays& arrays, uint32_t index) {
     return index < kRenderStateWords ? arrays.render[index] : arrays.texture[index - kRenderStateWords];
+}
+
+bool is_marked(const StateMarks& marks, uint32_t index) {
+    const uint32_t* array = index < kRenderStateWords ? marks.render : marks.texture;
+    const uint32_t at = index < kRenderStateWords ? index : index - kRenderStateWords;
+    return (array[at / kMarkBits] & 1u << (at % kMarkBits)) != 0;
+}
+
+// What a flush is to write, said plainly: a run starts at a marked word that differs from `shadow`, takes every word
+// after it that differs, marked or not, and ends at its array's end at the latest. The shadow follows.
+std::vector<uint32_t> plain_runs(Arrays& shadow, Arrays& game, const StateMarks& marks, uint32_t& run_count) {
+    std::vector<uint32_t> out;
+    for (uint32_t at = 0; at < kStateWords;) {
+        if (!is_marked(marks, at) || word_at(game, at) == word_at(shadow, at)) {
+            at++;
+            continue;
+        }
+        const uint32_t array_end = at < kRenderStateWords ? kRenderStateWords : kStateWords;
+        uint32_t end = at;
+        for (; end < array_end && word_at(game, end) != word_at(shadow, end); end++)
+            word_at(shadow, end) = word_at(game, end);
+        out.push_back(at | (end - at) << 16);
+        for (uint32_t i = at; i < end; i++) out.push_back(word_at(game, i));
+        run_count++;
+        at = end;
+    }
+    return out;
 }
 
 }  // namespace
@@ -178,23 +204,6 @@ TEST_CASE("state words: a word without a mark is not looked at, one with a mark 
     CHECK(flush(shadow, game).empty());
 }
 
-TEST_CASE("state words: by lines, the eight words around a mark are looked at, and no others") {
-    StateShadow shadow;
-    Arrays game;
-    shadow.assume(game.render, game.texture);
-    game.render[17] = 1;    // line 2
-    game.render[145] = 2;   // line 18
-    game.texture[9] = 3;    // line 1
-    CHECK(flush(shadow, game, marked({8, 24, 146 + 16}), true).empty());
-    std::vector<Run> runs = flush(shadow, game, marked({16}), true);
-    REQUIRE(runs.size() == 1);
-    CHECK(runs[0].first == 17);
-    runs = flush(shadow, game, marked({144, 146 + 15}), true);
-    REQUIRE(runs.size() == 2);
-    CHECK(runs[0].first == 145);
-    CHECK(runs[1].first == 146 + 9);
-}
-
 TEST_CASE("state words: a run over several marked words, and past them, is one run") {
     StateShadow shadow;
     Arrays game;
@@ -223,9 +232,9 @@ TEST_CASE("state words: every run applied to a copy of the old arrays gives the 
     }
 }
 
-TEST_CASE("state words: the runs of one flush, one after the other, are what flush() emits, and applied give the arrays") {
+TEST_CASE("state words: the runs of a draw, applied to a copy of the old arrays, give the new ones") {
     std::minstd_rand random(2);
-    StateShadow by_runs, by_words;
+    StateShadow shadow;
     Arrays game, device;
     for (int round = 0; round < 50; round++) {
         for (int change = 0; change < 6; change++) {
@@ -233,34 +242,23 @@ TEST_CASE("state words: the runs of one flush, one after the other, are what flu
             const uint32_t length = 1 + random() % 4;
             for (uint32_t i = at; i < at + length && i < kStateWords; i++) word_at(game, i) = random() % 3;
         }
-        const bool by_lines = round % 2 != 0;
-        std::vector<uint32_t> expected;
-        uint32_t run_count = 0;
-        for (const Run& run : flush(by_words, game, StateMarks{}, by_lines)) {
-            run_count++;
-            expected.push_back(run.first | static_cast<uint32_t>(run.values.size()) << 16);
-            expected.insert(expected.end(), run.values.begin(), run.values.end());
-        }
         StateMarks marks;
         uint32_t runs[kRunWords];
-        uint32_t counted = 0;
-        const uint32_t used = by_runs.flush_runs(game.render, game.texture, marks, runs, by_lines, &counted);
-        CHECK(counted == run_count);   // the log line's words are then `used` less one a run
-        CHECK(marks_are_clear(marks));
-        CHECK(std::vector<uint32_t>(runs, runs + used) == expected);
-        apply_state_runs(runs, used, device.render, device.texture);
+        uint32_t run_count = 0;
+        const uint32_t* end = shadow.write_runs(game.render, game.texture, marks, runs, run_count);
+        apply_state_runs(runs, static_cast<uint32_t>(end - runs), device.render, device.texture);
         CHECK(memcmp(device.render, game.render, sizeof game.render) == 0);
         CHECK(memcmp(device.texture, game.texture, sizeof game.texture) == 0);
     }
 }
 
-TEST_CASE("state words: write_runs() writes what flush_runs() writes, over random writes and marks") {
+TEST_CASE("state words: a draw's runs and flush()'s are the plain rule's, over random writes and marks") {
     std::minstd_rand random(61);
-    StateShadow by_flush, in_place;
-    Arrays game;
-    StateMarks flush_marks, place_marks;   // everything marked, as before the first flush
-    const auto mark_both = [&](uint32_t word) {
-        for (StateMarks* marks : {&flush_marks, &place_marks}) {
+    StateShadow by_draw, by_emit;
+    Arrays game, plain_shadow;
+    StateMarks draw_marks, emit_marks;   // everything marked, as before the first flush
+    const auto mark = [&](uint32_t word) {
+        for (StateMarks* marks : {&draw_marks, &emit_marks}) {
             uint32_t* array = word < kRenderStateWords ? marks->render : marks->texture;
             const uint32_t at = word < kRenderStateWords ? word : word - kRenderStateWords;
             array[at / kMarkBits] |= 1u << (at % kMarkBits);
@@ -278,22 +276,29 @@ TEST_CASE("state words: write_runs() writes what flush_runs() writes, over rando
             const bool marked_write = random() % 16 != 0;
             for (uint32_t i = at; i < at + length && i < kStateWords; i++) {
                 word_at(game, i) = random() % 3;
-                if (marked_write) mark_both(i);
+                if (marked_write) mark(i);
             }
         }
-        if (random() % 4 == 0) mark_both(random() % kStateWords);   // a mark on a word that did not change
-        if (round % 1000 == 999) flush_marks = place_marks = StateMarks{};   // an address taken
-        uint32_t staged[kRunWords], written[kRunWords + 1];
-        uint32_t staged_runs = 0, written_runs = 0;
-        const uint32_t used =
-            by_flush.flush_runs(game.render, game.texture, flush_marks, staged, false, &staged_runs);
-        written[used < kRunWords ? used : kRunWords] = 0xABABABAB;
-        const uint32_t* end = in_place.write_runs(game.render, game.texture, place_marks, written, written_runs);
+        if (random() % 4 == 0) mark(random() % kStateWords);   // a mark on a word that did not change
+        if (round % 1000 == 999) draw_marks = emit_marks = StateMarks{};   // an address taken
+        uint32_t expected_runs = 0, written_runs = 0;
+        const std::vector<uint32_t> expected = plain_runs(plain_shadow, game, draw_marks, expected_runs);
+        const uint32_t used = static_cast<uint32_t>(expected.size());
+        uint32_t written[kRunWords + 1];
+        written[used] = 0xABABABAB;
+        const uint32_t* end = by_draw.write_runs(game.render, game.texture, draw_marks, written, written_runs);
         REQUIRE(end - written == static_cast<ptrdiff_t>(used));
-        REQUIRE(written_runs == staged_runs);
-        REQUIRE(std::vector<uint32_t>(written, written + used) == std::vector<uint32_t>(staged, staged + used));
-        if (used < kRunWords) REQUIRE(written[used] == 0xABABABAB);   // nothing past the end
-        REQUIRE(memcmp(&place_marks, &flush_marks, sizeof flush_marks) == 0);
+        REQUIRE(written_runs == expected_runs);
+        REQUIRE(std::vector<uint32_t>(written, written + used) == expected);
+        REQUIRE(written[used] == 0xABABABAB);   // nothing past the end
+        REQUIRE(marks_are_clear(draw_marks));
+        std::vector<uint32_t> emitted;
+        for (const Run& run : flush(by_emit, game, emit_marks)) {
+            emitted.push_back(run.first | static_cast<uint32_t>(run.values.size()) << 16);
+            emitted.insert(emitted.end(), run.values.begin(), run.values.end());
+        }
+        REQUIRE(emitted == expected);
+        emit_marks = StateMarks::none();   // flush() took a copy
     }
 }
 
@@ -303,11 +308,13 @@ TEST_CASE("state words: no mark, no run") {
     game.render[5] = 1;
     StateMarks marks = StateMarks::none();
     uint32_t runs[kRunWords];
-    CHECK(shadow.flush_runs(game.render, game.texture, marks, runs, false) == 0);
+    uint32_t run_count = 0;
+    CHECK(shadow.write_runs(game.render, game.texture, marks, runs, run_count) == runs);
+    CHECK(run_count == 0);
 }
 
 TEST_CASE("records: every record has a header and a size that is a multiple of 4") {
-    CHECK(static_cast<int>(RecordType::kRecordTypes) == 36);
+    CHECK(static_cast<int>(RecordType::kRecordTypes) == 35);
     CHECK(sizeof(EndScene) == 4);   // nothing but the header
-    CHECK(sizeof(StateWords) == 8);
+    CHECK(sizeof(StateRuns) == 4);
 }

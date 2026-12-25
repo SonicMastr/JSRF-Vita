@@ -1,6 +1,6 @@
-// The record of a draw's state words written where it will lie in the ring (JET2_M61_FLUSH, engine.cpp): the device
-// thread is to get the same records as by the way it replaces, over random state, textures, constants and draws, in a
-// ring that wraps many times and in one too small for that way.
+// The record of a draw's state words written where it will lie in the ring (engine.cpp): the device thread is to get the
+// same records as from runs made on the stack and copied, which a ring too small for a record of every word takes
+// throughout, over random state, textures, constants and draws.
 #include <stdint.h>
 
 #include <random>
@@ -10,7 +10,6 @@
 #include "test_engine.h"
 
 using jet2::calls::Mode;
-using test::Switched;
 
 namespace {
 
@@ -20,8 +19,7 @@ struct Played {
     std::array<uint32_t, jet2::calls::kRecordTypeCount> by_type;
 };
 
-Played play(uint32_t ring_bytes, const char* into_ring, uint32_t seed) {
-    const Switched way("JET2_M61_FLUSH", into_ring);
+Played play(uint32_t ring_bytes, uint32_t seed) {
     test::Platform platform;
     fake::reset();
     jet2::calls::start(jet2::calls::Options{Mode::Thread, ring_bytes}, &platform);
@@ -60,15 +58,15 @@ Played play(uint32_t ring_bytes, const char* into_ring, uint32_t seed) {
 }  // namespace
 
 TEST_CASE("flush record: the state words written into the ring are the records of the staged ones") {
-    // 4 KB: a record of every word would be more than half the ring, so the staged way is taken throughout.
-    // 16 KB: the ring wraps many times, and the staged way is taken near its end.
-    for (const uint32_t ring_bytes : {4096u, 16384u, 1u << 20}) {
-        for (const uint32_t seed : {1u, 2u, 3u}) {
+    // 4 KB: a record of every word would be more than half the ring, so the runs are staged throughout.
+    // 16 KB: the ring wraps many times, and they are staged near its end. 1 MB: nearly every record is written in place.
+    for (const uint32_t seed : {1u, 2u, 3u}) {
+        CAPTURE(seed);
+        const Played staged = play(4096, seed);
+        CHECK(staged.calls.size() > 3000);
+        for (const uint32_t ring_bytes : {16384u, 1u << 20}) {
             CAPTURE(ring_bytes);
-            CAPTURE(seed);
-            const Played staged = play(ring_bytes, "0", seed);
-            const Played written = play(ring_bytes, "1", seed);
-            CHECK(staged.calls.size() > 3000);
+            const Played written = play(ring_bytes, seed);
             CHECK(written.calls == staged.calls);
             CHECK(written.records == staged.records);
             CHECK(written.record_bytes == staged.record_bytes);
