@@ -3,8 +3,10 @@
 The inputs are written here by hand in the shape of the dialect (never copied from a generated or a game shader): AGENTS
 rule 3 keeps game data out of the repository.
 """
-import math
+import bisect
 import os
+import re
+import struct
 import sys
 import unittest
 
@@ -328,39 +330,182 @@ class TranslateTest(unittest.TestCase):
             translate.translate('float4 main(float4 p : SV_Position) : SV_Target { uint2 q; Buffer<float4> b; }')
 
 
+def alpha_block(compare):
+    """The generator's alpha test of `compare`, written here by hand."""
+    return ('\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
+            '\t\tif (!(%s)) discard;\n\t}\n' % compare)
+
+
 def alpha_tested(compare):
-    """A pixel program with the generator's alpha test of `compare`, written here by hand."""
+    """A pixel program with the generator's alpha test of `compare`."""
     return ('float4 main(float4 tint : COLOR0) : SV_Target {\n'
-            '\tfloat4 result = tint;\n'
-            '\t{\n\t\tint a = (int)round(saturate(result.a) * 255), r = (int)alphaReference.x;\n'
-            '\t\tif (!(%s)) discard;\n\t}\n'
-            '\treturn result;\n}\n' % compare)
+            '\tfloat4 result = tint;\n' + alpha_block(compare) + '\treturn result;\n}\n')
+
+
+# Every number a half can hold in [0, 1], as a multiple of 2^-24.
+HALF_UNITS = sorted(list(range(1024)) + [(1024 + f) << s for s in range(14) for f in range(1024)] + [1 << 24])
+HALVES = [units / 2 ** 24 for units in HALF_UNITS]
+OPERATORS = ('a > r', 'a >= r', 'a < r', 'a <= r', 'a == r', 'a != r')
+HALF_BOUND = re.compile(r'max\(\(half\)intBitsToFloat\(\(floatToRawIntBits\(\(alphaReference\.x ([+-]) 0\.5\) / 255\) '
+                        r'\+ (0x[0-9A-F]+)\) & ~(0x[0-9A-F]+)\), \(half\)-1\)$')
+FLOAT_BOUND = re.compile(r'\(alphaReference\.x ([+-]) 0\.5\) / 255 \* (0\.\d+)$')
+
+
+def f32(value):
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+def f32_bits(value):
+    return struct.unpack('<i', struct.pack('<f', value))[0]
+
+
+def f32_from_bits(bits):
+    return struct.unpack('<f', struct.pack('<i', bits))[0]
+
+
+def moved(value, ulps):
+    """The float32 `ulps` steps from `value` away from zero (towards it when negative)."""
+    return f32_from_bits(f32_bits(value) + ulps) if value else value
+
+
+def quotient(r, k):
+    return f32(f32(r + k) / 255)
+
+
+def product_and_sum(r, k):
+    return f32(f32(r * f32(1 / 255)) + f32(k / 255))
+
+
+def fused(r, k):
+    return f32(r * f32(1 / 255) + f32(k / 255))
+
+
+# How the compiler may compute (r + k) / 255 in the secondary program, and errors of a few units in the last place.
+BOUND_MODELS = [quotient, product_and_sum, fused] + [
+    (lambda r, k, model=model, ulps=ulps: moved(model(r, k), ulps))
+    for model in (quotient, fused) for ulps in (-8, 8)]
+
+
+def emitted_test(cg):
+    """(bounds, condition) of the alpha test in `cg`: {name: function of (model, r)} and the discard condition as a
+    Python expression over the names, `a` (result.a) and `s` (saturate(result.a))."""
+    block = re.search(r'\t\{\n((?:\t\t(?:half|float) \w+ = [^\n]*;\n)+)\t\tif \(([^\n]*)\) discard;\n\t\}\n', cg)
+    bounds = {}
+    for kind, name, right in re.findall(r'(half|float) (\w+) = ([^\n]*);', block.group(1)):
+        if kind == 'half':
+            sign, add, mask = HALF_BOUND.match(right).groups()
+
+            def bound(model, r, k=0.5 if sign == '+' else -0.5, add=int(add, 16), mask=int(mask, 16)):
+                rounded = f32_from_bits((f32_bits(model(r, k)) + add) & ~mask)
+                return max(rounded, -1.0)   # exact: the low 13 bits of the fraction are 0, as in a half
+        else:
+            sign, factor = FLOAT_BOUND.match(right).groups()
+
+            def bound(model, r, k=0.5 if sign == '+' else -0.5, factor=f32(float(factor))):
+                return f32(model(r, k) * factor)
+        bounds[name] = bound
+    condition = block.group(2).replace('saturate(result.a)', 's').replace('result.a', 'a')
+    return bounds, compile(condition.replace('&&', 'and').replace('!(', 'not ('), 'alpha test', 'eval')
+
+
+def exact_discards(compare, a, r):
+    """!(a_int OP r) with a_int = round(saturate(a) * 255) in exact arithmetic."""
+    units = min(max(int(a * 2 ** 24), 0), 1 << 24)
+    return not eval(compare, {'a': (255 * units + (1 << 23)) >> 24, 'r': r})
+
+
+def exact_boundaries(r):
+    """The indices in HALVES where the exact integer passes r and passes r + 1."""
+    return [bisect.bisect_left(HALF_UNITS, -((-((n << 24) - (1 << 23))) // 255)) for n in (r, r + 1)]
 
 
 class AlphaCompareTest(unittest.TestCase):
-    def check(self, compare, discard):
-        cg = translate.translate(alpha_tested(compare)).cg
-        self.assertIn('float y = saturate(result.a) * 255 + 0.5, r = alphaReference.x;', cg)
-        self.assertIn('if (%s) discard;' % discard, cg)
+    def differences(self, compare, cg, models):
+        """How many (a, r), a a half in [0, 1], the emitted test treats unlike the exact one. Both are constant
+        between the boundaries of either, so each stretch is tried once."""
+        bounds, condition = emitted_test(cg)
+        count = 0
+        for model in models:
+            for r in range(256):
+                values = {name: bound(model, r) for name, bound in bounds.items()}
+                edges = {0, len(HALVES)}
+                edges.update(bisect.bisect_left(HALVES, value) for value in values.values())
+                edges.update(exact_boundaries(r))
+                edges = sorted(edges)
+                for start, end in zip(edges, edges[1:]):
+                    a = HALVES[start]
+                    if bool(eval(condition, dict(values, a=a, s=a))) != exact_discards(compare, a, r):
+                        count += end - start
+        return count
+
+    def check_exact(self, source, half):
+        for compare in OPERATORS:
+            cg = translate.translate(source(compare), half=half).cg
+            self.assertEqual(self.differences(compare, cg, BOUND_MODELS), 0, (compare, cg))
+
+    def test_the_halved_test_is_exact_on_every_half_and_reference(self):
+        def source(compare):
+            return ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                    'SamplerState ps : register(s0);\nTexture2D paint : register(t0);\n'
+                    + pixel_program(REGISTERS + '\tfloat4 result = paint.Sample(ps, (i.t0).xy) * v0;\n'
+                                    + alpha_block(compare) + '\treturn result;\n'))
+        self.assertIn('half4 result', translate.translate(source('a > r'), half=True).cg)
+        self.check_exact(source, True)
+
+    def test_the_float_test_is_exact_on_every_half_and_reference(self):
+        self.check_exact(alpha_tested, False)
+
+    def test_the_bound_of_a_halved_program_is_a_half_so_one_compare_of_halves(self):
+        def cg_of(compare):
+            source = ('cbuffer C : register(b1) { float4 alphaReference; };\n'
+                      + pixel_program(REGISTERS + '\tfloat4 result = v0;\n' + alpha_block(compare)
+                                      + '\treturn result;\n'))
+            return translate.translate(source, half=True).cg
+        cg = cg_of('a >= r')
+        self.assertIn('half bound = max((half)intBitsToFloat((floatToRawIntBits((alphaReference.x - 0.5) / 255) '
+                      '+ 0x1FF0) & ~0x1FFF), (half)-1);', cg)
+        self.assertIn('if (result.a < bound) discard;', cg)   # v0 is proven to need no saturate (ranges.py)
         self.assertNotIn('(int)', cg)
+        self.assertEqual(cg.count('if ('), 1)
 
-    def test_greater(self):
-        self.check('a > r', 'y < r + 1')
+    def test_a_proven_alpha_needs_no_saturate(self):
+        source = ('float4 main(float4 tint : COLOR0) : SV_Target {\n\tfloat4 result = saturate(tint);\n'
+                  + alpha_block('a > r') + '\treturn result;\n}\n')
+        cg = translate.translate(source).cg
+        self.assertIn('if (result.a < bound) discard;', cg)
 
-    def test_greater_or_equal(self):
-        self.check('a >= r', 'y < r')
+    def test_an_unknown_alpha_is_saturated_before_it_is_compared(self):
+        cg = translate.translate(alpha_tested('a < r')).cg
+        bounds, condition = emitted_test(cg)
+        for a, saturated in ((-2.0, 0.0), (1.5, 1.0)):
+            for r in (0, 1, 255):
+                values = {name: bound(quotient, r) for name, bound in bounds.items()}
+                self.assertEqual(bool(eval(condition, dict(values, a=a, s=saturated))),
+                                 exact_discards('a < r', saturated, r), (a, r))
+        self.assertIn('saturate(result.a)', cg)
 
-    def test_less(self):
-        self.check('a < r', '!(y < r)')
+    def test_an_alpha_bounded_on_one_side_only_is_still_compared(self):
+        # what ranges.py leaves of the saturate: a min or a max
+        for value, left in (('saturate(tint) + saturate(tint)', 'min(result.a, 1)'),
+                            ('1 - saturate(tint) - saturate(tint)', 'max(result.a, 0)')):
+            source = ('float4 main(float4 tint : COLOR0) : SV_Target {\n\tfloat4 result = %s;\n' % value
+                      + alpha_block('a > r') + '\treturn result;\n}\n')
+            cg = translate.translate(source).cg
+            self.assertIn('if (%s < bound) discard;' % left, cg)
+            self.assertNotIn('(int)', cg)
 
-    def test_less_or_equal(self):
-        self.check('a <= r', '!(y < r + 1)')
-
-    def test_equal(self):
-        self.check('a == r', '!(y >= r && y < r + 1)')
-
-    def test_not_equal(self):
-        self.check('a != r', 'y >= r && y < r + 1')
+    def test_an_alpha_just_under_zero_is_taken_as_zero(self):
+        # ranges.py drops the saturate of 1 - an interpolated colour, which may then be a few units under 0: with
+        # r = 0 it must still pass `>=` and fail `<`, as 0 does
+        for compare in ('a >= r', 'a < r'):
+            for source, half in ((alpha_tested(compare), False),
+                                 (pixel_program(REGISTERS + '\tfloat4 result = 1 - v0;\n' + alpha_block(compare)
+                                                + '\treturn result;\n'), True)):
+                bounds, condition = emitted_test(translate.translate(source, half=half).cg)
+                values = {name: bound(quotient, 0) for name, bound in bounds.items()}
+                for a in (-2.0 ** -24, -3e-7, -1e-4, 0.0):
+                    self.assertEqual(bool(eval(condition, dict(values, a=a, s=max(a, 0.0)))),
+                                     exact_discards(compare, 0.0, 0), (compare, half, a))
 
     def test_never_and_always_stay_as_written(self):
         for compare in ('false', 'true'):
@@ -375,14 +520,225 @@ class AlphaCompareTest(unittest.TestCase):
         self.assertTrue(translate.has_alpha_test(source))
         self.assertNotIn('discard', translate.translate(source, alpha_test=False).cg)
 
-    def test_each_form_discards_exactly_when_the_integers_do(self):
-        values = [k + d for k in range(256) for d in (0.0, 0.001, 0.25, 0.5, 0.999)]
-        for compare, discard in translate.ALPHA_DISCARD.items():
-            new = discard.replace('!', 'not ').replace('&&', 'and')
-            for r in range(256):
-                for y in values[max(0, 5 * (r - 2)):5 * (r + 3)]:
-                    old = not eval(compare, {'a': math.floor(y), 'r': r})
-                    self.assertEqual(eval(new, {'y': y, 'r': r}), old, (compare, r, y))
+
+# The end of the generator's transforming vertex programs (the guest viewport, the widescreen scale, the depth).
+SCREEN_TAIL = ('\tfloat sx = clip.x * screenView.z * 0.5 + clip.w * (screenView.x + screenView.z * 0.5);\n'
+               '\tfloat sy = -clip.y * screenView.w * 0.5 + clip.w * (screenView.y + screenView.w * 0.5);\n'
+               '\tfloat cx = sx * screen.x - clip.w;\n'
+               '\tfloat cy = clip.w - sy * screen.y;\n'
+               '\t// a comment between\n'
+               '\tfloat zr = reverse.z != 0 ? reverse.x * clip.w + reverse.y : clip.w - clip.z;\n'
+               '\tfloat z = clip.w * (1 - depthRange.y) + (depthRange.y - depthRange.x) * zr + reverse.w * clip.w;\n'
+               '\to.pos = float4(cx * screen.z + screen.w * clip.w, cy, z, clip.w);\n')
+
+
+class ScreenTailTest(unittest.TestCase):
+    ONE_LIGHT = '\to.d0 = lights[0].diffuse;\n'
+    DIRECTIONAL_PAIR = ('\tfloat3 specular = lights[0].specular.rgb + lights[1].position.xyz;\n'
+                        '\tspecular += lights[1].specular.rgb;\n')
+
+    def program(self, rest=''):
+        # the declaration of the array of lights is not one of the program's lights
+        return 'cbuffer C { Light lights[8]; };\nV2P main(VIn i) {\n' + SCREEN_TAIL + rest + '\treturn o;\n}\n'
+
+    def folded(self, rest=''):
+        return translate.rule_screen_tail(self.program(rest))
+
+    def numbers(self, cg):
+        """The scale and the shift the folded program computes, for one viewport."""
+        pair = re.search(r'float2 screenScale = float2\(([^;]*)\);\s*float2 screenShift = float2\(([^;]*)\);', cg)
+        text = '%s, %s' % pair.groups() if pair else re.search(r'float4 screenTail = float4\(([^;]*)\);', cg).group(1)
+        return eval('(%s)' % text, {'screen': Four((2 / 960, 2 / 544, 0.75, 0.125)),
+                                    'screenView': Four((64.0, 32.0, 640.0, 480.0))})
+
+    def test_x_and_y_are_one_multiply_add_with_uniform_coefficients(self):
+        cg = self.folded(self.ONE_LIGHT)
+        self.assertNotIn('float sx', cg)
+        self.assertIn('o.pos = float4(clip.xy * screenScale + clip.w * screenShift, z, clip.w);', cg)
+        # the depth stays exactly as written: a game's own vertex program computes it the same way, and two programs
+        # drawing one surface must give it the same depth
+        for line in SCREEN_TAIL.splitlines():
+            if line.startswith(('\tfloat zr', '\tfloat z ')):
+                self.assertIn(line + '\n', cg)
+
+    def test_the_folded_position_is_the_same_point_in_either_packing(self):
+        screen = (2 / 960, 2 / 544, 0.75, 0.125)
+        view = (64.0, 32.0, 640.0, 480.0)
+        clip = (13.5, -7.25, 3.0, 11.0)
+        sx = clip[0] * view[2] * 0.5 + clip[3] * (view[0] + view[2] * 0.5)
+        sy = -clip[1] * view[3] * 0.5 + clip[3] * (view[1] + view[3] * 0.5)
+        cx, cy = sx * screen[0] - clip[3], clip[3] - sy * screen[1]
+        for rest in ('', self.DIRECTIONAL_PAIR):
+            a, b, c, d = self.numbers(self.folded(rest))
+            self.assertAlmostEqual(clip[0] * a + clip[3] * c, cx * screen[2] + screen[3] * clip[3], delta=1e-9)
+            self.assertAlmostEqual(clip[1] * b + clip[3] * d, cy, delta=1e-9)
+
+    def test_a_program_of_two_lights_or_more_packs_them_in_one_where_that_is_cheaper(self):
+        self.assertIn('float4 screenTail', self.folded(self.DIRECTIONAL_PAIR))
+        for rest in ('', self.ONE_LIGHT,
+                     self.DIRECTIONAL_PAIR.replace('.specular', '.diffuse'),   # no specular
+                     self.DIRECTIONAL_PAIR + '\to.d1 = lights[0].position;\n'):   # the first light is a point light
+            self.assertIn('float2 screenScale', self.folded(rest), rest)
+
+    def test_a_program_that_uses_the_parts_elsewhere_stays(self):
+        source = self.program('\to.t0 = float2(cx, cy);\n')
+        self.assertEqual(translate.rule_screen_tail(source), source)
+
+    def test_translate_folds_it_except_in_the_reference(self):
+        source = ('cbuffer C : register(b0) { float4 screen; float4 screenView; float4 depthRange; float4 reverse; };\n'
+                  'struct V2P { float4 pos : SV_Position; };\n'
+                  'V2P main(float4 p : ATTR0) {\n\tV2P o;\n\tfloat4 clip = p;\n' + SCREEN_TAIL + '\treturn o;\n}\n')
+        self.assertNotIn('float sx', translate.translate(source).cg)
+        self.assertIn('float sx', translate.translate(source, reference=True).cg)
+
+
+# The end of a game vertex program: window coordinates in r12 to the target's clip space.
+PROGRAM_TAIL = ('\tfloat w = r12.w;\n'
+                '\tfloat2 ndc = float2(r12.x * screen.x - 1 + depthRange.z, 1 - r12.y * screen.y - depthRange.w);\n'
+                '\t// the depth\n'
+                '\tfloat zr = (1 - r12.z) * w;\n'
+                '\to.pos = float4((ndc.x * screen.z + screen.w) * w, ndc.y * w, zr + reverse.w * w, w);\n')
+
+
+class ProgramTailTest(unittest.TestCase):
+    def folded(self, rest=''):
+        return translate.rule_screen_tail('V2P main(VIn i) {\n' + PROGRAM_TAIL + rest + '\treturn o;\n}\n')
+
+    def test_x_and_y_are_a_multiply_add_of_the_window_position(self):
+        cg = self.folded()
+        self.assertNotIn('ndc', cg)
+        self.assertIn('o.pos = float4((r12.xy * screenScale + screenShift) * w, zr + reverse.w * w, w);', cg)
+        self.assertIn('\tfloat zr = (1 - r12.z) * w;\n', cg)
+
+    def test_the_folded_position_is_the_same_point(self):
+        cg = self.folded()
+        names = {'screen': Four((2 / 960, 2 / 544, 0.75, 0.125)), 'depthRange': Four((0, 1, 1 / 960, 1 / 544))}
+        scale = eval('(%s)' % re.search(r'float2 screenScale = float2\(([^;]*)\);', cg).group(1), names)
+        shift = eval('(%s)' % re.search(r'float2 screenShift = float2\(([^;]*)\);', cg).group(1), names)
+        screen, edges = names['screen'], names['depthRange']
+        for x, y in ((0.0, 0.0), (320.5, 240.5), (-100.0, 900.0)):
+            ndc = (x * screen.x - 1 + edges.z, 1 - y * screen.y - edges.w)
+            self.assertAlmostEqual(x * scale[0] + shift[0], ndc[0] * screen.z + screen.w, delta=1e-12)
+            self.assertAlmostEqual(y * scale[1] + shift[1], ndc[1], delta=1e-12)
+
+    def test_a_program_that_reads_ndc_elsewhere_stays(self):
+        source = 'V2P main(VIn i) {\n' + PROGRAM_TAIL + '\to.t0 = ndc;\n\treturn o;\n}\n'
+        self.assertEqual(translate.rule_screen_tail(source), source)
+
+
+class Four:
+    """A float4 uniform by the names of its parts."""
+    def __init__(self, values):
+        self.x, self.y, self.z, self.w = values
+
+
+class F32(float):
+    """A float32 whose operations round as one, with the infinities of a division by zero."""
+    def __new__(cls, value):
+        try:
+            return float.__new__(cls, f32(value))
+        except OverflowError:
+            return float.__new__(cls, float('inf') if value > 0 else float('-inf'))
+
+    def __neg__(self):
+        return F32(-float(self))
+
+    def __add__(self, other):
+        return F32(float(self) + float(other))
+
+    def __sub__(self, other):
+        return F32(float(self) - float(other))
+
+    def __mul__(self, other):
+        return F32(float(self) * float(other))
+
+    def __truediv__(self, other):
+        return F32(float(self) / float(other) if float(other) else float('inf') * (1 if float(self) >= 0 else -1))
+
+    def __rtruediv__(self, other):
+        return F32(other) / self
+
+
+def saturated(value):
+    return F32(min(max(float(value), 0.0), 1.0))   # max() keeps its first argument against a NaN
+
+
+LINEAR_FOG = 'saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y))'
+
+
+class FogTest(unittest.TestCase):
+    SOURCE = ('cbuffer C : register(b1) { float4 alphaReference; };\n'
+              'float4 main(float fog : TEXCOORD4) : SV_Target {\n'
+              '\tfloat fogFactor = saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y));\n'
+              '\treturn float4(fogFactor, 0, 0, 1);\n}\n')
+
+    def emitted(self):
+        """The fog factor of the translated program as a function of (fog, start, end): alphaReference.y and .z."""
+        cg = translate.translate(self.SOURCE).cg
+        scale = re.search(r'float fogScale = ([^\n]*);\n', cg).group(1)
+        factor = re.search(r'float fogFactor = ([^\n]*);\n', cg).group(1)
+
+        def python(text):
+            text = text.replace('alphaReference.z', 'z').replace('alphaReference.y', 'y').replace('i.fog', 'fog')
+            text = re.sub(r'\b(\d+\.\d+|\d+)\b', r'F32(\1)', text)
+            return compile(text.replace('saturate(', 'saturated('), 'fog', 'eval')
+        scale, factor = python(scale), python(factor)
+
+        def fog_factor(fog, start, end):
+            names = {'F32': F32, 'saturated': saturated, 'min': lambda a, b: F32(min(float(a), float(b))),
+                     'fog': F32(fog), 'y': F32(start), 'z': F32(end)}
+            names['fogScale'] = eval(scale, names)
+            return float(eval(factor, names))
+        return fog_factor
+
+    def test_it_is_one_multiply_add_of_the_fog_distance(self):
+        cg = translate.translate(self.SOURCE).cg
+        self.assertIn('float fogFactor = saturate(i.fog * -fogScale + alphaReference.z * fogScale);', cg)
+        self.assertNotIn(LINEAR_FOG, cg)
+
+    def test_it_is_within_a_colour_step_of_the_division(self):
+        factor = self.emitted()
+        for start, end in ((0, 1), (1, 1000), (500, 100), (-50, 50), (9000, 10000), (0.25, 0.5), (3, 3.001)):
+            for n in range(-20, 121):
+                fog = start + (end - start) * n / 100
+                exact = min(max((f32(end) - f32(fog)) / (f32(end) - f32(start)), 0.0), 1.0)
+                self.assertAlmostEqual(factor(fog, start, end), exact, delta=1 / 255, msg=(start, end, fog))
+
+    def test_a_start_equal_to_its_end_is_a_step_as_the_division_by_zero_made_it(self):
+        factor = self.emitted()
+        for end in (0, 1, 100, -3.5):
+            for fog in (end - 10, end - 1 / 64, end + 1 / 64, end + 1000):
+                self.assertEqual(factor(fog, end, end), 1.0 if fog < end else 0.0, (end, fog))
+            self.assertEqual(factor(end, end, end), 0.0)
+
+    def test_a_halved_program_keeps_the_scale_in_floats(self):
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  + pixel_program(REGISTERS + '\tfloat fogFactor = ' + LINEAR_FOG + ';\n'
+                                  + '\tfloat4 result = v0 * fogFactor;\n\treturn result;\n'))
+        cg = translate.translate(source, half=True).cg
+        self.assertIn('float fogScale = min(1 / (alphaReference.z - alphaReference.y), 18446744073709551616.0);', cg)
+        self.assertIn('half fogFactor = saturate(i.fog * -fogScale + alphaReference.z * fogScale);', cg)
+
+    def test_a_program_with_blur_taps_keeps_the_division_and_compares_in_floats(self):
+        # its secondary program takes none of this, so both rules would only add instructions for every pixel
+        source = ('cbuffer C : register(b1) { float4 textureScale[4]; float4 alphaReference; };\n'
+                  'SamplerState s0 : register(s0);\nTexture2D texture0 : register(t0);\n'
+                  'float4 Fetch0(float2 uv) {\n\tfloat2 step = textureScale[0].zw;\n'
+                  '\tfloat4 sum = texture0.Sample(s0, uv);\n\tif (step.x == 0) return sum;\n'
+                  '\tsum += texture0.SampleLevel(s0, uv + step, 0);\n\treturn sum / 2;\n}\n'
+                  + pixel_program(REGISTERS + '\tfloat fogFactor = ' + LINEAR_FOG + ';\n'
+                                  '\tfloat4 result = Fetch0((i.t0).xy) * fogFactor;\n' + alpha_block('a > r')
+                                  + '\treturn result;\n'))
+        self.assertTrue(translate.has_blur(source))
+        cg = translate.translate(source, half=True).cg
+        self.assertIn(LINEAR_FOG, cg)
+        self.assertIn('float bound = (alphaReference.x + 0.5) / 255 * 0.999998;', cg)
+        cg = translate.translate(source, half=True, blur=False).cg
+        self.assertIn('fogScale', cg)
+        self.assertIn('half bound = max(', cg)
+
+    def test_the_reference_keeps_the_division(self):
+        self.assertIn(LINEAR_FOG, translate.translate(self.SOURCE, reference=True).cg)
 
 
 def stage(colour, alpha, target='current'):
