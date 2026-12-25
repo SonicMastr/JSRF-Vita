@@ -208,6 +208,32 @@ inline uint32x4_t vandq_u32(uint32x4_t a, uint32x4_t b) {
 inline uint32x2_t vand_u32(uint32x2_t a, uint32x2_t b) { return { { a.lane[0] & b.lane[0], a.lane[1] & b.lane[1] } }; }
 inline uint32x2_t vbic_u32(uint32x2_t a, uint32x2_t b) { return { { a.lane[0] & ~b.lane[0], a.lane[1] & ~b.lane[1] } }; }
 
+// colour_pack.h's
+struct int32x4_t { int32_t lane[4]; };
+struct uint32x2x2_t { uint32x2_t val[2]; };
+inline int32x4_t vld1q_s32(const int32_t * p) { return { { p[0], p[1], p[2], p[3] } }; }
+inline int32x4_t vdupq_n_s32(int32_t x) { return { { x, x, x, x } }; }
+inline int32x4_t vreinterpretq_s32_f32(float32x4_t v) { int32x4_t r; memcpy(r.lane, v.lane, 16); return r; }
+inline uint32x4_t vreinterpretq_u32_s32(int32x4_t v) { uint32x4_t r; memcpy(r.lane, v.lane, 16); return r; }
+inline int32x4_t vsubq_s32(int32x4_t a, int32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] = int32_t(uint32_t(a.lane[i]) - uint32_t(b.lane[i]));
+    return a;
+}
+// VSHL by a register, for shifts of 0 and up: 32 and more leave nothing.
+inline int32x4_t vshlq_s32(int32x4_t a, int32x4_t by) {
+    for (int i = 0; i < 4; i++) a.lane[i] = by.lane[i] > 31 ? 0 : int32_t(uint32_t(a.lane[i]) << by.lane[i]);
+    return a;
+}
+inline uint32x4_t vcaleq_f32(float32x4_t a, float32x4_t b) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = fabsf(a.lane[i]) <= fabsf(b.lane[i]) ? 0xFFFFFFFFu : 0;
+    return r;
+}
+inline uint32x2_t vrev64_u32(uint32x2_t v) { return { { v.lane[1], v.lane[0] } }; }
+inline uint32x2x2_t vzip_u32(uint32x2_t a, uint32x2_t b) {
+    return { { { { a.lane[0], b.lane[0] } }, { { a.lane[1], b.lane[1] } } } };
+}
+
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
 float32x2_t vmul_f32(float32x2_t, float32x2_t);

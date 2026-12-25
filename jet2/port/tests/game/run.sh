@@ -39,6 +39,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -D__ARM_NEON -I "$tests_dir/neon_shim" 
     "$tests_dir/test_bone_transpose.cpp" -o "$out/bone_transpose.o"
 # one draw for a particle system (game/particle_batch.h)
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -c "$tests_dir/test_particle_batch.cpp" -o "$out/particle_batch.o"
+# a material's colours packed in NEON (game/colour_pack.h), over the shim
+g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -Werror -I "$tests_dir/neon_shim" -I "$doctest" -c \
+    "$tests_dir/test_colour_pack.cpp" -o "$out/colour_pack.o"
 # the matrix stack's NEON form, over the shim, beside its SSE form (which asm_diff holds to the assembly): one unit
 # compiled twice, its namespaces renamed so that neither takes the other's inline functions
 matrix_flags=(-std=c++17 -O2 -ffp-contract=off -w -D__fastcall= -DJET2_ENGINE_TEST -I "$tests_dir/bone_stubs"
@@ -66,7 +69,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$tests_dir/print_buttons.cpp" -o "$out
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_button_files.py" "$out/print_buttons"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$doctest" -DDOCTEST_CONFIG_IMPLEMENT_WITH_MAIN \
     "$tests_dir/test_game_loops.cpp" "$out/GameLoops.o" "$out/walk_ahead.o" "$out/bone_transpose.o" \
-    "$out/particle_batch.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \
+    "$out/particle_batch.o" "$out/colour_pack.o" "$out/view_box.o" "$out/mesh_boxes.o" "$out/button_names.o" \
     "$out/button_pictures.o" \
     "$repo/jet2/port/game/button_names.cpp" -o "$out/tests"
 "$out/tests"
