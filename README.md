@@ -29,9 +29,17 @@ You need your own copy of the game. This repository holds no game data and none 
 
 ## State
 
-Work in progress. It is run and measured on a development kit, at 960x544. The game's logic runs at 60 ticks a second;
-when a frame takes longer, up to three ticks run before the next one is drawn, so the game keeps its speed down to 20
-frames a second. Do not expect 60 frames a second in heavy scenes.
+Work in progress. It is run and measured on a development kit with CapUnlocker, at 960x544.
+
+- **Speed.** Fourteen stages were skated and boosted through for about 35 seconds each. All of them average 59.9 or 60
+  frames a second, and the slowest second of a stage has 58 to 60. The heaviest are 99th Street, the Skyscraper district
+  and the market of Dogenzaka Hill.
+- **Pauses.** Loading a stage, the first seconds in it and a change of mission still have longer frames. The first time
+  an effect is seen, one frame can take about 30 ms.
+- **Slower frames do not slow the game.** Its logic runs at 60 ticks a second. When a frame takes longer, up to three
+  ticks run before the next one is drawn, so the game keeps its speed down to 20 frames a second.
+- **Not tried yet.** The story has not been played from start to end. The versus menus need a second controller and have
+  not been seen. No speed was measured without CapUnlocker.
 
 ## What you need
 
