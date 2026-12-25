@@ -11,7 +11,7 @@ single open side is one. The proof is interval arithmetic over the statements of
   - a saturated value, a product of two values in [0, 1], a lerp between two by a third and 1 - x of one are in [0, 1];
     a sum has a lower bound and no upper one;
   - an input of the pixel program declared COLOR0 or COLOR1 (the interpolated colours v0 and v1) is in [0, 1]: a vertex
-    output of that semantic is kept in the parameter buffer as unsigned char4 (guide 5.5, references/dialogs-and-misc/
+    output of that semantic is kept in the parameter buffer as unsigned char4 (guide 5.5,
     Graphics_Internals_Guide.md:1063-1075), so at every vertex it is a byte over 255, and it is interpolated at full
     precision (line 1071), which gives an average of those;
   - everything else is unknown.
