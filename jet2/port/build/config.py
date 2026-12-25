@@ -1,5 +1,6 @@
 """Where the Jet2 port build reads from and writes to, and the guard that keeps it out of the sources."""
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -67,6 +68,31 @@ def shader_bank_of(environment):
     return path
 
 
+# The layouts a LiveArea's template may name: a1 to a5 (SDK, LiveArea Specifications, "livearea Tag"), and psmobile, which
+# is not in it: this package's own drawn LiveArea has it.
+LIVEAREA_STYLES = ('a1', 'a2', 'a3', 'a4', 'a5', 'psmobile')
+
+
+def livearea_of(environment):
+    """JET2_LIVEAREA: a folder whose sce_sys folder has the icon, start-up picture and LiveArea to put into the package
+    in place of the drawn ones, or None. Pictures of the game are the game's, so it is never inside the repository."""
+    given = environment.get('JET2_LIVEAREA', '')
+    if not given:
+        return None
+    folder = Path(given).resolve()
+    if inside(folder, protected(environment, REPO)):
+        sys.exit(f'jet2 port: JET2_LIVEAREA {folder} is inside the repository')
+    template = 'livearea/contents/template.xml'
+    for name in ('icon0.png', template):
+        if not (folder / 'sce_sys' / name).is_file():
+            sys.exit(f'jet2 port: JET2_LIVEAREA {folder} has no sce_sys/{name}')
+    style = re.search(r"""<livearea[^>]*\sstyle\s*=\s*["']([^"']*)""", (folder / 'sce_sys' / template).read_text('utf-8-sig'))
+    if not style or style[1] not in LIVEAREA_STYLES:
+        sys.exit(f'jet2 port: the style of {template} in JET2_LIVEAREA is {style[1] if style else "missing"}, '
+                 f'not one of {", ".join(LIVEAREA_STYLES)}')
+    return folder
+
+
 # The game's, the host's and the port's units are compiled with it (flags.profile_use); its bytes are part of every
 # unit's identity (compiler.tools_of).
 SAMPLE_PROFILE = sample_profile_of(os.environ)
@@ -86,6 +112,7 @@ class Paths:
         self.sdk = environment_path('VITASDK', '/usr/local/vitasdk')
         self.out = environment_path('JET2_PORT_BUILD', str(Path.home() / '.cache' / 'jet2-port'))
         self.shader_bank = shader_bank_of(os.environ)
+        self.livearea = livearea_of(os.environ)
         self.jobs = max(1, int(os.environ.get('JET2_JOBS') or (os.cpu_count() or 8) - 4))   # some left for the rest
         source = inside(self.out, protected(os.environ, REPO, self.jet2))
         if source:

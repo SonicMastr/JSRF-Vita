@@ -100,8 +100,9 @@ JET2=../Jet2 JET2_SHADER_BANK=/mnt/c/jsrf-bank/bank.jet2gxm bash scripts/jet2_po
 
 The results are in `$HOME/.cache/jet2-port` (`JET2_PORT_BUILD`): `JSRF-Vita.vpk`, the package to install, with the
 shader bank in it; `eboot.bin` and `bank.jet2gxm`, the same for a development kit (keep them in one folder); and
-`link/jet2.elf`, unstripped. Without `JET2_SHADER_BANK` only the program is built, not the package. The head of
-`scripts/jet2_port_build.sh` lists the other variables.
+`link/jet2.elf`, unstripped. Without `JET2_SHADER_BANK` only the program is built, not the package. `JET2_LIVEAREA` names
+a folder with a `sce_sys` folder of your own icon, start-up picture and LiveArea, in place of the plain ones the build
+draws. The head of `scripts/jet2_port_build.sh` lists the other variables.
 
 The bank's programs are made from the game's shaders, so a package holds something of the game, though none of its
 files. Neither is committed to this repository.

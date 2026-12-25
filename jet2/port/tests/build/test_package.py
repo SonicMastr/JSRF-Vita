@@ -112,6 +112,66 @@ class PackageOfABuild(unittest.TestCase):
         self.assertEqual([path.name for path in self.out.iterdir()], ['eboot.bin'])
 
 
+class PicturesOfTheBuilder(unittest.TestCase):
+    """JET2_LIVEAREA: a folder with a sce_sys folder of one's own icon, start-up picture and LiveArea."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name).resolve()
+        self.art = self.out / 'art'
+        contents = self.art / 'sce_sys' / 'livearea' / 'contents'
+        contents.mkdir(parents=True)
+        (self.art / 'sce_sys' / 'icon0.png').write_bytes(b'my icon')
+        (self.art / 'sce_sys' / 'pic0.png').write_bytes(b'my start-up picture')
+        (self.art / 'sce_sys' / 'param.sfo').write_bytes(b'of another package')
+        (contents / 'bg0.png').write_bytes(b'my background')
+        self.template = contents / 'template.xml'
+        self.template.write_text('<livearea style="a1" format-ver="01.00" content-rev="1"></livearea>')
+
+    def given(self):
+        return config.livearea_of({'JET2_LIVEAREA': str(self.art)})
+
+    def test_they_take_the_place_of_the_drawn_ones(self):
+        for name in ('eboot.bin', 'bank'):
+            (self.out / name).write_bytes(SOME_BANK)
+        with zipfile.ZipFile(package.make(SDK, self.out / 'eboot.bin', self.out / 'bank', self.out / 'JSRF-Vita.vpk',
+                                          self.given())) as vpk:
+            files = {name for name in vpk.namelist() if not name.endswith('/')}
+            self.assertEqual(sfo_values(vpk.read('sce_sys/param.sfo'))['TITLE'], 'JSRF-Vita')
+            self.assertEqual(files, {'eboot.bin', 'bank.jet2gxm', 'sce_sys/param.sfo', 'sce_sys/icon0.png',
+                                     'sce_sys/pic0.png', 'sce_sys/livearea/contents/bg0.png',
+                                     'sce_sys/livearea/contents/template.xml'})
+            self.assertEqual(len(vpk.namelist()), len(set(vpk.namelist())))
+            self.assertEqual(vpk.read('sce_sys/icon0.png'), b'my icon')
+            self.assertEqual(vpk.read('sce_sys/livearea/contents/template.xml'), self.template.read_bytes())
+
+    def test_no_variable_is_no_pictures(self):
+        self.assertIsNone(config.livearea_of({}))
+        self.assertIsNone(config.livearea_of({'JET2_LIVEAREA': ''}))
+
+    def test_a_folder_without_an_icon_or_a_template_stops_the_build(self):
+        for name in ('icon0.png', 'livearea/contents/template.xml'):
+            path = self.art / 'sce_sys' / name
+            kept = path.read_bytes()
+            path.unlink()
+            with self.subTest(name), self.assertRaises(SystemExit) as stopped:
+                self.given()
+            self.assertIn(name, str(stopped.exception))
+            path.write_bytes(kept)
+
+    def test_a_style_the_vita_does_not_have_stops_the_build(self):
+        self.template.write_text('<livearea style="ad0" format-ver="01.00" content-rev="1"></livearea>')
+        with self.assertRaises(SystemExit) as stopped:
+            self.given()
+        self.assertIn('ad0', str(stopped.exception))
+
+    def test_a_folder_inside_the_repository_stops_the_build(self):
+        with self.assertRaises(SystemExit) as stopped:
+            config.livearea_of({'JET2_LIVEAREA': str(PORT)})
+        self.assertIn('inside', str(stopped.exception))
+
+
 class ShaderBankOfTheBuild(unittest.TestCase):
     """JET2_SHADER_BANK (build/config.py)."""
 

@@ -1,6 +1,7 @@
 """The program as an installable package, JSRF-Vita.vpk: the eboot, its shader bank, its param.sfo, and the pictures of
-its bubble and LiveArea, which are drawn here (plain bands and a label, nothing of the game). None of the game's files,
-but the bank's programs are made from the game's shaders, so a package is never committed."""
+its bubble and LiveArea: the builder's own (config.livearea_of), or drawn here (plain bands and a label, nothing of the
+game). None of the game's files, but the bank's programs are made from the game's shaders, so a package is never
+committed."""
 import shutil
 import struct
 import subprocess
@@ -71,29 +72,41 @@ def png(rows):
             chunk(b'IDAT', zlib.compress(body, 9)) + chunk(b'IEND', b''))
 
 
-def make(sdk, eboot, bank, out):
-    """Writes the package `out` from `eboot` and the shader bank, with its other parts in the folder package/ beside
-    it."""
-    parts = out.parent / 'package'
+def draw_pictures(parts):
+    """Draws the icon and the LiveArea into the folder. Returns them as (package path, file)."""
     added = []
     for name, width, height, label in PICTURES:
         path = parts / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(png(pixels(width, height, label)))
-        added.append(name)
+        added.append((name, path))
     template = 'sce_sys/livearea/contents/template.xml'
     (parts / template).write_text(LIVEAREA, newline='\n')
+    return [*added, (template, parts / template)]
+
+
+def make(sdk, eboot, bank, out, livearea=None):
+    """Writes the package `out` from `eboot`, the shader bank and the pictures in the folder `livearea` (without one,
+    the drawn ones), with the parts made here in the folder package/ beside it."""
+    parts = out.parent / 'package'
+    parts.mkdir(exist_ok=True)
+    if livearea is None:
+        pictures = draw_pictures(parts)
+    else:
+        pictures = [(path.relative_to(livearea).as_posix(), path)
+                    for path in sorted((livearea / 'sce_sys').rglob('*'))
+                    if path.is_file() and path.name != 'param.sfo']   # the package has its own
     sfo = parts / 'param.sfo'
     out.unlink(missing_ok=True)
     subprocess.run([sdk / 'bin' / 'vita-mksfoex', '-s', f'TITLE_ID={TITLE_ID}', '-s', f'APP_VER={VERSION}',
                     '-d', f'ATTRIBUTE2={LARGE_MEMORY}', TITLE, sfo], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sdk / 'bin' / 'vita-pack-vpk', '-s', sfo, '-b', eboot, '-a', f'{bank}={BANK}',
-                    *[part for name in [*added, template] for part in ('-a', f'{parts / name}={name}')], out],
+                    *[part for name, path in pictures for part in ('-a', f'{path}={name}')], out],
                    check=True, stdout=subprocess.DEVNULL)
     return out
 
 
-def of_build(sdk, eboot, bank):
+def of_build(sdk, eboot, bank, livearea=None):
     """The package of a build, beside its eboot, and the bank there too: app0: is the eboot's folder when it runs by
     itself on a development kit. The program does not draw without its bank, so without one there is no package, and
     none of an earlier build stays. Returns the line for the log."""
@@ -103,4 +116,4 @@ def of_build(sdk, eboot, bank):
             old.unlink(missing_ok=True)
         return f'{FILE} is not made: JET2_SHADER_BANK names no shader bank'
     shutil.copyfile(bank, beside)
-    return str(make(sdk, eboot, beside, out))
+    return str(make(sdk, eboot, beside, out, livearea))
