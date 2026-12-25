@@ -80,8 +80,8 @@ class Package(unittest.TestCase):
     def test_asks_for_the_large_memory_mode(self):
         values = sfo_values(self.vpk.read('sce_sys/param.sfo'))
         self.assertEqual(values['ATTRIBUTE2'], 12)
-        self.assertEqual(values['TITLE'], 'JSRF-Vita')
-        self.assertRegex(values['TITLE_ID'], r'^[A-Z]{4}\d{5}$')
+        self.assertEqual(values['TITLE'], 'Jet Set Radio Future')
+        self.assertEqual(values['TITLE_ID'], 'JSRF00001')
         self.assertRegex(values['APP_VER'], r'^\d\d\.\d\d$')
 
     def test_the_pictures_have_the_sizes_the_vita_takes(self):
@@ -140,7 +140,7 @@ class PicturesOfTheBuilder(unittest.TestCase):
         with zipfile.ZipFile(package.make(SDK, self.out / 'eboot.bin', self.out / 'bank', self.out / 'JSRF-Vita.vpk',
                                           self.given())) as vpk:
             files = {name for name in vpk.namelist() if not name.endswith('/')}
-            self.assertEqual(sfo_values(vpk.read('sce_sys/param.sfo'))['TITLE'], 'JSRF-Vita')
+            self.assertEqual(sfo_values(vpk.read('sce_sys/param.sfo'))['TITLE'], 'Jet Set Radio Future')
             self.assertEqual(files, {'eboot.bin', 'bank.jet2gxm', 'sce_sys/param.sfo', 'sce_sys/icon0.png',
                                      'sce_sys/pic0.png', 'sce_sys/livearea/contents/bg0.png',
                                      'sce_sys/livearea/contents/template.xml'})
