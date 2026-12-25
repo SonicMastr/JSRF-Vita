@@ -1183,42 +1183,6 @@ PACKETS = [
 ]
 AFTER_GXM += PACKETS
 
-# JET2_M56_ASK: what this draw's Prepare reads and the cache is unlikely to hold is asked for at the start of the draw,
-# while its kept entry is looked up: each stage's texture header and memo entry, the program's object and the set of the
-# kept table. Hints only, and only for the draw being made.
-ASK_DRAW = '''// [jet2/port] JET2_M56_ASK: the lines this draw reads late, asked for at its start. Nothing is read
-// that the draw would not read, and nothing of a later draw.
-static void AskDraw(UINT count, const WORD * indices, UINT first) {
-\tfor (int i = 0; i < 4; i++) {
-\t\tconst XPixelContainer * t = s_textures[i];
-\t\tif (!t) continue;
-\t\t__builtin_prefetch(&t->Data);
-\t\t__builtin_prefetch(&t->Size);
-\t\t// Prepare's texture memo, at the place Prepare looks (52 bytes: up to three lines)
-\t\tconst TextureMemo & memo = s_textureMemo[((size_t)t >> 4 ^ (size_t)t >> 12) & 1023];
-\t\t__builtin_prefetch(&memo.texture);
-\t\t__builtin_prefetch(&memo.found);
-\t\t__builtin_prefetch(&memo.host.hd);
-\t}
-\tif (const VertexShaderObject * object = CurrentProgramObject()) {
-\t\t__builtin_prefetch(&object->program);
-\t\t__builtin_prefetch(&object->constantCount);
-\t\t__builtin_prefetch(&object->shaderCount);
-\t}
-\tconst XResource * buffer = s_streams[0].buffer;
-\tif (buffer && s_keptOn)
-\t\ts_kept.ask(decltype(s_kept)::set_of_words((uint32_t)indices, (uint32_t)buffer->Data, count, first));
-}
-
-'''
-ASK = [
-    before('device.cpp', 'static bool DrawKept(DWORD type, UINT count, const WORD * indices, UINT first) {\n', ASK_DRAW,
-           'the lines a draw reads late'),
-    after('device.cpp', 's_watching = nullptr;\n\tif (Dumping() || jet2::device::address_check.on) return false;',
-          '\n\tif (jet2::device::ask_draw.on()) AskDraw(count, indices, first);', 'asked at the start of the draw'),
-]
-AFTER_GXM += ASK
-
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +
               AFTER_GXM)

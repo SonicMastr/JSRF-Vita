@@ -36,22 +36,10 @@ public:
     static constexpr unsigned kNone = ~0u;
 
     // Three multiplies of the words in which draws differ.
-    static unsigned set_of_words(uint32_t indices, uint32_t vertices, uint32_t count, uint32_t first) {
-        const uint32_t mixed = indices * 2654435761u ^ vertices * 2246822519u ^ (count << 16 ^ first) * 3266489917u;
-        return mixed >> (32 - 11);
-    }
     static unsigned set_of(const Key & key) {
-        return set_of_words(uint32_t(key.indices), uint32_t(key.vertices), uint32_t(key.count), uint32_t(key.first));
-    }
-
-    // Asks for the lines a find in this set reads, ahead of it (JET2_M56_ASK). Only a hint: nothing is read.
-    void ask(unsigned set) const {
-        const unsigned slot = set * kWays;
-        for (unsigned way = 0; way < kWays; way++) {
-            __builtin_prefetch(&entries_[slot + way].key);
-            __builtin_prefetch(&entries_[slot + way].hot);
-        }
-        __builtin_prefetch(&full_[slot]);
+        const uint32_t mixed = uint32_t(key.indices) * 2654435761u ^ uint32_t(key.vertices) * 2246822519u ^
+                               (uint32_t(key.count) << 16 ^ uint32_t(key.first)) * 3266489917u;
+        return mixed >> (32 - 11);
     }
 
     // The slot of key, or kNone.

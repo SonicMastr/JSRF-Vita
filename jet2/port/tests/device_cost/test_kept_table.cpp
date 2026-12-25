@@ -212,18 +212,3 @@ TEST_CASE("the words and the place of a slot's sample are those filled in, and m
                                                   vertices.size(), nullptr, 0) == false);
     CHECK(table.hot(slot).next_place == 2);
 }
-
-TEST_CASE("the set asked for ahead is the set the draw is found in") {
-    static Table table;
-    Full full;
-    for (unsigned n = 0; n < 500; n++) {
-        const Key key = { 0x81000000u + n * 34, 0x82000000u + n * 128, 7, 3 + n, n % 5, 32, 5 };
-        const unsigned set = Table::set_of_words(key.indices, key.vertices, key.count, key.first);
-        CHECK(set == Table::set_of(key));
-        table.fill(key, hot_of(n, 1), &full, {});
-        CHECK(table.find(key) / Table::kWays == set);
-        table.ask(set);   // reads nothing: it only asks for the set's lines
-        CHECK(table.find(key) != Table::kNone);
-    }
-    table.clear();
-}
