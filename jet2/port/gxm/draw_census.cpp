@@ -9,12 +9,12 @@
 
 namespace jet2::gxm {
 
-bool census_wanted() {
-    static const bool wanted = [] {
+uint32_t census_seconds() {
+    static const uint32_t seconds = [] {
         const char* value = std::getenv("JET2_GXM_CENSUS");
-        return value != nullptr && value[0] == '1';
+        return value != nullptr ? static_cast<uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
     }();
-    return wanted;
+    return seconds;
 }
 
 DiscardFacts discard_facts(std::string_view hlsl) {

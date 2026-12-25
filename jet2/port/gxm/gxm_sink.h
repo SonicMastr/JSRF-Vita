@@ -35,7 +35,7 @@ struct SinkConfig {
     void* log_context = nullptr;
     void (*presented)(uint32_t frame) = nullptr;   // called once a frame is queued for display
     const char* shot_folder = nullptr;             // where write_shot puts its files (a host0: folder reaches the PC)
-    bool census = false;                           // JET2_GXM_CENSUS=1 (draw_census.h census_wanted)
+    uint32_t census_seconds = 0;                   // JET2_GXM_CENSUS (draw_census.h); 0: no census
     bool changes = false;                          // JET2_GXM_CHANGES=1 (draw_changes.h)
 };
 

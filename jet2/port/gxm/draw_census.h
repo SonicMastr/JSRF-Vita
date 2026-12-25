@@ -72,9 +72,11 @@ struct SmallDraw {
     float box[4] = {};      // of their positions: least x and y, greatest x and y, as the game gave them
 };
 
-// JET2_GXM_CENSUS=1: one frame in five seconds is counted and described in the log. Off by default: the counts cost the
-// frame, and each texture's creation a look at every texel for zero_first and zero_rest (scans.cpp).
-bool census_wanted();
+// JET2_GXM_CENSUS=<seconds>: one frame in so many seconds is counted and described in the log. 0, the default: none is,
+// since the counts cost the frame, and each texture's creation a look at every texel for zero_first and zero_rest
+// (scans.cpp).
+uint32_t census_seconds();
+inline bool census_wanted() { return census_seconds() != 0; }
 
 class DrawCensus {
 public:
