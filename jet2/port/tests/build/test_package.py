@@ -152,6 +152,10 @@ class PicturesOfTheBuilder(unittest.TestCase):
         self.assertEqual(config.livearea_of({}), PORT.parents[1] / 'livearea')
         self.assertEqual(config.livearea_of({'JET2_LIVEAREA': ''}), PORT.parents[1] / 'livearea')
 
+    def test_a_build_from_a_copy_of_the_sources_has_the_repositorys(self):
+        script = (PORT.parents[1] / 'scripts' / 'jet2_port_build.sh').read_text()
+        self.assertIn('"$repo" "$mirror/port" jet2/port livearea\n', script)
+
     def test_a_folder_without_an_icon_or_a_template_stops_the_build(self):
         for name in ('icon0.png', 'livearea/contents/template.xml'):
             path = self.art / 'sce_sys' / name

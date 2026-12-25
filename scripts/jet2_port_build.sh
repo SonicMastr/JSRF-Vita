@@ -51,7 +51,7 @@ case "$repo:${JET2_MIRROR:-}" in
     exec 8> "$mirror/build.lock"
     flock 8   # held until the build ends: the compilers read the mirror
     copy="$repo/jet2/port/build/mirror.py"
-    python3 "$copy" "$repo" "$mirror/port" jet2/port
+    python3 "$copy" "$repo" "$mirror/port" jet2/port livearea
     python3 "$copy" "$clone" "$mirror/clone" src host x64 tools Jet2Decomp/src build.py VERSION
     python3 "$copy" "$XDK_INCLUDE" "$mirror/xdk" .
     repo="$mirror/port"
