@@ -156,9 +156,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M47_DIGEST` | device | the digest is made again only for the windows of words written since the last one (`device/pixel_key_memo.h`) |
 | `JET2_M47_BARRIER` | device | a kept draw reads its two buffers' generations behind one barrier (`device/generation_memo.h`) |
 | `JET2_M33_SCALAR` | device | the small compares of each draw are made in core registers (`device/compare.h`) |
-| `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
-| `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
-| `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
 | `JET2_M33_SAME_STATE` | game | a call that says what the last one of its kind said is not recorded (`calls/recorded_state.h`) |
 | `JET2_M33_CONSTANTS` | game | vertex shader constants are held back until a draw, and only changed rows recorded (`calls/held_constants.h`) |
 | `JET2_M33_SAME_SHADER` | game | the vertex shader that is selected already is not recorded again |
@@ -176,7 +173,6 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_MIX_DIRECT` | mixer | the direct path looks only at the bins a voice wrote |
 | `JET2_M33_MIX_BUS` | mixer | volume ramps, low passes, the stereo fold and the quiet limiter in vector registers (`audio/gain_ramp.h`) |
 | `JET2_M56_INPUTS` | device | a draw's change tests read their inputs where they lie before they build a key (`device/prepare_parts.h`) |
-| `JET2_M34_RUNS` | device | while the runs are tested (`JET2_GXM_RUNS`), only the runs of a kept mesh that may show are drawn |
 
 ## Runs of kept meshes that show nothing (`JET2_GXM_RUNS`)
 
@@ -201,7 +197,7 @@ Set it with `--env JET2_GXM_RUNS=<value>`.
 |---|---|
 | `0` | no runs are made; every draw is whole |
 | `count` | the runs are made and tested and every draw is drawn whole; a line a second says what would be left out |
-| `1` | the runs are made and only the ranges that may show are drawn; the switch `JET2_M34_RUNS=0` (or `JET2_AB=JET2_M34_RUNS`) draws meshes whole again, within the same run |
+| `1` | the runs are made and only the ranges that may show are drawn |
 | unset (default) or `auto` | as `1` while the GPU's vertex job is what costs: the runs are tested while the mean of the last 30 frames' vertex jobs is above 15 ms, and not again below 11 ms; while off, a draw costs one look at a flag. The picture is the same either way |
 | `check` | as `1`, and each shot frame (`JET2_SHOT_FRAMES`) is drawn twice, as `cut` and as `whole`, which must be the same picture (not while the reference bank, the alpha check or the row check draw shot frames twice) |
 
