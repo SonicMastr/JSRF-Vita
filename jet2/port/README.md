@@ -316,13 +316,12 @@ are filled and looked at for a target in one walk.
 `--env JET2_M49_COUNT=1` adds a line a second of what a frame holds of the constants' rows: the new blocks and their
 runs of lines, the blocks topped up, and the draws whose rows or vertex program are those of the draw before.
 
-## The decider's answers kept with the mesh (`JET2_M55_KEPT_ANSWERS`)
+## The decider's answers kept with the mesh
 
 Whether a draw keeps its alpha test, is drawn without blending or is left out is decided on the encode thread
 (`gxm/decider.h`). A kept mesh remembers the answer for its last two sets of inputs (`gxm/decider_memo.h`): programs,
 textures and what is known of their alpha, sampler modes, the state the decisions read, the pixel and vertex alpha facts.
-A draw with the same inputs takes the answer. On by default, `=0` off, `JET2_AB=JET2_M55_KEPT_ANSWERS` in turns. A draw
-with a border sampler is always decided.
+A draw with the same inputs takes the answer. A draw with a border sampler is always decided.
 
 `JET2_GXM_DECIDER=check` decides every draw both ways and logs a line a second; anything but 0 is a fault:
 

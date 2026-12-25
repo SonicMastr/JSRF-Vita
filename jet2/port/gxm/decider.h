@@ -69,7 +69,7 @@ private:
     bool make_key(const DrawRecord& record, const DrawFound& found, DecisionKey& key) const;
     // The same as draw() for a draw with a key, counting and checking.
     DecisionAnswer examined(const DrawRecord& record, const DrawFound& found, DecisionMemo& memo,
-                            const DecisionKey& key, bool keep_answers);
+                            const DecisionKey& key);
     void count_inputs(const gpu::Geometry* geometry, const DecisionKey& key);
     void count_frame();
 

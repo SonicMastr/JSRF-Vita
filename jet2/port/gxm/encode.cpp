@@ -8,7 +8,6 @@
 #include <new>
 
 #include "../device/compare.h"
-#include "../profile/ab_switch.h"
 #include "texture_data.h"
 
 namespace jet2::gxm {
