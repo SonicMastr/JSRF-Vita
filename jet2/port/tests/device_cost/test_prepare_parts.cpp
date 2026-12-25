@@ -150,6 +150,11 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
         {RecordType::kStateRuns, "state runs", kWords},
         // M48's mesh: its stream and indices as their own records, its draw as draw indexed
         {RecordType::kDrawMesh, "draw mesh", kCompared},
+        // M73's repeats: the marks around a kept object change nothing; a repeat plays its records as those records, with
+        // matrices of its own as transforms
+        {RecordType::kKeepBegin, "keep begin", kNoInput},
+        {RecordType::kKeepEnd, "keep end", kNoInput},
+        {RecordType::kRepeat, "repeat", kEveryDraw},
     };
     static_assert(sizeof kRecords / sizeof *kRecords == jet2::calls::kRecordTypeCount - 1, "a record without its reach");
     uint64_t seen = 0;
