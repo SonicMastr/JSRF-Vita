@@ -27,7 +27,7 @@ struct DecodedFrom {
 
 	// True when block `block` of a buffer of `data_bytes` bytes with `channels` channels still holds exactly the bytes
 	// remembered, so the decoded samples are still right. False for no block (-1), no data, a block past the data's
-	// end, another channel count, or any differing byte. A word at a time in place of memcmp's call (the data need not be
+	// end, another channel count, or any differing byte. A word at a time, with no call of memcmp (the data need not be
 	// aligned: memcpy is a single load with -munaligned-access).
 	bool still(const uint8_t * data, uint32_t data_bytes, long long block, uint32_t channels) const {
 		if (!size || size != channels * kBlockBytes || block < 0 || !data) return false;
