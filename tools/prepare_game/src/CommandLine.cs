@@ -1,5 +1,5 @@
 // The command line, for tests and scripts:
-//   PrepareGame.exe --from <image or folder> --to <folder> [--bank <file>] [--check]
+//   PrepareGame.exe --from <image or folder> --to <folder> [--check]
 // The exit code is the job's Outcome (Failure.cs, README.md).
 using System;
 using System.Collections.Generic;
@@ -11,10 +11,9 @@ namespace PrepareGame
     public static class CommandLine
     {
         private const string Usage =
-            "Usage: PrepareGame.exe --from <image or folder> --to <folder> [--bank <bank.jet2gxm>] [--check]\n"
+            "Usage: PrepareGame.exe --from <image or folder> --to <folder> [--check]\n"
             + "  --from   your own disc image (.iso) or the folder extracted from it\n"
             + "  --to     the drive or folder to write data\\jsrf into\n"
-            + "  --bank   the shader bank to copy beside the game\n"
             + "  --check  write nothing: check the source, and with --to what is in the target\n"
             + "Without options the window opens.";
 
@@ -40,7 +39,6 @@ namespace PrepareGame
             output.WriteLine(result.Message);
             if (result.Outcome == Outcome.Ready && !job.CheckOnly)
                 output.WriteLine(result.Written + " file(s) written, " + result.Skipped + " were there already.");
-            if (result.Note != null) output.WriteLine(result.Note);
             return (int)result.Outcome;
         }
 
@@ -58,7 +56,7 @@ namespace PrepareGame
                     check = true;
                     continue;
                 }
-                if (option != "--from" && option != "--to" && option != "--bank")
+                if (option != "--from" && option != "--to")
                 {
                     problem = "Unknown option: " + option;
                     return null;
@@ -76,13 +74,12 @@ namespace PrepareGame
                 values[option] = args[++i];
             }
 
-            string from, to, bank;
+            string from, to;
             values.TryGetValue("--from", out from);
             values.TryGetValue("--to", out to);
-            values.TryGetValue("--bank", out bank);
             if (from == null) problem = "--from is missing.";
             else if (to == null && !check) problem = "--to is missing.";
-            return problem != null ? null : new Job { From = from, To = to, Bank = bank, CheckOnly = check };
+            return problem != null ? null : new Job { From = from, To = to, CheckOnly = check };
         }
 
         // A line when a step begins and at every further tenth of the whole.

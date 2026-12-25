@@ -142,7 +142,8 @@ namespace PrepareGame
 
             // Every row is as high as its content, except the status's, which gets the rest.
             foreach (Control control in page.Controls)
-                page.RowStyles.Add(control == status ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+                page.RowStyles.Add(control == status ? new RowStyle(SizeType.Percent, 100)
+                                                     : new RowStyle(SizeType.AutoSize));
             Controls.Add(page);
 
             // Buttons in a right-to-left panel would otherwise be tabbed through backwards.

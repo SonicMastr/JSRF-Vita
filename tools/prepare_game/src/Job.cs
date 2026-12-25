@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 
 namespace PrepareGame
@@ -13,7 +12,6 @@ namespace PrepareGame
     {
         public Outcome Outcome { get; set; }
         public string Message { get; set; }
-        public string Note { get; set; }  // what is still missing after a job that went well, or null
         public IList<string> Warnings { get; set; }
         public int Written { get; set; }
         public int Skipped { get; set; }
@@ -21,9 +19,6 @@ namespace PrepareGame
 
     public sealed class Job
     {
-        public const string MissingBank = "Still missing: the shader bank; make bank.jet2gxm with "
-                                          + "tools/jet2shaders/build_bank.py and put it in ux0:data/jsrf/.";
-        private const string BankMagic = "JET2GXMB";  // jet2/port/gxm/bank.h
         private const int MaxPath = 259;
 
         public Job()
@@ -34,7 +29,6 @@ namespace PrepareGame
 
         public string From { get; set; }  // an image file, a folder, or the default.xbe in one
         public string To { get; set; }    // a drive or folder; may be null with CheckOnly
-        public string Bank { get; set; }  // the shader bank to copy, or null
         public bool CheckOnly { get; set; }
         public IVolume Volume { get; set; }
         public int ChunkSize { get; set; }
@@ -72,7 +66,6 @@ namespace PrepareGame
             TargetLayout layout = To == null ? null : TargetLayout.For(To);
             if (layout == null && !CheckOnly)
                 throw new PrepareException(Outcome.BadCommandLine, "No folder to copy to was given.");
-            if (Bank != null) CheckBank(Bank);
 
             using (IGameSource source = GameSources.Open(From, cancel))
             {
@@ -101,31 +94,10 @@ namespace PrepareGame
                 {
                     Outcome = Outcome.Ready,
                     Message = "Ready. The game files are in " + layout.Root + ". " + NextStep(layout),
-                    Note = BankNote(layout),
                     Written = different.Count,
                     Skipped = items.Count - different.Count,
                 };
             }
-        }
-
-        private static void CheckBank(string path)
-        {
-            byte[] start = new byte[BankMagic.Length];
-            try
-            {
-                using (FileStream file = File.OpenRead(path))
-                {
-                    if (file.Read(start, 0, start.Length) == start.Length && Encoding.ASCII.GetString(start) == BankMagic)
-                        return;
-                }
-            }
-            catch (Exception e)
-            {
-                if (!(e is IOException || e is UnauthorizedAccessException || e is ArgumentException)) throw;
-                throw GameSources.Bad("Could not read the shader bank " + path + ": " + e.Message);
-            }
-            throw GameSources.Bad(path + " is not a shader bank. Choose the bank.jet2gxm that build_bank.py made, "
-                                  + "or leave the field empty.");
         }
 
         // The copy must not read what it writes.
@@ -149,17 +121,6 @@ namespace PrepareGame
                 Destination = layout.PlaceOf(file.Path),
                 Open = () => source.OpenRead(file),
             }).ToList();
-            if (Bank != null)
-            {
-                string bank = Bank;
-                items.Add(new CopyItem
-                {
-                    Name = "bank.jet2gxm",
-                    Size = new FileInfo(bank).Length,
-                    Destination = layout.BankFile,
-                    Open = () => File.OpenRead(bank),
-                });
-            }
             if (items.Any(i => i.Destination.Length + Copier.PartSuffix.Length > MaxPath))
                 throw new PrepareException(Outcome.CopyFailed, "The folder's path is too long for Windows. "
                                            + "Choose a folder with a shorter path.");
@@ -179,14 +140,8 @@ namespace PrepareGame
             {
                 Outcome = Outcome.Ready,
                 Message = "Ready. All " + items.Count + " files are in " + layout.Root + ".",
-                Note = BankNote(layout),
                 Skipped = items.Count,
             };
-        }
-
-        private static string BankNote(TargetLayout layout)
-        {
-            return File.Exists(layout.BankFile) ? null : MissingBank;
         }
 
         private static string NextStep(TargetLayout layout)
