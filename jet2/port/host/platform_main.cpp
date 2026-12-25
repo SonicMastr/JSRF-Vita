@@ -184,6 +184,7 @@ void SetUp(const jet2::Config & folders) {
 int FinishLogs(SceSize, void *) {
 	jet2_gxm_log_stats();
 	jet2_render_halt();
+	jet2::log_memory_use();
 	jet2_log_queue_flush();
 	jet2::log_flush();
 	return 0;

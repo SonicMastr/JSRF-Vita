@@ -14,6 +14,7 @@
 #include <malloc.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <new>
 
@@ -174,6 +175,25 @@ bool cpu_usable(unsigned cpu) {
 
 void wait_vblank() { sceDisplayWaitVblankStart(); }
 
+namespace {
+
+// The least free user memory seen so far (memory_low); no block was allocated before the first look.
+std::atomic<size_t> g_least_free{SIZE_MAX};
+
+size_t free_user_memory() {
+    SceKernelFreeMemorySizeInfo info{};
+    info.size = sizeof info;
+    return sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 ? (size_t)info.size_user : 0;
+}
+
+void note_least_free() {
+    const size_t now = free_user_memory();
+    size_t least = g_least_free.load(std::memory_order_relaxed);
+    while (now < least && !g_least_free.compare_exchange_weak(least, now, std::memory_order_relaxed)) {}
+}
+
+}  // namespace
+
 // Memory blocks of the ordinary read-write type, sized in 4 KiB pages (Tutorial Internals Guide, "Memory"; at most
 // 2048 live blocks, System Internals Guide "Resource limits").
 void* block_alloc_unset(size_t bytes) {
@@ -185,6 +205,7 @@ void* block_alloc_unset(size_t bytes) {
         sceKernelFreeMemBlock(block);
         return nullptr;
     }
+    note_least_free();
     return base;
 }
 
@@ -200,15 +221,19 @@ void block_free(void* base) {
 }
 
 void memory_info(size_t* total, size_t* available) {
-    SceKernelFreeMemorySizeInfo info{};
-    info.size = sizeof info;
-    const size_t free_blocks =
-        sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 ? (size_t)info.size_user : 0;
+    const size_t free_blocks = free_user_memory();
     // The C heap was taken from the user budget as one block at start; what is free inside it is available too.
     const struct mallinfo heap = mallinfo();
     *available = free_blocks + (size_t)heap.fordblks;
     static const size_t at_start = free_blocks + (size_t)heap.arena;
     *total = at_start;
+}
+
+void memory_low(size_t* total, size_t* least_free) {
+    size_t available = 0;
+    memory_info(total, &available);
+    note_least_free();
+    *least_free = g_least_free.load(std::memory_order_relaxed);
 }
 
 namespace {

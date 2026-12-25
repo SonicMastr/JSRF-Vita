@@ -67,6 +67,8 @@ void* block_alloc_unset(size_t bytes);
 void block_free(void* base);
 // User memory in all (as at start) and still free.
 void memory_info(size_t* total, size_t* available);
+// User memory in all, and the least of it that was ever free: right after a block_alloc, or now.
+void memory_low(size_t* total, size_t* least_free);
 
 // The lock of the game's heap (arena.cpp). Its storage is static: the heap is used before and by every allocator.
 void arena_lock();

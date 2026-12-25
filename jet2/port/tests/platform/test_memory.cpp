@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "doctest.h"
+#include "os.h"
 #include "pc/os_std.h"
 
 namespace {
@@ -124,6 +125,18 @@ TEST_CASE("running out of memory fails cleanly and is counted in the report") {
     CHECK(GetLastError() == ERROR_NOT_ENOUGH_MEMORY);
     VirtualFree(big, 0, MEM_RELEASE);
     jet2::os::set_memory_headroom(0);
+}
+
+TEST_CASE("the least memory that was free is remembered when the block is given back") {
+    size_t total = 0, before = 0, after = 0, free_now = 0;
+    jet2::os::memory_low(&total, &before);
+    jet2::os::memory_info(&total, &free_now);
+    CHECK(before <= free_now);
+    void* big = jet2::os::block_alloc(free_now - before + 8 * 1024 * 1024);
+    REQUIRE(big != nullptr);
+    jet2::os::block_free(big);
+    jet2::os::memory_low(&total, &after);
+    CHECK(before - after == 8 * 1024 * 1024);
 }
 
 TEST_CASE("the heap calls") {

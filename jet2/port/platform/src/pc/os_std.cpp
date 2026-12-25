@@ -148,6 +148,7 @@ struct Blocks {
     std::mutex mutex;
     std::map<void*, size_t> sizes;
     size_t used = 0;
+    size_t most_used = 0;
     size_t budget = kDefaultBudget;
 };
 
@@ -188,6 +189,7 @@ void* block_alloc_unset(size_t bytes) {
     std::memset(base, 0xCD, bytes);   // as memory another use left: only block_alloc clears it
     b.sizes[base] = bytes;
     b.used += bytes;
+    if (b.used > b.most_used) b.most_used = b.used;
     return base;
 }
 
@@ -212,6 +214,13 @@ void memory_info(size_t* total, size_t* available) {
     std::lock_guard<std::mutex> lock(b.mutex);
     *total = b.budget;
     *available = b.budget > b.used ? b.budget - b.used : 0;
+}
+
+void memory_low(size_t* total, size_t* least_free) {
+    Blocks& b = blocks();
+    std::lock_guard<std::mutex> lock(b.mutex);
+    *total = b.budget;
+    *least_free = b.budget > b.most_used ? b.budget - b.most_used : 0;
 }
 
 namespace {

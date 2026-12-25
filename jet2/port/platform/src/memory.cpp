@@ -4,6 +4,7 @@
 // real allocation: MEM_RESERVE costs what MEM_COMMIT does. The game only ever asks for both together. Commit state and
 // protection are bookkeeping only (user memory blocks cannot change protection); writing to a PAGE_READONLY page
 // works, where Windows would fault.
+#include <jet2_platform.h>
 #include <windows.h>
 
 #include <malloc.h>
@@ -236,3 +237,14 @@ void GetSystemInfo(SYSTEM_INFO* info) {
 }
 
 }  // extern "C"
+
+namespace jet2 {
+
+void log_memory_use() {
+    size_t total = 0, least_free = 0;
+    os::memory_low(&total, &least_free);
+    log_line("memory: at most %u MB of the %u MB of main memory at start were in use, the game's heap has %u MB of them",
+             (unsigned)((total - least_free) >> 20), (unsigned)(total >> 20), (unsigned)(arena_reserved() >> 20));
+}
+
+}  // namespace jet2
