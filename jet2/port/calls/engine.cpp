@@ -30,11 +30,6 @@ RecordedState recorded_state;
 bool first_draw_due = false;
 HeldConstants held_constants;
 HeldTextures held_textures;
-ab::Switch constants_switch("JET2_M33_CONSTANTS");
-ab::Switch textures_switch("JET2_M33_HELD_TEXTURES");
-ab::Switch same_state_switch("JET2_M33_SAME_STATE");
-ab::Switch compare_words_switch("JET2_M38_TRANSFORM");
-ab::Switch same_shader_switch("JET2_M33_SAME_SHADER");
 
 namespace detail {
 EngineState engine;

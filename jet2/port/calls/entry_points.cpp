@@ -250,7 +250,7 @@ __attribute__((noinline)) bool jet2_draw_mesh(void* vertices, void* indices, uin
     const bool one = one_record.on() && mode() == Mode::Thread;
 
     // SetStreamSource(0, vertices, stride), the facts left to the next draw that asks for them (stream_0_facts)
-    const bool new_stream = !(recorded_state.stream(0, vertices, 0, stride) && leaves_repeats_out());
+    const bool new_stream = !(recorded_state.stream(0, vertices, 0, stride) && records_for_device_thread());
     if (new_stream) {
         GameCopies& copies = game_copies();
         copies.stream_buffer = vertices;
@@ -263,7 +263,7 @@ __attribute__((noinline)) bool jet2_draw_mesh(void* vertices, void* indices, uin
     // SetIndices(indices, 0)
     D3D__IndexData = reinterpret_cast<uint32_t*>(resource_memory(mesh->index_data));
     game_copies().base_vertex = 0;
-    const bool new_indices = !(recorded_state.indices(indices, mesh->index_data, 0) && leaves_repeats_out());
+    const bool new_indices = !(recorded_state.indices(indices, mesh->index_data, 0) && records_for_device_thread());
     if (new_indices && !one && !recorded(SetIndices{{}, indices, 0})) jet2dev_D3DDevice_SetIndices(indices, 0);
     // DrawIndexedVertices: a vertex buffer with a record is not dynamic, so by reference
     const uint16_t* at = reinterpret_cast<const uint16_t*>(D3D__IndexData) + first_index;
@@ -405,8 +405,7 @@ void D3DDevice_SetVertexData4f(int32_t index, float a, float b, float c, float d
 void D3DDevice_SetTransform(uint32_t state, const void* matrix) {
     if (!on_game_thread("D3DDevice_SetTransform")) return jet2dev_D3DDevice_SetTransform(state, matrix);
     // the matrix it has already, which the game says with every range of a mesh: the copy and the device layer keep it
-    if (recorded_state.transform(state, matrix, kept_transform(state), compare_words_switch.on()) && leaves_repeats_out())
-        return;
+    if (recorded_state.transform(state, matrix, kept_transform(state)) && records_for_device_thread()) return;
     keep_transform(state, matrix);
     if (!recorded(SetTransform{{}, state}, matrix, kMatrixBytes)) jet2dev_D3DDevice_SetTransform(state, matrix);
     // the game's culling reads what a projection widens before the replay would get there (spec M30-D5)
@@ -421,9 +420,8 @@ void D3DDevice_GetTransform(uint32_t state, void* matrix) {
 
 void D3DDevice_SetTexture(uint32_t stage, void* texture) {
     if (on_game_thread("D3DDevice_SetTexture")) {
-        if (holds_textures() && stage < HeldTextures::kStages) return held_textures.hold(stage, texture);
-        held_textures.drop(stage);
-        if (recorded_state.texture(stage, texture) && leaves_repeats_out()) return;
+        // held back for the next draw's record (held_textures.h); a stage past Jet2's four is recorded as it is
+        if (records_for_device_thread() && stage < HeldTextures::kStages) return held_textures.hold(stage, texture);
         if (recorded(SetTexture{{}, stage, texture})) return;
     }
     jet2dev_D3DDevice_SetTexture(stage, texture);
@@ -434,7 +432,7 @@ void D3DDevice_SetStreamSource(uint32_t stream, void* buffer, uint32_t stride) {
         return jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
     // a repeat leaves the game thread's copy as it is, and needs no look at the buffer's facts
     const uint32_t data = stream != 0 && buffer && mode() == Mode::Thread ? resource_data(buffer) : 0;
-    if (recorded_state.stream(stream, buffer, data, stride) && leaves_repeats_out()) return;
+    if (recorded_state.stream(stream, buffer, data, stride) && records_for_device_thread()) return;
     keep_stream_source(stream, buffer, stride);
     if (recorded(SetStreamSource{{}, stream, buffer, stride})) return;
     jet2dev_D3DDevice_SetStreamSource(stream, buffer, stride);
@@ -445,7 +443,7 @@ void D3DDevice_SetIndices(void* indices, uint32_t base) {
     // the game reads D3D__IndexData in its next statement (spec M30-D5); the device layer sets its own copy
     D3D__IndexData = indices ? index_data_of(indices) : nullptr;
     game_copies().base_vertex = base;
-    if (recorded_state.indices(indices, indices ? resource_data(indices) : 0, base) && leaves_repeats_out()) return;
+    if (recorded_state.indices(indices, indices ? resource_data(indices) : 0, base) && records_for_device_thread()) return;
     if (recorded(SetIndices{{}, indices, base})) return;
     jet2dev_D3DDevice_SetIndices(indices, base);
 }
@@ -460,7 +458,7 @@ void D3DDevice_SetVertexShader(uint32_t handle) {
         held_constants.program_selected();
     }
     // the handle it has already, with no constants to load again: the device layer has nothing to do (recorded_state.h)
-    if (recorded_state.vertex_shader(handle) && !loads_constants && leaves_shader_repeats_out()) return;
+    if (recorded_state.vertex_shader(handle) && !loads_constants && records_for_device_thread()) return;
     if (recorded(SetVertexShader{{}, handle})) return;
     jet2dev_D3DDevice_SetVertexShader(handle);
 }
@@ -473,9 +471,7 @@ void D3DDevice_SetVertexShaderConstant(int32_t index, const void* data, uint32_t
     const uint32_t registers_left = static_cast<uint32_t>(kConstantRegisters - kConstantRegisterBias - index);
     if (count > registers_left) count = registers_left;
     const uint32_t row = static_cast<uint32_t>(index + kConstantRegisterBias);
-    if (holds_constants()) return held_constants.write(row, data, count);   // recorded before the next draw
-    held_constants.passed(row, count);
-    if (recorded(SetVertexShaderConstant{{}, index, count}, data, uint64_t(count) * kRegisterBytes)) return;
+    if (records_for_device_thread()) return held_constants.write(row, data, count);   // recorded before the next draw
     jet2dev_D3DDevice_SetVertexShaderConstant(index, data, count);
 }
 

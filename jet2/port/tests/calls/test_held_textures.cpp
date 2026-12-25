@@ -82,21 +82,3 @@ TEST_CASE("held textures: they are bound with a draw that has state words and wi
     CHECK(jet2dev_RenderState[3] == 31337);
     CHECK(jet2::calls::counters().state_words == 1);   // the textures are not state words
 }
-
-TEST_CASE("held textures: switched off, each is a record, and a held one does not come after") {
-    Engine engine(Mode::Thread);
-    {
-        const test::Environment held("JET2_M33_HELD_TEXTURES", "1");
-        jet2::ab::start([](const char*) {});
-        D3DDevice_SetTexture(0, texture(0x100));
-    }
-    {
-        const test::Environment held("JET2_M33_HELD_TEXTURES", "0");   // as when a run alternates
-        jet2::ab::start([](const char*) {});
-        D3DDevice_SetTexture(0, texture(0x200));
-        draw();
-        CHECK(binds() == std::vector<std::string>{bound(0, 0x200)});
-        CHECK(texture_records() == 1);
-    }
-    jet2::ab::start([](const char*) {});
-}

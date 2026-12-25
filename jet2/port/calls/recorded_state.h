@@ -38,10 +38,9 @@ __attribute__((always_inline)) inline uint32_t scalar_word(const uint8_t* at) {
 }
 }  // namespace detail
 
-// Two matrices word for word, as the device layer's GxmSet compares them (JET2_M38_TRANSFORM), inline, where
-// same_matrix() was a call: the game's repeats are two calls in three, and each is all sixteen words. Plain loads, a
-// row at a time, so that matrices that differ (most in their first row) leave early. Either pointer need only be aligned
-// to a word.
+// Two matrices word for word, as the device layer's GxmSet compares them. Inline: the game's repeats are two calls in
+// three, and each is all sixteen words. Plain loads, a row at a time, so that matrices that differ (most in their first
+// row) leave early. Either pointer need only be aligned to a word.
 __attribute__((always_inline)) inline bool same_matrix_words(const void* a, const void* b) {
     const uint8_t* p = static_cast<const uint8_t*>(a);
     const uint8_t* q = static_cast<const uint8_t*>(b);
@@ -84,12 +83,9 @@ public:
         return false;
     }
     // `kept` is the game thread's copy of the transform (spec M30-D5), which the caller writes when this answers false.
-    // `words` compares with same_matrix_words() (JET2_M38_TRANSFORM).
-    __attribute__((always_inline)) bool transform(uint32_t state, const void* matrix, const void* kept,
-                                                  bool words = false) {
+    __attribute__((always_inline)) bool transform(uint32_t state, const void* matrix, const void* kept) {
         if (state >= kTransforms || state == kProjectionState) return false;
-        if ((transforms_known_ & 1u << state) && (words ? same_matrix_words(matrix, kept) : same_matrix(matrix, kept)))
-            return true;
+        if ((transforms_known_ & 1u << state) && same_matrix_words(matrix, kept)) return true;
         transforms_known_ |= 1u << state;
         return false;
     }
@@ -111,20 +107,6 @@ public:
 
 private:
     static constexpr uint32_t kStages = 4, kStreams = 16;   // Jet2's arrays
-
-    // Word for word, as the device layer's GxmSet compares them. Matrices that differ mostly differ in their first
-    // words, and the loop stops there.
-    static bool same_matrix(const void* a, const void* b) {
-        const uint8_t* p = static_cast<const uint8_t*>(a);
-        const uint8_t* q = static_cast<const uint8_t*>(b);
-        for (uint32_t at = 0; at < kMatrixBytes; at += 8) {
-            uint32_t x[2], y[2];
-            memcpy(x, p + at, 8);
-            memcpy(y, q + at, 8);
-            if ((x[0] ^ y[0]) | (x[1] ^ y[1])) return false;
-        }
-        return true;
-    }
 
     struct Stream {
         const void* buffer;

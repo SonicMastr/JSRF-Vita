@@ -189,23 +189,30 @@ void check_same(const std::vector<std::string>& one, const std::vector<std::stri
 }
 
 // The calls that only store (calls/recorded_state.h) taken out of the device layer's log, and what they had stored put
-// behind every other line: what each of those found bound. The constants' calls, whose rows are held back until a draw
-// (held_constants.h), are taken out too: each draw's line says what the registers held.
+// behind every other line: what each of those found bound, and behind a draw's the textures too, which are held back
+// until a draw (held_textures.h). The constants' calls, whose rows are held back until a draw (held_constants.h), are
+// taken out: each draw's line says what the registers held.
 std::vector<std::string> what_each_call_found(const std::vector<std::string>& lines) {
-    std::map<std::string, std::string> bound;
+    std::map<std::string, std::string> bound, textures;
     std::vector<std::string> found;
     for (const std::string& line : lines) {
         const std::string said = line.substr(0, line.find(" | "));
         const std::string name = said.substr(0, said.find(' '));
+        const std::string with_index = said.substr(0, said.find(' ', name.size() + 1));
         const bool by_index = name == "D3DDevice_SetStreamSource" || name == "D3DDevice_SetTransform";
         if (by_index || name == "D3DDevice_SetIndices" || name == "D3DDevice_SetVertexShader") {
-            const std::string key = by_index ? said.substr(0, said.find(' ', name.size() + 1)) : name;
-            bound[key] = said;
+            bound[by_index ? with_index : name] = said;
             continue;
         }
-        if (name == "D3DDevice_SetVertexShaderConstant" || name == "D3DDevice_SetTexture") continue;
+        if (name == "D3DDevice_SetTexture") {
+            textures[with_index] = said;
+            continue;
+        }
+        if (name == "D3DDevice_SetVertexShaderConstant") continue;
         std::string with = line;
         for (const auto& entry : bound) with += " & " + entry.second;
+        if (name.find("D3DDevice_Draw") == 0 || name == "D3DDevice_End")
+            for (const auto& entry : textures) with += " & " + entry.second;
         found.push_back(with);
     }
     return found;
@@ -220,39 +227,20 @@ std::vector<std::string> without_no_op_halves(const std::vector<std::string>& li
     return left;
 }
 
-// The script with JET2_M33_SAME_STATE, JET2_M33_CONSTANTS, JET2_M33_HELD_TEXTURES and JET2_M33_SAME_SHADER as given,
-// "0" or "1".
-Run run_with_repeats_left_out(const char* left_out, Mode mode, uint32_t calls) {
-    const test::Environment switched("JET2_M33_SAME_STATE", left_out);
-    const test::Environment held("JET2_M33_CONSTANTS", left_out);
-    const test::Environment textures("JET2_M33_HELD_TEXTURES", left_out);
-    const test::Environment shaders("JET2_M33_SAME_SHADER", left_out);
-    jet2::ab::start([](const char*) {});
-    return run_in(mode, calls);
-}
-
 }  // namespace
 
-TEST_CASE("thread: with repeated calls left out, every other call finds bound what it finds inline") {
+TEST_CASE("thread: a script of calls reaches the device layer as inline makes it, but for what is left out") {
+    // repeats are left out and constants and textures held back in thread mode: every other call is to find bound what
+    // it finds inline, with the same bytes, in the same order
     const uint32_t calls = script_calls();
-    const Run inline_run = run_with_repeats_left_out("1", Mode::Inline, calls);
-    const Run thread_run = run_with_repeats_left_out("1", Mode::Thread, calls);
-    jet2::ab::start([](const char*) {});
-    CHECK(thread_run.device.size() < inline_run.device.size());   // some were left out
-    check_same(what_each_call_found(inline_run.device), what_each_call_found(thread_run.device));
-    check_same(without_no_op_halves(inline_run.game), without_no_op_halves(thread_run.game));
-}
-
-TEST_CASE("thread: a script of calls reaches the device layer in the order and with the bytes of inline") {
-    const uint32_t calls = script_calls();
-    const Run inline_run = run_with_repeats_left_out("0", Mode::Inline, calls);
-    const Run thread_run = run_with_repeats_left_out("0", Mode::Thread, calls);
-    jet2::ab::start([](const char*) {});
+    const Run inline_run = run_in(Mode::Inline, calls);
+    const Run thread_run = run_in(Mode::Thread, calls);
     CHECK(inline_run.device.size() > calls / 2);
     CHECK_FALSE(inline_run.some_off_the_game_thread);
     CHECK(thread_run.some_off_the_game_thread);   // the device thread really played it
-    check_same(inline_run.device, thread_run.device);
-    check_same(inline_run.game, thread_run.game);
+    CHECK(thread_run.device.size() < inline_run.device.size());   // some were left out
+    check_same(what_each_call_found(inline_run.device), what_each_call_found(thread_run.device));
+    check_same(without_no_op_halves(inline_run.game), without_no_op_halves(thread_run.game));
 }
 
 TEST_CASE("thread: a draw too large for the ring waits and is made on the game thread") {
@@ -270,10 +258,9 @@ TEST_CASE("thread: a draw too large for the ring waits and is made on the game t
 }
 
 TEST_CASE("thread: a waiting entry returns when every earlier call has been played") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case fills the ring with SetTexture records
     Engine engine(Mode::Thread);
     fake::hold_draws(true);
-    for (uint32_t i = 0; i < 100; i++) D3DDevice_SetTexture(0, pointer(i));
+    for (uint32_t i = 0; i < 100; i++) D3DDevice_SetVertexData2f(0, float(i), 0);
     D3DDevice_DrawVertices(4, 0, 3);
     std::thread releaser([] {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -346,9 +333,8 @@ TEST_CASE("thread: the ring size is rounded up to a power of two") {
 }
 
 TEST_CASE("thread: stop returns with the ring played, and twice in a row is harmless") {
-    const test::Switched as_records("JET2_M33_HELD_TEXTURES", "0");   // this case fills the ring with SetTexture records
     Engine engine(Mode::Thread);
-    for (uint32_t i = 0; i < 500; i++) D3DDevice_SetTexture(0, pointer(i));
+    for (uint32_t i = 0; i < 500; i++) D3DDevice_SetVertexData2f(0, float(i), 0);
     jet2::calls::stop();
     CHECK(fake::device_calls().size() == 500);
     jet2::calls::stop();

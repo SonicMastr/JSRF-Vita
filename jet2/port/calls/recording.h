@@ -126,28 +126,15 @@ extern bool first_draw_due;
 // What the game thread last recorded of the state whose calls only store (recorded_state.h). Game thread only.
 extern RecordedState recorded_state;
 
-// JET2_M33_SAME_STATE: whether a call that repeats it is left out. Off, it is recorded; what is remembered is the same.
-extern ab::Switch same_state_switch;
-extern ab::Switch compare_words_switch;   // JET2_M38_TRANSFORM: same_matrix_words() (recorded_state.h)
+// Whether the calls go to the device thread as records: thread mode alone. There a call that says what is already said
+// is left out, and constants and textures are held back until a draw; inline and check mode make every call. Game thread
+// only.
+inline bool records_for_device_thread() { return detail::engine.mode == Mode::Thread; }
 
-// Read where the call says nothing new: thread mode alone records, and the others make every call.
-inline bool leaves_repeats_out() { return detail::engine.mode == Mode::Thread && same_state_switch.on(); }
-// JET2_M33_SAME_SHADER: the same for SetVertexShader.
-extern ab::Switch same_shader_switch;
-inline bool leaves_shader_repeats_out() { return detail::engine.mode == Mode::Thread && same_shader_switch.on(); }
-
-// ---- the vertex shader constants (spec M33, held_constants.h) --------------------------------------------------------
-
+// The vertex shader constants held back for the next draw (held_constants.h).
 extern HeldConstants held_constants;
 // The textures held back for the next draw (held_textures.h).
 extern HeldTextures held_textures;
-extern ab::Switch textures_switch;
-inline bool holds_textures() { return detail::engine.mode == Mode::Thread && textures_switch.on(); }   // game thread only
-
-// JET2_M33_CONSTANTS: whether the constants are held back until a draw. Off, every call is recorded.
-extern ab::Switch constants_switch;
-
-inline bool holds_constants() { return detail::engine.mode == Mode::Thread && constants_switch.on(); }
 
 // Records what is pending: before a draw (sync_point) and before whatever else must find the writes in their order.
 void send_constants();

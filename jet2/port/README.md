@@ -159,12 +159,7 @@ turns it on and off in one run (`profile/ab_switch.h`).
 | `JET2_M33_GXM_NOTE_USE` | device | a draw no longer notes the frame its resources are used in |
 | `JET2_M33_GXM_PUBLISH` | device | draws reach the render thread in groups of eight, a new target's at once |
 | `JET2_M33_GXM_RECORD` | device | a draw record holds only what differs from the draw before |
-| `JET2_M33_SAME_STATE` | game | a call that says what the last one of its kind said is not recorded (`calls/recorded_state.h`) |
-| `JET2_M33_CONSTANTS` | game | vertex shader constants are held back until a draw, and only changed rows recorded (`calls/held_constants.h`) |
-| `JET2_M33_SAME_SHADER` | game | the vertex shader that is selected already is not recorded again |
-| `JET2_M33_HELD_TEXTURES` | game | textures are held back until a draw and go with its state words (`calls/held_textures.h`) |
 | `JET2_M33_FACTS_TABLE` | game | the table of recent vertex buffers has 4096 slots, not 512 (`calls/buffers.h`) |
-| `JET2_M38_TRANSFORM` | game | `SetTransform` compares the matrix inline (`calls/recorded_state.h`) |
 | `JET2_M33_MATERIAL` | game | the stage's mesh function asks GetMaterialPart for the one word it uses |
 | `JET2_M33_LIST_ASKS` | game | the stage's sorted list preloads the objects ahead |
 | `JET2_M33_PICKUPS`, `JET2_M33_PARTICLES` | game | the walks over pickups and particles preload ahead (`game/object_walks.h`) |
@@ -304,7 +299,11 @@ transform stay the game's own calls. Each step has a speed switch (on unless `=0
 The game thread writes each draw's records into the call ring for the device thread. The game writes its two state arrays
 itself; a write that changes a word marks it (`calls/state_marks.h`), and before a record that can draw, the marked words
 that differ from what was sent go into one record (`StateRuns`), written where it lies in the ring in one inline pass
-over the marks (`calls/state_words.h`; near the ring's end it is made on the stack and copied). A draw calls the frame
+over the marks (`calls/state_words.h`; near the ring's end it is made on the stack and copied). A call that only stores
+in the device layer is left out when it says what was last recorded (`SetTexture`, `SetStreamSource`, `SetIndices`,
+`SetTransform` but the projection, `SetVertexShader`; `calls/recorded_state.h`). Vertex shader constants and textures
+are held back until a draw, and only the rows and stages that changed are recorded (`calls/held_constants.h`,
+`held_textures.h`). A draw calls the frame
 phases' first-draw mark only while a frame's first draw is waited for.
 
 ## The speed switches of M49 (`JET2_M49_*`)
