@@ -309,7 +309,7 @@ HOST_EDITS = [
     ('window.cpp', '\tFILE * file = fopen(IniPath(), "r");\n',
      '#ifdef __vita__\n'
      '\tg_options.logic = 60;   // the game\'s own rate; Jet2\'s default of 240 is for a PC\n'
-     '\tg_options.freeLook = false;   // the camera is the disc\'s\n'
+     '\tg_options.freeLook = false;   // the camera is the disc\'s until the settings menu turns Freelook on\n'
      '\tg_options.customMusic = 0;\n'
      '#endif\n'
      '\tFILE * file = fopen(IniPath(), "r");\n', 1, "the disc's tick rate, camera and songs"),

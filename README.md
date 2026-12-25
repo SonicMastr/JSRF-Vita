@@ -160,9 +160,10 @@ The game's texts name the Vita's buttons: where the disc says "the A button", th
 pictures of the buttons, beside YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and
 PrepareGame puts them into your copied game files. For files copied another way the port draws the same ones itself.
 
-Triangle opens the settings on the title, on the pause screen and in the garage. They are the disc's three: vibration
-(the Vita itself has no motor), the music's volume and the effects' volume. The port has no other settings: the right
-stick does what it does on the Xbox, and what Jet2 adds for a PC is off.
+Triangle opens the settings on the title, on the pause screen and in the garage. They are the disc's three, vibration
+(the Vita itself has no motor), the music's volume and the effects' volume, and Freelook, with which the right stick
+turns the camera round your character. Freelook is off until you turn it on: the right stick then does what it does on the
+Xbox. The rest of what Jet2 adds for a PC is off.
 
 ## Checks
 
