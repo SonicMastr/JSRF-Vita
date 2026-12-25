@@ -28,8 +28,9 @@ using namespace jet2::calls;
 
 namespace {
 
-// JET2_M61_MARK: whether a draw calls the phase mark only while the frame's first draw is waited for. 1168 calls a
-// frame for one mark were 0.15 ms of it (capture m3320-street): a function of another unit, fetched anew each time.
+// JET2_M61_MARK: whether a draw calls the phase mark only while the frame's first draw is waited for. It was called by
+// every draw, 1168 times a frame for one mark: a function of another unit, whose samples in the capture m3320-street
+// are 0.15 ms a frame on the two threads that call it (this one, and the device thread's playing of the draws).
 jet2::ab::Switch mark_when_due("JET2_M61_MARK");
 __attribute__((always_inline)) inline void mark_first_draw() {
     if (first_draw_due || !mark_when_due.on()) jet2_phase_first_draw();

@@ -22,8 +22,9 @@ public:
     }
     bool pending() const { return pending_ != 0; }
     // emit(stage, texture) for each held stage, lowest first; nothing is held after.
+    // Inline: a draw's record is written around it (engine.cpp).
     template <class Emit>
-    __attribute__((always_inline)) void flush(Emit&& emit) {   // inline: a draw's record is written around it (engine.cpp)
+    __attribute__((always_inline)) void flush(Emit&& emit) {
         for (; pending_; pending_ &= pending_ - 1) {
             const uint32_t stage = static_cast<uint32_t>(__builtin_ctz(pending_));
             emit(stage, said_[stage]);
