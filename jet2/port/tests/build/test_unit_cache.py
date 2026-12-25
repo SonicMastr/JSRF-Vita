@@ -36,9 +36,17 @@ class Cache(unittest.TestCase):
         self.search = [str(self.root / 'first'), str(self.root / 'second')]
         self.compiled = 0
 
+    def cache(self):
+        """The cache of a build that begins now, a minute after the last edit."""
+        edited = time.time() - 60
+        for folder in ('first', 'second', 'src'):
+            for path in (self.root / folder).iterdir():
+                os.utime(path, (edited, edited))
+        return unit_cache.UnitCache(self.root / 'cache')
+
     def build(self, command=('clang', '-O2'), tools='1'):
         """What compiler.py does with a unit: returns its object's bytes. Every build reads the files anew."""
-        cache = unit_cache.UnitCache(self.root / 'cache')
+        cache = self.cache()
         identity = cache.identity(command, self.unit, tools)
         kept = cache.find(identity, self.search)
         if kept is None:
@@ -95,6 +103,30 @@ class Cache(unittest.TestCase):
             self.header.write_text(str(number))
             self.build()
         self.assertEqual(len(list((self.root / 'cache').glob('*.o'))), unit_cache.VERSIONS_KEPT)
+
+    def edited_during_a_build(self, text, before_the_compile):
+        """A build in which the header changes: after it was looked up and before the compiler reads it, or after."""
+        cache = self.cache()
+        identity = cache.identity(('clang', '-O2'), self.unit, '1')
+        self.assertIsNone(cache.find(identity, self.search))
+        if before_the_compile:
+            self.header.write_text(text)
+        fresh = self.root / 'cache' / 'fresh.o'
+        fresh.write_text(self.unit.read_text() + self.header.read_text())
+        if not before_the_compile:
+            self.header.write_text(text)
+        return cache.store(identity, self.search, fresh, [str(self.unit), str(self.header)]).read_text()
+
+    def test_an_object_of_a_header_edited_before_its_compile_is_not_kept_for_the_text_before(self):
+        self.build()
+        self.header.write_text('second')
+        self.assertEqual(self.edited_during_a_build('third', True), 'unitthird')
+        self.header.write_text('second')
+        self.assertEqual(self.build(), 'unitsecond')
+
+    def test_an_object_of_a_header_edited_after_its_compile_is_not_kept_for_the_text_after(self):
+        self.assertEqual(self.edited_during_a_build('second', False), 'unitheader')
+        self.assertEqual(self.build(), 'unitsecond')
 
     def test_what_no_build_used_goes(self):
         self.build()

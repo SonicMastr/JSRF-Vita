@@ -30,7 +30,8 @@ def prepare_sources(build, paths):
     shadow.prepare_host(paths)
     virtual_alias.write(build, paths)
     xdk.prepare(paths)
-    stamp.write_text(json.dumps({'made_from': made_from, 'skipped': skipped}))
+    if shadow.inputs_digest(paths) == made_from:   # else something was edited meanwhile: the next build makes them again
+        stamp.write_text(json.dumps({'made_from': made_from, 'skipped': skipped}))
     return skipped
 
 

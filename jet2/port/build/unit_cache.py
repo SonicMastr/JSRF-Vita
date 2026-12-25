@@ -5,7 +5,10 @@ A unit's identity is its command, its path and the tools; under it the cache hol
 the compiler read (its own list, clang's -MD) and one digest over their contents. A version is used again when that
 digest is still the same. The list says nothing about a file that did not exist, so the digest also holds which of the
 folders the compiler searches have a file of the same name as one it read: a new edited copy of a host header, in a
-folder that is searched first, makes the unit compile again."""
+folder that is searched first, makes the unit compile again.
+
+A file written while the build runs may not be the text the compiler read. An object made of one is used for that build
+only."""
 import hashlib
 import json
 import os
@@ -57,6 +60,22 @@ class UnitCache:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.files = files or Files()
+        self._began = self._now()
+
+    def _now(self):
+        """The time by the clock that stamps files, which runs a little behind the system's."""
+        mark = self.folder / 'began'
+        mark.write_bytes(b'')
+        now = mark.stat().st_mtime_ns
+        mark.unlink()
+        return now
+
+    def _written_since(self, dependencies):
+        """Whether one of the files was written since this build began, or is gone."""
+        try:
+            return any(os.stat(path).st_mtime_ns >= self._began for path in dependencies)
+        except OSError:
+            return True
 
     @staticmethod
     def identity(command, source, tools):
@@ -97,6 +116,10 @@ class UnitCache:
 
     def store(self, identity, search, compiled, dependencies):
         """Takes the object `compiled` over and returns where it is kept."""
+        if self._written_since(dependencies):
+            once = self.folder / f'{identity}.once.o'
+            os.replace(compiled, once)
+            return once
         digest = self.contents(dependencies, search)
         kept = self.object_of(identity, digest)
         os.replace(compiled, kept)
