@@ -372,7 +372,8 @@ TEST_CASE("detail: a draw's constants are two digits a register of sixteen bytes
     const std::string unchanged = line_with(vertex, pixel);
     CHECK(word_after(unchanged, "vertex").size() == 6);
     CHECK(word_after(unchanged, "pixel").size() == 4);
-    CHECK(unchanged == "digest detail frame 1 draw 0 indices 3 shape " + word_after(unchanged, "shape") + " vertices " +
+    CHECK(unchanged == "digest detail frame 1 draw 0 indices 3 shape " + word_after(unchanged, "shape") + " setup " +
+                           word_after(unchanged, "setup") + " vertices " +
                            word_after(unchanged, "vertices") + " pixel " + word_after(unchanged, "pixel") + " vertex " +
                            word_after(unchanged, "vertex"));
 
@@ -387,6 +388,34 @@ TEST_CASE("detail: a draw's constants are two digits a register of sixteen bytes
     // no constants at all: a dash, so that the line keeps its words
     CHECK(word_after(line_with({}, {}), "vertex") == "-");
     CHECK(word_after(line_with({}, {}), "pixel") == "-");
+}
+
+TEST_CASE("detail: the setup is what draws share that differ only in their triangles") {
+    Rig rig({100, 200}, 1);
+    const uint8_t constants[32] = {};
+    const float vertices[8] = {};
+    const uint32_t indices[6] = {0, 1, 0, 1, 0, 1};
+    const auto submit = [&](UINT index_count, uint8_t stencil, UINT constant_bytes) {
+        gpu::Draw draw = zeroed_draw();
+        draw.vertexConstants = constants;
+        draw.vertexConstantBytes = constant_bytes;
+        draw.vertices = vertices;
+        draw.stride = 16;
+        draw.vertexCount = 2;
+        draw.indices = indices;
+        draw.indexCount = index_count;
+        draw.stencilRef = stencil;
+        rig.device->Submit(draw);
+    };
+    submit(3, 0, 32);
+    submit(6, 0, 16);
+    submit(3, 1, 32);
+    rig.present();
+    REQUIRE(detail_lines(rig).size() == 3);
+    const auto setup = [&](int line) { return word_after(detail_lines(rig)[line], "setup"); };
+    CHECK(setup(0).size() == 16);
+    CHECK(setup(1) == setup(0));
+    CHECK(setup(2) != setup(0));
 }
 
 TEST_CASE("outside the window nothing is logged, and both its ends are inside it") {

@@ -243,7 +243,7 @@ private:
     // One draw, for the detail lines: what of it went into each part.
     struct DrawDetail {
         UINT index_count;
-        uint64_t shape, vertices;
+        uint64_t shape, setup, vertices;
         std::string pixel, vertex;  // register_digits
     };
 
@@ -273,6 +273,7 @@ private:
         shape.pod(draw.state);  // made zeroed, every byte set (gpu.h): its padding is the same in every run
         shape.bytes(draw.blendFactor, sizeof draw.blendFactor);
         shape.pod(draw.stencilRef);
+        const uint64_t setup = shape.value;
         hash_constants(shape, draw.vertexConstants, draw.vertexConstantBytes);
         hash_constants(shape, draw.pixelConstants, draw.pixelConstantBytes);
         shape.pod(geometries_.of(draw.geometry));
@@ -288,7 +289,7 @@ private:
         frame_.shape.pod(shape.value);
         frame_.vertices.pod(vertices.value);
         if (detail_wanted())
-            frame_detail_.push_back({draw.indexCount, shape.value, vertices.value,
+            frame_detail_.push_back({draw.indexCount, shape.value, setup, vertices.value,
                                      register_digits(draw.pixelConstants, draw.pixelConstantBytes),
                                      register_digits(draw.vertexConstants, draw.vertexConstantBytes)});
         draws_++;
@@ -317,12 +318,14 @@ private:
             detail_taken_ = true;
             for (size_t i = 0; i < frame_detail_.size(); i++) {
                 const DrawDetail& draw = frame_detail_[i];
-                char start[128];
+                char start[160];
                 // %lu, not %zu: the Vita's printf does not take the z
                 std::snprintf(start, sizeof start,
-                              "digest detail frame %lu draw %lu indices %u shape %016llx vertices %016llx", frames_,
-                              static_cast<unsigned long>(i), draw.index_count,
+                              "digest detail frame %lu draw %lu indices %u shape %016llx setup %016llx "
+                              "vertices %016llx",
+                              frames_, static_cast<unsigned long>(i), draw.index_count,
                               static_cast<unsigned long long>(draw.shape),
+                              static_cast<unsigned long long>(draw.setup),
                               static_cast<unsigned long long>(draw.vertices));
                 detail_lines_.push_back(std::string(start) + " pixel " + draw.pixel + " vertex " + draw.vertex);
             }

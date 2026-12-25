@@ -8,9 +8,10 @@
 // two runs differ, the parts say in what.
 //
 // Detail: the first frame of the window with at least `detail_draws` draws is also logged draw by draw, eight lines
-// with each following frame: "digest detail frame F draw N indices I shape S vertices V pixel PP.. vertex VV..", the
-// constants as two digits a register of sixteen bytes ("-" for none). Two runs' lines of the same draw then name the
-// registers that differ.
+// with each following frame: "digest detail frame F draw N indices I shape S setup U vertices V pixel PP.. vertex
+// VV..", the constants as two digits a register of sixteen bytes ("-" for none). Two runs' lines of the same draw then
+// name the registers that differ. U is of the part of S that is neither geometry nor constants (targets, textures,
+// programs, states): draws of one setup and the same constants differ only in their triangles.
 #pragma once
 
 #include <functional>
