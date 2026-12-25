@@ -18,8 +18,8 @@
 #                    of an earlier build; a file outside the repository. The units are laid out and inlined by it.
 #   JET2_SHADER_BANK the shader bank (tools/jet2shaders/build_bank.py) that goes into the package; a file outside the
 #                    repository. Without it only eboot.bin is made: the program does not draw without a bank.
-#   JET2_LIVEAREA    a folder with a sce_sys folder of your own icon0.png, pic0.png and livearea/contents, for the package
-#                    in place of the drawn ones; outside the repository
+#   JET2_LIVEAREA    default livearea/ of this repository: a folder whose sce_sys folder has the package's icon0.png,
+#                    pic0.png and livearea/contents
 #   VITASDK          default /usr/local/vitasdk
 #
 # Needs: VitaSDK with SDL3, clang 18, LLVM 18's libLTO (/usr/lib/llvm-18/lib), python3. Results in the output folder:

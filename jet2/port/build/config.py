@@ -70,26 +70,21 @@ def shader_bank_of(environment):
 
 
 # The layouts a LiveArea's template may name: a1 to a5 (SDK, LiveArea Specifications, "livearea Tag"), and psmobile, which
-# is not in it: this package's own drawn LiveArea has it.
+# is not in it: the repository's own LiveArea has it.
 LIVEAREA_STYLES = ('a1', 'a2', 'a3', 'a4', 'a5', 'psmobile')
 
 
 def livearea_of(environment):
-    """JET2_LIVEAREA: a folder whose sce_sys folder has the icon, start-up picture and LiveArea to put into the package
-    in place of the drawn ones, or None. Pictures of the game are the game's, so it is never inside the repository."""
-    given = environment.get('JET2_LIVEAREA', '')
-    if not given:
-        return None
-    folder = Path(given).resolve()
-    if inside(folder, protected(environment, REPO)):
-        sys.exit(f'jet2 port: JET2_LIVEAREA {folder} is inside the repository')
+    """The folder whose sce_sys folder has the package's icon, start-up picture and LiveArea: the repository's, or the
+    one JET2_LIVEAREA names."""
+    folder = Path(environment.get('JET2_LIVEAREA') or REPO / 'livearea').resolve()
     template = 'livearea/contents/template.xml'
     for name in ('icon0.png', template):
         if not (folder / 'sce_sys' / name).is_file():
-            sys.exit(f'jet2 port: JET2_LIVEAREA {folder} has no sce_sys/{name}')
+            sys.exit(f'jet2 port: the LiveArea folder {folder} has no sce_sys/{name}')
     style = re.search(r"""<livearea[^>]*\sstyle\s*=\s*["']([^"']*)""", (folder / 'sce_sys' / template).read_text('utf-8-sig'))
     if not style or style[1] not in LIVEAREA_STYLES:
-        sys.exit(f'jet2 port: the style of {template} in JET2_LIVEAREA is {style[1] if style else "missing"}, '
+        sys.exit(f'jet2 port: the style of {template} in {folder} is {style[1] if style else "missing"}, '
                  f'not one of {", ".join(LIVEAREA_STYLES)}')
     return folder
 

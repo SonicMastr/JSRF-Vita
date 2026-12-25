@@ -21,7 +21,7 @@ The design authority is the port's specs in `docs/superpowers/specs/`: `2026-12-
    - ordering constraints
 
    Cite the source of each fact: the spec section, the Ghidra address, or the XDK structure name. Don't comment the obvious: `i++` needs no comment, a byte sequence `0x64 0x8B 0x05` does.
-3. **Never commit game data.** The XBE, ISO, extracted media and save data are user-supplied. Neither is anything made from them or from Jet2: shader sources and banks, profiles, frame images, logs that hold game data.
+3. **Never commit game data.** The XBE, ISO, extracted media and save data are user-supplied. Neither is anything made from them or from Jet2: shader sources and banks, profiles, frame images, logs that hold game data. The LiveArea art in `livearea/` is Arielxflores's and is committed on purpose.
 4. **The spec is binding.** Exact values (addresses, offsets, keys, formats) come from the spec or from verified facts. If you find a spec value is wrong, fix the spec in the same change and say so.
 5. **Test first.** Write the failing test, watch it fail, implement, watch it pass. Tests must check real behavior. Build and test output must be warning-free.
 6. **Keep `README.md` current.** It is the user-facing guide to building and running. Update it in the same change whenever any of these change:
@@ -35,6 +35,7 @@ The design authority is the port's specs in `docs/superpowers/specs/`: `2026-12-
 ```
 jet2/port/   the port: build/ (the Python build of the user's Jet2 clone and its edit lists), platform/ (the Win32 layer over the Vita's kernel), gxm/ (the libgxm renderer and the shader bank's reader), calls/ (the split of Jet2's Direct3D device layer between the game thread and a device thread, spec M30), device/, audio/, input/, game/, profile/, digest/ (our code and edit lists for Jet2's host and game), host/ (the Vita entry), include/ (headers the game's units see), stubs/ (what stands in for Jet2's units that are left out), routes/ (route-player scripts), asm_diff/ (tests of NEON engine code against the game's x86 assembly), tests/ (one run.sh a suite)
 tools/       jet2shaders/ (the offline shader bank: HLSL from the clone, translation to Cg, psp2cgc, packing), razor/ (Razor CPU captures, sample profiles), vita/coredump.py (reads a Vita core dump), prepare_game/ (the Windows program that prepares a user's game files)
+livearea/    the package's icon, start-up picture and LiveArea (Arielxflores's art), as sce_sys has them
 scripts/     jet2_port_build.sh (WSL: the port's build), razor_gpu_trace_settings.ps1, razor_hud_settings.ps1 (the HUD settings of a Razor capture)
 external/    pinned git submodules: doctest (the tests' framework); SDL is not used by the port
 docs/        superpowers/specs (design), superpowers/plans (implementation plans), superpowers/notes (measurements and findings)
