@@ -266,6 +266,28 @@ gxm: changes: a frame 1319 draws, as the draw before: programs 800, state 900, v
 
 (The numbers are made up to show the fields.) Counting costs the render thread some time: not for timing runs.
 
+## A pickup like the one before is one record
+
+The pickups of one model are drawn one after another (42 pickups and 126 draws in one view of 99th Street, three runs).
+For a pickup of draw mode 0 or 2 that draws the meshes the one before drew, with the same light and motion, the game
+thread writes one record instead of the draws' calls (`game/pickup_repeat.h`, `calls/repeat.h`). The third pickup of a
+run is made in full and its records are copied by the device thread; each later one writes its world matrices, and the
+device thread plays the copied records again with them, in the same order with the same arguments. The first two are
+made in full: the second's records can still name a state word that the first wrote only after its last draw. A wait, a
+buffer change, anything else recorded in between, or matrices that would be left out differently: the pickup is made in
+full. Thread mode only. `--env JET2_M73_REPEAT=0` draws every pickup as the game does (and `JET2_AB=M73_REPEAT`
+switches it during a run).
+
+`--env JET2_M73_COUNT=1` adds a line a second, the numbers of the lists since the one before:
+
+```
+m73 pickups: 60 lists, 2520 objects, 1980 repeated, 0 differing; made in full: 180 kept, 180 first, 180 second, 0 light, 0 meshes, 0 calls, 0 records, 0 pattern, 0 other, 0 many
+```
+
+(the numbers are made up to show the fields). `--env JET2_M73_CHECK=1` makes every pickup that would be repeated in
+full as well and compares its records, matrices apart, with the copied ones: `differing` counts those that were not
+equal, and should stay 0.
+
 ## A mesh is drawn with one call
 
 The game draws each of a stage's meshes (about 1200 a frame) with three calls of Direct3D for its buffers,
