@@ -28,12 +28,10 @@ using namespace jet2::calls;
 
 namespace {
 
-// JET2_M61_MARK: whether a draw calls the phase mark only while the frame's first draw is waited for. It was called by
-// every draw, 1168 times a frame for one mark: a function of another unit, whose samples in the capture m3320-street
-// are 0.15 ms a frame on the two threads that call it (this one, and the device thread's playing of the draws).
-jet2::ab::Switch mark_when_due("JET2_M61_MARK");
+// A draw calls the frame phases' mark only while the frame's first draw is waited for: the mark is a function of another
+// unit, and a call of every draw of a frame of 1168 was about 0.1 ms of it.
 __attribute__((always_inline)) inline void mark_first_draw() {
-    if (first_draw_due || !mark_when_due.on()) jet2_phase_first_draw();
+    if (first_draw_due) jet2_phase_first_draw();
 }
 
 // An index buffer's memory, as Jet2's SetIndices gives it to D3D__IndexData.

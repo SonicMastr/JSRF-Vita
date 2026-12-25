@@ -304,9 +304,8 @@ transform stay the game's own calls. Each step has a speed switch (on unless `=0
 The game thread writes each draw's records into the call ring for the device thread. The game writes its two state arrays
 itself; a write that changes a word marks it (`calls/state_marks.h`), and before a record that can draw, the marked words
 that differ from what was sent go into one record (`StateRuns`), written where it lies in the ring in one inline pass
-over the marks (`calls/state_words.h`; near the ring's end it is made on the stack and copied). The switch
-`JET2_M61_MARK` (on unless `=0`, `--env JET2_AB=JET2_M61_MARK` turns it off and on as the run goes) has a draw call the
-frame phases' first-draw mark only while a frame's first draw is waited for.
+over the marks (`calls/state_words.h`; near the ring's end it is made on the stack and copied). A draw calls the frame
+phases' first-draw mark only while a frame's first draw is waited for.
 
 ## The speed switches of M49 (`JET2_M49_*`)
 
