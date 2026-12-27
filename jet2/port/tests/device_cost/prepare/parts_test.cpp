@@ -321,14 +321,11 @@ int main(int argc, char ** argv) {
 		const Place place = (Place)(Once(4) ? Roll(5) : PLACE_MIDDLE);
 		const uint16_t attributes = kAttributes[Roll(2)];
 		r.copyTo = r.copyFrom = nullptr;
-		const DWORD fog = D3D__RenderState[RS_FOGENABLE];
-		if (g_options.noFog) D3D__RenderState[RS_FOGENABLE] = 0;   // as DrawPlaced does
 #ifdef BASELINE
 		const bool ok = Prepare(attributes, place, r);
 #else
 		const bool ok = PrepareDraw(attributes, place, r);
 #endif
-		D3D__RenderState[RS_FOGENABLE] = fog;
 		if (!ok) continue;
 		prepared++;
 		gpu::Draw & d = r.draw;

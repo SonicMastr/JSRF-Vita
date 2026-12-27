@@ -171,9 +171,7 @@ public:
             other |= inputs[i] ^ inputs_[i];
             inputs_[i] = inputs[i];
         }
-        // Under --no-fog DrawPlaced writes D3D__RenderState[RS_FOGENABLE] as 0 around Prepare and puts it back, telling
-        // no one: that bit is one of the inputs, so their change is the time to read the word again
-        if (other) changed |= ((1u << kFirstRender) - 1) | kWordWindows[word::kFogEnable];
+        if (other) changed |= (1u << kFirstRender) - 1;   // the inputs' own windows
         if (!primed_) changed = kAllWindows;
         primed_ = true;
         const uint32_t * const sources[3] = { inputs_, render, stages };

@@ -115,7 +115,7 @@ TEST_CASE("prepare parts: every kind of call record says how what it changes rea
     };
     const struct { RecordType type; const char * name; Reach reach; } kRecords[] = {
         {RecordType::kContext, "context", kEveryDraw},               // the overlays' action
-        {RecordType::kDrawVertices, "draw vertices", kCompared},     // DrawPlaced's temporary fog: noFog
+        {RecordType::kDrawVertices, "draw vertices", kCompared},     // the Fog setting: noFog
         {RecordType::kDrawIndexedVertices, "draw indexed", kCompared},
         {RecordType::kDrawVerticesUP, "draw vertices up", kCompared},
         {RecordType::kBegin, "begin", kNoInput},

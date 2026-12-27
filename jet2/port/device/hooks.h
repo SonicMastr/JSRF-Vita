@@ -33,6 +33,7 @@
 #include "keep_policy.h"
 #include "kept_table.h"
 #include "late_ticks.h"
+#include "no_fog.h"
 #include "phases.h"
 #include "pixel_key_memo.h"
 #include "placement.h"

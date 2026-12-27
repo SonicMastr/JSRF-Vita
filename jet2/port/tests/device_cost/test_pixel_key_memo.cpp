@@ -173,16 +173,11 @@ TEST_CASE("the digest reads again only the windows it is given, and every word o
     CHECK(jet2::device::kWordWindows[word::kPsConstant0] == 0);
 }
 
-TEST_CASE("a change of the key's inputs reads the fog word again, which DrawPlaced forces with no notice") {
+TEST_CASE("a change of the key's inputs is digested without a mark") {
     jet2::device::PixelKeyDigester digester;
     State s = state_of(7);
-    s.render[word::kFogEnable] = 1;
     s.inputs[5] = 0;
     CHECK(digester.of(s.render, s.stages, s.inputs, 0) == full_digest(s));
-    s.inputs[5] = 2;   // --no-fog
-    s.render[word::kFogEnable] = 0;
-    CHECK(digester.of(s.render, s.stages, s.inputs, 0) == full_digest(s));
-    s.inputs[5] = 0;
-    s.render[word::kFogEnable] = 1;
+    s.inputs[5] = 1;
     CHECK(digester.of(s.render, s.stages, s.inputs, 0) == full_digest(s));
 }

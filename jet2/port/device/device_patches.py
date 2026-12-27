@@ -940,7 +940,7 @@ PARTS = [
      'static gpu::Shader * jet2_pixel;\n'
      '\tconst uint32_t jet2_keyInputs[6] = { s_pixelShader != nullptr, (uint32_t)dimensions[0], (uint32_t)dimensions[1],\n'
      '\t                                     (uint32_t)dimensions[2], (uint32_t)dimensions[3],\n'
-     '\t                                     (uint32_t)g_hostHdr | (uint32_t)g_options.noFog << 1 };\n'
+     '\t                                     (uint32_t)g_hostHdr };\n'
      '\tif (jet2::device::prepared_parts.pixel_key(jet2_keyInputs)) {\n'
      '\t\tMakePixelKey(pixelKey, s_pixelShader != nullptr, dimensions);\n'
      '\t\tjet2_pixel = PixelShader(pixelKey);\n'
@@ -1171,6 +1171,36 @@ PACKETS = [
            '\t\t}\n', 'the programmed block'),
 ]
 AFTER_GXM += PACKETS
+
+# The Fog setting's Off by the pixel constants, not by shaders without fog: the bank lacks some (no_fog.h).
+FOG = [
+    ('device.cpp', 'DWORD fog = D3D__RenderState[RS_FOGENABLE];\n'
+     '\t\tif (g_options.noFog) D3D__RenderState[RS_FOGENABLE] = 0;\n',
+     '// [jet2/port] by the pixel constants, in Prepare\n', 1, 'the state keeps its fog'),
+    ('device.cpp', '\t\t\tif (g_options.noFog) D3D__RenderState[RS_FOGENABLE] = 0;\n', '', 1, 'the state keeps its fog'),
+    ('device.cpp', '\t\t\tD3D__RenderState[RS_FOGENABLE] = fog;\n', '', 1, 'nothing to put back'),
+    ('device.cpp', '\t\tD3D__RenderState[RS_FOGENABLE] = fog;\n', '', 1, 'nothing to put back'),
+    before('device.cpp', '\tif (!jet2::device::prepared_parts.pixel_constants_unchanged(jet2_scaled != 0)) {\n',
+           '\tstatic bool jet2_noFog;\n'
+           '\tif (jet2_noFog != g_options.noFog) {\n'
+           '\t\tjet2_noFog = g_options.noFog;\n'
+           '\t\tjet2::device::prepared_parts.changed(jet2::device::kPartPixelConstants);\n'
+           '\t}\n', 'the Fog setting was changed'),
+    after('device.cpp', '\tnow.fogDensity = rs[RS_FOGDENSITY];\n',
+          '\tif (g_options.noFog) {   // [jet2/port] no_fog.h\n'
+          '\t\tconst jet2::device::NoFog none = jet2::device::no_fog();\n'
+          '\t\tnow.fogStart = none.start;\n'
+          '\t\tnow.fogEnd = none.end;\n'
+          '\t\tnow.fogDensity = none.density;\n'
+          '\t}\n', 'a fog that reaches nothing'),
+    ('device.cpp', 'pc.alphaReference[1] = AsFloat(rs[RS_FOGSTART]);', 'pc.alphaReference[1] = AsFloat(now.fogStart);', 1,
+     'the fog read above'),
+    ('device.cpp', 'pc.alphaReference[2] = AsFloat(rs[RS_FOGEND]);', 'pc.alphaReference[2] = AsFloat(now.fogEnd);', 1,
+     'the fog read above'),
+    ('device.cpp', 'pc.alphaReference[3] = AsFloat(rs[RS_FOGDENSITY]);', 'pc.alphaReference[3] = AsFloat(now.fogDensity);',
+     1, 'the fog read above'),
+]
+AFTER_GXM += FOG
 
 HOST_EDITS = (TARGET_MAPS + BOOST + TEXTURES + SHADER_TIMES + MEMO + GEOMETRY + FETCH + COUNTERS + DRAW_PATH + PLACEMENT +
               ADDRESS_CHECK + KEPT_HOT + PER_DRAW + PACING +

@@ -204,6 +204,22 @@ class PatchedDevice(unittest.TestCase):
         self.assertNotIn('ceilf(', function(device, 'static bool Prepare('))
         self.assertEqual(device.count('(LONG)jet2::device::ceil_to_int('), 3)
 
+    def test_the_fog_setting_changes_the_constants_and_no_shader(self):
+        device = patched('device.cpp')
+        # the draw's state, and so its shaders, are the same with the fog off
+        self.assertNotIn('if (g_options.noFog) D3D__RenderState[RS_FOGENABLE] = 0;', device)
+        prepare = function(device, 'static bool Prepare(')
+        self.assertNotIn('g_options.noFog << 1', prepare)
+        # a change of the setting has the constants made again
+        marked = prepare.index('jet2::device::prepared_parts.changed(jet2::device::kPartPixelConstants);')
+        self.assertLess(marked, prepare.index('prepared_parts.pixel_constants_unchanged('))
+        # and they are made from the values without fog, not from the state's
+        read = prepare.index('now.fogDensity = rs[RS_FOGDENSITY];')
+        off = prepare.index('now.fogDensity = none.density;')
+        used = prepare.index('pc.alphaReference[1] = AsFloat(now.fogStart);')
+        self.assertTrue(read < off < used)
+        self.assertNotIn('AsFloat(rs[RS_FOG', prepare)
+
     def test_the_pixel_key_clears_the_words_it_uses(self):
         shaders = patched('shaders.cpp')
         make = function(shaders, 'void MakePixelKey(uint32_t * key, bool combiners, const int * dimensions) {')
