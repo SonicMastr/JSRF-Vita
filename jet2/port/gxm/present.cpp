@@ -8,9 +8,11 @@ FlipTimes& flip_times() {
 }
 
 PictureRect picture_rect(uint32_t width, uint32_t height) {
-    const uint32_t shown_width = width < kDisplayWidth ? width : kDisplayWidth;
-    const uint32_t shown_height = height < kDisplayHeight ? height : kDisplayHeight;
     PictureRect rect;
+    if (width == 0 || height == 0) return rect;
+    uint32_t shown_width = kDisplayWidth, shown_height = kDisplayHeight;
+    if (width * kDisplayHeight >= height * kDisplayWidth) shown_height = height * kDisplayWidth / width;
+    else shown_width = width * kDisplayHeight / height;
     rect.x0 = static_cast<float>((kDisplayWidth - shown_width) / 2);
     rect.y0 = static_cast<float>((kDisplayHeight - shown_height) / 2);
     rect.x1 = rect.x0 + static_cast<float>(shown_width);

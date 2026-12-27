@@ -131,6 +131,25 @@ TEST_CASE("each other button is the one SDL's mapping gave") {
     }
 }
 
+TEST_CASE("the rear touchpad's halves are the sticks pressed in") {
+    const int middle = 960;   // of 0 to 1919
+    const int16_t left[] = { 0 }, left_edge[] = { 959 }, right_edge[] = { 960 }, right[] = { 1919 };
+    CHECK(vitapad::rear_buttons(left, 0, middle) == 0);   // no finger
+    CHECK(vitapad::rear_buttons(left, 1, middle) == 0x0002);
+    CHECK(vitapad::rear_buttons(left_edge, 1, middle) == 0x0002);
+    CHECK(vitapad::rear_buttons(right_edge, 1, middle) == 0x0004);
+    CHECK(vitapad::rear_buttons(right, 1, middle) == 0x0004);
+    // a finger of each hand, and two of one
+    const int16_t both[] = { 1500, 300 }, two[] = { 100, 800 };
+    CHECK(vitapad::rear_buttons(both, 2, middle) == 0x0006);
+    CHECK(vitapad::rear_buttons(two, 2, middle) == 0x0002);
+
+    // beside the buttons that are held
+    vitapad::Sample s = at_rest();
+    s.buttons = 0x4000 | vitapad::rear_buttons(both, 2, middle);
+    CHECK(vitapad::state(s).buttons == (1 << pads::A | 1 << pads::L3 | 1 << pads::R3));
+}
+
 TEST_CASE("L2 and R2's button bits, the PS button and the volume keys press nothing") {
     vitapad::Sample s = at_rest();
     s.buttons = 0x0100 | 0x0200 | 0x10000 | 0x100000 | 0x200000;

@@ -29,6 +29,8 @@ std::string where(const void* pointer);
 
 // The scenes a frame the render target of this size was made for; 0: there is none.
 uint32_t target_scenes(uint32_t width, uint32_t height);
+// The sizes of render target that can exist at once, as the real cache has a limit; none until this is called.
+void set_target_limit(size_t sizes);
 
 // The notification words the GPU "wrote": notification_wait() completes a frame by writing its value.
 void set_gpu_done(volatile uint32_t* word, uint32_t value);

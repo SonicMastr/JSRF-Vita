@@ -32,8 +32,8 @@ struct PictureRect {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     bool covers_display = false;
 };
-// gpu.h EndFrame: the picture in the middle of the screen, black around it, no larger than the screen
-// (gpu_vulkan.cpp EndFrame).
+// gpu.h EndFrame: the picture in the middle of the screen and black around it. It is scaled until it meets the screen's
+// edges, its shape kept: the settings' 640x480 is 725x544 (Jet2's window would show it unscaled).
 PictureRect picture_rect(uint32_t width, uint32_t height);
 
 class Presenter {

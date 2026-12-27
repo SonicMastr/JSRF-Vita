@@ -18,6 +18,10 @@ def game_source(name):
     return overlay if overlay.exists() else JET2 / 'Jet2Decomp' / 'src' / name
 
 
+def game_edits():
+    return runpy.run_path(str(PORT / 'input' / 'input_patches.py'))['GAME_EDITS']
+
+
 def host_edits():
     fixes = runpy.run_path(str(PORT / 'input' / 'input_patches.py'))
     timers = runpy.run_path(str(PORT / 'profile' / 'timer_patches.py'))
@@ -58,6 +62,11 @@ class HostEdits(unittest.TestCase):
         self.assertTrue(self.body(text, 'extern "C" const char * HostKeyHint(int control)')
                         .startswith('#ifdef __vita__\n\treturn nullptr;'))
 
+    def test_the_right_sticks_click_skips_no_song_on_the_vita(self):
+        text = self.patched()['input.cpp']
+        self.assertTrue(self.body(text, 'static void MusicSkipInput(const pads::State & p)')
+                        .startswith('#ifdef __vita__\n\treturn;'))
+
     def test_the_input_log_is_off_unless_asked_for_on_the_vita(self):
         text = self.patched()['inputlog.cpp']
         self.assertIn('#ifdef __vita__\n\t\tif (env && atoi(env) != 0) StartLog();', text)
@@ -81,12 +90,21 @@ class HostEdits(unittest.TestCase):
         self.assertLess(call, text.index('InputLogPad((int)port'))
 
     def test_the_route_player_reads_the_game_through_the_games_own_files(self):
-        edits = runpy.run_path(str(PORT / 'input' / 'input_patches.py'))['GAME_EDITS']
+        edits = [edit for edit in game_edits() if edit[-1] == 'the route player']
         self.assertEqual(len(edits), 2)
         for name, old, new, count, why in edits:
             text = game_source(name).read_text(encoding='latin-1')
             self.assertEqual(text.count(old), count, f'{name}: {why}')
             self.assertTrue(new.startswith(old), name)   # only added to, nothing of the game's replaced
+
+    def test_the_right_sticks_click_turns_the_camera_behind_the_player_as_l_does(self):
+        edits = [edit for edit in game_edits() if edit[-1] == 'R3 recentres the camera']
+        self.assertEqual(len(edits), 1)
+        name, old, new, count, why = edits[0]
+        self.assertEqual(game_source(name).read_text(encoding='latin-1').count(old), count)
+        # the left trigger is 0x100 and R3 0x800 (PadHost.cpp, readInput); what follows is the camera's bit
+        self.assertIn('pressedButtonMask & 0x900) {', new)
+        self.assertIn('someButtonOrStateMask |= 0x400000;', new)
 
 
 if __name__ == '__main__':

@@ -1,45 +1,37 @@
 """The disc's menus and texts with the Vita's buttons (config.PATCH_LISTS).
 
 Jet2 is a PC port: its settings menu holds the launcher's settings, and its hints name the Xbox pad's buttons. Here the
-menu has the disc's three options and Freelook, the settings without a row stand at the disc's values, and the buttons
-have the Vita's names, in the characters' speech too, and the Vita's symbols in the HUD's pictures of them."""
+menu has all of them but anti-aliasing and custom music, no further than the Vita goes (60 ticks a second, the picture
+at the screen's own size), and starts at the port's defaults (build/edits.py). The buttons have the Vita's names, in the
+characters' speech too, and the Vita's symbols in the HUD's pictures of them."""
 
 SETTINGS = 'JSRF/Menu/PauseSettings.cpp'
 
 
 def host_edits():
     return [
-        ('window.cpp', '\t\tint value = atoi(equals + 1);\n\t\tif (!strcmp(line, "width")) g_options.width = value;\n',
-         '#ifdef __vita__\n'
-         '\t\t// only what the settings menu has, and the language: a setting without a row could not be changed back\n'
-         '\t\tif (strcmp(line, "musicvolume") && strcmp(line, "effectvolume") && strcmp(line, "language") &&\n'
-         '\t\t    strcmp(line, "freelook") && strcmp(line, "camerarecenter")) continue;\n'
-         '#endif\n'
-         '\t\tint value = atoi(equals + 1);\n\t\tif (!strcmp(line, "width")) g_options.width = value;\n', 1,
-         'the settings file sets what the menu has a row for'),
+        # the limits, in the menu and for what the settings file says
+        ('window.cpp', 'g_options.logic = value == 120 || value == 240 || value == 480 ? value : 60;',
+         'g_options.logic = 60;', 1, 'at most 60 ticks a second'),
+        ('window.cpp', 'static const int rates[] = { 60, 120, 240, 480 };', 'static const int rates[] = { 60 };', 1,
+         'at most 60 ticks a second'),
+        ('window.cpp', 'std::clamp(g_options.renderScale, 50, 400);', 'std::clamp(g_options.renderScale, 50, 100);', 1,
+         'at most the size the picture is shown at'),
+        ('window.cpp', 's_scales[] = { 50, 75, 100, 200, 300, 400 };', 's_scales[] = { 50, 75, 100 };', 1,
+         'at most the size the picture is shown at'),
+        # no row for it, and the renderer has none
+        ('window.cpp', 'g_options.msaa = g_options.msaa >= 8 ? 8 : g_options.msaa >= 4 ? 4 : g_options.msaa >= 2 ? 2 : 1;',
+         'g_options.msaa = 1;', 1, 'no anti-aliasing'),
     ]
 
 
 GAME_EDITS = [
-    # the rows: vibration, the music's volume and the effects', in the disc's order, then Freelook (the right stick turns
-    # the camera; off until it is turned on: build/edits.py), in one group
-    (SETTINGS, 'ITEMS = 30, ROWS = 25, GRAPHICS = 6, AUDIO = 6, DISPLAY = 11, QUALITY = 20,',
-     'ITEMS = 30, ROWS = 4, GRAPHICS = 6, AUDIO = ROWS, DISPLAY = ROWS, QUALITY = ROWS,', 1,
-     "the disc's three options and Freelook"),
-    (SETTINGS,
-     '{ GRAPHICS + 11, MOUSE_SENS, STICK_SENS, GRAPHICS + 23, STICK_DEAD, 0,\n'
-     '                                    GRAPHICS + 14, 2, 1, 3, GRAPHICS + 15,\n'
-     '                                    5, 4, GRAPHICS + 7, GRAPHICS + 0, GRAPHICS + 8, GRAPHICS + 9, HDR_WHITE, '
-     'HDR_PEAK, GRAPHICS + 17,\n'
-     '                                    GRAPHICS + 6, GRAPHICS + 5, GRAPHICS + 1, GRAPHICS + 2, GRAPHICS + 4 };\n',
-     '{ 0, 1, 2, GRAPHICS + 11 };\n', 1, "the disc's three options and Freelook"),
-    # four rows are read more easily larger and further apart
-    (SETTINGS, 'TITLE_Y = 22.0f, FIRST_Y = 50.0f, LAST_Y = 436.0f, MOST_STEP = 17.0f;',
-     'TITLE_Y = 72.0f, FIRST_Y = 140.0f, LAST_Y = 436.0f, MOST_STEP = 44.0f;', 1, 'four rows, further apart'),
-    (SETTINGS, 'y, colour, 0.52f, ', 'y, colour, 0.75f, ', 3, 'four rows, larger'),
-    # the shuffle is Jet2's, kept in a word of the save that the disc's game does not use
-    ('JSRF/Files/SaveData.cpp', '\treturn mode <= 2 ? mode : 0;\n', '\treturn 0;   // no row sets it\n', 1,
-     "the disc's order of songs"),
+    # the rows without custom music (GRAPHICS + 15), the last of the sound's, and anti-aliasing (GRAPHICS + 6), the
+    # first of the graphics', so the display's group and the graphics' begin a row earlier
+    (SETTINGS, 'ROWS = 25,', 'ROWS = 23,', 1, 'two rows fewer'),
+    (SETTINGS, 'DISPLAY = 11, QUALITY = 20,', 'DISPLAY = 10, QUALITY = 19,', 1, 'the groups after them'),
+    (SETTINGS, '1, 3, GRAPHICS + 15,', '1, 3,', 1, 'no row for custom music'),
+    (SETTINGS, 'GRAPHICS + 6, GRAPHICS + 5,', 'GRAPHICS + 5,', 1, 'no row for anti-aliasing'),
 
     # the buttons' names
     (SETTINGS, 'key ? key : "Y"', 'key ? key : "Triangle"', 1, "the Vita's button names"),

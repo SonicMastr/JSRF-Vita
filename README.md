@@ -153,6 +153,8 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 | L, R | left trigger, right trigger |
 | Start, Select | Start, Back |
 | Directional buttons, left stick, right stick | the same |
+| Rear touchpad, left half | left stick pressed in: the shuffle on a rail |
+| Rear touchpad, right half | right stick pressed in: the camera turns behind your character, as with L |
 
 The Xbox controller's White and Black buttons are not on the Vita.
 
@@ -160,10 +162,16 @@ The game's texts name the Vita's buttons: where the disc says "the A button", th
 pictures of the buttons, beside YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and
 PrepareGame puts them into your copied game files. For files copied another way the port draws the same ones itself.
 
-Triangle opens the settings on the title, on the pause screen and in the garage. They are the disc's three, vibration
-(the Vita itself has no motor), the music's volume and the effects' volume, and Freelook, with which the right stick
-turns the camera round your character. Freelook is off until you turn it on: the right stick then does what it does on the
-Xbox. The rest of what Jet2 adds for a PC is off.
+Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without anti-aliasing
+and custom music, and start at values made for the Vita: 960x544, 60 ticks a second, the Xbox's draw distances and
+Freelook off. Freelook lets the right stick turn the camera round your character. Until you turn it on, the stick does
+what it does on the Xbox. Your choices are kept in `ux0:data/jsrf/jsrf.ini`.
+
+- The update rate goes no higher than 60 Hz and the render scale no higher than 100%.
+- Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen.
+- With Anisotropic Filtering off the textures are filtered as on the Xbox. The Vita has no such filter, so 2x to 16x
+  look the same: smoothed textures use their smaller copies in the distance.
+- Mouse Sensitivity, Fullscreen, VSync and HDR change nothing on a Vita, and neither does Vibration: it has no motor.
 
 ## Checks
 
