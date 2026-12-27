@@ -233,7 +233,41 @@ TEST_CASE("a copy samples the source in a scene on the destination") {
     CHECK(fake_gxm::lines("draw").size() == 1);
 }
 
-TEST_CASE("EndFrame draws the picture centred into the display buffer and Present queues it") {
+TEST_CASE("a picture of another size fills the screen as far as its shape lets it, in the middle") {
+    const PictureRect whole = picture_rect(960, 544);
+    CHECK(whole.covers_display);
+    CHECK((whole.x0 == 0 && whole.y0 == 0 && whole.x1 == 960 && whole.y1 == 544));
+    const PictureRect four_thirds = picture_rect(640, 480);   // 725 wide at the screen's height
+    CHECK_FALSE(four_thirds.covers_display);
+    CHECK((four_thirds.x0 == 117 && four_thirds.y0 == 0 && four_thirds.x1 == 842 && four_thirds.y1 == 544));
+    const PictureRect wide = picture_rect(480, 200);
+    CHECK((wide.x0 == 0 && wide.y0 == 72 && wide.x1 == 960 && wide.y1 == 472));
+    CHECK(picture_rect(480, 272).covers_display);
+    const PictureRect larger = picture_rect(1280, 960);
+    CHECK((larger.x0 == 117 && larger.y0 == 0 && larger.x1 == 842 && larger.y1 == 544));
+    const PictureRect none = picture_rect(0, 0);
+    CHECK_FALSE(none.covers_display);
+}
+
+TEST_CASE("sizes tried one after another never run out of render targets") {
+    // the settings menu's resolutions and render scales, each with the two pictures of a boost, are more sizes than the
+    // cache holds
+    Rig rig;
+    fake_gxm::set_target_limit(4);
+    gpu::Texture targets[6];
+    for (uint32_t i = 0; i < 6; ++i) {
+        rig.create_target(targets[i], 128 + 64 * i, 128);
+        rig.clear_colour(targets[i]);
+        rig.end_frame(targets[i], 960, 544);
+    }
+    CHECK(rig.sink->stats().errors == 0);
+    CHECK(fake_gxm::lines("begin_scene 448x128").size() == 1);
+    // the GPU is idle before the old ones go
+    CHECK(fake_gxm::lines("render_targets_destroyed").size() == fake_gxm::lines("finish").size());
+    CHECK(fake_gxm::lines("render_targets_destroyed").size() >= 1);
+}
+
+TEST_CASE("EndFrame draws the picture into the middle of the display buffer and Present queues it") {
     Rig rig;
     MainTargets main(rig);
     rig.submit(rig.draw(&main.colour, &main.depth));

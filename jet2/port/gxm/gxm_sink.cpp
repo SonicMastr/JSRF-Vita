@@ -141,6 +141,16 @@ bool GxmSink::make_render_targets() {
     return true;
 }
 
+// The settings menu's resolutions and render scales, each with the two pictures of a boost, are more sizes than the cache
+// holds. When it is full the GPU finishes, all of them go, and those still in use are made again as they are drawn into.
+RenderTarget* GxmSink::target_of(uint32_t width, uint32_t height) {
+    RenderTarget* target = calls::render_target(config_.render_targets, width, height, kScenesPerTarget);
+    if (target != nullptr) return target;
+    calls::finish(config_.context);
+    calls::destroy_render_targets(config_.render_targets);
+    return calls::render_target(config_.render_targets, width, height, kScenesPerTarget);
+}
+
 void GxmSink::check(int result) {
     if (result < 0) ++stats_.errors;
 }
@@ -200,7 +210,7 @@ void GxmSink::wait_converted(TextureEntry& entry) {
 bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     Timed timed(current_frame_.scene_us);
     const TextureEntry* sized = colour != nullptr ? colour : depth;
-    RenderTarget* target = calls::render_target(config_.render_targets, sized->width, sized->height, kScenesPerTarget);
+    RenderTarget* target = target_of(sized->width, sized->height);
     std::string error;
     DepthSurface* surface = depth != nullptr ? &depth->depth_surface
                                              : spare_depth_.get(sized->width, sized->height, error);
@@ -764,7 +774,7 @@ bool GxmSink::draw_display_scene(TextureEntry* picture, uint32_t width, uint32_t
     GxmContext* context = config_.context;
     const DisplayBuffer& display = presenter_.drawing();
     // the back buffer's passes share this target (the same size), and whoever asks first sets its scene count
-    RenderTarget* target = calls::render_target(config_.render_targets, kDisplayWidth, kDisplayHeight, kScenesPerTarget);
+    RenderTarget* target = target_of(kDisplayWidth, kDisplayHeight);
     std::string error;
     DepthSurface* depth = spare_depth_.get(kDisplayWidth, kDisplayHeight, error);
     if (target == nullptr || depth == nullptr) {

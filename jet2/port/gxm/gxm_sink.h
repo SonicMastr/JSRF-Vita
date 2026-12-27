@@ -220,6 +220,8 @@ private:
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
     bool make_render_targets();
+    // The render target of a size, for a scene that begins now. Null: it cannot be made.
+    RenderTarget* target_of(uint32_t width, uint32_t height);
     void check(int result);
     void count_reference_draw(DrawSetup setup, const DrawPrograms& taken, const SinkDraw& draw);
 

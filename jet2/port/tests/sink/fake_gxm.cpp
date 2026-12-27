@@ -25,6 +25,7 @@ struct State {
     uint32_t next_colour = 0, next_depth = 0, next_texture = 0;
     uint32_t next_display = 200;   // the display buffers' textures are t201 to t203
     std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<RenderTargetFake>> targets;
+    size_t target_limit = SIZE_MAX;
     uint64_t time = 0;
     int context = 0;
     int sync[4] = {};
@@ -55,6 +56,8 @@ uint32_t target_scenes(uint32_t width, uint32_t height) {
     const auto found = state().targets.find({width, height});
     return found == state().targets.end() ? 0 : found->second->scenes;
 }
+
+void set_target_limit(size_t sizes) { state().target_limit = sizes; }
 
 void clear_log() { state().log.clear(); }
 
@@ -240,9 +243,16 @@ void depth_surface_set(DepthSurface* surface, bool load, bool store, float backg
         background_stencil);
 }
 RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t scenes_per_frame) {
+    const auto found = state().targets.find({width, height});
+    if (found == state().targets.end() && state().targets.size() >= state().target_limit) return nullptr;
     auto& slot = state().targets[{width, height}];
     if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame});
     return reinterpret_cast<RenderTarget*>(slot.get());
+}
+
+void destroy_render_targets(RenderTargets*) {
+    state().targets.clear();
+    add("render_targets_destroyed");
 }
 
 uint64_t now_us() { return ++state().time; }

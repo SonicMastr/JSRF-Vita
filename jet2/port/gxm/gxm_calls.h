@@ -214,6 +214,8 @@ inline RenderTarget* render_target(RenderTargets* targets, uint32_t width, uint3
     std::string err;
     return targets->get(width, height, scenes_per_frame, err);
 }
+// Only while the GPU is idle.
+inline void destroy_render_targets(RenderTargets* targets) { targets->destroy_all(); }
 
 inline uint64_t now_us() { return sceKernelGetProcessTimeWide(); }
 
@@ -264,6 +266,7 @@ bool depth_surface_init(DepthSurface* out, const jet2gxm::DepthLayout& layout, u
 void depth_surface_set(DepthSurface* surface, bool load, bool store, float background_depth,
                        uint8_t background_stencil);
 RenderTarget* render_target(RenderTargets* targets, uint32_t width, uint32_t height, uint32_t scenes_per_frame);
+void destroy_render_targets(RenderTargets* targets);
 
 uint64_t now_us();
 
