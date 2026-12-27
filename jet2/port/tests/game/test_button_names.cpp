@@ -55,6 +55,33 @@ TEST_CASE("a long line leaves out the article and the word") {
     CHECK(named(tail + "$ntake the B button") == tail + "$ntake the Circle button");
 }
 
+static std::string with_touchpad(std::string text) { return jet2::name_touchpad(text) ? text : "(" + text + ")"; }
+
+TEST_CASE("the left stick pressed in is the left half of the rear touchpad") {
+    CHECK(with_touchpad("now click the left thumbstick.") == "now tap the Left Rear Touchpad.");
+    CHECK(with_touchpad("now click the left thumbstick button.") == "now tap the Left Rear Touchpad.");
+    CHECK(with_touchpad("click the$n$c5left thumbstick button$c1 twice") == "tap the$n$c5Left Rear Touchpad$c1 twice");
+    // the disc's one text with another word for it
+    CHECK(with_touchpad("release$rthe \x81gleft thumbstick\x81h.$n") == "tap$rthe \x81gLeft Rear Touchpad\x81h.$n");
+    CHECK(with_touchpad("click the left thumbstick, click the left thumbstick")
+          == "tap the Left Rear Touchpad, tap the Left Rear Touchpad");
+}
+
+TEST_CASE("the name goes to the next line when its line ends behind it") {
+    CHECK(with_touchpad("click the $c5left thumbstick$c1$nto turn") == "tap the$n$c5Left Rear Touchpad$c1 to turn");
+    CHECK(with_touchpad("click the left thumbstick$nto turn") == "tap the$nLeft Rear Touchpad to turn");
+    CHECK(with_touchpad("click the$nleft thumbstick$nto turn") == "tap the$nLeft Rear Touchpad$nto turn");
+}
+
+TEST_CASE("the stick that is moved stays the stick") {
+    CHECK(with_touchpad("") == "()");
+    CHECK(with_touchpad("move the left thumbstick") == "(move the left thumbstick)");
+    CHECK(with_touchpad("click the right thumbstick") == "(click the right thumbstick)");
+    CHECK(with_touchpad("a click, and the left thumbstick") == "(a click, and the left thumbstick)");
+    CHECK(with_touchpad("click the $c") == "(click the $c)");
+    CHECK(with_touchpad("click") == "(click)");
+}
+
 TEST_CASE("a line that is measured, then drawn, and seven others keep their text") {
     char plain[] = "nothing here", line[] = "Take the Y button";
     CHECK(jet2_button_names(plain) == plain);
@@ -69,6 +96,10 @@ TEST_CASE("a box of speech gets its text with the zero, and the new length") {
     unsigned length = sizeof speech;
     char * box = jet2_speech_button_names(speech, &length);
     CHECK(std::string(box, length) == std::string("take the \x81gCircle button\x81h$r") + '\0');
+    char stick[] = "click the left thumbstick or the B button$r";
+    length = sizeof stick;
+    box = jet2_speech_button_names(stick, &length);
+    CHECK(std::string(box, length) == std::string("tap the Left Rear Touchpad or the Circle button$r") + '\0');
     char plain[] = "nothing here$r";
     length = sizeof plain;
     CHECK(jet2_speech_button_names(plain, &length) == plain);

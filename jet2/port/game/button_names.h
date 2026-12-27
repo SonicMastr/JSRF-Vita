@@ -2,8 +2,12 @@
 // texts were written for the Xbox pad, and the player holds a Vita (README.md, Controls).
 //
 // A button's letter counts only where it stands alone with the word "button" behind it, on the same line or, after the
-// text code "$n", on the next one, or with the word "press" before it. The names are longer than the letters, and one line of the disc would run out of the
-// picture with them, so a long line says "Press Square" instead of "Press the Square button".
+// text code "$n", on the next one, or with the word "press" before it. The names are longer than the letters, and one
+// line of the disc would run out of the picture with them, so a long line says "Press Square" instead of "Press the
+// Square button".
+//
+// The Vita's sticks cannot be pressed in: the left half of the rear touchpad does it, and the texts about the shuffle
+// say so.
 #pragma once
 #include <ctype.h>
 #include <stddef.h>
@@ -122,6 +126,47 @@ inline bool name_buttons(const char * text, size_t length, std::string & named) 
     }
     if (names) named.swap(made);
     return names;
+}
+
+// Where the text goes on after blanks, line ends, colour codes and an opening quotation mark.
+inline size_t skip_gap(const std::string & text, size_t at) {
+    while (at < text.size()) {
+        const char * code = &text[at];   // the string's own zero ends it
+        if (*code == ' ') at++;
+        else if ((code[0] == '$' && (code[1] == 'n' || code[1] == 'r')) || strncmp(code, "\x81g", 2) == 0) at += 2;
+        else if (code[0] == '$' && code[1] == 'c') at += 3;
+        else return at;
+    }
+    return text.size();
+}
+
+// "click the left thumbstick button" is "tap the Left Rear Touchpad"; false when the text says no such thing. The disc
+// has one text that says "release" for "click" (its Japanese says "click"). The name is longer than the stick's, so
+// where the line ends right behind it, the line ends before it instead.
+inline bool name_touchpad(std::string & text) {
+    static const std::string the = "the", stick = "left thumbstick", button = " button", name = "Left Rear Touchpad";
+    bool found = false;
+    for (const std::string verb : {"click", "release"}) {
+        for (size_t at = 0; (at = text.find(verb, at)) != std::string::npos; at++) {
+            const size_t article = skip_gap(text, at + verb.size());
+            if (text.compare(article, the.size(), the) != 0) continue;
+            const size_t gap = article + the.size(), start = skip_gap(text, gap);
+            if (text.compare(start, stick.size(), stick) != 0) continue;
+            size_t size = stick.size();
+            if (text.compare(start + size, button.size(), button) == 0) size += button.size();
+            text.replace(start, size, name);
+            size_t behind = start + name.size();
+            if (text.compare(behind, 2, "$c") == 0) behind += 3;
+            const bool same_line = text[gap] == ' ' && text.substr(gap, start - gap).find("$n") == std::string::npos;
+            if (same_line && behind < text.size() && text.compare(behind, 2, "$n") == 0) {
+                text.replace(behind, 2, " ");
+                text.replace(gap, 1, "$n");
+            }
+            text.replace(at, verb.size(), "tap");
+            found = true;
+        }
+    }
+    return found;
 }
 
 }  // namespace jet2

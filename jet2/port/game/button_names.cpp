@@ -18,7 +18,10 @@ char * jet2_button_names(char * text) {
 // copies it at once. It is changed before the box shows it, because the box shows it letter by letter.
 char * jet2_speech_button_names(char * text, unsigned * length) {
     static std::string speech;
-    if (!text || !jet2::name_buttons(text, *length, speech)) return text;
+    if (!text) return text;
+    speech.assign(text, *length);
+    const bool touchpad = jet2::name_touchpad(speech);
+    if (!jet2::name_buttons(speech.data(), speech.size(), speech) && !touchpad) return text;
     *length = (unsigned)speech.size();
     return &speech[0];
 }
