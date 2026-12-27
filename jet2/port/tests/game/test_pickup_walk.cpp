@@ -1,7 +1,7 @@
 // M73 (game/pickup_repeat_game.h): the walk that notes a pickup's meshes says the meshes and matrices that the game's
-// own Progress::Draw draws, keeps the model's matrices as it does, and jet2_pickup_draw() does what the port's plan
-// says. Progress::Draw, DrawMode0, DrawMode2 and DrawMeshes are the game's (progress.inc, written by
-// test_pickup_repeat.py); everything they call is stood in for here.
+// own Progress::Draw draws, the outlines too, keeps the model's matrices as it does, and jet2_pickup_draw() does what
+// the port's plan says. Progress::Draw, DrawMode0, DrawMode2, DrawFlat and DrawMeshes are the game's (progress.inc,
+// written by test_pickup_repeat.py); everything they call is stood in for here.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +17,12 @@ typedef uint32_t DWORD, UINT, BOOL;
 struct Motion {
     int meshes_differ;   // a mesh's matrix is told by this motion and the frame
 };
+struct BufferEntry {
+    int unused;
+};
 struct ProgressMesh {
     void * entry;
+    BufferEntry * colouredEntry;   // its outline
     UINT partCount;
     BOOL seen;
     float offset;
@@ -37,6 +41,9 @@ static void PopMatrix() {
     s_stack.pop_back();
 }
 static void StoreMatrix(float * out) { memcpy(out, s_current, sizeof s_current); }
+static void LoadMatrix(const float * m) { memcpy(s_current, m, sizeof s_current); }
+static void SetTranslate(const float * v) { memcpy(s_current + 12, v, 3 * sizeof v[0]); }
+static void v4Copy(float * out, const float * v) { memcpy(out, v, 4 * sizeof v[0]); }
 
 struct Progress;
 static void DrawAnimated(Progress * drawer, ProgressMesh * root, Motion * anim, float time, int kind);
@@ -54,6 +61,7 @@ struct Interface {
     void setLighting(int) {}
     void setTexCoordIndex(int, int) {}
     void setTextureByIndex(int, int) {}
+    void SetCullMode(int) {}
 };
 static Interface s_interface;
 static Interface * g_pMGameGLInterface = &s_interface;
@@ -67,20 +75,24 @@ static Perf s_perf;
 static Perf * g_perfCounters = &s_perf;
 UINT g_objectCount;
 
+struct EntryList {
+    void DrawBufferEntry(BufferEntry * entry);
+};
+
 struct Progress {
-    void * entryList;
+    EntryList * entryList;
     ProgressMesh * meshes;
     ProgressMesh * secondMesh;
     int drawMode;
     UINT matrixCount;
     ProgressMatrix * matrices;
     DWORD flags;
-    float stage1AlphaOffset;
+    float stage1AlphaOffset, height;
     virtual void Draw(Motion * anim, float frame);
     void DrawMode0(Motion * anim, float frame);
     void DrawMode2(Motion * anim, float frame);
     void DrawMeshes(ProgressMesh * mesh, int function);
-    void DrawFlat(ProgressMesh *, ProgressMesh *) { s_log.push_back("flat"); }
+    void DrawFlat(ProgressMesh * meshes, ProgressMesh * secondMesh_MAYBE);
     void Animate(Motion *, float) {}
 };
 // a class of the game that draws itself another way: not taken
@@ -98,6 +110,14 @@ static void real_mesh(Progress * progress, ProgressMesh * mesh) {
     g_objectCount += mesh->partCount;
     s_perf.drawCallCount += mesh->partCount;
     s_perf.frameTriangleCnt += 10 * mesh->partCount;
+}
+static BufferEntry s_outlines[6];   // of the meshes, by index
+void EntryList::DrawBufferEntry(BufferEntry * entry) {
+    std::string line = "outline " + std::to_string(entry - s_outlines);
+    for (float f : s_current) line += " " + std::to_string(f);
+    s_log.push_back(line);
+    s_perf.drawCallCount++;
+    s_perf.frameTriangleCnt += 7;
 }
 static void (* g_meshDrawFuncs[7])(Progress *, ProgressMesh *) = {real_mesh, real_mesh, 0, real_mesh,
                                                                    real_mesh, real_mesh, real_mesh};
@@ -156,7 +176,7 @@ static int s_failures;
 constexpr UINT kMeshes = 6;
 static ProgressMesh s_meshes[kMeshes];
 static ProgressMatrix s_matrices[kMeshes];
-static int s_entry;
+static EntryList s_entry;
 
 static void set_model(Progress & model, unsigned seed) {
     srand(seed);
@@ -165,13 +185,16 @@ static void set_model(Progress & model, unsigned seed) {
     model.matrixCount = 1 + rand() % kMeshes;
     model.matrices = s_matrices;
     model.drawMode = rand() % 2 ? 0 : 2;
-    model.flags = (rand() % 2 ? 1u : 0u) | (rand() % 2 ? 8u : 0u);
+    model.flags = (rand() % 2 ? 1u : 0u) | (rand() % 2 ? 8u : 0u) | (rand() % 2 ? 0x10u : 0u);
+    model.secondMesh = 0;
+    model.height = static_cast<float>(1 + rand() % 9);
     model.stage1AlphaOffset = static_cast<float>(rand() % 4);
     for (ProgressMesh & mesh : s_meshes) {
         mesh.entry = rand() % 4 ? &s_entry : 0;
         mesh.partCount = rand() % 3;
         mesh.seen = rand() % 4 != 0;
         mesh.offset = static_cast<float>(rand() % 100);
+        mesh.colouredEntry = rand() % 4 ? &s_outlines[&mesh - s_meshes] : 0;
     }
     memset(s_matrices, 0, sizeof s_matrices);
 }
@@ -181,7 +204,10 @@ static std::string matrices() { return std::string(reinterpret_cast<const char *
 static std::vector<std::string> noted(const Progress & model) {
     std::vector<std::string> lines;
     for (uint32_t i = 0; i < jet2_pickup_object.meshes && i < JET2_PICKUP_MESHES; i++) {
-        std::string line = std::to_string(static_cast<const ProgressMesh *>(jet2_pickup_object.mesh[i]) - model.meshes);
+        const void * what = jet2_pickup_object.mesh[i];
+        const bool outline = what >= s_outlines && what < s_outlines + kMeshes;
+        std::string line = outline ? "outline " + std::to_string(static_cast<const BufferEntry *>(what) - s_outlines)
+                                   : std::to_string(static_cast<const ProgressMesh *>(what) - model.meshes);
         for (float f : jet2_pickup_object.world[i]) line += " " + std::to_string(f);
         lines.push_back(line);
     }
@@ -211,7 +237,8 @@ int main() {
         jet2_pickup_object.meshes = 0;
         jet2_pickup_walk(&model, anim, frame);
         CHECK(s_log.empty());
-        CHECK(noted(model) == drawn);
+        const size_t kept = drawn.size() < JET2_PICKUP_MESHES ? drawn.size() : JET2_PICKUP_MESHES;
+        CHECK(noted(model) == std::vector<std::string>(drawn.begin(), drawn.begin() + kept));
         CHECK(matrices() == drawn_matrices);
         CHECK(jet2_pickup_object.meshes == drawn.size());
         CHECK(g_meshDrawFuncs[1] == &real_mesh);
@@ -224,10 +251,10 @@ int main() {
     model.drawMode = 0;
     model.flags = 0;
     CHECK(jet2_pickup_takes(&model));
-    for (DWORD flags : {0x10u, 0x40u}) {
-        model.flags = flags;
-        CHECK(!jet2_pickup_takes(&model));
-    }
+    model.flags = 0x10;   // with outlines, as the spray cans
+    CHECK(jet2_pickup_takes(&model));
+    model.flags = 0x40;
+    CHECK(!jet2_pickup_takes(&model));
     model.flags = 0;
     for (int mode : {1, 3, 4, 5}) {
         model.drawMode = mode;

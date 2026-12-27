@@ -15,7 +15,8 @@ shadow_text, function_text = PATCHES['shadow_text'], PATCHES['function_text']
 PLAYER = 'JSRF/Player/CPlayer.cpp'
 PROGRESS = 'JSRF/Mission/Progress.cpp'
 FUNCTIONS = ['void Progress::Draw(Motion * anim, float frame) {', 'void Progress::DrawMeshes(ProgressMesh * mesh, int function) {',
-             'void Progress::DrawMode0(Motion * anim, float frame) {', 'void Progress::DrawMode2(Motion * anim, float frame) {']
+             'void Progress::DrawMode0(Motion * anim, float frame) {', 'void Progress::DrawMode2(Motion * anim, float frame) {',
+             'void Progress::DrawFlat(ProgressMesh * meshes, ProgressMesh * secondMesh_MAYBE) {']
 
 
 def check_places():

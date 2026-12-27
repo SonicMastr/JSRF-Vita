@@ -4,15 +4,15 @@
 
 #include <stdint.h>
 
-#define JET2_PICKUP_MESHES 8   // the most meshes of an object that is played again
+#define JET2_PICKUP_MESHES 8   // the most meshes of an object that is played again, each outline counted as one
 
 // One pickup about to be drawn: what decides which calls it makes, and the matrices that differ from one to the next.
 struct Jet2PickupObject {
     const void* model;
     const void* motion;
     uint32_t light;    // the bits of the model's stage1AlphaOffset: the environment map's texture matrix has it
-    uint32_t meshes;   // the meshes it draws; above JET2_PICKUP_MESHES: more than are kept, the rest not said
-    const void* mesh[JET2_PICKUP_MESHES];
+    uint32_t meshes;   // the meshes and outlines it draws; above JET2_PICKUP_MESHES: more than are kept, the rest not said
+    const void* mesh[JET2_PICKUP_MESHES];   // the mesh, or the outline's buffer entry
     float world[JET2_PICKUP_MESHES][16] __attribute__((aligned(16)));   // the matrix each is drawn at, in order
 };
 
