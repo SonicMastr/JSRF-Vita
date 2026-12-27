@@ -311,6 +311,7 @@ HOST_EDITS = [
      '\tg_options.logic = 60;   // the game\'s own rate; Jet2\'s default of 240 is for a PC\n'
      '\tg_options.freeLook = false;   // the camera is the disc\'s until the settings menu turns Freelook on\n'
      '\tg_options.customMusic = 0;\n'
+     '\tg_options.vsync = true;   // the screen always waits for its blank (gxm/present_vita.cpp)\n'
      '#endif\n'
      '\tFILE * file = fopen(IniPath(), "r");\n', 1, "the disc's tick rate, camera and songs"),
     ('crt.cpp', 'constexpr unsigned PLACES = 1u << 20;',

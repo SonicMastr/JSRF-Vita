@@ -2,6 +2,7 @@
 the gamma ramp edit on the clone's file, and the late-tick edits on the game's files as the shadow tree has them."""
 import functools
 import os
+import re
 import runpy
 import sys
 import types
@@ -220,27 +221,51 @@ def window_text():
 
 
 @unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
-class DiscMenus(unittest.TestCase):
-    """The settings menu has the disc's three options and Freelook, the rest stands at the disc's values, and the buttons
-    are the Vita's (game/menu_patches.py)."""
+class Menus(unittest.TestCase):
+    """The settings menu has Jet2's rows but anti-aliasing and custom music, within the Vita's limits and at the
+    port's defaults, and the buttons are the Vita's (game/menu_patches.py)."""
 
-    def test_the_settings_menu_has_the_discs_three_options_and_freelook(self):
+    def test_the_settings_menu_has_every_row_but_anti_aliasing_and_custom_music(self):
         text = shadow_text('JSRF/Menu/PauseSettings.cpp')
-        self.assertIn('ROWS = 4,', text)
-        self.assertIn('static const int s_order[ROWS] = { 0, 1, 2, GRAPHICS + 11 };\n', text)
+        rows = int(re.search(r'\bROWS = (\d+),', text).group(1))
+        order = re.search(r'static const int s_order\[ROWS\] = \{([^}]*)\};', text).group(1)
+        items = [' '.join(item.split()) for item in order.split(',')]
+        self.assertEqual(rows, 23)
+        self.assertEqual(len(items), rows)
+        self.assertEqual(len(set(items)), rows)
+        self.assertNotIn('GRAPHICS + 6', items)    # anti-aliasing
+        self.assertNotIn('GRAPHICS + 15', items)   # custom music
+        # each group begins at its first row: the sound output, the resolution, the anisotropic filtering
+        self.assertIn('AUDIO = 6, DISPLAY = 10, QUALITY = 19,', text)
+        self.assertEqual([items[6], items[10], items[19]], ['GRAPHICS + 14', '5', 'GRAPHICS + 5'])
 
-    def test_no_row_shows_the_game_behind_the_menu(self):
-        text = shadow_text('JSRF/Menu/PauseSettings.cpp')
-        self.assertIn('DISPLAY = ROWS,', text)
-        self.assertIn('BOOL PauseSettingsSeeThrough() { return s_open && s_selected >= DISPLAY; }', text)
-
-    def test_the_settings_start_at_the_discs_values(self):
+    def test_the_settings_start_at_the_ports_defaults(self):
         read = function_text(window_text(), 'static void ReadOptions()')
-        for default in ('g_options.logic = 60;', 'g_options.freeLook = false;', 'g_options.customMusic = 0;'):
+        for default in ('g_options.logic = 60;', 'g_options.freeLook = false;', 'g_options.customMusic = 0;',
+                        'g_options.vsync = true;'):
             self.assertLess(0, read.index(default))
             self.assertLess(read.index(default), read.index('fopen(IniPath(), "r")'))
+
+    def test_the_music_shuffle_is_the_saves(self):
         shuffle = function_text(shadow_text('JSRF/Files/SaveData.cpp'), 'DWORD CSaveData::GetMusicShuffle()')
-        self.assertIn('\treturn 0;', shuffle)
+        self.assertIn('\treturn mode <= 2 ? mode : 0;', shuffle)
+
+    def test_the_update_rate_stops_at_60(self):
+        text = window_text()
+        read = function_text(text, 'static void ReadOptions()')
+        self.assertIn('else if (!strcmp(line, "logic")) g_options.logic = 60;', read)
+        change = function_text(text, 'extern "C" void HostGraphicsChange(int item, int direction)')
+        self.assertIn('static const int rates[] = { 60 };', change)
+
+    def test_the_render_scale_stops_at_100(self):
+        text = window_text()
+        self.assertIn('static const int s_scales[] = { 50, 75, 100 };', text)
+        read = function_text(text, 'static void ReadOptions()')
+        self.assertIn('g_options.renderScale = std::clamp(g_options.renderScale, 50, 100);', read)
+
+    def test_an_old_settings_file_turns_no_anti_aliasing_on(self):
+        read = function_text(window_text(), 'static void ReadOptions()')
+        self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.msaa = 1;'))
 
     def test_the_button_pictures_are_changed_before_a_texture_is_loaded(self):
         parse = function_text(shadow_text('JSRF/Core/CTextureSlots.cpp'), 'DWORD CTextureSlots::ParseTexture(void * texData)')
@@ -248,12 +273,6 @@ class DiscMenus(unittest.TestCase):
                  'desc.flags |= 0x1000000;', 'g_pMGameGLInterface->LoadTexture(slot, &desc);')
         places = [parse.index(text) for text in order]
         self.assertEqual(places, sorted(places))
-
-    def test_the_settings_file_sets_only_what_has_a_row(self):
-        read = function_text(window_text(), 'static void ReadOptions()')
-        kept = ('if (strcmp(line, "musicvolume") && strcmp(line, "effectvolume") && strcmp(line, "language") &&\n'
-                '\t\t    strcmp(line, "freelook") && strcmp(line, "camerarecenter")) continue;')
-        self.assertLess(read.index(kept), read.index('if (!strcmp(line, "width"))'))
 
     def test_the_hints_name_the_vitas_buttons(self):
         text = shadow_text('JSRF/Menu/PauseSettings.cpp')
