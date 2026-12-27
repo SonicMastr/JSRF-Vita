@@ -6,7 +6,7 @@ import subprocess
 
 # The bubble's name and the title ID, four letters and five digits. JSRF00001 was also this repository's first program,
 # which installing this one replaces; JSRF00002, 4 and 5 were later ones.
-TITLE, TITLE_ID, VERSION = 'Jet Set Radio Future', 'JSRF00001', '01.00'
+TITLE, TITLE_ID, VERSION = 'Jet Set Radio Future', 'JSRF00001', '01.01'
 FILE = 'JSRF-Vita.vpk'
 BANK = 'bank.jet2gxm'   # in the package's root, which the program sees as app0: (gxm/bank_place.h)
 
