@@ -230,17 +230,19 @@ class Menus(unittest.TestCase):
         rows = int(re.search(r'\bROWS = (\d+),', text).group(1))
         order = re.search(r'static const int s_order\[ROWS\] = \{([^}]*)\};', text).group(1)
         items = [' '.join(item.split()) for item in order.split(',')]
-        self.assertEqual(rows, 16)
+        self.assertEqual(rows, 14)
         self.assertEqual(len(items), rows)
         self.assertEqual(len(set(items)), rows)
         for item, name in (('GRAPHICS + 6', 'anti-aliasing'), ('GRAPHICS + 15', 'custom music'), ('5', 'fullscreen'),
                            ('GRAPHICS + 0', 'update rate'), ('GRAPHICS + 8', 'vsync'), ('GRAPHICS + 9', 'HDR'),
                            ('HDR_WHITE', 'HDR brightness'), ('HDR_PEAK', 'HDR peak'),
-                           ('GRAPHICS + 17', 'HDR HUD brightness')):
+                           ('GRAPHICS + 17', 'HDR HUD brightness'), ('MOUSE_SENS', 'mouse sensitivity'),
+                           ('GRAPHICS + 5', 'anisotropic filtering')):
             self.assertNotIn(item, items, name)
-        # each group begins at its first row: the sound output, the resolution, the anisotropic filtering
-        self.assertIn('AUDIO = 6, DISPLAY = 10, QUALITY = 12,', text)
-        self.assertEqual([items[6], items[10], items[12]], ['GRAPHICS + 14', '4', 'GRAPHICS + 5'])
+        self.assertEqual(items[0], 'GRAPHICS + 11', 'freelook')
+        # each group begins at its first row: the sound output, the resolution, the draw distance
+        self.assertIn('AUDIO = 5, DISPLAY = 9, QUALITY = 11,', text)
+        self.assertEqual([items[5], items[9], items[11]], ['GRAPHICS + 14', '4', 'GRAPHICS + 1'])
 
     def test_the_settings_start_at_the_ports_defaults(self):
         read = function_text(window_text(), 'static void ReadOptions()')
@@ -266,6 +268,10 @@ class Menus(unittest.TestCase):
     def test_an_old_settings_file_turns_no_anti_aliasing_on(self):
         read = function_text(window_text(), 'static void ReadOptions()')
         self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.msaa = 1;'))
+
+    def test_an_old_settings_file_changes_no_texture_filter(self):
+        read = function_text(window_text(), 'static void ReadOptions()')
+        self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.anisotropy = 16;'))
 
     def test_the_button_pictures_are_changed_before_a_texture_is_loaded(self):
         parse = function_text(shadow_text('JSRF/Core/CTextureSlots.cpp'), 'DWORD CTextureSlots::ParseTexture(void * texData)')

@@ -1,8 +1,9 @@
 """The disc's menus and texts with the Vita's buttons (config.PATCH_LISTS).
 
 Jet2 is a PC port: its settings menu holds the launcher's settings, and its hints name the Xbox pad's buttons. Here the
-menu has those that a Vita can use: not fullscreen, the update rate, vsync, HDR, anti-aliasing and custom music. They go
-no further than the Vita does (the picture at the screen's own size) and start at the port's defaults (build/edits.py).
+menu has those that a Vita can use: not the mouse's, fullscreen, the update rate, vsync, HDR, anti-aliasing, anisotropic
+filtering and custom music. They go no further than the Vita does (the picture at the screen's own size) and start at
+the port's defaults (build/edits.py).
 The buttons have the Vita's names, in the characters' speech too, and the Vita's symbols in the HUD's pictures of
 them."""
 
@@ -21,18 +22,25 @@ def host_edits():
         # no row for it, and the renderer has none
         ('window.cpp', 'g_options.msaa = g_options.msaa >= 8 ? 8 : g_options.msaa >= 4 ? 4 : g_options.msaa >= 2 ? 2 : 1;',
          'g_options.msaa = 1;', 1, 'no anti-aliasing'),
+        # no row for it either: Jet2's own default, which the Vita draws as linear (gxm/state.cpp)
+        ('window.cpp', 'g_options.anisotropy = std::clamp(g_options.anisotropy, 1, 16);',
+         'g_options.anisotropy = 16;', 1, 'one texture filter'),
     ]
 
 
 GAME_EDITS = [
-    # the rows without custom music (GRAPHICS + 15), the last of the sound's; seven of the display's: fullscreen (5),
-    # the update rate, vsync, HDR and HDR's three; and anti-aliasing (GRAPHICS + 6), the first of the graphics'
-    (SETTINGS, 'ROWS = 25,', 'ROWS = 16,', 1, 'nine rows fewer'),
-    (SETTINGS, 'DISPLAY = 11, QUALITY = 20,', 'DISPLAY = 10, QUALITY = 12,', 1, 'the groups after them'),
+    # the rows without the mouse's sensitivity, one of the controls'; custom music (GRAPHICS + 15), the last of the
+    # sound's; seven of the display's: fullscreen (5), the update rate, vsync, HDR and HDR's three; and anti-aliasing
+    # and anisotropic filtering (GRAPHICS + 6 and + 5), the first of the graphics'
+    (SETTINGS, 'ROWS = 25,', 'ROWS = 14,', 1, 'eleven rows fewer'),
+    (SETTINGS, 'AUDIO = 6, DISPLAY = 11, QUALITY = 20,', 'AUDIO = 5, DISPLAY = 9, QUALITY = 11,', 1,
+     'the groups after them'),
+    (SETTINGS, 'GRAPHICS + 11, MOUSE_SENS, STICK_SENS,', 'GRAPHICS + 11, STICK_SENS,', 1, 'no row for the mouse'),
     (SETTINGS, '1, 3, GRAPHICS + 15,', '1, 3,', 1, 'no row for custom music'),
     (SETTINGS, '5, 4, GRAPHICS + 7, GRAPHICS + 0, GRAPHICS + 8, GRAPHICS + 9, HDR_WHITE, HDR_PEAK, GRAPHICS + 17,',
      '4, GRAPHICS + 7,', 1, 'the resolution and the render scale are the display rows a Vita can use'),
-    (SETTINGS, 'GRAPHICS + 6, GRAPHICS + 5,', 'GRAPHICS + 5,', 1, 'no row for anti-aliasing'),
+    (SETTINGS, 'GRAPHICS + 6, GRAPHICS + 5, GRAPHICS + 1,', 'GRAPHICS + 1,', 1,
+     'no rows for anti-aliasing and anisotropic filtering'),
 
     # the buttons' names
     (SETTINGS, 'key ? key : "Y"', 'key ? key : "Triangle"', 1, "the Vita's button names"),

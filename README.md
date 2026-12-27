@@ -172,16 +172,15 @@ does press in, that text is the disc's. The pictures of the buttons, beside YES 
 symbols: they are in [`buttons/`](buttons), and PrepareGame puts them into your copied game files. For files copied
 another way the port draws the same ones itself.
 
-Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without Fullscreen,
-Update Rate, VSync, HDR, anti-aliasing and custom music, and start at values made for the Vita: 960x544, the Xbox's draw
-distances and Freelook off. Freelook lets the right stick turn the camera round your character. Until you turn it on,
-the stick does what it does on the Xbox. Your choices are kept in `ux0:data/jsrf/jsrf.ini`.
+Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without Mouse
+Sensitivity, Fullscreen, Update Rate, VSync, HDR, anti-aliasing, Anisotropic Filtering and custom music, and start at
+values made for the Vita: 960x544, the Xbox's draw distances and Freelook off. Freelook lets the right stick turn the
+camera round your character. Until you turn it on, the stick does what it does on the Xbox. Your choices are kept in
+`ux0:data/jsrf/jsrf.ini`.
 
 - Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen; the
   render scale goes no higher than 100%.
-- With Anisotropic Filtering off the textures are filtered as on the Xbox. The Vita has no such filter, so 2x to 16x
-  look the same: smoothed textures use their smaller copies in the distance.
-- Mouse Sensitivity changes nothing, and Vibration only does on a PlayStation TV: a Vita has no motor.
+- Vibration only does something on a PlayStation TV: a Vita has no motor.
 
 ## Checks
 
