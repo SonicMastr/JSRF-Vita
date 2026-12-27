@@ -1,11 +1,12 @@
 """The cost of reading input on the game thread (config.PATCH_LISTS). Edits of Jet2's host files; on the Vita only.
 
-The Vita has one pad and no keyboard or mouse. A tick reads the pad with one SceCtrl peek (vita_pad.h) in place of
-SDL's gamepad layer, which is then never started, so SDL's event pump polls no joystick either. Ports 1 to 3 are
-empty without a call and there is no rumble. The keys and the mouse look, which the game thread asked SDL about many
-times a tick, answer "nothing" at once. The hints on the screen name the pad's buttons, never a key.
+The controllers are SDL3's, as Jet2 has them: a Vita's own buttons, or up to four wireless controllers on a PlayStation
+TV, with rumble and with sticks that press in. Only what a read asks SDL for is changed (sdl_pads.h), and SDL starts
+again when a controller comes or goes. There is no keyboard or mouse: the keys and the mouse look, which the game
+thread asked SDL about many times a tick, answer "nothing" at once. The hints on the screen name the pad's buttons,
+never a key.
 
-The rear touchpad's halves are the sticks' clicks (vita_pad.h). L3 is the disc's shuffle. R3 the disc leaves
+A Vita's rear touchpad has the sticks' clicks on its halves (sdl_pads.h). L3 is the disc's shuffle. R3 the disc leaves
 alone, and Jet2 skips to the next song with it; here it turns the camera behind the player, as L does.
 
 The input log (a recording of the pad to ux0:data/jsrf/logs, with fflush on the game thread once a second) is off
@@ -17,7 +18,7 @@ has (GAME_EDITS): the mission that runs (HostWhere's global does not follow a mi
 player's camera yaw (the stick is read relative to it)."""
 from pathlib import Path
 
-HEADER = (Path(__file__).resolve().parent / 'vita_pad.h').as_posix()
+HEADER = (Path(__file__).resolve().parent / 'sdl_pads.h').as_posix()
 
 # Added to the game's files (shadow tree paths, applied by build/shadow.py after its own edits).
 _MISSION_ACCESSOR = '''
@@ -72,11 +73,23 @@ def first(name, signature, code, why):
 def host_edits():
     return [
         ('pads.cpp', '#include "pads.h"\n', f'#include "pads.h"\n#include "{HEADER}"   // jet2/port/input\n', 1,
-         'the pad read from SceCtrl'),
-        first('pads.cpp', 'void Start()', 'vitapad::start();\n\treturn;', "SDL's gamepads never started"),
-        first('pads.cpp', 'State Read(int port)', 'return vitapad::read(port);', 'the pad read from SceCtrl'),
-        first('pads.cpp', 'bool Connected(int port)', 'return port == 0;', 'one pad'),
-        first('pads.cpp', 'bool Rumble(int port, WORD left, WORD right)', 'return port == 0;', 'no rumble motors'),
+         "the pads' state from SDL's events"),
+        ('pads.cpp', '\ts_started = true;\n',
+         '\ts_started = true;\n\tSDL_AddEventWatch(sdlpads::watch, nullptr);   // jet2/port/input\n', 1,
+         "the pads' state from SDL's events"),
+        ('pads.cpp', '\tif (!pad || !SDL_GamepadConnected(pad)) return s;\n',
+         '\tif (!pad || !SDL_GamepadConnected(pad)) return s;\n'
+         '\tconst sdlpads::Now now = { SDL_GetGamepadID(pad), port == 0 };   // jet2/port/input\n', 1,
+         "the pads' state from SDL's events"),
+        ('pads.cpp', 'SDL_GetGamepadButton(pad, ', 'now.button(', 1, "the pads' state from SDL's events"),
+        ('pads.cpp', 'SDL_GetGamepadAxis(pad, ', 'now.axis(', 4, "the pads' state from SDL's events"),
+        first('pads.cpp', 'void Scan()',
+              'if (sdlpads::controllers_changed()) {\n'
+              '\t\tfor (SDL_Gamepad *& pad : s_pads) {\n\t\t\tif (pad) SDL_CloseGamepad(pad);\n'
+              '\t\t\tpad = nullptr;\n\t\t}\n'
+              '\t\tSDL_QuitSubSystem(SDL_INIT_GAMEPAD);\n'
+              '\t\tif (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) HostLog("pads: not again (%s)", SDL_GetError());\n\t}',
+              'a controller that comes or goes'),
         first('sdlwindow.cpp', 'bool HostKeyDown(int key)', 'return false;', 'no keyboard or mouse buttons'),
         # null is "the player is on a pad": the game then draws its own button pictures. Jet2 says so only after the
         # first press (s_keysLast starts true), so the first menus named keys the Vita does not have.
