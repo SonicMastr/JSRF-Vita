@@ -10,6 +10,10 @@
 // and Black: its free camera and its hidden HUD, which the game itself has not. The Xbox pad's triggers, which the game
 // plays with, were out of reach. Here L and R are those triggers, and no button is White or Black.
 //
+// The Vita's sticks do not press in, so the rear touchpad stands for that: a finger on its left half is L3, on its
+// right half R3. SDL reads that panel too (its touch device "Back"), but only when its events are pumped, once a frame,
+// and its answer is a list from the heap; one sceTouchPeek beside the buttons' peek is as new as they are.
+//
 // The SDK's Input/Output Devices guide, "Controller": a Peek neither blocks nor consumes samples (a Read does both);
 // port 0 is the Vita's pad, and on PlayStation TV controller 1 with the remote; the "2" functions report L and R as L1
 // and R1, as SDL read them.
@@ -18,6 +22,7 @@
 #include <stdint.h>
 #ifdef __vita__
 #include <psp2/ctrl.h>
+#include <psp2/touch.h>
 #endif
 
 namespace vitapad {
@@ -27,6 +32,15 @@ struct Sample {
     uint32_t buttons;                    // SCE_CTRL_ bits
     uint8_t lx, ly, rx, ry, lt, rt;      // sticks 0 to 255, centre 128; triggers 0 to 255
 };
+
+// The sticks' clicks, as SCE_CTRL_ bits, for the fingers on the rear touchpad: x is each one's place on the panel. Its
+// left is the left of the player who holds the Vita: the panel's smallest x lies at its right seen from behind (the
+// SDK's Touch Overview, on minAaX), and so behind the left of the screen.
+inline uint32_t rear_buttons(const int16_t * x, uint32_t fingers, int middle) {
+    uint32_t buttons = 0;
+    for (uint32_t i = 0; i < fingers; i++) buttons |= x[i] < middle ? 0x0002 : 0x0004;   // SCE_CTRL_L3, SCE_CTRL_R3
+    return buttons;
+}
 
 // SDL's joystick axis for a byte: an S curve from -32767 at 0 through 0 at 127 and 128 to 32767 at 255.
 inline int axis(uint8_t raw) {
@@ -82,13 +96,33 @@ static_assert(SCE_CTRL_CROSS == 0x4000 && SCE_CTRL_CIRCLE == 0x2000 && SCE_CTRL_
               && SCE_CTRL_R3 == 0x0004 && SCE_CTRL_UP == 0x0010 && SCE_CTRL_DOWN == 0x0040
               && SCE_CTRL_LEFT == 0x0080 && SCE_CTRL_RIGHT == 0x0020, "state()'s table");
 
-// The sticks over their wide range, as SDL's joystick driver set them. Called before the game reads (pads::Start).
+inline int s_rear_middle = 960;   // of the rear touchpad's x, 0 to 1919 (Touch Overview); start() asks the panel
+
+// The sticks over their wide range, as SDL's joystick driver set them, and the rear touchpad on (a panel is off until
+// it is asked for). Called before the game reads (pads::Start).
 inline void start() {
     static bool started;
     if (started) return;
     started = true;
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     sceCtrlSetSamplingModeExt(SCE_CTRL_MODE_ANALOG_WIDE);
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
+    SceTouchPanelInfo panel;
+    if (sceTouchGetPanelInfo(SCE_TOUCH_PORT_BACK, &panel) >= 0 && panel.maxAaX > panel.minAaX)
+        s_rear_middle = (panel.minAaX + panel.maxAaX + 1) / 2;
+}
+
+// The rear touchpad's part of the buttons now. A touch the system has for itself, under one of its dialogs or menus, is
+// none of the game's.
+inline uint32_t rear_now() {
+    constexpr uint32_t kIntercepted = 0x00010000;   // SCE_TOUCH_STATUS_INTERCEPTED, which psp2/touch.h leaves out
+    SceTouchData touch;
+    if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &touch, 1) <= 0 || (touch.status & kIntercepted)) return 0;
+    int16_t x[SCE_TOUCH_MAX_REPORT];
+    uint32_t fingers = 0;
+    for (uint32_t i = 0; i < touch.reportNum && i < SCE_TOUCH_MAX_REPORT; i++)
+        if (!(touch.report[i].info & SCE_TOUCH_REPORT_INFO_HIDE_UPPER_LAYER)) x[fingers++] = touch.report[i].x;
+    return rear_buttons(x, fingers, s_rear_middle);
 }
 
 // The pad of a port now. Ports 1 to 3 are empty without a call. A failed peek leaves the last sample, as SDL did.
@@ -98,7 +132,7 @@ inline pads::State read(int port) {
     static bool sampled;
     if (sceCtrlPeekBufferPositive2(0, &data, 1) >= 0) sampled = true;
     if (!sampled) return pads::State();
-    return state({ data.buttons, data.lx, data.ly, data.rx, data.ry, data.lt, data.rt });
+    return state({ data.buttons | rear_now(), data.lx, data.ly, data.rx, data.ry, data.lt, data.rt });
 }
 #endif
 

@@ -153,6 +153,8 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 | L, R | left trigger, right trigger |
 | Start, Select | Start, Back |
 | Directional buttons, left stick, right stick | the same |
+| Rear touchpad, left half | left stick pressed in: the shuffle on a rail |
+| Rear touchpad, right half | right stick pressed in: the camera turns behind your character, as with L |
 
 The Xbox controller's White and Black buttons are not on the Vita.
 
