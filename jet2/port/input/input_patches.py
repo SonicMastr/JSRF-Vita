@@ -5,7 +5,7 @@ SDL's gamepad layer, which is then never started, so SDL's event pump polls no j
 empty without a call and there is no rumble. The keys and the mouse look, which the game thread asked SDL about many
 times a tick, answer "nothing" at once. The hints on the screen name the pad's buttons, never a key.
 
-The rear touchpad's halves are the sticks' clicks (vita_pad.h). L3 is the disc's shuffle on a rail. R3 the disc leaves
+The rear touchpad's halves are the sticks' clicks (vita_pad.h). L3 is the disc's shuffle. R3 the disc leaves
 alone, and Jet2 skips to the next song with it; here it turns the camera behind the player, as L does.
 
 The input log (a recording of the pad to ux0:data/jsrf/logs, with fflush on the game thread once a second) is off

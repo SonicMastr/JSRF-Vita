@@ -153,14 +153,15 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 | L, R | left trigger, right trigger |
 | Start, Select | Start, Back |
 | Directional buttons, left stick, right stick | the same |
-| Rear touchpad, left half | left stick pressed in: the shuffle on a rail |
+| Rear touchpad, left half | left stick pressed in: the shuffle, while you skate |
 | Rear touchpad, right half | right stick pressed in: the camera turns behind your character, as with L |
 
 The Xbox controller's White and Black buttons are not on the Vita.
 
-The game's texts name the Vita's buttons: where the disc says "the A button", the port says "the Cross button". Its
-pictures of the buttons, beside YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and
-PrepareGame puts them into your copied game files. For files copied another way the port draws the same ones itself.
+The game's texts name the Vita's buttons: where the disc says "the A button", the port says "the Cross button", and
+where it has you click the left thumbstick for a shuffle, "the Left Rear Touchpad". Its pictures of the buttons, beside
+YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and PrepareGame puts them into your
+copied game files. For files copied another way the port draws the same ones itself.
 
 Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without anti-aliasing
 and custom music, and start at values made for the Vita: 960x544, 60 ticks a second, the Xbox's draw distances and
