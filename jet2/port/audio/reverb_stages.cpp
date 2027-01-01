@@ -193,11 +193,13 @@ bool StagesInPlace(const GpEngine & gp, const ReverbChain & chain) {
 }
 
 bool ProgramSettled(const GpEngine & gp, const ReverbChain & chain) {
-	// bit 2 of the reverb's flags: the host has given it new parameters (CommitListener)
-	if ((gp.x[chain.effects[0].stateWord + SETUP] & 5) != 1) return false;
-	for (int i = 1; i < ReverbChain::EFFECTS; i++)
+	for (int i = 0; i < ReverbChain::EFFECTS; i++)
 		if (!(gp.x[chain.effects[i].stateWord + SETUP] & 1)) return false;
 	return !(gp.reg.r[REG_CODE_SR] & 0xC00);  // the scaling bits, which would change what a store writes
+}
+
+bool ParametersWait(const GpEngine & gp, const ReverbChain & chain) {
+	return gp.x[chain.effects[0].stateWord + SETUP] & 4;   // the host's CommitListener sets the bit
 }
 
 bool RunReverbAlone(GpEngine & gp, const ReverbChain & chain, bool known, uint64_t budget,
@@ -205,7 +207,8 @@ bool RunReverbAlone(GpEngine & gp, const ReverbChain & chain, bool known, uint64
 	gp.interrupts &= ~GpEngine::DMA_FINISHED;
 	gp.lineRecord = &lines;
 	bool ran = true;
-	if (known && ReverbEffectSteady(gp, chain.effects[0].stateWord)) RunReverbEffect(gp, chain.effects[0].stateWord);
+	const uint32_t state = chain.effects[0].stateWord;
+	if (known && ReverbEffectRuns(gp, state)) ran = RunReverbEffect(gp, PROGRAM, state);
 	else ran = gp.CallRange(PROGRAM, chain.effects[1].codeAt, budget);
 	gp.lineRecord = nullptr;
 	if (!ran) return false;

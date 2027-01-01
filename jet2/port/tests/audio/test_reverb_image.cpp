@@ -73,6 +73,11 @@ TEST_CASE("effect 0 with the stages natively is the whole effects program, bit f
 	int wet = 0;
 	for (int frame = 1; frame < 12000; frame++) {
 		bool sends = frame % 3000 < 2000;   // sends, then the tail alone
+		if (frame % 2500 == 0) {            // the listener changes, as from one part of the sewers to the next
+			const auto & listener = frame % 5000 ? Preset((uint32_t)frame) : SEWER;
+			full.Listener(listener);
+			alone.Listener(listener);
+		}
 		Fill(mix, (uint32_t)frame, sends, bins.data());
 		full.Run(bins.data());
 		jet2audio::To24Scaled(bins.data(), 0.5f, alone.engine.x + MIX_BINS, 32 * 32);
@@ -182,7 +187,7 @@ TEST_CASE("into the sewers and out, nothing sent outside them: the path is the w
 		CHECK(p->path.ReverbFrames() == stopped);
 	}
 	MESSAGE("after the first stop: at most " << left << " steps of 24 bits from the whole program");
-	CHECK(p->engineFrames == 7);   // the set-up frame and one for each change of the listener
+	CHECK(p->engineFrames == 1);   // the set-up frame: each change of the listener is taken up natively
 
 	// a sound on a bin only the whole program plays, mid-sewer: the engine takes over with the reverb's memory. (Bin 11:
 	// on bin 12 even two whole programs differ by how long they have run.)
@@ -193,21 +198,48 @@ TEST_CASE("into the sewers and out, nothing sent outside them: the path is the w
 	CHECK(p->engineFrames >= 208);
 }
 
-TEST_CASE("in the sewers with little sound queued: the native reverb stays, the engine gives way for a second") {
+TEST_CASE("in the sewers with little sound queued: the reverb stays, through changes of the listener too") {
+	if (!Load()) return;
+	std::unique_ptr<Pair> p(new Pair);
+	p->Listener(SEWER);
+	p->path.Queued(6);
+	REQUIRE(p->Frame(true) == 0);
+	REQUIRE(p->Frame(true) == 0);
+	p->path.Queued(0);
+	for (int n = 0; n < 6000; n++) {
+		if (n % 700 == 0) p->Listener(SEWER);
+		REQUIRE(p->Frame(true) == 0);
+	}
+	CHECK(p->path.DryFrames() == 0);
+	CHECK(p->path.ReverbFrames() == 6001);
+	CHECK(p->engineFrames == 1);
+}
+
+TEST_CASE("the listener set anew right after the image's first frame: the reverb is known all the same") {
+	if (!Load()) return;
+	std::unique_ptr<Pair> p(new Pair);
+	p->Listener(NO_REVERB);
+	REQUIRE(p->Frame(false) == 0);
+	p->Listener(SEWER);
+	for (int n = 0; n < 1000; n++) REQUIRE(p->Frame(true) == 0);
+	p->path.Queued(0);   // from here on only the native reverb may run
+	for (int n = 0; n < 1000; n++) REQUIRE(p->Frame(true) == 0);
+	CHECK(p->engineFrames == 2);
+	CHECK(p->path.DryFrames() == 0);
+}
+
+TEST_CASE("in the sewers with little sound queued: the whole program gives way for a second") {
 	if (!Load()) return;
 	std::unique_ptr<Pair> p(new Pair);
 	p->Listener(SEWER);
 	p->path.Queued(6);
 	for (int n = 0; n < 2000; n++) REQUIRE(p->Frame(true) == 0);
 	p->path.Queued(1);
-	for (int n = 0; n < 500; n++) REQUIRE(p->Frame(true) == 0);
-	CHECK(p->path.DryFrames() == 0);
-	// The listener set anew: the whole program has to take that up. So the speakers' bins alone for a second, and then the
-	// reverb from silence.
-	p->Listener(SEWER);
+	// Sound on a bin that only the whole program plays. So the speakers' bins alone for a second, and then the reverb from
+	// silence.
 	std::vector<float> direct(6 * 32);
 	for (int n = 0; n < EffectsPath::DRY_FRAMES; n++) {
-		p->Frame(true);
+		p->Frame(true, n ? -1 : 11);
 		p->path.Queued(6);
 		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
 		REQUIRE(Difference(p->speakers, direct, 0) < 0);

@@ -6,9 +6,9 @@
 // direct path computes just that, a few hundred cycles where the engine takes over a millisecond on the Vita.
 //
 // With the listener's reverb on (the sewer stages) and a sound sent to it, only the reverb runs: effect 0 on the engine,
-// the stages that carry its output to the speakers natively, then the direct matrix (reverb_stages.h). Steady and of the
-// known image the reverb is native code too (reverb_effect.h): 0.1 ms a frame on the Vita where the whole program takes
-// 1.5. It runs as long as the reverb's output gains are open, for its memory keeps ringing: the truncating arithmetic
+// the stages that carry its output to the speakers natively, then the direct matrix (reverb_stages.h). Of the known image
+// the reverb is native code too (reverb_effect.h): 0.1 ms a frame on the Vita where the whole program takes 1.5. It runs
+// as long as the reverb's output gains are open, for its memory keeps ringing: the truncating arithmetic
 // never takes it to 0 (it ends in a cycle of 0 and -1). Once the listener is back to no reverb its outputs are exactly 0,
 // the send is cut, and it runs on until its delay lines are within one step of 0 (a few seconds), then the direct path
 // takes over. Test: tests/audio/test_reverb_image.cpp.
@@ -56,8 +56,8 @@ public:
 	static constexpr int SETTLE_FRAMES = 400;
 	// While the reverb rings out after the listener has left it: how often its delay lines are looked through.
 	static constexpr int SCAN_PERIOD = 32;
-	// The effects give way when fewer of the mixer's blocks of 10 ms than this are queued: the mixer keeps 6, the output
-	// takes 2.1 at a time (1024 samples), and what is left then is enough for one more take.
+	// Effects on the engine give way when fewer of the mixer's blocks of 10 ms than this are queued: the mixer keeps 6, the
+	// output takes 2.1 at a time (1024 samples), and what is left then is enough for one more take.
 	static constexpr int ENOUGH_BLOCKS = 3;
 	// For how many frames (1500 a second), and after how many without trouble it is so few again: each time that comes
 	// sooner takes twice as long, up to DRY_LIMIT, or the echoes would be heard going on and off.
@@ -94,6 +94,7 @@ private:
 	bool RunAlone(const float * bins, float * speakers, GpEngine & gp, bool gainsOpen);
 	void TakeProcessor(GpEngine & gp, size_t delayLines);
 	bool SettledAlone(const GpEngine & gp);
+	bool Native(const GpEngine & gp) const;        // the reverb's next frame is native code
 	void GiveWay();
 	void Say(Reason reason, int bin, int room);
 

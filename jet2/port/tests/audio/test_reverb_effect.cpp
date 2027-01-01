@@ -17,8 +17,8 @@ using namespace audio_test;
 namespace {
 
 constexpr uint32_t STATE_WORDS = 554;                    // of the reverb
-constexpr uint32_t FORM = 105, GAINS_MOVING = 510, DELAYS_MOVING = 526;
-constexpr uint32_t STEADY_AFTER = 400;                   // frames
+constexpr uint32_t FLAGS = 4, FORM = 105;
+constexpr uint32_t STEADY_AFTER = 400;                   // frames from new parameters on
 // The words that hold gains and the filters' contents, which the code only calculates with.
 constexpr struct { uint32_t first, last; } VALUES[] = { { 89, 98 }, { 106, 146 }, { 504, 509 } };
 
@@ -103,7 +103,7 @@ TEST_CASE("the reverb natively from random values: every result is the instructi
 		effect.OnEngine(two->engine.engine);
 	}
 	GpEngine & engine = two->engine.engine, & native = two->native.engine;
-	REQUIRE(jet2audio::ReverbEffectSteady(engine, effect.state));
+	REQUIRE(jet2audio::ReverbEffectRuns(engine, effect.state));
 	Random random(77);
 	for (int trial = 0; trial < 1500; trial++) {
 		for (const auto & range : VALUES)
@@ -118,54 +118,55 @@ TEST_CASE("the reverb natively from random values: every result is the instructi
 		native.scratch = engine.scratch;
 		native.dma = engine.dma;
 		effect.OnEngine(engine);
-		RunReverbEffect(native, effect.state);
+		REQUIRE(RunReverbEffect(native, effect.code, effect.state));
 		Same(engine, native, effect, trial);
 	}
 }
 
-TEST_CASE("the reverb natively for a minute: nothing drifts from the instructions, through changes of the listener") {
+TEST_CASE("the reverb natively for a minute: nothing drifts from the instructions, whenever the listener changes") {
 	if (!Load()) return;
 	const Effect effect;
 	std::unique_ptr<Two> two(new Two);
 	GpEngine & engine = two->engine.engine, & native = two->native.engine;
-	int natively = 0;
+	Random random(5);
+	// A change takes some 330 frames to come to its values: most come before the last one has, some long after.
+	int natively = 0, change = 0, changes = 0;
 	for (int n = 0; n < 40000; n++) {
-		if (n % 8000 == 0) two->Listener(n % 16000 ? Preset((uint32_t)n) : SEWER);
+		if (n == change) {
+			two->Listener(changes % 2 ? Preset((uint32_t)changes) : SEWER);
+			change += changes % 4 == 3 ? 3000 : 1 + (int)random.below(500);
+			changes++;
+		}
 		two->Fill();
 		effect.OnEngine(engine);
-		if ((native.x[effect.state + 4] & 5) == 1 && jet2audio::ReverbEffectSteady(native, effect.state)) {
-			RunReverbEffect(native, effect.state);
+		if (jet2audio::ReverbEffectRuns(native, effect.state)) {
+			REQUIRE(RunReverbEffect(native, effect.code, effect.state));
 			natively++;
 		} else {
 			effect.OnEngine(native);
 		}
 		Same(engine, native, effect, n);
 	}
-	CHECK(natively > 36000);
+	CHECK(changes > 40);
+	CHECK(natively == 40000 - 1);   // all but the first, which sets the effect up
 }
 
-TEST_CASE("the reverb is not steady while it moves to new values, nor in another form or arithmetic") {
+TEST_CASE("the reverb does not run natively before its first frame, nor in another form or arithmetic") {
 	if (!Load()) return;
 	const Effect effect;
 	std::unique_ptr<Two> two(new Two);
 	two->Listener(SEWER);
 	GpEngine & gp = two->engine.engine;
-	for (uint32_t n = 0; n < STEADY_AFTER; n++) {
-		two->Fill();
-		effect.OnEngine(gp);
-	}
 	uint32_t * const state = gp.x + effect.state;
-	CHECK(jet2audio::ReverbEffectSteady(gp, effect.state));
+	REQUIRE(state[FORM] == 4);
+	CHECK_FALSE(jet2audio::ReverbEffectRuns(gp, effect.state));
+	two->Fill();
+	effect.OnEngine(gp);
+	REQUIRE((state[FLAGS] & 1) == 1);
+	CHECK(jet2audio::ReverbEffectRuns(gp, effect.state));
 	state[FORM] = 3;
-	CHECK_FALSE(jet2audio::ReverbEffectSteady(gp, effect.state));
+	CHECK_FALSE(jet2audio::ReverbEffectRuns(gp, effect.state));
 	state[FORM] = 4;
-	state[GAINS_MOVING] = 1;
-	CHECK_FALSE(jet2audio::ReverbEffectSteady(gp, effect.state));
-	state[GAINS_MOVING] = 0;
-	const uint32_t still = state[DELAYS_MOVING];
-	state[DELAYS_MOVING] = 0;
-	CHECK_FALSE(jet2audio::ReverbEffectSteady(gp, effect.state));
-	state[DELAYS_MOVING] = still;
 	gp.reg.r[jet2audio::REG_CODE_SR] |= jet2audio::SR_SM;
-	CHECK_FALSE(jet2audio::ReverbEffectSteady(gp, effect.state));
+	CHECK_FALSE(jet2audio::ReverbEffectRuns(gp, effect.state));
 }

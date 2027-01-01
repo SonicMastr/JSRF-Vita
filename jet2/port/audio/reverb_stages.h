@@ -33,11 +33,13 @@ bool ChainUsable(const ReverbChain & chain, uint32_t reverbGainsWord);
 // The blocks of samples that the stages read and write, by the addresses in their states: each in one piece, and no two of
 // them overlapping in part, as the stages' vectors need it. For once, when the program has set the stages up.
 bool StagesInPlace(const GpEngine & gp, const ReverbChain & chain);
-// The reverb and every stage have run once (the program's own first run sets them up), the reverb has taken up the
-// parameters last given to it, and the processor's scaling is off. When not, only the whole program's frame will do.
+// The reverb and every stage have run once (the program's own first run sets them up), and the processor's scaling is
+// off. When not, only the whole program's frame will do.
 bool ProgramSettled(const GpEngine & gp, const ReverbChain & chain);
+// The host has given the reverb parameters that it has not taken up yet.
+bool ParametersWait(const GpEngine & gp, const ReverbChain & chain);
 
-// Effect 0, natively when it is the known one and steady (reverb_effect.h), else on the engine, then the stages: the mix
+// Effect 0, natively when it is the known one and can be (reverb_effect.h), else on the engine, then the stages: the mix
 // bins in X memory are left as the whole program leaves bins 0 to 5. The reverb's delay lines are noted in `lines`. False
 // when the engine stops.
 bool RunReverbAlone(GpEngine & gp, const ReverbChain & chain, bool known, uint64_t budget,

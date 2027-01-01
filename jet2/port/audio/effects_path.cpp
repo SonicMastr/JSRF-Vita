@@ -191,10 +191,15 @@ void EffectsPath::Say(Reason reason, int bin, int room) {
 bool EffectsPath::SettledAlone(const GpEngine & gp) {
 	if (reverb_ == UNUSABLE || !ProgramSettled(gp, chain_)) return false;
 	if (reverb_ != UNSEEN) return true;
+	if (ParametersWait(gp, chain_)) return false;   // the host's copy of the state has no addresses of blocks in it
 	const EffectPlace & effect = chain_.effects[0];
 	reverb_ = !StagesInPlace(gp, chain_) ? UNUSABLE
 		: ReverbEffectKnown(gp, effect.codeAt, effect.codeWords, effect.stateWord) ? NATIVE : ON_ENGINE;
 	return reverb_ != UNUSABLE;
+}
+
+bool EffectsPath::Native(const GpEngine & gp) const {
+	return reverb_ == NATIVE && ReverbEffectRuns(gp, chain_.effects[0].stateWord);
 }
 
 // The processor has been idle: what its delay lines hold is from before.
@@ -245,11 +250,12 @@ bool EffectsPath::Shortcut(const float * bins, float * speakers, GpEngine & gp, 
 		int bin = 0;
 		Reason reason = dry_ ? NONE : Needed(bins, gp, reverbGainsWord, written, bin);
 		const bool alone = reverb_ != UNUSABLE && ChainUsable(chain_, reverbGainsWord);
-		const bool settled = alone && SettledAlone(gp);
+		const bool changed = alone && ParametersWait(gp, chain_);
+		// on the engine, new parameters are for the whole program
+		const bool settled = alone && SettledAlone(gp) && (!changed || Native(gp));
 		const bool effects = reason != NONE || engine_ || holds_ || settle_ > 0 || (alone && !settled);
 		// as native code the reverb is cheap enough to stay
-		const bool cheap = settled && reverb_ == NATIVE && !engine_ && (reason == NONE || reason == SEND) &&
-			ReverbEffectSteady(gp, chain_.effects[0].stateWord);
+		const bool cheap = settled && Native(gp) && !engine_ && (reason == NONE || reason == SEND);
 		if (!dry_ && hurry_ && effects && !cheap) GiveWay();
 		if (dry_) {
 			dry_--;
@@ -272,12 +278,9 @@ bool EffectsPath::Shortcut(const float * bins, float * speakers, GpEngine & gp, 
 		if (engine_ && Sends(bins, written)) holds_ = true;
 		frameQuiet_ = reason == NONE;
 		if (engine_) return false;
-		// The first frame of an image and the one after each change of the listener go to the whole program, so that the
-		// reverb is set up and takes up its parameters as on the console (from its registers as the program leaves them).
-		if (alone && !settled) {
-			settle_ = SETTLE_FRAMES;
-			return false;
-		}
+		// The first frame of an image goes to the whole program, which sets the reverb up.
+		if (alone && (changed || !settled)) settle_ = SETTLE_FRAMES;
+		if (alone && !settled) return false;
 		if (alone && (holds_ || settle_ > 0)) {
 			if (settle_ > 0) settle_--;
 			return RunAlone(bins, speakers, gp, GainsOpen(gp, reverbGainsWord));

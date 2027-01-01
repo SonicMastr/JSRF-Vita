@@ -3,6 +3,7 @@
 // The effect's state holds the addresses of 31 blocks of 16 samples. A list of DMA transfers fills them from the delay
 // lines, the frame works on them, and a second list takes 14 of them back into the lines. In the order of the work:
 //
+//   (moving)    after a change of the listener: the delays and the outputs' gains a step nearer to their new values
 //   INPUT       the send at half the rate, as it came out of its line
 //   EARLY       four all-pass lines in front; with INPUT added they are the early reflections
 //   TANK        the late reverb's four lines, each from two taps (TAPS), turned into each other by MATRIX
@@ -23,16 +24,25 @@ constexpr uint32_t BIN_SAMPLES = 32, BLOCK = BIN_SAMPLES / 2;
 constexpr int STEP = 4;                // samples of one vector
 constexpr uint32_t EARLY_UP = 7;       // the outputs' gains are 2^7 too small, which the program makes up for
 
+// Two subroutines of the program, by their place in the effect's code. They read nothing but the state and address
+// register 5, which holds the state's address, and count on plain addresses (no modifier) in the others.
+constexpr uint32_t TAKE_UP_PARAMETERS = 0x184, MOVE_ON = 0x93;
+constexpr uint64_t SUBROUTINE_BUDGET = 4000;   // instructions, many times what either takes
+constexpr uint32_t ADDRESS_REGISTERS = 8, NO_MODIFIER = 0xFFFFFF;
+
 // The state's words, by their offset.
 enum : uint32_t {
-	SEND_BIN = 5, OUT_BINS = 7, BLOCK_ADDRESSES = 11,
+	FLAGS = 4, SEND_BIN = 5, OUT_BINS = 7, BLOCK_ADDRESSES = 11,
 	TAP_GAINS = 89, SUM_GAIN = 97, FEED_GAIN = 98, FORM = 105,
 	SEND_FILTER = 106, DELAYED_FILTERS = 109, TANK_FILTERS = 118, SUM_FILTERS = 130,
 	MATRIX = 136, EARLY_GAINS = 143,
 	LINES_IN = 189, LINES_OUT = 287,        // the lists: 14 transfers into the lines, 31 out of them
-	EARLY_OUT_GAINS = 504, TANK_OUT_GAIN = 508, HELD_OUT_GAIN = 509, GAINS_MOVING = 510, DELAYS_MOVING = 526,
+	EARLY_OUT_GAINS = 504, TANK_OUT_GAIN = 508, HELD_OUT_GAIN = 509,
+	DELAYS_MOVING = 510,                    // a bit for the group of delays on the move, 0 when they have come
+	GAINS_MOVING = 526,                     // counts the frames, negative when the outputs' gains have come
 	STATE_WORDS = 554,
 };
+constexpr uint32_t SET_UP = 1, NEW_PARAMETERS = 4;   // of FLAGS
 constexpr uint32_t THE_FORM = 4;         // of two forms of the outputs, the one the game's listeners choose
 constexpr uint32_t FILTER_WORDS = 3;     // of a filter: what it holds, and the gains of that and of the next sample
 
@@ -168,6 +178,12 @@ void Frame::Outs() const {
 	}
 }
 
+bool RunSubroutine(GpEngine & gp, uint32_t at, uint32_t state) {
+	gp.reg.r[REG_CODE_R0 + 5] = state;
+	for (uint32_t i = 0; i < ADDRESS_REGISTERS; i++) gp.reg.r[REG_CODE_M0 + i] = NO_MODIFIER;
+	return gp.Call(at, SUBROUTINE_BUDGET);
+}
+
 // A bin of the mix, whole.
 bool IsBin(uint32_t address) {
 	return address >= GpEngine::BINS_SEEN && address < GpEngine::XSIZE && address % BIN_SAMPLES == 0;
@@ -190,18 +206,25 @@ bool ReverbEffectKnown(const GpEngine & gp, uint32_t codeAt, uint32_t codeWords,
 	return true;
 }
 
-bool ReverbEffectSteady(const GpEngine & gp, uint32_t state) {
-	const uint32_t * const words = gp.x + state;
+bool ReverbEffectRuns(const GpEngine & gp, uint32_t state) {
 	// any scaling, saturation or rounding mode would make other results
 	if (gp.reg.r[REG_CODE_SR] & (SR_S | SR_SM | SR_RM)) return false;
-	return words[FORM] == THE_FORM && words[GAINS_MOVING] == 0 && (words[DELAYS_MOVING] & WORD_SIGN);
+	return (gp.x[state + FLAGS] & SET_UP) && gp.x[state + FORM] == THE_FORM;
 }
 
-void RunReverbEffect(GpEngine & gp, uint32_t state) {
-	const Frame frame = { gp.x, gp.x + state, gp.x + gp.x[state + BLOCK_ADDRESSES] };
+bool RunReverbEffect(GpEngine & gp, uint32_t codeAt, uint32_t state) {
+	uint32_t * const words = gp.x + state;
+	if (words[FLAGS] & NEW_PARAMETERS) {
+		words[FLAGS] &= ~NEW_PARAMETERS;
+		if (!RunSubroutine(gp, codeAt + TAKE_UP_PARAMETERS, state)) return false;
+	}
+	const Frame frame = { gp.x, words, gp.x + words[BLOCK_ADDRESSES] };
 	gp.RunList(state + LINES_OUT);
 	uint32_t send[BLOCK];
 	frame.TakeSend(send);
+	// this fades the blocks of the delays on the move, so it comes before anything uses them
+	const bool moving = words[DELAYS_MOVING] != 0 || !(words[GAINS_MOVING] & WORD_SIGN);
+	if (moving && !RunSubroutine(gp, codeAt + MOVE_ON, state)) return false;
 	frame.Early();
 	frame.Tank();
 	frame.Sums();
@@ -209,6 +232,7 @@ void RunReverbEffect(GpEngine & gp, uint32_t state) {
 	frame.Outs();
 	memcpy(frame.At(INPUT), send, sizeof send);
 	gp.RunList(state + LINES_IN);
+	return true;
 }
 
 }  // namespace jet2audio
