@@ -314,6 +314,15 @@ HOST_EDITS = [
      '\tg_options.vsync = true;   // the screen always waits for its blank (gxm/present_vita.cpp)\n'
      '#endif\n'
      '\tFILE * file = fopen(IniPath(), "r");\n', 1, "the disc's tick rate, camera and songs"),
+    ('window.cpp', 'extern "C" int HostDiscFileExists(const char * name);   // host/files.cpp\n',
+     'extern "C" int HostDiscFileExists(const char * name);   // host/files.cpp\n'
+     'extern "C" int jet2_player_language(void);   // jet2/port/host/player_language.cpp\n', 1, 'for the next'),
+    ('window.cpp', '\t\tlanguage = g_options.language < 0 ? 1 : g_options.language;\n',
+     '#ifdef __vita__   // none chosen: a European disc is played in the language of the Vita\'s settings\n'
+     '\t\tif (g_options.language < 0 && HostDiscFileExists("D:\\\\Media\\\\Mark\\\\List_ita.bin")) '
+     'g_options.language = jet2_player_language();\n'
+     '#endif\n'
+     '\t\tlanguage = g_options.language < 0 ? 1 : g_options.language;\n', 1, "a PAL disc in the player's language"),
     ('crt.cpp', 'constexpr unsigned PLACES = 1u << 20;',
      '#ifdef __vita__\n'
      'constexpr unsigned PLACES = 1u << 16;   // 256 KB of table instead of 4 MB; further blocks are not checked\n'
