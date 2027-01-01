@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "fake_memory.h"
+#include "msaa.h"
 #include "targets.h"
 
 using namespace jet2gxm;
@@ -33,6 +34,29 @@ TEST_CASE("a depth target has 32-sample tiles: a float depth plane, then a stenc
     CHECK(picture.bytes == 2001920);
     CHECK(depth_layout(1, 1).bytes == 5120);
     CHECK(picture.stencil_offset % 16 == 0);
+}
+
+TEST_CASE("2x multisampling is for the 3D picture: a colour target and the game's depth buffer, 640x480 or more") {
+    CHECK(scene_multisampled(true, true, 960, 544));
+    CHECK(scene_multisampled(true, true, 768, 580));   // a boost's picture
+    CHECK(scene_multisampled(true, true, 640, 480));
+    CHECK_FALSE(scene_multisampled(false, true, 960, 544));
+    CHECK_FALSE(scene_multisampled(true, false, 960, 544));   // the HUD, blits, clears, the picture on the display
+    CHECK_FALSE(scene_multisampled(true, true, 639, 480));
+    CHECK_FALSE(scene_multisampled(true, true, 640, 479));
+    CHECK_FALSE(scene_multisampled(true, true, 192, 145));   // a shadow
+}
+
+TEST_CASE("a 2x depth buffer holds two samples a pixel down its rows: the same stride, the stencil plane further on") {
+    const DepthLayout vga = depth_layout(640, 480, true);
+    CHECK(vga.stride_samples == 640);
+    CHECK(vga.rows == 960);
+    CHECK(vga.stencil_offset == 2457600);
+    CHECK(vga.bytes == 3072000);
+    const DepthLayout boost = depth_layout(768, 580, true);
+    CHECK(boost.stride_samples == 768);
+    CHECK(boost.rows == 1216);   // 580 is 608 rows of pixels in whole tiles, each row two samples high
+    CHECK(boost.bytes == 768 * 1216 * 5);
 }
 
 namespace {
@@ -69,6 +93,7 @@ TEST_CASE("the pool makes colour and depth targets and frees them after their la
     REQUIRE_MESSAGE(depth != nullptr, f.err);
     CHECK(colour->kind == TargetKind::Colour);
     CHECK(depth->kind == TargetKind::Depth);
+    CHECK(depth->depth_msaa.rows == 0);
     CHECK(f.arena.stats().live_bytes == 1228800 + 1536000);
 
     f.pool.note_use(*colour, 4);
@@ -80,6 +105,20 @@ TEST_CASE("the pool makes colour and depth targets and frees them after their la
     f.pool.retire(4);
     CHECK(f.arena.stats().live_bytes == 0);
     CHECK(f.pool.live_count() == 0);
+}
+
+TEST_CASE("a pool told that scenes may be multisampled makes the picture's depth buffers large enough for both") {
+    Fixture f;
+    f.pool.allow_multisampled_depth();
+    Target* big = f.pool.create(target_desc(640, 480, gpu::FORMAT_DEPTH), f.err);
+    REQUIRE_MESSAGE(big != nullptr, f.err);
+    CHECK(big->depth.bytes == 1536000);
+    CHECK(big->depth_msaa.rows == 960);
+    CHECK(f.arena.stats().live_bytes == 3072000);
+    Target* small = f.pool.create(target_desc(192, 145, gpu::FORMAT_DEPTH), f.err);
+    REQUIRE_MESSAGE(small != nullptr, f.err);
+    CHECK(small->depth_msaa.rows == 0);   // its scenes are never multisampled
+    CHECK(f.arena.stats().live_bytes == 3072000 + depth_layout(192, 145).bytes);
 }
 
 TEST_CASE("samples are ignored: a multisampled request gets a single-sampled target") {
