@@ -145,7 +145,6 @@ typedef uint32_t DWORD;   // 32 bits on the Vita
 struct StageVisual { UINT visibleCount; };
 struct StageVisuals { UINT count; struct { void * p; } regions; };
 struct CStageRegions { StageVisuals * visuals; DWORD visible[8]; };
-extern "C" int jet2_region_boxes_on(void) { return 1; }
 namespace patched {
 #include "patched.inc"
 }

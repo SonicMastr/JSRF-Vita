@@ -144,12 +144,12 @@ triangles found, and their records, are the game's byte for byte.
 | `JET2_M40_COUNT=1` | a line a second (`m40:`): the walks' time a step and what they tested |
 | `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the boxes or the filter would have passed over, and must be 0 |
 
-## The stage's regions (`JET2_REGION_BOXES`)
+## The stage's regions
 
 A stage is divided into regions, and the game asks for the region of the camera, of every lit object and of whatever
 moved out of its region by testing one region after the other. `game/region_boxes.h` keeps a box around each region's
 places from the moment the stage is loaded, and only the regions whose box has the place are tested, in the game's order.
-The answers are the game's. `JET2_REGION_BOXES=0` tests them all, as before.
+The last answers are remembered by the place, since objects at rest ask again every tick. The answers are the game's.
 
 ## Two ways in one run (`JET2_AB`)
 

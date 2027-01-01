@@ -15,9 +15,6 @@
 #include "region_boxes.h"
 #include "volume_inside.h"
 
-static bool g_on = true;
-extern "C" int jet2_region_boxes_on(void) { return g_on; }
-
 typedef unsigned int UINT;
 typedef int BOOL;
 typedef uint32_t DWORD;
@@ -235,8 +232,8 @@ static void random_regions() {
     print("random", sum);
 }
 
-// Without boxes, every region is asked: the switch, regions that are not those of the boxes, more than there are bits
-// for, and no stage.
+// Without boxes, every region is asked: regions that are not those of the boxes, more than there are bits for, and no
+// stage.
 static void without_boxes() {
     Stage stage = random_stage(), other = random_stage();
     while (stage.regions.size() < 20) stage = random_stage();
@@ -245,20 +242,14 @@ static void without_boxes() {
     port.setFirstMember(&stage.visuals);
     D3DVECTOR middle = stage.corners[0];
     port.FindRegion(&middle, -1);
-    for (bool on : {false, true}) {   // an answer remembered is used only with the switch
-        g_on = on, g_tests = 0;
-        port.FindRegion(&middle, -1);
-        CHECK((g_tests == 0) == on);
-    }
+    g_tests = 0, port.FindRegion(&middle, -1);
+    CHECK(g_tests == 0);   // remembered
     original::CStageRegions game = {};
     game.visuals = port.visuals = &other.visuals;   // another stage's regions, without its boxes: no answer of this one
     CHECK(port.FindRegion(&middle, -1) == game.FindRegion(&middle, -1));
     const float place[3] = {1000, 50000, 1000};
     CHECK(jet2_regions::Near(&stage.visuals, place).from(0) > 0);
     CHECK(jet2_regions::Near(&other.visuals, place).from(0) == 0);
-    g_on = false;
-    CHECK(jet2_regions::Near(&stage.visuals, place).from(0) == 0);
-    g_on = true;
     UINT listed = 0;
     for (const StageVisual & region : other.regions) listed += region.visibleCount;
     CHECK(jet2_regions::listed<StageVisual>(&other.visuals) == listed);

@@ -18,8 +18,6 @@
 //
 // The regions never change after the load. setFirstMember makes the boxes of the stage it is given and forgets the
 // answers of the one before; a question about other regions than those is answered without both.
-//
-//   JET2_REGION_BOXES=0   every region is asked, as before (a switch of profile/ab_switch.h)
 #pragma once
 
 #include <math.h>
@@ -29,8 +27,6 @@
 #include <initializer_list>
 
 #include "box_eights.h"
-
-extern "C" int jet2_region_boxes_on(void);   // profile/region_switch.cpp
 
 namespace jet2_regions {
 
@@ -186,8 +182,7 @@ template <class Region, class Visuals> uint32_t listed(const Visuals * visuals) 
 
 // The region of a place: the answer to the same question before, or what `search` finds.
 template <class Search> int answered(const void * visuals, const float * place, int hint, Search search) {
-    if (kept.of != visuals || visuals == NULL || hint < -1 || hint >= (int)kMost || jet2_region_boxes_on() == 0)
-        return search();
+    if (kept.of != visuals || visuals == NULL || hint < -1 || hint >= (int)kMost) return search();
     uint32_t bits[3];
     memcpy(bits, place, sizeof bits);
     const uint16_t asked = (uint16_t)(hint + 1);
@@ -205,10 +200,7 @@ template <class Search> int answered(const void * visuals, const float * place, 
 class Near {
 public:
     Near(const void * visuals, const float * place) : usable_(kept.of == visuals && near_enough(place)) {
-        if (!usable_ || jet2_region_boxes_on() == 0) {
-            usable_ = false;
-            return;
-        }
+        if (!usable_) return;
         const float32x4_t at = vcombine_f32(vld1_f32(place), vld1_dup_f32(place + 2));
         const uint16x4_t steps = vqmovn_u32(jet2_boxes::whole(at, kept.origin, kept.steps));
         x_ = vdupq_lane_u16(steps, 0);
@@ -244,7 +236,7 @@ private:
         eight_ = eight;
     }
 
-    bool usable_;
+    const bool usable_;
     uint16x8_t x_, y_, z_;
     uint32_t eight_ = ~0u, near_ = 0;
 };
