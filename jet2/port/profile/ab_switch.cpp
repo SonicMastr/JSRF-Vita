@@ -34,10 +34,6 @@ bool fixed_value(const char* name, bool otherwise) {
 
 Switch::Switch(const char* name, bool on) : name_(name), default_(on), on_(on), next_(first) { first = this; }
 
-bool Switch::can_be_on() const {
-    return listed(std::getenv("JET2_AB"), name_) || fixed_value(name_, default_);
-}
-
 void start(void (*log)(const char*)) {
     say = log;
     any_alternates = false;

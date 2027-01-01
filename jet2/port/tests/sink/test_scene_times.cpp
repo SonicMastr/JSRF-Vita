@@ -26,7 +26,7 @@ TEST_CASE("scene times: two waiters stamp each scene and the report has a line a
             REQUIRE(times.prepare(vertex, fragment));
             CHECK((vertex.address != fragment.address));
             CHECK(vertex.value != 0);
-            info.multisampled = place == 1;
+            info.samples = place == 1 ? 2 : 1;
             times.submitted(info, place);
         }
     }

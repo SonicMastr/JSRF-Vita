@@ -120,10 +120,15 @@ DEVICE_PATCHES = [
     ('device.cpp', '\ts_geometryBytes += bytes;\n\te.bytes = bytes;\n',
      '\t// [jet2/port/gxm] what the geometry memory gave: the vertices may be stored smaller than float4s\n'
      '\te.bytes = jet2_gxm_geometry_bytes(bytes);\n\ts_geometryBytes += e.bytes;\n'),
+
+    # --- device.cpp: a boost's picture of the scene, 768x580 on a screen of 960x544, has the samples of the setting
+    # too, and with them its depth buffer (msaa.h); a shadow, 192x145, has not ---
+    ('device.cpp', 'if (t->hostWidth == s_backWidth && t->hostHeight == s_backHeight) t->samples = ',
+     'if (t->wide && t->hostWidth * 2 >= s_backWidth && t->hostHeight * 2 >= s_backHeight) t->samples = '),
 ]
 
 
 def host_edits():
     """The same as entries of jet2/port/build/edits.py's HOST_EDITS: (file, text, replacement, occurrences, why)."""
-    return [(name, old, new, 1, 'constant generations and kept vertex types for the GXM renderer')
+    return [(name, old, new, 1, 'the numbers, vertex types and samples the GXM renderer needs')
             for name, old, new in DEVICE_PATCHES]

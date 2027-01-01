@@ -36,29 +36,6 @@ TEST_CASE("a depth target has 32-sample tiles: a float depth plane, then a stenc
     CHECK(picture.stencil_offset % 16 == 0);
 }
 
-TEST_CASE("2x multisampling is for the 3D picture: a colour target and the game's depth buffer, 640x480 or more") {
-    CHECK(scene_multisampled(true, true, 960, 544));
-    CHECK(scene_multisampled(true, true, 768, 580));   // a boost's picture
-    CHECK(scene_multisampled(true, true, 640, 480));
-    CHECK_FALSE(scene_multisampled(false, true, 960, 544));
-    CHECK_FALSE(scene_multisampled(true, false, 960, 544));   // the HUD, blits, clears, the picture on the display
-    CHECK_FALSE(scene_multisampled(true, true, 639, 480));
-    CHECK_FALSE(scene_multisampled(true, true, 640, 479));
-    CHECK_FALSE(scene_multisampled(true, true, 192, 145));   // a shadow
-}
-
-TEST_CASE("a 2x depth buffer holds two samples a pixel down its rows: the same stride, the stencil plane further on") {
-    const DepthLayout vga = depth_layout(640, 480, true);
-    CHECK(vga.stride_samples == 640);
-    CHECK(vga.rows == 960);
-    CHECK(vga.stencil_offset == 2457600);
-    CHECK(vga.bytes == 3072000);
-    const DepthLayout boost = depth_layout(768, 580, true);
-    CHECK(boost.stride_samples == 768);
-    CHECK(boost.rows == 1216);   // 580 is 608 rows of pixels in whole tiles, each row two samples high
-    CHECK(boost.bytes == 768 * 1216 * 5);
-}
-
 namespace {
 struct Fixture {
     FakeMemory memory;
@@ -107,21 +84,38 @@ TEST_CASE("the pool makes colour and depth targets and frees them after their la
     CHECK(f.pool.live_count() == 0);
 }
 
-TEST_CASE("a pool told that scenes may be multisampled makes the picture's depth buffers large enough for both") {
-    Fixture f;
-    f.pool.allow_multisampled_depth();
-    Target* big = f.pool.create(target_desc(640, 480, gpu::FORMAT_DEPTH), f.err);
-    REQUIRE_MESSAGE(big != nullptr, f.err);
-    CHECK(big->depth.bytes == 1536000);
-    CHECK(big->depth_msaa.rows == 960);
-    CHECK(f.arena.stats().live_bytes == 3072000);
-    Target* small = f.pool.create(target_desc(192, 145, gpu::FORMAT_DEPTH), f.err);
-    REQUIRE_MESSAGE(small != nullptr, f.err);
-    CHECK(small->depth_msaa.rows == 0);   // its scenes are never multisampled
-    CHECK(f.arena.stats().live_bytes == 3072000 + depth_layout(192, 145).bytes);
+// SDK sample api_libgxm/basic/main.c: with 4x the samples double in X and Y, with 2x in Y only.
+TEST_CASE("a multisampled depth buffer holds a value a sample") {
+    const DepthLayout one = depth_layout(960, 544), two = depth_layout(960, 544, 2), four = depth_layout(960, 544, 4);
+    CHECK(one.stride_samples == 960);
+    CHECK(one.rows == 544);
+    CHECK(two.stride_samples == 960);
+    CHECK(two.rows == 1088);
+    CHECK(four.stride_samples == 1920);
+    CHECK(four.rows == 1088);
+    CHECK(four.stencil_offset == 1920 * 1088 * 4);
+    CHECK(four.bytes == 4 * one.bytes);
+    const DepthLayout boost = depth_layout(770, 580, 4);   // whole tiles of pixels, then doubled
+    CHECK(boost.stride_samples == 1600);
+    CHECK(boost.rows == 1216);
 }
 
-TEST_CASE("samples are ignored: a multisampled request gets a single-sampled target") {
+TEST_CASE("a depth buffer asked for with samples is large enough for scenes with them and without") {
+    for (const uint32_t samples : {2u, 4u}) {
+        Fixture f;
+        gpu::TextureDesc desc = target_desc(320, 240, gpu::FORMAT_DEPTH);
+        desc.samples = samples;
+        Target* depth = f.pool.create(desc, f.err);
+        REQUIRE_MESSAGE(depth != nullptr, f.err);
+        CHECK(depth->samples == samples);
+        CHECK(depth->depth.rows == 256);
+        CHECK(depth->depth_msaa.rows == 512);
+        CHECK(depth->depth_msaa.stride_samples == (samples == 4 ? 640 : 320));
+        CHECK(f.arena.stats().live_bytes == depth_layout(320, 240, samples).bytes);
+    }
+}
+
+TEST_CASE("a colour target is one colour a pixel, whatever samples it asks for") {
     Fixture f;
     gpu::TextureDesc d = target_desc(64, 64);
     d.samples = 4;

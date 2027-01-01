@@ -11,6 +11,11 @@
 
 namespace jet2gxm {
 
+// The mode of a scene with 1, 2 or 4 samples a pixel, which its render target and its fragment programs are made for.
+inline SceGxmMultisampleMode multisample_mode(uint32_t samples) {
+    return samples == 4 ? SCE_GXM_MULTISAMPLE_4X : samples == 2 ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE;
+}
+
 bool init_colour_surface(SceGxmColorSurface& out, const ColourLayout& layout, uint8_t* memory, std::string& err);
 // The colour target as a texture: linear, no mips. A linear non-power-of-two texture is to be sampled with clamp
 // addressing (assumed; the sampler is the draw's).
@@ -29,12 +34,12 @@ void set_depth_persistence(SceGxmDepthStencilSurface& surface, bool load, bool s
 // uncached contiguous block we allocate (M17's choice; the guide allows SCE_UID_INVALID_UID instead), never mapped.
 class RenderTargetCache {
 public:
-    // The budget's contiguous MiB blocks (memory.h kTargetSizes); a 2x target is a size of its own.
+    // The budget's contiguous MiB blocks (memory.h kTargetSizes); a multisampled target is a size of its own.
     static constexpr uint32_t kMaxSizes = 16;
 
     ~RenderTargetCache() { destroy_all(); }
     // Null and `err` when the size cannot be made. `scenes_per_frame` is used when the size is first made.
-    SceGxmRenderTarget* get(uint32_t width, uint32_t height, uint32_t scenes_per_frame, bool multisampled,
+    SceGxmRenderTarget* get(uint32_t width, uint32_t height, uint32_t scenes_per_frame, uint32_t samples,
                             std::string& err);
     // Only when the GPU is idle (sceGxmFinish).
     void destroy_all();
@@ -42,7 +47,7 @@ public:
 private:
     struct Size {
         uint32_t width, height;
-        bool multisampled;
+        uint32_t samples;
         SceGxmRenderTarget* target;
         SceUID driver_memory;
     };

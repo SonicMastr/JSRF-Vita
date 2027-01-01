@@ -25,8 +25,9 @@ struct SurfaceState {
     float z = 0;
     uint8_t stencil = 0;
     bool stored = false;           // depth buffers: a scene has stored contents to load
-    // And in which mode (msaa.h): depth is stored a value a sample, so a scene of the other mode cannot load it.
-    bool stored_multisampled = false;
+    // And for how many samples a pixel (msaa.h): depth is stored a value a sample, so a scene with another number
+    // cannot load it.
+    uint8_t stored_samples = 1;
 };
 
 // What a new scene does first.
@@ -51,8 +52,8 @@ public:
         return open_ && colour == colour_ && (depth == nullptr || depth == depth_);
     }
     // Opens a scene on the targets, taking their pending clears. The open scene must have been ended.
-    // `multisampled`: the scene is a 2x one.
-    SceneStart begin(SurfaceState* colour, SurfaceState* depth, bool multisampled = false);
+    // `samples`: of the scene, a pixel.
+    SceneStart begin(SurfaceState* colour, SurfaceState* depth, uint8_t samples = 1);
     void end() { open_ = false; }
     // A clear: true when it belongs to the open scene and is to be drawn there now; false when it is kept for the next
     // scene of that target.

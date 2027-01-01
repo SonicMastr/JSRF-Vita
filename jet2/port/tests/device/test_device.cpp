@@ -194,7 +194,6 @@ TEST_CASE("device: what the host asks once is answered without a record") {
     h.drain();
     h.render.clear();
     CHECK(std::string(h.device->Name()) == "gxm");
-    CHECK(h.device->Samples(8) == 1);
     CHECK(h.device->ShaderCached(gpu::STAGE_PIXEL, "anything"));
     CHECK_FALSE(h.device->SetHdr(true));
     h.device->Resize(100, 100);
@@ -638,17 +637,22 @@ TEST_CASE("device: a released texture's memory is kept until the GPU has finishe
     CHECK(third->stored->data() == memory);
 }
 
-// The render thread makes the 2x surfaces over this memory (gxm/msaa.h), so the device sizes it at creation.
-TEST_CASE("device: depth buffers have room for 2x scenes only when JET2_GXM_MSAA may be on") {
-    for (const bool msaa : {false, true}) {
-        msaa ? setenv("JET2_GXM_MSAA", "1", 1) : unsetenv("JET2_GXM_MSAA");
-        Harness h;
-        gpu::Texture* depth = h.device->CreateTexture(target_desc(960, 544, gpu::FORMAT_DEPTH), nullptr);
+TEST_CASE("device: a target can have 1, 2 or 4 samples a pixel, and a depth buffer has room for what it asks") {
+    Harness h;
+    CHECK(h.device->Samples(0) == 1);
+    CHECK(h.device->Samples(1) == 1);
+    CHECK(h.device->Samples(2) == 2);
+    CHECK(h.device->Samples(3) == 2);
+    CHECK(h.device->Samples(8) == 4);
+    for (const UINT samples : {1u, 2u, 4u}) {
+        gpu::TextureDesc desc = target_desc(960, 544, gpu::FORMAT_DEPTH);
+        desc.samples = samples;
+        gpu::Texture* depth = h.device->CreateTexture(desc, nullptr);
         REQUIRE(depth);
-        CHECK(depth->target->depth_msaa.rows == (msaa ? 1088u : 0u));
+        CHECK(depth->target->samples == samples);
+        CHECK(depth->target->depth_msaa.rows == (samples > 1 ? 1088u : 0u));
         h.device->Release(depth);
     }
-    unsetenv("JET2_GXM_MSAA");
 }
 
 TEST_CASE("device: releasing null or releasing geometry is recorded in order") {

@@ -230,11 +230,11 @@ class Menus(unittest.TestCase):
         rows = int(re.search(r'\bROWS = (\d+),', text).group(1))
         order = re.search(r'static const int s_order\[ROWS\] = \{([^}]*)\};', text).group(1)
         items = [' '.join(item.split()) for item in order.split(',')]
-        self.assertEqual(rows, 14)
+        self.assertEqual(rows, 15)
         self.assertEqual(len(items), rows)
         self.assertEqual(len(set(items)), rows)
-        for item, name in (('GRAPHICS + 6', 'anti-aliasing'), ('GRAPHICS + 15', 'custom music'), ('5', 'fullscreen'),
-                           ('GRAPHICS + 0', 'update rate'), ('GRAPHICS + 8', 'vsync'), ('GRAPHICS + 9', 'HDR'),
+        for item, name in (('GRAPHICS + 15', 'custom music'), ('5', 'fullscreen'), ('GRAPHICS + 0', 'update rate'),
+                           ('GRAPHICS + 8', 'vsync'), ('GRAPHICS + 9', 'HDR'),
                            ('HDR_WHITE', 'HDR brightness'), ('HDR_PEAK', 'HDR peak'),
                            ('GRAPHICS + 17', 'HDR HUD brightness'), ('MOUSE_SENS', 'mouse sensitivity'),
                            ('GRAPHICS + 5', 'anisotropic filtering')):
@@ -242,7 +242,7 @@ class Menus(unittest.TestCase):
         self.assertEqual(items[0], 'GRAPHICS + 11', 'freelook')
         # each group begins at its first row: the sound output, the resolution, the draw distance
         self.assertIn('AUDIO = 5, DISPLAY = 9, QUALITY = 11,', text)
-        self.assertEqual([items[5], items[9], items[11]], ['GRAPHICS + 14', '4', 'GRAPHICS + 1'])
+        self.assertEqual([items[5], items[9], items[11]], ['GRAPHICS + 14', '4', 'GRAPHICS + 6'])
 
     def test_the_settings_start_at_the_ports_defaults(self):
         read = function_text(window_text(), 'static void ReadOptions()')
@@ -265,9 +265,13 @@ class Menus(unittest.TestCase):
         read = function_text(text, 'static void ReadOptions()')
         self.assertIn('g_options.renderScale = std::clamp(g_options.renderScale, 50, 100);', read)
 
-    def test_an_old_settings_file_turns_no_anti_aliasing_on(self):
-        read = function_text(window_text(), 'static void ReadOptions()')
-        self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.msaa = 1;'))
+    def test_anti_aliasing_is_off_or_2x_and_starts_off(self):
+        text = window_text()
+        self.assertIn('static const int s_samples[] = { 1, 2 };', text)
+        read = function_text(text, 'static void ReadOptions()')
+        file = read.index('fopen(IniPath(), "r")')
+        self.assertLess(read.index('\tg_options.msaa = 1;'), file)
+        self.assertLess(file, read.index('\tg_options.msaa = g_options.msaa >= 2 ? 2 : 1;'))
 
     def test_an_old_settings_file_changes_no_texture_filter(self):
         read = function_text(window_text(), 'static void ReadOptions()')

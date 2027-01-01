@@ -1,5 +1,7 @@
 #include "programs_vita.h"
 
+#include "targets_vita.h"
+
 namespace jet2::gxm {
 namespace {
 
@@ -82,7 +84,7 @@ void* GxmPatcher::create_fragment_program(uintptr_t id, const FragmentPatch& pat
     // (build_bank.py refuses one that does not; SDK Graphics Internals Guide 4.5).
     if (!succeeded(sceGxmShaderPatcherCreateFragmentProgram(
             patcher_, patcher_id(id), static_cast<SceGxmOutputRegisterFormat>(patch.format),
-            patch.multisampled ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE, patch.blended ? &blend : nullptr,
+            jet2gxm::multisample_mode(patch.samples), patch.blended ? &blend : nullptr,
             nullptr, &program)))
         return nullptr;
     return program;

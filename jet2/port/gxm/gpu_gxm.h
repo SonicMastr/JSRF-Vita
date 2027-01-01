@@ -23,6 +23,7 @@
 #include "gpu.h"
 #include "gpu_progress.h"
 #include "memory.h"
+#include "msaa.h"
 #include "objects.h"
 #include "render_platform.h"
 #include "resources.h"
@@ -92,7 +93,7 @@ public:
                                   UINT index_count) override;
     void Release(gpu::Geometry* geometry) override;
     void Submit(const gpu::Draw& draw) override;
-    UINT Samples(UINT) override { return 1; }  // targets are single-sampled (targets.h)
+    UINT Samples(UINT wanted) override { return jet2gxm::samples_possible(wanted); }
     void EndFrame(gpu::Texture* back, UINT width, UINT height) override;
     // Ends the frame record. Waits while the render thread is still on the frame before: at most one frame ahead.
     void Present() override;

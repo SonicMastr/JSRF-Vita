@@ -74,11 +74,11 @@ void set_depth_persistence(SceGxmDepthStencilSurface& surface, bool load, bool s
 }
 
 SceGxmRenderTarget* RenderTargetCache::get(uint32_t width, uint32_t height, uint32_t scenes_per_frame,
-                                           bool multisampled, std::string& err) {
+                                           uint32_t samples, std::string& err) {
     for (const Size& size : sizes_)
-        if (size.width == width && size.height == height && size.multisampled == multisampled) return size.target;
+        if (size.width == width && size.height == height && size.samples == samples) return size.target;
     const std::string name = "render target " + std::to_string(width) + "x" + std::to_string(height) +
-                             (multisampled ? " (2x msaa)" : "");
+                             (samples > 1 ? " (" + std::to_string(samples) + "x msaa)" : "");
     if (width == 0 || height == 0 || width > kMaxTargetSize || height > kMaxTargetSize || sizes_.size() >= kMaxSizes) {
         err = name + ": bad size, or " + std::to_string(kMaxSizes) + " sizes exist already";
         return nullptr;
@@ -89,7 +89,7 @@ SceGxmRenderTarget* RenderTargetCache::get(uint32_t width, uint32_t height, uint
     params.width = uint16_t(width);
     params.height = uint16_t(height);
     params.scenesPerFrame = uint16_t(std::min(std::max(scenes_per_frame, 1u), 8u));
-    params.multisampleMode = multisampled ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE;
+    params.multisampleMode = multisample_mode(samples);
     params.multisampleLocations = 0;
     params.driverMemBlock = -1;   // SCE_UID_INVALID_UID while asking for the size
 
@@ -115,7 +115,7 @@ SceGxmRenderTarget* RenderTargetCache::get(uint32_t width, uint32_t height, uint
         err = name + ": " + code_text("sceGxmCreateRenderTarget", status);
         return nullptr;
     }
-    sizes_.push_back({width, height, multisampled, target, uid});
+    sizes_.push_back({width, height, samples, target, uid});
     return target;
 }
 

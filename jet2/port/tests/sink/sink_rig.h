@@ -16,7 +16,6 @@
 #include "fake_gxm.h"
 #include "fake_memory.h"
 #include "gxm_sink.h"
-#include "msaa.h"
 #include "render_loop.h"
 #include "ring.h"
 #include "wake.h"
@@ -68,7 +67,7 @@ private:
     std::map<void*, std::unique_ptr<std::vector<uint32_t>>> blocks_;
 };
 
-// Programs are their names: "v<tag>/<stride>/<index width>" and "f<tag>[:m<mask>][:2x]".
+// Programs are their names: "v<tag>/<stride>/<index width>" and "f<tag>[:m<mask>][:2x|:4x]".
 class Patcher : public PatcherBackend {
 public:
     bool register_program(const void* gxp, uint32_t, uintptr_t* id) override {
@@ -82,7 +81,7 @@ public:
     }
     void* create_fragment_program(uintptr_t id, const FragmentPatch& patch) override {
         return keep("f" + std::to_string(id) + (patch.blended ? ":m" + std::to_string(patch.color_mask) : "") +
-                    (patch.multisampled ? ":2x" : ""));
+                    (patch.samples > 1 ? ":" + std::to_string(patch.samples) + "x" : ""));
     }
     void release_vertex_program(void*) override {}
     void release_fragment_program(void*) override {}
@@ -229,8 +228,6 @@ struct Rig {
         config.log_context = &sink_lines;
         sink = std::make_unique<GxmSink>(config, SinkServices{memory, staging, worker, bank, *cache, progress});
         std::string err;
-        // As the device does before any target exists (gpu_gxm.cpp).
-        if (jet2gxm::msaa_possible()) storage.targets.allow_multisampled_depth();
         REQUIRE_MESSAGE(sink->init(err), err);
         player = std::make_unique<Player>(ring, *sink);
         create_game_shaders();
@@ -272,11 +269,13 @@ struct Rig {
         create_shader(cut_shader, gpu::STAGE_PIXEL, "ps_cut", 0);   // its alpha test discards
         play();
     }
-    void create_target(gpu::Texture& texture, uint32_t width, uint32_t height, gpu::Format format = gpu::FORMAT_BGRA8) {
+    void create_target(gpu::Texture& texture, uint32_t width, uint32_t height, gpu::Format format = gpu::FORMAT_BGRA8,
+                       uint32_t samples = 1) {
         texture.desc.width = width;
         texture.desc.height = height;
         texture.desc.format = format;
         texture.desc.target = true;
+        texture.desc.samples = samples;
         std::string err;
         texture.target = storage.targets.create(texture.desc, err);
         REQUIRE_MESSAGE(texture.target != nullptr, err);

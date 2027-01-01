@@ -172,13 +172,15 @@ symbols: they are in [`buttons/`](buttons), and PrepareGame puts them into your 
 another way the port draws the same ones itself.
 
 Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without Mouse
-Sensitivity, Fullscreen, Update Rate, VSync, HDR, anti-aliasing, Anisotropic Filtering and custom music, and start at
-values made for the Vita: 960x544, the Xbox's draw distances and Freelook off. Freelook lets the right stick turn the
+Sensitivity, Fullscreen, Update Rate, VSync, HDR, Anisotropic Filtering and custom music, and start at values made for
+the Vita: 960x544, the Xbox's draw distances, no anti-aliasing and Freelook off. Freelook lets the right stick turn the
 camera round your character. Until you turn it on, the stick does what it does on the Xbox. Your choices are kept in
 `ux0:data/jsrf/jsrf.ini`.
 
 - Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen; the
   render scale goes no higher than 100%.
+- Anti-aliasing is off or 2x, which smooths the edges of the 3D picture and changes at once. It costs GPU time: the
+  heaviest places, such as the Skyscraper District, fall below 60 frames a second with it.
 - Vibration only does something on a PlayStation TV: a Vita has no motor.
 
 A European (PAL) disc has more languages. With one the game starts in the language of the Vita's settings when that is

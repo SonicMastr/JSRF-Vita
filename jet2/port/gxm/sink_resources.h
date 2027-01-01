@@ -31,9 +31,9 @@ struct TextureEntry {
     bool converted = false;                    // a sampled texture's memory has been seen written
     ColourSurface colour_surface{};
     DepthSurface depth_surface{};
-    // The same memory laid out for a 2x scene (msaa.h), when the target was made large enough for one.
+    // The same memory laid out for a multisampled scene (msaa.h), and its samples a pixel; 1: there is none.
     DepthSurface msaa_depth_surface{};
-    bool has_msaa_depth = false;
+    uint8_t samples = 1;
     SurfaceState surface;                      // the scene planner's view of a target
     size_t slot = 0;                           // in TextureRecords
 };

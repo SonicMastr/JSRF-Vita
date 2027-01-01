@@ -102,7 +102,7 @@ struct ProgramsKey {
     const gpu::Shader* vertex = nullptr;
     const gpu::Shader* pixel = nullptr;
     const jet2gxm::VertexLayout* layout = nullptr;
-    uint32_t form = 0;        // stride (16 bits), index32, without_blur, without_test, without_scale, target, msaa
+    uint32_t form = 0;        // stride (16 bits), index32, without_blur, without_test, without_scale, target, samples
     uint32_t state[6] = {};   // gpu::State's bytes, its blending off where the draw's is
     bool operator==(const ProgramsKey& other) const {
         uint32_t differ = 0;
@@ -219,9 +219,9 @@ private:
     void complete_finished_frames();
     void wait_for_frame(uint32_t frame);
     void report(uint32_t frame);
-    bool make_render_targets();
+    bool make_render_targets(uint8_t samples);
     // The render target of a size and mode, for a scene that begins now. Null: it cannot be made.
-    RenderTarget* target_of(uint32_t width, uint32_t height, bool multisampled);
+    RenderTarget* target_of(uint32_t width, uint32_t height, uint8_t samples);
     // Gives the colour surface of the scene about to begin the scale its mode needs.
     void scale_for(ColourSurface* surface, bool multisampled);
     void check(int result);
@@ -259,12 +259,12 @@ private:
     TextureEntry* colour_ = nullptr;   // of the open scene
     TextureEntry* depth_ = nullptr;
     uint32_t width_ = 0, height_ = 0;  // of the open scene
-    bool multisampled_ = false;        // of the open scene
+    uint8_t samples_ = 1;              // of the open scene
 
-    // JET2_GXM_MSAA (msaa.h): whether the run may have it on, and what this frame does. The switch may turn at any
-    // moment; it is read once a frame so that all the frame's scenes are drawn the same way.
-    bool msaa_possible_ = false;
-    bool msaa_frame_ = false;
+    uint8_t made_for_ = 1;             // the samples make_render_targets last made targets for
+    // msaa.h msaa_wanted(), which may turn at any moment: read once a frame so that all the frame's scenes are drawn
+    // the same way.
+    bool msaa_frame_ = true;
 
     TextureEntry* picture_ = nullptr;   // the back buffer shown 1:1 by the last end_frame, or null
     int32_t home_ = -1;                 // the display buffer that holds its pixels; -1: its own memory does

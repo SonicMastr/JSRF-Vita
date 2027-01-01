@@ -356,21 +356,29 @@ TEST_CASE("a combination drawn before comes from the cache and allocates nothing
 TEST_CASE("a draw of a multisampled scene takes a fragment program patched for it, beside the other") {
     Fixture f;
     const DrawPrograms one = f.draw();
-    f.setup.multisampled = true;
+    f.setup.samples = 2;
     const DrawPrograms two = f.draw();
+    f.setup.samples = 4;
+    const DrawPrograms four = f.draw();
     CHECK(one.fragment != two.fragment);   // libgxm: a program must be made with the scene's mode
-    CHECK(one.vertex == two.vertex);       // the vertex program is the same in both
-    REQUIRE(f.backend.fragment_patches.size() == 2);
-    CHECK_FALSE(f.backend.fragment_patches[0].multisampled);
-    CHECK(f.backend.fragment_patches[1].multisampled);
+    CHECK(one.fragment != four.fragment);
+    CHECK(two.fragment != four.fragment);
+    CHECK(one.vertex == two.vertex);       // the vertex program is the same in all
+    CHECK(one.vertex == four.vertex);
+    REQUIRE(f.backend.fragment_patches.size() == 3);
+    CHECK(f.backend.fragment_patches[0].samples == 1);
+    CHECK(f.backend.fragment_patches[1].samples == 2);
+    CHECK(f.backend.fragment_patches[2].samples == 4);
     CHECK(f.backend.vertex_patches.size() == 1);
-    // The switch turns between frames: both are kept.
-    f.setup.multisampled = false;
+    // The setting changes between frames: all are kept.
+    f.setup.samples = 1;
     CHECK(f.draw().fragment == one.fragment);
-    f.setup.multisampled = true;
+    f.setup.samples = 2;
     CHECK(f.draw().fragment == two.fragment);
-    CHECK(f.backend.fragment_patches.size() == 2);
-    CHECK(f.cache->stats().fragment_programs == 2);
+    f.setup.samples = 4;
+    CHECK(f.draw().fragment == four.fragment);
+    CHECK(f.backend.fragment_patches.size() == 3);
+    CHECK(f.cache->stats().fragment_programs == 3);
 }
 
 TEST_CASE("each part of the key patches what it should and no more") {

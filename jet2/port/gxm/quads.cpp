@@ -86,7 +86,7 @@ bool Quads::draw(uint32_t width, uint32_t height, const Corner (&corners)[4], co
     setup.pixel = &pixel_;
     setup.state = &state;
     setup.stride = sizeof(Corner);
-    setup.multisampled = multisampled_;
+    setup.samples = samples_;
     DrawPrograms programs;
     if (!programs_.programs_for(setup, &programs)) return false;
 

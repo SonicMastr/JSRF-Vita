@@ -21,12 +21,12 @@ ColourLayout colour_layout(uint32_t width, uint32_t height) {
     return layout;
 }
 
-DepthLayout depth_layout(uint32_t width, uint32_t height, bool multisampled) {
+DepthLayout depth_layout(uint32_t width, uint32_t height, uint32_t samples) {
     DepthLayout layout;
     layout.width = width;
     layout.height = height;
-    layout.stride_samples = align_up(width, kTileSize);
-    layout.rows = align_up(height, kTileSize) * (multisampled ? 2 : 1);   // 2x: two samples a pixel down a column
+    layout.stride_samples = align_up(width, kTileSize) * (samples == 4 ? 2 : 1);
+    layout.rows = align_up(height, kTileSize) * (samples >= 2 ? 2 : 1);
     // 4 bytes of depth a sample, then 1 byte of stencil. The depth plane is a multiple of 4096 bytes, so the stencil
     // plane is 16-byte aligned (SCE_GXM_DEPTHSTENCIL_SURFACE_ALIGNMENT).
     layout.stencil_offset = layout.stride_samples * layout.rows * 4;
@@ -60,8 +60,8 @@ Target* TargetPool::create(const gpu::TextureDesc& desc, std::string& err) {
     if (desc.format == gpu::FORMAT_DEPTH) {
         target->kind = TargetKind::Depth;
         target->depth = depth_layout(desc.width, desc.height);
-        if (multisampled_depth_ && msaa_size(desc.width, desc.height))
-            target->depth_msaa = depth_layout(desc.width, desc.height, true);
+        target->samples = samples_possible(desc.samples);
+        if (target->samples > 1) target->depth_msaa = depth_layout(desc.width, desc.height, target->samples);
         bytes = std::max(target->depth.bytes, target->depth_msaa.bytes);
     } else {
         target->colour = colour_layout(desc.width, desc.height);

@@ -43,7 +43,7 @@ ProgramsKey programs_key(const SinkDraw& draw, const DrawSetup& setup) {
     key.layout = setup.layout;
     key.form = setup.stride | uint32_t{setup.index32} << 16 | uint32_t{setup.without_blur} << 17 |
                uint32_t{setup.without_test} << 18 | uint32_t{setup.without_scale} << 19 |
-               static_cast<uint32_t>(setup.target) << 20 | uint32_t{setup.multisampled} << 31;
+               static_cast<uint32_t>(setup.target) << 20 | uint32_t{setup.samples} >> 1 << 30;
     static_assert(sizeof key.state == sizeof(gpu::State), "");
     std::memcpy(key.state, setup.state, sizeof key.state);
     return key;
@@ -105,9 +105,8 @@ GxmSink::GxmSink(const SinkConfig& config, const SinkServices& services)
 
 bool GxmSink::init(std::string& err) {
     if (!memory_.init(err) || spare_depth_.get(kDisplayWidth, kDisplayHeight, err) == nullptr) return false;
-    msaa_possible_ = jet2gxm::msaa_possible();
-    msaa_frame_ = msaa_possible_ && jet2gxm::msaa_wanted();
-    if (!make_render_targets()) {
+    msaa_frame_ = jet2gxm::msaa_wanted();
+    if (!make_render_targets(1)) {
         err = "gxm: cannot make the render targets of the screen and of a boost";
         return false;
     }
@@ -125,43 +124,42 @@ bool GxmSink::init(std::string& err) {
 // Making a render target is slow (Graphics Internals Guide line 479: at start-up, not in a frame), so those a stage needs
 // are made here: the screen's, and the two of a boost, which come with its first frame. The sizes are Jet2's (device.cpp,
 // HostSizeOf) for the game's 512x512 picture of the scene and its 128x128 ghost, 640x480 being 960x544. Any other size is
-// made when it is first drawn into.
-bool GxmSink::make_render_targets() {
+// made when it is first drawn into. Those of a number of samples are made with the first scene of the screen's size
+// that has them, after a change of the setting: not the ghost's, whose scenes have one.
+bool GxmSink::make_render_targets(uint8_t samples) {
     static constexpr struct { uint32_t width, height; } kSizes[] = {
         {kDisplayWidth, kDisplayHeight},
         {512 * kDisplayWidth / 640, 512 * kDisplayHeight / 480},
         {128 * kDisplayWidth / 640, 128 * kDisplayHeight / 480}};
-    for (const bool multisampled : {false, true}) {
-        for (const auto& size : kSizes) {
-            // A 2x target only where a scene can take it: they cost driver memory and time to make.
-            if (multisampled && !(msaa_possible_ && jet2gxm::msaa_size(size.width, size.height))) continue;
-            const uint64_t start = calls::now_us();
-            if (calls::render_target(config_.render_targets, size.width, size.height, kScenesPerTarget,
-                                     multisampled) == nullptr)
-                return false;
-            if (config_.log == nullptr) continue;
-            char line[96];
-            std::snprintf(line, sizeof line, "gxm: render target %ux%u%s made in %.1f ms", unsigned(size.width),
-                          unsigned(size.height), multisampled ? " (2x msaa)" : "",
-                          double(calls::now_us() - start) / 1000);
-            config_.log(config_.log_context, line);
-        }
+    made_for_ = samples;
+    for (const auto& size : kSizes) {
+        if (samples > 1 && size.width < kDisplayWidth / 2) continue;
+        const uint64_t start = calls::now_us();
+        if (calls::render_target(config_.render_targets, size.width, size.height, kScenesPerTarget, samples) == nullptr)
+            return false;
+        if (config_.log == nullptr) continue;
+        char line[96];
+        std::snprintf(line, sizeof line, "gxm: render target %ux%u, msaa %ux, made in %.1f ms", unsigned(size.width),
+                      unsigned(size.height), unsigned(samples), double(calls::now_us() - start) / 1000);
+        config_.log(config_.log_context, line);
     }
     return true;
 }
 
 // The settings menu's resolutions and render scales, each with the two pictures of a boost, are more sizes than the cache
 // holds. When it is full the GPU finishes, all of them go, and those still in use are made again as they are drawn into.
-RenderTarget* GxmSink::target_of(uint32_t width, uint32_t height, bool multisampled) {
-    RenderTarget* target = calls::render_target(config_.render_targets, width, height, kScenesPerTarget, multisampled);
+RenderTarget* GxmSink::target_of(uint32_t width, uint32_t height, uint8_t samples) {
+    if (samples > 1 && samples != made_for_ && width == kDisplayWidth && height == kDisplayHeight)
+        make_render_targets(samples);
+    RenderTarget* target = calls::render_target(config_.render_targets, width, height, kScenesPerTarget, samples);
     if (target != nullptr) return target;
     calls::finish(config_.context);
     calls::destroy_render_targets(config_.render_targets);
-    return calls::render_target(config_.render_targets, width, height, kScenesPerTarget, multisampled);
+    return calls::render_target(config_.render_targets, width, height, kScenesPerTarget, samples);
 }
 
 void GxmSink::scale_for(ColourSurface* surface, bool multisampled) {
-    // Asked first, so that a run without the switch makes no call at all.
+    // Asked first, so that a run without multisampling makes no call at all.
     if (calls::colour_surface_downscale(surface) != multisampled)
         calls::colour_surface_set_downscale(surface, multisampled);
 }
@@ -225,21 +223,18 @@ void GxmSink::wait_converted(TextureEntry& entry) {
 bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     Timed timed(current_frame_.scene_us);
     const TextureEntry* sized = colour != nullptr ? colour : depth;
-    const bool multisampled =
-        msaa_frame_ &&
-        jet2gxm::scene_multisampled(colour != nullptr, depth != nullptr, sized->width, sized->height) &&
-        depth->has_msaa_depth;
-    RenderTarget* target = target_of(sized->width, sized->height, multisampled);
+    const uint8_t samples = msaa_frame_ && colour != nullptr && depth != nullptr ? depth->samples : 1;
+    RenderTarget* target = target_of(sized->width, sized->height, samples);
     std::string error;
     DepthSurface* surface = depth == nullptr ? spare_depth_.get(sized->width, sized->height, error)
-                            : multisampled   ? &depth->msaa_depth_surface
+                            : samples > 1    ? &depth->msaa_depth_surface
                                              : &depth->depth_surface;
     if (target == nullptr || surface == nullptr) {
         ++stats_.errors;
         return false;
     }
     const SceneStart start = scenes_.begin(colour != nullptr ? &colour->surface : nullptr,
-                                           depth != nullptr ? &depth->surface : nullptr, multisampled);
+                                           depth != nullptr ? &depth->surface : nullptr, samples);
     const bool picture = colour != nullptr && colour == picture_;
     // The frame draws the picture straight into the display buffer only when its first scene clears it whole: the
     // buffer still holds the picture of three frames ago (the display buffers rotate).
@@ -256,12 +251,12 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     ColourSurface* drawn_into = to_display        ? presenter_.drawing().surface
                                 : colour != nullptr ? &colour->colour_surface
                                                     : nullptr;
-    if (drawn_into != nullptr) scale_for(drawn_into, multisampled);
+    if (drawn_into != nullptr) scale_for(drawn_into, samples > 1);
     check(calls::begin_scene(config_.context, target, to_display ? presenter_.drawing().sync : nullptr, drawn_into,
                              surface));
     state_.scene_began(config_.context);
-    quads_.scene_began(multisampled);
-    multisampled_ = multisampled;
+    quads_.scene_began(samples);
+    samples_ = samples;
     if (census_frame_) census_.scene_began(sized->width, sized->height);
     scene_info_ = SceneInfo{};
     scene_info_.width = static_cast<uint16_t>(sized->width);
@@ -274,7 +269,7 @@ bool GxmSink::begin_scene(TextureEntry* colour, TextureEntry* depth) {
     scene_info_.colour_clear = start.colour_quad;
     scene_info_.depth_clear = start.depth_quad || start.stencil_quad;
     scene_info_.display = to_display;
-    scene_info_.multisampled = multisampled;
+    scene_info_.samples = samples;
     colour_ = colour;
     depth_ = depth;
     width_ = sized->width;
@@ -606,7 +601,7 @@ bool GxmSink::submit(const SinkDraw& draw, bool timed) {
     setup.stride = static_cast<uint16_t>(stream.stride);
     setup.layout = stream.layout;
     setup.index32 = stream.index32;
-    setup.multisampled = multisampled_;   // the open scene's, which the draw may have joined
+    setup.samples = samples_;   // the open scene's, which the draw may have joined
     setup.without_blur = draw.without_blur;
     setup.without_scale = draw.without_scale;
     setup.without_test = !keep_alpha_test_ && removes_test(static_cast<AlphaDecision>(draw.alpha));
@@ -995,7 +990,7 @@ void GxmSink::present(uint32_t frame) {
     frame_start_home_ = home_;
     // Two frames in flight: this thread's scratch rotates on this, and the device's slots wait on what is reported.
     frame_ = frame + 1;
-    msaa_frame_ = msaa_possible_ && jet2gxm::msaa_wanted();   // for all the scenes of the frame that starts now
+    msaa_frame_ = jet2gxm::msaa_wanted();   // for all the scenes of the frame that starts now
     if (frame >= 2) wait_for_frame(frame - 2);
     complete_finished_frames();
 

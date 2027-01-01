@@ -124,7 +124,7 @@ void SceneTimes::report(void (*log)(void* context, const char* line), void* cont
                       "a scene: %.0f draws, %.0f vertices, %.0f indices; GPU ms vertex %.2f fragment %.2f, done after "
                       "end %.2f / %.2f",
                       place, sum.scenes, i.width, i.height, colour, i.depth ? "D24S8" : "spare", i.depth_load,
-                      i.depth_store, i.multisampled ? 2 : 1, i.colour_clear, i.depth_clear, each(sum.draws),
+                      i.depth_store, i.samples, i.colour_clear, i.depth_clear, each(sum.draws),
                       each(sum.vertices), each(sum.indices), each(sum.gpu_us[kVertex]) / 1000,
                       each(sum.gpu_us[kFragment]) / 1000, each(sum.latency_us[kVertex]) / 1000,
                       each(sum.latency_us[kFragment]) / 1000);

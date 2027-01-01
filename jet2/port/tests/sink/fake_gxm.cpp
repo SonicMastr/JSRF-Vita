@@ -18,7 +18,7 @@ struct Region {
 struct RenderTargetFake {
     uint32_t width, height;
     uint32_t scenes;   // as first asked, as the real cache keeps it
-    bool multisampled;
+    uint32_t samples;
 };
 
 struct State {
@@ -26,8 +26,8 @@ struct State {
     std::vector<Region> regions;
     uint32_t next_colour = 0, next_depth = 0, next_texture = 0;
     uint32_t next_display = 200;   // the display buffers' textures are t201 to t203
-    // by width, height and multisampling, as the real cache keeps one of each
-    std::map<std::tuple<uint32_t, uint32_t, bool>, std::unique_ptr<RenderTargetFake>> targets;
+    // by width, height and samples, as the real cache keeps one of each
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::unique_ptr<RenderTargetFake>> targets;
     size_t target_limit = SIZE_MAX;
     uint64_t time = 0;
     int context = 0;
@@ -49,14 +49,17 @@ void add(const char* format, ...) {
     state().log.push_back(text);
 }
 
+// What a line says of 1, 2 or 4 samples a pixel.
+const char* samples_text(uint32_t samples) { return samples == 4 ? " 4x" : samples == 2 ? " 2x" : ""; }
+
 }  // namespace
 
 namespace fake_gxm {
 
 void reset() { state() = State{}; }
 std::vector<std::string>& log() { return state().log; }
-uint32_t target_scenes(uint32_t width, uint32_t height, bool multisampled) {
-    const auto found = state().targets.find({width, height, multisampled});
+uint32_t target_scenes(uint32_t width, uint32_t height, uint32_t samples) {
+    const auto found = state().targets.find({width, height, samples});
     return found == state().targets.end() ? 0 : found->second->scenes;
 }
 
@@ -178,7 +181,7 @@ int begin_scene(GxmContext*, const RenderTarget* target, SyncObject* fragment_sy
     const auto* fake = reinterpret_cast<const RenderTargetFake*>(target);
     add("begin_scene %ux%u colour=%s%s depth=d%u sync=%s%s", fake->width, fake->height, colour == nullptr ? "-" : "c",
         colour == nullptr ? "" : std::to_string(colour->words[0]).c_str(), depth == nullptr ? 0u : depth->words[0],
-        fake_gxm::sync_name(fragment_sync).c_str(), fake->multisampled ? " msaa" : "");
+        fake_gxm::sync_name(fragment_sync).c_str(), samples_text(fake->samples));
     return 0;
 }
 int end_scene(GxmContext*, const Notification* vertex, const Notification* fragment) {
@@ -243,10 +246,10 @@ void colour_surface_set_downscale(ColourSurface* surface, bool downscale) {
 bool depth_surface_init(DepthSurface* out, const jet2gxm::DepthLayout& layout, uint8_t* memory) {
     *out = {};
     out->words[0] = ++state().next_depth;
-    // A layout with more rows than its height takes in 32-sample tiles is the 2x one.
-    const bool two = layout.rows != (layout.height + 31) / 32 * 32;
+    // A layout larger than its picture takes in 32-sample tiles is a multisampled one.
+    const uint32_t pixels = ((layout.width + 31) & ~31u) * ((layout.height + 31) & ~31u);
     add("depth_surface d%u %ux%u %s%s", out->words[0], layout.width, layout.height, fake_gxm::where(memory).c_str(),
-        two ? " 2x" : "");
+        samples_text(layout.stride_samples * layout.rows / pixels));
     return true;
 }
 void depth_surface_set(DepthSurface* surface, bool load, bool store, float background_depth,
@@ -255,11 +258,11 @@ void depth_surface_set(DepthSurface* surface, bool load, bool store, float backg
         background_stencil);
 }
 RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t scenes_per_frame,
-                            bool multisampled) {
-    const auto found = state().targets.find({width, height, multisampled});
+                            uint32_t samples) {
+    const auto found = state().targets.find({width, height, samples});
     if (found == state().targets.end() && state().targets.size() >= state().target_limit) return nullptr;
-    auto& slot = state().targets[{width, height, multisampled}];
-    if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame, multisampled});
+    auto& slot = state().targets[{width, height, samples}];
+    if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame, samples});
     return reinterpret_cast<RenderTarget*>(slot.get());
 }
 
