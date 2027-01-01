@@ -41,6 +41,7 @@ struct Numbers {
     uint32_t steps;                        // calledDuringExec's walks
     uint64_t walk_us;                      // RunQueries and QueryObjects
     uint32_t stage_full, stage_out, stage_kept;     // the game's path, thrown out by the filter, recorded
+    uint32_t stage_boxed;                  // passed over by the boxes kept since the load (triangle_boxes.h)
     uint32_t object_full, object_out, object_kept;
     uint32_t differ;                       // CHECK: recorded by the game, though the filter would throw it out
     uint32_t models, models_again;         // stage models transformed; of those, transformed before in this step
@@ -145,13 +146,15 @@ inline void end_step() {
     if (now - last_line < 1000000) return;
     last_line = now;
     const float steps = (float)numbers.steps;
-    char line[360];
+    char line[400];
     snprintf(line, sizeof line,
-             "m40: %u steps, %.0f us a step; stage %.0f full %.0f out %.1f kept, %.1f models (%.1f again, %.1f empty), "
-             "%.0f vertices (%.0f again); object %.0f full %.0f out %.1f kept; %u differ",
-             (unsigned)numbers.steps, numbers.walk_us / steps, numbers.stage_full / steps, numbers.stage_out / steps,
-             numbers.stage_kept / steps, numbers.models / steps, numbers.models_again / steps,
-             numbers.models_empty / steps, numbers.vertices / steps, numbers.vertices_again / steps,
+             "m40: %u steps, %.0f us a step; stage %.0f boxed %.0f full %.0f out %.1f kept, "
+             "%.1f models (%.1f again, %.1f empty), %.0f vertices (%.0f again); "
+             "object %.0f full %.0f out %.1f kept; %u differ",
+             (unsigned)numbers.steps, numbers.walk_us / steps, numbers.stage_boxed / steps, numbers.stage_full / steps,
+             numbers.stage_out / steps, numbers.stage_kept / steps, numbers.models / steps,
+             numbers.models_again / steps, numbers.models_empty / steps, numbers.vertices / steps,
+             numbers.vertices_again / steps,
              numbers.object_full / steps, numbers.object_out / steps, numbers.object_kept / steps,
              (unsigned)numbers.differ);
     jet2_far_line(line);

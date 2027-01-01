@@ -1,7 +1,8 @@
 // The collision walks with their NEON filter (game/collision_far.h) beside the game's own: random stages, objects and
 // queries, the whole result arrays and the scratch pad the same byte for byte, with the filter and with it checked; the
-// filter itself on random triangles, special values included; and counts at their most. test_collision_far.py writes
-// the game's functions (the .inc files) without and with the edits of game/collision_patches.py.
+// same records found when the stage's triangles are looked up by their kept boxes (game/triangle_boxes.h); the filter
+// itself on random triangles, special values included; and counts at their most. test_collision_far.py writes the
+// game's functions (the .inc files) without and with the edits of game/collision_patches.py.
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "collision_far.h"
+#include "triangle_boxes.h"
 #include "walk_ahead.h"
 
 // --- the port's side (profile/collision_numbers.cpp) ---
@@ -25,6 +27,8 @@ extern "C" unsigned long long jet2_far_now_us(void) {
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 extern "C" void jet2_far_line(const char * line) { g_lines.push_back(line); }
+static bool g_boxes;   // JET2_TRIANGLE_BOXES
+extern "C" int jet2_triangle_boxes_on(void) { return g_boxes; }
 
 // --- the game's types as its text needs them ---
 #define __fastcall
@@ -141,6 +145,14 @@ template <class T> static T * make(size_t count) {
     return reinterpret_cast<T *>(g_owned.back()->data());
 }
 
+// Models with room behind them for their triangles' boxes, as the loader makes them (collision_patches.py, LOADER).
+static CollisionModel * make_with_room(UINT count, UINT triangles_each, unsigned char ** room) {
+    const size_t models = count * sizeof(CollisionModel);
+    unsigned char * block = make<unsigned char>(models + count * jet2_boxes::bytes(triangles_each));
+    *room = block + models;
+    return reinterpret_cast<CollisionModel *>(block);
+}
+
 struct World {
     std::vector<CollisionsEntry> stages;
     std::vector<GrindPathEntry> rails_of_stage;
@@ -174,7 +186,8 @@ static UINT true_selects(const float * transform_matrix, const float * vertices,
 }
 
 static CollisionModel * make_models(World & world, UINT count, AABB * bounds) {
-    CollisionModel * models = make<CollisionModel>(count);
+    unsigned char * room;
+    CollisionModel * models = make_with_room(count, 40, &room);
     for (UINT i = 0; i < count; i++) {
         CollisionModel & model = models[i];
         const D3DVECTOR at = somewhere(400);
@@ -207,6 +220,7 @@ static CollisionModel * make_models(World & world, UINT count, AABB * bounds) {
             }
             model.triangles[t].flags = flags;
         }
+        room = jet2_boxes::make(model, room);
         if (i == 0 || model.bounds.min.x < bounds->min.x) bounds->min.x = model.bounds.min.x;
         if (i == 0 || model.bounds.min.y < bounds->min.y) bounds->min.y = model.bounds.min.y;
         if (i == 0 || model.bounds.min.z < bounds->min.z) bounds->min.z = model.bounds.min.z;
@@ -339,9 +353,10 @@ template <class P> static long offset(P * pointer, const void * base) {
 static std::vector<unsigned char> g_scratch_copy(sizeof g_scratchPad);
 static long g_found;
 
+// `found`: only the stage records found are compared, not what lies past them.
 template <class Manager>
 static void same_as_game(Manager & manager, const std::vector<CollisionQuery> & game,
-                         const std::vector<CollisionQuery> & other) {
+                         const std::vector<CollisionQuery> & other, bool found = false) {
     auto & o = original::g_collisionManager;
     for (size_t i = 0; i < game.size(); i++) {
         const CollisionQueryResults & x = game[i].results;
@@ -354,19 +369,23 @@ static void same_as_game(Manager & manager, const std::vector<CollisionQuery> & 
     }
     CHECK(o.stageResultCnt.n == manager.stageResultCnt.n);
     CHECK(o.objectResultCnt.n == manager.objectResultCnt.n);
-    CHECK(memcmp(o.stageCollisionQueryResults, manager.stageCollisionQueryResults, kStageBytes) == 0);
+    CHECK(memcmp(o.stageCollisionQueryResults, manager.stageCollisionQueryResults,
+                 found ? o.stageResultCnt.n * sizeof(StageCollisionQueryResult) : kStageBytes) == 0);
     CHECK(memcmp(o.objectQueryResults, manager.objectQueryResults, kObjectBytes) == 0);
 }
 
-enum class Side { kOn, kCheck, kPlanted };
+enum class Side { kOn, kCheck, kPlanted, kBoxes, kBoxesCheck };
+static long g_boxed, g_with_boxes;   // triangles passed over by their boxes; those found in steps that used them
 
-static void run_world(World & world, std::vector<CollisionQuery> & queries) {
+// `crowded`: the stage's records come to their most, and the last one is the game's with the boxes too.
+static void run_world(World & world, std::vector<CollisionQuery> & queries, bool crowded = false) {
     std::vector<CollisionQuery> game = queries;
     step(original::g_collisionManager, world, game);
     memcpy(g_scratch_copy.data(), g_scratchPad, sizeof g_scratchPad);
-    for (Side side : {Side::kOn, Side::kCheck, Side::kPlanted}) {
+    for (Side side : {Side::kOn, Side::kCheck, Side::kPlanted, Side::kBoxesCheck, Side::kBoxes}) {
         std::vector<CollisionQuery> other = queries;
-        jet2_far::mode = jet2_far::kCount | (side == Side::kCheck || side == Side::kPlanted ? jet2_far::kCheck : 0);
+        g_boxes = side == Side::kBoxes || side == Side::kBoxesCheck;
+        jet2_far::mode = jet2_far::kCount | (side == Side::kOn || side == Side::kBoxes ? 0 : jet2_far::kCheck);
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = jet2_far_now_us();   // no line within the second: the numbers stay to be read
         if (side == Side::kPlanted) {
@@ -375,8 +394,16 @@ static void run_world(World & world, std::vector<CollisionQuery> & queries) {
             CHECK(jet2_far::numbers.differ == jet2_far::numbers.stage_kept + jet2_far::numbers.object_kept);
         } else {
             step(patched::g_collisionManager, world, other);
-            same_as_game(patched::g_collisionManager, game, other);
+            same_as_game(patched::g_collisionManager, game, other, side == Side::kBoxes && !crowded);
             CHECK(jet2_far::numbers.differ == 0);
+            CHECK(side == Side::kBoxes || jet2_far::numbers.stage_boxed == 0);
+        }
+        if (side == Side::kBoxes) {   // last: the scratch pad and a record past those found are not the game's
+            g_boxed += jet2_far::numbers.stage_boxed;
+            g_with_boxes += jet2_far::numbers.stage_kept;
+            memcpy(patched::g_collisionManager.stageCollisionQueryResults,
+                   original::g_collisionManager.stageCollisionQueryResults, kStageBytes);
+            continue;
         }
         CHECK(memcmp(g_scratch_copy.data(), g_scratchPad, sizeof g_scratchPad) == 0);
     }
@@ -394,7 +421,8 @@ static std::unique_ptr<World> make_crowded_world() {
     header->groups = make<CollisionModelGroup>(1);
     CollisionModelGroup & group = header->groups[0];
     group.modelCnt = 16;
-    group.models = make<CollisionModel>(group.modelCnt);
+    unsigned char * room;
+    group.models = make_with_room(group.modelCnt, 1500, &room);
     group.bounds = around(D3DVECTOR{0, 0, 0}, 100);
     for (UINT i = 0; i < group.modelCnt; i++) {
         CollisionModel & model = group.models[i];
@@ -413,6 +441,7 @@ static std::unique_ptr<World> make_crowded_world() {
             model.triangles[t].vertexIndices = index[0] | (index[1] << 10) | (index[2] << 20);
             model.triangles[t].flags = 0xFFFF | true_selects(model.transform, vertices, index);
         }
+        room = jet2_boxes::make(model, room);
     }
     world->stages[0].header = header;
     world->objects.resize(2);
@@ -485,7 +514,9 @@ int main() {
         run_world(*world, queries);
     }
     CHECK(g_found > 20000);
-    printf("walks: %ld triangles recorded over 300 steps\n", g_found);
+    CHECK(g_boxed > 30000 && g_with_boxes > 50000);
+    printf("walks: %ld triangles recorded over 300 steps; by the boxes %ld passed over, %ld recorded\n", g_found,
+           g_boxed, g_with_boxes);
 
     for (int i = 0; i < 3; i++) {
         std::unique_ptr<World> world = make_crowded_world();
@@ -495,10 +526,12 @@ int main() {
             query.objectId = -1;
             query.bounds = around(D3DVECTOR{0, 0, 0}, 40);
         }
-        run_world(*world, queries);
+        run_world(*world, queries, true);
         CHECK(original::g_collisionManager.stageResultCnt == 11999);
         CHECK(original::g_collisionManager.objectResultCnt == 4799);
     }
+
+    g_boxes = false;
 
     // the filter throws out most of what the game rejects, and only that
     {
@@ -517,6 +550,30 @@ int main() {
         CHECK(n.object_full == n.object_kept);
         CHECK(n.stage_out > 1000 && n.object_out > 1000 && n.stage_kept > 0 && n.object_kept > 0);
         CHECK(n.models == 4 && n.models_again == 0);
+        const uint32_t kept = n.stage_kept, out = n.stage_out;
+
+        // so do the boxes, before it: nearly nothing is left for the filter, which has the rest
+        g_boxes = true;
+        jet2_far::numbers = jet2_far::Numbers();
+        step(patched::g_collisionManager, *world, queries);
+        CHECK(n.stage_kept == kept && n.stage_boxed + n.stage_out == out && n.stage_out < 20);
+
+        // a query near none of a model's triangles moves no vertex; a box that is wrong shows in a check
+        for (CollisionQuery & query : queries) query.mask = 0;
+        jet2_far::numbers = jet2_far::Numbers();
+        step(patched::g_collisionManager, *world, queries);
+        CHECK(n.models == 0 && n.vertices == 0 && n.stage_boxed == 4 * 1500);
+        CollisionModel & model = world->stages[0].header->groups[0].models[0];
+        jet2_boxes::Table & table =
+            *reinterpret_cast<jet2_boxes::Table *>(reinterpret_cast<unsigned char *>(&model) + model.unused_0x68);
+        for (UINT t = 0; t < model.triangleCnt; t++) table.eights[t / 8].low[1][t % 8] = 65535;
+        queries[0].mask = 0xFFFF;
+        jet2_far::mode = jet2_far::kCount | jet2_far::kCheck;
+        jet2_far::numbers = jet2_far::Numbers();
+        step(patched::g_collisionManager, *world, queries);
+        CHECK(n.stage_kept == kept && n.differ > 0 && n.differ < kept);
+        jet2_far::mode = jet2_far::kCount;
+        g_boxes = false;
     }
 
     // a model transformed for two queries counts as transformed again; the line has its numbers

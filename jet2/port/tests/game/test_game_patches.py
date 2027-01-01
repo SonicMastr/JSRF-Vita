@@ -393,7 +393,7 @@ class StageTriangles(unittest.TestCase):
     def test_a_models_triangles_are_asked_for_before_its_vertices_are_transformed(self):
         body = function_text(shadow_text('JSRF/Stage/CSysColiManager.cpp'), 'void CSysColiManager::RunQueries() {')
         ask = body.index('jet2_ask<0, 32, 64>(model->triangles);')
-        self.assertLess(ask, body.index('TransformVertices(&this->transform, model->vertexCnt);'))
+        self.assertLess(ask, body.index('TransformVertices(&this->transform, jet2_near.vertices);'))
 
 
 @unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
