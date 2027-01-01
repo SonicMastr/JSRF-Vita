@@ -26,6 +26,7 @@ void LetLockWaiterIn(const volatile int * waiting) {
 }
 void ImageLoaded(const ReverbChain &) {}
 void EffectDataWritten() {}
+void Queued(int) {}
 bool Shortcut(const float *, float *, GpEngine &, uint32_t, size_t, int, uint32_t) { return false; }
 void EngineRan(const float *, const float *) {}
 void FrameBegin() {}

@@ -19,6 +19,7 @@ void LetLockWaiterIn(const volatile int * waiting);   // the LONG of platform/in
 // The effects (effects_path.h). ImageLoaded and Shortcut are called with the processor's lock held.
 void ImageLoaded(const ReverbChain & chain);  // a new effects image, and where its first ten effects are
 void EffectDataWritten();            // the game's SetEffectData; on the game's thread
+void Queued(int blocks);             // before a block is mixed: the blocks queued and not yet played
 // The frame's speakers without the whole effects program, or false: run it, then call EngineRan.
 bool Shortcut(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
 	uint32_t written = 0xFFFFFFFF);   // written: effects_path.h

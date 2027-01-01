@@ -64,6 +64,7 @@ void SoundTiming::FrameEnd(uint64_t now, Path path) {
 	frames_++;
 	direct_ += path == Path::Direct;
 	alone_ += path == Path::ReverbAlone;
+	dry_ += path == Path::Dry;
 }
 
 bool SoundTiming::Report(uint64_t now, char * line, size_t size) {
@@ -79,14 +80,14 @@ bool SoundTiming::Report(uint64_t now, char * line, size_t size) {
 	snprintf(line, size,
 		"sound timing: %u frames in %.1f s (%u%% of the output's rate); us a frame: lock wait %u voices %u effects %u "
 		"output %u; worst frame %u us (lock wait %u voices %u effects %u output %u); %u DSP instructions a frame; "
-		"%u direct frames; %u reverb-only frames; %u underruns",
+		"%u direct frames; %u reverb-only frames; %u frames without effects; %u underruns",
 		frames_, seconds, percent, (unsigned)(sum_.wait / frames_), (unsigned)(sum_.voices / frames_),
 		(unsigned)(sum_.effects / frames_), (unsigned)(sum_.output / frames_), (unsigned)worst_.Total(),
 		(unsigned)worst_.wait, (unsigned)worst_.voices, (unsigned)worst_.effects, (unsigned)worst_.output,
-		(unsigned)((executed_ - executedAtReport_) / frames_), direct_, alone_, underruns_);
+		(unsigned)((executed_ - executedAtReport_) / frames_), direct_, alone_, dry_, underruns_);
 	periodBegin_ = now;
 	executedAtReport_ = executed_;
-	frames_ = direct_ = alone_ = underruns_ = 0;
+	frames_ = direct_ = alone_ = dry_ = underruns_ = 0;
 	sum_ = worst_ = Parts();
 	return true;
 }

@@ -123,8 +123,9 @@ void EffectsPath::ImageLoaded() {
 	written_ = false;
 	chain_ = ReverbChain();
 	lines_.clear();
-	engine_ = holds_ = false;
+	engine_ = holds_ = stale_ = false;
 	quiet_ = scanWait_ = settle_ = 0;
+	dry_ = dryFor_ = well_ = 0;
 }
 
 void EffectsPath::ImageLoaded(const ReverbChain & chain) {
@@ -188,6 +189,20 @@ void EffectsPath::Say(Reason reason, int bin, int room) {
 void EffectsPath::TakeProcessor(GpEngine & gp, size_t delayLines) {
 	if (!engine_ && !holds_ && gp.scratch.size() > delayLines)
 		memset(gp.scratch.data() + delayLines, 0, gp.scratch.size() - delayLines);
+	stale_ = false;
+}
+
+// The next frames are dry. The processor is left as it is: clearing its lines takes time, which is what there is none of.
+void EffectsPath::GiveWay() {
+	dryFor_ = !dryFor_ || well_ >= WELL_FRAMES ? DRY_FRAMES : dryFor_ >= DRY_LIMIT / 2 ? DRY_LIMIT : 2 * dryFor_;
+	dry_ = dryFor_;
+	well_ = 0;
+	stale_ = true;
+	engine_ = holds_ = false;
+	quiet_ = 0;
+	pending_ = true;
+	snprintf(line_, sizeof line_, "sound: no effects for %d s: less than %d ms of sound were queued",
+		dryFor_ / DRY_FRAMES, ENOUGH_BLOCKS * 10);
 }
 
 bool EffectsPath::RunAlone(const float * bins, float * speakers, GpEngine & gp, bool gainsOpen) {
@@ -216,8 +231,18 @@ bool EffectsPath::Shortcut(const float * bins, float * speakers, GpEngine & gp, 
 	if (mode_ == EffectsMode::Engine) return false;
 	if (mode_ == EffectsMode::Auto) {
 		int bin = 0;
-		Reason reason = Needed(bins, gp, reverbGainsWord, written, bin);
+		Reason reason = dry_ ? NONE : Needed(bins, gp, reverbGainsWord, written, bin);
 		bool alone = ChainUsable(chain_, reverbGainsWord);
+		const bool costly = reason != NONE || engine_ || holds_ || settle_ > 0 || (alone && !ProgramSettled(gp, chain_));
+		if (!dry_ && hurry_ && costly) GiveWay();
+		if (dry_) {
+			dry_--;
+			dryFrames_++;
+			DirectSpeakersInRegisters(bins, speakers);
+			return true;
+		}
+		if (well_ < WELL_FRAMES) well_++;
+		if (stale_) TakeProcessor(gp, delayLines);
 		if (reason == OTHER_BIN || reason == PARAMETERS || (reason == SEND && !alone)) {
 			TakeProcessor(gp, delayLines);
 			engine_ = true;

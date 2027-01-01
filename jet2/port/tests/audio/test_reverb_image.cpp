@@ -189,6 +189,39 @@ TEST_CASE("into the sewers and out, nothing sent outside them: the path is the w
 	CHECK(p->engineFrames >= 208);
 }
 
+TEST_CASE("in the sewers with little sound queued: the speakers' bins alone for a second, then the reverb from silence") {
+	if (!Load()) return;
+	std::unique_ptr<Pair> p(new Pair);
+	p->Listener(SEWER);
+	p->path.Queued(6);
+	for (int n = 0; n < 2000; n++) REQUIRE(p->Frame(true) == 0);
+	p->path.Queued(1);
+	std::vector<float> direct(6 * 32);
+	for (int n = 0; n < EffectsPath::DRY_FRAMES; n++) {
+		p->Frame(true);
+		p->path.Queued(6);
+		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
+		REQUIRE(Difference(p->speakers, direct, 0) < 0);
+	}
+	// silence in, silence out: nothing of the time before is left in the reverb
+	const uint64_t before = p->path.ReverbFrames();
+	float loudest = 0;
+	for (int n = 0; n < 200; n++) {
+		p->Frame(false);
+		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
+		for (int i = 0; i < 6 * 32; i++) loudest = std::max(loudest, fabsf(p->speakers[i] - direct[i]) / LSB);
+	}
+	CHECK(loudest <= 1);
+	int wet = 0;
+	for (int n = 0; n < 1000; n++) {
+		p->Frame(true);
+		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
+		wet += Difference(p->speakers, direct, 16) >= 0;
+	}
+	CHECK(wet > 500);
+	CHECK(p->path.ReverbFrames() - before >= 1000);
+}
+
 TEST_CASE("sends outside the sewers: what the whole program's reverb keeps of them is heard on entering, ours is not") {
 	if (!Load()) return;
 	// Outside, the whole program's reverb takes what is sent (the room level only shuts its outputs), and its filters and

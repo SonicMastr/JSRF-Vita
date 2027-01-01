@@ -15,6 +15,10 @@
 // The whole program runs whenever the state leaves that: sound on any other bin (a voice routed to an effect's send, or
 // the ears' bins of the console's 3D path), or an effect's parameters written by the game. It hands back once its output
 // has been the direct path's for QUIET_FRAMES with nothing that needs it, so that every tail has died away.
+//
+// Both cost several times the direct path, and a mixer that is late leaves holes in everything that plays. So when little
+// sound is queued for the output (Queued), the frames go the direct path for a second or more: without echoes, without
+// what plays on other bins, and without holes.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -51,12 +55,20 @@ public:
 	static constexpr int SETTLE_FRAMES = 400;
 	// While the reverb rings out after the listener has left it: how often its delay lines are looked through.
 	static constexpr int SCAN_PERIOD = 32;
+	// The effects give way when fewer of the mixer's blocks of 10 ms than this are queued: the mixer keeps 6, the output
+	// takes 2.1 at a time (1024 samples), and what is left then is enough for one more take.
+	static constexpr int ENOUGH_BLOCKS = 3;
+	// For how many frames (1500 a second), and after how many without trouble it is so few again: each time that comes
+	// sooner takes twice as long, up to DRY_LIMIT, or the echoes would be heard going on and off.
+	static constexpr int DRY_FRAMES = 1500, DRY_LIMIT = 64 * DRY_FRAMES, WELL_FRAMES = 10 * DRY_FRAMES;
 
 	explicit EffectsPath(EffectsMode mode = EffectsMode::Auto) : mode_(mode) { lines_.reserve(16); }
 	void SetMode(EffectsMode mode) { mode_ = mode; }
 	void ImageLoaded();                            // a new image: its lines are empty and its parameters its own
 	void ImageLoaded(const ReverbChain & chain);   // the same, the reverb able to run alone when the chain is usable
 	void EffectDataWritten() { written_ = true; }  // the game's SetEffectData; any thread
+
+	void Queued(int blocks) { hurry_ = blocks < ENOUGH_BLOCKS; }   // before each block: those queued and not yet played
 
 	// The frame's speakers without the whole effects program (the direct path, or the reverb alone), or false: run it,
 	// then call EngineRan. reverbGainsWord is the processor's X address of the reverb's six output gains (0: no reverb);
@@ -67,9 +79,11 @@ public:
 		uint32_t written = EVERY_BIN);
 	void EngineRan(const float * bins, const float * speakers);
 
-	const char * Message();  // a line for the log, or nullptr: each change of path once
+	// A line for the log, or nullptr: each change of path once, and each time the effects give way.
+	const char * Message();
 	uint64_t DirectFrames() const { return directFrames_; }
 	uint64_t ReverbFrames() const { return reverbFrames_; }  // frames of the reverb alone
+	uint64_t DryFrames() const { return dryFrames_; }        // frames whose effects gave way
 	bool ReverbHolds() const { return holds_; }              // its memory may hold more than silence
 
 private:
@@ -78,6 +92,7 @@ private:
 	Reason Needed(const float * bins, const GpEngine & gp, uint32_t reverbGainsWord, uint32_t written, int & bin);
 	bool RunAlone(const float * bins, float * speakers, GpEngine & gp, bool gainsOpen);
 	void TakeProcessor(GpEngine & gp, size_t delayLines);
+	void GiveWay();
 	void Say(Reason reason, int bin, int room);
 
 	EffectsMode mode_;
@@ -89,7 +104,11 @@ private:
 	bool frameQuiet_ = false;     // this frame needs the program for nothing but what is left in it
 	int quiet_ = 0;               // such frames in a row that came out as the direct path's
 	int scanWait_ = 0, settle_ = 0;
-	uint64_t directFrames_ = 0, reverbFrames_ = 0;
+	bool hurry_ = false;          // little sound is queued
+	bool stale_ = false;          // the processor was left in the middle of its echoes
+	int dry_ = 0, dryFor_ = 0;    // frames the effects still give way for, and for how many they did the last time
+	int well_ = 0;                // frames since then
+	uint64_t directFrames_ = 0, reverbFrames_ = 0, dryFrames_ = 0;
 	bool said_[REASONS] = {}, pending_ = false;
 	char line_[200] = {};
 };

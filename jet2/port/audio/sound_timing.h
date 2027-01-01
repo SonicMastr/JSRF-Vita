@@ -35,7 +35,7 @@ private:
 class SoundTiming {
 public:
 	// Where a frame's speakers came from (effects_path.h).
-	enum class Path { Engine, Direct, ReverbAlone };
+	enum class Path { Engine, Direct, ReverbAlone, Dry };
 
 	// A report every periodMicros; the output takes framesPerSecond frames.
 	SoundTiming(uint64_t periodMicros, unsigned framesPerSecond);
@@ -64,7 +64,7 @@ private:
 	uint64_t periodBegin_ = 0;
 	bool started_ = false;
 	uint64_t executedAtReport_ = 0, executed_ = 0;
-	unsigned frames_ = 0, direct_ = 0, alone_ = 0, underruns_ = 0;
+	unsigned frames_ = 0, direct_ = 0, alone_ = 0, dry_ = 0, underruns_ = 0;
 	Parts sum_, worst_;
 };
 

@@ -172,6 +172,69 @@ TEST_CASE("the forced modes ignore the guard") {
 	CHECK(direct.Direct(-1000));
 }
 
+// ---- the sound runs short (EffectsPath::Queued) ----
+
+TEST_CASE("with little sound queued the effects give way for a while, then come back from silence") {
+	Fixture f;
+	f.Sound(12);
+	f.path.Queued(EffectsPath::ENOUGH_BLOCKS);
+	CHECK_FALSE(f.Direct());      // enough: the whole program
+	CHECK(f.path.Message());
+	f.EngineRan(false);
+	f.gp.scratch[DELAYS + 1] = 7;   // an echo
+	f.path.Queued(EffectsPath::ENOUGH_BLOCKS - 1);
+	REQUIRE(f.Direct());
+	const char * line = f.path.Message();
+	REQUIRE(line);
+	CHECK(std::string(line).find("no effects for 1 s") != std::string::npos);
+	f.path.Queued(6);               // a full queue again does not end it
+	for (int i = 1; i < EffectsPath::DRY_FRAMES; i++) REQUIRE(f.Direct());
+	CHECK(f.path.DryFrames() == EffectsPath::DRY_FRAMES);
+	CHECK(f.path.Message() == nullptr);
+	CHECK_FALSE(f.Direct());
+	CHECK(f.gp.scratch[DELAYS + 1] == 0);   // the echo is from before
+	CHECK(f.gp.scratch[DELAYS - 1] == 0xAA);
+}
+
+TEST_CASE("the direct path alone has nothing to give way") {
+	Fixture f;
+	f.Sound(0);
+	f.path.Queued(0);
+	CHECK(f.Direct());
+	CHECK(f.path.DryFrames() == 0);
+	CHECK(f.path.Message() == nullptr);
+	f.path.Queued(6);
+	f.Sound(12);
+	CHECK_FALSE(f.Direct());   // and nothing is held against it
+}
+
+TEST_CASE("effects that leave too little sound again soon stay off twice as long, up to a limit") {
+	Fixture f;
+	f.Sound(12);
+	auto dryFrames = [&](int wetBefore) {
+		f.path.Queued(6);
+		for (int i = 0; i < wetBefore; i++) REQUIRE_FALSE(f.Direct());
+		f.path.Queued(0);
+		const uint64_t before = f.path.DryFrames();
+		REQUIRE(f.Direct());
+		f.path.Queued(6);
+		while (f.Direct()) {}
+		return (int)(f.path.DryFrames() - before);
+	};
+	for (int expected = EffectsPath::DRY_FRAMES; expected < EffectsPath::DRY_LIMIT; expected *= 2) CHECK(dryFrames(10) == expected);
+	CHECK(dryFrames(10) == EffectsPath::DRY_LIMIT);
+	CHECK(dryFrames(10) == EffectsPath::DRY_LIMIT);
+	CHECK(dryFrames(EffectsPath::WELL_FRAMES) == EffectsPath::DRY_FRAMES);   // it went well for a while
+}
+
+TEST_CASE("--sound-effects engine never gives way") {
+	Fixture f(EffectsMode::Engine);
+	f.Sound(12);
+	f.path.Queued(0);
+	CHECK_FALSE(f.Direct());
+	CHECK(f.path.DryFrames() == 0);
+}
+
 TEST_CASE("the direct frames are counted") {
 	Fixture f;
 	f.Direct();

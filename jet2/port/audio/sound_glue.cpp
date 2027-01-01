@@ -78,13 +78,15 @@ void LetLockWaiterIn(const volatile int * waiting) {
 
 void ImageLoaded(const ReverbChain & chain) { s_path.ImageLoaded(chain); }
 void EffectDataWritten() { s_path.EffectDataWritten(); }
+void Queued(int blocks) { s_path.Queued(blocks); }
 
 bool Shortcut(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
 	uint32_t written) {
-	uint64_t alone = s_path.ReverbFrames();
+	const uint64_t alone = s_path.ReverbFrames(), dry = s_path.DryFrames();
 	bool done = s_path.Shortcut(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
 	if (const char * line = s_path.Message()) HostLog("%s", line);
-	if (done) s_frame = s_path.ReverbFrames() != alone ? SoundTiming::Path::ReverbAlone : SoundTiming::Path::Direct;
+	if (done) s_frame = s_path.ReverbFrames() != alone ? SoundTiming::Path::ReverbAlone
+		: s_path.DryFrames() != dry ? SoundTiming::Path::Dry : SoundTiming::Path::Direct;
 	return done;
 }
 
