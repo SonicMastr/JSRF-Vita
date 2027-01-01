@@ -100,4 +100,11 @@ GAME_EDITS = [
      'teal beside the choice of a game'),
     ('JSRF/Menu/VersusTagSelectStart.cpp', 'setClearColour(0);', f'setClearColour({VERSUS_TEAL});', 1,
      'teal beside the choice of the tags'),
+    # their backdrops begin at the very edge of a texture 1024 texels wide, and the filter took a third of the first
+    # column from the other edge: a pale line down the screen
+    ('JSRF/Menu/VersusModeSelect.cpp', '\t\tv[0].u = v[2].u = 0.0f;\n\t\tv[0].v = v[1].v = range[1];\n',
+     '\t\tv[0].u = v[2].u = 0.5f / 1024.0f;   // [jet2/port/game]\n\t\tv[0].v = v[1].v = range[1];\n', 1,
+     'the middle of the first texel'),
+    ('JSRF/Menu/VersusTagDraw.cpp', '\t\tg_backgroundVertices[0].u = 0;\n',
+     '\t\tg_backgroundVertices[0].u = 0.5f / 1024.0f;   // [jet2/port/game]\n', 1, 'the middle of the first texel'),
 ]
