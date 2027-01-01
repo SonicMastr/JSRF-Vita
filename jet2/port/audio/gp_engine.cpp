@@ -45,7 +45,7 @@ uint32_t Reversed(uint32_t word) {
 
 }  // namespace
 
-GpEngine::GpEngine() : ops_(new Op[PSIZE]) { Reset(); }
+GpEngine::GpEngine() : stopAt_(BACK_TO_HOST), ops_(new Op[PSIZE]) { Reset(); }
 
 GpEngine::~GpEngine() { delete[] ops_; }
 
@@ -303,7 +303,7 @@ void GpEngine::EndLoops() {
 }
 
 void GpEngine::Run(uint64_t limit) {
-	while (reg.pc != BACK_TO_HOST && !failed) {
+	while (reg.pc != BACK_TO_HOST && reg.pc != stopAt_ && !failed) {
 		const uint32_t at = reg.pc;
 		if (at >= PSIZE) {
 			Fail(at, "a program left its memory");
@@ -333,6 +333,15 @@ bool GpEngine::Call(uint32_t entry, uint64_t budget) {
 		reg.r[REG_CODE_SR] &= ~SR_LF;
 	}
 	return !failed;
+}
+
+bool GpEngine::CallRange(uint32_t entry, uint32_t end, uint64_t budget) {
+	const uint32_t depth = ReadRegister(REG_CODE_SP);
+	stopAt_ = end;
+	const bool ran = Call(entry, budget);
+	stopAt_ = BACK_TO_HOST;
+	if (ran) reg.r[REG_CODE_SP] = depth;   // without the return address Call pushed, which nothing popped
+	return ran;
 }
 
 void GpEngine::Step(uint32_t at) {

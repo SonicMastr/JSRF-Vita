@@ -65,7 +65,7 @@ many draws differed).
 it, and `other`, which is the system's threads and those the port does not name; `most` is the worst tenth of the second.
 
     core 0: 1011 ms: idle 95, other 21 (most 6 of 100), game 895, any core: gxm-encode 508
-    core 3: 1011 ms: idle 104, other 252 (most 29 of 100), vblank 3, sound mixer 116
+    core 3: 1011 ms: idle 104, other 252 (most 29 of 100)
 
 (The numbers of the first line are made up.) A thread that may use several cores is listed on core 0's line only, as
 `any core`, with its time on all of them. The kernel says which core it ran on last, so each tenth of a second of it is
@@ -73,9 +73,10 @@ counted for that core: a core's `other` can hold some of its time, or lack as mu
 
 The fourth core is the system's own and only lent (CapUnlocker). With the encode thread pinned there, so that `other` was
 the system's alone, it was 230 to 340 ms of a normal second in two runs of 100 s, 270 to 590 in six slow ones, and 825 to
-890 for 35 s on end, with one to six frames a second. What the system did in that time is not known. So nothing a frame
-waits for may be pinned there: with the encode thread free to move, 99th Street lost two to five of its then 51 frames a
-second with 88 % of the core taken by `JET2_CORE_HOG`.
+890 for 35 s on end, with one to six frames a second. What the system did in that time is not known. So nothing is
+pinned there, and the threads that may use it (the sound mixer, the encode, worker and scan threads) may use other cores
+too: with the encode thread free to move, 99th Street lost two to five of its then 51 frames a second with 88 % of the
+core taken by `JET2_CORE_HOG`.
 `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from that second of the run on, to see what the game
 does then.
 

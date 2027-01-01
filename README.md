@@ -59,10 +59,9 @@ To build the shader bank:
 
 On the Vita:
 
-- A Vita that runs homebrew (HENkaku or its successors), or a development kit. So far the port has only run on a
-  development kit; the package for other Vitas is new and has not been installed on one.
+- A Vita that runs homebrew (HENkaku or its successors), or a development kit, which is what the port is tested on.
 - CapUnlocker is optional. With it the port uses the fourth core, and the Direct3D device layer runs on a thread of
-  its own. Without it the threads meant for the fourth core share core 2 and the device layer runs on the game thread,
+  its own. Without it the sound mixer and the worker threads share core 2 and the device layer runs on the game thread,
   which is slower.
 
 ## Build the shader bank
@@ -181,6 +180,11 @@ camera round your character. Until you turn it on, the stick does what it does o
 - Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen; the
   render scale goes no higher than 100%.
 - Vibration only does something on a PlayStation TV: a Vita has no motor.
+
+A European (PAL) disc has more languages. With one the game starts in the language of the Vita's settings when that is
+French, German, Spanish or Italian, else in English. A line in `ux0:data/jsrf/jsrf.ini` chooses another: `language=1` is
+English, 2 French, 3 German, 4 Spanish, 5 Italian. Nobody has reported trying the port with such a disc yet, and its
+texts may still name the Xbox's buttons.
 
 ## Checks
 

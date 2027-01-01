@@ -31,10 +31,15 @@ constexpr Placement kRoles[] = {
     // device layer ran before it had a thread of its own
     /* Device       */ {"device", kCpu1, 96, 2048 * kKiB, true},
     /* DisplayQueue */ {"display queue", kCpu2, 64, 64 * kKiB, true},
-    /* Mixer        */ {"mixer", kCpu3, 72, 128 * kKiB, true},
-    // above the mixer: they share a core, there is no time slicing, and the mixer can be busy without a pause (its
-    // effects emulation was about half the samples of a title capture, 2026-12-22)
-    /* VBlank       */ {"vblank", kCpu3, 70, 256 * kKiB, true},
+    // The fourth core is the system's own and only lent, so nothing is pinned to it: the threads that may run there are
+    // those of the common queue, which the scheduler moves to another core when the system takes that one. The mixer is
+    // the first of them, as a hole in the sound is worse than a late frame; 60 ms of sound are queued ahead of it.
+    /* Mixer        */ {"mixer", kCpu1 | kCpu2 | kCpu3, 128, 128 * kKiB, true},
+    // It has 21 ms to bring the device its next samples, and no work of its own. SDL makes it with the mixer's priority,
+    // one higher, which under the renderer's and the device thread's lost 1 to 2% of the sound (99th Street, 2026-12-31).
+    /* SoundOutput  */ {"sound output", kCpu2, 71, 64 * kKiB, true},
+    // for moments only (3 ms of a second), and on time above everything else there but the display queue
+    /* VBlank       */ {"vblank", kCpu2, 70, 256 * kKiB, true},
     /* AdxVsync0    */ {"adx vsync", kCpu2, 81, 256 * kKiB, false},
     /* AdxVsync1    */ {"adx vsync 2", kCpu2, 82, 256 * kKiB, false},
     /* AdxSafe      */ {"adx safe", kCpu2, 103, 64 * kKiB, false},
@@ -53,9 +58,10 @@ constexpr Placement kRoles[] = {
     // ring of its own (gxm/packets.h). Every frame waits for it, so it may not depend on the fourth core alone, where
     // the most time is left: that is the system's own, whose threads run above ours and took nine tenths of it for 35 s
     // of a run (JET2_CORE_LOAD, 2026-12-24: one to six frames a second with this thread pinned there). In the common queue the
-    // scheduler moves it to a core that is free, the device thread's among them while that waits for it. First of that
-    // queue, and below every thread that has a core of its own. Only with the fourth core (render_platform_vita.cpp).
-    /* Encode       */ {"encode", kCpu1 | kCpu2 | kCpu3, 128, 64 * kKiB, true},
+    // scheduler moves it to a core that is free, the device thread's among them while that waits for it. Next to the
+    // mixer in that queue, and below every thread that has a core of its own. Only with the fourth core
+    // (render_platform_vita.cpp).
+    /* Encode       */ {"encode", kCpu1 | kCpu2 | kCpu3, 129, 64 * kKiB, true},
     // The stage's sorted list (game/stage_list.h): a job a camera a frame that the game thread waits for, on the
     // renderer's core with the device thread on. Above the renderer, so the job does not wait for it, and below CRI
     // and the display queue, which run for moments.
@@ -67,22 +73,23 @@ static_assert(sizeof kRoles / sizeof kRoles[0] == (size_t)Role::Count);
 // The cores when the Direct3D device thread is on (spec M30-D11), which takes core 1: the renderer moves to core 2.
 // Names, priorities and stacks are kRoles'. Only with the fourth core.
 //
-// CRI's and the file threads share core 2 with the renderer, which leaves about 70% of it free, and not core 3 with
-// the mixer: the mixer can need more than its whole core for seconds in a crowd, nothing below it on that core runs
-// then, and the music's buffer holds 0.37 s. CRI is above the renderer and the file threads are below it.
+// CRI's and the file threads share core 2 with the renderer, which leaves about 70% of it free, and not core 3, which the
+// system can take for seconds: the music's buffer holds 0.37 s. CRI is above the renderer and the file threads are below
+// it.
 constexpr unsigned kCpu23 = kCpu2 | kCpu3;
 constexpr unsigned kDeviceThreadCores[] = {
     /* Game         */ kCpu0,
     /* Render       */ kCpu2,
     /* Device       */ kCpu1,
     /* DisplayQueue */ kCpu2,
-    /* Mixer        */ kCpu3,
-    /* VBlank       */ kCpu3,
+    /* Mixer        */ kCpu1 | kCpu2 | kCpu3,
+    /* SoundOutput  */ kCpu2,
+    /* VBlank       */ kCpu2,
     /* AdxVsync0    */ kCpu2,
     /* AdxVsync1    */ kCpu2,
     /* AdxSafe      */ kCpu2,
     /* AdxIdle      */ kCpu2,
-    /* Watchdog     */ kCpu3,
+    /* Watchdog     */ kCpu2,
     /* FileStream   */ kCpu2,
     /* IoWorker     */ kCpu2,
     /* Worker       */ kCpu23,
@@ -95,6 +102,11 @@ constexpr unsigned kDeviceThreadCores[] = {
 };
 static_assert(sizeof kDeviceThreadCores / sizeof kDeviceThreadCores[0] == (size_t)Role::Count);
 
+// The mixer without CapUnlocker, when game and renderer fill a core each: on the third, before the audio decoding and the
+// file work there, and after the vblank and the sound's output.
+constexpr unsigned kMixerCoreOfThree = kCpu2;
+constexpr int kMixerPriorityOfThree = 72;
+
 std::atomic<bool> s_device_thread{false};   // set once, before the threads it moves
 
 }  // namespace
@@ -104,8 +116,11 @@ void set_device_thread(bool on) { s_device_thread.store(on, std::memory_order_re
 Placement placement_for(Role role, bool cpu3) {
     Placement placement = kRoles[(size_t)role];
     if (cpu3 && s_device_thread.load(std::memory_order_relaxed)) placement.cpu_mask = kDeviceThreadCores[(size_t)role];
-    // Without CapUnlocker the fourth core's threads share core 2, keeping their priorities, so mixer and vblank still
-    // preempt audio decoding and file work there.
+    if (!cpu3 && role == Role::Mixer) {
+        placement.cpu_mask = kMixerCoreOfThree;
+        placement.priority = kMixerPriorityOfThree;
+    }
+    // Without CapUnlocker the fourth core's share is core 2's.
     if (!cpu3 && (placement.cpu_mask & kCpu3) != 0) placement.cpu_mask = (placement.cpu_mask & ~kCpu3) | kCpu2;
     return placement;
 }

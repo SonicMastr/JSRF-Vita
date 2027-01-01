@@ -5,6 +5,9 @@
 
 #include <stdlib.h>
 
+#include <SDL3/SDL_audio.h>
+#include <jet2_platform.h>
+
 #include "effects_path.h"
 #include "gp_engine.h"
 #include "host.h"
@@ -35,7 +38,7 @@ SoundOptions s_options;
 EffectsPath s_path;
 SoundTiming s_timing(REPORT_PERIOD_MICROS, FRAMES_PER_SECOND);
 PaceWatch s_pace(PACE_PERIOD_MICROS, FRAMES_PER_SECOND);
-bool s_direct;  // this frame's speakers came from the direct path
+SoundTiming::Path s_frame;  // where this frame's speakers came from
 
 uint64_t Now() { return sceKernelGetProcessTimeWide(); }  // microseconds since the process started
 
@@ -57,7 +60,15 @@ const char * Name(EffectsMode mode) {
 	return mode == EffectsMode::Engine ? "engine" : mode == EffectsMode::Direct ? "direct" : "auto";
 }
 
+// The first time the device's thread asks for samples.
+void SDLCALL OnOutputThread(void *, SDL_AudioStream * stream, int, int) {
+	jet2::place_current_thread(jet2::Role::SoundOutput);
+	SDL_SetAudioStreamGetCallback(stream, nullptr, nullptr);
+}
+
 }  // namespace
+
+void PlaceOutputThread(SDL_AudioStream * stream) { SDL_SetAudioStreamGetCallback(stream, OnOutputThread, nullptr); }
 
 void StartMixerThread() {
 	s_options = ParseSoundOptions(getenv("JET2_SOUND_TIMING"), getenv("JET2_SOUND_EFFECTS"));
@@ -76,14 +87,18 @@ void LetLockWaiterIn(const volatile int * waiting) {
 	while (*waiting && Now() < until) __asm__ volatile("yield");
 }
 
-void ImageLoaded() { s_path.ImageLoaded(); }
+void ImageLoaded(const ReverbChain & chain) { s_path.ImageLoaded(chain); }
 void EffectDataWritten() { s_path.EffectDataWritten(); }
+void Queued(int blocks) { s_path.Queued(blocks); }
 
-bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
+bool Shortcut(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
 	uint32_t written) {
-	s_direct = s_path.Direct(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
+	const uint64_t alone = s_path.ReverbFrames(), dry = s_path.DryFrames();
+	bool done = s_path.Shortcut(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
 	if (const char * line = s_path.Message()) HostLog("%s", line);
-	return s_direct;
+	if (done) s_frame = s_path.ReverbFrames() != alone ? SoundTiming::Path::ReverbAlone
+		: s_path.DryFrames() != dry ? SoundTiming::Path::Dry : SoundTiming::Path::Direct;
+	return done;
 }
 
 void EngineRan(const float * bins, const float * speakers) {
@@ -92,7 +107,7 @@ void EngineRan(const float * bins, const float * speakers) {
 }
 
 void FrameBegin() {
-	s_direct = false;
+	s_frame = SoundTiming::Path::Engine;
 	if (s_options.timing) s_timing.FrameBegin(Now());
 }
 
@@ -114,7 +129,7 @@ void FrameEnd() {
 	char line[512];
 	if (s_pace.Frame(now, line, sizeof line)) HostLog("%s", line);
 	if (!s_options.timing) return;
-	s_timing.FrameEnd(now, s_direct);
+	s_timing.FrameEnd(now, s_frame);
 	if (s_timing.Report(now, line, sizeof line)) HostLog("%s", line);
 }
 

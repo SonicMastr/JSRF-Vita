@@ -1,6 +1,6 @@
 // The thread placement tables, checked against the rules they were built from: the Vita scheduler's (priorities 64
 // to 191, lower is higher; 64-127 pinned to one core; no time slicing) and the port's (game and render a core each,
-// mixer and vblank on the fourth core, a fallback without it; with the Direct3D device thread, spec M30-D11, one more).
+// nothing pinned to the fourth core, a fallback without it; with the Direct3D device thread, spec M30-D11, one more).
 #include <jet2_platform.h>
 
 #include <windows.h>
@@ -76,12 +76,60 @@ TEST_CASE("only the game thread and the scan thread may run on core 0: loaders, 
     }
 }
 
-TEST_CASE("with the fourth core: mixer and vblank there, audio and file work on core 2") {
+// The fourth core is the system's own: its threads run above ours and have taken nine tenths of it for 35 s.
+TEST_CASE("no thread depends on the fourth core: whatever may run there may run elsewhere too") {
+    for (bool device_thread : {false, true}) {
+        jet2::set_device_thread(device_thread);
+        for (Role role : all_roles()) {
+            const Placement p = jet2::placement_for(role, true);
+            CAPTURE(p.name);
+            CHECK(p.cpu_mask != kCpu3);
+            if (p.cpu_mask & kCpu3) CHECK(p.priority >= 128);
+        }
+    }
+    jet2::set_device_thread(false);
+}
+
+TEST_CASE("the mixer is the first thread of the common queue, on every core but the game's") {
+    for (bool device_thread : {false, true}) {
+        jet2::set_device_thread(device_thread);
+        const Placement mixer = jet2::placement_for(Role::Mixer, true);
+        CHECK(mixer.cpu_mask == (kCpu1 | kCpu2 | kCpu3));
+        CHECK(mixer.priority == 128);
+        CHECK(mixer.fixed_priority);
+        for (Role role : all_roles()) {
+            const Placement p = jet2::placement_for(role, true);
+            CAPTURE(p.name);
+            if (role != Role::Mixer && p.priority >= 128) CHECK(p.priority > mixer.priority);
+        }
+    }
+    jet2::set_device_thread(false);
+}
+
+// SDL's thread hands the device its samples every 21 ms and must not wait for a renderer or a decoder that is busy.
+TEST_CASE("the sound's output is above every thread that works, the mixer included") {
+    for (bool cpu3 : {true, false}) {
+        const Placement output = jet2::placement_for(Role::SoundOutput, cpu3);
+        CHECK(output.cpu_mask == kCpu2);
+        CHECK(output.fixed_priority);
+        for (Role role : all_roles()) {
+            if (role == Role::SoundOutput || role == Role::VBlank || role == Role::DisplayQueue) continue;
+            const Placement p = jet2::placement_for(role, cpu3);
+            CAPTURE(p.name);
+            CHECK(output.priority < p.priority);
+        }
+    }
+}
+
+TEST_CASE("with the fourth core: vblank, audio and file work on core 2") {
     const bool cpu3 = true;
-    CHECK(jet2::placement_for(Role::Mixer, cpu3).cpu_mask == kCpu3);
-    CHECK(jet2::placement_for(Role::VBlank, cpu3).cpu_mask == kCpu3);
-    // the vblank preempts the mixer, which can run without a pause
-    CHECK(jet2::placement_for(Role::VBlank, cpu3).priority < jet2::placement_for(Role::Mixer, cpu3).priority);
+    CHECK(jet2::placement_for(Role::VBlank, cpu3).cpu_mask == kCpu2);
+    for (Role role : all_roles()) {
+        if (role == Role::VBlank || role == Role::DisplayQueue) continue;
+        const Placement p = jet2::placement_for(role, cpu3);
+        CAPTURE(p.name);
+        CHECK(jet2::placement_for(Role::VBlank, cpu3).priority < p.priority);
+    }
     CHECK(jet2::placement_for(Role::DisplayQueue, cpu3).cpu_mask == kCpu2);
     CHECK(jet2::placement_for(Role::DisplayQueue, cpu3).priority == 64);
     for (Role role : {Role::AdxVsync0, Role::AdxVsync1, Role::AdxSafe, Role::AdxIdle, Role::Watchdog,
@@ -135,14 +183,14 @@ TEST_CASE("the scan thread is below every thread with a deadline, on the cores t
 }
 
 // The encode thread (gxm/backend.h): every frame waits for it, and the fourth core is the system's own, whose threads took
-// nine tenths of it for 35 s in a run of 2026-12-24 (one to six frames a second). So it may run wherever there is time, the core
-// of the device thread that waits for it among them, and in the common queue, where the scheduler moves it.
+// nine tenths of it for 35 s in a run of 2026-12-24 (one to six frames a second). So it may run wherever there is time,
+// the core of the device thread that waits for it among them, and in the common queue, where the scheduler moves it.
 TEST_CASE("the encode thread may use every core but the game's, below each thread that has one, above the workers") {
     for (bool device_thread : {false, true}) {
         jet2::set_device_thread(device_thread);
         const Placement encode = jet2::placement_for(Role::Encode, true);
         CHECK(encode.cpu_mask == (kCpu1 | kCpu2 | kCpu3));
-        CHECK(encode.priority == 128);   // the common queue's first
+        CHECK(encode.priority == 129);   // next to the mixer
         CHECK(encode.fixed_priority);
         CHECK(encode.priority < jet2::placement_for(Role::Worker, true).priority);
         CHECK(encode.priority < jet2::placement_for(Role::Scan, true).priority);
@@ -150,13 +198,13 @@ TEST_CASE("the encode thread may use every core but the game's, below each threa
     jet2::set_device_thread(false);
 }
 
-TEST_CASE("without the fourth core nothing names it, and only mixer, vblank, scan and encode thread move") {
+TEST_CASE("without the fourth core nothing names it, and only mixer, worker, scan and encode thread move") {
     for (Role role : all_roles()) {
         const Placement with = jet2::placement_for(role, true);
         const Placement without = jet2::placement_for(role, false);
         CAPTURE(with.name);
         CHECK((without.cpu_mask & kCpu3) == 0);
-        if (with.cpu_mask != kCpu3 && role != Role::Scan && role != Role::Encode) {
+        if (role != Role::Mixer && role != Role::Scan && role != Role::Encode) {
             CHECK(without.cpu_mask == with.cpu_mask);
             CHECK(without.priority == with.priority);
         }
@@ -182,7 +230,7 @@ TEST_CASE("the game's Win32 priorities keep ADX's order") {
     CHECK(at(Role::AdxIdle, 15) < at(Role::AdxVsync0, 1));
     CHECK(at(Role::Game, 15) == 96);
     CHECK(at(Role::Render, -15) == 96);
-    CHECK(at(Role::Mixer, 15) == 72);
+    CHECK(at(Role::Mixer, 15) == 128);
     CHECK(at(Role::Unknown, 2) < at(Role::Unknown, 0));
     // Never out of its queue's band.
     CHECK(at(Role::Unknown, 15) >= 128);
@@ -191,23 +239,25 @@ TEST_CASE("the game's Win32 priorities keep ADX's order") {
 
 namespace {
 
-// The table without the device thread, one row a role: the core mask and priority with and without the fourth core.
+// The table without the device thread, one row a role: the core mask with and without the fourth core, the priority.
 struct Row {
     Role role;
     unsigned with_cpu3, without_cpu3;
     int priority;
+    int priority_without_cpu3 = priority;
 };
 constexpr Row kToday[] = {
     {Role::Game, kCpu0, kCpu0, 96},          {Role::Render, kCpu1, kCpu1, 96},
     {Role::Device, kCpu1, kCpu1, 96},        {Role::DisplayQueue, kCpu2, kCpu2, 64},
-    {Role::Mixer, kCpu3, kCpu2, 72},         {Role::VBlank, kCpu3, kCpu2, 70},
+    {Role::Mixer, kOffGame | kCpu3, kCpu2, 128, 72}, {Role::VBlank, kCpu2, kCpu2, 70},
+    {Role::SoundOutput, kCpu2, kCpu2, 71},
     {Role::AdxVsync0, kCpu2, kCpu2, 81},     {Role::AdxVsync1, kCpu2, kCpu2, 82},
     {Role::AdxSafe, kCpu2, kCpu2, 103},      {Role::AdxIdle, kCpu2, kCpu2, 85},
     {Role::Watchdog, kCpu2, kCpu2, 90},      {Role::FileStream, kCpu2, kCpu2, 112},
     {Role::IoWorker, kCpu2, kCpu2, 112},     {Role::Worker, kCpu2, kCpu2, 140},
     {Role::Graffiti, kOffGame, kOffGame, 180}, {Role::LogWriter, kOffGame, kOffGame, 185},
     {Role::Scan, kCpu0 | kCpu3, kCpu0 | kCpu2, 170},
-    {Role::Encode, kOffGame | kCpu3, kOffGame, 128},
+    {Role::Encode, kOffGame | kCpu3, kOffGame, 129},
     {Role::StageList, kCpu2, kCpu2, 92},     // run in place without the fourth core (game/stage_list_glue.cpp)
     {Role::Unknown, kOffGame, kOffGame, 160},
 };
@@ -218,7 +268,7 @@ void check_is_today(bool cpu3) {
         const Placement p = jet2::placement_for(row.role, cpu3);
         CAPTURE(p.name);
         CHECK(p.cpu_mask == (cpu3 ? row.with_cpu3 : row.without_cpu3));
-        CHECK(p.priority == row.priority);
+        CHECK(p.priority == (cpu3 ? row.priority : row.priority_without_cpu3));
     }
 }
 
@@ -263,11 +313,6 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         if (role != Role::Game && role != Role::Scan) CHECK((p.cpu_mask & kCpu0) == 0);
         // on the game's and the device thread's cores nothing of an individual queue but theirs
         if (role != Role::Game && role != Role::Device && (p.cpu_mask & (kCpu0 | kCpu1))) CHECK(p.priority >= 128);
-        // The mixer can be busy for 0.1 s and more without a pause, and there is no time slicing: nothing that has to
-        // keep up with it may wait under it on its core. CRI feeds the music's 0.37 s buffer, the file threads feed CRI.
-        // The system's threads run there too, above ours.
-        if (role != Role::VBlank && role != Role::Mixer && role != Role::Watchdog && p.priority < 128)
-            CHECK(p.cpu_mask != kCpu3);
     }
 
     // the music's and the files' threads are beside the renderer, which leaves most of its core free
@@ -277,9 +322,7 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
         CHECK(p.priority == row.priority);
         switch (row.role) {
         case Role::Mixer:
-        case Role::VBlank:
-        case Role::Watchdog:
-            CHECK(p.cpu_mask == kCpu3);
+            CHECK(p.cpu_mask == (kCpu1 | kCpu2 | kCpu3));
             break;
         case Role::Worker:
             CHECK(p.cpu_mask == (kCpu2 | kCpu3));
@@ -290,6 +333,9 @@ TEST_CASE("the device thread: game, device and render each have a core at 96") {
             CHECK(p.cpu_mask == kOffGame);
             break;
         case Role::DisplayQueue:
+        case Role::SoundOutput:
+        case Role::VBlank:
+        case Role::Watchdog:
         case Role::AdxVsync0:
         case Role::AdxVsync1:
         case Role::AdxSafe:
