@@ -57,6 +57,23 @@ CONTACT_EDITS = [
      '\t\t\t\tif (this->velocity.z * result->normal.x - this->velocity.x * result->normal.z < 0.0f) {\n', 1, CONTACT),
 ]
 
+# --- CCarGroup::PointOnTrack, the end of a track -------------------------------------------------------------------
+# A track's table ends at its length less one, the furthest a point of it is asked for. The search answers that distance
+# with the last point's own index, which is no segment: the curve ignored it and gave the beginning of the segment it
+# had selected before, a place behind the car. So in the last second of every track (they end in the streets that lead
+# out of a stage) the front wheels pointed backwards at times, and for the last tick the whole car did. The last point
+# is the end of the last segment. tests/game/test_track_end.py.
+GROUP = 'JSRF/Actor/CCarGroup.cpp'
+END_EDITS = [
+    (GROUP, '\t\tt = 0.0f;\n\t}\n\t__declspec(align(16)) D3DVECTOR point;\n',
+     '\t\tt = 0.0f;\n\t}\n'
+     '\tif (track->entryCount > 1 && segment >= (int)track->entryCount - 1) {   // [jet2/port/game]\n'
+     '\t\tsegment = (int)track->entryCount - 2;\n'
+     '\t\tt = 1.0f;\n'
+     '\t}\n'
+     '\t__declspec(align(16)) D3DVECTOR point;\n', 1, "a track's last point is the end of its last segment"),
+]
+
 # --- CSysColiManager::TransformModel (engine/GameLoops.cpp) ----------------------------------------------------------
 # Every posed collision model (the cars', 80 a tick) read the matrix, the model's fields and its vertex list again for
 # every vertex, moved a lane from NEON to the integer side to store it, and read the vertices back for their bounds.
@@ -93,4 +110,4 @@ PAIR_EDITS = [
      'this->colliderBoxQueries)) return;\n', 1, PAIRS),
 ]
 
-GAME_EDITS = CONTACT_EDITS + POSE_EDITS + PAIR_EDITS
+GAME_EDITS = CONTACT_EDITS + END_EDITS + POSE_EDITS + PAIR_EDITS

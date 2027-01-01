@@ -93,8 +93,8 @@ void make(Tracks & tracks) {
             for (int k = 0; k < 3; k++) tracks.places[lane][3 * i + k] = some(-50.0f, 50.0f);
         }
         const unsigned end = tracks.distances[lane][kRoom + count - 1];
-        // the length is where the last point lies; sometimes it is not, which the edit must notice
-        tracks.length[lane] = roll(16) == 0 ? end + 1 + roll(30) : end;
+        // the disc's tracks end at their length less one; sometimes the length is greater, which must show
+        tracks.length[lane] = roll(16) == 0 ? end + 2 + roll(30) : end + roll(2);
     }
 }
 
