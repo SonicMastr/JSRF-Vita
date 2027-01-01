@@ -82,3 +82,19 @@ GAME_EDITS += [
      f'\t\t\tjet2_ask_sorted<{WHOLE}>(this->particles, this->sortOrder, s + 2, this->sortCount);'
      f'{MARK}\n' + ORDERED, 4, ASKS),
 ]
+
+# --- CSoundManager: every sound the game has loaded, asked each tick whether it is to start, stop or go on ---
+# Nearly all are silent, and each answer reads six places of an object of 1.2 KB that is in neither cache (the offsets
+# in the ELF, CSoundBuffer::UpdatePlayback in the m78a-corner capture: 0.19 ms a tick).
+SOUNDS = 'MUSASHI/SoundManager.cpp'
+SOUND_LOOP = '\t\t\tSoundObject * item = (SoundObject *)*it;\n'
+SOUND_STEP = '\t\t\tif (item != NULL) {\n\t\t\t\thr = item->UpdatePlayback();\n'
+
+GAME_EDITS += [
+    (SOUNDS, 'HRESULT __stdcall CSoundManager::UpdatePlayback() {\n',
+     f'#include "{WALKS}"   // jet2/port/game: the walks ask ahead\n'
+     'HRESULT __stdcall CSoundManager::UpdatePlayback() {\n', 1, ASKS),
+    (SOUNDS, SOUND_LOOP + SOUND_STEP,
+     f'{SOUND_LOOP}\t\t\tjet2_ask_slot<0, 16, 56, 588, 644, 1232>(&*it, 2, (int)(this->sounds.end() - it));{MARK}\n'
+     f'{SOUND_STEP}', 1, ASKS),
+]
