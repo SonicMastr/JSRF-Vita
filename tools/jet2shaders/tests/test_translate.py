@@ -666,6 +666,35 @@ def saturated(value):
 LINEAR_FOG = 'saturate((alphaReference.z - i.fog) / (alphaReference.z - alphaReference.y))'
 
 
+class TagDepthTest(unittest.TestCase):
+    """The painted tags lie on their wall: their program puts them a thousandth nearer (rule_tag_depth)."""
+    HEAD = ('cbuffer C : register(b0) { float4 screen; float4 screenView; float4 depthRange; float4 reverse; '
+            'float4 c[192]; };\n'
+            'float4 Constant(int index) { return (index < 0 || index > 191) ? float4(0,0,0,0) : c[index]; }\n'
+            'struct V2P { float4 pos : SV_Position; };\n'
+            'V2P main(float4 p : ATTR0) {\n\tV2P o;\n\tint a0 = (int)floor(p.w);\n')
+
+    def program(self, row):
+        return self.HEAD + '\tfloat4 r12 = p + Constant(%d + a0);\n' % row + PROGRAM_TAIL + '\treturn o;\n}\n'
+
+    def test_the_tags_program_is_nearer_with_and_without_the_cost_rules(self):
+        for reference in (False, True):
+            cg = translate.translate(self.program(118), reference=reference).cg
+            self.assertEqual(cg.count('zr * 1.001 + reverse.w * w'), 1)
+            self.assertNotIn('zr + reverse.w * w', cg)
+
+    def test_every_other_program_keeps_its_depth(self):
+        for row in (107, 108, 110):
+            cg = translate.translate(self.program(row)).cg
+            self.assertIn('zr + reverse.w * w', cg)
+            self.assertNotIn('1.001', cg)
+
+    def test_a_tags_program_with_another_end_is_refused(self):
+        source = self.program(118).replace('zr + reverse.w * w', 'zr')
+        with self.assertRaises(translate.TranslateError):
+            translate.translate(source)
+
+
 class FogTest(unittest.TestCase):
     SOURCE = ('cbuffer C : register(b1) { float4 alphaReference; };\n'
               'float4 main(float fog : TEXCOORD4) : SV_Target {\n'
