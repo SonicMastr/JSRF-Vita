@@ -6,19 +6,20 @@
 // direct path computes just that, a few hundred cycles where the engine takes over a millisecond on the Vita.
 //
 // With the listener's reverb on (the sewer stages) and a sound sent to it, only the reverb runs: effect 0 on the engine,
-// the stages that carry its output to the speakers natively, then the direct matrix (reverb_stages.h), about a quarter
-// of the whole program. It runs as long as the reverb's output gains are open, for its memory keeps ringing: the
-// truncating arithmetic never takes it to 0 (it ends in a cycle of 0 and -1). Once the listener is back to no reverb its
-// outputs are exactly 0, the send is cut, and it runs on until its delay lines are within one step of 0 (a few seconds),
-// then the direct path takes over. Test: tests/audio/test_reverb_image.cpp.
+// the stages that carry its output to the speakers natively, then the direct matrix (reverb_stages.h). Steady and of the
+// known image the reverb is native code too (reverb_effect.h): 0.1 ms a frame on the Vita where the whole program takes
+// 1.5. It runs as long as the reverb's output gains are open, for its memory keeps ringing: the truncating arithmetic
+// never takes it to 0 (it ends in a cycle of 0 and -1). Once the listener is back to no reverb its outputs are exactly 0,
+// the send is cut, and it runs on until its delay lines are within one step of 0 (a few seconds), then the direct path
+// takes over. Test: tests/audio/test_reverb_image.cpp.
 //
 // The whole program runs whenever the state leaves that: sound on any other bin (a voice routed to an effect's send, or
 // the ears' bins of the console's 3D path), or an effect's parameters written by the game. It hands back once its output
 // has been the direct path's for QUIET_FRAMES with nothing that needs it, so that every tail has died away.
 //
-// Both cost several times the direct path, and a mixer that is late leaves holes in everything that plays. So when little
-// sound is queued for the output (Queued), the frames go the direct path for a second or more: without echoes, without
-// what plays on other bins, and without holes.
+// Anything on the engine costs several times the direct path, and a mixer that is late leaves holes in everything that
+// plays. So when little sound is queued for the output (Queued), such frames go the direct path for a second or more:
+// without echoes, without what plays on other bins, and without holes.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -92,12 +93,14 @@ private:
 	Reason Needed(const float * bins, const GpEngine & gp, uint32_t reverbGainsWord, uint32_t written, int & bin);
 	bool RunAlone(const float * bins, float * speakers, GpEngine & gp, bool gainsOpen);
 	void TakeProcessor(GpEngine & gp, size_t delayLines);
+	bool SettledAlone(const GpEngine & gp);
 	void GiveWay();
 	void Say(Reason reason, int bin, int room);
 
 	EffectsMode mode_;
 	std::atomic<bool> written_{ false };
 	ReverbChain chain_;
+	enum { UNSEEN, UNUSABLE, ON_ENGINE, NATIVE } reverb_ = UNSEEN;   // how the image's reverb can run alone
 	std::vector<ScratchLine> lines_;  // the reverb's delay lines, seen while it ran alone
 	bool engine_ = false;         // the whole program has the frames
 	bool holds_ = false;          // the reverb has been sent sound and not been seen silent since

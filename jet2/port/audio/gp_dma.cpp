@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include "gp_engine.h"
+#include "mixer_math.h"
 
 namespace jet2audio {
 namespace {
@@ -39,6 +40,9 @@ bool Locate(uint32_t address, Place & place) {
 	return false;
 }
 
+// n % size. Nearly always n is below it, and the Cortex-A9 has no instruction to divide with.
+inline uint32_t Wrapped(uint32_t n, uint32_t size) { return n < size ? n : n % size; }
+
 struct Transfer {
 	Place memory;
 	uint32_t words, channels;
@@ -49,7 +53,7 @@ struct Transfer {
 
 	// The scratch byte of the transfer's byte n.
 	uint32_t ScratchAt(uint32_t n) const {
-		return base + (buffer == CIRCULAR ? (offset + n) % size : offset + n);
+		return base + (buffer == CIRCULAR ? Wrapped(offset + n, size) : offset + n);
 	}
 };
 
@@ -81,6 +85,12 @@ void MovePiece(uint32_t * words, uint8_t * bytes, uint32_t count, const Transfer
 		memcpy(bytes, words, 4 * (size_t)count);
 		return;
 	}
+	for (; t.item == 4 && count >= 4; count -= 4, words += 4, bytes += 16) {
+		Ints four;
+		memcpy(&four, bytes, sizeof four);
+		four &= (int32_t)WORD_MASK;
+		memcpy(words, &four, sizeof four);
+	}
 	for (; count != 0; count--, words++, bytes += t.item) {
 		if (t.item == 4) {
 			memcpy(words, bytes, 4);
@@ -94,6 +104,12 @@ void MovePiece(uint32_t * words, uint8_t * bytes, uint32_t count, const Transfer
 			*words = (uint32_t)high << 8;
 		}
 	}
+}
+
+// Brings the cache lines of a piece of 16 words into the cache.
+inline void FetchAhead(const uint8_t * bytes) {
+	constexpr int CACHE_LINE = 32, PIECE = 64;
+	for (int at = 0; at <= PIECE; at += CACHE_LINE) __builtin_prefetch(bytes + at);
 }
 
 void Note(std::vector<ScratchLine> & lines, const Transfer & t) {
@@ -126,9 +142,9 @@ bool MoveWhole(GpEngine & e, const Transfer & t) {
 		MovePiece(words, scratch + start, t.words, t);
 		return true;
 	}
-	if ((uint64_t)t.base + t.size > room || bytes > t.size || t.size % t.item != 0 || t.offset % t.item != 0) return false;
-	const uint32_t start = t.offset % t.size;
-	uint32_t before = (t.size - start) / t.item;   // words up to the buffer's end
+	if ((uint64_t)t.base + t.size > room || bytes > t.size || ((t.size | t.offset) & (t.item - 1)) != 0) return false;
+	const uint32_t start = Wrapped(t.offset, t.size);
+	uint32_t before = (t.size - start) >> (t.item == 4 ? 2 : 1);   // words up to the buffer's end
 	if (before > t.words) before = t.words;
 	MovePiece(words, scratch + t.base + start, before, t);
 	MovePiece(words + before, scratch + t.base, t.words - before, t);
@@ -166,6 +182,13 @@ void GpEngine::CommandDma(uint32_t command) {
 	}
 }
 
+void GpEngine::RunList(uint32_t address) {
+	dma.next = address;
+	dma.control = (dma.control & ~(DMA_STOPPED | DMA_FROZEN)) | DMA_RUNNING;
+	RunDma();
+	interrupts &= ~DMA_FINISHED;   // the program takes note of the end
+}
+
 void GpEngine::RunDma() {
 	if (dma.control & DMA_FROZEN) return;
 	for (int nodes = 0; nodes < MOST_NODES && !(dma.next & END_OF_LIST); nodes++) {
@@ -175,7 +198,7 @@ void GpEngine::RunDma() {
 			break;
 		}
 		uint32_t node[NODE_WORDS];
-		for (uint32_t n = 0; n < NODE_WORDS; n++) node[n] = ReadMemory(at.space, at.at + n);
+		for (uint32_t n = 0; n < NODE_WORDS; n++) node[n] = Load(at.space, at.at + n);
 		dma.next = node[0];
 		Transfer transfer;
 		if (!Describe(node, transfer)) {
@@ -193,7 +216,10 @@ void GpEngine::RunDma() {
 		dmaWords += transfer.words;
 		if (!transfer.keepsOffset) continue;
 		const uint32_t end = transfer.ScratchAt(transfer.words * transfer.item) - transfer.base;
-		WriteMemory(at.space, at.at + OFFSET_WORD, end);
+		Store(at.space, at.at + OFFSET_WORD, end);
+		// The next frame goes on from there. The lines are spread over three quarters of a megabyte, so every piece would
+		// have to be waited for.
+		if ((uint64_t)transfer.base + transfer.size <= scratch.size()) FetchAhead(scratch.data() + transfer.base + end);
 	}
 	interrupts |= DMA_FINISHED;
 }

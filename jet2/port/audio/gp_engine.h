@@ -116,6 +116,8 @@ public:
 	bool Call(uint32_t entry, uint64_t budget);
 	// The same for a stretch of a program that does not end in a return: runs until the program comes to `end`.
 	bool CallRange(uint32_t entry, uint32_t end, uint64_t budget);
+	// Runs the list of DMA transfers at X address `address`, as a program starts one and waits for it.
+	void RunList(uint32_t address);
 	std::vector<ScratchLine> * lineRecord = nullptr;   // notes the circular buffers the DMA writes into, each once
 	uint32_t ReadX(uint32_t address) { return ReadMemory(SPACE_X, address); }
 	void WriteX(uint32_t address, uint32_t word) { WriteMemory(SPACE_X, address, word); }

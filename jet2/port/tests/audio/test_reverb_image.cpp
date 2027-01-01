@@ -1,4 +1,4 @@
-// The reverb alone (reverb_stages.h: effect 0 on the engine, the stages after it natively, the direct matrix) against
+// The reverb alone (reverb_stages.h: effect 0 on the engine or natively, the stages after it, the direct matrix) against
 // the whole effects program on the user's image (JSRF_DISC; skipped without it), and the path's choice between them
 // across the game entering and leaving its sewer stages.
 #include <math.h>
@@ -54,6 +54,9 @@ TEST_CASE("the chain of the user's image is the one the stages were written for"
 
 TEST_CASE("effect 0 with the stages natively is the whole effects program, bit for bit") {
 	if (!Load()) return;
+	bool known = false;
+	SUBCASE("effect 0 on the engine") {}
+	SUBCASE("effect 0 natively") { known = true; }
 	Processor full, alone;
 	full.Listener(SEWER);
 	alone.Listener(SEWER);
@@ -65,6 +68,7 @@ TEST_CASE("effect 0 with the stages natively is the whole effects program, bit f
 	full.Run(bins.data());
 	alone.Run(bins.data());
 	REQUIRE(jet2audio::ProgramSettled(alone.engine, chain));
+	REQUIRE(jet2audio::StagesInPlace(alone.engine, chain));
 	std::vector<jet2audio::ScratchLine> lines;
 	int wet = 0;
 	for (int frame = 1; frame < 12000; frame++) {
@@ -72,7 +76,7 @@ TEST_CASE("effect 0 with the stages natively is the whole effects program, bit f
 		Fill(mix, (uint32_t)frame, sends, bins.data());
 		full.Run(bins.data());
 		jet2audio::To24Scaled(bins.data(), 0.5f, alone.engine.x + MIX_BINS, 32 * 32);
-		REQUIRE(jet2audio::RunReverbAlone(alone.engine, chain, FRAME_BUDGET, lines));
+		REQUIRE(jet2audio::RunReverbAlone(alone.engine, chain, known, FRAME_BUDGET, lines));
 		jet2audio::DirectSpeakersFromWords(alone.engine.x + MIX_BINS, speakers.data());
 		int at = Difference(full.speakers, speakers, 0);
 		if (at >= 0)
@@ -189,13 +193,18 @@ TEST_CASE("into the sewers and out, nothing sent outside them: the path is the w
 	CHECK(p->engineFrames >= 208);
 }
 
-TEST_CASE("in the sewers with little sound queued: the speakers' bins alone for a second, then the reverb from silence") {
+TEST_CASE("in the sewers with little sound queued: the native reverb stays, the engine gives way for a second") {
 	if (!Load()) return;
 	std::unique_ptr<Pair> p(new Pair);
 	p->Listener(SEWER);
 	p->path.Queued(6);
 	for (int n = 0; n < 2000; n++) REQUIRE(p->Frame(true) == 0);
 	p->path.Queued(1);
+	for (int n = 0; n < 500; n++) REQUIRE(p->Frame(true) == 0);
+	CHECK(p->path.DryFrames() == 0);
+	// The listener set anew: the whole program has to take that up. So the speakers' bins alone for a second, and then the
+	// reverb from silence.
+	p->Listener(SEWER);
 	std::vector<float> direct(6 * 32);
 	for (int n = 0; n < EffectsPath::DRY_FRAMES; n++) {
 		p->Frame(true);
@@ -203,7 +212,7 @@ TEST_CASE("in the sewers with little sound queued: the speakers' bins alone for 
 		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
 		REQUIRE(Difference(p->speakers, direct, 0) < 0);
 	}
-	// silence in, silence out: nothing of the time before is left in the reverb
+	// silence in, silence out: of the time before, only the samples in the filters are left (measured: 600 steps, -83 dB)
 	const uint64_t before = p->path.ReverbFrames();
 	float loudest = 0;
 	for (int n = 0; n < 200; n++) {
@@ -211,7 +220,7 @@ TEST_CASE("in the sewers with little sound queued: the speakers' bins alone for 
 		jet2audio::DirectSpeakers(p->bins.data(), direct.data());
 		for (int i = 0; i < 6 * 32; i++) loudest = std::max(loudest, fabsf(p->speakers[i] - direct[i]) / LSB);
 	}
-	CHECK(loudest <= 1);
+	CHECK(loudest < 1024);
 	int wet = 0;
 	for (int n = 0; n < 1000; n++) {
 		p->Frame(true);

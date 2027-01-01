@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "mixer_math.h"
+#include "reverb_effect.h"
 
 #ifdef __ARM_NEON
 #include <arm_neon.h>
@@ -122,6 +123,7 @@ void DirectSpeakersFromWords(const uint32_t * words, float * speakers) {
 void EffectsPath::ImageLoaded() {
 	written_ = false;
 	chain_ = ReverbChain();
+	reverb_ = UNSEEN;
 	lines_.clear();
 	engine_ = holds_ = stale_ = false;
 	quiet_ = scanWait_ = settle_ = 0;
@@ -185,6 +187,16 @@ void EffectsPath::Say(Reason reason, int bin, int room) {
 	}
 }
 
+// The reverb can run alone this frame. The first time, when the program has set everything up, the image is looked at.
+bool EffectsPath::SettledAlone(const GpEngine & gp) {
+	if (reverb_ == UNUSABLE || !ProgramSettled(gp, chain_)) return false;
+	if (reverb_ != UNSEEN) return true;
+	const EffectPlace & effect = chain_.effects[0];
+	reverb_ = !StagesInPlace(gp, chain_) ? UNUSABLE
+		: ReverbEffectKnown(gp, effect.codeAt, effect.codeWords, effect.stateWord) ? NATIVE : ON_ENGINE;
+	return reverb_ != UNUSABLE;
+}
+
 // The processor has been idle: what its delay lines hold is from before.
 void EffectsPath::TakeProcessor(GpEngine & gp, size_t delayLines) {
 	if (!engine_ && !holds_ && gp.scratch.size() > delayLines)
@@ -211,7 +223,7 @@ bool EffectsPath::RunAlone(const float * bins, float * speakers, GpEngine & gp, 
 	memset(gp.x + BINS_AT + SPEAKERS * FRAME, 0, (BINS - SPEAKERS) * FRAME * sizeof gp.x[0]);
 	// left by the listener, the reverb gets nothing more, so that its memory empties (its outputs are 0 meanwhile)
 	if (gainsOpen) To24Scaled(bins + SEND_BIN * FRAME, 0.5f, gp.x + BINS_AT + SEND_BIN * FRAME, FRAME);
-	if (!RunReverbAlone(gp, chain_, REVERB_BUDGET, lines_)) return false;
+	if (!RunReverbAlone(gp, chain_, reverb_ == NATIVE, REVERB_BUDGET, lines_)) return false;
 	DirectSpeakersFromWords(gp.x + BINS_AT, speakers);
 	reverbFrames_++;
 	if (gainsOpen) {
@@ -232,9 +244,13 @@ bool EffectsPath::Shortcut(const float * bins, float * speakers, GpEngine & gp, 
 	if (mode_ == EffectsMode::Auto) {
 		int bin = 0;
 		Reason reason = dry_ ? NONE : Needed(bins, gp, reverbGainsWord, written, bin);
-		bool alone = ChainUsable(chain_, reverbGainsWord);
-		const bool costly = reason != NONE || engine_ || holds_ || settle_ > 0 || (alone && !ProgramSettled(gp, chain_));
-		if (!dry_ && hurry_ && costly) GiveWay();
+		const bool alone = reverb_ != UNUSABLE && ChainUsable(chain_, reverbGainsWord);
+		const bool settled = alone && SettledAlone(gp);
+		const bool effects = reason != NONE || engine_ || holds_ || settle_ > 0 || (alone && !settled);
+		// as native code the reverb is cheap enough to stay
+		const bool cheap = settled && reverb_ == NATIVE && !engine_ && (reason == NONE || reason == SEND) &&
+			ReverbEffectSteady(gp, chain_.effects[0].stateWord);
+		if (!dry_ && hurry_ && effects && !cheap) GiveWay();
 		if (dry_) {
 			dry_--;
 			dryFrames_++;
@@ -258,7 +274,7 @@ bool EffectsPath::Shortcut(const float * bins, float * speakers, GpEngine & gp, 
 		if (engine_) return false;
 		// The first frame of an image and the one after each change of the listener go to the whole program, so that the
 		// reverb is set up and takes up its parameters as on the console (from its registers as the program leaves them).
-		if (alone && !ProgramSettled(gp, chain_)) {
+		if (alone && !settled) {
 			settle_ = SETTLE_FRAMES;
 			return false;
 		}

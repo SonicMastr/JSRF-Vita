@@ -102,7 +102,8 @@ int main(int argc, char ** argv) {
 		if (only.empty() || only == "plain") Time("engine, no native loops", plain, plain.x, inputs, frames);
 		if (only.empty() || only == "engine") Time("engine", engine, engine.x, inputs, frames);
 		if (only.empty() || only == "reverb")
-			Time("the reverb alone", alone, alone.x, inputs, frames,
-				[&] { return jet2audio::RunReverbAlone(alone, chain, FRAME_BUDGET, lines); });
+			for (bool known : { false, true })
+				Time(known ? "the reverb alone, natively" : "the reverb alone", alone, alone.x, inputs, frames,
+					[&] { return jet2audio::RunReverbAlone(alone, chain, known, FRAME_BUDGET, lines); });
 	}
 }

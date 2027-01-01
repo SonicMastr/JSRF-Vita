@@ -7,8 +7,10 @@
 
 #include <string.h>
 
-#include "gp_math.h"
-#include "mixer_math.h"
+#include <algorithm>
+
+#include "reverb_effect.h"
+#include "word_vectors.h"
 
 namespace jet2audio {
 namespace {
@@ -34,13 +36,8 @@ constexpr uint32_t SPLIT_TARGETS_MOST = SPLIT_COUNT - SPLIT_TARGETS;
 struct Memory {
 	uint32_t * x;
 	uint32_t & At(uint32_t address) { return x[GpEngine::XIndex(address)]; }
-	int64_t Wide(uint32_t address) { return FromWord(At(address)); }
+	uint32_t * Block(uint32_t address) { return x + GpEngine::XIndex(address); }
 };
-
-int64_t Saturate48(int64_t v) { return FitsIn48(v) ? v : Nearest48(v); }
-
-// An accumulator stored as a word.
-uint32_t Word(int64_t a) { return FitsIn48(a) ? MiddleWord(a) : NearestWord(a); }
 
 // The buffers between the stages that this frame wrote, which the program's effect 16 zeroes afterwards.
 struct Buffers {
@@ -58,36 +55,47 @@ struct Buffers {
 	}
 };
 
+int32_t NearestSigned(int32_t value) { return std::clamp(value, -(int32_t)WORD_SIGN, (int32_t)WORD_SIGN - 1); }
+
+// first * a + second * b, rounded down to a word, in saturation mode. The gains come moved up by 8 places, and with one
+// more for a product's point the word is the high half of the sum.
+int32_t Blend(int32_t first, int32_t a, int32_t second, int32_t b) {
+	constexpr int64_t ONE = 1LL << 55, LOWEST_BIT = 1LL << 8;   // of an accumulator, moved up by the 8 places
+	int64_t product = (int64_t)first * (2 * a);
+	if (product == ONE) product -= LOWEST_BIT;   // -1 times -1: the largest value below 1
+	return NearestSigned((int32_t)((product + (int64_t)second * (2 * b)) >> 32));
+}
+
 // One pair of the crosstalk: each output gets its input and the other's past, delayed and filtered. The image keeps the
 // first coefficient in y0 and then loads the stage's flag word into y0 for the rest of the frame; so do we.
 void CrosstalkPair(Memory & m, uint32_t s, uint32_t pair, uint32_t indexWord, bool add, Buffers & buffers) {
-	uint32_t in1 = m.At(s + CROSSTALK_IN + 2 * pair), in2 = m.At(s + CROSSTALK_IN + 2 * pair + 1);
-	uint32_t out1 = m.At(s + CROSSTALK_OUT + 2 * pair), out2 = m.At(s + CROSSTALK_OUT + 2 * pair + 1);
-	uint32_t ring1 = s + CROSSTALK_RING + pair * CROSSTALK_PAIR, ring2 = ring1 + 12;
-	uint32_t filter = s + CROSSTALK_FILTER + pair * CROSSTALK_PAIR, index = m.At(s + indexWord);
-	uint32_t coefficient = m.At(s + CROSSTALK_C0), feedback = m.At(s + CROSSTALK_C1);
-	buffers.Wrote(out1);
-	buffers.Wrote(out2);
+	const uint32_t outAt1 = m.At(s + CROSSTALK_OUT + 2 * pair), outAt2 = m.At(s + CROSSTALK_OUT + 2 * pair + 1);
+	buffers.Wrote(outAt1);
+	buffers.Wrote(outAt2);
+	const uint32_t * const in1 = m.Block(m.At(s + CROSSTALK_IN + 2 * pair));
+	const uint32_t * const in2 = m.Block(m.At(s + CROSSTALK_IN + 2 * pair + 1));
+	uint32_t * const out1 = m.Block(outAt1), * const out2 = m.Block(outAt2);
+	uint32_t * const ring1 = m.x + s + CROSSTALK_RING + pair * CROSSTALK_PAIR, * const ring2 = ring1 + 12;
+	uint32_t * const filter = m.x + s + CROSSTALK_FILTER + pair * CROSSTALK_PAIR;
+	int32_t held1 = SignedWord(filter[0]), held2 = SignedWord(filter[12]);
+	int32_t coefficient = (int32_t)(m.At(s + CROSSTALK_C0) << 8);
+	const int32_t flags = (int32_t)(m.At(s + SETUP) << 8), feedback = (int32_t)(m.At(s + CROSSTALK_C1) << 8);
+	uint32_t index = m.At(s + indexWord);
 	for (uint32_t i = 0; i < FRAME; i++) {
-		int64_t b = Saturate48(Product(coefficient, m.At(filter)));
-		b = Saturate48(b + Product(feedback, m.At(ring1 + index)));
-		m.At(filter) = Word(b);
-		int64_t a = Saturate48(Product(coefficient, m.At(filter + 12)));
-		a = Saturate48(a + Product(feedback, m.At(ring2 + index)));
-		m.At(filter + 12) = Word(a);
-		int64_t first = m.Wide(in1 + i), second = m.Wide(in2 + i);
-		a = Saturate48(a + first);
-		b = Saturate48(b + second);
-		m.At(ring1 + index) = Word(a);
-		m.At(ring2 + index) = Word(b);
-		coefficient = m.At(s + SETUP);
-		if (!add) a = first, b = second;  // the crosstalk bypassed
-		a = Saturate48(a + m.Wide(out1 + i));
-		b = Saturate48(b + m.Wide(out2 + i));
-		m.At(out1 + i) = Word(a);
-		m.At(out2 + i) = Word(b);
+		held1 = Blend(coefficient, held1, feedback, SignedWord(ring1[index]));
+		held2 = Blend(coefficient, held2, feedback, SignedWord(ring2[index]));
+		coefficient = flags;
+		const int32_t first = SignedWord(in1[i]), second = SignedWord(in2[i]);
+		const int32_t a = NearestSigned(held2 + first), b = NearestSigned(held1 + second);
+		ring1[index] = (uint32_t)a & WORD_MASK;
+		ring2[index] = (uint32_t)b & WORD_MASK;
+		// without `add` the crosstalk is passed by
+		out1[i] = (uint32_t)NearestSigned((add ? a : first) + SignedWord(out1[i])) & WORD_MASK;
+		out2[i] = (uint32_t)NearestSigned((add ? b : second) + SignedWord(out2[i])) & WORD_MASK;
 		index = index + 1 < CROSSTALK_DELAY ? index + 1 : 0;
 	}
+	filter[0] = (uint32_t)held1 & WORD_MASK;
+	filter[12] = (uint32_t)held2 & WORD_MASK;
 	m.At(s + indexWord) = index;
 }
 
@@ -101,27 +109,47 @@ void Crosstalk(Memory & m, uint32_t s, Buffers & buffers) {
 void Split(Memory & m, uint32_t s, Buffers & buffers) {
 	m.At(s + SPLIT_POINTER) = s + SPLIT_GAINS;
 	bool add = m.At(s + SETUP) & 2;
-	uint32_t count = m.At(s + SPLIT_COUNT), source = m.At(s + SPLIT_SOURCE);
+	const uint32_t count = m.At(s + SPLIT_COUNT);
+	const uint32_t * const source = m.Block(m.At(s + SPLIT_SOURCE));
 	for (uint32_t k = 0; k < count && k < SPLIT_TARGETS_MOST; k++) {
-		uint32_t target = m.At(s + SPLIT_TARGETS + k), gain = m.At(s + SPLIT_GAINS + k);
-		buffers.Wrote(target);
-		for (uint32_t i = 0; i < FRAME; i++) {
-			int64_t a = Product(gain, m.At(source + i));
-			if (add) a += m.Wide(target + i);
-			m.At(target + i) = Word(a);
+		const uint32_t targetAt = m.At(s + SPLIT_TARGETS + k);
+		const int32_t gain = SignedWord(m.At(s + SPLIT_GAINS + k));
+		buffers.Wrote(targetAt);
+		uint32_t * const target = m.Block(targetAt);
+		for (uint32_t i = 0; i < FRAME; i += 4) {
+			Ints part = ScaledDown(LoadWords(source + i), gain);
+			if (add) part += LoadWords(target + i);
+			StoreWords(target + i, part);
 		}
 	}
 }
 
-// Two sources, with one gain, added to a target.
+// A word and the 23 bits below it, kept to what fits in 48 bits of an accumulator (whose lowest bit, which only the
+// highest of them has, never makes a difference to the sum of two: a product has none).
+struct Wide {
+	Ints word, below;
+	Wide Saturated() const {
+		const Ints over = word > BELOW_A_WORD, under = word < ~BELOW_A_WORD;
+		return { Nearest(word), (below | (over & BELOW_A_WORD)) & ~under };
+	}
+	Wide operator+(const Wide & other) const {
+		const Ints sum = below + other.below;
+		return { word + other.word + (sum >> 23), sum & BELOW_A_WORD };
+	}
+};
+Wide Scaled(Ints value, int32_t gain) { return Wide{ ScaledDown(value, gain), LeftOver(value, gain) }.Saturated(); }
+
+// Two sources, with one gain, added to a target, in saturation mode.
 void Mix(Memory & m, uint32_t s, Buffers & buffers) {
-	uint32_t first = m.At(s + MIX_A), second = m.At(s + MIX_B), target = m.At(s + MIX_TARGET), gain = m.At(s + MIX_GAIN);
-	buffers.Wrote(target);
-	for (uint32_t i = 0; i < FRAME; i++) {
-		int64_t b = m.Wide(target + i);
-		b = Saturate48(b + Saturate48(Product(gain, m.At(first + i))));
-		b = Saturate48(b + Saturate48(Product(gain, m.At(second + i))));
-		m.At(target + i) = Word(b);
+	const uint32_t targetAt = m.At(s + MIX_TARGET);
+	const int32_t gain = SignedWord(m.At(s + MIX_GAIN));
+	buffers.Wrote(targetAt);
+	const uint32_t * const first = m.Block(m.At(s + MIX_A)), * const second = m.Block(m.At(s + MIX_B));
+	uint32_t * const target = m.Block(targetAt);
+	for (uint32_t i = 0; i < FRAME; i += 4) {
+		const Wide held = { LoadWords(target + i), Ints{ 0, 0, 0, 0 } };
+		const Wide sum = (held + Scaled(LoadWords(first + i), gain)).Saturated() + Scaled(LoadWords(second + i), gain);
+		StoreWords(target + i, sum.word);
 	}
 }
 
@@ -143,6 +171,27 @@ bool ChainUsable(const ReverbChain & chain, uint32_t reverbGainsWord) {
 	return reverbGainsWord >= reverb.stateWord && reverbGainsWord < reverb.stateWord + STATE_WORDS;
 }
 
+bool StagesInPlace(const GpEngine & gp, const ReverbChain & chain) {
+	uint32_t blocks[8 + 4 * (1 + SPLIT_TARGETS_MOST) + 4 * 3], count = 0;
+	const auto note = [&](int effect, uint32_t word) { blocks[count++] = gp.x[chain.effects[effect].stateWord + word]; };
+	for (uint32_t i = 0; i < 4; i++) note(1, CROSSTALK_IN + i), note(1, CROSSTALK_OUT + i);
+	for (int effect = 2; effect <= 5; effect++) {
+		note(effect, SPLIT_SOURCE);
+		const uint32_t targets = gp.x[chain.effects[effect].stateWord + SPLIT_COUNT];
+		for (uint32_t k = 0; k < targets && k < SPLIT_TARGETS_MOST; k++) note(effect, SPLIT_TARGETS + k);
+	}
+	for (int effect = 6; effect <= 9; effect++) note(effect, MIX_A), note(effect, MIX_B), note(effect, MIX_TARGET);
+	for (uint32_t i = 0; i < count; i++) {
+		if (blocks[i] > GpEngine::XSIZE - FRAME) return false;
+		blocks[i] = GpEngine::XIndex(blocks[i]);
+		// the bins' second address ends where other memory goes on
+		if (blocks[i] < BINS_AT && blocks[i] + FRAME > GpEngine::BINS_SEEN) return false;
+		for (uint32_t k = 0; k < i; k++)
+			if (blocks[i] != blocks[k] && blocks[i] - blocks[k] + FRAME - 1 < 2 * FRAME - 1) return false;
+	}
+	return true;
+}
+
 bool ProgramSettled(const GpEngine & gp, const ReverbChain & chain) {
 	// bit 2 of the reverb's flags: the host has given it new parameters (CommitListener)
 	if ((gp.x[chain.effects[0].stateWord + SETUP] & 5) != 1) return false;
@@ -151,10 +200,13 @@ bool ProgramSettled(const GpEngine & gp, const ReverbChain & chain) {
 	return !(gp.reg.r[REG_CODE_SR] & 0xC00);  // the scaling bits, which would change what a store writes
 }
 
-bool RunReverbAlone(GpEngine & gp, const ReverbChain & chain, uint64_t budget, std::vector<ScratchLine> & lines) {
-	gp.interrupts &= ~0x80u;
+bool RunReverbAlone(GpEngine & gp, const ReverbChain & chain, bool known, uint64_t budget,
+	std::vector<ScratchLine> & lines) {
+	gp.interrupts &= ~GpEngine::DMA_FINISHED;
 	gp.lineRecord = &lines;
-	bool ran = gp.CallRange(PROGRAM, chain.effects[1].codeAt, budget);
+	bool ran = true;
+	if (known && ReverbEffectSteady(gp, chain.effects[0].stateWord)) RunReverbEffect(gp, chain.effects[0].stateWord);
+	else ran = gp.CallRange(PROGRAM, chain.effects[1].codeAt, budget);
 	gp.lineRecord = nullptr;
 	if (!ran) return false;
 	Memory m = { gp.x };
