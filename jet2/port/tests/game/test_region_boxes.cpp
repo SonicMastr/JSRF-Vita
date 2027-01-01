@@ -9,6 +9,7 @@
 
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "region_boxes.h"
@@ -177,7 +178,7 @@ static D3DVECTOR place_near(const Stage & stage) {
 }
 
 struct Sum {
-    long asked, found, before, after;
+    long asked, found, before, after, again;   // again: volumes asked when a question comes again at once
 };
 
 static void compare(Stage & stage, int places, Sum & sum) {
@@ -189,16 +190,26 @@ static void compare(Stage & stage, int places, Sum & sum) {
     UINT listed = 0;
     for (const StageVisual & region : stage.regions) listed += region.visibleCount;
     CHECK(jet2_regions::listed<StageVisual>(&stage.visuals) == listed);
+    std::vector<std::pair<D3DVECTOR, int>> questions;   // some come again later, with the same hint or another
     for (int k = 0; k < places; k++) {
         D3DVECTOR place = place_near(stage);
-        const int hint = pick(0, 2) ? -1 : pick(-2, (int)stage.regions.size() + 1);
+        int hint = pick(0, 2) ? -1 : pick(-2, (int)stage.regions.size() + 1);
+        if (!questions.empty() && pick(0, 1)) {
+            const auto & before = questions[pick(0, (int)questions.size() - 1)];
+            place = before.first;
+            if (pick(0, 3)) hint = before.second;
+        }
+        if (questions.size() < 100) questions.push_back({place, hint});
         g_tests = 0;
         const int want = game.FindRegion(&place, hint);
         sum.before += g_tests, g_tests = 0;
         const int got = port.FindRegion(&place, hint);
         sum.after += g_tests;
         CHECK(got == want);
-        sum.asked++, sum.found += want >= 0;
+        sum.asked++, sum.found += want >= 0, g_tests = 0;
+        CHECK(port.FindRegion(&place, hint) == want);
+        CHECK(g_tests == 0 || hint < -1);
+        sum.again += g_tests;
         game.UpdateVisibleRegions(&place);
         DWORD in_sight[8];
         memcpy(in_sight, g_regionsInSight, sizeof in_sight);
@@ -232,6 +243,16 @@ static void without_boxes() {
     stage.done(), other.done();
     patched::CStageRegions port = {};
     port.setFirstMember(&stage.visuals);
+    D3DVECTOR middle = stage.corners[0];
+    port.FindRegion(&middle, -1);
+    for (bool on : {false, true}) {   // an answer remembered is used only with the switch
+        g_on = on, g_tests = 0;
+        port.FindRegion(&middle, -1);
+        CHECK((g_tests == 0) == on);
+    }
+    original::CStageRegions game = {};
+    game.visuals = port.visuals = &other.visuals;   // another stage's regions, without its boxes: no answer of this one
+    CHECK(port.FindRegion(&middle, -1) == game.FindRegion(&middle, -1));
     const float place[3] = {1000, 50000, 1000};
     CHECK(jet2_regions::Near(&stage.visuals, place).from(0) > 0);
     CHECK(jet2_regions::Near(&other.visuals, place).from(0) == 0);

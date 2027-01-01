@@ -13,8 +13,11 @@
 // out by eight times what that comes to for a place within kFar. Further off, or for no number, all regions are asked.
 // A side without a limit, or a volume with a number that is none, leaves the box open there.
 //
-// The regions never change after the load. setFirstMember makes the boxes of the stage it is given; a question about
-// other regions than those is answered without them.
+// Most questions are asked again every tick, and twice: for an object at rest, its region and then the region's light.
+// So the last answers are remembered by the place, bit for bit, and the region the search was to begin with.
+//
+// The regions never change after the load. setFirstMember makes the boxes of the stage it is given and forgets the
+// answers of the one before; a question about other regions than those is answered without both.
 //
 //   JET2_REGION_BOXES=0   every region is asked, as before (a switch of profile/ab_switch.h)
 #pragma once
@@ -42,6 +45,14 @@ struct Kept {
     jet2_boxes::Eight eights[kMost / 8];
 };
 inline Kept kept;   // the game thread's
+
+struct Answer {
+    uint32_t place[3];
+    uint16_t hint, region;   // one more than the number: 0 is none
+};
+constexpr uint32_t kAnswers = 256;       // found by the topmost 8 bits of a mixture of the question
+alignas(16) inline Answer answers[kAnswers];
+constexpr uint16_t kNoAnswer = 65535;    // as a hint
 
 // --- when the stage is loaded ---
 
@@ -120,6 +131,7 @@ template <class Part, class Region> Sides sides_of_region(const Region & region)
 template <class Region, class Part, class Visuals> void make(const Visuals * visuals) {
     static Sides sides[kMost];
     kept.of = NULL;
+    for (Answer & answer : answers) answer.hint = kNoAnswer;
     if (visuals == NULL || visuals->count > kMost) return;
     const Region * regions = static_cast<const Region *>(visuals->regions.p);
     double least[3] = {INFINITY, INFINITY, INFINITY}, most[3] = {-INFINITY, -INFINITY, -INFINITY};
@@ -171,6 +183,23 @@ template <class Region, class Visuals> uint32_t listed(const Visuals * visuals) 
 }
 
 // --- when a place is asked for ---
+
+// The region of a place: the answer to the same question before, or what `search` finds.
+template <class Search> int answered(const void * visuals, const float * place, int hint, Search search) {
+    if (kept.of != visuals || visuals == NULL || hint < -1 || hint >= (int)kMost || jet2_region_boxes_on() == 0)
+        return search();
+    uint32_t bits[3];
+    memcpy(bits, place, sizeof bits);
+    const uint16_t asked = (uint16_t)(hint + 1);
+    const uint32_t mixed = bits[0] * 0x9E3779B1u + bits[1] * 0xC2B2AE3Du + bits[2] * 0x85EBCA77u + asked * 0x27D4EB2Fu;
+    Answer & answer = answers[mixed >> 24];
+    if (answer.hint != asked || memcmp(answer.place, bits, sizeof bits) != 0) {
+        answer.region = (uint16_t)(search() + 1);
+        answer.hint = asked;
+        memcpy(answer.place, bits, sizeof bits);
+    }
+    return answer.region - 1;
+}
 
 // The regions that can have a place: from(i) is the first of them not before i, or a number past the last.
 class Near {
