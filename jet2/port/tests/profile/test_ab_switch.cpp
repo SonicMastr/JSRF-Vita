@@ -61,3 +61,24 @@ TEST_CASE("a name that is only the start of a switch's is not that switch, and t
     jet2::ab::frame_end(9000000);
     CHECK(plain.on());
 }
+
+// A caller that has to act before start() (it allocates at the program's start) asks this instead of on().
+TEST_CASE("whether a run can have a switch on is read from the environment, before start has") {
+    unsetenv("JET2_TEST_PLAIN");
+    unsetenv("JET2_TEST_RARE");
+    unsetenv("JET2_AB");
+    CHECK(plain.can_be_on());
+    CHECK_FALSE(rare.can_be_on());
+    setenv("JET2_TEST_RARE", "1", 1);
+    CHECK(rare.can_be_on());
+    setenv("JET2_TEST_RARE", "0", 1);
+    setenv("JET2_TEST_PLAIN", "0", 1);
+    CHECK_FALSE(rare.can_be_on());
+    CHECK_FALSE(plain.can_be_on());
+    setenv("JET2_AB", "JET2_TEST_PLAIN,JET2_TEST_RARE", 1);   // listed: it alternates whatever its own variable says
+    CHECK(rare.can_be_on());
+    CHECK(plain.can_be_on());
+    unsetenv("JET2_TEST_PLAIN");
+    unsetenv("JET2_TEST_RARE");
+    unsetenv("JET2_AB");
+}

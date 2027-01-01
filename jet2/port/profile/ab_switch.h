@@ -21,6 +21,9 @@ public:
     explicit Switch(const char* name, bool on = true);
     bool on() const { return on_.load(std::memory_order_relaxed); }
     const char* name() const { return name_; }
+    // Whether this run can have it on at some time: its own variable or its default says so, or JET2_AB lists it. It
+    // reads the environment itself, so it answers before start() did: for what is made once, at the program's start.
+    bool can_be_on() const;
 
 private:
     friend void start(void (*log)(const char*));

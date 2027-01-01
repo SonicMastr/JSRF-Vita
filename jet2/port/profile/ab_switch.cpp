@@ -24,9 +24,19 @@ bool listed(const char* list, const char* name) {
     }
     return false;
 }
+
+// What JET2_<NAME> says for a switch that JET2_AB does not list.
+bool fixed_value(const char* name, bool otherwise) {
+    const char* value = std::getenv(name);
+    return value ? std::atoi(value) != 0 : otherwise;
+}
 }  // namespace
 
 Switch::Switch(const char* name, bool on) : name_(name), default_(on), on_(on), next_(first) { first = this; }
+
+bool Switch::can_be_on() const {
+    return listed(std::getenv("JET2_AB"), name_) || fixed_value(name_, default_);
+}
 
 void start(void (*log)(const char*)) {
     say = log;
@@ -40,7 +50,7 @@ void start(void (*log)(const char*)) {
     for (Switch* s = first; s; s = s->next_) {
         const char* value = std::getenv(s->name_);
         s->alternates_ = listed(list, s->name_);
-        s->on_.store(s->alternates_ || (value ? std::atoi(value) != 0 : s->default_), std::memory_order_relaxed);
+        s->on_.store(s->alternates_ || fixed_value(s->name_, s->default_), std::memory_order_relaxed);
         any_alternates |= s->alternates_;
         if (!value && !s->alternates_) continue;
         std::snprintf(line, sizeof line, "ab: %s %s", s->name_, s->alternates_ ? "alternates" : s->on() ? "is on" : "is off");
