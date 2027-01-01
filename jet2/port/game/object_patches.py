@@ -98,3 +98,21 @@ GAME_EDITS += [
      f'{SOUND_LOOP}\t\t\tjet2_ask_slot<0, 16, 56, 588, 644, 1232>(&*it, 2, (int)(this->sounds.end() - it));{MARK}\n'
      f'{SOUND_STEP}', 1, ASKS),
 ]
+
+# --- CStageObjectSet: placed objects of 584 bytes, most without a motion: a step or a draw finds nothing to do ---
+# A step reads active 0, state 12, kind 16, regionHandle 180, translation 192 (outside every region) and motion 324; a
+# draw active and regionHandle.
+SET = 'JSRF/Stage/CStageObjectSet.cpp'
+SET_LOOP = '\tfor (UINT i = 0; i < this->count; i++) {\n'
+
+
+def set_walk(function, lines, before=''):
+    return (SET, function + SET_LOOP, before + function + SET_LOOP
+            + f'\t\tjet2_ask_element<{lines}>(this->items, i + 3, this->count);{MARK}\n', 1, ASKS)
+
+
+GAME_EDITS += [
+    set_walk('void CStageObjectSet::Exec0Default() {\n\tTICK_EVERY(this);\n', '0, 16, 180, 203, 324',
+             f'#include "{WALKS}"   // jet2/port/game: the walks ask ahead\n'),
+    set_walk('void CStageObjectSet::DrawListDefault(unsigned phase) {\n', '0, 180'),
+]
