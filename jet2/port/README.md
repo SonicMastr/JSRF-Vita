@@ -162,7 +162,7 @@ scenes without the game's depth, copies, clears, shadows and the picture shown o
 frame, so all of a frame's scenes are drawn the same way.
 
 The log shows that it is on: `(2x msaa)` for the render targets made for it at start, and `msaa 2x` on the
-`gxm scene` lines of multisampled scenes (`msaa none` on the others). Only a run that can have it on (the variable, or
+`gxm scene` lines of multisampled scenes (`msaa 1x` on the others). Only a run that can have it on (the variable, or
 `JET2_AB` listing it) pays for it: two more render targets at start and depth buffers twice as large for those sizes
 (about 2.6 MB more for 960x544, 2.3 MB for 768x580).
 

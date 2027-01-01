@@ -120,11 +120,11 @@ void SceneTimes::report(void (*log)(void* context, const char* line), void* cont
         else if (i.colour) std::snprintf(colour, sizeof colour, "format %u", i.colour_format);
         char line[320];
         std::snprintf(line, sizeof line,
-                      "gxm scene %u (x%u): %ux%u colour %s, depth %s load %d store %d, msaa %s, clear quads %d/%d; "
+                      "gxm scene %u (x%u): %ux%u colour %s, depth %s load %d store %d, msaa %dx, clear quads %d/%d; "
                       "a scene: %.0f draws, %.0f vertices, %.0f indices; GPU ms vertex %.2f fragment %.2f, done after "
                       "end %.2f / %.2f",
                       place, sum.scenes, i.width, i.height, colour, i.depth ? "D24S8" : "spare", i.depth_load,
-                      i.depth_store, i.multisampled ? "2x" : "none", i.colour_clear, i.depth_clear, each(sum.draws),
+                      i.depth_store, i.multisampled ? 2 : 1, i.colour_clear, i.depth_clear, each(sum.draws),
                       each(sum.vertices), each(sum.indices), each(sum.gpu_us[kVertex]) / 1000,
                       each(sum.gpu_us[kFragment]) / 1000, each(sum.latency_us[kVertex]) / 1000,
                       each(sum.latency_us[kFragment]) / 1000);
