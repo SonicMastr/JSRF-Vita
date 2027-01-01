@@ -638,6 +638,19 @@ TEST_CASE("device: a released texture's memory is kept until the GPU has finishe
     CHECK(third->stored->data() == memory);
 }
 
+// The render thread makes the 2x surfaces over this memory (gxm/msaa.h), so the device sizes it at creation.
+TEST_CASE("device: depth buffers have room for 2x scenes only when JET2_GXM_MSAA may be on") {
+    for (const bool msaa : {false, true}) {
+        msaa ? setenv("JET2_GXM_MSAA", "1", 1) : unsetenv("JET2_GXM_MSAA");
+        Harness h;
+        gpu::Texture* depth = h.device->CreateTexture(target_desc(960, 544, gpu::FORMAT_DEPTH), nullptr);
+        REQUIRE(depth);
+        CHECK(depth->target->depth_msaa.rows == (msaa ? 1088u : 0u));
+        h.device->Release(depth);
+    }
+    unsetenv("JET2_GXM_MSAA");
+}
+
 TEST_CASE("device: releasing null or releasing geometry is recorded in order") {
     Harness h;
     const std::vector<float> vertices(12, 1.0f);

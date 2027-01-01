@@ -26,7 +26,7 @@ warnings=(-Wall -Wextra -Werror)
 includes=(-I"$gxm" -I"$here" -I"$repo/jet2/port/tests/bank" -I"$repo/jet2/port/tests/mem"
           -I"$repo/external/doctest/doctest" -isystem "$JET2/host" -isystem "$JET2/host/posix" -I"$repo/jet2/port/platform/include")
 
-sources=("$here"/*.cpp)
+sources=("$here"/*.cpp "$repo/jet2/port/profile/ab_switch.cpp")
 for source in "$gxm"/*.cpp; do
     case "$source" in
         *_vita.cpp | *_neon.cpp) ;;
@@ -57,7 +57,10 @@ if [ -x "$VITASDK/bin/arm-vita-eabi-g++" ]; then
         -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     echo "Vita compile check: OK"
 
-    objects=("$out/main.vita.o")
+    printf '%s\n' "$repo/jet2/port/profile/ab_switch.cpp" |
+        compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon \
+            "${includes[@]}"
+    objects=("$out/main.vita.o" "$out/ab_switch.vita.o")
     printf '%s\n' "$here/vita_link/main.cpp" | compile "$VITASDK/bin/arm-vita-eabi-g++" vita.o -std=gnu++17 -O2 \
         "${warnings[@]}" -mcpu=cortex-a9 -mfpu=neon "${includes[@]}"
     # display_vita and null_device_vita are the port's, not the sink's: they need the platform layer to link

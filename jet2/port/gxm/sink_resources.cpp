@@ -40,6 +40,8 @@ void TextureRecords::describe_target(TextureEntry& entry, const jet2gxm::Target&
     if (target.kind == jet2gxm::TargetKind::Depth) {
         if (calls::depth_surface_init(&entry.depth_surface, target.depth, memory))
             entry.kind = TextureEntry::Kind::Depth;
+        if (target.depth_msaa.rows != 0)
+            entry.has_msaa_depth = calls::depth_surface_init(&entry.msaa_depth_surface, target.depth_msaa, memory);
         return;
     }
     if (calls::colour_surface_init(&entry.colour_surface, target.colour, memory) &&

@@ -26,6 +26,7 @@ TEST_CASE("scene times: two waiters stamp each scene and the report has a line a
             REQUIRE(times.prepare(vertex, fragment));
             CHECK((vertex.address != fragment.address));
             CHECK(vertex.value != 0);
+            info.multisampled = place == 1;
             times.submitted(info, place);
         }
     }
@@ -41,6 +42,9 @@ TEST_CASE("scene times: two waiters stamp each scene and the report has a line a
     CHECK(lines[0].find("gxm scene 0 (x2): 640x480 colour format 0, depth D24S8 load 0 store 1") == 0);
     CHECK(lines[0].find("4 draws") != std::string::npos);
     CHECK(lines[1].find("gxm scene 1 (x2)") == 0);
+    // One form for both modes, so that tools/razor/ab_lines.py puts a scene's lines of both halves of a run together.
+    CHECK(lines[0].find(", msaa 1x,") != std::string::npos);
+    CHECK(lines[1].find(", msaa 2x,") != std::string::npos);
 }
 
 TEST_CASE("scene times: the mean of a frame's vertex jobs is published every 30 frames") {

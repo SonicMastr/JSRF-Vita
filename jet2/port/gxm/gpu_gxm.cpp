@@ -16,6 +16,7 @@
 #include "decider.h"
 #include "decode.h"
 #include "draw_census.h"
+#include "msaa.h"
 #include "packets.h"
 #include "scans.h"
 #include "texture_data.h"
@@ -459,6 +460,7 @@ bool GxmDevice::init(uint32_t width, uint32_t height) {
     read_rows_mode();
     read_pack_mode();
     read_runs_mode();
+    if (jet2gxm::msaa_possible()) i.targets.allow_multisampled_depth();   // before any depth buffer is made
 
     i.consumer_wake = i.platform->make_wake_signal("jet2 ring records");
     i.producer_wake = i.platform->make_wake_signal("jet2 ring room");

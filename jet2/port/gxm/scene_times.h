@@ -25,6 +25,7 @@ struct SceneInfo {
     bool colour = false, depth = false;
     bool depth_load = false, depth_store = false;
     bool colour_clear = false, depth_clear = false;   // a clear quad was drawn first
+    bool multisampled = false;                        // 2x (msaa.h)
     uint32_t draws = 0, vertices = 0, indices = 0;
 };
 

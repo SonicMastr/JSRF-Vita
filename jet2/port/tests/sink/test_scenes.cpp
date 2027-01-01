@@ -104,3 +104,23 @@ TEST_CASE("scenes are counted per frame") {
     CHECK(scenes.take_count() == 2);
     CHECK(scenes.count() == 0);
 }
+
+TEST_CASE("a depth buffer stored with another number of samples a pixel counts as not stored") {
+    Scenes scenes;
+    SurfaceState colour, depth;
+    scenes.begin(&colour, &depth, true);
+    scenes.end();
+    CHECK(scenes.begin(&colour, &depth, true).load);
+    scenes.end();
+    SceneStart start = scenes.begin(&colour, &depth, false);
+    CHECK_FALSE(start.load);
+    CHECK(start.store);
+    scenes.end();
+    // One plane cleared: with nothing to load its value is the background, and the other plane starts at 0.
+    CHECK(!scenes.clear_depth(&depth, true, false, 0.5f, 0));
+    start = scenes.begin(&colour, &depth, true);
+    CHECK_FALSE(start.load);
+    CHECK(start.background_depth == 0.5f);
+    CHECK(start.background_stencil == 0);
+    CHECK_FALSE(start.depth_quad);
+}

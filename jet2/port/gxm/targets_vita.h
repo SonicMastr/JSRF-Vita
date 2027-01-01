@@ -23,22 +23,26 @@ bool init_display_texture(SceGxmTexture& out, const uint8_t* pixels, uint32_t wi
 bool init_depth_surface(SceGxmDepthStencilSurface& out, const DepthLayout& layout, uint8_t* memory, std::string& err);
 void set_depth_persistence(SceGxmDepthStencilSurface& surface, bool load, bool store);
 
-// One SceGxmRenderTarget per size, made when it is first asked for (creation is slow, guide 3.4: the sink asks for the sizes
+// One SceGxmRenderTarget per size and multisample mode (the mode is part of the target: SceGxmRenderTargetParams),
+// made when it is first asked for (creation is slow, guide 3.4: the sink asks for the sizes
 // a stage needs at its start, GxmSink::make_render_targets). Its driver memory is an
 // uncached contiguous block we allocate (M17's choice; the guide allows SCE_UID_INVALID_UID instead), never mapped.
 class RenderTargetCache {
 public:
-    static constexpr uint32_t kMaxSizes = 16;   // the budget's contiguous MiB blocks (memory.h kTargetSizes)
+    // The budget's contiguous MiB blocks (memory.h kTargetSizes); a 2x target is a size of its own.
+    static constexpr uint32_t kMaxSizes = 16;
 
     ~RenderTargetCache() { destroy_all(); }
     // Null and `err` when the size cannot be made. `scenes_per_frame` is used when the size is first made.
-    SceGxmRenderTarget* get(uint32_t width, uint32_t height, uint32_t scenes_per_frame, std::string& err);
+    SceGxmRenderTarget* get(uint32_t width, uint32_t height, uint32_t scenes_per_frame, bool multisampled,
+                            std::string& err);
     // Only when the GPU is idle (sceGxmFinish).
     void destroy_all();
 
 private:
     struct Size {
         uint32_t width, height;
+        bool multisampled;
         SceGxmRenderTarget* target;
         SceUID driver_memory;
     };

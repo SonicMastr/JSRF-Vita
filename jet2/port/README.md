@@ -150,7 +150,22 @@ A way of doing the same work faster is measured against the old one in a single 
 `tools/razor/ab_lines.py <log>` compares. When the new way has won, the old one and the switch are deleted.
 
 Two are left: `JET2_M33_READAHEAD`, with which the replay on the device thread preloads the call ring's lines ahead of
-the record it plays, and `JET2_M68_BOXES` (below).
+the record it plays, and `JET2_M68_BOXES` (below). `JET2_GXM_MSAA` (below) is turned the same way, but it is not a
+speed switch: it changes the picture's edges, and is off by default.
+
+## 2x multisampling (`JET2_GXM_MSAA`)
+
+Off by default. With `--env JET2_GXM_MSAA=1` the scenes of the game's picture are drawn with 2x multisampling and
+resolved on the GPU to one colour a pixel as their tiles are stored (`gxm/msaa.h`): those with a colour target and a
+depth buffer the game bound, 640x480 or larger, which are the screen's 960x544 and a boost's 768x580. The HUD and other
+scenes without the game's depth, copies, clears, shadows and the picture shown on the display are drawn as before.
+`--env JET2_AB=JET2_GXM_MSAA` turns it on and off every three seconds, to measure what it costs. It is read once a
+frame, so all of a frame's scenes are drawn the same way.
+
+The log shows that it is on: `(2x msaa)` for the render targets made for it at start, and `msaa 2x` on the
+`gxm scene` lines of multisampled scenes (`msaa 1x` on the others). Only a run that can have it on (the variable, or
+`JET2_AB` listing it) pays for it: two more render targets at start and depth buffers twice as large for those sizes
+(about 2.6 MB more for 960x544, 2.3 MB for 768x580).
 
 ## A box for each stage mesh (`JET2_M68_BOXES`)
 
