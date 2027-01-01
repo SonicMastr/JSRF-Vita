@@ -70,6 +70,9 @@ struct FragmentPatch {
     BlendFunc color_func = BlendFunc::kNone, alpha_func = BlendFunc::kNone;
     BlendFactor color_src = BlendFactor::kOne, color_dst = BlendFactor::kZero;
     BlendFactor alpha_src = BlendFactor::kOne, alpha_dst = BlendFactor::kZero;
+    // The scene's mode (msaa.h): SCE_GXM_MULTISAMPLE_2X. A fragment program made for another mode than its scene's is
+    // refused (SCE_GXM_ERROR_INVALID_FRAGMENT_MSAA_MODE; Graphics Internals Guide, ShaderPatcherCreateFragmentProgram).
+    bool multisampled = false;
 };
 
 // The patch for a draw state and a colour target. *approximated is set when libgxm has no equal: the constant blend
@@ -164,6 +167,7 @@ struct DrawSetup {
     bool without_test = false;  // the alpha test cannot fail (alpha.h)
     bool without_scale = false;  // scale_is_one(...), used with without_blur
     bool whole_vertex = false;   // the whole vertex program, whatever the pixel program reads
+    bool multisampled = false;   // the draw goes into a 2x scene (FragmentPatch)
 };
 
 struct DrawPrograms {

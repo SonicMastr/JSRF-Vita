@@ -40,7 +40,7 @@ BlendFunc blend_func(uint8_t op) {
     }
 }
 
-// The patch in 31 bits, for the cache's keys.
+// The patch without its multisample bit, in 30 bits, for the cache's keys.
 uint64_t patch_bits(const FragmentPatch& patch) {
     uint64_t bits = static_cast<uint64_t>(patch.format);
     bits = bits << 1 | patch.blended;
@@ -244,7 +244,8 @@ void* ProgramCache::vertex_program(int32_t entry, uint16_t mask, const DrawSetup
 }
 
 void* ProgramCache::fragment_program(int32_t entry, const FragmentPatch& patch, bool approximated) {
-    const uint64_t a = static_cast<uint64_t>(entry), b = patch_bits(patch);
+    const uint64_t a = static_cast<uint64_t>(entry);
+    const uint64_t b = patch_bits(patch) | static_cast<uint64_t>(patch.multisampled) << 30;
     if (void* const* found = fragment_programs_.find(a, b)) return *found;
     uintptr_t id;
     if (fragment_programs_.full() || !registered(entry, &id)) return nullptr;
@@ -279,13 +280,15 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     const int32_t unscaled = without_test ? pixel.noblur_notest_noscale : pixel.noblur_noscale;
     if (noblur && setup.without_scale && unscaled >= 0) fragment_entry = unscaled;
     bool approximated;
-    const FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
+    FragmentPatch patch = fragment_patch(*setup.state, setup.target, &approximated);
+    patch.multisampled = setup.multisampled;
 
-    // Everything either program depends on. Word a: the vertex entry (bits 0-31), its mask (32-47) and the form of
-    // the vertices (48-63, vertex_form). Word b: the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex
-    // program the pair takes follows from these: the fragment entry says which outputs word is read.
-    const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(vertex.mask) << 32 |
-                      vertex_form(setup) << 48,
+    // Everything either program depends on. Word a: the vertex entry (bits 0-30; an entry is far below 2^31), whether
+    // the scene is multisampled (31), the vertex mask (32-47) and the form of the vertices (48-63, vertex_form). Word b:
+    // the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex program the pair
+    // takes follows from these: the fragment entry says which outputs word is read.
+    const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(setup.multisampled) << 31 |
+                      static_cast<uint64_t>(vertex.mask) << 32 | vertex_form(setup) << 48,
                   static_cast<uint64_t>(fragment_entry) | patch_bits(patch) << 32 |
                       static_cast<uint64_t>(setup.whole_vertex) << 62 |
                       static_cast<uint64_t>(setup.index32) << 63};
