@@ -5,12 +5,10 @@
 // once, when the stage's file is made into records (WideFiles.cpp, BuildCollisions). A query then reads 12 bytes a
 // triangle, eight triangles at a time, and only the vertices of those near it are moved; a model may have none.
 //
-// Why no triangle the game would keep is passed over. A table holds each side of a box as a whole number of steps from
-// the model's least corner, rounded outwards, and the query's box is rounded outwards the same way. The game keeps a
-// triangle when the box it builds from some of the three vertices touches the query's; that box lies within the one
-// over all three, which lies within the kept one. Each side goes through the same subtraction, product and conversion
-// as the query's, none of which turns an order round; the two steps to spare are for the vertices, which the loader
-// moves with its own sums. The triangles left take the game's path, in the game's order, so its records are the game's.
+// Why no triangle the game would keep is passed over. The game keeps a triangle when the box it builds from some of the
+// three vertices touches the query's; that box lies within the one over all three, which lies within the kept one
+// (box_eights.h). Both boxes are rounded outwards, with two steps to spare for the vertices, which the loader moves
+// with its own sums. The triangles left take the game's path, in the game's order, so its records are the game's.
 // What has no box: a triangle whose flags name a fourth vertex is near to all queries; a model with a vertex that is no
 // number or that it does not have gets no table, and a query whose own box is no numbers asks none.
 //
@@ -31,44 +29,17 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "box_eights.h"
+
 extern "C" int jet2_triangle_boxes_on(void);   // profile/collision_numbers.cpp
 
 namespace jet2_boxes {
 
-constexpr uint32_t kMost = 4096;     // triangles of a model with a table
-constexpr float kSteps = 65000.0f;   // over a model's longest way along an axis
-
-struct Eight {
-    uint16_t low[3][8], high[3][8];   // x, y, z
-};
-struct Table {
-    float origin[4], steps[4];   // a side is (place - origin) * steps
-    Eight eights[1];
-};
+constexpr uint32_t kMost = 4096;   // triangles of a model with a table
 
 inline size_t bytes(uint32_t triangles) {
     if (triangles == 0 || triangles > kMost) return 0;
     return offsetof(Table, eights) + (triangles + 7) / 8 * sizeof(Eight);
-}
-
-// A place in whole steps: VCVT takes the fraction away and holds the number within 0 and 2^32 - 1.
-inline uint32x4_t whole(float32x4_t place, const Table & table) {
-    const float32x4_t steps = vmulq_f32(vsubq_f32(place, vld1q_f32(table.origin)), vld1q_f32(table.steps));
-#ifdef __arm__
-    // by hand: the intrinsic becomes a C++ conversion, undefined out of range, which build/x86_float_casts.py refuses
-    uint32x4_t out;
-    __asm__("vcvt.u32.f32 %q0, %q1" : "=w"(out) : "w"(steps));
-    return out;
-#else
-    return vcvtq_u32_f32(steps);
-#endif
-}
-// One step further out than it needs to be, and within 16 bits.
-inline uint16x4_t low_steps(float32x4_t place, const Table & table) {
-    return vqmovn_u32(vqsubq_u32(whole(place, table), vdupq_n_u32(1)));
-}
-inline uint16x4_t high_steps(float32x4_t place, const Table & table) {
-    return vqmovn_u32(vqaddq_u32(whole(place, table), vdupq_n_u32(2)));
 }
 
 // --- when the stage is loaded ---
@@ -107,14 +78,10 @@ template <class Model> bool fill(const Model & model, Table & table) {
         uint16_t low[4] = {0, 0, 0, 0}, high[4] = {65535, 65535, 65535, 65535};
         if (((flags >> 16) & (flags >> 17) & 0x555u) == 0) {   // the six selects are 0, 1 or 2
             const float32x4_t p = vld1q_f32(places[a]), q = vld1q_f32(places[b]), r = vld1q_f32(places[c]);
-            vst1_u16(low, low_steps(vminq_f32(vminq_f32(p, q), r), table));
-            vst1_u16(high, high_steps(vmaxq_f32(vmaxq_f32(p, q), r), table));
+            vst1_u16(low, low_steps(vminq_f32(vminq_f32(p, q), r), table.origin, table.steps));
+            vst1_u16(high, high_steps(vmaxq_f32(vmaxq_f32(p, q), r), table.origin, table.steps));
         }
-        Eight & eight = table.eights[t / 8];
-        for (int axis = 0; axis < 3; axis++) {
-            eight.low[axis][t % 8] = low[axis];
-            eight.high[axis][t % 8] = high[axis];
-        }
+        put(table.eights[t / 8], t % 8, low, high);
     }
     return true;
 }
@@ -166,14 +133,10 @@ struct Near {
     bool beyond(uint32_t t) const { return marked && marks[t] == 0; }
 };
 
-// Which of eight boxes touch the query's along one axis.
-inline uint16x8_t touch(const Eight & eight, int axis, uint16x8_t low, uint16x8_t high) {
-    return vandq_u16(vcleq_u16(vld1q_u16(eight.low[axis]), high), vcgeq_u16(vld1q_u16(eight.high[axis]), low));
-}
-
 // Marks the triangles whose kept box touches the query's.
 inline void mark(const Table & table, uint32_t triangles, const Asked & query) {
-    const uint16x4_t low = low_steps(query.low, table), high = high_steps(query.high, table);
+    const uint16x4_t low = low_steps(query.low, table.origin, table.steps);
+    const uint16x4_t high = high_steps(query.high, table.origin, table.steps);
     const uint16x8_t low_x = vdupq_lane_u16(low, 0), low_y = vdupq_lane_u16(low, 1), low_z = vdupq_lane_u16(low, 2);
     const uint16x8_t high_x = vdupq_lane_u16(high, 0), high_y = vdupq_lane_u16(high, 1);
     const uint16x8_t high_z = vdupq_lane_u16(high, 2);

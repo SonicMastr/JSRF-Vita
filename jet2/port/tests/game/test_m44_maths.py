@@ -36,7 +36,8 @@ def built_and_run(name, sources, harness):
         (out / 'harness.cpp').write_text(harness)
         subprocess.run(['g++', '-std=c++17', '-O2', '-ffp-contract=off', '-fpermissive', '-w',
                         '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I', str(out),
-                        '-I', str(PORT / 'game'), str(out / 'harness.cpp'), '-o', str(out / 'harness')], check=True)
+                        '-I', str(PORT / 'game'), '-I', str(PORT / 'tests' / 'game' / 'neon_shim'),
+                        str(out / 'harness.cpp'), '-o', str(out / 'harness')], check=True)
         subprocess.run([str(out / 'harness')], check=True, env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'})
 
 
@@ -139,9 +140,12 @@ SEEN_HARNESS = r'''
 #include <set>
 typedef unsigned UINT;
 typedef uint32_t DWORD;   // 32 bits on the Vita
+#include "seen_index.h"
+#include "region_boxes.h"
 struct StageVisual { UINT visibleCount; };
 struct StageVisuals { UINT count; struct { void * p; } regions; };
 struct CStageRegions { StageVisuals * visuals; DWORD visible[8]; };
+extern "C" int jet2_region_boxes_on(void) { return 1; }
 namespace patched {
 #include "patched.inc"
 }
@@ -207,7 +211,7 @@ def check_seen():
     text = shadow_text(stage)
     assert include in text, 'the header is not included'
     built_and_run('m44-seen', {'SeenRegions.inc': table.read_bytes().decode('latin-1'),
-                               'patched.inc': '#include "seen_index.h"\n' + patched, 'original.inc': original},
+                               'patched.inc': patched, 'original.inc': original},
                   SEEN_HARNESS.replace('run_of(random)', 'random() & random() & random()'))
 
 

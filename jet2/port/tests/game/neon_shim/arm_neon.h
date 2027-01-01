@@ -273,6 +273,18 @@ inline uint16x8_t vandq_u16(uint16x8_t a, uint16x8_t b) {
     return a;
 }
 
+// region_boxes.h's.
+inline uint8x8_t vld1_u8(const uint8_t * p) { uint8x8_t r; memcpy(r.lane, p, 8); return r; }
+inline uint8_t vget_lane_u8(uint8x8_t v, int i) { return v.lane[i]; }
+inline uint8x8_t vpadd_u8(uint8x8_t a, uint8x8_t b) {
+    uint8x8_t r;
+    for (int i = 0; i < 4; i++) {
+        r.lane[i] = uint8_t(a.lane[2 * i] + a.lane[2 * i + 1]);
+        r.lane[4 + i] = uint8_t(b.lane[2 * i] + b.lane[2 * i + 1]);
+    }
+    return r;
+}
+
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
 float32x2_t vmul_f32(float32x2_t, float32x2_t);
