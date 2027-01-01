@@ -319,6 +319,7 @@ HOST_EDITS = [
      'extern "C" int jet2_player_language(void);   // jet2/port/host/player_language.cpp\n', 1, 'for the next'),
     ('window.cpp', '\t\tlanguage = g_options.language < 0 ? 1 : g_options.language;\n',
      '#ifdef __vita__   // none chosen: a European disc is played in the language of the Vita\'s settings\n'
+     '\t\tlanguage = 1;   // the look for the file asks for the language itself (host/files.cpp, ItalianFile)\n'
      '\t\tif (g_options.language < 0 && HostDiscFileExists("D:\\\\Media\\\\Mark\\\\List_ita.bin")) '
      'g_options.language = jet2_player_language();\n'
      '#endif\n'
