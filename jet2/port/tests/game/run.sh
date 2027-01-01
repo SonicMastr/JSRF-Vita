@@ -32,6 +32,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_region_boxes.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_particle_batch.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_pickup_repeat.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_file_reads.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_effect_files.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$tests_dir/test_player_language.py"
 
 # -U__x86_64__: GameLoops.cpp and engine.h take their ARM branches, over the shim
