@@ -16,6 +16,7 @@
 #include "fake_gxm.h"
 #include "fake_memory.h"
 #include "gxm_sink.h"
+#include "msaa.h"
 #include "render_loop.h"
 #include "ring.h"
 #include "wake.h"
@@ -67,7 +68,7 @@ private:
     std::map<void*, std::unique_ptr<std::vector<uint32_t>>> blocks_;
 };
 
-// Programs are their names: "v<tag>/<stride>/<index width>" and "f<tag>[:m<mask>]".
+// Programs are their names: "v<tag>/<stride>/<index width>" and "f<tag>[:m<mask>][:2x]".
 class Patcher : public PatcherBackend {
 public:
     bool register_program(const void* gxp, uint32_t, uintptr_t* id) override {
@@ -80,7 +81,8 @@ public:
         return keep("v" + std::to_string(id) + "/" + std::to_string(patch.stride) + (patch.index32 ? "/u32" : "/u16"));
     }
     void* create_fragment_program(uintptr_t id, const FragmentPatch& patch) override {
-        return keep("f" + std::to_string(id) + (patch.blended ? ":m" + std::to_string(patch.color_mask) : ""));
+        return keep("f" + std::to_string(id) + (patch.blended ? ":m" + std::to_string(patch.color_mask) : "") +
+                    (patch.multisampled ? ":2x" : ""));
     }
     void release_vertex_program(void*) override {}
     void release_fragment_program(void*) override {}
@@ -227,6 +229,8 @@ struct Rig {
         config.log_context = &sink_lines;
         sink = std::make_unique<GxmSink>(config, SinkServices{memory, staging, worker, bank, *cache, progress});
         std::string err;
+        // As the device does before any target exists (gpu_gxm.cpp).
+        if (jet2gxm::msaa_possible()) storage.targets.allow_multisampled_depth();
         REQUIRE_MESSAGE(sink->init(err), err);
         player = std::make_unique<Player>(ring, *sink);
         create_game_shaders();

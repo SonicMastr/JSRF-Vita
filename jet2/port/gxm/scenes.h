@@ -9,7 +9,8 @@
 // to be drawn: an opaque full-screen triangle first in the scene. Depth and stencil live on chip and reach memory only
 // when the surface says so: a clear of both planes before the scene becomes the surface's background values with
 // loading off, which costs nothing; otherwise the scene loads what the last one stored. Every scene with a depth buffer
-// stores it, as the renderer cannot know whether a later scene will read it.
+// stores it, as the renderer cannot know whether a later scene will read it. A scene of the other multisample mode than
+// the one that stored it starts as if nothing had been stored.
 #pragma once
 
 #include <cstdint>
@@ -24,6 +25,8 @@ struct SurfaceState {
     float z = 0;
     uint8_t stencil = 0;
     bool stored = false;           // depth buffers: a scene has stored contents to load
+    // And in which mode (msaa.h): depth is stored a value a sample, so a scene of the other mode cannot load it.
+    bool stored_multisampled = false;
 };
 
 // What a new scene does first.
@@ -48,7 +51,8 @@ public:
         return open_ && colour == colour_ && (depth == nullptr || depth == depth_);
     }
     // Opens a scene on the targets, taking their pending clears. The open scene must have been ended.
-    SceneStart begin(SurfaceState* colour, SurfaceState* depth);
+    // `multisampled`: the scene is a 2x one.
+    SceneStart begin(SurfaceState* colour, SurfaceState* depth, bool multisampled = false);
     void end() { open_ = false; }
     // A clear: true when it belongs to the open scene and is to be drawn there now; false when it is kept for the next
     // scene of that target.

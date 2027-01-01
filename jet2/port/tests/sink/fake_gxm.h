@@ -28,7 +28,7 @@ void name_region(const void* base, size_t bytes, const std::string& name);
 std::string where(const void* pointer);
 
 // The scenes a frame the render target of this size was made for; 0: there is none.
-uint32_t target_scenes(uint32_t width, uint32_t height);
+uint32_t target_scenes(uint32_t width, uint32_t height, bool multisampled = false);
 // The sizes of render target that can exist at once, as the real cache has a limit; none until this is called.
 void set_target_limit(size_t sizes);
 
