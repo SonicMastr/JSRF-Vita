@@ -12,6 +12,7 @@ Rule list, in the order translate() applies them:
   rule_drop_repeated_saturate  (not in the reference) a texture stage that only saturates again removed (cost)
   rule_parallel_vertex         (not in the reference) vertex programs without dynamic flow control (guide 236-237)
   rule_screen_tail             (not in the reference) the position's viewport arithmetic as a multiply-add (cost)
+  rule_tag_depth               (the picture) the painted tags a thousandth nearer than the wall they lie on
   rule_relative_reads          the address clamped where it is written, table[address + k] read directly (cost)
   rule_bounded_constant_read   a checked table[index] read loads at a clamped index
   rule_zero_product            the 0 x anything = 0 product as one vector test (cost)
@@ -650,6 +651,27 @@ def rule_screen_tail(source):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The depth of the painted tags
+
+# Only the program that draws the painted tags reads a row of c[22] to c[31] by the vertex (96 is c[0]): which of its
+# pictures each part of a tag shows, as the game's batch draw sets them for the ten parts.
+TAG_ROWS = 'Constant(118 + a0)'
+TAG_DEPTH = 'zr + reverse.w * w'
+
+
+def rule_tag_depth(source):
+    """A tag's paint lies on its wall, so near it that from far away the wall's triangles won over some of the paint's:
+    parts of a tag were missing and flickered as the camera moved (seen on the Vita at Shibuya Terminal). The depth is
+    about 1 / distance, so a factor of 1.001 puts the paint a thousandth of its distance nearer: a tenth of a unit at a
+    hundred units, which is less than anything that stands in front of a wall."""
+    if TAG_ROWS not in source:
+        return source
+    if source.count(TAG_DEPTH) != 1:
+        raise TranslateError("the tags' program ends another way than its depth rule knows")
+    return source.replace(TAG_DEPTH, 'zr * 1.001 + reverse.w * w')
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # The linear fog factor
 
 # As Jet2 host/shaders.cpp writes it (FOGTABLEMODE 3): alphaReference.y and .z are the fog's start and end.
@@ -1138,6 +1160,7 @@ def translate(source, blur=True, alpha_test=True, reference=False, scale=True, o
         cg = rule_drop_repeated_saturate(cg)
         cg = rule_parallel_vertex(cg)
         cg = rule_screen_tail(cg)
+    cg = rule_tag_depth(cg)   # after the tail's rule, which knows the line as Jet2 writes it
     cg = rule_relative_reads(cg, branchless=not reference)
     cg = rule_bounded_constant_read(cg)
     cg = rule_zero_product(cg)
