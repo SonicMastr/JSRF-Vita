@@ -9,6 +9,7 @@
 
 #include <jet2_platform.h>
 
+#include <atomic>
 #include <string>
 
 #include "../gxm/wake_vita.h"
@@ -67,6 +68,25 @@ bool env_on(const char * name) {
     return value != nullptr && strcmp(value, "0") != 0;
 }
 
+// An option of the environment, read when it is first asked for: the options file is read after the static objects are
+// made. Two threads may both read it. A function's static would be as good, but every ask of one passes a barrier,
+// which waits for all the core's loads and stores (0.09 ms a frame in 99th Street).
+class Option {
+public:
+    explicit constexpr Option(const char * name) : name_(name) {}
+    bool on() {
+        int on = on_.load(std::memory_order_relaxed);
+        if (on == kUnread) on_.store(on = env_on(name_), std::memory_order_relaxed);
+        return on != 0;
+    }
+
+private:
+    static constexpr int kUnread = -1;
+    const char * name_;
+    std::atomic<int> on_{kUnread};
+};
+Option s_counting("JET2_M35_COUNT"), s_checking("JET2_M35_CHECK");
+
 }  // namespace
 
 extern "C" void jet2_list_post(void (*run)(void *), void * argument) {
@@ -90,15 +110,9 @@ extern "C" unsigned jet2_list_published(const unsigned * cell) { return __atomic
 
 extern "C" unsigned long long jet2_list_now_us(void) { return sceKernelGetProcessTimeWide(); }
 
-extern "C" int jet2_list_counting(void) {
-    static const bool on = env_on("JET2_M35_COUNT");
-    return on;
-}
+extern "C" int jet2_list_counting(void) { return s_counting.on(); }
 
-extern "C" int jet2_list_checking(void) {
-    static const bool on = env_on("JET2_M35_CHECK");
-    return on;
-}
+extern "C" int jet2_list_checking(void) { return s_checking.on(); }
 
 extern "C" int jet2_list_boxes(void) { return s_boxes.on(); }
 

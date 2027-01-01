@@ -43,6 +43,7 @@ GAME_EDITS += [
 
 # --- MarkSeen: Jet2's table of regions in sight, read by the camera's region (seen_index.h) ---
 SEEN = (GAME / 'seen_index.h').as_posix()
+REGIONS = (GAME / 'region_boxes.h').as_posix()
 STAGE = 'JSRF/Files/StageBin.cpp'
 MARK_SEEN = 'static void MarkSeen(CStageRegions * regions, UINT r) {\n'
 COUNT_LISTED = ('\tUINT listed = 0;\n'
@@ -51,7 +52,9 @@ COUNT_LISTED = ('\tUINT listed = 0;\n'
 
 GAME_EDITS += [
     (STAGE, MARK_SEEN + COUNT_LISTED,
-     f'#include "{SEEN}"{MARK} the seen regions by the camera\'s region\n' + MARK_SEEN + COUNT_LISTED +
+     f'#include "{SEEN}"{MARK} the seen regions by the camera\'s region\n'
+     f'#include "{REGIONS}"{MARK} M79: the sum of their lists\' lengths, kept since the load\n' + MARK_SEEN +
+     f'\tUINT listed = jet2_regions::listed<StageVisual>(regions->visuals);{MARK}\n'
      f'\tjet2_mark_seen(s_seen, regions->visuals->count, listed, r, regions->visible);{MARK} not the whole table\n'
      '\treturn;\n',
      1, 'the region\'s entries of the seen table, not all 1596'),

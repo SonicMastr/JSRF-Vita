@@ -234,6 +234,57 @@ inline uint32x2x2_t vzip_u32(uint32x2_t a, uint32x2_t b) {
     return { { { { a.lane[0], b.lane[0] } }, { { a.lane[1], b.lane[1] } } } };
 }
 
+// triangle_boxes.h's. VCVT to unsigned truncates and holds the result within 0 and 2^32 - 1; a NaN gives 0.
+inline uint32x4_t vcvtq_u32_f32(float32x4_t v) {
+    uint32x4_t r;
+    for (int i = 0; i < 4; i++) {
+        const float x = v.lane[i];
+        r.lane[i] = !(x > 0.0f) ? 0 : x >= 4294967296.0f ? 0xFFFFFFFFu : uint32_t(x);
+    }
+    return r;
+}
+inline uint32x4_t vqsubq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] = a.lane[i] > b.lane[i] ? a.lane[i] - b.lane[i] : 0;
+    return a;
+}
+inline uint32x4_t vqaddq_u32(uint32x4_t a, uint32x4_t b) {
+    for (int i = 0; i < 4; i++) a.lane[i] = a.lane[i] > 0xFFFFFFFFu - b.lane[i] ? 0xFFFFFFFFu : a.lane[i] + b.lane[i];
+    return a;
+}
+inline uint16x4_t vqmovn_u32(uint32x4_t v) {
+    uint16x4_t r;
+    for (int i = 0; i < 4; i++) r.lane[i] = v.lane[i] > 65535 ? 65535 : uint16_t(v.lane[i]);
+    return r;
+}
+inline void vst1_u16(uint16_t * p, uint16x4_t v) { memcpy(p, v.lane, 8); }
+inline uint16x8_t vld1q_u16(const uint16_t * p) { uint16x8_t r; memcpy(r.lane, p, 16); return r; }
+inline uint16x8_t vdupq_lane_u16(uint16x4_t v, int i) {
+    uint16x8_t r;
+    for (int k = 0; k < 8; k++) r.lane[k] = v.lane[i];
+    return r;
+}
+inline uint16x8_t vcleq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; i++) a.lane[i] = a.lane[i] <= b.lane[i] ? 0xFFFF : 0;
+    return a;
+}
+inline uint16x8_t vcgeq_u16(uint16x8_t a, uint16x8_t b) { return vcleq_u16(b, a); }
+inline uint16x8_t vandq_u16(uint16x8_t a, uint16x8_t b) {
+    for (int i = 0; i < 8; i++) a.lane[i] &= b.lane[i];
+    return a;
+}
+
+// region_boxes.h's.
+inline uint8x8_t vld1_u8(const uint8_t * p) { uint8x8_t r; memcpy(r.lane, p, 8); return r; }
+inline uint8_t vget_lane_u8(uint8x8_t v, int i) { return v.lane[i]; }
+inline uint8x8_t vpadd_u8(uint8x8_t a, uint8x8_t b) {
+    uint8x8_t r;
+    for (int i = 0; i < 4; i++) {
+        r.lane[i] = uint8_t(a.lane[2 * i] + a.lane[2 * i + 1]);
+        r.lane[4 + i] = uint8_t(b.lane[2 * i] + b.lane[2 * i + 1]);
+    }
+    return r;
+}
+
 // engine.h's estimates (RCPSS, RSQRTSS): declared so that its unused inline functions compile.
 float32x2_t vrecpe_f32(float32x2_t);
 float32x2_t vmul_f32(float32x2_t, float32x2_t);

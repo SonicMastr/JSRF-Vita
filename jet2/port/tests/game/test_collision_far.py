@@ -1,7 +1,8 @@
 """The collision walks' NEON filter (game/collision_far.h, M40), checked against the game's own text: CSysColiManager's
 RunQueries, CollectObjectTriangles, QueryObjects and the list functions, without and with the edits of
 game/collision_patches.py, give the same result arrays byte for byte on random stages, objects and queries, with the
-filter and with it checked (test_collision_far.cpp), with AddressSanitizer and UBSan.
+filter and with it checked, and the same records with the kept boxes of game/triangle_boxes.h (test_collision_far.cpp),
+with AddressSanitizer and UBSan.
 
 The texts are Jet2's, so they are written into a temporary folder under $HOME/.cache, never inside the repository, and
 deleted."""
@@ -67,7 +68,7 @@ def cache():
 def main():
     patched = shadow_text(MANAGER)
     for name, old, new, count, why in EDITS:
-        assert patched.count(new) == count, f'{name}: {patched.count(new)} of {count}: {why}'
+        assert name != MANAGER or patched.count(new) == count, f'{name}: {patched.count(new)} of {count}: {why}'
     with tempfile.TemporaryDirectory(prefix='jet2-collision-far-', dir=cache()) as folder:   # deleted at the end
         out = Path(folder)
         original = without_edits(MANAGER, patched)

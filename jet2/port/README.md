@@ -134,13 +134,22 @@ main memory), and the number in brackets what they would take as float4s.
 
 ## The collision walks' triangles (`JET2_M40_*`)
 
-`game/collision_far.h` throws out a query's far triangles in NEON before the game builds their boxes; the result arrays
-are the game's byte for byte.
+`game/triangle_boxes.h` keeps the box of each of a stage's collision triangles from the moment the stage is loaded (12
+bytes a triangle, 0.9 MB in the largest stage), so that a query looks only at the triangles near it and moves only their
+vertices. `game/collision_far.h` then throws out a query's far triangles in NEON before the game builds their boxes. The
+triangles found, and their records, are the game's byte for byte.
 
 | Variable | What it does |
 |---|---|
 | `JET2_M40_COUNT=1` | a line a second (`m40:`): the walks' time a step and what they tested |
-| `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the filter would have thrown out, and must be 0 |
+| `JET2_M40_CHECK=1` | the same line, and the game's tests run for every triangle: `differ` counts those the game keeps that the boxes or the filter would have passed over, and must be 0 |
+
+## The stage's regions
+
+A stage is divided into regions, and the game asks for the region of the camera, of every lit object and of whatever
+moved out of its region by testing one region after the other. `game/region_boxes.h` keeps a box around each region's
+places from the moment the stage is loaded, and only the regions whose box has the place are tested, in the game's order.
+The last answers are remembered by the place, since objects at rest ask again every tick. The answers are the game's.
 
 ## Two ways in one run (`JET2_AB`)
 

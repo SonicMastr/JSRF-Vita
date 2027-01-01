@@ -24,7 +24,11 @@ public:
         memcpy(said_[row], data, size_t(rows) * kRowBytes);
         for_each_mask(row, rows, [&](uint32_t word, uint32_t mask) { dirty_[word] |= mask; });
     }
-    bool pending() const { return dirty_[0] | dirty_[1] | dirty_[2] | dirty_[3] | dirty_[4] | dirty_[5]; }
+    bool pending() const {
+        uint32_t any = 0;
+        for (uint32_t word = 0; word < kWords; word++) any = in_core_register(any | dirty_[word]);
+        return any != 0;
+    }
     // Calls emit(row, words, rows) for each run of written rows whose bits differ from what the device layer holds, or
     // that are not known, lowest first. They are known after.
     template <typename Emit>
@@ -83,12 +87,20 @@ private:
             rows -= here;
         }
     }
+    // The value, which the compiler cannot make in a NEON register: it does where several words are combined, and the
+    // core waits about twenty cycles for the result to come over (0.17 ms a frame in 99th Street).
+    static uint32_t in_core_register(uint32_t value) {
+        __asm__("" : "+r"(value));
+        return value;
+    }
     // Bit for bit, as the device layer's GxmSet compares what it stores.
     bool differs(uint32_t row) const {
         if (!(known_[row / 32] & 1u << (row % 32))) return true;
         const uint32_t* a = said_[row];
         const uint32_t* b = held_[row];
-        return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3])) != 0;
+        uint32_t difference = 0;
+        for (uint32_t i = 0; i < 4; i++) difference = in_core_register(difference | (a[i] ^ b[i]));
+        return difference != 0;
     }
     void hold(uint32_t row) {
         memcpy(held_[row], said_[row], kRowBytes);

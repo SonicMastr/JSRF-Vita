@@ -1,5 +1,5 @@
-// The port's side of the collision walks' filter (game/collision_far.h, M40): the clock and log of its line. The game's
-// units ask through plain functions, because they are compiled with the game's packing.
+// The port's side of the collision walks (game/collision_far.h, M40): the clock and log of their line. The game's units
+// ask through plain functions, because they are compiled with the game's packing.
 #include <psp2/kernel/processmgr.h>
 
 extern "C" void HostLogLine(const char * line);   // Jet2's host/log.cpp

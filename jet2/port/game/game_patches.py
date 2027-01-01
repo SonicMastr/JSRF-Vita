@@ -247,7 +247,8 @@ WALK_EDITS = [
     # The bouncing stage objects (0x1D0 bytes each) and the falling ones (0x1CC): most of them rest,
     # and a walk reads a few fields of each. Four places ahead, the lines that a resting object's step reads. Bouncing:
     # active 0, region 12, visible 28, the record's flags 72, flags 148, lift 164, radius 240. Falling: flags 0,
-    # inView_MAYBE 20, the record's flags 100, regionHandle 136.
+    # state 8 and regionVisible 12 (the draw's, of an object in a region in sight), inView_MAYBE 20, the record's
+    # flags 100, regionHandle 136.
     ('JSRF/Actor/CBouncingStageObjects.cpp',
      '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n',
      '\tint atRest = 1;\n\tfor (UINT i = 0; i < this->count; i++) {\n'
@@ -260,7 +261,7 @@ WALK_EDITS = [
     array_walk('JSRF/Stage/FallingStageObjectsExec.cpp',
                'void CFallingStageObjects::Exec1Default() {\n\tvoid * found;\n', '0, 20, 100'),
     array_walk('JSRF/Stage/FallingStageObjectsExec.cpp',
-               'void CFallingStageObjects::DrawListDefault(unsigned phase) {\n', '136'),
+               'void CFallingStageObjects::DrawListDefault(unsigned phase) {\n', '8, 136'),
     # Mesh function 4 reads a line of each part (ProgressMeshPart, 32 bytes) and the part's sphere behind a pointer: the
     # first two parts while the mesh's own sphere is tested, then two parts ahead and the next part's sphere.
     (MESH_DRAW, 'void DrawMesh4(Progress * progress, ProgressMesh * mesh) {\n\tD3DVECTOR4 sphere;\n',
