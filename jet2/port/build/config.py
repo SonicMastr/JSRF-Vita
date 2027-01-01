@@ -14,6 +14,7 @@ PATCH_LISTS = [PORT / 'gxm' / 'device_patches.py', PORT / 'device' / 'device_pat
                PORT / 'game' / 'maths_patches.py', PORT / 'game' / 'region_patches.py',
                PORT / 'game' / 'cars_patches.py', PORT / 'game' / 'people_patches.py',
                PORT / 'game' / 'bone_patches.py', PORT / 'game' / 'stage_patches.py',
+               PORT / 'game' / 'material_patches.py',
                PORT / 'game' / 'object_patches.py', PORT / 'game' / 'collision_patches.py',
                PORT / 'game' / 'stage_list_patches.py', PORT / 'game' / 'mesh_patches.py',
                PORT / 'game' / 'place_patches.py', PORT / 'game' / 'file_patches.py',
