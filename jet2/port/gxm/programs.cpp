@@ -284,8 +284,8 @@ bool ProgramCache::programs_for(const DrawSetup& setup, DrawPrograms* out) {
     patch.multisampled = setup.multisampled;
 
     // Everything either program depends on. Word a: the vertex entry (bits 0-30; an entry is far below 2^31), whether
-    // the scene is multisampled (31), the vertex mask (32-47) and the form of the vertices (48-63, vertex_form). Word b:
-    // the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex program the pair
+    // the scene is multisampled (31), the vertex mask (32-47) and the form of the vertices (48-63, vertex_form). Word
+    // b: the fragment entry (0-31), the patch (32-61), whole_vertex (62) and index32 (63). The vertex program the pair
     // takes follows from these: the fragment entry says which outputs word is read.
     const Key key{static_cast<uint64_t>(vertex.full) | static_cast<uint64_t>(setup.multisampled) << 31 |
                       static_cast<uint64_t>(vertex.mask) << 32 | vertex_form(setup) << 48,

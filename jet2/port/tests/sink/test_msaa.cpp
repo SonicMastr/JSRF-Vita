@@ -137,7 +137,7 @@ TEST_CASE("the scenes without the game's depth and those of small targets are no
     CHECK_FALSE(multisampled_anywhere());
 }
 
-TEST_CASE("a picture drawn straight into a display buffer is downscaled there, and the next use of that buffer is not") {
+TEST_CASE("a picture drawn straight into a display buffer is downscaled there, its next 1x use is not") {
     Msaa msaa(nullptr, "JET2_GXM_MSAA");   // on for the first frames
     Rig rig;
     gpu::Texture colour, depth;
