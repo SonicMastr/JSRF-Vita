@@ -24,11 +24,11 @@ bool one_to_one(const TextureEntry& picture, uint32_t width, uint32_t height) {
 }
 
 // The sampler of a stage without a usable texture: what it samples is white everywhere.
-gpu::Sampler white_sampler() {
+const gpu::Sampler kWhite = [] {
     gpu::Sampler sampler{};
     sampler.address[0] = sampler.address[1] = sampler.address[2] = gpu::ADDRESS_CLAMP;
     return sampler;
-}
+}();
 
 uint32_t smaller(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
@@ -498,7 +498,6 @@ bool GxmSink::expand_strip(Stream& stream) {
 }
 
 void GxmSink::bind_textures(const SinkDraw& draw, const DrawPrograms& programs, TextureEntry* const (&textures)[4]) {
-    static const gpu::Sampler kWhite = white_sampler();
     for (uint32_t unit = 0; unit < Bindings::kUnits; ++unit) {
         if (!(programs.samplers >> unit & 1)) continue;
         const bool cube = programs.cubes >> unit & 1;

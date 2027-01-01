@@ -783,6 +783,11 @@ PARTS_PIXEL_SHADER = (
     '\treturn slot->second;\n'
 )
 
+# The map is asked for a key that is not among the kept ones, and made there: each pass of a static object with a
+# constructor is a barrier, which waits for all the core's loads and stores (0.08 ms a frame in 99th Street).
+FIXED_SHADER_MAP = '\tstatic std::unordered_map<FixedKey, gpu::Shader *, FixedKeyHash> found;\n'
+FIXED_SHADER = 'static gpu::Shader * FixedShader(const uint32_t * fixed, uint16_t attributes) {\n'
+
 PARTS_FIXED_SHADER = (
     '\t// [jet2/port] The keys asked before the last are kept by their hash, so that fixed-function draws alternating\n'
     '\t// between a few cost no walk of the map and no division (the map stays, for every other key)\n'
@@ -798,6 +803,7 @@ PARTS_FIXED_SHADER = (
     '\t\tlast = k;\n'
     '\t\treturn lastShader = slot.second;\n'
     '\t}\n'
+    + FIXED_SHADER_MAP
 )
 
 # The numbers prepare_parts.h reads the state words by, against Jet2's own.
@@ -930,6 +936,7 @@ PARTS = [
     ('device.cpp', 'memcpy(head.defaults, s_vertexData, sizeof head.defaults);',
      'if (jet2::device::prepared_parts.copy_defaults(programmed))\n\t\tmemcpy(head.defaults, s_vertexData, sizeof head.defaults);',
      1, 'copied when the vertex data changed'),
+    ('device.cpp', FIXED_SHADER + FIXED_SHADER_MAP, FIXED_SHADER, 1, 'the map is made where it is asked'),
     after('device.cpp', 'if (lastShader && k == last) return lastShader;\n', PARTS_FIXED_SHADER,
           'the fixed pipeline\'s shader of a key asked before'),
     # the pixel key and its shader
