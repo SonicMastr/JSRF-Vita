@@ -5,6 +5,9 @@
 
 #include <stdlib.h>
 
+#include <SDL3/SDL_audio.h>
+#include <jet2_platform.h>
+
 #include "effects_path.h"
 #include "gp_engine.h"
 #include "host.h"
@@ -57,7 +60,15 @@ const char * Name(EffectsMode mode) {
 	return mode == EffectsMode::Engine ? "engine" : mode == EffectsMode::Direct ? "direct" : "auto";
 }
 
+// The first time the device's thread asks for samples.
+void SDLCALL OnOutputThread(void *, SDL_AudioStream * stream, int, int) {
+	jet2::place_current_thread(jet2::Role::SoundOutput);
+	SDL_SetAudioStreamGetCallback(stream, nullptr, nullptr);
+}
+
 }  // namespace
+
+void PlaceOutputThread(SDL_AudioStream * stream) { SDL_SetAudioStreamGetCallback(stream, OnOutputThread, nullptr); }
 
 void StartMixerThread() {
 	s_options = ParseSoundOptions(getenv("JET2_SOUND_TIMING"), getenv("JET2_SOUND_EFFECTS"));

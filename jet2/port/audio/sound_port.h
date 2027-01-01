@@ -6,12 +6,15 @@
 
 #include "reverb_stages.h"
 
+struct SDL_AudioStream;
+
 namespace jet2audio {
 
 class GpEngine;
 namespace sound {
 
 void StartMixerThread();  // the thread's floating point mode, and the run's sound options
+void PlaceOutputThread(SDL_AudioStream * stream);  // before the stream's device runs: SDL's thread for it gets its place
 void YieldToLockWaiter();  // while a thread waits for the mixer's lock
 // Between two voices, the lock just left: gives a thread that `waiting` counts the time to wake and take it.
 void LetLockWaiterIn(const volatile int * waiting);   // the LONG of platform/include/windows.h

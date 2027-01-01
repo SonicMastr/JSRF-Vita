@@ -22,6 +22,9 @@ def host_edits():
          '\tjet2audio::sound::StartMixerThread();\n'
          '\tbool muted = getenv("JSRF_MUTE") && atoi(getenv("JSRF_MUTE"));\n', 1,
          "the mixer's floating point mode and options"),
+        (FILE, '\tif (stream) SDL_ResumeAudioStreamDevice(stream);\n',
+         '\tif (stream) jet2audio::sound::PlaceOutputThread(stream);\n'
+         '\tif (stream) SDL_ResumeAudioStreamDevice(stream);\n', 1, "the place of SDL's thread for the device"),
         (FILE, '\t\t\tstarved++;\n', '\t\t\tstarved++;\n\t\t\tjet2audio::sound::Underrun();\n', 1,
          'underruns in the timing report'),
         (FILE, '\t\t\tMix(samples);\n\t\t\tSDL_PutAudioStreamData(',
