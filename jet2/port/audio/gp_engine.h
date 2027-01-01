@@ -87,6 +87,12 @@ struct DmaRegisters {
 };
 constexpr uint32_t DMA_FROZEN = 0x08, DMA_RUNNING = 0x10, DMA_STOPPED = 0x20;
 
+// A circular buffer of the scratch memory that the DMA wrote into: one of the effects' delay lines.
+struct ScratchLine {
+	uint32_t base, size;  // its bytes
+	uint32_t item;        // the bytes of one of its words
+};
+
 class GpEngine {
 public:
 	// ---------------- what Jet2's sound.cpp uses ----------------
@@ -108,6 +114,9 @@ public:
 	// Runs the subroutine at `entry`. False when it has not returned after `budget` instructions, or came to one the
 	// engine does not know.
 	bool Call(uint32_t entry, uint64_t budget);
+	// The same for a stretch of a program that does not end in a return: runs until the program comes to `end`.
+	bool CallRange(uint32_t entry, uint32_t end, uint64_t budget);
+	std::vector<ScratchLine> * lineRecord = nullptr;   // notes the circular buffers the DMA writes into, each once
 	uint32_t ReadX(uint32_t address) { return ReadMemory(SPACE_X, address); }
 	void WriteX(uint32_t address, uint32_t word) { WriteMemory(SPACE_X, address, word); }
 
@@ -172,6 +181,7 @@ public:
 
 private:
 	void Run(uint64_t limit);
+	uint32_t stopAt_;                         // where CallRange ends
 	uint32_t ReadPeripheral(uint32_t address);
 	void WritePeripheral(uint32_t address, uint32_t word);
 	void CommandDma(uint32_t command);        // gp_dma.cpp

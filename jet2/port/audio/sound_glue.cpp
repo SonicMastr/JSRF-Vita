@@ -35,7 +35,7 @@ SoundOptions s_options;
 EffectsPath s_path;
 SoundTiming s_timing(REPORT_PERIOD_MICROS, FRAMES_PER_SECOND);
 PaceWatch s_pace(PACE_PERIOD_MICROS, FRAMES_PER_SECOND);
-bool s_direct;  // this frame's speakers came from the direct path
+SoundTiming::Path s_frame;  // where this frame's speakers came from
 
 uint64_t Now() { return sceKernelGetProcessTimeWide(); }  // microseconds since the process started
 
@@ -76,14 +76,16 @@ void LetLockWaiterIn(const volatile int * waiting) {
 	while (*waiting && Now() < until) __asm__ volatile("yield");
 }
 
-void ImageLoaded() { s_path.ImageLoaded(); }
+void ImageLoaded(const ReverbChain & chain) { s_path.ImageLoaded(chain); }
 void EffectDataWritten() { s_path.EffectDataWritten(); }
 
-bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
+bool Shortcut(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
 	uint32_t written) {
-	s_direct = s_path.Direct(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
+	uint64_t alone = s_path.ReverbFrames();
+	bool done = s_path.Shortcut(bins, speakers, gp, reverbGainsWord, delayLines, room, written);
 	if (const char * line = s_path.Message()) HostLog("%s", line);
-	return s_direct;
+	if (done) s_frame = s_path.ReverbFrames() != alone ? SoundTiming::Path::ReverbAlone : SoundTiming::Path::Direct;
+	return done;
 }
 
 void EngineRan(const float * bins, const float * speakers) {
@@ -92,7 +94,7 @@ void EngineRan(const float * bins, const float * speakers) {
 }
 
 void FrameBegin() {
-	s_direct = false;
+	s_frame = SoundTiming::Path::Engine;
 	if (s_options.timing) s_timing.FrameBegin(Now());
 }
 
@@ -114,7 +116,7 @@ void FrameEnd() {
 	char line[512];
 	if (s_pace.Frame(now, line, sizeof line)) HostLog("%s", line);
 	if (!s_options.timing) return;
-	s_timing.FrameEnd(now, s_direct);
+	s_timing.FrameEnd(now, s_frame);
 	if (s_timing.Report(now, line, sizeof line)) HostLog("%s", line);
 }
 

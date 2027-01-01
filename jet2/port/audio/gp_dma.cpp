@@ -96,6 +96,12 @@ void MovePiece(uint32_t * words, uint8_t * bytes, uint32_t count, const Transfer
 	}
 }
 
+void Note(std::vector<ScratchLine> & lines, const Transfer & t) {
+	for (const ScratchLine & line : lines)
+		if (line.base == t.base && line.size == t.size) return;
+	lines.push_back({ t.base, t.size, t.item });
+}
+
 // The transfer's words where they are kept, when they are X or Y memory and follow each other here too; else null.
 uint32_t * InOnePiece(GpEngine & e, const Transfer & t) {
 	const uint32_t first = t.memory.at, last = first + t.words - 1;
@@ -182,6 +188,7 @@ void GpEngine::RunDma() {
 			}
 			continue;
 		}
+		if (lineRecord && transfer.toScratch && transfer.buffer == CIRCULAR) Note(*lineRecord, transfer);
 		if (!MoveWhole(*this, transfer)) MoveWords(*this, transfer);
 		dmaWords += transfer.words;
 		if (!transfer.keepsOffset) continue;

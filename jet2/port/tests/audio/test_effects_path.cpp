@@ -34,7 +34,7 @@ struct Fixture {
 	void Sound(int bin, float value = 0.25f) { bins[bin * 32 + 5] = value; }
 	void Silence() { std::fill(bins.begin(), bins.end(), 0.0f); }
 	void ReverbGain(uint32_t value) { gp.WriteX(GAINS + 4, value); }
-	bool Direct(int room = -10000) { return path.Direct(bins.data(), speakers.data(), gp, GAINS, DELAYS, room); }
+	bool Direct(int room = -10000) { return path.Shortcut(bins.data(), speakers.data(), gp, GAINS, DELAYS, room); }
 	// the engine's frame says the same as the direct path, or differs in one sample
 	void EngineRan(bool same) {
 		std::vector<float> engine(6 * 32);
@@ -228,7 +228,7 @@ TEST_CASE("bins known to hold nothing need no look, and the choice stays the sam
 		}
 		if (frame % 5 == 0) written |= seed;   // a bin marked and still empty
 		const bool direct = plain.Direct();
-		REQUIRE(marked.path.Direct(marked.bins.data(), marked.speakers.data(), marked.gp, GAINS, DELAYS, -10000, written) == direct);
+		REQUIRE(marked.path.Shortcut(marked.bins.data(), marked.speakers.data(), marked.gp, GAINS, DELAYS, -10000, written) == direct);
 		if (direct) REQUIRE(memcmp(plain.speakers.data(), marked.speakers.data(), 6 * 32 * sizeof(float)) == 0);
 	}
 }

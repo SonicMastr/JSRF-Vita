@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "reverb_stages.h"
+
 namespace jet2audio {
 
 class GpEngine;
@@ -14,10 +16,11 @@ void YieldToLockWaiter();  // while a thread waits for the mixer's lock
 // Between two voices, the lock just left: gives a thread that `waiting` counts the time to wake and take it.
 void LetLockWaiterIn(const volatile int * waiting);   // the LONG of platform/include/windows.h
 
-// The effects (effects_path.h). ImageLoaded and Direct are called with the processor's lock held.
-void ImageLoaded();                  // a new effects image
+// The effects (effects_path.h). ImageLoaded and Shortcut are called with the processor's lock held.
+void ImageLoaded(const ReverbChain & chain);  // a new effects image, and where its first ten effects are
 void EffectDataWritten();            // the game's SetEffectData; on the game's thread
-bool Direct(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
+// The frame's speakers without the whole effects program, or false: run it, then call EngineRan.
+bool Shortcut(const float * bins, float * speakers, GpEngine & gp, uint32_t reverbGainsWord, size_t delayLines, int room,
 	uint32_t written = 0xFFFFFFFF);   // written: effects_path.h
 void EngineRan(const float * bins, const float * speakers);
 
