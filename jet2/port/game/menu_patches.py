@@ -5,9 +5,17 @@ menu has those that a Vita can use: not the mouse's, fullscreen, the update rate
 custom music. They go no further than the Vita does (the picture at the screen's own size, two samples a pixel) and
 start at the port's defaults (build/edits.py).
 The buttons have the Vita's names, in the characters' speech too, and the Vita's symbols in the HUD's pictures of
-them."""
+them.
+
+Roboy's pages of music and lessons and the two pages of the versus menu were drawn for a 4:3 television: beside them
+the cleared screen shows, which was black. Here it is cleared in the page's own colour; for Roboy's pages with the call
+that the pause screen makes for its own."""
 
 SETTINGS = 'JSRF/Menu/PauseSettings.cpp'
+MUSIC = 'JSRF/Menu/GarageMusicPage.cpp'
+LESSONS = 'JSRF/Menu/TutorialPage.cpp'
+ROBOYS_ORANGE = '0xED9900'
+VERSUS_TEAL = '0x006563'
 
 
 def host_edits():
@@ -72,4 +80,24 @@ GAME_EDITS = [
     ('JSRF/Core/CTextureSlots.cpp', '\t\tdesc.levels = record->levels;\n',
      '\t\tdesc.levels = record->levels;\n'
      '\t\tjet2_button_pictures(key, desc.dimensions, desc.flags, desc.data);\n', 1, "the Vita's button symbols"),
+
+    # the screen beside the 4:3 pages
+    (MUSIC, '\tthis->flash_MAYBE = 0.5f;\n}\n',
+     '\tthis->flash_MAYBE = 0.5f;\n'
+     f'\tg_lpActMan->SetFallbackBgColor({ROBOYS_ORANGE}, TRUE);   // [jet2/port/game]\n}}\n', 1,
+     'orange beside the page'),
+    (MUSIC, 'CGarageMusicPage::~CGarageMusicPage() {\n',
+     'CGarageMusicPage::~CGarageMusicPage() {\n\tg_lpActMan->SetFallbackBgColor(0, FALSE);   // [jet2/port/game]\n', 1,
+     "the stage's own colour again"),
+    (LESSONS, '\tthis->flash = 0.5f;\n}\n',
+     '\tthis->flash = 0.5f;\n'
+     f'\tg_lpActMan->SetFallbackBgColor({ROBOYS_ORANGE}, TRUE);   // [jet2/port/game]\n}}\n', 1,
+     'orange beside the page'),
+    (LESSONS, 'CTutorialPage::~CTutorialPage() {\n',
+     'CTutorialPage::~CTutorialPage() {\n\tg_lpActMan->SetFallbackBgColor(0, FALSE);   // [jet2/port/game]\n', 1,
+     "the stage's own colour again"),
+    ('JSRF/Input/VersusModeSelectInput.cpp', 'setClearColour(0);', f'setClearColour({VERSUS_TEAL});', 1,
+     'teal beside the choice of a game'),
+    ('JSRF/Menu/VersusTagSelectStart.cpp', 'setClearColour(0);', f'setClearColour({VERSUS_TEAL});', 1,
+     'teal beside the choice of the tags'),
 ]
