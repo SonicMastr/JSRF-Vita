@@ -1,5 +1,5 @@
 // The Vita's names for the buttons that the disc's texts name: "Press the A button" is "Press the Cross button". The
-// texts were written for the Xbox pad, and the player holds a Vita (README.md, Controls).
+// texts were written for the Xbox pad, and the player holds a Vita or a DualShock (README.md, Controls).
 //
 // A button's letter counts only where it stands alone with the word "button" behind it, on the same line or, after the
 // text code "$n", on the next one, or with the word "press" before it. The names are longer than the letters, and one
@@ -7,7 +7,7 @@
 // Square button".
 //
 // The Vita's sticks cannot be pressed in: the left half of the rear touchpad does it, and the texts about the shuffle
-// say so.
+// say so there. On a PlayStation TV they stay as they are.
 #pragma once
 #include <ctype.h>
 #include <stddef.h>

@@ -42,14 +42,31 @@ class HostEdits(unittest.TestCase):
         """The first lines of the function with this signature."""
         return text.split(signature + ' {\n', 1)[1][:200]
 
-    def test_a_pad_is_read_from_sce_ctrl_on_the_vita(self):
+    def test_the_pads_are_sdls_and_their_state_is_what_its_events_say(self):
         text = self.patched()['pads.cpp']
-        self.assertIn('vita_pad.h"', text)
-        for signature, vita in (('void Start()', 'vitapad::start();\n\treturn;'),
-                                ('State Read(int port)', 'return vitapad::read(port);'),
-                                ('bool Connected(int port)', 'return port == 0;'),
-                                ('bool Rumble(int port, WORD left, WORD right)', 'return port == 0;')):
-            self.assertTrue(self.body(text, signature).startswith(f'#ifdef __vita__\n\t{vita}'), signature)
+        self.assertIn('sdl_pads.h"', text)
+        start = text.split('void Start() {\n', 1)[1].split('\n}\n', 1)[0]
+        places = [start.index(part) for part in ('SDL_InitSubSystem(SDL_INIT_GAMEPAD)', 's_started = true;',
+                                                 'SDL_AddEventWatch(sdlpads::watch, nullptr);', 'Scan();')]
+        self.assertEqual(places, sorted(places))
+        read = text.split('static State ReadPad(int port) {\n', 1)[1]
+        now = read.index('sdlpads::Now now = { SDL_GetGamepadID(pad), port == 0 };')
+        self.assertLess(read.index('Refresh();'), now)
+        self.assertLess(now, read.index('now.button('))
+        self.assertEqual(text.count('now.axis('), 4)
+        self.assertNotIn('SDL_GetGamepadButton(', text)
+        self.assertNotIn('SDL_GetGamepadAxis(', text)
+
+    def test_the_ports_and_the_rumble_are_jet2s_own(self):
+        text = self.patched()['pads.cpp']
+        original = (JET2_HOST / 'pads.cpp').read_text(encoding='latin-1')
+        for signature in ('State Read(int port)', 'bool Connected(int port)',
+                          'bool Rumble(int port, WORD left, WORD right)', 'void Rumbling(int port)', 'void End()'):
+            self.assertEqual(self.body(text, signature), self.body(original, signature), signature)
+
+    def test_sdl_starts_again_for_a_controller_that_comes_or_goes(self):
+        scan = self.body(self.patched()['pads.cpp'], 'void Scan()')
+        self.assertTrue(scan.startswith('#ifdef __vita__\n\tif (sdlpads::controllers_changed()) {'))
 
     def test_the_vita_has_no_keyboard_or_mouse(self):
         texts = self.patched()

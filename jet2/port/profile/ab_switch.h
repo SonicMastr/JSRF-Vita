@@ -1,6 +1,8 @@
 // Speed switches: a faster way of doing something that a run can turn off, or have turned on and off all along, so that
 // one run on the Vita compares the two in the same scene (JET2_AB). Only for changes that draw and compute the same
-// either way, at every moment: the switch may turn between any two frames, on every thread at its own time.
+// either way, at every moment: the switch may turn between any two frames, on every thread at its own time. The one
+// exception is JET2_GXM_MSAA (gxm/msaa.h), which changes the picture's edges: turning it is how its cost is measured,
+// and it is read once a frame.
 //
 //     static jet2::ab::Switch fast_rows("JET2_FAST_ROWS");   // on unless the environment says JET2_FAST_ROWS=0
 //     if (fast_rows.on()) ...                                // one load; read it once per draw or per call at most
@@ -21,6 +23,9 @@ public:
     explicit Switch(const char* name, bool on = true);
     bool on() const { return on_.load(std::memory_order_relaxed); }
     const char* name() const { return name_; }
+    // Whether this run can have it on at some time: its own variable or its default says so, or JET2_AB lists it. It
+    // reads the environment itself, so it answers before start() did: for what is made once, at the program's start.
+    bool can_be_on() const;
 
 private:
     friend void start(void (*log)(const char*));

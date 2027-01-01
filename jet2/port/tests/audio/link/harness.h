@@ -24,9 +24,10 @@ void YieldToLockWaiter() { std::this_thread::yield(); }
 void LetLockWaiterIn(const volatile int * waiting) {
 	while (__atomic_load_n(waiting, __ATOMIC_ACQUIRE)) std::this_thread::yield();
 }
-void ImageLoaded() {}
+void ImageLoaded(const ReverbChain &) {}
 void EffectDataWritten() {}
-bool Direct(const float *, float *, GpEngine &, uint32_t, size_t, int, uint32_t) { return false; }
+void Queued(int) {}
+bool Shortcut(const float *, float *, GpEngine &, uint32_t, size_t, int, uint32_t) { return false; }
 void EngineRan(const float *, const float *) {}
 void FrameBegin() {}
 void LockTaken() {

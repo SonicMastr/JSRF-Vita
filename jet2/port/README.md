@@ -65,7 +65,7 @@ many draws differed).
 it, and `other`, which is the system's threads and those the port does not name; `most` is the worst tenth of the second.
 
     core 0: 1011 ms: idle 95, other 21 (most 6 of 100), game 895, any core: gxm-encode 508
-    core 3: 1011 ms: idle 104, other 252 (most 29 of 100), vblank 3, sound mixer 116
+    core 3: 1011 ms: idle 104, other 252 (most 29 of 100)
 
 (The numbers of the first line are made up.) A thread that may use several cores is listed on core 0's line only, as
 `any core`, with its time on all of them. The kernel says which core it ran on last, so each tenth of a second of it is
@@ -73,9 +73,10 @@ counted for that core: a core's `other` can hold some of its time, or lack as mu
 
 The fourth core is the system's own and only lent (CapUnlocker). With the encode thread pinned there, so that `other` was
 the system's alone, it was 230 to 340 ms of a normal second in two runs of 100 s, 270 to 590 in six slow ones, and 825 to
-890 for 35 s on end, with one to six frames a second. What the system did in that time is not known. So nothing a frame
-waits for may be pinned there: with the encode thread free to move, 99th Street lost two to five of its then 51 frames a
-second with 88 % of the core taken by `JET2_CORE_HOG`.
+890 for 35 s on end, with one to six frames a second. What the system did in that time is not known. So nothing is
+pinned there, and the threads that may use it (the sound mixer, the encode, worker and scan threads) may use other cores
+too: with the encode thread free to move, 99th Street lost two to five of its then 51 frames a second with 88 % of the
+core taken by `JET2_CORE_HOG`.
 `--env JET2_CORE_HOG=<percent>@<second>` takes that much of the core from that second of the run on, to see what the game
 does then.
 
@@ -149,7 +150,22 @@ A way of doing the same work faster is measured against the old one in a single 
 `tools/razor/ab_lines.py <log>` compares. When the new way has won, the old one and the switch are deleted.
 
 Two are left: `JET2_M33_READAHEAD`, with which the replay on the device thread preloads the call ring's lines ahead of
-the record it plays, and `JET2_M68_BOXES` (below).
+the record it plays, and `JET2_M68_BOXES` (below). `JET2_GXM_MSAA` (below) is turned the same way, but it is not a
+speed switch: it changes the picture's edges, and is off by default.
+
+## 2x multisampling (`JET2_GXM_MSAA`)
+
+Off by default. With `--env JET2_GXM_MSAA=1` the scenes of the game's picture are drawn with 2x multisampling and
+resolved on the GPU to one colour a pixel as their tiles are stored (`gxm/msaa.h`): those with a colour target and a
+depth buffer the game bound, 640x480 or larger, which are the screen's 960x544 and a boost's 768x580. The HUD and other
+scenes without the game's depth, copies, clears, shadows and the picture shown on the display are drawn as before.
+`--env JET2_AB=JET2_GXM_MSAA` turns it on and off every three seconds, to measure what it costs. It is read once a
+frame, so all of a frame's scenes are drawn the same way.
+
+The log shows that it is on: `(2x msaa)` for the render targets made for it at start, and `msaa 2x` on the
+`gxm scene` lines of multisampled scenes (`msaa 1x` on the others). Only a run that can have it on (the variable, or
+`JET2_AB` listing it) pays for it: two more render targets at start and depth buffers twice as large for those sizes
+(about 2.6 MB more for 960x544, 2.3 MB for 768x580).
 
 ## A box for each stage mesh (`JET2_M68_BOXES`)
 

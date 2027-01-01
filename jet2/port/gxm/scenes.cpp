@@ -4,7 +4,7 @@
 
 namespace jet2::gxm {
 
-SceneStart Scenes::begin(SurfaceState* colour, SurfaceState* depth) {
+SceneStart Scenes::begin(SurfaceState* colour, SurfaceState* depth, bool multisampled) {
     open_ = true;
     colour_ = colour;
     depth_ = depth;
@@ -19,9 +19,10 @@ SceneStart Scenes::begin(SurfaceState* colour, SurfaceState* depth) {
     if (depth == nullptr) return start;
 
     const bool both = depth->pending_depth && depth->pending_stencil;
-    start.load = depth->stored && !both;
+    start.load = depth->stored && depth->stored_multisampled == multisampled && !both;
     start.store = true;
     depth->stored = true;
+    depth->stored_multisampled = multisampled;
     if (start.load) {
         // The other plane is kept, so the cleared one is drawn over the loaded values.
         start.depth_quad = depth->pending_depth;

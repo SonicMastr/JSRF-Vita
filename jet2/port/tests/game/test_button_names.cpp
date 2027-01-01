@@ -1,5 +1,6 @@
 // The Vita's button names in the disc's texts (game/button_names.h, button_names.cpp).
 #include "../../game/button_names.h"
+#include "../../input/console.h"
 #include "doctest.h"
 
 char * jet2_button_names(char * text);
@@ -80,6 +81,19 @@ TEST_CASE("the stick that is moved stays the stick") {
     CHECK(with_touchpad("a click, and the left thumbstick") == "(a click, and the left thumbstick)");
     CHECK(with_touchpad("click the $c") == "(click the $c)");
     CHECK(with_touchpad("click") == "(click)");
+}
+
+TEST_CASE("on a PlayStation TV the stick is pressed in, and the text says so as on the disc") {
+    jet2::g_model = 0x20000;   // SCE_KERNEL_MODEL_VITATV
+    char stick[] = "click the left thumbstick or the B button$r";
+    unsigned length = sizeof stick;
+    char * box = jet2_speech_button_names(stick, &length);
+    CHECK(std::string(box, length) == std::string("click the left thumbstick or the Circle button$r") + '\0');
+    char plain[] = "click the left thumbstick button$r";
+    length = sizeof plain;
+    CHECK(jet2_speech_button_names(plain, &length) == plain);
+    CHECK(length == sizeof plain);
+    jet2::g_model = 0;
 }
 
 TEST_CASE("a line that is measured, then drawn, and seven others keep their text") {

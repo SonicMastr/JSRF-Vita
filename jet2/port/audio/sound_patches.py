@@ -1,9 +1,9 @@
 """The port's edits of Jet2's host/sound.cpp (build/config.py PATCH_LISTS): the effects processor is the port's engine
-(audio/gp_engine.h) with a direct path around it while its effects are idle (audio/effects_path.h), the mixer thread
-calls the port's hooks (audio/sound_port.h), its busiest float loops are vector ones (audio/mixer_math.h), and a voice
-keeps its decoded ADPCM block and pitch step while they stay the same (audio/voice_cache.h), and the resampler's
-kernel fits the first level cache (audio/resampler.h). Applied after the edits of build/edits.py, on the build's copy
-of the file."""
+(audio/gp_engine.h) with a shorter path around it while its effects are idle or only its reverb is used
+(audio/effects_path.h), the mixer thread calls the port's hooks (audio/sound_port.h), its busiest float loops are vector
+ones (audio/mixer_math.h), and a voice keeps its decoded ADPCM block and pitch step while they stay the same
+(audio/voice_cache.h), and the resampler's kernel fits the first level cache (audio/resampler.h). Applied after the
+edits of build/edits.py, on the build's copy of the file."""
 
 FILE = 'sound.cpp'
 
@@ -22,8 +22,14 @@ def host_edits():
          '\tjet2audio::sound::StartMixerThread();\n'
          '\tbool muted = getenv("JSRF_MUTE") && atoi(getenv("JSRF_MUTE"));\n', 1,
          "the mixer's floating point mode and options"),
+        (FILE, '\tif (stream) SDL_ResumeAudioStreamDevice(stream);\n',
+         '\tif (stream) jet2audio::sound::PlaceOutputThread(stream);\n'
+         '\tif (stream) SDL_ResumeAudioStreamDevice(stream);\n', 1, "the place of SDL's thread for the device"),
         (FILE, '\t\t\tstarved++;\n', '\t\t\tstarved++;\n\t\t\tjet2audio::sound::Underrun();\n', 1,
          'underruns in the timing report'),
+        (FILE, '\t\t\tMix(samples);\n\t\t\tSDL_PutAudioStreamData(',
+         '\t\t\tjet2audio::sound::Queued(queued / blockBytes);\n\t\t\tMix(samples);\n\t\t\tSDL_PutAudioStreamData(', 1,
+         'the effects give way when little sound is queued'),
         (FILE, 'void Frame(float * out) {\n', 'void Frame(float * out) {\n\tjet2audio::sound::FrameBegin();\n', 1,
          'timing'),
         (FILE, '\tProcessorLocked processor;\n\tstatic float speakers[6][FRAME];\n',
@@ -32,7 +38,7 @@ def host_edits():
         # the direct path, or the engine and then its verdict on the direct path
         (FILE, '\t\tServiceStateLoad();\n\t\tuint32_t * x = &s_gp->x[0x1400];\n',
          '\t\tServiceStateLoad();\n'
-         '\t\tran = jet2audio::sound::Direct(&bins[0][0], &speakers[0][0], *s_gp,\n'
+         '\t\tran = jet2audio::sound::Shortcut(&bins[0][0], &speakers[0][0], *s_gp,\n'
          '\t\t\ts_reverbIndex >= s_effects.size() ? 0\n'
          '\t\t\t\t: s_effects[s_reverbIndex].stateWord + offsetof(ReverbParams, reflectionsOutputGain) / 4,\n'
          '\t\t\tSCRATCH_DELAYS, s_listenerI3dl2.room);\n'
@@ -42,8 +48,7 @@ def host_edits():
          '\t\ts_stats.instructions += s_gp->executed - before;\n'
          '\t\tif (ran) jet2audio::sound::EngineRan(&bins[0][0], &speakers[0][0]);\n'
          '\t\t}\n', 1, 'the direct path'),
-        (FILE, '\ts_gp->Reset();\n', '\ts_gp->Reset();\n\tjet2audio::sound::ImageLoaded();\n', 1,
-         'a new effects image'),
+        (FILE, '\ts_gpLoaded = true;\n\ts_gpFailed = false;\n', LOADED_NEW, 1, 'a new effects image and its layout'),
         (FILE, '\treturn SetEffectData(index, offset, data, bytes, (apply & 1) != 0) ? S_OK : 0x88780032;\n',
          '\tjet2audio::sound::EffectDataWritten();\n'
          '\treturn SetEffectData(index, offset, data, bytes, (apply & 1) != 0) ? S_OK : 0x88780032;\n', 1,
@@ -143,6 +148,19 @@ _CHECKED = '\tif (ercode != ercode0)\n\t\tadxt->ercode = ercode;\n'
 def _recovered(reason, restart, indent):
     return (f'{indent}if (adxt->autorcvr == 1 || adxt->autorcvr == 2)\n'
             f'{indent}\tjet2_stream_recovered(adxt, "{reason}", {restart}, adxt->stat, ercode, adxt->lpcnt);\n')
+
+
+# Where the image's first ten effects are, for the reverb alone (audio/reverb_stages.h).
+LOADED_NEW = (
+    '\ts_gpLoaded = true;\n'
+    '\ts_gpFailed = false;\n'
+    '\t{\n'
+    '\t\tjet2audio::ReverbChain chain;\n'
+    '\t\tfor (size_t i = 0; i < jet2audio::ReverbChain::EFFECTS && i < s_effects.size(); i++)\n'
+    '\t\t\tchain.effects[i] = { (uint32_t)((const uint32_t *)s_imageDesc.maps[i].codeSegment - s_gp->p),\n'
+    '\t\t\t\ts_imageDesc.maps[i].codeSize / 4, s_effects[i].stateWord };\n'
+    '\t\tjet2audio::sound::ImageLoaded(chain);\n'
+    '\t}\n')
 
 
 GAME_EDITS = [

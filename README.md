@@ -38,8 +38,9 @@ Work in progress. It is run and measured on a development kit with CapUnlocker, 
   an effect is seen, one frame can take about 30 ms.
 - **Slower frames do not slow the game.** Its logic runs at 60 ticks a second. When a frame takes longer, up to three
   ticks run before the next one is drawn, so the game keeps its speed down to 20 frames a second.
-- **Not tried yet.** The story has not been played from start to end. The versus menus need a second controller and have
-  not been seen. No speed was measured without CapUnlocker.
+- **Not tried yet.** The story has not been played from start to end. The port has not run on a PlayStation TV, so
+  neither its controllers and their rumble nor the versus modes for two to four players have been seen. No speed was
+  measured without CapUnlocker.
 
 ## What you need
 
@@ -58,10 +59,9 @@ To build the shader bank:
 
 On the Vita:
 
-- A Vita that runs homebrew (HENkaku or its successors), or a development kit. So far the port has only run on a
-  development kit; the package for other Vitas is new and has not been installed on one.
+- A Vita that runs homebrew (HENkaku or its successors), or a development kit, which is what the port is tested on.
 - CapUnlocker is optional. With it the port uses the fourth core, and the Direct3D device layer runs on a thread of
-  its own. Without it the threads meant for the fourth core share core 2 and the device layer runs on the game thread,
+  its own. Without it the sound mixer and the worker threads share core 2 and the device layer runs on the game thread,
   which is slower.
 
 ## Build the shader bank
@@ -156,23 +156,35 @@ The Vita's buttons are the buttons of the Xbox controller the game was made for:
 | Rear touchpad, left half | left stick pressed in: the shuffle, while you skate |
 | Rear touchpad, right half | right stick pressed in: the camera turns behind your character, as with L |
 
-The Xbox controller's White and Black buttons are not on the Vita.
+On a PlayStation TV the wireless controllers (DualShock 3 and 4) are read through SDL3:
+
+- Up to four of them play, each its own player. One may be switched on or off while the game runs.
+- The buttons are as above, with L1 and L2 the left trigger, R1 and R2 the right one. L3 and R3 are the sticks pressed
+  in.
+- They rumble. Vibration in the settings turns that off.
+
+The Xbox controller's White and Black buttons are on neither.
 
 The game's texts name the Vita's buttons: where the disc says "the A button", the port says "the Cross button", and
-where it has you click the left thumbstick for a shuffle, "the Left Rear Touchpad". Its pictures of the buttons, beside
-YES and NO for example, show the Vita's symbols: they are in [`buttons/`](buttons), and PrepareGame puts them into your
-copied game files. For files copied another way the port draws the same ones itself.
+where it has you click the left thumbstick for a shuffle, "the Left Rear Touchpad". On a PlayStation TV, where the stick
+does press in, that text is the disc's. The pictures of the buttons, beside YES and NO for example, show the Vita's
+symbols: they are in [`buttons/`](buttons), and PrepareGame puts them into your copied game files. For files copied
+another way the port draws the same ones itself.
 
-Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without anti-aliasing
-and custom music, and start at values made for the Vita: 960x544, 60 ticks a second, the Xbox's draw distances and
-Freelook off. Freelook lets the right stick turn the camera round your character. Until you turn it on, the stick does
-what it does on the Xbox. Your choices are kept in `ux0:data/jsrf/jsrf.ini`.
+Triangle opens the settings on the title, on the pause screen and in the garage. They are Jet2's, without Mouse
+Sensitivity, Fullscreen, Update Rate, VSync, HDR, anti-aliasing, Anisotropic Filtering and custom music, and start at
+values made for the Vita: 960x544, the Xbox's draw distances and Freelook off. Freelook lets the right stick turn the
+camera round your character. Until you turn it on, the stick does what it does on the Xbox. Your choices are kept in
+`ux0:data/jsrf/jsrf.ini`.
 
-- The update rate goes no higher than 60 Hz and the render scale no higher than 100%.
-- Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen.
-- With Anisotropic Filtering off the textures are filtered as on the Xbox. The Vita has no such filter, so 2x to 16x
-  look the same: smoothed textures use their smaller copies in the distance.
-- Mouse Sensitivity, Fullscreen, VSync and HDR change nothing on a Vita, and neither does Vibration: it has no motor.
+- Longer draw distances cost speed. A lower resolution or render scale gains some and is scaled up to the screen; the
+  render scale goes no higher than 100%.
+- Vibration only does something on a PlayStation TV: a Vita has no motor.
+
+A European (PAL) disc has more languages. With one the game starts in the language of the Vita's settings when that is
+French, German, Spanish or Italian, else in English. A line in `ux0:data/jsrf/jsrf.ini` chooses another: `language=1` is
+English, 2 French, 3 German, 4 Spanish, 5 Italian. Nobody has reported trying the port with such a disc yet, and its
+texts may still name the Xbox's buttons.
 
 ## Checks
 

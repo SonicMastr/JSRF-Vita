@@ -60,6 +60,7 @@ enum class Role {
     Device,        // the Direct3D device layer's thread (spec M30), only when it is on
     DisplayQueue,  // libgxm's display queue thread; the renderer applies these values to it
     Mixer,
+    SoundOutput,  // SDL's thread that feeds the sound device; it places itself (audio/sound_glue.cpp)
     VBlank,
     AdxVsync0,
     AdxVsync1,

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <tuple>
 
 namespace {
 
@@ -17,6 +18,7 @@ struct Region {
 struct RenderTargetFake {
     uint32_t width, height;
     uint32_t scenes;   // as first asked, as the real cache keeps it
+    bool multisampled;
 };
 
 struct State {
@@ -24,7 +26,8 @@ struct State {
     std::vector<Region> regions;
     uint32_t next_colour = 0, next_depth = 0, next_texture = 0;
     uint32_t next_display = 200;   // the display buffers' textures are t201 to t203
-    std::map<std::pair<uint32_t, uint32_t>, std::unique_ptr<RenderTargetFake>> targets;
+    // by width, height and multisampling, as the real cache keeps one of each
+    std::map<std::tuple<uint32_t, uint32_t, bool>, std::unique_ptr<RenderTargetFake>> targets;
     size_t target_limit = SIZE_MAX;
     uint64_t time = 0;
     int context = 0;
@@ -52,8 +55,8 @@ namespace fake_gxm {
 
 void reset() { state() = State{}; }
 std::vector<std::string>& log() { return state().log; }
-uint32_t target_scenes(uint32_t width, uint32_t height) {
-    const auto found = state().targets.find({width, height});
+uint32_t target_scenes(uint32_t width, uint32_t height, bool multisampled) {
+    const auto found = state().targets.find({width, height, multisampled});
     return found == state().targets.end() ? 0 : found->second->scenes;
 }
 
@@ -173,9 +176,9 @@ void set_w_clamp(GxmContext*, uint32_t mode) { add("w_clamp %d", mode == value::
 int begin_scene(GxmContext*, const RenderTarget* target, SyncObject* fragment_sync, const ColourSurface* colour,
                 const DepthSurface* depth) {
     const auto* fake = reinterpret_cast<const RenderTargetFake*>(target);
-    add("begin_scene %ux%u colour=%s%s depth=d%u sync=%s", fake->width, fake->height, colour == nullptr ? "-" : "c",
+    add("begin_scene %ux%u colour=%s%s depth=d%u sync=%s%s", fake->width, fake->height, colour == nullptr ? "-" : "c",
         colour == nullptr ? "" : std::to_string(colour->words[0]).c_str(), depth == nullptr ? 0u : depth->words[0],
-        fake_gxm::sync_name(fragment_sync).c_str());
+        fake_gxm::sync_name(fragment_sync).c_str(), fake->multisampled ? " msaa" : "");
     return 0;
 }
 int end_scene(GxmContext*, const Notification* vertex, const Notification* fragment) {
@@ -231,10 +234,19 @@ bool colour_surface_init(ColourSurface* out, const jet2gxm::ColourLayout& layout
     add("colour_surface c%u %ux%u %s", out->words[0], layout.width, layout.height, fake_gxm::where(memory).c_str());
     return true;
 }
+// The scale mode is the surface's second word: 1 is the multisample downscale.
+bool colour_surface_downscale(const ColourSurface* surface) { return surface->words[1] != 0; }
+void colour_surface_set_downscale(ColourSurface* surface, bool downscale) {
+    surface->words[1] = downscale;
+    add("colour_scale c%u %s", surface->words[0], downscale ? "msaa" : "none");
+}
 bool depth_surface_init(DepthSurface* out, const jet2gxm::DepthLayout& layout, uint8_t* memory) {
     *out = {};
     out->words[0] = ++state().next_depth;
-    add("depth_surface d%u %ux%u %s", out->words[0], layout.width, layout.height, fake_gxm::where(memory).c_str());
+    // A layout with more rows than its height takes in 32-sample tiles is the 2x one.
+    const bool two = layout.rows != (layout.height + 31) / 32 * 32;
+    add("depth_surface d%u %ux%u %s%s", out->words[0], layout.width, layout.height, fake_gxm::where(memory).c_str(),
+        two ? " 2x" : "");
     return true;
 }
 void depth_surface_set(DepthSurface* surface, bool load, bool store, float background_depth,
@@ -242,11 +254,12 @@ void depth_surface_set(DepthSurface* surface, bool load, bool store, float backg
     add("depth_set d%u load=%d store=%d z=%g s=%u", surface->words[0], load, store, background_depth,
         background_stencil);
 }
-RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t scenes_per_frame) {
-    const auto found = state().targets.find({width, height});
+RenderTarget* render_target(RenderTargets*, uint32_t width, uint32_t height, uint32_t scenes_per_frame,
+                            bool multisampled) {
+    const auto found = state().targets.find({width, height, multisampled});
     if (found == state().targets.end() && state().targets.size() >= state().target_limit) return nullptr;
-    auto& slot = state().targets[{width, height}];
-    if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame});
+    auto& slot = state().targets[{width, height, multisampled}];
+    if (!slot) slot.reset(new RenderTargetFake{width, height, scenes_per_frame, multisampled});
     return reinterpret_cast<RenderTarget*>(slot.get());
 }
 

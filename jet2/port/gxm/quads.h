@@ -39,6 +39,9 @@ public:
     Quads(GxmContext* context, const Bank& bank, ProgramCache& programs, SinkMemory& memory, DrawState& state,
           Bindings& bindings);
 
+    // With each sceGxmBeginScene: the quads' fragment programs must be made for the scene's mode, as the game's are.
+    void scene_began(bool multisampled) { multisampled_ = multisampled; }
+
     // Draws into the open scene, whose target is width x height. False (nothing drawn) without programs or scratch.
     bool clear(uint32_t width, uint32_t height, const QuadRect& rect, const ClearValues& values, bool depth_attached,
                Gaps& gaps);
@@ -59,6 +62,7 @@ private:
     DrawState& state_;
     Bindings& bindings_;
     ShaderRef colour_vertex_, textured_vertex_, pixel_;
+    bool multisampled_ = false;   // the open scene
 };
 
 }  // namespace jet2::gxm

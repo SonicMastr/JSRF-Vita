@@ -222,22 +222,27 @@ def window_text():
 
 @unittest.skipUnless(ACTMAN.is_file(), 'no Jet2 clone')
 class Menus(unittest.TestCase):
-    """The settings menu has Jet2's rows but anti-aliasing and custom music, within the Vita's limits and at the
+    """The settings menu has Jet2's rows but those that mean nothing on a Vita, within the Vita's limits and at the
     port's defaults, and the buttons are the Vita's (game/menu_patches.py)."""
 
-    def test_the_settings_menu_has_every_row_but_anti_aliasing_and_custom_music(self):
+    def test_the_settings_menu_has_the_rows_that_a_vita_can_use(self):
         text = shadow_text('JSRF/Menu/PauseSettings.cpp')
         rows = int(re.search(r'\bROWS = (\d+),', text).group(1))
         order = re.search(r'static const int s_order\[ROWS\] = \{([^}]*)\};', text).group(1)
         items = [' '.join(item.split()) for item in order.split(',')]
-        self.assertEqual(rows, 23)
+        self.assertEqual(rows, 14)
         self.assertEqual(len(items), rows)
         self.assertEqual(len(set(items)), rows)
-        self.assertNotIn('GRAPHICS + 6', items)    # anti-aliasing
-        self.assertNotIn('GRAPHICS + 15', items)   # custom music
-        # each group begins at its first row: the sound output, the resolution, the anisotropic filtering
-        self.assertIn('AUDIO = 6, DISPLAY = 10, QUALITY = 19,', text)
-        self.assertEqual([items[6], items[10], items[19]], ['GRAPHICS + 14', '5', 'GRAPHICS + 5'])
+        for item, name in (('GRAPHICS + 6', 'anti-aliasing'), ('GRAPHICS + 15', 'custom music'), ('5', 'fullscreen'),
+                           ('GRAPHICS + 0', 'update rate'), ('GRAPHICS + 8', 'vsync'), ('GRAPHICS + 9', 'HDR'),
+                           ('HDR_WHITE', 'HDR brightness'), ('HDR_PEAK', 'HDR peak'),
+                           ('GRAPHICS + 17', 'HDR HUD brightness'), ('MOUSE_SENS', 'mouse sensitivity'),
+                           ('GRAPHICS + 5', 'anisotropic filtering')):
+            self.assertNotIn(item, items, name)
+        self.assertEqual(items[0], 'GRAPHICS + 11', 'freelook')
+        # each group begins at its first row: the sound output, the resolution, the draw distance
+        self.assertIn('AUDIO = 5, DISPLAY = 9, QUALITY = 11,', text)
+        self.assertEqual([items[5], items[9], items[11]], ['GRAPHICS + 14', '4', 'GRAPHICS + 1'])
 
     def test_the_settings_start_at_the_ports_defaults(self):
         read = function_text(window_text(), 'static void ReadOptions()')
@@ -250,12 +255,9 @@ class Menus(unittest.TestCase):
         shuffle = function_text(shadow_text('JSRF/Files/SaveData.cpp'), 'DWORD CSaveData::GetMusicShuffle()')
         self.assertIn('\treturn mode <= 2 ? mode : 0;', shuffle)
 
-    def test_the_update_rate_stops_at_60(self):
-        text = window_text()
-        read = function_text(text, 'static void ReadOptions()')
+    def test_a_settings_file_changes_no_update_rate(self):
+        read = function_text(window_text(), 'static void ReadOptions()')
         self.assertIn('else if (!strcmp(line, "logic")) g_options.logic = 60;', read)
-        change = function_text(text, 'extern "C" void HostGraphicsChange(int item, int direction)')
-        self.assertIn('static const int rates[] = { 60 };', change)
 
     def test_the_render_scale_stops_at_100(self):
         text = window_text()
@@ -266,6 +268,10 @@ class Menus(unittest.TestCase):
     def test_an_old_settings_file_turns_no_anti_aliasing_on(self):
         read = function_text(window_text(), 'static void ReadOptions()')
         self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.msaa = 1;'))
+
+    def test_an_old_settings_file_changes_no_texture_filter(self):
+        read = function_text(window_text(), 'static void ReadOptions()')
+        self.assertLess(read.index('fopen(IniPath(), "r")'), read.index('\tg_options.anisotropy = 16;'))
 
     def test_the_button_pictures_are_changed_before_a_texture_is_loaded(self):
         parse = function_text(shadow_text('JSRF/Core/CTextureSlots.cpp'), 'DWORD CTextureSlots::ParseTexture(void * texData)')

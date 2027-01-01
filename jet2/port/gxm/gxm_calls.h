@@ -198,6 +198,16 @@ inline bool colour_surface_init(ColourSurface* out, const jet2gxm::ColourLayout&
     std::string err;
     return jet2gxm::init_colour_surface(*out, layout, memory, err);
 }
+// A 2x multisampled scene's colour surface must downscale, a single-sampled one's must not (that would halve the
+// picture: libgxm Reference, SceGxmColorSurfaceScaleMode). The surface is copied into the scene at sceGxmBeginScene
+// (Graphics Internals Guide 3.5), so one surface serves scenes of both modes.
+inline bool colour_surface_downscale(const ColourSurface* surface) {
+    return sceGxmColorSurfaceGetScaleMode(surface) == SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE;
+}
+inline void colour_surface_set_downscale(ColourSurface* surface, bool downscale) {
+    sceGxmColorSurfaceSetScaleMode(surface, downscale ? SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE
+                                                      : SCE_GXM_COLOR_SURFACE_SCALE_NONE);
+}
 inline bool depth_surface_init(DepthSurface* out, const jet2gxm::DepthLayout& layout, uint8_t* memory) {
     std::string err;
     return jet2gxm::init_depth_surface(*out, layout, memory, err);
@@ -210,9 +220,9 @@ inline void depth_surface_set(DepthSurface* surface, bool load, bool store, floa
     jet2gxm::set_depth_persistence(*surface, load, store);
 }
 inline RenderTarget* render_target(RenderTargets* targets, uint32_t width, uint32_t height,
-                                   uint32_t scenes_per_frame) {
+                                   uint32_t scenes_per_frame, bool multisampled) {
     std::string err;
-    return targets->get(width, height, scenes_per_frame, err);
+    return targets->get(width, height, scenes_per_frame, multisampled, err);
 }
 // Only while the GPU is idle.
 inline void destroy_render_targets(RenderTargets* targets) { targets->destroy_all(); }
@@ -262,10 +272,13 @@ void texture_set_lod_bias(TextureWords* t, uint32_t bias);
 void texture_set_mip_count(TextureWords* t, uint32_t count);
 
 bool colour_surface_init(ColourSurface* out, const jet2gxm::ColourLayout& layout, uint8_t* memory);
+bool colour_surface_downscale(const ColourSurface* surface);
+void colour_surface_set_downscale(ColourSurface* surface, bool downscale);
 bool depth_surface_init(DepthSurface* out, const jet2gxm::DepthLayout& layout, uint8_t* memory);
 void depth_surface_set(DepthSurface* surface, bool load, bool store, float background_depth,
                        uint8_t background_stencil);
-RenderTarget* render_target(RenderTargets* targets, uint32_t width, uint32_t height, uint32_t scenes_per_frame);
+RenderTarget* render_target(RenderTargets* targets, uint32_t width, uint32_t height, uint32_t scenes_per_frame,
+                            bool multisampled);
 void destroy_render_targets(RenderTargets* targets);
 
 uint64_t now_us();

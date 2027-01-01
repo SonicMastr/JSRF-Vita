@@ -81,8 +81,9 @@ void* GxmPatcher::create_fragment_program(uintptr_t id, const FragmentPatch& pat
     // No vertex program to link with: every one in the bank writes its TEXCOORD outputs from 0 without a gap
     // (build_bank.py refuses one that does not; SDK Graphics Internals Guide 4.5).
     if (!succeeded(sceGxmShaderPatcherCreateFragmentProgram(
-            patcher_, patcher_id(id), static_cast<SceGxmOutputRegisterFormat>(patch.format), SCE_GXM_MULTISAMPLE_NONE,
-            patch.blended ? &blend : nullptr, nullptr, &program)))
+            patcher_, patcher_id(id), static_cast<SceGxmOutputRegisterFormat>(patch.format),
+            patch.multisampled ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE, patch.blended ? &blend : nullptr,
+            nullptr, &program)))
         return nullptr;
     return program;
 }

@@ -40,12 +40,7 @@ if [ -d "$jet2_host" ]; then
     JET2_ROUTE="$out/route_glue.txt" "$out/route_glue" --test-case="with a route*"
 fi
 
-# The Vita's pad read (input/vita_pad.h) against what SDL gave; pads.h is Jet2's, read only.
-jet2_host="${JET2:-/mnt/c/Users/jaylo/jsrf-ref/Jet2}/host"
-if [ -d "$jet2_host" ]; then
-    g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$tests_dir/pads_stub" -idirafter "$tests_dir/../../platform/include" \
-        -I "$tests_dir/../../input" -idirafter "$jet2_host" -I "$doctest" "$tests_dir/test_vita_pad.cpp" -o "$out/vita_pad"
-    "$out/vita_pad"
-else
-    echo "no Jet2 clone: the pad test is skipped"
-fi
+# The pads as SDL's events leave them (input/sdl_pads.h), with SDL's headers.
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I "$input" -isystem "$tests_dir/../../../../external/SDL/include" -I "$doctest" \
+    "$tests_dir/test_sdl_pads.cpp" -o "$out/sdl_pads"
+"$out/sdl_pads"
