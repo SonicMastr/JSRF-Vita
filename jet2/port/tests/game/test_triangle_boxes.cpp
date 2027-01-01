@@ -14,9 +14,6 @@
 
 #include "triangle_boxes.h"
 
-static bool g_on = true;
-extern "C" int jet2_triangle_boxes_on(void) { return g_on; }
-
 typedef unsigned int UINT;
 typedef unsigned char BYTE;
 struct D3DVECTOR {
@@ -152,14 +149,10 @@ static void who_gets_boxes() {
     found = jet2_boxes::look(c->model(), asked, 0x10000, false);   // a mask it does not have
     CHECK(found.nothing && found.count == 0);
 
-    // everything is looked at: a check, the switch, a query that is no numbers
+    // everything is looked at: a check, a query that is no numbers
     found = jet2_boxes::look(c->model(), asked, 0xFFFF, true);
     CHECK(found.list == NULL && found.count == 12 && found.first == 0 && found.vertices == 20 && !found.nothing);
     CHECK(found.beyond(6) && !found.beyond(7));
-    g_on = false;
-    found = jet2_boxes::look(c->model(), jet2_boxes::asked(low, high), 0xFFFF, false);
-    CHECK(found.list == NULL && found.count == 12 && !found.marked && !found.beyond(6));
-    g_on = true;
     for (int side = 0; side < 6; side++) {
         float box[6] = {-1e6f, -1e6f, -1e6f, -9e5f, -9e5f, -9e5f};
         box[side] = NAN;

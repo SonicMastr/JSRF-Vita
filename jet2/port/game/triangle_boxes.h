@@ -18,9 +18,8 @@
 // A table lies behind its stage's collision records, in their block, and the model's unused word at 0x68 says how far
 // from the model; 0 is none. Whoever changes a stage's collision afterwards calls forget() (Mission/NetDoors.cpp).
 //
-//   JET2_TRIANGLE_BOXES=0   every triangle is looked at, as before (a switch of profile/ab_switch.h)
-//   JET2_M40_CHECK=1        (collision_far.h) every triangle is looked at, and those found that a table calls far are
-//                           counted as "differ"
+//   JET2_M40_CHECK=1   (collision_far.h) every triangle is looked at, and those found that a table calls far are
+//                      counted as "differ"
 #pragma once
 
 #include <arm_neon.h>
@@ -30,8 +29,6 @@
 #include <string.h>
 
 #include "box_eights.h"
-
-extern "C" int jet2_triangle_boxes_on(void);   // profile/collision_numbers.cpp
 
 namespace jet2_boxes {
 
@@ -113,14 +110,14 @@ inline uint16_t listed[kMost];     // the numbers of those
 
 struct Asked {
     float32x4_t low, high;
-    bool usable;   // the tables are in use and the query's box is made of numbers
+    bool usable;   // the query's box is made of numbers
 };
 
 inline Asked asked(const float * low, const float * high) {
     bool numbers = true;
     for (int axis = 0; axis < 3; axis++) numbers = numbers && low[axis] == low[axis] && high[axis] == high[axis];
     return Asked{vcombine_f32(vld1_f32(low), vld1_dup_f32(low + 2)),
-                 vcombine_f32(vld1_f32(high), vld1_dup_f32(high + 2)), numbers && jet2_triangle_boxes_on() != 0};
+                 vcombine_f32(vld1_f32(high), vld1_dup_f32(high + 2)), numbers};
 }
 
 // The triangles of a model to look at, and the vertices they need.

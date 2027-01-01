@@ -14,6 +14,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "collision_far.h"
@@ -27,8 +28,6 @@ extern "C" unsigned long long jet2_far_now_us(void) {
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 extern "C" void jet2_far_line(const char * line) { g_lines.push_back(line); }
-static bool g_boxes;   // JET2_TRIANGLE_BOXES
-extern "C" int jet2_triangle_boxes_on(void) { return g_boxes; }
 
 // --- the game's types as its text needs them ---
 #define __fastcall
@@ -374,6 +373,26 @@ static void same_as_game(Manager & manager, const std::vector<CollisionQuery> & 
     CHECK(memcmp(o.objectQueryResults, manager.objectQueryResults, kObjectBytes) == 0);
 }
 
+// A world without its kept boxes, until this goes: its triangles are looked up as in a stage that has none.
+class BoxesAway {
+public:
+    explicit BoxesAway(World & world) {
+        for (CollisionsEntry & entry : world.stages)
+            for (UINT g = 0; g < entry.header->groupCnt; g++)
+                for (UINT m = 0; m < entry.header->groups[g].modelCnt; m++) {
+                    CollisionModel & model = entry.header->groups[g].models[m];
+                    kept_.push_back({&model, model.unused_0x68});
+                    model.unused_0x68 = 0;
+                }
+    }
+    ~BoxesAway() {   // from the last, for two stages may share a model
+        for (size_t k = kept_.size(); k-- != 0;) kept_[k].first->unused_0x68 = kept_[k].second;
+    }
+
+private:
+    std::vector<std::pair<CollisionModel *, uint32_t>> kept_;
+};
+
 enum class Side { kOn, kCheck, kPlanted, kBoxes, kBoxesCheck };
 static long g_boxed, g_with_boxes;   // triangles passed over by their boxes; those found in steps that used them
 
@@ -384,7 +403,8 @@ static void run_world(World & world, std::vector<CollisionQuery> & queries, bool
     memcpy(g_scratch_copy.data(), g_scratchPad, sizeof g_scratchPad);
     for (Side side : {Side::kOn, Side::kCheck, Side::kPlanted, Side::kBoxesCheck, Side::kBoxes}) {
         std::vector<CollisionQuery> other = queries;
-        g_boxes = side == Side::kBoxes || side == Side::kBoxesCheck;
+        const bool boxes = side == Side::kBoxes || side == Side::kBoxesCheck;
+        const std::unique_ptr<BoxesAway> away(boxes ? nullptr : new BoxesAway(world));
         jet2_far::mode = jet2_far::kCount | (side == Side::kOn || side == Side::kBoxes ? 0 : jet2_far::kCheck);
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = jet2_far_now_us();   // no line within the second: the numbers stay to be read
@@ -531,8 +551,6 @@ int main() {
         CHECK(original::g_collisionManager.objectResultCnt == 4799);
     }
 
-    g_boxes = false;
-
     // the filter throws out most of what the game rejects, and only that
     {
         std::unique_ptr<World> world = make_crowded_world();
@@ -544,7 +562,10 @@ int main() {
         jet2_far::mode = jet2_far::kCount;
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = jet2_far_now_us();
-        step(patched::g_collisionManager, *world, queries);
+        {
+            const BoxesAway away(*world);
+            step(patched::g_collisionManager, *world, queries);
+        }
         const jet2_far::Numbers & n = jet2_far::numbers;
         CHECK(n.stage_full == n.stage_kept);      // true selects, no odd values: exactly the game's rejections
         CHECK(n.object_full == n.object_kept);
@@ -553,7 +574,6 @@ int main() {
         const uint32_t kept = n.stage_kept, out = n.stage_out;
 
         // so do the boxes, before it: nearly nothing is left for the filter, which has the rest
-        g_boxes = true;
         jet2_far::numbers = jet2_far::Numbers();
         step(patched::g_collisionManager, *world, queries);
         CHECK(n.stage_kept == kept && n.stage_boxed + n.stage_out == out && n.stage_out < 20);
@@ -573,7 +593,6 @@ int main() {
         step(patched::g_collisionManager, *world, queries);
         CHECK(n.stage_kept == kept && n.differ > 0 && n.differ < kept);
         jet2_far::mode = jet2_far::kCount;
-        g_boxes = false;
     }
 
     // a model transformed for two queries counts as transformed again; the line has its numbers
@@ -583,6 +602,7 @@ int main() {
         world->stages[0].header->groups[0].modelCnt = 2;
         std::vector<CollisionQuery> queries = make_queries(*world, 2);
         for (CollisionQuery & query : queries) query.bounds = around(D3DVECTOR{0, 0, 0}, 40);
+        const BoxesAway away(*world);
         jet2_far::numbers = jet2_far::Numbers();
         jet2_far::last_line = 0;
         g_lines.clear();
