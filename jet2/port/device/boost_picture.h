@@ -55,12 +55,26 @@ inline BoostConstants boost_constants(float fade, uint32_t alpha, const float ma
     return k;
 }
 
-// Whether a texture stage without a texture passes the current colour on, by one of its halves' operation and
-// arguments (Jet2's shaders.cpp, readsMissing: D3DTA_TEXTURE is 2).
-inline bool boost_reads_missing(uint32_t op, const uint32_t args[3]) {
-    if (op == 14 || op == 16) return true;   // blended by the texture's alpha
-    const bool use0 = op == 23 || op == 24, use1 = op != 3, use2 = op != 2 && op != 17;
-    return (use0 && (args[0] & 0xF) == 2) || (use1 && (args[1] & 0xF) == 2) || (use2 && (args[2] & 0xF) == 2);
+// Whether half a texture stage (its colour or its alpha) takes the stage's texture, by its operation (D3DTOP_*) and the
+// arguments ARG0 to ARG2 that the operation reads. Jet2 hands on the current colour where that texture is missing.
+inline bool boost_takes_texture(uint32_t op, const uint32_t args[3]) {
+    enum : uint32_t { kSelectArg1 = 2, kSelectArg2 = 3, kBlendTextureAlpha = 14, kBlendTextureAlphaPm = 16,
+                      kPremodulate = 17, kMultiplyAdd = 23, kLerp = 24 };
+    constexpr uint32_t kSourceBits = 0xF, kTexture = 2;   // D3DTA_SELECTMASK's here, D3DTA_TEXTURE
+    uint32_t read = 1u << 1 | 1u << 2;                    // bit n: ARGn. Most operations read two
+    switch (op) {
+        case kBlendTextureAlpha:
+        case kBlendTextureAlphaPm: return true;           // whatever they blend, by the texture's alpha
+        case kSelectArg1:
+        case kPremodulate: read = 1u << 1; break;
+        case kSelectArg2: read = 1u << 2; break;
+        case kMultiplyAdd:
+        case kLerp: read |= 1u << 0; break;
+        default: break;
+    }
+    for (uint32_t n = 0; n < 3; ++n)
+        if ((read >> n & 1u) != 0 && (args[n] & kSourceBits) == kTexture) return true;
+    return false;
 }
 
 // Whether half a stage without a texture leaves the current colour (or alpha) as it is: for want of its texture, or
@@ -70,7 +84,7 @@ inline bool boost_reads_missing(uint32_t op, const uint32_t args[3]) {
 inline bool boost_passes_on(uint32_t op, const uint32_t args[3]) {
     if (op == 2 && (args[1] & 0x3F) == 1) return true;
     if (op == 3 && (args[2] & 0x3F) == 1) return true;
-    return boost_reads_missing(op, args);
+    return boost_takes_texture(op, args);
 }
 
 // Asked where the game draws the first quad, with its two state arrays: the address modes of stage 0, which the bump
