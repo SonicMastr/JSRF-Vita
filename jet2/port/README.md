@@ -167,9 +167,10 @@ speed switch: it changes the picture's edges.
 The settings menu's Anti-aliasing is Off, the default, or 2x. With 2x the scenes of the game's picture are drawn with
 two samples a pixel and resolved on the GPU to one colour a pixel as their tiles are stored (`gxm/msaa.h`). Jet2's
 device code asks for the samples when it makes the picture's depth buffers: those of the screen's size and of a boost's
-picture, which is larger than half the screen each way (`gxm/device_patches.py`). A scene takes its depth buffer's. The
-HUD and other scenes without the game's depth, copies, shadows and the picture shown on the display have one sample. A
-change of the setting makes the targets anew, as one of the render scale does, so it needs no restart.
+picture, which is larger than half the screen each way (`picture_has_samples` in `gxm/msaa.h`). A scene takes its depth
+buffer's. The HUD and other scenes without the game's depth, copies, shadows, the graffiti menu's pictures and the
+picture shown on the display have one sample. A change of the setting makes the targets anew, as one of the render scale
+does, so it needs no restart.
 
 For a test run `--env JET2_GXM_MSAA=<samples>` takes the setting's place: 0 is off, 1 and 2 are 2x, and 4 is 4x, which
 the menu does not offer. `--env JET2_AB=JET2_GXM_MSAA` with it draws with those samples and with one in turn, three seconds

@@ -115,6 +115,22 @@ TEST_CASE("a depth buffer asked for with samples is large enough for scenes with
     }
 }
 
+// The sizes device.cpp gives the scene's pictures on a screen of 960x544 (HostSizeOf): the screen's own, a boost's
+// (the game's 512x512), its halvings', and the graffiti menu's (the game's 1024x1024).
+TEST_CASE("the screen's and a boost's picture have the setting's samples; smaller ones and the graffiti menu's not") {
+    CHECK(picture_has_samples(960, 544, 960, 544));
+    CHECK(picture_has_samples(768, 580, 960, 544));
+    CHECK_FALSE(picture_has_samples(384, 290, 960, 544));
+    CHECK_FALSE(picture_has_samples(192, 145, 960, 544));
+    CHECK_FALSE(picture_has_samples(1536, 1160, 960, 544));
+    // what it would take: more than the 24 MB of video memory that all the targets share
+    CHECK(depth_layout(1536, 1160, 4).bytes > 24u * 1024 * 1024);
+
+    CHECK(picture_has_samples(1280, 725, 1280, 725));   // a television's
+    CHECK(picture_has_samples(1024, 773, 1280, 725));
+    CHECK_FALSE(picture_has_samples(2048, 1546, 1280, 725));
+}
+
 TEST_CASE("a colour target is one colour a pixel, whatever samples it asks for") {
     Fixture f;
     gpu::TextureDesc d = target_desc(64, 64);

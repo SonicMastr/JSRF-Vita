@@ -20,7 +20,11 @@ Each entry is (file of host/, text found exactly once, replacement). check_patch
 clone at JET2_COMMIT. The entries are applied in order, after the port build's HOST_EDITS of the same files.
 """
 
+from pathlib import Path
+
 JET2_COMMIT = '837fa76'
+
+MSAA = (Path(__file__).resolve().parent / 'msaa.h').as_posix()
 
 _HELPERS = """static XMaterial s_material;
 // [gxm] The state the vertex constants are made from, counted, and the generations handed to the renderer
@@ -121,10 +125,11 @@ DEVICE_PATCHES = [
      '\t// [jet2/port/gxm] what the geometry memory gave: the vertices may be stored smaller than float4s\n'
      '\te.bytes = jet2_gxm_geometry_bytes(bytes);\n\ts_geometryBytes += e.bytes;\n'),
 
-    # --- device.cpp: a boost's picture of the scene, 768x580 on a screen of 960x544, has the samples of the setting
-    # too, and with them its depth buffer (msaa.h); a shadow, 192x145, has not ---
+    # --- device.cpp: which pictures of the scene have the samples of the setting (msaa.h) ---
+    ('device.cpp', '#include "png.h"\n', f'#include "png.h"\n#include "{MSAA}"   // [jet2/port/gxm]\n'),
     ('device.cpp', 'if (t->hostWidth == s_backWidth && t->hostHeight == s_backHeight) t->samples = ',
-     'if (t->wide && t->hostWidth * 2 >= s_backWidth && t->hostHeight * 2 >= s_backHeight) t->samples = '),
+     'if (t->wide && jet2gxm::picture_has_samples(t->hostWidth, t->hostHeight, s_backWidth, s_backHeight))\n'
+     '\t\tt->samples = '),
 ]
 
 

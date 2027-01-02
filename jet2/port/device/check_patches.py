@@ -8,6 +8,7 @@ against the shadow tree when one is given (--shadow <out>/src).
     python3 check_patches.py --jet2 <clone> [--shadow <build folder>/src] [--out <folder for the patched copies>]
 """
 import argparse
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -19,9 +20,8 @@ import device_patches  # noqa: E402
 
 
 def load_gxm_patches():
-    path = PORT / 'gxm' / 'device_patches.py'
-    scope = {}
-    exec(compile(path.read_text(encoding='utf-8'), str(path), 'exec'), scope)
+    # by its path: the other list of that name is imported already
+    scope = runpy.run_path(str(PORT / 'gxm' / 'device_patches.py'))
     return [(file, old, new, 1, 'gxm') for file, old, new in scope['DEVICE_PATCHES']]
 
 

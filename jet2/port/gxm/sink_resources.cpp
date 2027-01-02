@@ -86,7 +86,7 @@ DepthSurface* SpareDepth::get(uint32_t width, uint32_t height, std::string& err)
         return memory_.map_block("gxm-spare-depth", kind, jet2gxm::MemoryAccess::ReadWrite,
                                  jet2gxm::round_to_granule(layout.bytes, kind), block, err);
     };
-    // Video memory first. A depth-less target larger than the screen (the graffiti editor's 1024x1024) may not find room
+    // Video memory first. A depth-less target larger than the screen (the graffiti menu's 1536x1160) may not find room
     // there; this depth is never loaded or stored, so where it lies does not change the picture.
     if (!map(jet2gxm::MemoryKind::Cdram) && !map(jet2gxm::MemoryKind::UncachedMain)) return nullptr;
     blocks_.push_back(block);

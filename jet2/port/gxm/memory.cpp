@@ -55,7 +55,7 @@ std::vector<BudgetEntry> default_budget() {
             "allocated only when the geometry block is full");
     for (uint32_t i = 0; i < kTargetOverflowSegments; ++i)
         add(("targets-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kTargetOverflowSegmentBytes,
-            "allocated only when the CDRAM target block is full (the graffiti editor's 1024x1024 pictures)");
+            "allocated only when the CDRAM target block is full (the graffiti menu's 1536x1160 pictures)");
     for (uint32_t i = 0; i < kTextureOverflowSegments; ++i)
         add(("textures-overflow-" + std::to_string(i)).c_str(), MemoryKind::UncachedMain, kTextureOverflowSegmentBytes,
             "allocated only when the CDRAM texture block is full");
